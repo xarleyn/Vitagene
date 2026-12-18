@@ -1,9 +1,10 @@
 //! Integration tests for the public `vitagene-render` API.
 
 use vitagene_render::{
-    Camera, LodConfig, LodTier, MAX_ZOOM, MIN_ZOOM, RenderBond, RenderCell, RenderFieldLayer, Vec2,
-    ViewSize, WorldRect, WorldSnapshot, WorldSnapshotLike, build_view_frame,
-    build_view_frame_interpolated,
+    Camera, FieldRange, FieldScale, LodConfig, LodLevel, LodState, LodTier, MAX_ZOOM, MIN_ZOOM,
+    RenderBond, RenderCell, RenderFieldLayer, Vec2, ViewSize, WorldRect, WorldSnapshot,
+    WorldSnapshotLike, build_view_frame, build_view_frame_interpolated,
+    build_view_frame_interpolated_with_lod_state, build_view_frame_with_lod_state,
 };
 
 fn viewport() -> ViewSize {
@@ -524,6 +525,7 @@ fn build_deterministic_snapshot(tick: u64) -> WorldSnapshot {
             height: 4,
             values: vec![128; 16],
             opacity: 0.4,
+            ..RenderFieldLayer::default()
         },
         RenderFieldLayer {
             id: 3,
@@ -532,6 +534,7 @@ fn build_deterministic_snapshot(tick: u64) -> WorldSnapshot {
             height: 2,
             values: vec![255; 4],
             opacity: 0.7,
+            ..RenderFieldLayer::default()
         },
     ];
     snapshot
@@ -686,6 +689,7 @@ fn field_layers_are_culled_validated_and_positioned() {
             height: 2,
             values: vec![10; 8],
             opacity: 0.5,
+            ..RenderFieldLayer::default()
         },
         // Invalid: values length mismatch -> skipped.
         RenderFieldLayer {
@@ -695,6 +699,7 @@ fn field_layers_are_culled_validated_and_positioned() {
             height: 2,
             values: vec![10; 7],
             opacity: 0.5,
+            ..RenderFieldLayer::default()
         },
         // Outside the viewport -> culled.
         RenderFieldLayer {
@@ -704,6 +709,7 @@ fn field_layers_are_culled_validated_and_positioned() {
             height: 2,
             values: vec![1; 4],
             opacity: 0.8,
+            ..RenderFieldLayer::default()
         },
         // Zero opacity -> culled.
         RenderFieldLayer {
@@ -713,6 +719,7 @@ fn field_layers_are_culled_validated_and_positioned() {
             height: 2,
             values: vec![1; 4],
             opacity: 0.0,
+            ..RenderFieldLayer::default()
         },
         // Valid, visible, smaller id: sorts before id 9.
         RenderFieldLayer {
@@ -722,6 +729,7 @@ fn field_layers_are_culled_validated_and_positioned() {
             height: 2,
             values: vec![200; 4],
             opacity: 1.4,
+            ..RenderFieldLayer::default()
         },
     ];
     let frame = build_view_frame(&snapshot, &camera, vp, &config);
@@ -783,4 +791,197 @@ fn custom_snapshot_impl_and_single_snapshot_api() {
     assert_eq!(frame.cells[0].palette, 3);
     assert_eq!(frame.bonds.len(), 0);
     assert!(frame.field_layers.is_empty());
+}
+
+fn lod_levels(frame: &vitagene_render::ViewFrame) -> Vec<(u64, LodLevel)> {
+    frame
+        .cells
+        .iter()
+        .map(|cell| (cell.id, cell.lod_level))
+        .collect()
+}
+
+#[test]
+fn target_lod_levels_are_classified_on_the_five_level_scale() {
+    let camera = Camera::new(0.0, 0.0, 1.0);
+    let vp = viewport();
+    let config = LodConfig::default();
+    let mut snapshot = WorldSnapshot::new(1);
+    snapshot.cells = vec![
+        cell(1, -120.0, 0.0, 1.0, 0, 0.5),
+        cell(2, -60.0, 0.0, 2.0, 0, 0.5),
+        cell(3, 0.0, 0.0, 5.0, 0, 0.5),
+        cell(4, 60.0, 0.0, 16.0, 0, 0.5),
+        cell(5, 120.0, 0.0, 40.0, 0, 0.5),
+    ];
+    let frame = build_view_frame(&snapshot, &camera, vp, &config);
+    let levels = lod_levels(&frame);
+    assert_eq!(
+        levels,
+        vec![
+            (1, LodLevel::Lod0),
+            (2, LodLevel::Lod1),
+            (3, LodLevel::Lod2),
+            (4, LodLevel::Lod3),
+            (5, LodLevel::Lod4),
+        ]
+    );
+}
+
+#[test]
+fn target_lod_hysteresis_is_per_cell_and_deterministic() {
+    let camera = Camera::new(0.0, 0.0, 1.0);
+    let vp = viewport();
+    let config = LodConfig::default();
+
+    let snapshot_with = |radius_a: f32, radius_b: f32| {
+        let mut snapshot = WorldSnapshot::new(5);
+        snapshot.cells = vec![
+            cell(10, -40.0, 0.0, radius_a, 0, 0.5),
+            cell(20, 40.0, 0.0, radius_b, 0, 0.5),
+        ];
+        snapshot
+    };
+
+    let mut state = LodState::new();
+    let first =
+        build_view_frame_with_lod_state(&snapshot_with(5.0, 1.0), &camera, vp, &config, &mut state);
+    assert_eq!(first.cell(10).unwrap().lod_level, LodLevel::Lod2);
+    assert_eq!(first.cell(20).unwrap().lod_level, LodLevel::Lod0);
+    assert_eq!(state.level(10), Some(LodLevel::Lod2));
+    assert_eq!(state.level(20), Some(LodLevel::Lod0));
+
+    // Inside the ±10% band around 4.0 px: cell 10 stays LOD2.
+    let inside =
+        build_view_frame_with_lod_state(&snapshot_with(4.0, 1.0), &camera, vp, &config, &mut state);
+    assert_eq!(inside.cell(10).unwrap().lod_level, LodLevel::Lod2);
+
+    let boundary = 4.0_f32;
+    let hysteresis = config.target_lod.hysteresis_ratio;
+    let lower_edge = boundary * (1.0 - hysteresis);
+    let upper_edge = boundary * (1.0 + hysteresis);
+    // `RenderCell` stores radii in Q16.16, so stay clear of quantized edges.
+    let below_lower = lower_edge - 0.05;
+    let above_upper = upper_edge + 0.05;
+
+    // Crossing the lower hysteresis edge (4.0 * 0.9 = 3.6) demotes to LOD1.
+    let lowered = build_view_frame_with_lod_state(
+        &snapshot_with(below_lower, 1.0),
+        &camera,
+        vp,
+        &config,
+        &mut state,
+    );
+    assert_eq!(lowered.cell(10).unwrap().lod_level, LodLevel::Lod1);
+
+    // Back inside the band at 4.0 stays LOD1 until the upper edge 4.4.
+    let inside_again =
+        build_view_frame_with_lod_state(&snapshot_with(4.0, 1.0), &camera, vp, &config, &mut state);
+    assert_eq!(inside_again.cell(10).unwrap().lod_level, LodLevel::Lod1);
+    let raised = build_view_frame_with_lod_state(
+        &snapshot_with(above_upper, 1.0),
+        &camera,
+        vp,
+        &config,
+        &mut state,
+    );
+    assert_eq!(raised.cell(10).unwrap().lod_level, LodLevel::Lod2);
+
+    // Repeating the same input keeps the same levels.
+    let repeated = build_view_frame_with_lod_state(
+        &snapshot_with(above_upper, 1.0),
+        &camera,
+        vp,
+        &config,
+        &mut state,
+    );
+    assert_eq!(lod_levels(&raised), lod_levels(&repeated));
+
+    // Fresh state on the same input, and on a permuted input, yields the same
+    // deterministic levels.
+    let mut fresh_state = LodState::new();
+    let fresh = build_view_frame_with_lod_state(
+        &snapshot_with(above_upper, 1.0),
+        &camera,
+        vp,
+        &config,
+        &mut fresh_state,
+    );
+    assert_eq!(lod_levels(&raised), lod_levels(&fresh));
+
+    let mut permuted = snapshot_with(above_upper, 1.0);
+    permuted.cells.reverse();
+    let mut permuted_state = LodState::new();
+    let permuted_frame =
+        build_view_frame_with_lod_state(&permuted, &camera, vp, &config, &mut permuted_state);
+    assert_eq!(lod_levels(&raised), lod_levels(&permuted_frame));
+    assert_eq!(fresh_state, permuted_state);
+}
+
+#[test]
+fn interpolated_lod_state_uses_interpolated_radius_with_hysteresis() {
+    let camera = Camera::new(0.0, 0.0, 1.0);
+    let vp = viewport();
+    let config = LodConfig::default();
+    let mut prev = WorldSnapshot::new(1);
+    prev.cells = vec![cell(1, 0.0, 0.0, 5.0, 0, 0.5)];
+    let mut cur = WorldSnapshot::new(2);
+    cur.cells = vec![cell(1, 0.0, 0.0, 2.6, 0, 0.5)];
+
+    let mut state = LodState::new();
+    let initial = build_view_frame_with_lod_state(&prev, &camera, vp, &config, &mut state);
+    assert_eq!(initial.cell(1).unwrap().lod_level, LodLevel::Lod2);
+
+    let frame = build_view_frame_interpolated_with_lod_state(
+        &prev, &cur, 0.5, &camera, vp, &config, &mut state,
+    );
+    // Interpolated radius = 3.8 px, inside the LOD2 hysteresis band [3.6, 4.4].
+    assert_eq!(frame.cell(1).unwrap().lod_level, LodLevel::Lod2);
+    assert_eq!(state.level(1), Some(LodLevel::Lod2));
+}
+
+#[test]
+fn field_metadata_is_carried_into_view_frame() {
+    let camera = Camera::new(0.0, 0.0, 2.0);
+    let vp = ViewSize::new(400.0, 300.0);
+    let config = LodConfig::default();
+    let mut snapshot = WorldSnapshot::new(77);
+    snapshot.field_layers = vec![RenderFieldLayer {
+        id: 5,
+        bounds: WorldRect::new(-50.0, -25.0, 50.0, 25.0),
+        width: 2,
+        height: 2,
+        values: vec![10; 4],
+        opacity: 0.6,
+        field_id: 12,
+        layer: 3,
+        channel: 7,
+        units: "mg/L".to_string(),
+        range: FieldRange::from_f32(-1.0, 5.0),
+        scale: FieldScale::Absolute,
+        derived: true,
+        tick: 77,
+    }];
+    let frame = build_view_frame(&snapshot, &camera, vp, &config);
+    let view = frame
+        .field_layer(12, 3)
+        .expect("visible field layer with metadata");
+    assert_eq!(view.id, 5);
+    assert_eq!(view.layer_index, 0);
+    assert_eq!(view.field_id, 12);
+    assert_eq!(view.layer, 3);
+    assert_eq!(view.channel, 7);
+    assert_eq!(view.units, "mg/L");
+    assert_eq!(
+        view.range,
+        FieldRange::new(
+            vitagene_render::fixed_from_f32(-1.0),
+            vitagene_render::fixed_from_f32(5.0)
+        )
+    );
+    assert!(view.range.is_valid());
+    assert_eq!(view.scale, FieldScale::Absolute);
+    assert!(view.derived);
+    assert_eq!(view.tick, 77);
+    assert!(frame.field_layer(99, 3).is_none());
 }

@@ -12,7 +12,7 @@
 //! Use [`crate::fixed_from_f32`] / [`crate::fixed_to_f32`] (or the helper
 //! constructors on the types) to convert at the boundary.
 
-use crate::math::{Vec2, WorldRect, fixed_to_f32};
+use crate::math::{Vec2, WorldRect, fixed_from_f32, fixed_to_f32};
 
 /// A cell as seen by the renderer.
 ///
@@ -92,12 +92,61 @@ impl RenderBond {
     }
 }
 
+/// Display scale for field-layer values (docs/06).
+///
+/// `Absolute` is the default for stage A; `Relative` and `Log` are reserved
+/// for future visualization modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldScale {
+    #[default]
+    Absolute,
+    Relative,
+    Log,
+}
+
+/// Raw value range of a field layer in Q16.16 fixed point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FieldRange {
+    /// Minimum raw value in Q16.16 fixed point.
+    pub min: i32,
+    /// Maximum raw value in Q16.16 fixed point.
+    pub max: i32,
+}
+
+impl FieldRange {
+    /// Builds a range from raw Q16.16 bounds.
+    pub const fn new(min: i32, max: i32) -> Self {
+        Self { min, max }
+    }
+
+    /// Builds a range from `f32` raw bounds, converting to Q16.16.
+    pub fn from_f32(min: f32, max: f32) -> Self {
+        Self {
+            min: fixed_from_f32(min),
+            max: fixed_from_f32(max),
+        }
+    }
+
+    /// Returns `true` when the range is ordered (`min <= max`).
+    #[inline]
+    pub fn is_valid(self) -> bool {
+        self.min <= self.max
+    }
+}
+
 /// Low-resolution scalar field overlay (light, nutrients, toxins, ...).
 ///
 /// In this stage the field carries its raw row-major `values` so a future image
 /// upload path can consume them; `build_view_frame` only culls and positions
 /// the layer descriptor. Invalid layers (`width == 0`, `height == 0` or
 /// `values.len() != width * height`) are skipped by the frame builder.
+///
+/// Metadata fields (`field_id`, `layer`, `channel`, `units`, `range`, `scale`,
+/// `derived`, `tick`) are copied verbatim into [`FieldLayerView`]; use
+/// `..RenderFieldLayer::default()` when constructing legacy layers that do not
+/// carry metadata yet.
+///
+/// [`FieldLayerView`]: crate::frame::FieldLayerView
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RenderFieldLayer {
     pub id: u32,
@@ -108,6 +157,22 @@ pub struct RenderFieldLayer {
     pub values: Vec<u8>,
     /// Display opacity `0.0..=1.0`.
     pub opacity: f32,
+    /// Stable field identifier from the simulation field catalog.
+    pub field_id: u16,
+    /// Layer index within the field.
+    pub layer: u16,
+    /// Scalar channel selector (opaque to the renderer).
+    pub channel: u16,
+    /// Human-readable units for legends and tooltips.
+    pub units: String,
+    /// Raw value range of the source values.
+    pub range: FieldRange,
+    /// Display scale mode.
+    pub scale: FieldScale,
+    /// `true` when the field is derived rather than authoritative state.
+    pub derived: bool,
+    /// Simulation tick the layer values belong to.
+    pub tick: u64,
 }
 
 /// Owned world snapshot handed to the renderer.

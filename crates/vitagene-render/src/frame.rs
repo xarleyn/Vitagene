@@ -8,16 +8,27 @@
 //! No GPUI types appear here; `apps/desktop` only consumes `ViewFrame`.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::camera::Camera;
 use crate::math::{ScreenRect, Vec2, ViewSize, WorldRect, fixed_to_f32, lerp_f32};
 use crate::picking::{PickHit, PickingIndex};
-use crate::snapshot::{RenderBond, RenderCell, RenderFieldLayer, WorldSnapshotLike};
+use crate::snapshot::{
+    FieldRange, FieldScale, RenderBond, RenderCell, RenderFieldLayer, WorldSnapshotLike,
+};
 
 /// Number of palette/glow-sprite slots. A cell's palette slot is
 /// `kind % PALETTE_SLOTS`; the glow atlas contains one tile per slot.
 pub const PALETTE_SLOTS: u8 = 8;
+
+/// Target screen-radius thresholds (px) between the five LOD levels.
+///
+/// Index `i` is the boundary between `LodLevel::Lod{i}` and
+/// `LodLevel::Lod{i + 1}` (docs/06: 1.5 / 4 / 12 / 32 px).
+pub const TARGET_LOD_THRESHOLDS_PX: [f32; 4] = [1.5, 4.0, 12.0, 32.0];
+
+/// Relative width of the target LOD hysteresis band (±10% of each threshold).
+pub const LOD_HYSTERESIS_RATIO: f32 = 0.10;
 
 /// Level-of-detail tier, ordered from least (`Far`) to most (`Near`) detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,6 +49,228 @@ impl LodTier {
             LodTier::Mid => "MID",
             LodTier::Far => "FAR",
         }
+    }
+}
+
+/// Target five-level LOD buckets from docs/06 (`LOD0`..`LOD4`).
+///
+/// This is additive to the current three-level [`LodTier`] renderer contract:
+/// [`LodTier`] keeps driving the stage A drawing path, while [`LodLevel`]
+/// classifies cells on the target 1.5 / 4 / 12 / 32 px scale with hysteresis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LodLevel {
+    /// Below the first threshold (aggregated density).
+    Lod0,
+    /// First detail band (coloured point).
+    Lod1,
+    /// Second detail band (circle, membrane, bonds).
+    Lod2,
+    /// Third detail band (energy, orientation, damage).
+    Lod3,
+    /// At or above the last threshold (research overlays).
+    Lod4,
+}
+
+impl LodLevel {
+    /// Number of target LOD levels.
+    pub const COUNT: usize = 5;
+
+    /// Numeric level index in `0..=4`.
+    #[inline]
+    pub const fn index(self) -> usize {
+        match self {
+            LodLevel::Lod0 => 0,
+            LodLevel::Lod1 => 1,
+            LodLevel::Lod2 => 2,
+            LodLevel::Lod3 => 3,
+            LodLevel::Lod4 => 4,
+        }
+    }
+
+    /// Reconstructs a level from an index in `0..=4`.
+    #[inline]
+    pub const fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(LodLevel::Lod0),
+            1 => Some(LodLevel::Lod1),
+            2 => Some(LodLevel::Lod2),
+            3 => Some(LodLevel::Lod3),
+            4 => Some(LodLevel::Lod4),
+            _ => None,
+        }
+    }
+
+    /// Short label for status bars and diagnostics.
+    pub const fn label(self) -> &'static str {
+        match self {
+            LodLevel::Lod0 => "LOD0",
+            LodLevel::Lod1 => "LOD1",
+            LodLevel::Lod2 => "LOD2",
+            LodLevel::Lod3 => "LOD3",
+            LodLevel::Lod4 => "LOD4",
+        }
+    }
+}
+
+/// Configuration for the target five-level LOD classifier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetLodConfig {
+    /// Screen-radius boundaries (px) between adjacent levels:
+    /// `[LOD0|LOD1, LOD1|LOD2, LOD2|LOD3, LOD3|LOD4]`.
+    pub thresholds_px: [f32; 4],
+    /// Hysteresis half-width as a fraction of each boundary.
+    pub hysteresis_ratio: f32,
+}
+
+impl Default for TargetLodConfig {
+    fn default() -> Self {
+        Self {
+            thresholds_px: TARGET_LOD_THRESHOLDS_PX,
+            hysteresis_ratio: LOD_HYSTERESIS_RATIO,
+        }
+    }
+}
+
+impl TargetLodConfig {
+    /// Returns a safe copy for classification: invalid thresholds fall back to
+    /// the defaults and hysteresis is clamped to `0.0..=1.0`.
+    fn sanitized(self) -> Self {
+        let thresholds_ok = self
+            .thresholds_px
+            .iter()
+            .all(|threshold| threshold.is_finite() && *threshold > 0.0)
+            && self.thresholds_px.windows(2).all(|pair| pair[0] < pair[1]);
+        let thresholds_px = if thresholds_ok {
+            self.thresholds_px
+        } else {
+            TARGET_LOD_THRESHOLDS_PX
+        };
+        let hysteresis_ratio = if self.hysteresis_ratio.is_finite() {
+            self.hysteresis_ratio.clamp(0.0, 1.0)
+        } else {
+            LOD_HYSTERESIS_RATIO
+        };
+        Self {
+            thresholds_px,
+            hysteresis_ratio,
+        }
+    }
+}
+
+/// Per-cell LOD level memory used to apply hysteresis across frames.
+///
+/// The renderer owns one instance and passes it to
+/// [`build_view_frame_with_lod_state`] or
+/// [`build_view_frame_interpolated_with_lod_state`]. Levels are keyed by the
+/// stable cell id, so the result does not depend on snapshot iteration order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LodState {
+    levels: HashMap<u64, LodLevel>,
+}
+
+impl LodState {
+    /// Creates empty per-cell LOD state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the remembered level for a cell, if any.
+    #[must_use]
+    pub fn level(&self, cell_id: u64) -> Option<LodLevel> {
+        self.levels.get(&cell_id).copied()
+    }
+
+    /// Number of cells with remembered state.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// Returns `true` when no cell state is remembered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.levels.is_empty()
+    }
+
+    /// Drops all remembered levels.
+    pub fn clear(&mut self) {
+        self.levels.clear();
+    }
+
+    /// Drops the remembered level for a single cell.
+    pub fn remove(&mut self, cell_id: u64) -> Option<LodLevel> {
+        self.levels.remove(&cell_id)
+    }
+
+    /// Keeps only cells whose ids are present in `ids`.
+    pub fn retain_ids(&mut self, ids: impl IntoIterator<Item = u64>) {
+        let keep: HashSet<u64> = ids.into_iter().collect();
+        self.levels.retain(|id, _| keep.contains(id));
+    }
+
+    /// Pure classification of a screen radius with optional previous level.
+    ///
+    /// With `previous == None` the nominal thresholds are used (lower bound
+    /// inclusive, matching docs/06 ranges). With a previous level, a level
+    /// change happens only after crossing the boundary widened by
+    /// `config.hysteresis_ratio` (±10% by default).
+    #[must_use]
+    pub fn classify_radius(
+        radius_px: f32,
+        previous: Option<LodLevel>,
+        config: &TargetLodConfig,
+    ) -> LodLevel {
+        let config = config.sanitized();
+        let thresholds = config.thresholds_px;
+        let hysteresis = config.hysteresis_ratio;
+        let radius_px = if radius_px.is_nan() {
+            0.0
+        } else if radius_px == f32::INFINITY {
+            f32::MAX
+        } else if radius_px == f32::NEG_INFINITY {
+            0.0
+        } else {
+            radius_px.max(0.0)
+        };
+
+        let Some(previous) = previous else {
+            let mut index = 0usize;
+            for boundary in thresholds {
+                if radius_px >= boundary {
+                    index += 1;
+                }
+            }
+            return LodLevel::from_index(index).unwrap_or(LodLevel::Lod4);
+        };
+
+        let mut index = previous.index();
+        while index < LodLevel::COUNT - 1 {
+            let upper = thresholds[index] * (1.0 + hysteresis);
+            if radius_px >= upper {
+                index += 1;
+            } else {
+                break;
+            }
+        }
+        while index > 0 {
+            let lower = thresholds[index - 1] * (1.0 - hysteresis);
+            if radius_px <= lower {
+                index -= 1;
+            } else {
+                break;
+            }
+        }
+        LodLevel::from_index(index).unwrap_or(LodLevel::Lod0)
+    }
+
+    /// Updates and returns a cell's level, applying hysteresis from stored
+    /// state.
+    pub fn update(&mut self, cell_id: u64, radius_px: f32, config: &TargetLodConfig) -> LodLevel {
+        let previous = self.level(cell_id);
+        let level = Self::classify_radius(radius_px, previous, config);
+        self.levels.insert(cell_id, level);
+        level
     }
 }
 
@@ -70,6 +303,8 @@ pub struct LodConfig {
     pub pick_slop_px: f32,
     /// Screen-space bucket size (px) for the picking grid.
     pub pick_grid_px: f32,
+    /// Target five-level LOD classification (1.5 / 4 / 12 / 32 px, ±10%).
+    pub target_lod: TargetLodConfig,
 }
 
 impl Default for LodConfig {
@@ -88,6 +323,7 @@ impl Default for LodConfig {
             bond_width_mid_px: 1.0,
             pick_slop_px: 4.0,
             pick_grid_px: 32.0,
+            target_lod: TargetLodConfig::default(),
         }
     }
 }
@@ -135,6 +371,9 @@ pub struct CellInstance {
     pub alpha: f32,
     /// LOD tier.
     pub tier: LodTier,
+    /// Target five-level LOD bucket (nominal thresholds, or hysteresis state
+    /// when rendered with [`LodState`]).
+    pub lod_level: LodLevel,
 }
 
 /// One visible bond, already projected to screen space.
@@ -159,7 +398,8 @@ pub struct BondInstance {
 }
 
 /// A visible field layer descriptor. Raw values stay in the source snapshot at
-/// `layer_index`; this stage only positions and culls the layer.
+/// `layer_index`; this stage only positions and culls the layer and copies its
+/// metadata for legends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldLayerView {
     pub id: u32,
@@ -169,6 +409,22 @@ pub struct FieldLayerView {
     pub width: u16,
     pub height: u16,
     pub opacity: f32,
+    /// Stable field identifier from the simulation field catalog.
+    pub field_id: u16,
+    /// Layer index within the field.
+    pub layer: u16,
+    /// Scalar channel selector (opaque to the renderer).
+    pub channel: u16,
+    /// Human-readable units for legends and tooltips.
+    pub units: String,
+    /// Raw value range of the source values.
+    pub range: FieldRange,
+    /// Display scale mode.
+    pub scale: FieldScale,
+    /// `true` when the field is derived rather than authoritative state.
+    pub derived: bool,
+    /// Simulation tick the layer values belong to.
+    pub tick: u64,
 }
 
 /// The complete render-ready description of one viewport frame.
@@ -215,6 +471,13 @@ impl ViewFrame {
             .map(|index| &self.cells[index])
     }
 
+    /// Finds a visible field layer descriptor by `(field_id, layer)`.
+    pub fn field_layer(&self, field_id: u16, layer: u16) -> Option<&FieldLayerView> {
+        self.field_layers
+            .iter()
+            .find(|view| view.field_id == field_id && view.layer == layer)
+    }
+
     /// Number of cells that survived culling.
     #[inline]
     pub fn visible_cell_count(&self) -> usize {
@@ -250,7 +513,27 @@ pub fn build_view_frame(
     viewport: ViewSize,
     config: &LodConfig,
 ) -> ViewFrame {
-    build_internal(None, snapshot, 1.0, camera, viewport, config)
+    build_internal(None, snapshot, 1.0, camera, viewport, config, None)
+}
+
+/// Builds a view frame for a single snapshot while keeping per-cell target LOD
+/// levels in `lod_state` and applying hysteresis across calls.
+pub fn build_view_frame_with_lod_state(
+    snapshot: &dyn WorldSnapshotLike,
+    camera: &Camera,
+    viewport: ViewSize,
+    config: &LodConfig,
+    lod_state: &mut LodState,
+) -> ViewFrame {
+    build_internal(
+        None,
+        snapshot,
+        1.0,
+        camera,
+        viewport,
+        config,
+        Some(lod_state),
+    )
 }
 
 /// Builds a view frame by linearly interpolating between `previous` and
@@ -267,12 +550,46 @@ pub fn build_view_frame_interpolated(
     viewport: ViewSize,
     config: &LodConfig,
 ) -> ViewFrame {
-    let alpha = if alpha.is_finite() {
+    let alpha = clamp_alpha(alpha);
+    build_internal(
+        Some(previous),
+        current,
+        alpha,
+        camera,
+        viewport,
+        config,
+        None,
+    )
+}
+
+/// Interpolated counterpart of [`build_view_frame_with_lod_state`].
+pub fn build_view_frame_interpolated_with_lod_state(
+    previous: &dyn WorldSnapshotLike,
+    current: &dyn WorldSnapshotLike,
+    alpha: f32,
+    camera: &Camera,
+    viewport: ViewSize,
+    config: &LodConfig,
+    lod_state: &mut LodState,
+) -> ViewFrame {
+    let alpha = clamp_alpha(alpha);
+    build_internal(
+        Some(previous),
+        current,
+        alpha,
+        camera,
+        viewport,
+        config,
+        Some(lod_state),
+    )
+}
+
+fn clamp_alpha(alpha: f32) -> f32 {
+    if alpha.is_finite() {
         alpha.clamp(0.0, 1.0)
     } else {
         1.0
-    };
-    build_internal(Some(previous), current, alpha, camera, viewport, config)
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -283,6 +600,7 @@ fn build_internal(
     camera: &Camera,
     viewport: ViewSize,
     config: &LodConfig,
+    mut lod_state: Option<&mut LodState>,
 ) -> ViewFrame {
     if !viewport.is_valid() {
         return ViewFrame::empty(
@@ -337,9 +655,15 @@ fn build_internal(
         };
 
         if radius_world <= 0.0 || alpha_cell <= 0.0 {
+            if let Some(state) = lod_state.as_mut() {
+                state.remove(cell.id);
+            }
             continue;
         }
         if !world_x.is_finite() || !world_y.is_finite() || !radius_world.is_finite() {
+            if let Some(state) = lod_state.as_mut() {
+                state.remove(cell.id);
+            }
             continue;
         }
 
@@ -352,6 +676,10 @@ fn build_internal(
             LodTier::Mid
         } else {
             LodTier::Far
+        };
+        let lod_level = match lod_state.as_mut() {
+            Some(state) => state.update(cell.id, raw_radius, &config.target_lod),
+            None => LodState::classify_radius(raw_radius, None, &config.target_lod),
         };
 
         let energy_factor = 0.45 + 0.55 * energy;
@@ -397,7 +725,12 @@ fn build_internal(
             glow,
             alpha: alpha_cell.clamp(0.0, 1.0),
             tier,
+            lod_level,
         });
+    }
+
+    if let Some(state) = lod_state.as_mut() {
+        state.retain_ids(current.cells().iter().map(|cell| cell.id));
     }
 
     // Stable id order makes rendering and tests deterministic regardless of the
@@ -552,6 +885,14 @@ fn build_field_layers(
             width: layer.width,
             height: layer.height,
             opacity: layer.opacity.clamp(0.0, 1.0),
+            field_id: layer.field_id,
+            layer: layer.layer,
+            channel: layer.channel,
+            units: layer.units.clone(),
+            range: layer.range,
+            scale: layer.scale,
+            derived: layer.derived,
+            tick: layer.tick,
         });
     }
     if !layers
@@ -567,4 +908,135 @@ fn build_field_layers(
 #[inline]
 pub fn raw_to_world(raw: i32) -> f32 {
     fixed_to_f32(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> TargetLodConfig {
+        TargetLodConfig::default()
+    }
+
+    #[test]
+    fn target_lod_defaults_match_docs() {
+        let cfg = config();
+        assert_eq!(cfg.thresholds_px, [1.5, 4.0, 12.0, 32.0]);
+        assert_eq!(cfg.hysteresis_ratio, 0.10);
+        assert_eq!(LodLevel::COUNT, 5);
+        assert_eq!(LodLevel::Lod0.index(), 0);
+        assert_eq!(LodLevel::Lod4.index(), 4);
+        assert_eq!(LodLevel::from_index(2), Some(LodLevel::Lod2));
+        assert_eq!(LodLevel::from_index(5), None);
+        assert_eq!(LodLevel::Lod3.label(), "LOD3");
+    }
+
+    #[test]
+    fn initial_classification_respects_threshold_boundaries() {
+        let cfg = config();
+        let cases = [
+            (0.0, LodLevel::Lod0),
+            (1.499, LodLevel::Lod0),
+            (1.5, LodLevel::Lod1),
+            (3.999, LodLevel::Lod1),
+            (4.0, LodLevel::Lod2),
+            (11.999, LodLevel::Lod2),
+            (12.0, LodLevel::Lod3),
+            (31.999, LodLevel::Lod3),
+            (32.0, LodLevel::Lod4),
+            (100.0, LodLevel::Lod4),
+        ];
+        for (radius, expected) in cases {
+            assert_eq!(
+                LodState::classify_radius(radius, None, &cfg),
+                expected,
+                "radius {radius}"
+            );
+        }
+    }
+
+    #[test]
+    fn hysteresis_requires_crossing_expanded_boundary() {
+        let cfg = config();
+        // Boundary 4.0 -> hysteresis band [3.6, 4.4].
+        let mut state = LodState::new();
+        assert_eq!(state.update(1, 5.0, &cfg), LodLevel::Lod2);
+        assert_eq!(state.update(1, 4.4, &cfg), LodLevel::Lod2);
+        assert_eq!(state.update(1, 4.0, &cfg), LodLevel::Lod2);
+        assert_eq!(state.update(1, 3.61, &cfg), LodLevel::Lod2);
+        assert_eq!(state.update(1, 3.6, &cfg), LodLevel::Lod1);
+        assert_eq!(state.update(1, 4.0, &cfg), LodLevel::Lod1);
+        assert_eq!(state.update(1, 4.39, &cfg), LodLevel::Lod1);
+        assert_eq!(state.update(1, 4.4, &cfg), LodLevel::Lod2);
+    }
+
+    #[test]
+    fn hysteresis_applies_to_every_boundary() {
+        let cfg = config();
+        for (boundary, lower, upper) in [
+            (1.5_f32, LodLevel::Lod0, LodLevel::Lod1),
+            (4.0, LodLevel::Lod1, LodLevel::Lod2),
+            (12.0, LodLevel::Lod2, LodLevel::Lod3),
+            (32.0, LodLevel::Lod3, LodLevel::Lod4),
+        ] {
+            let upper_edge = boundary * (1.0 + cfg.hysteresis_ratio);
+            let lower_edge = boundary * (1.0 - cfg.hysteresis_ratio);
+
+            let mut state = LodState::new();
+            assert_eq!(state.update(7, boundary - 0.01, &cfg), lower);
+            assert_eq!(state.update(7, boundary, &cfg), lower);
+            assert_eq!(state.update(7, upper_edge, &cfg), upper);
+
+            state.clear();
+            assert_eq!(state.update(7, boundary + 0.01, &cfg), upper);
+            assert_eq!(state.update(7, boundary, &cfg), upper);
+            assert_eq!(state.update(7, lower_edge, &cfg), lower);
+        }
+    }
+
+    #[test]
+    fn hysteresis_can_cross_multiple_levels_and_prunes_state() {
+        let cfg = config();
+        let mut state = LodState::new();
+        assert_eq!(state.update(9, 1.0, &cfg), LodLevel::Lod0);
+        assert_eq!(state.update(9, 40.0, &cfg), LodLevel::Lod4);
+        assert_eq!(state.update(9, 0.5, &cfg), LodLevel::Lod0);
+        assert_eq!(state.update(9, 6.0, &cfg), LodLevel::Lod2);
+        assert_eq!(state.level(9), Some(LodLevel::Lod2));
+        assert_eq!(state.len(), 1);
+        state.retain_ids([1, 2, 3]);
+        assert!(state.is_empty());
+    }
+
+    #[test]
+    fn repeated_classification_is_deterministic() {
+        let cfg = config();
+        let radii = [0.5_f32, 1.7, 2.0, 4.5, 11.0, 15.0, 35.0, 3.7, 4.1, 30.0];
+        let run = || {
+            let mut state = LodState::new();
+            radii
+                .iter()
+                .map(|&radius| state.update(42, radius, &cfg))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn invalid_target_config_falls_back_to_defaults() {
+        let bad = TargetLodConfig {
+            thresholds_px: [4.0, 1.5, 12.0, 32.0],
+            hysteresis_ratio: f32::NAN,
+        };
+        assert_eq!(LodState::classify_radius(1.5, None, &bad), LodLevel::Lod1);
+        assert_eq!(
+            LodState::classify_radius(1.6, Some(LodLevel::Lod0), &bad),
+            LodLevel::Lod0
+        );
+        let upper_edge = 1.5 * (1.0 + LOD_HYSTERESIS_RATIO);
+        assert_eq!(
+            LodState::classify_radius(upper_edge, Some(LodLevel::Lod0), &bad),
+            LodLevel::Lod1
+        );
+    }
 }
