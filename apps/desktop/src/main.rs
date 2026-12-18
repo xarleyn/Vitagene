@@ -12,10 +12,24 @@
 //! only protocol DTOs (`vitagene_protocol::sim`), the scheduler host adapter
 //! and `vitagene_render`.
 
+#[cfg_attr(not(test), allow(dead_code))]
+mod accessibility;
+#[cfg_attr(not(test), allow(dead_code))]
+mod command_palette;
 mod demo_world;
 #[cfg(test)]
 mod desktop_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod game_modes;
+#[cfg(test)]
+mod game_ux_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod i18n;
+#[cfg_attr(not(test), allow(dead_code))]
+mod onboarding;
 mod sim_bridge;
+#[cfg_attr(not(test), allow(dead_code))]
+mod ui_session;
 mod world_viewport;
 
 use std::cell::RefCell;
@@ -46,11 +60,19 @@ use vitagene_render::{
     compute_cell_visual, fixed_to_f32, genome_palette_slot, glow_atlas_png,
 };
 
+use accessibility::{ACCESSIBILITY_SPIKE, STATUS_CUES, cue_for_sim_state};
+use command_palette::{
+    PaletteAction, PaletteContext, PaletteEntry, build_palette_entries, filter_entries,
+    visual_mode_key,
+};
 use demo_world::WORLD_BOUNDS;
+use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
+use i18n::{Language, tr};
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, format_speed,
 };
+use ui_session::{FocusIndicator, FocusRegion, Overlay, PanelId, UiSession};
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
 // Design tokens (docs/06-interface-gpui.md, section 6.6).
@@ -696,6 +718,9 @@ struct VitageneDesktop {
     live_debugger: LiveDebuggerState,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
+    /// UI-local session state: language, layout, onboarding, wizard, palette,
+    /// focus model and visual preferences (never sent to the world).
+    ui: UiSession,
 }
 
 impl VitageneDesktop {
@@ -723,7 +748,8 @@ impl VitageneDesktop {
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let color_mode = CellColorMode::GenomeHash;
+        let ui = UiSession::default();
+        let color_mode = ui.visual.color_mode;
         let shared = Rc::new(RefCell::new(SharedViewport::new()));
         shared.borrow_mut().color_mode = color_mode;
 
@@ -753,6 +779,7 @@ impl VitageneDesktop {
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
             color_mode,
+            ui,
         }
     }
 
@@ -919,7 +946,11 @@ impl VitageneDesktop {
         let bond_overlay = Self::bond_overlay_hud(current.map(|frame| frame.as_ref()));
         Hud {
             status,
-            alpha: self.frames.alpha.clamp(0.0, 1.0),
+            alpha: if self.ui.visual.reduced_motion {
+                1.0
+            } else {
+                self.frames.alpha.clamp(0.0, 1.0)
+            },
             zoom: shared.camera.zoom(),
             center: shared.camera.center(),
             view_w: shared.view_size.width,
@@ -1055,7 +1086,163 @@ impl VitageneDesktop {
 
     fn set_color_mode(&mut self, mode: CellColorMode, cx: &mut Context<Self>) {
         self.color_mode = mode;
+        self.ui.visual.color_mode = mode;
         self.shared.borrow_mut().color_mode = mode;
+        cx.notify();
+    }
+
+    // ----------------------------------------------------------------------
+    // UI session: localization, overlays, palette, onboarding, wizard
+    // ----------------------------------------------------------------------
+
+    fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.ui.set_language(language);
+        cx.notify();
+    }
+
+    fn open_world_wizard(&mut self, cx: &mut Context<Self>) {
+        self.ui.open_overlay(Overlay::WorldWizard);
+        cx.notify();
+    }
+
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.ui.open_overlay(Overlay::Settings);
+        cx.notify();
+    }
+
+    fn toggle_command_palette(&mut self, cx: &mut Context<Self>) {
+        self.ui.toggle_overlay(Overlay::CommandPalette);
+        cx.notify();
+    }
+
+    fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.ui.close_overlay();
+        cx.notify();
+    }
+
+    fn palette_context(&self) -> PaletteContext {
+        let status = self.bridge.status();
+        PaletteContext::new(
+            status.state,
+            status.can_play(),
+            status.can_pause(),
+            status.can_step(),
+            status.pending_any(),
+        )
+    }
+
+    fn palette_entries(&self) -> Vec<PaletteEntry> {
+        build_palette_entries(self.palette_context(), &self.ui.layout, self.ui.language)
+    }
+
+    fn filtered_palette_entries(&self) -> Vec<PaletteEntry> {
+        let entries = self.palette_entries();
+        filter_entries(&entries, &self.ui.palette.query)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Routes palette actions: simulation-affecting commands go through
+    /// `SimBridge`; everything else is UI-session-only. Unavailable entries
+    /// are never executed.
+    fn invoke_palette_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
+        match action {
+            PaletteAction::TogglePlay => {
+                self.ui.close_overlay();
+                self.toggle_play_inner(cx);
+            }
+            PaletteAction::StepOne => {
+                self.ui.close_overlay();
+                self.step_ticks(1, cx);
+            }
+            PaletteAction::FitWorld => {
+                self.ui.close_overlay();
+                self.fit_world_to_bounds(cx);
+            }
+            PaletteAction::ResetZoom => {
+                self.ui.close_overlay();
+                self.reset_zoom(cx);
+            }
+            PaletteAction::OpenSettings => {
+                self.ui.open_overlay(Overlay::Settings);
+                cx.notify();
+            }
+            PaletteAction::OpenWorldWizard => {
+                self.ui.open_overlay(Overlay::WorldWizard);
+                cx.notify();
+            }
+            PaletteAction::ToggleOnboarding => {
+                self.ui.onboarding.toggle();
+                self.ui.close_overlay();
+                cx.notify();
+            }
+            PaletteAction::TogglePanel(panel) => {
+                self.ui.toggle_panel(panel);
+                self.ui.close_overlay();
+                cx.notify();
+            }
+            PaletteAction::SetColorMode(mode) => {
+                self.ui.close_overlay();
+                self.set_color_mode(mode, cx);
+            }
+            PaletteAction::SetLanguage(language) => {
+                self.ui.close_overlay();
+                self.set_language(language, cx);
+            }
+            PaletteAction::ResetLayout => {
+                self.ui.reset_layout();
+                self.ui.close_overlay();
+                cx.notify();
+            }
+            PaletteAction::ResetOnboarding => {
+                self.ui.reset_onboarding();
+                self.ui.close_overlay();
+                cx.notify();
+            }
+            PaletteAction::ToggleReducedMotion => {
+                self.ui.toggle_reduced_motion();
+                self.ui.close_overlay();
+                cx.notify();
+            }
+        }
+    }
+
+    fn invoke_palette_selected(&mut self, cx: &mut Context<Self>) {
+        let entries = self.filtered_palette_entries();
+        if entries.is_empty() {
+            return;
+        }
+        let selected = self
+            .ui
+            .palette
+            .selected
+            .min(entries.len().saturating_sub(1));
+        if entries[selected].is_executable()
+            && let Some(action) = entries[selected].action
+        {
+            self.invoke_palette_action(action, cx);
+        }
+        cx.notify();
+    }
+
+    fn cycle_focus_region(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.ui.cycle_focus(forward);
+        cx.notify();
+    }
+
+    fn reset_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.ui.reset_onboarding();
+        cx.notify();
+    }
+
+    fn reset_layout(&mut self, cx: &mut Context<Self>) {
+        self.ui.reset_layout();
+        cx.notify();
+    }
+
+    fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
+        self.ui.toggle_reduced_motion();
         cx.notify();
     }
 
@@ -2192,10 +2379,107 @@ impl VitageneDesktop {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        let key = event.keystroke.key.as_str();
+        let lower = key.to_ascii_lowercase();
+        // Global UI shortcuts (explicitly whitelisted; other Ctrl shortcuts
+        // remain ignored by the root handler, see desktop_tests).
+        if modifiers.control && !modifiers.alt && !modifiers.platform {
+            if modifiers.shift && lower == "p" {
+                self.toggle_command_palette(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "w" {
+                self.open_world_wizard(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "l" {
+                self.ui.toggle_language();
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            if !modifiers.shift && (key == "," || lower == "comma") {
+                self.open_settings(cx);
+                cx.stop_propagation();
+                return;
+            }
             return;
         }
-        let key = event.keystroke.key.as_str();
+        if modifiers.alt || modifiers.platform {
+            return;
+        }
+        if key == "f1" {
+            self.ui.onboarding.toggle();
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if self.ui.overlay != Overlay::None {
+            match self.ui.overlay {
+                Overlay::CommandPalette => match key {
+                    "escape" => self.close_overlay(cx),
+                    "up" => {
+                        let count = self.filtered_palette_entries().len();
+                        self.ui.palette.clamp_selection(count);
+                        self.ui.palette.move_selection(-1, count);
+                        cx.notify();
+                    }
+                    "down" => {
+                        let count = self.filtered_palette_entries().len();
+                        self.ui.palette.clamp_selection(count);
+                        self.ui.palette.move_selection(1, count);
+                        cx.notify();
+                    }
+                    "enter" => self.invoke_palette_selected(cx),
+                    "backspace" => {
+                        self.ui.palette.backspace();
+                        cx.notify();
+                    }
+                    "space" => {
+                        if !event.is_held {
+                            self.ui.palette.push_char(' ');
+                            cx.notify();
+                        }
+                    }
+                    _ => {
+                        let text = event.keystroke.key_char.as_deref().unwrap_or(key);
+                        if text.chars().count() == 1
+                            && !event.is_held
+                            && let Some(ch) = text.chars().next()
+                        {
+                            self.ui.palette.push_char(ch);
+                            cx.notify();
+                        }
+                    }
+                },
+                Overlay::Settings => {
+                    if key == "escape" {
+                        self.close_overlay(cx);
+                    }
+                }
+                Overlay::WorldWizard => {
+                    if key == "escape" {
+                        self.ui.wizard.active_config_field = None;
+                        self.close_overlay(cx);
+                    } else if self.ui.wizard.step == WizardStep::WorldConfig {
+                        let edit_key = event.keystroke.key_char.as_deref().unwrap_or(key);
+                        if self.ui.wizard.edit_active_field(edit_key) {
+                            cx.notify();
+                        }
+                    }
+                }
+                Overlay::None => {}
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if key == "tab" {
+            self.cycle_focus_region(!modifiers.shift, cx);
+            cx.stop_propagation();
+            return;
+        }
         match key {
             "space" => {
                 if event.is_held {
@@ -2617,7 +2901,10 @@ impl VitageneDesktop {
             .child(label.into())
     }
 
-    fn metric_row(label: &'static str, value: impl Into<SharedString>) -> impl IntoElement {
+    fn metric_row(
+        label: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+    ) -> impl IntoElement {
         div()
             .flex()
             .items_center()
@@ -2631,7 +2918,7 @@ impl VitageneDesktop {
                     .flex_none()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child(label),
+                    .child(label.into()),
             )
             .child(
                 div()
@@ -2644,7 +2931,7 @@ impl VitageneDesktop {
 
     /// Energy row with explicit raw / `u` / `E` units (`1u = 256 raw`,
     /// `1E = 65536 raw`). The bar is the normalized `E` value for display only.
-    fn energy_row(raw: i32) -> impl IntoElement {
+    fn energy_row(lang: Language, raw: i32) -> impl IntoElement {
         let e_value = raw as f32 / 65536.0;
         let u_value = raw as f32 / 256.0;
         let bar_fraction = e_value.clamp(0.0, 1.0);
@@ -2666,7 +2953,7 @@ impl VitageneDesktop {
                             .flex_none()
                             .text_xs()
                             .text_color(rgb(MUTED))
-                            .child("Energy"),
+                            .child(tr(lang, "inspector.energy")),
                     )
                     .child(
                         div()
@@ -2714,37 +3001,12 @@ impl VitageneDesktop {
                 dashed: true,
             };
         }
-        match status.state {
-            SimState::Paused => StateVisual {
-                label,
-                glyph: "‖",
-                color: MUTED,
-                dashed: false,
-            },
-            SimState::Running => StateVisual {
-                label,
-                glyph: "▶",
-                color: TEAL,
-                dashed: false,
-            },
-            SimState::Stepping => StateVisual {
-                label,
-                glyph: "»",
-                color: CYAN,
-                dashed: false,
-            },
-            SimState::Restoring => StateVisual {
-                label,
-                glyph: "↻",
-                color: AMBER,
-                dashed: true,
-            },
-            SimState::Error => StateVisual {
-                label,
-                glyph: "⚠",
-                color: AMBER,
-                dashed: true,
-            },
+        let cue = cue_for_sim_state(status.state);
+        StateVisual {
+            label,
+            glyph: cue.glyph,
+            color: cue.color,
+            dashed: cue.dashed,
         }
     }
 
@@ -2801,6 +3063,7 @@ impl VitageneDesktop {
         }
     }
 
+    #[cfg(test)]
     fn inspector_empty_state(has_frame: bool, total_cells: usize) -> (&'static str, &'static str) {
         if !has_frame {
             (
@@ -2830,7 +3093,7 @@ impl VitageneDesktop {
             return Some(format!(
                 "⚠ ERROR · {} · {} · {retry}",
                 error.code.name(),
-                error.detail
+                i18n::sanitize_display(&error.detail)
             ));
         }
         if status.worker_stopped {
@@ -2848,12 +3111,14 @@ impl VitageneDesktop {
         None
     }
 
+    #[cfg(test)]
     fn empty_world_notice(has_frame: bool, total_cells: usize) -> Option<String> {
         (has_frame && total_cells == 0).then(|| {
             "◇ EMPTY FRAME · SimFrameV1 has 0 cells · nothing to pick or inspect".to_string()
         })
     }
 
+    #[cfg(test)]
     fn hover_status_text(has_frame: bool, total_cells: usize, hover: Option<u64>) -> String {
         if !has_frame {
             "NO FRAME · PICKING UNAVAILABLE".to_string()
@@ -2870,10 +3135,17 @@ impl VitageneDesktop {
     // Layout sections
     // ----------------------------------------------------------------------
 
-    fn top_bar(&self, hud: &Hud) -> impl IntoElement {
+    fn top_bar(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
         let status = &hud.status;
         let state_visual = Self::state_visual(status);
         let source_visual = Self::source_visual(status);
+        let mode = self
+            .ui
+            .session_intent
+            .as_ref()
+            .map(|intent| intent.mode)
+            .unwrap_or(self.ui.wizard.mode);
         let mut state_chip = div()
             .flex()
             .items_center()
@@ -2895,7 +3167,11 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(state_visual.color))
-                    .child(format!("STATE · {}", state_visual.label)),
+                    .child(format!(
+                        "{} · {}",
+                        tr(lang, "top.state"),
+                        state_visual.label
+                    )),
             );
         if state_visual.dashed {
             state_chip = state_chip.border_dashed();
@@ -2954,16 +3230,21 @@ impl VitageneDesktop {
                     )
                     .child(div().text_xs().text_color(rgb(MUTED)).child("//"))
                     .child(div().text_sm().text_color(rgb(TEXT)).child(format!(
-                        "WORLD {} · EPOCH {} · TICK {}",
+                        "{} {} · {} {} · {} {} · {} {}",
+                        tr(lang, "top.world"),
                         world_hex,
+                        tr(lang, "top.epoch"),
                         status.world_epoch.unwrap_or(0),
-                        status.tick
+                        tr(lang, "top.tick"),
+                        status.tick,
+                        tr(lang, "top.mode"),
+                        mode.canonical_name(),
                     )))
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(MUTED))
-                            .child("ARTIFICIAL LIFE SANDBOX"),
+                            .child(tr(lang, "app.subtitle")),
                     ),
             )
             .child(
@@ -2971,6 +3252,41 @@ impl VitageneDesktop {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(Self::compact_button(
+                        "open-world-wizard",
+                        tr(lang, "btn.new_world"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.open_world_wizard(cx),
+                    ))
+                    .child(Self::compact_button(
+                        "open-command-palette",
+                        tr(lang, "btn.palette"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.toggle_command_palette(cx),
+                    ))
+                    .child(Self::compact_button(
+                        "open-settings",
+                        tr(lang, "btn.settings"),
+                        self.ui.overlay == Overlay::Settings,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.open_settings(cx),
+                    ))
+                    .child(Self::compact_button(
+                        "toggle-onboarding",
+                        tr(lang, "btn.guide"),
+                        !self.ui.onboarding.dismissed,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| {
+                            this.ui.onboarding.toggle();
+                            cx.notify();
+                        },
+                    ))
                     .child(state_chip)
                     .child(source_chip)
                     .child(
@@ -3028,6 +3344,7 @@ impl VitageneDesktop {
     }
 
     fn viewport_area(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
         let element = WorldViewport::new(
             Rc::clone(&self.shared),
             Arc::clone(&self.frames.previous_snapshot),
@@ -3048,13 +3365,16 @@ impl VitageneDesktop {
         let source_visual = Self::source_visual(&hud.status);
         let source_line = if synthetic {
             format!(
-                "{} SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · FALLBACK",
-                source_visual.glyph
+                "{} {}",
+                source_visual.glyph,
+                tr(lang, "viewport.source_synthetic")
             )
         } else {
             format!(
-                "{} LIVE · {} · SimFrameV1 FULL",
-                source_visual.glyph, hud.status.source_label
+                "{} · {} · {}",
+                source_visual.glyph,
+                tr(lang, "viewport.source_live"),
+                hud.status.source_label
             )
         };
         let mut top_left = Self::overlay_chip()
@@ -3068,7 +3388,7 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(CYAN))
-                    .child("WORLD VIEWPORT · SIMBRIDGE PROTOCOL"),
+                    .child(tr(lang, "viewport.title")),
             )
             .child(
                 div()
@@ -3082,16 +3402,17 @@ impl VitageneDesktop {
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .child(if !hud.has_frame {
-                        "WAITING FOR FIRST SimFrameV1 FULL FRAME…".to_string()
-                    } else if hud.total_cells == 0 {
-                        format!(
-                            "0 cells · {bond_count} bonds · Full SimFrameV1 @ {} Hz target · α {:.2}",
-                            DEFAULT_FRAME_RATE_HZ, hud.alpha
-                        )
+                        tr(lang, "viewport.waiting")
                     } else {
                         format!(
-                            "{cell_count} cells · {bond_count} bonds · Full SimFrameV1 @ {} Hz target · α {:.2}",
-                            DEFAULT_FRAME_RATE_HZ, hud.alpha
+                            "{} {} · {} {} · {}",
+                            cell_count,
+                            tr(lang, "unit.cells"),
+                            bond_count,
+                            tr(lang, "unit.bonds"),
+                            tr(lang, "viewport.target")
+                                .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
+                                .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
                         )
                     }),
             );
@@ -3101,14 +3422,19 @@ impl VitageneDesktop {
         if let Some(error) = Self::bridge_error_notice(&hud.status) {
             top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
         }
-        if let Some(empty) = Self::empty_world_notice(hud.has_frame, hud.total_cells) {
-            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(empty));
+        if hud.has_frame && hud.total_cells == 0 {
+            top_left = top_left.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(tr(lang, "viewport.empty_notice")),
+            );
         }
 
         let field_status_short = if hud.field_overlay.available {
             format!("✓ {}", hud.field_overlay.status)
         } else {
-            "◇ FIELD OVERLAYS UNAVAILABLE · see inspector".to_string()
+            tr(lang, "viewport.field_unavailable")
         };
         let top_right = Self::overlay_chip()
             .absolute()
@@ -3118,19 +3444,20 @@ impl VitageneDesktop {
             .flex_col()
             .items_end()
             .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child(format!("ZOOM {:.2}×", hud.zoom)),
-            )
+            .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
+                "{} {:.2}×",
+                tr(lang, "viewport.zoom"),
+                hud.zoom
+            )))
             .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "VISIBLE {visible} · LOD N {near} / M {mid} / F {far}"
+                "{} {visible} · LOD N {near} / M {mid} / F {far}",
+                tr(lang, "viewport.visible")
             )))
             .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
-                "VISUAL {} {} · palette v{}",
+                "{} {} {} · palette v{}",
+                tr(lang, "viewport.visual"),
                 hud.color_mode.glyph(),
-                hud.color_mode.label(),
+                tr(lang, visual_mode_key(hud.color_mode)),
                 CELL_PALETTE_VERSION
             )))
             .child(
@@ -3154,14 +3481,22 @@ impl VitageneDesktop {
             .gap_1()
             .text_xs()
             .text_color(rgb(MUTED))
-            .child(
-                "LMB click — select · Ctrl+LMB — deselect cell · Space+drag / MMB drag — pan · wheel — zoom to cursor · Ctrl+wheel — fine zoom",
-            )
-            .child(
-                "F — focus selection · Home — fit world · 0 — reset zoom · Esc — clear selection · Arrows — pan · Space — play/pause",
-            );
+            .child(tr(lang, "viewport.controls_mouse"))
+            .child(tr(lang, "viewport.controls_keys"));
 
-        let hover_text = Self::hover_status_text(hud.has_frame, hud.total_cells, hud.hover);
+        let hover_text = if !hud.has_frame {
+            tr(lang, "viewport.no_frame")
+        } else if hud.total_cells == 0 {
+            tr(lang, "viewport.empty_frame")
+        } else if let Some(id) = hud.hover {
+            format!(
+                "{} #{id} · {}",
+                tr(lang, "viewport.hover_cell"),
+                tr(lang, "viewport.click_select")
+            )
+        } else {
+            tr(lang, "viewport.pick_ready")
+        };
         let hover_border = if hud.hover.is_some() {
             rgb(CYAN)
         } else {
@@ -3211,7 +3546,7 @@ impl VitageneDesktop {
                         )
                         .child(Self::pill_button(
                             "resync-banner",
-                            "RESYNC KEYFRAME",
+                            tr(lang, "viewport.resync"),
                             false,
                             AMBER,
                             cx,
@@ -3304,9 +3639,9 @@ impl VitageneDesktop {
         let status = &hud.status;
         let running = status.state == SimState::Running;
         let play_label = if running {
-            "PAUSE [SPACE]"
+            tr(self.ui.language, "timeline.pause")
         } else {
-            "PLAY [SPACE]"
+            tr(self.ui.language, "timeline.play")
         };
         let speed_label = format_speed(status.speed_numerator, status.speed_denominator);
         let summary = samples.last().copied();
@@ -3355,8 +3690,9 @@ impl VitageneDesktop {
             })
             .collect();
 
+        let lang = self.ui.language;
         div()
-            .h(px(148.0))
+            .h(px(self.ui.layout.timeline_height))
             .flex_none()
             .flex()
             .flex_col()
@@ -3380,13 +3716,13 @@ impl VitageneDesktop {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(CYAN))
-                                    .child("POPULATION · FRAME SUMMARY (CELLS/BONDS) · SIMFRAMEV1"),
+                                    .child(tr(lang, "panel.timeline")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(AMBER))
-                                    .child("NO ANALYTICS QUERY IN V1"),
+                                    .child(tr(lang, "timeline.no_analytics")),
                             ),
                     )
                     .child(
@@ -3413,7 +3749,7 @@ impl VitageneDesktop {
                             )
                             .child(Self::compact_button(
                                 "step-one",
-                                "STEP +1",
+                                tr(lang, "timeline.step"),
                                 false,
                                 CYAN,
                                 cx,
@@ -3433,7 +3769,12 @@ impl VitageneDesktop {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(div().text_xs().text_color(rgb(MUTED)).child("SPEED"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED))
+                                    .child(tr(lang, "timeline.speed")),
+                            )
                             .children(speed_buttons),
                     )
                     .child(
@@ -3447,19 +3788,135 @@ impl VitageneDesktop {
             .child(chart)
     }
 
+    fn onboarding_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let collapsed = self.ui.layout.is_collapsed(PanelId::Onboarding);
+        if !self.ui.onboarding.is_visible(collapsed) {
+            return None;
+        }
+        let lang = self.ui.language;
+        let state = &self.ui.onboarding;
+        let step = state.step();
+        let (index, total) = state.progress();
+        let mut panel = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .bg(rgb(0x081520))
+            .border_b_1()
+            .border_color(rgb(CYAN))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(format!(
+                                "{} · {} {}/{}",
+                                tr(lang, "onboarding.title"),
+                                tr(lang, "onboarding.progress"),
+                                index,
+                                total
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Self::compact_button(
+                                "onboarding-prev",
+                                tr(lang, "onboarding.prev"),
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _window, cx| {
+                                    this.ui.onboarding.back();
+                                    cx.notify();
+                                },
+                            ))
+                            .child(Self::compact_button(
+                                "onboarding-next",
+                                tr(lang, "onboarding.next"),
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _window, cx| {
+                                    this.ui.onboarding.advance();
+                                    cx.notify();
+                                },
+                            ))
+                            .child(Self::compact_button(
+                                "onboarding-dismiss",
+                                tr(lang, "onboarding.dismiss"),
+                                false,
+                                AMBER,
+                                cx,
+                                |this, _window, cx| {
+                                    this.ui.onboarding.dismiss();
+                                    cx.notify();
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT))
+                    .child(tr(lang, step.title_key())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.0))
+                    .text_color(rgb(TEXT))
+                    .child(tr(lang, step.body_key())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "onboarding.note")),
+            );
+        if state.finished {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEAL))
+                    .child(format!("✓ {}", tr(lang, "onboarding.done"))),
+            );
+        }
+        Some(panel)
+    }
+
     fn center_column(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let mut column = div()
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(self.viewport_area(hud, cx))
-            .child(self.timeline(hud, cx))
+            .child(self.viewport_area(hud, cx));
+        if let Some(banner) = self.onboarding_banner(cx) {
+            column = column.child(banner);
+        }
+        if !self.ui.layout.is_collapsed(PanelId::Timeline) {
+            column = column.child(self.timeline(hud, cx));
+        }
+        column
     }
 
     fn inspector_selected(&self, view: &SelectedView, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         let cell = &view.cell;
         let details = view.details.as_ref();
         let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
@@ -3506,25 +3963,25 @@ impl VitageneDesktop {
         let reference = &view.state.reference;
 
         let mut metrics = div().flex().flex_col().flex_none();
-        metrics = metrics.child(Self::energy_row(energy_raw));
+        metrics = metrics.child(Self::energy_row(lang, energy_raw));
         metrics = metrics.child(Self::metric_row(
-            "Position",
+            tr(lang, "inspector.position"),
             format!("x {x:+.3} · y {y:+.3} u"),
         ));
         metrics = metrics.child(Self::metric_row(
-            "Position raw",
+            tr(lang, "inspector.position_raw"),
             format!("x {x_raw} · y {y_raw}"),
         ));
         metrics = metrics.child(Self::metric_row(
-            "Radius",
+            tr(lang, "inspector.radius"),
             format!("{radius:.3} u · raw {radius_raw}"),
         ));
         metrics = metrics.child(Self::metric_row(
-            "Velocity",
+            tr(lang, "inspector.velocity"),
             format!("vx {vx:+.3} · vy {vy:+.3}"),
         ));
         metrics = metrics.child(Self::metric_row(
-            "Velocity raw",
+            tr(lang, "inspector.velocity_raw"),
             format!("vx {vx_raw} · vy {vy_raw}"),
         ));
 
@@ -3536,7 +3993,7 @@ impl VitageneDesktop {
                     short_hex(&d.details.genome.digest.to_hex(), 16)
                 )
             })
-            .unwrap_or_else(|| "Unavailable (GetCell pending/stale)".to_string());
+            .unwrap_or_else(|| tr(lang, "inspector.genome_unavailable"));
         let integrity_text = details
             .map(|d| {
                 format!(
@@ -3545,19 +4002,31 @@ impl VitageneDesktop {
                     d.details.integrity_q16_16
                 )
             })
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let age_text = details
-            .map(|d| format!("{} ticks", d.details.age_ticks))
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .map(|d| format!("{} {}", d.details.age_ticks, tr(lang, "unit.ticks")))
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let birth_depth_text = details
             .map(|d| d.details.birth_depth.to_string())
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let orientation_text = details
-            .map(|d| format!("raw {} · not tracked in v1", d.details.orientation_q16_16))
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .map(|d| {
+                tr(lang, "inspector.not_tracked").replacen(
+                    "{}",
+                    &d.details.orientation_q16_16.to_string(),
+                    1,
+                )
+            })
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let phenotype_text = details
-            .map(|d| format!("raw {} · not evaluated in v1", d.details.phenotype_q16_16))
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .map(|d| {
+                tr(lang, "inspector.not_evaluated").replacen(
+                    "{}",
+                    &d.details.phenotype_q16_16.to_string(),
+                    1,
+                )
+            })
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let bonds_details_text = details
             .map(|d| {
                 if d.details.bond_ids.is_empty() {
@@ -3583,7 +4052,7 @@ impl VitageneDesktop {
                     )
                 }
             })
-            .unwrap_or_else(|| "Unavailable".to_string());
+            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
         let mut get_cell_metrics = div()
             .flex()
             .flex_col()
@@ -3594,16 +4063,37 @@ impl VitageneDesktop {
                     .text_color(rgb(CYAN))
                     .child("GETCELL · CELLDETAILSV1"),
             )
-            .child(Self::metric_row("Query", view.query_note.clone()))
-            .child(Self::metric_row("Genome ref", genome_text))
-            .child(Self::metric_row("Integrity (Q16.16)", integrity_text))
-            .child(Self::metric_row("Age", age_text))
-            .child(Self::metric_row("Birth depth", birth_depth_text))
-            .child(Self::metric_row("Orientation", orientation_text))
-            .child(Self::metric_row("Phenotype", phenotype_text))
-            .child(Self::metric_row("Bonds (GetCell)", bonds_details_text));
+            .child(Self::metric_row(
+                tr(lang, "inspector.query"),
+                view.query_note.clone(),
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.genome_ref"),
+                genome_text,
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.integrity"),
+                integrity_text,
+            ))
+            .child(Self::metric_row(tr(lang, "inspector.age"), age_text))
+            .child(Self::metric_row(
+                tr(lang, "inspector.birth_depth"),
+                birth_depth_text,
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.orientation"),
+                orientation_text,
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.phenotype"),
+                phenotype_text,
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.bonds_getcell"),
+                bonds_details_text,
+            ));
         get_cell_metrics = get_cell_metrics.child(Self::metric_row(
-            "Omitted v1 data",
+            tr(lang, "inspector.omitted"),
             "VM registers/trace, resources, sensors, organism",
         ));
         if let Some(error_text) = &view.query_error {
@@ -3626,35 +4116,36 @@ impl VitageneDesktop {
                     .child("SIMFRAMEV1 · FRAME CELL"),
             )
             .child(Self::metric_row(
-                "Kind / visual flags",
+                tr(lang, "inspector.kind_flags"),
                 format!("kind {} · flags 0x{:04X}", cell.kind, cell.visual_flags),
             ))
             .child(Self::metric_row(
-                "Phenotype color / render",
+                tr(lang, "inspector.phenotype_render"),
                 format!(
                     "idx {} · render_id {}",
                     cell.phenotype_color_index, cell.render_id
                 ),
             ))
             .child(Self::metric_row(
-                "Bonds (frame snapshot)",
+                tr(lang, "inspector.bonds_frame"),
                 format!("{}", view.bond_count),
             ));
         let lod_text = match (view.view_tier, view.view_visible) {
             (Some(tier), true) => format!("{} · visible", tier.label()),
             _ => "culled / off-screen".to_string(),
         };
-        frame_metrics = frame_metrics.child(Self::metric_row("View LOD", lod_text));
+        frame_metrics =
+            frame_metrics.child(Self::metric_row(tr(lang, "inspector.view_lod"), lod_text));
         frame_metrics = frame_metrics.child(Self::metric_row(
-            "Unavailable (v1 gaps)",
+            tr(lang, "inspector.unavailable_gaps"),
             "Resources N/F/B/M/X · VM/trace · Sensors · Organism",
         ));
 
         let snapshot_line = if let Some(d) = details {
             let relation = if d.matches_current {
-                "matches live frame"
+                tr(lang, "inspector.matches_live")
             } else {
-                "cached snapshot; frame advanced"
+                tr(lang, "inspector.cached")
             };
             format!(
                 "GetCell #{} · tick {} · rev {} · epoch {} · {}",
@@ -3683,13 +4174,13 @@ impl VitageneDesktop {
         let current_line = match (view.current_tick, view.current_revision) {
             (Some(tick), Some(revision)) => {
                 let presence = if view.current_present {
-                    "alive in current frame"
+                    tr(lang, "inspector.alive")
                 } else {
-                    "NOT PRESENT in current frame"
+                    tr(lang, "inspector.not_present")
                 };
                 format!("tick {tick} · rev {revision} · {presence}")
             }
-            _ => "no current frame".to_string(),
+            _ => tr(lang, "inspector.no_current_frame"),
         };
 
         div()
@@ -3712,7 +4203,11 @@ impl VitageneDesktop {
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(TEXT))
-                                    .child(format!("CELL #{}", reference.cell_id)),
+                                    .child(format!(
+                                        "{} #{}",
+                                        tr(lang, "inspector.cell"),
+                                        reference.cell_id
+                                    )),
                             ),
                     )
                     .child(status_chip)
@@ -3731,7 +4226,12 @@ impl VitageneDesktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_xs().text_color(rgb(CYAN)).child("SNAPSHOT"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "inspector.snapshot")),
+                    )
                     .child(div().text_xs().text_color(rgb(TEXT)).child(snapshot_line))
                     .child(div().text_xs().text_color(rgb(MUTED)).child(identity_line))
                     .child(
@@ -3752,7 +4252,7 @@ impl VitageneDesktop {
                     .gap_2()
                     .child(Self::pill_button(
                         "focus-selection",
-                        "FOCUS [F]",
+                        tr(lang, "inspector.focus_button"),
                         false,
                         CYAN,
                         cx,
@@ -3760,7 +4260,7 @@ impl VitageneDesktop {
                     ))
                     .child(Self::pill_button(
                         "clear-selection",
-                        "CLEAR [ESC]",
+                        tr(lang, "inspector.clear_button"),
                         false,
                         CYAN,
                         cx,
@@ -3769,7 +4269,8 @@ impl VitageneDesktop {
             )
     }
 
-    fn inspector_unavailable() -> Div {
+    fn inspector_unavailable(lang: Language) -> Div {
+        let unavailable = tr(lang, "inspector.unavailable_short");
         div()
             .flex()
             .flex_col()
@@ -3778,18 +4279,28 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(CYAN))
-                    .child("UNAVAILABLE IN V1"),
+                    .child(tr(lang, "inspector.unavailable_title")),
             )
-            .child(Self::metric_row("Resources N/F/B/M/X", "Unavailable"))
-            .child(Self::metric_row("VM / registers / trace", "Unavailable"))
-            .child(Self::metric_row("Sensors / ActionResolution", "Unavailable"))
-            .child(Self::metric_row("Organism", "Unavailable"))
-            .child(div().text_xs().text_color(rgb(MUTED)).child(
-                "Not zero: select a cell for GetCell (genome ref, integrity, age, birth depth, bonds); GetCellVm/trace/organism are not in v1.",
+            .child(Self::metric_row("Resources N/F/B/M/X", unavailable.clone()))
+            .child(Self::metric_row(
+                "VM / registers / trace",
+                unavailable.clone(),
             ))
+            .child(Self::metric_row(
+                "Sensors / ActionResolution",
+                unavailable.clone(),
+            ))
+            .child(Self::metric_row("Organism", unavailable))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "inspector.unavailable_note")),
+            )
     }
 
     fn visual_encoding_panel(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         let mode = hud.color_mode;
         let mut panel = div()
             .flex()
@@ -3807,7 +4318,7 @@ impl VitageneDesktop {
                         div()
                             .text_xs()
                             .text_color(rgb(CYAN))
-                            .child("VISUAL ENCODING · UI-LOCAL"),
+                            .child(tr(lang, "panel.visual_encoding")),
                     )
                     .child(
                         div()
@@ -3843,9 +4354,9 @@ impl VitageneDesktop {
         if let Some(style) = &hud.selected_visual {
             let status_color = if style.available { TEAL } else { AMBER };
             let status_label = if style.available {
-                "AVAILABLE"
+                tr(lang, "visual.available")
             } else {
-                "UNAVAILABLE"
+                tr(lang, "visual.unavailable")
             };
             let mut style_chip = div()
                 .flex()
@@ -3888,16 +4399,16 @@ impl VitageneDesktop {
                 )
                 .child(style_chip)
                 .child(Self::metric_row(
-                    "Mode",
-                    format!("{} {}", style.glyph, style.mode.label()),
+                    tr(lang, "visual.mode_label"),
+                    format!("{} {}", style.glyph, tr(lang, visual_mode_key(style.mode))),
                 ))
                 .child(Self::metric_row(
-                    "Palette / pattern",
+                    tr(lang, "visual.palette_pattern"),
                     format!("v{} · {}", style.palette_version, style.pattern.label()),
                 ));
             if let Some(secondary_label) = &style.secondary_label {
                 panel = panel.child(Self::metric_row(
-                    "Secondary channel",
+                    tr(lang, "visual.secondary"),
                     format!(
                         "{} · {}",
                         style.secondary_glyph.unwrap_or("◇"),
@@ -3906,18 +4417,21 @@ impl VitageneDesktop {
                 ));
             }
             if let Some(reason) = style.unavailable_reason {
-                panel = panel.child(Self::metric_row("Unavailable reason", reason));
+                panel = panel.child(Self::metric_row(
+                    tr(lang, "visual.unavailable_reason"),
+                    reason,
+                ));
             }
         } else {
             panel = panel.child(Self::metric_row(
-                "Selected cell",
-                "none — click a cell to compute its visual style",
+                tr(lang, "visual.selected_cell"),
+                tr(lang, "visual.no_selection_hint"),
             ));
         }
 
         let lifecycle = CellLifecycleStatus::Unknown;
         panel = panel.child(Self::metric_row(
-            "Lifecycle status",
+            tr(lang, "visual.lifecycle"),
             format!(
                 "{} {} · pattern {}",
                 lifecycle.glyph(),
@@ -3964,10 +4478,12 @@ impl VitageneDesktop {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(LINE))
-                .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
-                    "FIELD OVERLAYS · LIMIT 1–{}",
-                    MAX_FIELD_OVERLAY_LAYERS
-                )))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(CYAN))
+                        .child(tr(lang, "visual.field_overlays")),
+                )
                 .child(field_chip)
                 .child(
                     div()
@@ -4041,10 +4557,13 @@ impl VitageneDesktop {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(LINE))
-                .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
-                    "BONDS · SIGNALS · TRANSPORT · {} bond(s)",
-                    hud.bond_overlay.bond_count
-                )))
+                .child(div().text_xs().text_color(rgb(CYAN)).child(
+                    tr(lang, "visual.bonds").replacen(
+                        "{}",
+                        &hud.bond_overlay.bond_count.to_string(),
+                        1,
+                    ),
+                ))
                 .child(
                     div()
                         .text_xs()
@@ -4067,6 +4586,7 @@ impl VitageneDesktop {
     }
 
     fn genome_viewer_panel(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         let state = &self.genome_view;
         let mut panel = div()
             .flex()
@@ -4079,48 +4599,65 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(CYAN))
-                    .child("GENOME VIEWER · READ-ONLY"),
+                    .child(tr(lang, "panel.genome_viewer")),
             );
         if let Some(genome) = &state.genome {
             panel = panel
                 .child(Self::metric_row(
-                    "Genome digest",
+                    tr(lang, "genome.digest"),
                     short_hex(&genome.digest.to_hex(), 24),
                 ))
                 .child(Self::metric_row(
-                    "ISA / VGEN",
+                    tr(lang, "genome.isa_vgen"),
                     format!("ISA v{} · VGEN v1", genome.isa_version),
                 ));
         } else {
-            panel = panel.child(Self::metric_row("Genome", "Unavailable"));
-
-            panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(
-                "Select a cell: GetCell provides GenomeRefV1; GetGenome/DisassembleGenome then load the read-only view.",
+            panel = panel.child(Self::metric_row(
+                "Genome",
+                tr(lang, "inspector.unavailable_short"),
             ));
+
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "genome.select_hint")),
+            );
         }
         if state.pending_genome_request.is_some() {
-            panel = panel.child(Self::metric_row("GetGenome", "pending…"));
+            panel = panel.child(Self::metric_row("GetGenome", tr(lang, "genome.pending")));
         } else if let Some(len) = state.bytes_len {
             panel = panel
-                .child(Self::metric_row("VGEN bytes", format!("{len} bytes")))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT))
-                        .child(format!("Raw hex: {}", state.bytes_preview)),
-                );
+                .child(Self::metric_row(
+                    tr(lang, "genome.vgen_bytes"),
+                    tr(lang, "genome.bytes").replacen("{}", &len.to_string(), 1),
+                ))
+                .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
+                    "{}: {}",
+                    tr(lang, "genome.raw_hex"),
+                    state.bytes_preview
+                )));
         } else if state.genome.is_some() {
-            panel = panel.child(Self::metric_row("VGEN bytes", "Unavailable"));
+            panel = panel.child(Self::metric_row(
+                tr(lang, "genome.vgen_bytes"),
+                tr(lang, "inspector.unavailable_short"),
+            ));
         }
         if state.pending_disassembly_request.is_some() {
-            panel = panel.child(Self::metric_row("Disassembly", "pending…"));
+            panel = panel.child(Self::metric_row(
+                tr(lang, "genome.disassembly"),
+                tr(lang, "genome.pending"),
+            ));
         } else if state.instructions.is_empty() {
             if state.genome.is_some() {
-                panel = panel.child(Self::metric_row("Disassembly", "Unavailable"));
+                panel = panel.child(Self::metric_row(
+                    tr(lang, "genome.disassembly"),
+                    tr(lang, "inspector.unavailable_short"),
+                ));
             }
         } else {
             panel = panel.child(Self::metric_row(
-                "Disassembly",
+                tr(lang, "genome.disassembly"),
                 format!("{} instructions", state.instructions.len()),
             ));
             let shown = state
@@ -4139,11 +4676,13 @@ impl VitageneDesktop {
                 .collect::<Vec<_>>();
             panel = panel.child(div().flex().flex_col().gap_1().children(shown));
             if state.instructions.len() > MAX_GENOME_INSTRUCTIONS_SHOWN {
-                panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                    "showing first {} of {} instructions",
-                    MAX_GENOME_INSTRUCTIONS_SHOWN,
-                    state.instructions.len()
-                )));
+                panel = panel.child(
+                    div().text_xs().text_color(rgb(MUTED)).child(
+                        tr(lang, "genome.showing_instructions")
+                            .replacen("{}", &MAX_GENOME_INSTRUCTIONS_SHOWN.to_string(), 1)
+                            .replacen("{}", &state.instructions.len().to_string(), 1),
+                    ),
+                );
             }
         }
         if let Some(error) = &state.last_error {
@@ -4154,6 +4693,7 @@ impl VitageneDesktop {
     }
 
     fn live_debugger_panel(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         let debug = &self.live_debugger;
         let selected = self.selected_cell_id();
         let mut panel = div()
@@ -4167,13 +4707,13 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(CYAN))
-                    .child("LIVE DEBUGGER · SELECTED CELL"),
+                    .child(tr(lang, "panel.live_debugger")),
             )
             .child(Self::metric_row(
-                "Selected cell",
+                tr(lang, "debugger.selected_cell"),
                 selected
-                    .map(|id| format!("cell {id}"))
-                    .unwrap_or_else(|| "none".to_string()),
+                    .map(|id| format!("{} {id}", tr(lang, "debugger.cell")))
+                    .unwrap_or_else(|| tr(lang, "debugger.none")),
             ));
         let mode_buttons = TraceMode::ALL
             .into_iter()
@@ -4197,11 +4737,16 @@ impl VitageneDesktop {
                 .flex_wrap()
                 .items_center()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(MUTED)).child("Trace mode"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(tr(lang, "debugger.trace_mode")),
+                )
                 .children(mode_buttons)
                 .child(Self::compact_button(
                     "trace-clear",
-                    "CLEAR TRACE",
+                    tr(lang, "debugger.clear_trace"),
                     false,
                     AMBER,
                     cx,
@@ -4215,40 +4760,49 @@ impl VitageneDesktop {
                 sub.capacity,
                 debug.dropped_count
             ),
-            (None, TraceMode::Off) => "off · scheduler trace_capacity = 0".to_string(),
-            (None, _) => "no subscription (select a cell; pending…)".to_string(),
+            (None, TraceMode::Off) => tr(lang, "debugger.subscription_off"),
+            (None, _) => tr(lang, "debugger.subscription_pending"),
         };
-        panel = panel.child(Self::metric_row("Trace", subscription_text));
+        panel = panel.child(Self::metric_row(
+            tr(lang, "debugger.trace"),
+            subscription_text,
+        ));
         if let Some(dropped) = &debug.last_trace_dropped {
-            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                "TRACE DROPPED · sub {} · total dropped {} · oldest available seq {}",
-                dropped.subscription_id.as_u64(),
-                dropped.dropped_count,
-                dropped.oldest_available_sequence
-            )));
+            panel = panel.child(
+                div().text_xs().text_color(rgb(AMBER)).child(
+                    tr(lang, "debugger.trace_dropped")
+                        .replacen("{}", &dropped.subscription_id.as_u64().to_string(), 1)
+                        .replacen("{}", &dropped.dropped_count.to_string(), 1)
+                        .replacen("{}", &dropped.oldest_available_sequence.to_string(), 1),
+                ),
+            );
         }
         if let Some(hit) = &debug.last_breakpoint_hit {
-            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                "BREAKPOINT HIT · bp #{} · cell {} · gene {} · ip {} · tick {}",
-                hit.breakpoint_id.as_u64(),
-                hit.cell_id,
-                hit.gene_index,
-                hit.ip,
-                hit.hit_tick
-            )));
+            panel = panel.child(
+                div().text_xs().text_color(rgb(AMBER)).child(
+                    tr(lang, "debugger.breakpoint_hit")
+                        .replacen("{}", &hit.breakpoint_id.as_u64().to_string(), 1)
+                        .replacen("{}", &hit.cell_id.to_string(), 1)
+                        .replacen("{}", &hit.gene_index.to_string(), 1)
+                        .replacen("{}", &hit.ip.to_string(), 1)
+                        .replacen("{}", &hit.hit_tick.to_string(), 1),
+                ),
+            );
         }
         if let Some(error) = &debug.last_error {
             panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(error.clone()));
         }
 
         let entries_view = if debug.mode == TraceMode::Off {
-            div().text_xs().text_color(rgb(MUTED)).child(
-                "Trace off: no SubscribeTrace subscription; unobserved cells keep VM trace_capacity = 0.",
-            )
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(tr(lang, "debugger.trace_off_note"))
         } else if debug.entries.is_empty() {
-            div().text_xs().text_color(rgb(MUTED)).child(
-                "No committed trace entries yet (trace is captured only at completed tick boundaries).",
-            )
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(tr(lang, "debugger.entries_empty"))
         } else {
             let rows = debug
                 .entries
@@ -4289,11 +4843,13 @@ impl VitageneDesktop {
                 .collect::<Vec<_>>();
             let mut list = div().flex().flex_col().gap_1().children(rows);
             if debug.entries.len() > MAX_TRACE_ENTRIES_SHOWN {
-                list = list.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                    "showing first {} of {} entries",
-                    MAX_TRACE_ENTRIES_SHOWN,
-                    debug.entries.len()
-                )));
+                list = list.child(
+                    div().text_xs().text_color(rgb(MUTED)).child(
+                        tr(lang, "debugger.showing_entries")
+                            .replacen("{}", &MAX_TRACE_ENTRIES_SHOWN.to_string(), 1)
+                            .replacen("{}", &debug.entries.len().to_string(), 1),
+                    ),
+                );
             }
             list
         };
@@ -4302,12 +4858,13 @@ impl VitageneDesktop {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(format!("Trace entries ({})", debug.entries.len())),
-                )
+                .child(div().text_xs().text_color(rgb(MUTED)).child(
+                    tr(lang, "debugger.entries_count").replacen(
+                        "{}",
+                        &debug.entries.len().to_string(),
+                        1,
+                    ),
+                ))
                 .child(entries_view),
         );
 
@@ -4346,11 +4903,16 @@ impl VitageneDesktop {
                 .flex_wrap()
                 .items_center()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(MUTED)).child("Breakpoints"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(tr(lang, "debugger.breakpoints")),
+                )
                 .children(bp_buttons)
                 .child(Self::compact_button(
                     "bp-clear",
-                    "CLEAR BPS",
+                    tr(lang, "debugger.clear_bps"),
                     false,
                     AMBER,
                     cx,
@@ -4362,7 +4924,7 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child("No breakpoints (all 7 v1 kinds are cell-scoped)."),
+                    .child(tr(lang, "debugger.no_bps")),
             );
         } else {
             let rows = debug
@@ -4383,7 +4945,7 @@ impl VitageneDesktop {
                         )))
                         .child(Self::compact_button(
                             "bp-remove-row",
-                            "REMOVE",
+                            tr(lang, "debugger.remove"),
                             false,
                             AMBER,
                             cx,
@@ -4397,20 +4959,25 @@ impl VitageneDesktop {
             div()
                 .text_xs()
                 .text_color(rgb(CYAN))
-                .child("UNAVAILABLE IN V1"),
+                .child(tr(lang, "debugger.unavailable_v1")),
         );
         for &(label, value) in DEBUGGER_UNAVAILABLE_ROWS {
             panel = panel.child(Self::metric_row(label, value));
         }
-        panel.child(div().text_xs().text_color(rgb(MUTED)).child(
-            "Observation is non-mutating; breakpoints pause only on the boundary of a completed base tick (Step stop_reason = Breakpoint).",
-        ))
+        panel.child(
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(tr(lang, "debugger.note")),
+        )
     }
 
     fn inspector(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
+        let focus_ring_visible = self.ui.focus.focused() == FocusRegion::Inspector;
         let mut panel = div()
             .id("inspector-panel")
-            .w(px(360.0))
+            .w(px(self.ui.layout.inspector_width))
             .flex_none()
             .flex()
             .flex_col()
@@ -4419,30 +4986,48 @@ impl VitageneDesktop {
             .overflow_y_scroll()
             .bg(rgb(PANEL))
             .border_l_1()
-            .border_color(rgb(LINE));
+            .border_color(rgb(if focus_ring_visible { CYAN } else { LINE }));
 
         if let Some(view) = &hud.selected {
             panel = panel.child(self.inspector_selected(view, cx));
         } else {
-            let (empty_title, empty_detail) =
-                Self::inspector_empty_state(hud.has_frame, hud.total_cells);
+            let (empty_title_key, empty_detail_key) = if !hud.has_frame {
+                ("inspector.no_frame_title", "inspector.no_frame_body")
+            } else if hud.total_cells == 0 {
+                ("inspector.empty_world_title", "inspector.empty_world_body")
+            } else {
+                (
+                    "inspector.no_selection_title",
+                    "inspector.no_selection_body",
+                )
+            };
             panel = panel
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_xs().text_color(rgb(CYAN)).child("INSPECTOR"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(CYAN))
+                                .child(tr(lang, "panel.inspector")),
+                        )
                         .child(
                             div()
                                 .text_lg()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(TEXT))
-                                .child(empty_title),
+                                .child(tr(lang, empty_title_key)),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(empty_detail)),
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(tr(lang, empty_detail_key)),
+                        ),
                 )
-                .child(Self::inspector_unavailable());
+                .child(Self::inspector_unavailable(lang));
         }
         if let Some(notice) = Self::bridge_error_notice(&hud.status) {
             panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(notice));
@@ -4458,22 +5043,28 @@ impl VitageneDesktop {
                     div()
                         .text_xs()
                         .text_color(rgb(CYAN))
-                        .child("CAMERA · LOCAL VIEW"),
+                        .child(tr(lang, "panel.camera")),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(Self::metric_row("Zoom", format!("{:.2}×", hud.zoom)))
                         .child(Self::metric_row(
-                            "Center",
+                            tr(lang, "inspector.zoom"),
+                            format!("{:.2}×", hud.zoom),
+                        ))
+                        .child(Self::metric_row(
+                            tr(lang, "inspector.center"),
                             format!("x {:+.1} · y {:+.1}", hud.center.x, hud.center.y),
                         ))
                         .child(Self::metric_row(
-                            "Viewport",
+                            tr(lang, "inspector.viewport"),
                             format!("{:.0} × {:.0} px", hud.view_w, hud.view_h),
                         ))
-                        .child(Self::metric_row("Alpha", format!("{:.2}", hud.alpha))),
+                        .child(Self::metric_row(
+                            tr(lang, "inspector.alpha"),
+                            format!("{:.2}", hud.alpha),
+                        )),
                 )
                 .child(
                     div()
@@ -4483,7 +5074,7 @@ impl VitageneDesktop {
                         .gap_2()
                         .child(Self::pill_button(
                             "fit-view",
-                            "FIT WORLD [HOME]",
+                            tr(lang, "inspector.fit_world"),
                             false,
                             CYAN,
                             cx,
@@ -4491,7 +5082,7 @@ impl VitageneDesktop {
                         ))
                         .child(Self::pill_button(
                             "reset-zoom",
-                            "ZOOM 1× [0]",
+                            tr(lang, "inspector.reset_zoom"),
                             false,
                             CYAN,
                             cx,
@@ -4563,9 +5154,15 @@ impl VitageneDesktop {
                 ),
         );
 
-        panel = panel.child(self.visual_encoding_panel(hud, cx));
-        panel = panel.child(self.genome_viewer_panel(cx));
-        panel = panel.child(self.live_debugger_panel(cx));
+        if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
+            panel = panel.child(self.visual_encoding_panel(hud, cx));
+        }
+        if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
+            panel = panel.child(self.genome_viewer_panel(cx));
+        }
+        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+            panel = panel.child(self.live_debugger_panel(cx));
+        }
 
         panel
     }
@@ -4607,6 +5204,7 @@ impl VitageneDesktop {
             fmt_count(hud.far),
             self.stats.viewport_cpu_ms,
         );
+        let focus = self.focus_indicator();
         div()
             .h(px(26.0))
             .flex_none()
@@ -4641,9 +5239,1143 @@ impl VitageneDesktop {
                         } else {
                             ""
                         }
-                    ))),
+                    )))
+                    .child(
+                        div()
+                            .px_2()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(focus.color))
+                            .text_color(rgb(focus.color))
+                            .child(format!(
+                                "◎ {} {}",
+                                tr(self.ui.language, focus.region.label_key()),
+                                self.ui.language.code().to_ascii_uppercase()
+                            )),
+                    ),
             )
             .child(div().truncate().child(right_text))
+    }
+
+    fn focus_indicator(&self) -> FocusIndicator {
+        self.ui.focus.indicator()
+    }
+
+    fn modal_backdrop(content: impl IntoElement) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(rgba(0x03070DE6))
+            .child(content)
+    }
+
+    fn command_palette_overlay(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
+        let entries = self.filtered_palette_entries();
+        let count = entries.len();
+        let selected = if count == 0 {
+            0
+        } else {
+            self.ui.palette.selected.min(count - 1)
+        };
+        let query_line = if self.ui.palette.query.is_empty() {
+            tr(lang, "palette.placeholder")
+        } else {
+            format!("> {}", self.ui.palette.query)
+        };
+        let row_count = entries.len().min(14);
+        let rows = entries
+            .into_iter()
+            .enumerate()
+            .take(row_count)
+            .map(|(index, entry)| {
+                let active = index == selected;
+                let (glyph, status_color) = match entry.availability {
+                    command_palette::PaletteAvailability::Available => ("▸", CYAN),
+                    command_palette::PaletteAvailability::Unavailable(_) => ("◇", AMBER),
+                    command_palette::PaletteAvailability::Reference(_) => ("≡", MUTED),
+                };
+                let action = entry.action;
+                let executable = entry.is_executable();
+                let mut row = div()
+                    .id(SharedString::from(format!("palette-row-{index}")))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(if active { CYAN } else { LINE }))
+                    .bg(rgb(if active { 0x0E2635 } else { 0x070E17 }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        if executable && let Some(action) = action {
+                            this.invoke_palette_action(action, cx);
+                        } else {
+                            this.ui.palette.selected = index;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(status_color))
+                                            .child(glyph),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if executable { TEXT } else { MUTED }))
+                                            .child(entry.label.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .child(tr(lang, entry.group.label_key())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(CYAN))
+                                            .child(entry.shortcut.unwrap_or("").to_string()),
+                                    ),
+                            ),
+                    );
+                if active {
+                    let detail = if let Some(reason) = entry.availability.reason_key() {
+                        format!("{} · {}", entry.detail, tr(lang, reason))
+                    } else {
+                        entry.detail.clone()
+                    };
+                    row = row.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(if executable { MUTED } else { AMBER }))
+                            .child(detail),
+                    );
+                }
+                row
+            })
+            .collect::<Vec<_>>();
+        let list = if count == 0 {
+            div()
+                .text_xs()
+                .text_color(rgb(AMBER))
+                .child(tr(lang, "palette.no_matches"))
+        } else {
+            let mut list = div().flex().flex_col().gap_1().children(rows);
+            if count > row_count {
+                list = list.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("… {} total", count)),
+                );
+            }
+            list
+        };
+        let card = div()
+            .w(px(760.0))
+            .max_h(px(620.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(CYAN))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "palette.title")),
+                    )
+                    .child(Self::compact_button(
+                        "palette-close",
+                        tr(lang, "common.close"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _w, cx| this.close_overlay(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(PANEL_ALT))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .text_xs()
+                    .text_color(rgb(if self.ui.palette.query.is_empty() {
+                        MUTED
+                    } else {
+                        TEXT
+                    }))
+                    .child(query_line),
+            )
+            .child(list)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "palette.hint")),
+            );
+        Self::modal_backdrop(card)
+    }
+
+    fn settings_overlay(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
+        let language_buttons = Language::ALL
+            .into_iter()
+            .map(|language| {
+                let active = self.ui.language == language;
+                let label = format!(
+                    "{} {} · {}",
+                    if active { "●" } else { "○" },
+                    language.code().to_ascii_uppercase(),
+                    language.endonym()
+                );
+                let id = match language {
+                    Language::En => "settings-lang-en",
+                    Language::Ru => "settings-lang-ru",
+                };
+                Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
+                    this.set_language(language, cx);
+                })
+            })
+            .collect::<Vec<_>>();
+        let status_legend = STATUS_CUES
+            .iter()
+            .map(|cue| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(cue.color))
+                    .text_xs()
+                    .text_color(rgb(cue.color))
+                    .child(format!(
+                        "{} {} ({})",
+                        cue.glyph,
+                        tr(lang, cue.label_key),
+                        cue.pattern
+                    ))
+            })
+            .collect::<Vec<_>>();
+        let onboarding_label = if self.ui.onboarding.dismissed {
+            tr(lang, "onboarding.reopen")
+        } else {
+            tr(lang, "onboarding.dismiss")
+        };
+        let scale = self.ui.visual.ui_scale_percent;
+        let card = div()
+            .id("settings-overlay")
+            .w(px(760.0))
+            .max_h(px(660.0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .overflow_y_scroll()
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(CYAN))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.title")),
+                    )
+                    .child(Self::compact_button(
+                        "settings-close",
+                        tr(lang, "settings.close"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _w, cx| this.close_overlay(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "settings.world_untouched")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.language")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.language_help")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(language_buttons),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.onboarding")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.onboarding_help")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::compact_button(
+                                "settings-onboarding-toggle",
+                                onboarding_label,
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| {
+                                    this.ui.onboarding.toggle();
+                                    cx.notify();
+                                },
+                            ))
+                            .child(Self::compact_button(
+                                "settings-onboarding-reset",
+                                tr(lang, "settings.onboarding_reset"),
+                                false,
+                                AMBER,
+                                cx,
+                                |this, _w, cx| this.reset_onboarding(cx),
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.layout")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.layout_help")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::compact_button(
+                                "settings-layout-reset",
+                                tr(lang, "settings.layout_reset"),
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| this.reset_layout(cx),
+                            ))
+                            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                                "inspector {:.0}px · timeline {:.0}px",
+                                self.ui.layout.inspector_width, self.ui.layout.timeline_height
+                            ))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.visual")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::compact_button(
+                                "settings-reduced-motion",
+                                format!(
+                                    "{} {}",
+                                    if self.ui.visual.reduced_motion {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    },
+                                    tr(lang, "settings.reduced_motion")
+                                ),
+                                self.ui.visual.reduced_motion,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| this.toggle_reduced_motion(cx),
+                            ))
+                            .child(Self::compact_button(
+                                "settings-scale-down",
+                                "− 25%",
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| {
+                                    let next = this.ui.visual.ui_scale_percent.saturating_sub(25);
+                                    this.ui.visual.set_scale_percent(next);
+                                    cx.notify();
+                                },
+                            ))
+                            .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
+                                "{} {}%",
+                                tr(lang, "settings.scale"),
+                                scale
+                            )))
+                            .child(Self::compact_button(
+                                "settings-scale-up",
+                                "+ 25%",
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| {
+                                    let next = this.ui.visual.ui_scale_percent.saturating_add(25);
+                                    this.ui.visual.set_scale_percent(next);
+                                    cx.notify();
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.reduced_motion_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.scale_help")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "settings.a11y")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.a11y_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(tr(lang, ACCESSIBILITY_SPIKE.note_key)),
+                    )
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                        "{} · {}",
+                        tr(lang, "a11y.focus_ring"),
+                        ACCESSIBILITY_SPIKE.platform_tree
+                    )))
+                    .child(div().flex().flex_wrap().gap_1().children(status_legend)),
+            );
+        Self::modal_backdrop(card)
+    }
+
+    fn world_wizard_overlay(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
+        let wizard = self.ui.wizard.clone();
+        let steps = WizardStep::ALL
+            .into_iter()
+            .map(|step| {
+                let active = wizard.step == step;
+                let label = format!(
+                    "{} {}",
+                    if active { "●" } else { "○" },
+                    tr(lang, step.label_key())
+                );
+                let id = match step {
+                    WizardStep::Mode => "wizard-tab-mode",
+                    WizardStep::Scenario => "wizard-tab-scenario",
+                    WizardStep::WorldConfig => "wizard-tab-config",
+                    WizardStep::Review => "wizard-tab-review",
+                };
+                Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
+                    let _ = this.ui.wizard.goto_step(step);
+                    cx.notify();
+                })
+            })
+            .collect::<Vec<_>>();
+
+        let mut body = div().flex().flex_col().gap_2();
+        match wizard.step {
+            WizardStep::Mode => {
+                body = body
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "wizard.mode_help")),
+                    )
+                    .child(
+                        div().flex().flex_col().gap_1().child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(CYAN))
+                                .child(tr(lang, "wizard.mode_help_label")),
+                        ),
+                    );
+                let mode_buttons = GameMode::ALL
+                    .into_iter()
+                    .map(|mode| {
+                        let active = wizard.mode == mode;
+                        let label = format!(
+                            "{} {}",
+                            if active { "●" } else { "○" },
+                            mode.canonical_name()
+                        );
+                        let id = match mode {
+                            GameMode::Genesis => "wizard-mode-genesis",
+                            GameMode::GodMode => "wizard-mode-god-mode",
+                            GameMode::EvolutionLab => "wizard-mode-evolution-lab",
+                            GameMode::Survival => "wizard-mode-survival",
+                            GameMode::Arena => "wizard-mode-arena",
+                            GameMode::DirectedEvolution => "wizard-mode-directed-evolution",
+                            GameMode::Ecosystem => "wizard-mode-ecosystem",
+                            GameMode::Observer => "wizard-mode-observer",
+                            GameMode::Multiverse => "wizard-mode-multiverse",
+                        };
+                        Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
+                            this.ui.wizard.set_mode(mode);
+                            cx.notify();
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let tools = wizard
+                    .mode
+                    .tools()
+                    .into_iter()
+                    .map(|tool| {
+                        let (glyph, _color) = match tool.availability {
+                            game_modes::ToolAvailability::Available => ("✓", TEAL),
+                            game_modes::ToolAvailability::Unavailable(_) => ("◇", AMBER),
+                        };
+                        Self::metric_row(
+                            tr(lang, tool.label_key),
+                            format!(
+                                "{glyph} {}",
+                                if tool.availability.is_available() {
+                                    tr(lang, "common.available")
+                                } else {
+                                    tr(lang, "common.unavailable")
+                                }
+                            ),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                body = body
+                    .child(div().flex().flex_wrap().gap_1().children(mode_buttons))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(rgb(LINE))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(TEXT))
+                                    .child(format!(
+                                        "{} · {}",
+                                        wizard.mode.canonical_name(),
+                                        wizard.mode.id()
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT))
+                                    .child(tr(lang, wizard.mode.description_key())),
+                            )
+                            .child(div().text_xs().text_color(rgb(AMBER)).child(format!(
+                                "{}: {}",
+                                tr(lang, "wizard.honest_support"),
+                                tr(lang, wizard.mode.support_key())
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "wizard.tool_availability")),
+                    )
+                    .child(div().flex().flex_col().children(tools));
+            }
+            WizardStep::Scenario => {
+                body = body
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "wizard.scenario_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "wizard.scenario_help_label")),
+                    );
+                let scenario_buttons = ScenarioId::ALL
+                    .into_iter()
+                    .map(|scenario| {
+                        let active = wizard.scenario == scenario;
+                        let label = format!("{} {}", if active { "●" } else { "○" }, scenario.id());
+                        let id = match scenario {
+                            ScenarioId::GenesisPhototroph => "wizard-scenario-genesis",
+                            ScenarioId::DarkStarvation => "wizard-scenario-dark",
+                            ScenarioId::S1LightGradient => "wizard-scenario-s1",
+                            ScenarioId::S1LightGradientG1 => "wizard-scenario-s1-g1",
+                            ScenarioId::S2PatchyNutrients => "wizard-scenario-s2-patchy",
+                            ScenarioId::S2UniformControl => "wizard-scenario-s2-uniform",
+                            ScenarioId::S3PeriodicStress => "wizard-scenario-s3",
+                        };
+                        Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
+                            this.ui.wizard.select_scenario(scenario);
+                            cx.notify();
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let recommended = wizard.mode.recommended_scenario();
+                body = body
+                    .child(div().flex().flex_wrap().gap_1().children(scenario_buttons))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(rgb(LINE))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(TEXT))
+                                    .child(wizard.scenario.id()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT))
+                                    .child(tr(lang, wizard.scenario.description_key())),
+                            )
+                            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                                "{}: {}",
+                                tr(lang, "wizard.recommended"),
+                                recommended.id()
+                            )))
+                            .child(Self::compact_button(
+                                "wizard-use-recommended-scenario",
+                                format!("{} {}", tr(lang, "wizard.recommended"), recommended.id()),
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| {
+                                    this.ui.wizard.use_recommended_scenario();
+                                    cx.notify();
+                                },
+                            )),
+                    );
+            }
+            WizardStep::WorldConfig => {
+                let draft = wizard.draft.clone();
+                let errors = wizard.validation();
+                let field_rows = [
+                    (
+                        "wizard-field-seed",
+                        "wizard.field.seed",
+                        draft.seed.clone(),
+                        ConfigField::Seed,
+                    ),
+                    (
+                        "wizard-field-ticks",
+                        "wizard.field.ticks",
+                        draft.ticks.clone(),
+                        ConfigField::Ticks,
+                    ),
+                    (
+                        "wizard-field-cells",
+                        "wizard.field.initial_cells",
+                        draft.initial_cells.clone(),
+                        ConfigField::InitialCells,
+                    ),
+                    (
+                        "wizard-field-width",
+                        "wizard.field.width",
+                        draft.world_width_cells.clone(),
+                        ConfigField::Width,
+                    ),
+                    (
+                        "wizard-field-height",
+                        "wizard.field.height",
+                        draft.world_height_cells.clone(),
+                        ConfigField::Height,
+                    ),
+                    (
+                        "wizard-field-rate",
+                        "wizard.field.mutation_rate",
+                        draft.mutation_rate_ppm.clone(),
+                        ConfigField::MutationRate,
+                    ),
+                    (
+                        "wizard-field-light",
+                        "wizard.field.light",
+                        draft.light_q16.clone(),
+                        ConfigField::Light,
+                    ),
+                    (
+                        "wizard-field-nutrients",
+                        "wizard.field.nutrients",
+                        draft.nutrients_q16.clone(),
+                        ConfigField::Nutrients,
+                    ),
+                    (
+                        "wizard-field-toxins",
+                        "wizard.field.toxins",
+                        draft.toxins_q16.clone(),
+                        ConfigField::Toxins,
+                    ),
+                    (
+                        "wizard-field-temperature",
+                        "wizard.field.temperature",
+                        draft.temperature_q16.clone(),
+                        ConfigField::Temperature,
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, label_key, value, field)| {
+                    let error = errors
+                        .iter()
+                        .find(|error| error.field == field)
+                        .map(|error| tr(lang, error.error.key()));
+                    let active = wizard.active_config_field == Some(field);
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2()
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgb(if active {
+                            CYAN
+                        } else if error.is_some() {
+                            AMBER
+                        } else {
+                            LINE
+                        }))
+                        .bg(rgb(if active { 0x0E2635 } else { PANEL_ALT }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.ui.wizard.active_config_field = Some(field);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(tr(lang, label_key)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .border_1()
+                                        .border_color(rgb(if error.is_some() {
+                                            AMBER
+                                        } else {
+                                            LINE
+                                        }))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT))
+                                        .child(value),
+                                )
+                                .children(error.map(|text| {
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(AMBER))
+                                        .child(format!("⚠ {text}"))
+                                })),
+                        )
+                })
+                .collect::<Vec<_>>();
+                let differs = !draft.matches_scenario(wizard.scenario);
+                body = body
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "wizard.config_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "wizard.config_help_label")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "wizard.edit_hint")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(if differs { AMBER } else { TEAL }))
+                            .child(tr(
+                                lang,
+                                if differs {
+                                    "wizard.config_differs"
+                                } else {
+                                    "wizard.config_matches"
+                                },
+                            )),
+                    )
+                    .child(Self::compact_button(
+                        "wizard-toggle-mutation",
+                        format!(
+                            "{} {}: {}",
+                            if draft.mutation_enabled { "●" } else { "○" },
+                            tr(lang, "wizard.field.mutation"),
+                            tr(
+                                lang,
+                                if draft.mutation_enabled {
+                                    "common.on"
+                                } else {
+                                    "common.off"
+                                }
+                            )
+                        ),
+                        draft.mutation_enabled,
+                        CYAN,
+                        cx,
+                        |this, _w, cx| {
+                            this.ui.wizard.draft.mutation_enabled =
+                                !this.ui.wizard.draft.mutation_enabled;
+                            cx.notify();
+                        },
+                    ))
+                    .child(div().flex().flex_col().children(field_rows));
+                if errors.is_empty() {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEAL))
+                            .child(format!("✓ {}", tr(lang, "common.available"))),
+                    );
+                } else {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(format!("⚠ {}", tr(lang, "wizard.invalid"))),
+                    );
+                }
+            }
+            WizardStep::Review => {
+                let intent = self.ui.session_intent.as_ref();
+                body = body
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "wizard.review_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "wizard.review_help_label")),
+                    )
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.step_mode"),
+                        format!("{} ({})", wizard.mode.canonical_name(), wizard.mode.id()),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.step_scenario"),
+                        wizard.scenario.id(),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.field.seed"),
+                        wizard.draft.seed.clone(),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.field.ticks"),
+                        wizard.draft.ticks.clone(),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.field.initial_cells"),
+                        wizard.draft.initial_cells.clone(),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.field.width"),
+                        format!(
+                            "{} × {}",
+                            wizard.draft.world_width_cells, wizard.draft.world_height_cells
+                        ),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.field.mutation"),
+                        tr(
+                            lang,
+                            if wizard.draft.mutation_enabled {
+                                "common.on"
+                            } else {
+                                "common.off"
+                            },
+                        ),
+                    ))
+                    .child(div().text_xs().text_color(rgb(AMBER)).child(format!(
+                        "⚠ {}: {}",
+                        tr(lang, "wizard.launch_unavailable_title"),
+                        tr(lang, "wizard.launch_unavailable_body")
+                    )))
+                    .child(Self::compact_button(
+                        "wizard-apply-intent",
+                        tr(lang, "wizard.apply_intent"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _w, cx| {
+                            let result = this.ui.apply_wizard_intent();
+                            if let Err(WizardBlock::InvalidConfig(_)) = result {
+                                this.ui.wizard.notice = Some(WizardNotice::InvalidConfig);
+                            }
+                            cx.notify();
+                        },
+                    ))
+                    .child(Self::compact_button(
+                        "wizard-launch-unavailable",
+                        tr(lang, "wizard.launch"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _w, cx| {
+                            this.ui.wizard.notice = Some(WizardNotice::InvalidConfig);
+                            cx.notify();
+                        },
+                    ));
+                if let Some(saved) = intent {
+                    body = body.child(div().text_xs().text_color(rgb(TEAL)).child(format!(
+                        "✓ {} · {} · {} · {}",
+                        tr(lang, "wizard.saved_intent"),
+                        saved.mode.canonical_name(),
+                        saved.scenario.id(),
+                        if saved.ui_local_only {
+                            "UI-local"
+                        } else {
+                            "world"
+                        }
+                    )));
+                }
+            }
+        }
+        if let Some(notice) = wizard.notice {
+            let (glyph, text) = match notice {
+                WizardNotice::InvalidConfig => ("⚠", tr(lang, "wizard.invalid")),
+                WizardNotice::IntentSaved => ("✓", tr(lang, "wizard.saved_intent")),
+            };
+            body = body.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if notice == WizardNotice::InvalidConfig {
+                        AMBER
+                    } else {
+                        TEAL
+                    }))
+                    .child(format!("{glyph} {text}")),
+            );
+        }
+
+        let nav = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(Self::compact_button(
+                        "wizard-back",
+                        tr(lang, "common.back"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _w, cx| {
+                            this.ui.wizard.back();
+                            cx.notify();
+                        },
+                    ))
+                    .child(Self::compact_button(
+                        "wizard-next",
+                        tr(lang, "common.next"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _w, cx| {
+                            let _ = this.ui.wizard.advance();
+                            cx.notify();
+                        },
+                    )),
+            )
+            .child(Self::compact_button(
+                "wizard-close",
+                tr(lang, "wizard.close"),
+                false,
+                AMBER,
+                cx,
+                |this, _w, cx| this.close_overlay(cx),
+            ));
+
+        let card = div()
+            .id("wizard-overlay")
+            .w(px(820.0))
+            .max_h(px(680.0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .overflow_y_scroll()
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(CYAN))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "wizard.title")),
+                    )
+                    .child(Self::metric_row(
+                        tr(lang, "wizard.current_mode"),
+                        format!(
+                            "{} · {}",
+                            wizard.mode.canonical_name(),
+                            wizard.scenario.id()
+                        ),
+                    )),
+            )
+            .child(div().flex().flex_wrap().gap_1().children(steps))
+            .child(body)
+            .child(nav);
+        Self::modal_backdrop(card)
+    }
+
+    fn overlay_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+        match self.ui.overlay {
+            Overlay::None => None,
+            Overlay::CommandPalette => Some(self.command_palette_overlay(cx)),
+            Overlay::Settings => Some(self.settings_overlay(cx)),
+            Overlay::WorldWizard => Some(self.world_wizard_overlay(cx)),
+        }
     }
 }
 
@@ -4672,30 +6404,39 @@ impl Render for VitageneDesktop {
         }
 
         let hud = self.hud();
+        let overlay = self.overlay_view(cx);
+        let show_inspector = !self.ui.layout.is_collapsed(PanelId::Inspector);
 
-        div()
+        let mut workspace = div()
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .overflow_hidden()
+            .child(self.left_rail())
+            .child(self.center_column(&hud, cx));
+        if show_inspector {
+            workspace = workspace.child(self.inspector(&hud, cx));
+        }
+
+        let mut root = div()
             .id("vitagene-root")
             .track_focus(&self.focus_handle)
             .key_context("VitageneLab")
             .on_key_down(cx.listener(Self::on_root_key_down))
             .on_key_up(cx.listener(Self::on_root_key_up))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
-            .child(self.top_bar(&hud))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .overflow_hidden()
-                    .child(self.left_rail())
-                    .child(self.center_column(&hud, cx))
-                    .child(self.inspector(&hud, cx)),
-            )
-            .child(self.status_bar(&hud))
+            .child(self.top_bar(&hud, cx))
+            .child(workspace)
+            .child(self.status_bar(&hud));
+        if let Some(overlay) = overlay {
+            root = root.child(overlay);
+        }
+        root
     }
 }
 
