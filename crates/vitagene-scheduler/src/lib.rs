@@ -28,6 +28,7 @@
 
 mod actions;
 mod audit;
+mod capture;
 mod config;
 mod env;
 mod error;
@@ -46,6 +47,10 @@ pub use actions::{
     intent_priority, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
+pub use capture::{
+    CapturedActivation, CapturedMemoryDelta, CapturedRegisterDelta, CapturedTraceEntry,
+    TickCapture, TickCapturePlan,
+};
 pub use config::{
     CadenceConfig, DEFAULT_INITIAL_CELLS, DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS,
     DEFAULT_NUTRIENTS_RAW, DEFAULT_SPACING_RAW, DEFAULT_WORLD_CELLS, EVOLUTION_TICK_HZ,

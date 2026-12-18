@@ -30,12 +30,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use vitagene_protocol::sim::{
-    ControlStateV1, FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, GetCellQueryV1,
-    KeyframeResultV1, RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ,
-    SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimFrameV1, SimQueryV1,
-    SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1,
-    SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1, SubscribeFramesCommandV1,
-    SubscriptionId,
+    BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, FrameGapEventV1,
+    FrameKindV1, FrameSubscriptionV1, GenomeRefV1, GetCellQueryV1, GetGenomeQueryV1,
+    GetTraceQueryV1, KeyframeResultV1, PageRequestV1, RemoveBreakpointCommandV1,
+    RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ,
+    SetBreakpointCommandV1, SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventV1,
+    SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SimState,
+    SimStatus, SnapshotRefV1, SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1,
+    SubscribeFramesCommandV1, SubscribeTraceCommandV1, SubscriptionId, TraceFilterV1,
+    UnsubscribeTraceCommandV1,
 };
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_scheduler::SimHost;
@@ -139,6 +142,12 @@ pub enum BridgeCommand {
     Query {
         request_id: u128,
         query: SimQueryV1,
+    },
+    /// Debugger session command (trace subscribe/unsubscribe, breakpoints)
+    /// correlated by the UI-side `request_id`.
+    DebugCommand {
+        request_id: u128,
+        command: SimCommandV1,
     },
     Shutdown,
 }
@@ -328,6 +337,14 @@ pub struct QueryReply {
     pub result: Result<SimReplyResultV1, SimErrorV1>,
 }
 
+/// Correlated reply to a queued debugger command (`None` = empty success
+/// body, used by `UnsubscribeTrace` / `RemoveBreakpoint`).
+#[derive(Debug, Clone)]
+pub struct DebugReply {
+    pub request_id: u128,
+    pub result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+}
+
 /// Outputs emitted by a frame source into the bridge worker.
 #[allow(dead_code)] // Full protocol-complete seam; non-demo variants are for the future scheduler adapter.
 #[derive(Debug, Clone)]
@@ -338,6 +355,8 @@ pub enum SourceOutput {
     Control(ControlStateV1),
     /// Explicit frame-gap report from the source.
     FrameGap(FrameGapEventV1),
+    /// Observational scheduler event (`BreakpointHit`, `TraceDropped`, ...).
+    Event(SimEventV1),
     /// Asynchronous source error (fatal: bridge enters `Error`, last frame stays).
     Error(SimErrorV1),
 }
@@ -380,6 +399,16 @@ pub trait FrameSource: Send {
     /// Called once with the subscription returned by `SubscribeFrames`.
     fn attach_subscription(&mut self, subscription: FrameSubscriptionV1) {
         let _ = subscription;
+    }
+
+    /// Executes a debugger command; `Ok(None)` represents a protocol `Empty`
+    /// success body (`UnsubscribeTrace` / `RemoveBreakpoint`).
+    fn apply_debug_command(
+        &mut self,
+        command: SimCommandV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
+        self.apply_command(command, emit).map(Some)
     }
 }
 
@@ -682,7 +711,7 @@ impl SchedulerBackend {
         }
     }
 
-    fn interpret_reply(&mut self, reply: SimReplyV1) -> Result<SimReplyResultV1, SimErrorV1> {
+    fn update_reply_context(&mut self, reply: &SimReplyV1) {
         if reply.branch_id == self.branch_id && reply.world_epoch == self.world_epoch {
             if reply.revision >= self.revision {
                 self.revision = reply.revision;
@@ -692,6 +721,10 @@ impl SchedulerBackend {
             self.world_epoch = reply.world_epoch;
             self.revision = reply.revision;
         }
+    }
+
+    fn interpret_reply(&mut self, reply: SimReplyV1) -> Result<SimReplyResultV1, SimErrorV1> {
+        self.update_reply_context(&reply);
         match reply.status {
             SimStatus::Rejected | SimStatus::Failed => match reply.body {
                 SimReplyBodyV1::Error(error) => Err(error),
@@ -716,10 +749,38 @@ impl SchedulerBackend {
         }
     }
 
+    fn interpret_reply_optional(
+        &mut self,
+        reply: SimReplyV1,
+    ) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
+        self.update_reply_context(&reply);
+        match reply.status {
+            SimStatus::Rejected | SimStatus::Failed => match reply.body {
+                SimReplyBodyV1::Error(error) => Err(error),
+                other => Err(sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("rejected/failed reply without error body: {other:?}"),
+                )),
+            },
+            _ => match reply.body {
+                SimReplyBodyV1::Result(result) => Ok(Some(result)),
+                SimReplyBodyV1::Empty => Ok(None),
+                SimReplyBodyV1::Error(error) => Err(error),
+            },
+        }
+    }
+
     fn drain_frame(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
         if let Some(frame) = self.host.take_latest_frame() {
             self.observe_frame(&frame);
             emit(SourceOutput::Frame(frame));
+        }
+    }
+
+    fn drain_events(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
+        for event in self.host.drain_events() {
+            emit(SourceOutput::Event(event));
         }
     }
 }
@@ -750,6 +811,7 @@ impl FrameSource for SchedulerBackend {
         // Pause, Step) publish an immediate Full frame on the host; forward it
         // into the bridge's validation/coalescing pipeline.
         self.drain_frame(emit);
+        self.drain_events(emit);
         Ok(result)
     }
 
@@ -770,8 +832,31 @@ impl FrameSource for SchedulerBackend {
 
     fn poll(&mut self, _elapsed: Duration, emit: &mut dyn FnMut(SourceOutput)) {
         // The scheduler host owns wall-clock tick/frame pacing; polling just
-        // drains its coalesced latest Full frame (if any).
+        // drains its coalesced latest Full frame and observational events.
         self.drain_frame(emit);
+        self.drain_events(emit);
+    }
+
+    fn apply_debug_command(
+        &mut self,
+        command: SimCommandV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
+        let request_id = self.next_request_id();
+        let request = SimRequestV1::command(
+            request_id,
+            self.session_id,
+            self.world_id,
+            self.branch_id,
+            self.world_epoch,
+            self.revision,
+            command,
+        );
+        let reply = self.host.request(request)?;
+        let result = self.interpret_reply_optional(reply)?;
+        self.drain_frame(emit);
+        self.drain_events(emit);
+        Ok(result)
     }
 }
 
@@ -811,6 +896,8 @@ struct BridgeShared {
     last_error: Option<SimErrorV1>,
     notices: VecDeque<BridgeNotice>,
     query_results: VecDeque<QueryReply>,
+    debug_results: VecDeque<DebugReply>,
+    debug_events: VecDeque<SimEventV1>,
     worker_stopped: bool,
 }
 
@@ -840,6 +927,8 @@ impl BridgeShared {
             last_error: None,
             notices: VecDeque::new(),
             query_results: VecDeque::new(),
+            debug_results: VecDeque::new(),
+            debug_events: VecDeque::new(),
             worker_stopped: false,
         }
     }
@@ -855,6 +944,27 @@ impl BridgeShared {
         }
         self.query_results
             .push_back(QueryReply { request_id, result });
+    }
+
+    fn record_debug_result(
+        &mut self,
+        request_id: u128,
+        result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+    ) {
+        const MAX_DEBUG_RESULTS: usize = 64;
+        if self.debug_results.len() >= MAX_DEBUG_RESULTS {
+            self.debug_results.pop_front();
+        }
+        self.debug_results
+            .push_back(DebugReply { request_id, result });
+    }
+
+    fn record_event(&mut self, event: SimEventV1) {
+        const MAX_DEBUG_EVENTS: usize = 256;
+        if self.debug_events.len() >= MAX_DEBUG_EVENTS {
+            self.debug_events.pop_front();
+        }
+        self.debug_events.push_back(event);
     }
 
     fn status(&self) -> BridgeStatus {
@@ -960,7 +1070,7 @@ impl BridgeShared {
                     "set speed is unavailable in error state",
                 )),
             },
-            BridgeCommand::Query { .. } => Ok(()),
+            BridgeCommand::Query { .. } | BridgeCommand::DebugCommand { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
                 SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
                 SimState::Restoring => Err(sim_error(
@@ -985,6 +1095,7 @@ impl BridgeShared {
             match command {
                 BridgeCommand::SetSpeed(_)
                 | BridgeCommand::Query { .. }
+                | BridgeCommand::DebugCommand { .. }
                 | BridgeCommand::Shutdown => {}
                 _ => return Ok(CommandOutcome::IgnoredPending),
             }
@@ -1008,7 +1119,10 @@ impl BridgeShared {
             BridgeCommand::Pause => self.pending.pausing = true,
             BridgeCommand::Step(_) => self.pending.stepping = true,
             BridgeCommand::RequestKeyframe => self.pending.resyncing = true,
-            BridgeCommand::SetSpeed(_) | BridgeCommand::Query { .. } | BridgeCommand::Shutdown => {}
+            BridgeCommand::SetSpeed(_)
+            | BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::Shutdown => {}
         }
     }
 
@@ -1024,7 +1138,9 @@ impl BridgeShared {
                 self.pending.starting = false;
             }
             BridgeCommand::RequestKeyframe => self.pending.resyncing = false,
-            BridgeCommand::SetSpeed(_) | BridgeCommand::Query { .. } => {}
+            BridgeCommand::SetSpeed(_)
+            | BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. } => {}
             BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
         }
     }
@@ -1144,7 +1260,7 @@ impl BridgeShared {
                     }
                 }
             }
-            (BridgeCommand::Query { .. }, _) => {}
+            (BridgeCommand::Query { .. } | BridgeCommand::DebugCommand { .. }, _) => {}
             _ => {
                 self.clear_pending_for(command);
                 let err = sim_error(
@@ -1372,6 +1488,7 @@ fn process_outputs(
             }
             SourceOutput::Control(control) => lock(shared).apply_control(control),
             SourceOutput::FrameGap(gap) => lock(shared).record_source_gap(gap),
+            SourceOutput::Event(event) => lock(shared).record_event(event),
             SourceOutput::Error(error) => lock(shared).record_source_error(error),
         }
     }
@@ -1443,6 +1560,19 @@ fn handle_worker_command(
             lock(shared).record_query_result(request_id, result);
             return true;
         }
+        BridgeCommand::DebugCommand {
+            request_id,
+            command,
+        } => {
+            let mut outputs = Vec::new();
+            let result = {
+                let mut emit = |output: SourceOutput| outputs.push(output);
+                source.apply_debug_command(command, &mut emit)
+            };
+            lock(shared).record_debug_result(request_id, result);
+            finish_outputs(source, shared, outputs, false);
+            return true;
+        }
         other => other,
     };
 
@@ -1469,7 +1599,9 @@ fn handle_worker_command(
                     subscription_id: subscription.subscription_id,
                 })
             }
-            BridgeCommand::Query { .. } | BridgeCommand::Shutdown => return false,
+            BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::Shutdown => return false,
         }
     };
 
@@ -1695,9 +1827,93 @@ impl SimBridge {
         self.query(SimQueryV1::GetCell(GetCellQueryV1 { snapshot, cell_id }))
     }
 
+    /// Convenience wrapper for a `GetGenome` query (read-only Genome Viewer).
+    pub fn get_genome(&self, genome: GenomeRefV1) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetGenome(GetGenomeQueryV1 { genome }))
+    }
+
+    /// Convenience wrapper for a `DisassembleGenome` query.
+    pub fn disassemble_genome(&self, genome: GenomeRefV1) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::DisassembleGenome(DisassembleGenomeQueryV1 {
+            genome,
+        }))
+    }
+
+    /// Convenience wrapper for a `GetTrace` page query.
+    pub fn get_trace(
+        &self,
+        subscription_id: SubscriptionId,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetTrace(GetTraceQueryV1 {
+            subscription_id,
+            page: PageRequestV1 { limit, cursor },
+        }))
+    }
+
     /// Drains correlated query replies since the previous call.
     pub fn take_query_results(&self) -> Vec<QueryReply> {
         lock(&self.shared).query_results.drain(..).collect()
+    }
+
+    /// Submits a correlated debugger protocol command. Poll
+    /// [`SimBridge::take_debug_results`] / [`SimBridge::take_debug_events`].
+    pub fn debug_command(&self, command: SimCommandV1) -> Result<u128, SimErrorV1> {
+        let request_id = u128::from(self.next_query_id.fetch_add(1, Ordering::Relaxed));
+        self.command(BridgeCommand::DebugCommand {
+            request_id,
+            command,
+        })?;
+        Ok(request_id)
+    }
+
+    /// `SubscribeTrace`: install a per-subscription trace ring for `filter`.
+    pub fn subscribe_trace(
+        &self,
+        filter: TraceFilterV1,
+        capacity: u32,
+    ) -> Result<u128, SimErrorV1> {
+        self.debug_command(SimCommandV1::SubscribeTrace(SubscribeTraceCommandV1 {
+            filter,
+            capacity,
+        }))
+    }
+
+    /// `UnsubscribeTrace`: drop a trace subscription (and stop capturing its cells).
+    pub fn unsubscribe_trace(&self, subscription_id: SubscriptionId) -> Result<u128, SimErrorV1> {
+        self.debug_command(SimCommandV1::UnsubscribeTrace(UnsubscribeTraceCommandV1 {
+            subscription_id,
+        }))
+    }
+
+    /// `SetBreakpoint`: arm a boundary-evaluated v1 breakpoint.
+    pub fn set_breakpoint(
+        &self,
+        spec: BreakpointSpecV1,
+        enabled: bool,
+    ) -> Result<u128, SimErrorV1> {
+        self.debug_command(SimCommandV1::SetBreakpoint(SetBreakpointCommandV1 {
+            spec,
+            enabled,
+        }))
+    }
+
+    /// `RemoveBreakpoint`: remove a breakpoint by ID.
+    pub fn remove_breakpoint(&self, breakpoint_id: BreakpointId) -> Result<u128, SimErrorV1> {
+        self.debug_command(SimCommandV1::RemoveBreakpoint(RemoveBreakpointCommandV1 {
+            breakpoint_id,
+        }))
+    }
+
+    /// Drains correlated debugger command replies since the previous call.
+    pub fn take_debug_results(&self) -> Vec<DebugReply> {
+        lock(&self.shared).debug_results.drain(..).collect()
+    }
+
+    /// Drains observational scheduler events since the previous call.
+    pub fn take_debug_events(&self) -> Vec<SimEventV1> {
+        lock(&self.shared).debug_events.drain(..).collect()
     }
 
     /// Current worker/core state projection.
@@ -2818,6 +3034,171 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "bridge drop must not hang"
+        );
+    }
+}
+
+#[cfg(test)]
+mod debugger_bridge_tests {
+    use super::*;
+    use vitagene_protocol::sim::{BreakpointSpecV1, SimEventPayloadV1, TraceFilterV1};
+
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            if predicate() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_query(bridge: &SimBridge, request_id: u128) -> Result<SimReplyResultV1, SimErrorV1> {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            for reply in bridge.take_query_results() {
+                if reply.request_id == request_id {
+                    return reply.result;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for query {request_id}"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_debug(
+        bridge: &SimBridge,
+        request_id: u128,
+    ) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            for reply in bridge.take_debug_results() {
+                if reply.request_id == request_id {
+                    return reply.result;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for debug reply"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn scheduler_bridge_roundtrips_trace_breakpoints_and_events() {
+        let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig::default())
+            .expect("scheduler bridge spawns");
+        assert!(wait_until(|| bridge.status().subscription.is_some()));
+
+        let caps_id = bridge.query(SimQueryV1::GetCapabilities).unwrap();
+        let caps = wait_query(&bridge, caps_id).expect("capabilities");
+        match caps {
+            SimReplyResultV1::Capabilities(caps) => {
+                caps.validate().unwrap();
+                assert!(caps.supports_trace);
+                assert!(caps.supports_breakpoints);
+            }
+            other => panic!("unexpected capabilities: {other:?}"),
+        }
+
+        let trace_filter = TraceFilterV1 {
+            cell_ids: vec![1],
+            gene_ids: Vec::new(),
+            opcode_mask: None,
+            only_faults: false,
+            include_registers: true,
+            include_memory_writes: true,
+            include_intents: true,
+        };
+        let sub_id = bridge.subscribe_trace(trace_filter, 128).unwrap();
+        let subscription = match wait_debug(&bridge, sub_id).expect("subscribe trace") {
+            Some(SimReplyResultV1::TraceSubscription(subscription)) => subscription,
+            other => panic!("unexpected subscribe trace reply: {other:?}"),
+        };
+        assert_eq!(subscription.capacity, 128);
+
+        bridge.step(2).unwrap();
+        assert!(wait_until(|| {
+            let status = bridge.status();
+            status.tick == 2 && !status.pending_any()
+        }));
+
+        let trace_req = bridge
+            .get_trace(subscription.subscription_id, 256, None)
+            .unwrap();
+        let page = match wait_query(&bridge, trace_req).expect("GetTrace") {
+            SimReplyResultV1::TracePage(page) => page,
+            other => panic!("unexpected GetTrace reply: {other:?}"),
+        };
+        assert!(!page.entries.is_empty());
+        assert!(
+            page.entries
+                .iter()
+                .all(|entry| entry.tick == 2 && entry.cell_id == 1)
+        );
+
+        let bp_req = bridge
+            .set_breakpoint(BreakpointSpecV1::Ip { cell_id: 1, ip: 0 }, true)
+            .unwrap();
+        let bp_id = match wait_debug(&bridge, bp_req).expect("set breakpoint") {
+            Some(SimReplyResultV1::Breakpoint(result)) => result.breakpoint_id,
+            other => panic!("unexpected SetBreakpoint reply: {other:?}"),
+        };
+
+        // The step stops at the completed tick-4 boundary (2 of 5 ticks).
+        bridge.step(5).unwrap();
+        assert!(wait_until(|| {
+            let status = bridge.status();
+            status.tick == 4 && !status.pending_any()
+        }));
+        let events_deadline = Instant::now() + WAIT_TIMEOUT;
+        let events = loop {
+            let events = bridge.take_debug_events();
+            if events
+                .iter()
+                .any(|event| matches!(event.payload, SimEventPayloadV1::BreakpointHit(_)))
+            {
+                break events;
+            }
+            assert!(
+                Instant::now() < events_deadline,
+                "timed out waiting for BreakpointHit"
+            );
+            thread::sleep(Duration::from_millis(2));
+        };
+        let hit = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                SimEventPayloadV1::BreakpointHit(hit) => Some(*hit),
+                _ => None,
+            })
+            .expect("BreakpointHit event through bridge");
+        assert_eq!(hit.breakpoint_id, bp_id);
+        assert_eq!(hit.hit_tick, 4);
+        assert_eq!(hit.cell_id, 1);
+
+        let remove_req = bridge.remove_breakpoint(bp_id).unwrap();
+        assert!(
+            wait_debug(&bridge, remove_req)
+                .expect("remove breakpoint")
+                .is_none()
+        );
+        let unsub_req = bridge
+            .unsubscribe_trace(subscription.subscription_id)
+            .unwrap();
+        assert!(
+            wait_debug(&bridge, unsub_req)
+                .expect("unsubscribe trace")
+                .is_none()
         );
     }
 }

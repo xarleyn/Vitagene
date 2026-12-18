@@ -1,7 +1,9 @@
 use super::*;
 use vitagene_protocol::sim::{
-    DisassembleGenomeQueryV1, GetCellQueryV1, GetCellsQueryV1, GetGenomeQueryV1,
-    GetWorldSummaryQueryV1, PageRequestV1, StepCommandV1, SubscribeFramesCommandV1,
+    BreakpointSpecV1, DisassembleGenomeQueryV1, GetCellQueryV1, GetCellsQueryV1, GetGenomeQueryV1,
+    GetTraceQueryV1, GetWorldSummaryQueryV1, PageRequestV1, RemoveBreakpointCommandV1,
+    SetBreakpointCommandV1, StepCommandV1, SubscribeFramesCommandV1, SubscribeTraceCommandV1,
+    TraceFilterV1, UnsubscribeTraceCommandV1,
 };
 
 const SESSION: u128 = 0x1234_5678;
@@ -481,8 +483,8 @@ fn host_queries_match_simulation_state_and_validate_snapshots() {
     assert_eq!(capabilities.max_frame_cells, 131_072);
     assert!(!capabilities.supports_delta_frames);
     assert!(!capabilities.supports_intra_instruction_step);
-    assert!(!capabilities.supports_breakpoints);
-    assert!(!capabilities.supports_trace);
+    assert!(capabilities.supports_breakpoints);
+    assert!(capabilities.supports_trace);
 
     // GetWorldSummary matches the committed frame/simulation.
     let summary = result_of(
@@ -1071,5 +1073,922 @@ fn host_play_publishes_frames_pauses_cleanly_and_stops_fast() {
     assert!(
         shutdown_started.elapsed() < Duration::from_secs(1),
         "worker shutdown should not hang"
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_breakpoint(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    spec: BreakpointSpecV1,
+    enabled: bool,
+) -> BreakpointId {
+    let reply = host
+        .request(command(
+            request_id,
+            world_id,
+            branch_id,
+            epoch,
+            revision,
+            SimCommandV1::SetBreakpoint(SetBreakpointCommandV1 { spec, enabled }),
+        ))
+        .expect("SetBreakpoint reply");
+    assert_eq!(reply.status, SimStatus::Applied, "{reply:?}");
+    match reply.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Breakpoint(result)) => result.breakpoint_id,
+        other => panic!("unexpected SetBreakpoint reply body: {other:?}"),
+    }
+}
+
+fn remove_breakpoint(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    breakpoint_id: BreakpointId,
+) -> SimReplyV1 {
+    host.request(command(
+        request_id,
+        world_id,
+        branch_id,
+        epoch,
+        revision,
+        SimCommandV1::RemoveBreakpoint(RemoveBreakpointCommandV1 { breakpoint_id }),
+    ))
+    .expect("RemoveBreakpoint reply")
+}
+
+fn all_details_filter(cell_ids: Vec<u64>) -> TraceFilterV1 {
+    TraceFilterV1 {
+        cell_ids,
+        gene_ids: Vec::new(),
+        opcode_mask: None,
+        only_faults: false,
+        include_registers: true,
+        include_memory_writes: true,
+        include_intents: true,
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn subscribe_trace(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    filter: TraceFilterV1,
+    capacity: u32,
+) -> TraceSubscriptionV1 {
+    let reply = host
+        .request(command(
+            request_id,
+            world_id,
+            branch_id,
+            epoch,
+            revision,
+            SimCommandV1::SubscribeTrace(SubscribeTraceCommandV1 { filter, capacity }),
+        ))
+        .expect("subscribe trace reply");
+    assert_eq!(reply.status, SimStatus::Applied, "{reply:?}");
+    match reply.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::TraceSubscription(subscription)) => subscription,
+        other => panic!("unexpected SubscribeTrace reply body: {other:?}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn get_trace_page(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    subscription_id: SubscriptionId,
+    limit: u32,
+    cursor: Option<Vec<u8>>,
+) -> TracePageV1 {
+    let reply = host
+        .request(query(
+            request_id,
+            world_id,
+            branch_id,
+            epoch,
+            revision,
+            SimQueryV1::GetTrace(GetTraceQueryV1 {
+                subscription_id,
+                page: PageRequestV1 { limit, cursor },
+            }),
+        ))
+        .expect("GetTrace reply");
+    assert_eq!(reply.status, SimStatus::Completed, "{reply:?}");
+    match result_of(reply) {
+        SimReplyResultV1::TracePage(page) => {
+            page.validate().expect("valid trace page");
+            page
+        }
+        other => panic!("unexpected GetTrace result: {other:?}"),
+    }
+}
+
+#[test]
+fn simulation_capture_is_opt_in_and_vm_trace_capacity_stays_zero() {
+    let config = SimConfig {
+        initial_cells: 1,
+        max_cells: 4,
+        seed: 42,
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).expect("sim builds");
+    assert_eq!(sim.config().vm.trace_capacity, 0);
+    sim.step().unwrap();
+    sim.step().unwrap();
+    assert!(sim.tick_capture().entries.is_empty());
+
+    let plan = TickCapturePlan {
+        instruction_cells: std::iter::once(CellId::new(1)).collect(),
+    };
+    sim.set_capture_plan(plan);
+    sim.step().unwrap(); // tick 3 is not a GeneVM cadence tick
+    assert!(sim.tick_capture().entries.is_empty());
+    sim.step().unwrap(); // tick 4 runs GeneVM with capture
+    assert!(!sim.tick_capture().entries.is_empty());
+    assert!(sim.tick_capture().entries.iter().all(|e| e.tick == 4));
+
+    sim.set_capture_plan(TickCapturePlan::default());
+    sim.step().unwrap();
+    sim.step().unwrap();
+    assert!(sim.tick_capture().entries.is_empty());
+}
+
+#[test]
+fn host_trace_capture_filters_paging_and_unsubscribe() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+
+    let subscription = subscribe_trace(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        all_details_filter(vec![1]),
+        4096,
+    );
+    assert_eq!(subscription.capacity, 4096);
+
+    // Tick 1 is not a GeneVM cadence tick: completed, but no trace entries.
+    let (_, one) = step(&host, world, branch, epoch, 0, 2, 1);
+    assert_eq!(one.tick, 1);
+    let page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        1,
+        3,
+        subscription.subscription_id,
+        4096,
+        None,
+    );
+    assert!(page.entries.is_empty());
+    assert_eq!(page.capacity, 4096);
+    assert_eq!(page.dropped_count, 0);
+    assert_eq!(page.world_epoch, epoch);
+    assert_eq!(page.branch_id, branch);
+
+    let (_, two) = step(&host, world, branch, epoch, 1, 4, 1);
+    assert_eq!(two.tick, 2);
+    let page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        5,
+        subscription.subscription_id,
+        4096,
+        None,
+    );
+    assert!(!page.entries.is_empty());
+    assert!(
+        page.entries
+            .windows(2)
+            .all(|w| w[0].sequence < w[1].sequence)
+    );
+    for entry in &page.entries {
+        entry.validate().unwrap();
+        assert_eq!(entry.tick, 2);
+        assert_eq!(entry.cell_id, 1);
+        assert!(entry.flags_before <= 7);
+        assert!(entry.flags_after <= 7);
+        assert!(entry.fuel_before >= entry.fuel_after);
+        assert!(
+            entry
+                .register_deltas
+                .windows(2)
+                .all(|w| w[0].register_index < w[1].register_index)
+        );
+        assert!(
+            entry
+                .memory_deltas
+                .windows(2)
+                .all(|w| w[0].address < w[1].address)
+        );
+    }
+    assert!(page.next_cursor.is_none());
+
+    // Paging with a bounded cursor returns strictly newer sequences.
+    let first_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        6,
+        subscription.subscription_id,
+        2,
+        None,
+    );
+    assert_eq!(first_page.entries.len(), 2);
+    let cursor = first_page.next_cursor.clone().expect("more pages");
+    let second_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        7,
+        subscription.subscription_id,
+        2,
+        Some(cursor.clone()),
+    );
+    assert_eq!(second_page.entries.len(), 2);
+    assert!(second_page.entries[0].sequence > first_page.entries[1].sequence);
+
+    let mut bad_cursor = cursor.clone();
+    bad_cursor[4] ^= 0xff;
+    let stale = host
+        .request(query(
+            8,
+            world,
+            branch,
+            epoch,
+            2,
+            SimQueryV1::GetTrace(GetTraceQueryV1 {
+                subscription_id: subscription.subscription_id,
+                page: PageRequestV1 {
+                    limit: 2,
+                    cursor: Some(bad_cursor),
+                },
+            }),
+        ))
+        .unwrap();
+    assert_eq!(stale.status, SimStatus::Rejected);
+    assert_eq!(error_of(stale).code, SimErrorCode::StaleSnapshot);
+    let invalid = host
+        .request(query(
+            9,
+            world,
+            branch,
+            epoch,
+            2,
+            SimQueryV1::GetTrace(GetTraceQueryV1 {
+                subscription_id: subscription.subscription_id,
+                page: PageRequestV1 {
+                    limit: 2,
+                    cursor: Some(b"bad".to_vec()),
+                },
+            }),
+        ))
+        .unwrap();
+    assert_eq!(invalid.status, SimStatus::Rejected);
+    assert_eq!(error_of(invalid).code, SimErrorCode::InvalidPayload);
+}
+
+#[test]
+fn host_trace_ring_overflow_emits_trace_dropped() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let _ = host.drain_events();
+    let subscription = subscribe_trace(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        all_details_filter(vec![1]),
+        2,
+    );
+    step(&host, world, branch, epoch, 0, 2, 2); // tick 2 executes several instructions
+    let page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        3,
+        subscription.subscription_id,
+        256,
+        None,
+    );
+    assert_eq!(page.capacity, 2);
+    assert_eq!(page.entries.len(), 2);
+    assert!(page.dropped_count > 0);
+    assert_eq!(page.entries[0].sequence, page.dropped_count + 1);
+    let events = host.drain_events();
+    let dropped = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::TraceDropped(dropped) => Some(*dropped),
+            _ => None,
+        })
+        .expect("TraceDropped event");
+    assert_eq!(dropped.subscription_id, subscription.subscription_id);
+    assert_eq!(dropped.dropped_count, page.dropped_count);
+    assert_eq!(dropped.oldest_available_sequence, page.entries[0].sequence);
+}
+
+#[test]
+fn host_trace_filters_unsubscribe_and_validation() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let subscription = subscribe_trace(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        all_details_filter(vec![1]),
+        64,
+    );
+    let summary_filter = TraceFilterV1 {
+        include_registers: false,
+        include_memory_writes: false,
+        include_intents: false,
+        ..all_details_filter(vec![1])
+    };
+    let summary = subscribe_trace(&host, world, branch, epoch, 0, 2, summary_filter, 64);
+    let gene_filter = TraceFilterV1 {
+        gene_ids: vec![0],
+        ..all_details_filter(vec![1])
+    };
+    let gene_only = subscribe_trace(&host, world, branch, epoch, 0, 3, gene_filter, 64);
+    let fault_filter = TraceFilterV1 {
+        only_faults: true,
+        ..all_details_filter(vec![1])
+    };
+    let faults = subscribe_trace(&host, world, branch, epoch, 0, 4, fault_filter, 64);
+    let empty = subscribe_trace(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        5,
+        all_details_filter(Vec::new()),
+        32,
+    );
+
+    step(&host, world, branch, epoch, 0, 6, 2); // ticks 1 and 2
+    let summary_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        7,
+        summary.subscription_id,
+        256,
+        None,
+    );
+    assert!(!summary_page.entries.is_empty());
+    for entry in &summary_page.entries {
+        assert!(entry.register_deltas.is_empty());
+        assert!(entry.memory_deltas.is_empty());
+        assert!(entry.intent.is_none());
+    }
+    let gene_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        8,
+        gene_only.subscription_id,
+        256,
+        None,
+    );
+    assert!(!gene_page.entries.is_empty());
+    assert!(gene_page.entries.iter().all(|entry| entry.gene_index == 0));
+    let fault_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        9,
+        faults.subscription_id,
+        256,
+        None,
+    );
+    assert!(fault_page.entries.is_empty());
+    let empty_page = get_trace_page(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        10,
+        empty.subscription_id,
+        256,
+        None,
+    );
+    assert!(empty_page.entries.is_empty());
+
+    let unsub = host
+        .request(command(
+            11,
+            world,
+            branch,
+            epoch,
+            2,
+            SimCommandV1::UnsubscribeTrace(UnsubscribeTraceCommandV1 {
+                subscription_id: subscription.subscription_id,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(unsub.status, SimStatus::Completed);
+    assert_eq!(unsub.body, SimReplyBodyV1::Empty);
+    unsub.validate().unwrap();
+    let after = host
+        .request(query(
+            12,
+            world,
+            branch,
+            epoch,
+            2,
+            SimQueryV1::GetTrace(GetTraceQueryV1 {
+                subscription_id: subscription.subscription_id,
+                page: PageRequestV1::default(),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(after.status, SimStatus::Rejected);
+    assert_eq!(error_of(after).code, SimErrorCode::NotFound);
+    let unknown_unsub = host
+        .request(command(
+            13,
+            world,
+            branch,
+            epoch,
+            2,
+            SimCommandV1::UnsubscribeTrace(UnsubscribeTraceCommandV1 {
+                subscription_id: SubscriptionId(99_999),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(unknown_unsub.status, SimStatus::Rejected);
+    assert_eq!(error_of(unknown_unsub).code, SimErrorCode::NotFound);
+
+    for (request_id, capacity, filter) in [
+        (30, 0, all_details_filter(vec![1])),
+        (31, 262_145, all_details_filter(vec![1])),
+        (32, 16, all_details_filter((1..=17).collect())),
+        (33, 16, all_details_filter(vec![1, 1])),
+    ] {
+        let reply = host
+            .request(command(
+                request_id,
+                world,
+                branch,
+                epoch,
+                2,
+                SimCommandV1::SubscribeTrace(SubscribeTraceCommandV1 { filter, capacity }),
+            ))
+            .unwrap();
+        assert_eq!(reply.status, SimStatus::Rejected);
+        assert_eq!(error_of(reply).code, SimErrorCode::InvalidPayload);
+    }
+}
+
+#[test]
+fn host_breakpoints_stop_only_on_completed_tick_boundaries() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+    let host = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 42,
+            ..SimConfig::default()
+        },
+        G0_PHOTOTROPH_ASM,
+    );
+    subscribe(&host, world, branch, epoch, 0, 1, 30);
+    let _ = host.take_latest_frame();
+    let _ = host.drain_events();
+
+    let fp = set_breakpoint(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        2,
+        BreakpointSpecV1::Ip { cell_id: 1, ip: 0 },
+        true,
+    );
+    let (reply, result) = step(&host, world, branch, epoch, 0, 3, 5);
+    reply.validate().unwrap();
+    assert_eq!(reply.status, SimStatus::Completed);
+    assert_eq!(result.requested_count, 5);
+    assert_eq!(result.completed_count, 2);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 2);
+    assert_eq!(result.state, SimState::Paused);
+    let frame = host.take_latest_frame().expect("paused frame at boundary");
+    frame.validate().unwrap();
+    assert_eq!(frame.tick, 2);
+    assert_eq!(frame.revision, 2);
+    assert_eq!(frame.summary.state, SimState::Paused);
+    assert_eq!(frame.summary.cell_count, 1);
+    let events = host.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) => Some(*hit),
+            _ => None,
+        })
+        .expect("BreakpointHit event");
+    assert_eq!(hit.breakpoint_id, fp);
+    assert_eq!(hit.cell_id, 1);
+    assert_eq!(hit.gene_index, 0);
+    assert_eq!(hit.ip, 0);
+    assert_eq!(hit.hit_tick, 2);
+
+    // A disabled breakpoint never stops, and remove returns an empty Completed.
+    let disabled = set_breakpoint(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        4,
+        BreakpointSpecV1::RegisterChange {
+            cell_id: 1,
+            register_index: 0,
+        },
+        false,
+    );
+    let removed_fp = remove_breakpoint(&host, world, branch, epoch, 2, 5, fp);
+    assert_eq!(removed_fp.status, SimStatus::Completed);
+    assert_eq!(removed_fp.body, SimReplyBodyV1::Empty);
+    removed_fp.validate().unwrap();
+    let (_, result) = step(&host, world, branch, epoch, 2, 6, 2);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Completed);
+    assert_eq!(result.completed_count, 2);
+    assert_eq!(result.tick, 4);
+    assert_eq!(result.state, SimState::Paused);
+    let removed = remove_breakpoint(&host, world, branch, epoch, 4, 7, disabled);
+    assert_eq!(removed.status, SimStatus::Completed);
+    let unknown = remove_breakpoint(&host, world, branch, epoch, 4, 8, BreakpointId(999));
+    assert_eq!(unknown.status, SimStatus::Rejected);
+    assert_eq!(error_of(unknown).code, SimErrorCode::NotFound);
+}
+
+#[test]
+fn host_breakpoint_register_intent_gene_opcode_and_fault() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+
+    let g0 = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 42,
+            ..SimConfig::default()
+        },
+        G0_PHOTOTROPH_ASM,
+    );
+    let reg_bp = set_breakpoint(
+        &g0,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        BreakpointSpecV1::RegisterChange {
+            cell_id: 1,
+            register_index: 0,
+        },
+        true,
+    );
+    let (_, result) = step(&g0, world, branch, epoch, 0, 2, 5);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 2);
+    assert_eq!(result.completed_count, 2);
+    let _ = remove_breakpoint(&g0, world, branch, epoch, 2, 3, reg_bp);
+    let _ = g0.drain_events();
+    let intent_bp = set_breakpoint(
+        &g0,
+        world,
+        branch,
+        epoch,
+        2,
+        4,
+        BreakpointSpecV1::IntentFormed { cell_id: 1 },
+        true,
+    );
+    let (_, result) = step(&g0, world, branch, epoch, 2, 5, 5);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 4);
+    let events = g0.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) if hit.breakpoint_id == intent_bp => Some(*hit),
+            _ => None,
+        })
+        .expect("IntentFormed hit");
+    assert_eq!(hit.hit_tick, 4);
+    assert_eq!(hit.cell_id, 1);
+
+    let idle_asm = "GENE Idle\n    HALT\nEND\n";
+    let host = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 7,
+            ..SimConfig::default()
+        },
+        idle_asm,
+    );
+    let gene_bp = set_breakpoint(
+        &host,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        BreakpointSpecV1::GeneEntry {
+            cell_id: 1,
+            gene_index: 0,
+        },
+        true,
+    );
+    let (_, result) = step(&host, world, branch, epoch, 0, 2, 5);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 2);
+    assert_eq!(result.completed_count, 2);
+    let events = host.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) if hit.breakpoint_id == gene_bp => Some(*hit),
+            _ => None,
+        })
+        .expect("GeneEntry hit");
+    assert_eq!(hit.gene_index, 0);
+    assert_eq!(hit.ip, 0);
+    let _ = remove_breakpoint(&host, world, branch, epoch, 2, 3, gene_bp);
+
+    let opcode_bp = set_breakpoint(
+        &host,
+        world,
+        branch,
+        epoch,
+        2,
+        4,
+        BreakpointSpecV1::Opcode {
+            cell_id: 1,
+            opcode: vitagene_genome::Opcode::Halt.as_u8(),
+        },
+        true,
+    );
+    let (_, result) = step(&host, world, branch, epoch, 2, 5, 5);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 4);
+    let events = host.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) if hit.breakpoint_id == opcode_bp => Some(*hit),
+            _ => None,
+        })
+        .expect("Opcode hit");
+    assert_eq!(hit.hit_tick, 4);
+    assert_eq!(hit.ip, 0);
+
+    let fault_asm = "GENE Faulty\n    DIV R1, R0, R0\n    HALT\nEND\n";
+    let fault_host = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 9,
+            ..SimConfig::default()
+        },
+        fault_asm,
+    );
+    let fault_bp = set_breakpoint(
+        &fault_host,
+        world,
+        branch,
+        epoch,
+        0,
+        1,
+        BreakpointSpecV1::Fault { cell_id: 1 },
+        true,
+    );
+    let (_, result) = step(&fault_host, world, branch, epoch, 0, 2, 5);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert_eq!(result.tick, 2);
+    let events = fault_host.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) if hit.breakpoint_id == fault_bp => Some(*hit),
+            _ => None,
+        })
+        .expect("Fault hit");
+    assert_eq!(hit.hit_tick, 2);
+    assert_eq!(hit.ip, 0);
+}
+
+#[test]
+fn host_breakpoint_division_or_death_hits_at_boundary() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+    let divider = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 42,
+            ..SimConfig::default()
+        },
+        G0_PHOTOTROPH_ASM,
+    );
+    subscribe(&divider, world, branch, epoch, 0, 1, 30);
+    let _ = divider.take_latest_frame();
+    let _ = divider.drain_events();
+    let div_bp = set_breakpoint(
+        &divider,
+        world,
+        branch,
+        epoch,
+        0,
+        2,
+        BreakpointSpecV1::DivisionOrDeath { cell_id: 1 },
+        true,
+    );
+    let (_, result) = step(&divider, world, branch, epoch, 0, 3, 300);
+    assert_eq!(result.stop_reason, StepStopReasonV1::Breakpoint);
+    assert!(result.tick < 300);
+    assert_eq!(result.state, SimState::Paused);
+    let frame = divider
+        .take_latest_frame()
+        .expect("division boundary frame");
+    frame.validate().unwrap();
+    assert_eq!(frame.tick, result.tick);
+    assert_eq!(frame.summary.cell_count, 2);
+    let events = divider.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) if hit.breakpoint_id == div_bp => Some(*hit),
+            _ => None,
+        })
+        .expect("DivisionOrDeath hit");
+    assert_eq!(hit.cell_id, 1);
+    assert_eq!(hit.hit_tick, result.tick);
+}
+
+#[test]
+fn host_running_breakpoint_pauses_at_boundary_and_trace_preserves_determinism() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+
+    let runner = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 42,
+            ..SimConfig::default()
+        },
+        G0_PHOTOTROPH_ASM,
+    );
+    subscribe(&runner, world, branch, epoch, 0, 1, 30);
+    let _ = runner.take_latest_frame();
+    let _ = runner.drain_events();
+    let _ = set_breakpoint(
+        &runner,
+        world,
+        branch,
+        epoch,
+        0,
+        2,
+        BreakpointSpecV1::Ip { cell_id: 1, ip: 0 },
+        true,
+    );
+    let play = runner
+        .request(command(3, world, branch, epoch, 0, SimCommandV1::Play))
+        .unwrap();
+    assert_eq!(play.status, SimStatus::Applied);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let paused_frame = loop {
+        if let Some(frame) = runner.take_latest_frame()
+            && frame.tick >= 2
+            && frame.summary.state == SimState::Paused
+        {
+            break frame;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "running breakpoint did not pause"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    paused_frame.validate().unwrap();
+    assert_eq!(paused_frame.tick, 2);
+    assert_eq!(paused_frame.summary.state, SimState::Paused);
+    let events = runner.drain_events();
+    let hit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) => Some(*hit),
+            _ => None,
+        })
+        .expect("running BreakpointHit");
+    assert_eq!(hit.hit_tick, 2);
+    assert_eq!(hit.cell_id, 1);
+    drop(runner);
+
+    // Capturing trace for every cell uses step_instruction only for those
+    // cells and produces the exact same committed frames/state as untraced.
+    let host_a = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let host_b = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    subscribe(&host_a, world, branch, epoch, 0, 1, 30);
+    subscribe(&host_b, world, branch, epoch, 0, 1, 30);
+    let _ = host_a.take_latest_frame();
+    let _ = host_b.take_latest_frame();
+    let sub_b = subscribe_trace(
+        &host_b,
+        world,
+        branch,
+        epoch,
+        0,
+        2,
+        all_details_filter(vec![1, 2, 3, 4]),
+        8192,
+    );
+    let (reply_a, result_a) = step(&host_a, world, branch, epoch, 0, 3, 24);
+    let (reply_b, result_b) = step(&host_b, world, branch, epoch, 0, 3, 24);
+    assert_eq!(reply_a.status, reply_b.status);
+    assert_eq!(result_a, result_b);
+    let frame_a = host_a.take_latest_frame().expect("frame a");
+    let frame_b = host_b.take_latest_frame().expect("frame b");
+    frame_a.validate().unwrap();
+    assert_eq!(frame_a, frame_b);
+    let page = get_trace_page(
+        &host_b,
+        world,
+        branch,
+        epoch,
+        24,
+        4,
+        sub_b.subscription_id,
+        4096,
+        None,
+    );
+    assert!(!page.entries.is_empty());
+    assert!(
+        page.entries
+            .iter()
+            .all(|entry| entry.tick <= 24 && entry.tick % 2 == 0)
+    );
+    assert!(
+        page.entries
+            .windows(2)
+            .all(|w| w[0].sequence < w[1].sequence)
     );
 }
