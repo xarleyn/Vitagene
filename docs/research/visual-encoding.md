@@ -91,7 +91,7 @@
 | Клетка в `RenderCell` | `id`, `x`, `y`, `radius`, `kind`, `energy` (Q16.16, нормализуется/clamp в `0..1`) | Остальные визуальные атрибуты не перенесены в `RenderCell`/`CellInstance` |
 | Детали выбранной клетки | `GetCell` → `CellDetailsV1`: `genome` (`GenomeRefV1`), `x/y/vx/vy`, `orientation_q16_16`, `radius_q16_16`, `energy_q16_16`, `integrity_q16_16`, `phenotype_q16_16`, `age_ticks`, `birth_depth`, `bond_ids` | Запрос на одну клетку, не на кадр; `orientation`/`phenotype` в v1 помечены как не отслеживаемые/не вычисляемые; VM/ресурсы/сенсоры/организм отсутствуют |
 | Связь в кадре | `FrameBondV1`: `bond_id`, `cell_a_id < cell_b_id`, `rest_length_q16_16`, `strain_q16_16`, `kind`, `visual_flags`; в `RenderBond`: `id`, `a`, `b`, `signal`, `strength` | Нет физической силы/натяжения и `F_break`, нет точек прикрепления (сейчас концы — центры клеток), нет событий потока/сигнала, `kind`/`visual_flags` в v1 — 0 |
-| Поля | `SimFrameV1.field_tiles`: `FieldTileV1` 64×64 Q16.16 (`field_id`, `layer`, `chunk_x`, `chunk_y`, `values_q16_16`), ≤256, может быть пустым; в v1 scheduler `field_tiles` пуст. `RenderFieldLayer` (VIT-47) несёт метаданные `field_id`, `layer`, `channel`, `units`, `range`, `scale`, `derived`, `tick` | В wire v1 нет метаданных `units/range/scale/derived` для тайлов; `GetField` отсутствует; в desktop `paint_field_layers` — только полупрозрачный quad-заглушка (teal alpha 0.05×opacity), без изображения/легенды |
+| Поля | `SimFrameV1.field_tiles`: `FieldTileV1` 64×64 Q16.16 (`field_id`, `layer`, `chunk_x`, `chunk_y`, `values_q16_16`), ≤256, может быть пустым; в v1 scheduler `field_tiles` пуст. `RenderFieldLayer` (VIT-47) несёт метаданные `field_id`, `layer`, `channel`, `units`, `range`, `scale`, `derived`, `tick`. С VIT-74 в render/desktop есть `RawFieldLayer`/`FieldLegend`, CPU RGBA8 heatmap (`FieldHeatmap` → PNG → GPUI `RenderImage`) с Absolute scale, лимитом 1–2 слоёв и легендой; при отсутствии метаданных/данных UI показывает `Unavailable` и причину | В wire v1 по-прежнему нет метаданных `units/range/scale/derived` для тайлов и нет host-исполнения `GetField` (v2 DTO определены в VIT-54); в живом v1-потоке поля пока `Unavailable`; маппинг `FieldTilesResultV1` chunk-координат в мировые bounds — следующий шаг |
 | События | Наблюдательный поток сессии с gap/resync, `FrameGap`, `TraceDropped`; `TraceEntryV1.intent` — только `u16` id | Нет durable-журнала всех действий клеток; нет DTO событий `EMIT`/`RECEIVE`/`TRANSFER`, нет `ActionResolution` (успех/причина/резервы) |
 
 ### 2.2. Что рисует текущий `WorldViewport` (этап A, 3 уровня LOD)
@@ -111,7 +111,10 @@
   1.4/1.0 px; `strength` в `ViewFrame` = `1/(1+|strain|)` (визуальная оценка
   из desktop, **не физика**), используется как порог отсечения `<0.2`, но не
   как непрерывная толщина/alpha в текущем paint-пути.
-- **Поля:** заглушка-quad, реальные значения не рисуются.
+- **Поля:** CPU heatmap-путь (VIT-74) вместо quad-заглушки: валидные слои с
+  метаданными рисуются как `RenderImage` с Absolute-шкалой и легендой (не более
+  1–2 слоёв); в живом v1-потоке `field_tiles` пуст, поэтому показывается
+  `FIELD OVERLAY UNAVAILABLE` с причиной.
 - **Выбор/hover:** кольца `paint_path` вокруг клетки; hover — r+4, 1.2 px,
   `#D7F3FF` alpha 0.45; selection — r+7 1.6 px cyan 0.95 + r+11 1.0 px cyan
   0.30.
@@ -410,8 +413,13 @@
 
 ### 5.3. Путь отрисовки полей
 
-- **Сейчас:** `paint_field_layers` рисует только полупрозрачный teal-quad
-  `0.05 × opacity`; значения и метаданные не визуализируются.
+- **Сейчас (VIT-74):** реализован CPU RGBA8 heatmap-путь
+  (`field_overlay::FieldHeatmap` → PNG → GPUI `RenderImage` с кэшем) для
+  `RawFieldLayer`/`RenderFieldLayer`: Absolute scale, лимит 1–2 слоёв,
+  легенда с units/range/derived/tick/stale/palette_version, детерминированный
+  порядок и односемейная шкала яркости. Для пустых `field_tiles` v1 и
+  отсутствующих метаданных UI показывает `Unavailable` с причиной; живая
+  проводка `GetField` и `FieldTilesResultV1` — после host-исполнения v2-запроса.
 - **Цель этапа A:** низкоразрешённые слои (например, 256×256) собирать в CPU
   BGRA8-буфер и показывать как `RenderImage` с билинейным растяжением
   ([docs/06, §6.7](../06-interface-gpui.md#67-worldviewport-рендеринг-lod-и-управление)).

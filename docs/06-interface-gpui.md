@@ -437,17 +437,26 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 
 ### Текущее состояние и границы этапа 3
 
-**Сейчас (после VIT-38):** headless-вертикаль (`vitagene-scheduler` +
-`vitagene-headless`) работает: 60 Гц-цикл, детерминированный state hash,
-G0-фототроф делится на тике 100, аудит массы/энергии сходится, есть CLI и
-JSON-сценарии. `apps/desktop` подключён к реальному `vitagene-scheduler::host::
-SimHost` через `SimBridge` (`SchedulerBackend`): живой мир G0 (8 основателей,
-рост 8→16→29→46+ клеток), Play/Pause/Step/SetSpeed, `GetWorldSummary/GetCell/
-GetCells/GetGenome/DisassembleGenome/GetCapabilities`, Inspector на `GetCell`
-с `SnapshotRef`-корреляцией; `DemoFrameBackend` остался только явным
-fallback. Ещё не подключены: trace/breakpoints host, Save/Restore/Fork,
-Genome Debugger/Lab, поля; `GetCell` во время Running может вернуть
-`StaleSnapshot` и повторяется на следующем кадре (в паузе/шаге — надёжно).
+**Сейчас (после VIT-44, VIT-72, VIT-74):** headless-вертикаль
+(`vitagene-scheduler` + `vitagene-headless`) работает: 60 Гц-цикл,
+детерминированный state hash, G0-фототроф делится на тике 100, аудит
+массы/энергии сходится, есть CLI и JSON-сценарии. `apps/desktop` подключён к
+реальному `vitagene-scheduler::host::SimHost` через `SimBridge`
+(`SchedulerBackend`): живой мир G0 (8 основателей, рост 8→16→29→46+ клеток),
+Play/Pause/Step/SetSpeed, `GetWorldSummary/GetCell/GetCells/GetGenome/
+DisassembleGenome/GetCapabilities`, Inspector на `GetCell` с
+`SnapshotRef`-корреляцией; `DemoFrameBackend` остался только явным fallback.
+Подключены host-трасса и 7 cell-scoped breakpoints только на границе
+завершённого тика, Genome Viewer и Live Debugger по выбранной клетке,
+явные visual modes и CPU RenderImage heatmap-путь полей (при пустых
+`field_tiles`/отсутствии данных — честные `Unavailable`), а также UX-оболочка:
+wizard 9 режимов, onboarding, EN/RU i18n, accessibility baseline, UiSession,
+Command Palette и Settings. Ещё не подключены: Save/Restore/Fork (хостовая
+интеграция VIT-53 и desktop UI), Genome Editor/Lab apply, v2-интервенции
+(VIT-65), Timeline/Event Log/World Browser/Lineage/Analytics/Milestones UI,
+host-исполнение v2-запросов GetField/GetCellVm/GetLineage/GetAnalytics/
+GetMilestones (DTO определены в VIT-54); `GetCell` во время Running
+обновляется с троттлингом и помечается как периодический refresh.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
