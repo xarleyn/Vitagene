@@ -67,8 +67,8 @@
 
 ## Текущий статус
 
-**Этап 0 завершён; три волны реализации выполнены.** Идёт подготовка к
-подключению реального sim-потока к GPUI-лаборатории.
+**Этап 0 завершён; три волны реализации выполнены, live GPUI Lab подключён к
+реальному scheduler.**
 
 Реализовано и покрыто тестами: `core`, `world` (+ классификация материальных
 каналов), `chemistry` (+ CFL-валидация), `genome` + `genevm` (45-op ISA v1,
@@ -77,24 +77,30 @@ u-стоимости), `cell` + `metabolism` (реакции 0–8, светов
 `evolution`, `lineage` (типизированный DAG, HGT без увеличения depth),
 `analytics` (целевые детекторы), `replay`, `protocol` (P0 + Simulation Gateway
 v1), `persistence` (P0/P1, `.vgo`/`.vgs`), `render` + `SimBridge` в
-`apps/desktop` (Full `SimFrameV1` pipeline; пока `DemoFrameBackend`, реальный
-scheduler ещё не подключён как источник кадров).
-**Headless-вертикаль работает:** `vitagene-scheduler` + `vitagene-headless`
-детерминированно крутят мир с 60 Гц-циклом, G0-фототроф делится на 100-м тике
-(16 клеток к тику 100), аудит массы/энергии сходится, CLI/sceanario/bench
-готовы. Baseline release: 1k пассивных клеток — 662 тика/с (1.5 мс/тик),
-10k пассивных — 62.3 тика/с (16.06 мс/тик, 23.9 MiB); полный эволюционный
-gate на 10k ещё не пройден.
+`apps/desktop` (Full `SimFrameV1` pipeline; `SchedulerBackend` подключён к
+реальному `vitagene-scheduler::host::SimHost`, `DemoFrameBackend` — только
+явный fallback).
+**Headless-вертикаль и live GPUI Lab работают:** `vitagene-scheduler` +
+`vitagene-headless` детерминированно крутят мир с 60 Гц-циклом, G0-фототроф
+делится на 100-м тике (16 клеток к тику 100), аудит массы/энергии сходится,
+CLI/сценарии/bench готовы. Desktop показывает реальный G0-мир (8 → 16 → 29 →
+46 клеток), Play/Pause/Step/SetSpeed, `GetWorldSummary/GetCell/GetCells/
+GetGenome/DisassembleGenome/GetCapabilities` и живой `GetCell`-инспектор.
+Baseline release: 1k пассивных клеток — 662 тика/с (1.5 мс/тик), 10k
+пассивных — 62.3 тика/с (16.06 мс/тик, 23.9 MiB); полный эволюционный gate
+на 10k ещё не пройден. Smoke live GPUI Lab: ~120 FPS, viewport CPU ~0.1 мс
+в release.
 
 - [x] Концепция, архитектура, ADR-0001…0011, разборы `big_research`, Nexus и Synapse
 - [x] Foundation: `core`, `world`, `chemistry`; GeneVM и геномы
 - [x] `cell`/`metabolism`, `physics`/`morphogenesis`, `lineage`/`analytics`/`replay`
 - [x] Протокол/персистентность P0+P1, `.vgo`/`.vgs`, golden-фикстуры, SimGateway v1
 - [x] Headless-вертикаль: scheduler, CLI, G0-деление, аудит, state hash, сценарии
-- [x] Render + `SimBridge` (протокольные `SimFrameV1`; demo-бэкенд)
+- [x] Render + `SimBridge` (протокольные `SimFrameV1`) с реальным `SchedulerBackend`/`SimHost`
+- [x] Live GPUI Lab: реальный мир G0, Play/Pause/Step/скорость, GetCell-инспектор
 - [ ] Этап 1 — Foundation: полный 10 000-клеточный эволюционный gate и бенчмарк
 - [ ] Этап 2 — GeneVM: интеграция с миром завершена (клетки управляются геномом)
-- [ ] Этап 3 — GPUI Lab: реальный scheduler-бэкенд в `SimBridge`, Inspector на `GetCell`, Genome Debugger
+- [ ] Этап 3 — GPUI Lab: trace/breakpoints host, Genome Debugger, поля, персистентность Save/Restore/Fork
 
 Подробности: [docs/08-roadmap-and-quality.md](docs/08-roadmap-and-quality.md),
 [docs/12-big-research-decisions.md](docs/12-big-research-decisions.md),

@@ -4,18 +4,21 @@
 завершается только при выполнении критериев и наличии тестов/бенчмарков; нельзя
 переходить к следующему этапу «чтобы быстрее было».
 
-**Текущий статус (19 декабря 2026):** этап 0 завершён; волны 1–3 выполнены.
-Реализованы `core`, `world`, `chemistry`, `genome`, `genevm`, `cell`,
-`metabolism`, `physics`, `morphogenesis`, `evolution`, `lineage`, `analytics`,
-`replay`, `protocol` (P0 + Gateway v1), `persistence` (P0 + P1 core, базовый
-`.vgs`), `render`, `scheduler` (headless-вертикаль) и `SimBridge` в
-`apps/desktop` (пока подключён `DemoFrameBackend`; реальный scheduler-бэкенд —
-следующий шаг). Headless CLI запускает мир: G0-фототроф делится на тике 100,
-аудит массы/энергии сходится, state hash детерминирован. Baseline release:
-1k пассивных клеток — 662 тика/с, 10k пассивных — 62.3 тика/с (16.06 мс/тик);
-полный эволюционный gate на 10k ещё не пройден. Разбор
-`big_research.md`/`Nexus` и бэклог — в [12](12-big-research-decisions.md),
-[14](14-nexus-decisions.md), ADR-0006…0010.
+**Текущий статус (19 декабря 2026):** этап 0 завершён; волны 1–3 и VIT-38
+выполнены. Реализованы `core`, `world`, `chemistry`, `genome`, `genevm`,
+`cell`, `metabolism`, `physics`, `morphogenesis`, `evolution`, `lineage`,
+`analytics`, `replay`, `protocol` (P0 + Gateway v1), `persistence` (P0 + P1
+core, базовый `.vgs`), `render`, `scheduler` (headless-вертикаль + `SimHost`)
+и `apps/desktop` (реальный `SchedulerBackend` через `SimBridge`, живой
+G0-мир, `GetCell`-инспектор; demo-бэкенд только fallback). Headless CLI
+запускает мир: G0-фототроф делится на тике 100, аудит массы/энергии
+сходится, state hash детерминирован. Baseline release: 1k пассивных
+клеток — 662 тика/с, 10k пассивных — 62.3 тика/с (16.06 мс/тик); полный
+эволюционный gate на 10k ещё не пройден. Smoke live GPUI Lab: ~120 FPS,
+рост 8→46 клеток; trace/breakpoints host, Save/Restore/Fork, Genome
+Debugger и поля ещё впереди. Разбор `big_research.md`/`Nexus`/`Synapse` и
+бэклог — в [12](12-big-research-decisions.md), [14](14-nexus-decisions.md),
+[15](15-synapse-decisions.md), ADR-0006…0011.
 
 **Distribution-ready ворота.** Принципы N0 из `Vitagene Nexus.md` встроены в
 существующие этапы (1/3/4/8), а N1–N10 вынесены в отдельную программу после

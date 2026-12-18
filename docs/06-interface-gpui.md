@@ -437,14 +437,17 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 
 ### Текущее состояние и границы этапа 3
 
-**Сейчас (после волны 3):** headless-вертикаль (`vitagene-scheduler` +
+**Сейчас (после VIT-38):** headless-вертикаль (`vitagene-scheduler` +
 `vitagene-headless`) работает: 60 Гц-цикл, детерминированный state hash,
 G0-фототроф делится на тике 100, аудит массы/энергии сходится, есть CLI и
-JSON-сценарии. `apps/desktop` уже использует протокольный `SimBridge`
-(`SimFrameV1` Full-кадры), интерполяцию/`SelectionRef`/Inspector MVP и новые
-биндинги, но источник кадров пока `DemoFrameBackend` (синтетика). Реальный
-scheduler-бэкенд в `SimBridge`, `GetCell`-инспектор, Genome Debugger/Lab и
-поля ещё не подключены; на экране сохраняется пометка о демо-источнике.
+JSON-сценарии. `apps/desktop` подключён к реальному `vitagene-scheduler::host::
+SimHost` через `SimBridge` (`SchedulerBackend`): живой мир G0 (8 основателей,
+рост 8→16→29→46+ клеток), Play/Pause/Step/SetSpeed, `GetWorldSummary/GetCell/
+GetCells/GetGenome/DisassembleGenome/GetCapabilities`, Inspector на `GetCell`
+с `SnapshotRef`-корреляцией; `DemoFrameBackend` остался только явным
+fallback. Ещё не подключены: trace/breakpoints host, Save/Restore/Fork,
+Genome Debugger/Lab, поля; `GetCell` во время Running может вернуть
+`StaleSnapshot` и повторяется на следующем кадре (в паузе/шаге — надёжно).
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
