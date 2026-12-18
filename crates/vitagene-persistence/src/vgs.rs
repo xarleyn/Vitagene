@@ -468,6 +468,12 @@ pub fn export_vgs(
     let mut digests: BTreeSet<Digest> = BTreeSet::new();
     for id in &roots {
         let manifest = repo.load_manifest(*id)?;
+        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
+            return Err(PersistenceError::InvalidRequest(format!(
+                ".vgs container v1 export supports v1 snapshots only (checkpoint {id} is schema v{})",
+                manifest.snapshot_schema_version
+            )));
+        }
         digests.insert(id.to_digest());
         for desc in &manifest.sections {
             digests.insert(desc.object_digest);
@@ -854,6 +860,13 @@ fn validate_vgs_source<S: VgsSource>(
             .into());
         }
         let manifest = ManifestV1::decode_payload(&root_obj.payload)?;
+        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
+            return Err(ProtocolError::InvalidVgs(format!(
+                "root manifest {root} uses snapshot schema v{}; .vgs container v1 supports v1 only",
+                manifest.snapshot_schema_version
+            ))
+            .into());
+        }
         if manifest.checkpoint_id()? != CheckpointId::from_digest(*root) {
             return Err(
                 ProtocolError::InvalidVgs(format!("root manifest {root} digest mismatch")).into(),

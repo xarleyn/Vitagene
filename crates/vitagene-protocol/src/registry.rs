@@ -21,6 +21,9 @@ pub const VGO_CODEC_ZSTD: u8 = 1;
 pub const VGO_FLAGS_V1: u8 = 0;
 /// Schema version emitted for all v1 payloads.
 pub const V1_SCHEMA_VERSION: u16 = 1;
+/// Additive v2 snapshot section schema version (kind IDs stay `1..=14`;
+/// `Manifest` remains v1 and `.vgo` envelopes remain `VGO1` v1).
+pub const V2_SCHEMA_VERSION: u16 = 2;
 /// Default maximum canonical payload size (64 MiB).
 pub const DEFAULT_MAX_RAW_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
 /// Default maximum compressed payload size (64 MiB + 1 MiB framing slack).
@@ -154,22 +157,47 @@ pub const fn supported_schema_version(kind: ObjectKind) -> u16 {
     }
 }
 
+/// Returns `true` when `kind` has an additive v2 snapshot payload schema.
+pub const fn supports_v2_schema(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::WorldConfig
+            | ObjectKind::CellPage
+            | ObjectKind::VmPage
+            | ObjectKind::BondPage
+            | ObjectKind::FieldTile
+            | ObjectKind::Genome
+            | ObjectKind::RngState
+            | ObjectKind::SchedulerState
+            | ObjectKind::LineageSegment
+            | ObjectKind::JournalSegment
+            | ObjectKind::PhysicsState
+            | ObjectKind::EvolutionState
+    )
+}
+
 /// Registry of supported `(kind, schema_version)` pairs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionRegistry {
-    _private: (),
+    allow_v2: bool,
 }
 
 impl VersionRegistry {
-    /// Registry for v1 (all kinds at schema version 1).
-    pub const V1: VersionRegistry = VersionRegistry { _private: () };
+    /// Registry for v1 (all kinds at schema version 1 only).
+    pub const V1: VersionRegistry = VersionRegistry { allow_v2: false };
+    /// Registry for v2 readers/writers: v1 plus additive v2 snapshot schemas
+    /// for the kinds defined by `snapshot_v2` (`Manifest` stays v1-only).
+    pub const V2: VersionRegistry = VersionRegistry { allow_v2: true };
 
     pub const fn supported_version(&self, kind: ObjectKind) -> u16 {
         supported_schema_version(kind)
     }
 
     pub fn is_supported(&self, kind: ObjectKind, schema_version: u16) -> bool {
-        schema_version == self.supported_version(kind)
+        if schema_version == self.supported_version(kind) {
+            return true;
+        }
+        self.allow_v2 && schema_version == V2_SCHEMA_VERSION && supports_v2_schema(kind)
     }
 
     /// Validate `(kind, schema_version)`; zero and mismatching versions are

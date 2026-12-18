@@ -19,6 +19,7 @@ vitagene-lineage.workspace = true
 vitagene-analytics.workspace = true
 vitagene-replay.workspace = true
 vitagene-protocol.workspace = true
+vitagene-persistence.workspace = true
 vitagene-evolution.workspace = true
 blake3.workspace = true
 serde.workspace = true
@@ -26,3 +27,4 @@ thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true

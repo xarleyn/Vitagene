@@ -39,21 +39,29 @@ use std::time::{Duration, Instant};
 
 use vitagene_core::{CellId, GenomeId};
 use vitagene_genome::{Genome, ISA_VERSION};
+use vitagene_persistence::{
+    CheckpointFilter, CheckpointStatus, CommitRequest, PersistenceError, WorldRepository,
+};
 use vitagene_protocol::dto::GenomeV1 as ProtocolGenomeV1;
 use vitagene_protocol::sim::{
     BreakpointHitEventV1, BreakpointId, BreakpointResultV1, BreakpointSpecV1, CapabilitiesV1,
-    CellBoundsV1, CellDetailsV1, CellPageResultV1, CellSummaryV1, ControlStateV1,
-    DisassemblyInstructionV1, DisassemblyResultV1, FrameKindV1, FrameSubscriptionV1, GenomeRefV1,
-    GenomeResultV1, KeyframeResultV1, SIM_MAX_CELL_BONDS, SIM_MAX_DETAIL_BYTES,
+    CellBoundsV1, CellDetailsV1, CellPageResultV1, CellSummaryV1, CheckpointCompletedEventV1,
+    CheckpointFailedEventV1, CheckpointListV1, CheckpointStartedEventV1, CheckpointSummaryV1,
+    ControlStateV1, DisassemblyInstructionV1, DisassemblyResultV1, ForkCommandV1, ForkResultV1,
+    FrameKindV1, FrameSubscriptionV1, GenomeRefV1, GenomeResultV1, JobId, JobStateV1, JobStatusV1,
+    KeyframeResultV1, RestoreCommandV1, RestoreResultV1, SIM_MAX_CELL_BONDS, SIM_MAX_DETAIL_BYTES,
     SIM_MAX_MNEMONIC_BYTES, SIM_MAX_OPERANDS_BYTES, SIM_PROTOCOL_MAJOR_V1, SIM_PROTOCOL_MINOR_V1,
-    SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventPayloadV1, SimEventV1,
-    SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestMessageV1,
-    SimRequestV1, SimState, SimStatus, SimulationErrorEventV1, SnapshotRefV1, SpeedResultV1,
-    StateChangedEventV1, StepResultV1, StepStopReasonV1, SubscriptionId, TraceDroppedEventV1,
-    TraceEntryV1, TraceFilterV1, TraceMemoryDeltaV1, TracePageV1, TraceRegisterDeltaV1,
-    TraceSubscriptionV1, WorldSummaryV1,
+    SaveCommandV1, SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventPayloadV1,
+    SimEventV1, SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1,
+    SimRequestMessageV1, SimRequestV1, SimState, SimStatus, SimulationErrorEventV1, SnapshotRefV1,
+    SpeedResultV1, StateChangedEventV1, StepResultV1, StepStopReasonV1, SubscriptionId,
+    TraceDroppedEventV1, TraceEntryV1, TraceFilterV1, TraceMemoryDeltaV1, TracePageV1,
+    TraceRegisterDeltaV1, TraceSubscriptionV1, WorldSummaryV1,
 };
-use vitagene_protocol::{BranchId, WorldId};
+use vitagene_protocol::{
+    BranchId, CheckpointId, CheckpointReason, GenerationMetricsV1, JournalCursorV1, WorldId,
+    WorldSnapshotV2,
+};
 
 use crate::capture::{CapturedTraceEntry, TickCapturePlan};
 use crate::config::SimConfig;
@@ -66,6 +74,13 @@ pub const HOST_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-genesis");
 pub const HOST_BRANCH_ID: BranchId = BranchId::from_bytes(*b"main-branch-0001");
 /// Initial protocol world epoch of a freshly spawned host.
 pub const HOST_WORLD_EPOCH: u64 = 0;
+/// Engine build identifier recorded in checkpoint manifests committed by the
+/// scheduler host.
+pub const HOST_ENGINE_BUILD_ID: &str = "vitagene-scheduler-v2-snapshot";
+const MAX_HOST_JOBS: usize = 4096;
+const MAX_HOST_LABELS: usize = 4096;
+const CHECKPOINT_CURSOR_MAGIC: &[u8; 4] = b"VGCP";
+const CHECKPOINT_CURSOR_LEN: usize = 4 + 16 + 8 + 8 + 32;
 /// Embedded reference phototroph genome (`genomes/reference/g0_phototroph.asm`).
 pub const G0_PHOTOTROPH_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
 
@@ -162,6 +177,72 @@ enum HostMessage {
     Shutdown,
 }
 
+/// Shared host identity updated atomically when Restore/Fork changes epoch or
+/// branch.
+#[derive(Debug, Clone, Copy)]
+struct HostIdentity {
+    world_id: WorldId,
+    branch_id: BranchId,
+    world_epoch: u64,
+}
+
+struct PendingSave {
+    job_id: u64,
+    snapshot: WorldSnapshotV2,
+    branch_id: BranchId,
+    reason: CheckpointReason,
+    pinned: bool,
+    label: Option<String>,
+    capture_tick: u64,
+    metrics: GenerationMetricsV1,
+    journal_cursor: JournalCursorV1,
+}
+
+struct HostPersistence {
+    repo: WorldRepository,
+    jobs: BTreeMap<u64, JobStatusV1>,
+    next_job_id: u64,
+    labels: BTreeMap<CheckpointId, String>,
+    pending_saves: VecDeque<PendingSave>,
+}
+
+impl HostPersistence {
+    fn new(repo: WorldRepository) -> Self {
+        Self {
+            repo,
+            jobs: BTreeMap::new(),
+            next_job_id: 1,
+            labels: BTreeMap::new(),
+            pending_saves: VecDeque::new(),
+        }
+    }
+
+    fn record_job(&mut self, status: JobStatusV1) {
+        let id = status.job_id.as_u64();
+        self.jobs.insert(id, status);
+        while self.jobs.len() > MAX_HOST_JOBS {
+            if let Some((&oldest, _)) = self.jobs.iter().next()
+                && oldest < id
+            {
+                self.jobs.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn record_label(&mut self, id: CheckpointId, label: Option<String>) {
+        if let Some(label) = label {
+            if self.labels.len() >= MAX_HOST_LABELS
+                && let Some((&oldest, _)) = self.labels.iter().next()
+            {
+                self.labels.remove(&oldest);
+            }
+            self.labels.insert(id, label);
+        }
+    }
+}
+
 /// Worker-thread handle to a protocol v1 scheduler host.
 ///
 /// The worker owns the [`Simulation`]; callers only exchange protocol DTOs.
@@ -172,9 +253,7 @@ pub struct SimHost {
     tx: Option<Sender<HostMessage>>,
     worker: Option<JoinHandle<()>>,
     shared: Arc<HostShared>,
-    world_id: WorldId,
-    branch_id: BranchId,
-    world_epoch: u64,
+    identity: Arc<Mutex<HostIdentity>>,
 }
 
 impl SimHost {
@@ -186,6 +265,22 @@ impl SimHost {
             ))
         })?;
         Self::spawn(sim)
+    }
+
+    /// Spawns the default host with a persistent checkpoint repository.
+    pub fn spawn_default_with_repository(repository: WorldRepository) -> Result<Self, SimErrorV1> {
+        let sim = default_genesis_simulation().map_err(|error| {
+            internal_error(format!(
+                "failed to build default Genesis simulation: {error}"
+            ))
+        })?;
+        Self::spawn_with_repository(
+            sim,
+            HOST_WORLD_ID,
+            HOST_BRANCH_ID,
+            HOST_WORLD_EPOCH,
+            repository,
+        )
     }
 
     /// Spawns a host with default IDs/epoch around an existing simulation.
@@ -200,8 +295,48 @@ impl SimHost {
         branch_id: BranchId,
         world_epoch: u64,
     ) -> Result<Self, SimErrorV1> {
+        Self::spawn_inner(sim, world_id, branch_id, world_epoch, None)
+    }
+
+    /// Spawns a host backed by a checkpoint repository (Save/Restore/Fork).
+    pub fn spawn_with_repository(
+        sim: Simulation,
+        world_id: WorldId,
+        branch_id: BranchId,
+        world_epoch: u64,
+        repository: WorldRepository,
+    ) -> Result<Self, SimErrorV1> {
+        Self::spawn_inner(
+            sim,
+            world_id,
+            branch_id,
+            world_epoch,
+            Some(HostPersistence::new(repository)),
+        )
+    }
+
+    fn spawn_inner(
+        sim: Simulation,
+        world_id: WorldId,
+        branch_id: BranchId,
+        world_epoch: u64,
+        persistence: Option<HostPersistence>,
+    ) -> Result<Self, SimErrorV1> {
         let shared = Arc::new(HostShared::new());
-        let core = HostCore::new(sim, Arc::clone(&shared), world_id, branch_id, world_epoch);
+        let identity = Arc::new(Mutex::new(HostIdentity {
+            world_id,
+            branch_id,
+            world_epoch,
+        }));
+        let core = HostCore::new(
+            sim,
+            Arc::clone(&shared),
+            Arc::clone(&identity),
+            world_id,
+            branch_id,
+            world_epoch,
+            persistence,
+        );
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("vitagene-simhost".to_owned())
@@ -213,25 +348,23 @@ impl SimHost {
             tx: Some(tx),
             worker: Some(worker),
             shared,
-            world_id,
-            branch_id,
-            world_epoch,
+            identity,
         })
     }
 
     /// Protocol world ID served by this host.
     pub fn world_id(&self) -> WorldId {
-        self.world_id
+        lock(&self.identity).world_id
     }
 
     /// Protocol branch ID served by this host.
     pub fn branch_id(&self) -> BranchId {
-        self.branch_id
+        lock(&self.identity).branch_id
     }
 
     /// Current protocol world epoch of this host.
     pub fn world_epoch(&self) -> u64 {
-        self.world_epoch
+        lock(&self.identity).world_epoch
     }
 
     /// Sends one protocol request and waits for its correlated reply.
@@ -355,6 +488,7 @@ struct BreakpointEntry {
 struct HostCore {
     sim: Simulation,
     shared: Arc<HostShared>,
+    identity: Arc<Mutex<HostIdentity>>,
     world_id: WorldId,
     branch_id: BranchId,
     world_epoch: u64,
@@ -372,19 +506,24 @@ struct HostCore {
     cache_order: VecDeque<(u128, u128)>,
     next_event_seq: u64,
     pending_step: Option<PendingStep>,
+    persistence: Option<HostPersistence>,
 }
 
 impl HostCore {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         sim: Simulation,
         shared: Arc<HostShared>,
+        identity: Arc<Mutex<HostIdentity>>,
         world_id: WorldId,
         branch_id: BranchId,
         world_epoch: u64,
+        persistence: Option<HostPersistence>,
     ) -> Self {
         Self {
             sim,
             shared,
+            identity,
             world_id,
             branch_id,
             world_epoch,
@@ -402,7 +541,32 @@ impl HostCore {
             cache_order: VecDeque::new(),
             next_event_seq: 1,
             pending_step: None,
+            persistence,
         }
+    }
+
+    fn sync_identity(&self) {
+        let mut identity = lock(&self.identity);
+        identity.world_id = self.world_id;
+        identity.branch_id = self.branch_id;
+        identity.world_epoch = self.world_epoch;
+    }
+
+    fn clear_session_state(&mut self) {
+        self.subscription = None;
+        self.trace_subscriptions.clear();
+        self.breakpoints.clear();
+        self.pending_step = None;
+        self.sim.set_capture_plan(TickCapturePlan::default());
+    }
+
+    fn push_checkpoint_failed(&mut self, job_id: JobId, error: &SimErrorV1) {
+        self.push_event(SimEventPayloadV1::CheckpointFailed(
+            CheckpointFailedEventV1 {
+                job_id,
+                error: error.clone(),
+            },
+        ));
     }
 
     fn tick_u64(&self) -> u64 {
@@ -1213,52 +1377,9 @@ impl HostCore {
                     }
                 },
             },
-            SimCommandV1::Save(_) => {
-                let (status, code, detail) = match self.state {
-                    SimState::Restoring => (
-                        SimStatus::Rejected,
-                        SimErrorCode::Busy,
-                        "cannot save while restoring",
-                    ),
-                    SimState::Error => (
-                        SimStatus::Rejected,
-                        SimErrorCode::InvalidState,
-                        "cannot save in error state",
-                    ),
-                    _ => (
-                        SimStatus::Rejected,
-                        SimErrorCode::InvalidState,
-                        "Save/checkpoint persistence is not implemented by the stage-3 scheduler host",
-                    ),
-                };
-                let reply =
-                    self.error_reply(&request, status, code, code == SimErrorCode::Busy, detail);
-                self.respond_now(&request, reply_tx, reply);
-            }
-            SimCommandV1::Restore(_) | SimCommandV1::Fork(_) => {
-                let (status, code, retryable, detail) = match self.state {
-                    SimState::Running | SimState::Stepping => (
-                        SimStatus::Rejected,
-                        SimErrorCode::InvalidState,
-                        false,
-                        "restore/fork requires the paused state",
-                    ),
-                    SimState::Restoring => (
-                        SimStatus::Rejected,
-                        SimErrorCode::Busy,
-                        true,
-                        "cannot restore/fork while restoring",
-                    ),
-                    _ => (
-                        SimStatus::Rejected,
-                        SimErrorCode::CheckpointUnavailable,
-                        false,
-                        "checkpoint persistence is not implemented by the stage-3 scheduler host",
-                    ),
-                };
-                let reply = self.error_reply(&request, status, code, retryable, detail);
-                self.respond_now(&request, reply_tx, reply);
-            }
+            SimCommandV1::Save(cmd) => self.handle_save_command(request, reply_tx, cmd),
+            SimCommandV1::Restore(cmd) => self.handle_restore_command(request, reply_tx, cmd),
+            SimCommandV1::Fork(cmd) => self.handle_fork_command(request, reply_tx, cmd),
             SimCommandV1::SubscribeTrace(cmd) => {
                 if let Err(error) = cmd.validate() {
                     let reply = self.error_reply(
@@ -1385,6 +1506,732 @@ impl HostCore {
                 self.respond_now(&request, reply_tx, reply);
             }
         }
+    }
+
+    fn generation_metrics_v1(&self) -> GenerationMetricsV1 {
+        let mut depths: Vec<u32> = self
+            .sim
+            .cells()
+            .iter()
+            .map(|cell| cell.birth_depth)
+            .collect();
+        depths.sort_unstable();
+        let population = depths.len() as u64;
+        let median_birth_depth_q16_16 = if depths.is_empty() {
+            None
+        } else if depths.len() % 2 == 1 {
+            Some(i64::from(depths[depths.len() / 2]) * 65_536)
+        } else {
+            let left = i64::from(depths[depths.len() / 2 - 1]);
+            let right = i64::from(depths[depths.len() / 2]);
+            Some((left + right) * 32_768)
+        };
+        let p95_birth_depth = if depths.is_empty() {
+            0
+        } else {
+            let rank = (depths.len() * 95).div_ceil(100).max(1);
+            depths[rank.saturating_sub(1).min(depths.len() - 1)]
+        };
+        let max_birth_depth = depths.last().copied().unwrap_or(0);
+        GenerationMetricsV1 {
+            population,
+            median_birth_depth_q16_16,
+            p95_birth_depth,
+            max_birth_depth,
+            median_depth_high_water_q16_16: median_birth_depth_q16_16,
+            max_depth_high_water: max_birth_depth,
+        }
+    }
+
+    fn journal_cursor_v1(&self) -> JournalCursorV1 {
+        let metadata = self.sim.replay_log().metadata();
+        JournalCursorV1 {
+            segment_index: metadata.sealed_segment_count,
+            record_offset: metadata.active_record_count,
+            sequence: metadata.last_seq.unwrap_or(0),
+        }
+    }
+
+    fn handle_save_command(
+        &mut self,
+        request: SimRequestV1,
+        reply_tx: SyncSender<SimReplyV1>,
+        cmd: SaveCommandV1,
+    ) {
+        if let Err(error) = cmd.validate() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::InvalidPayload,
+                false,
+                format!("invalid Save payload: {error}"),
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        match self.state {
+            SimState::Restoring => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::Busy,
+                    true,
+                    "cannot save while restoring",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            SimState::Error => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::InvalidState,
+                    false,
+                    "cannot save in error state",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            _ => {}
+        }
+        if self.persistence.is_none() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::InvalidState,
+                false,
+                "Save/checkpoint persistence is not implemented by the stage-3 scheduler host",
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        let capture_tick = self.tick_u64();
+        let job_id = {
+            let persistence = self.persistence.as_mut().expect("checked above");
+            let job_id = persistence.next_job_id;
+            persistence.next_job_id = persistence.next_job_id.saturating_add(1);
+            job_id
+        };
+        self.push_event(SimEventPayloadV1::CheckpointStarted(
+            CheckpointStartedEventV1 {
+                job_id: JobId(job_id),
+                capture_tick,
+            },
+        ));
+        let snapshot = match self.sim.to_snapshot_v2(self.world_id) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let error = protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!("snapshot capture failed: {error}"),
+                );
+                let status = JobStatusV1 {
+                    job_id: JobId(job_id),
+                    state: JobStateV1::Failed,
+                    capture_tick: Some(capture_tick),
+                    checkpoint_id: None,
+                    error: Some(error.clone()),
+                };
+                if let Some(persistence) = self.persistence.as_mut() {
+                    persistence.record_job(status);
+                }
+                self.push_checkpoint_failed(JobId(job_id), &error);
+                let mut reply = self.base_reply(&request, SimStatus::Failed);
+                reply.accepted_at_tick = Some(capture_tick);
+                reply.applied_at_tick = Some(capture_tick);
+                reply.body = SimReplyBodyV1::Error(error);
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+        };
+        let metrics = self.generation_metrics_v1();
+        let journal_cursor = self.journal_cursor_v1();
+        let queued = JobStatusV1 {
+            job_id: JobId(job_id),
+            state: JobStateV1::Queued,
+            capture_tick: Some(capture_tick),
+            checkpoint_id: None,
+            error: None,
+        };
+        {
+            let persistence = self.persistence.as_mut().expect("checked above");
+            persistence.record_job(queued.clone());
+            persistence.pending_saves.push_back(PendingSave {
+                job_id,
+                snapshot,
+                branch_id: self.branch_id,
+                reason: cmd.reason,
+                pinned: cmd.pin,
+                label: cmd.label,
+                capture_tick,
+                metrics,
+                journal_cursor,
+            });
+        }
+        let mut reply =
+            self.result_reply(&request, SimStatus::Accepted, SimReplyResultV1::Job(queued));
+        reply.accepted_at_tick = Some(capture_tick);
+        reply.applied_at_tick = None;
+        reply.effective_from_tick = Some(capture_tick);
+        self.respond_now(&request, reply_tx, reply);
+    }
+
+    /// Commits queued Save jobs at a committed tick boundary. Called by the
+    /// host worker between request handling/ticks; a failed commit records a
+    /// Failed job and leaves the previous world and repository head intact.
+    fn pump_pending_saves(&mut self) {
+        while let Some(save) = self
+            .persistence
+            .as_mut()
+            .and_then(|persistence| persistence.pending_saves.pop_front())
+        {
+            if let Some(persistence) = self.persistence.as_mut()
+                && let Some(job) = persistence.jobs.get_mut(&save.job_id)
+            {
+                job.state = JobStateV1::Writing;
+            }
+            let result: Result<CheckpointId, PersistenceError> = (|| {
+                let persistence = self
+                    .persistence
+                    .as_mut()
+                    .expect("pending save requires repo");
+                let (expected_head, branch_name) =
+                    match persistence.repo.branch_head(save.branch_id) {
+                        Ok(head) => (head, None),
+                        Err(PersistenceError::BranchNotFound { .. }) => {
+                            (None, Some(format!("branch-{}", save.branch_id.to_hex())))
+                        }
+                        Err(error) => return Err(error),
+                    };
+                let mut request =
+                    CommitRequest::manual(save.branch_id, expected_head, HOST_ENGINE_BUILD_ID)
+                        .with_reasons(vec![save.reason])
+                        .with_pinned(save.pinned)
+                        .with_generation_metrics(save.metrics.clone())
+                        .with_journal_cursor(save.journal_cursor);
+                if let Some(name) = branch_name {
+                    request = request.with_branch_name(name);
+                }
+                persistence.repo.commit_snapshot_v2(&save.snapshot, request)
+            })();
+            match result {
+                Ok(checkpoint_id) => {
+                    let status = JobStatusV1 {
+                        job_id: JobId(save.job_id),
+                        state: JobStateV1::Committed,
+                        capture_tick: Some(save.capture_tick),
+                        checkpoint_id: Some(checkpoint_id),
+                        error: None,
+                    };
+                    if let Some(persistence) = self.persistence.as_mut() {
+                        persistence.record_job(status);
+                        persistence.record_label(checkpoint_id, save.label);
+                    }
+                    self.push_event(SimEventPayloadV1::CheckpointCompleted(
+                        CheckpointCompletedEventV1 {
+                            job_id: JobId(save.job_id),
+                            checkpoint_id,
+                            captured_tick: save.capture_tick,
+                        },
+                    ));
+                }
+                Err(error) => {
+                    let sim_error =
+                        persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable);
+                    let status = JobStatusV1 {
+                        job_id: JobId(save.job_id),
+                        state: JobStateV1::Failed,
+                        capture_tick: Some(save.capture_tick),
+                        checkpoint_id: None,
+                        error: Some(sim_error.clone()),
+                    };
+                    if let Some(persistence) = self.persistence.as_mut() {
+                        persistence.record_job(status);
+                    }
+                    self.push_checkpoint_failed(JobId(save.job_id), &sim_error);
+                }
+            }
+        }
+    }
+
+    fn handle_restore_command(
+        &mut self,
+        request: SimRequestV1,
+        reply_tx: SyncSender<SimReplyV1>,
+        cmd: RestoreCommandV1,
+    ) {
+        match self.state {
+            SimState::Running | SimState::Stepping => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::InvalidState,
+                    false,
+                    "restore/fork requires the paused state",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            SimState::Restoring => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::Busy,
+                    true,
+                    "cannot restore/fork while restoring",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            _ => {}
+        }
+        if self.persistence.is_none() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                "checkpoint persistence is not implemented by the stage-3 scheduler host",
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        let old_state = self.state;
+        let old_tick = self.tick_u64();
+        self.state = SimState::Restoring;
+        let loaded: Result<Simulation, SimErrorV1> = (|| {
+            let persistence = self.persistence.as_ref().expect("checked above");
+            let manifest = persistence
+                .repo
+                .load_manifest(cmd.checkpoint_id)
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?;
+            if manifest.world_id != self.world_id {
+                return Err(protocol_error(
+                    SimErrorCode::CheckpointUnavailable,
+                    false,
+                    "checkpoint belongs to a different world",
+                ));
+            }
+            if manifest.branch_id != self.branch_id {
+                let branch = persistence
+                    .repo
+                    .list_branches()
+                    .map_err(|error| {
+                        persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                    })?
+                    .into_iter()
+                    .find(|branch| branch.id == self.branch_id);
+                let is_branch_root = branch.is_some_and(|branch| {
+                    branch.head_checkpoint == Some(cmd.checkpoint_id)
+                        || branch.fork_checkpoint == Some(cmd.checkpoint_id)
+                });
+                if !is_branch_root {
+                    return Err(protocol_error(
+                        SimErrorCode::CheckpointUnavailable,
+                        false,
+                        "restore requires a checkpoint of the active branch; use Fork",
+                    ));
+                }
+            }
+            if manifest.snapshot_schema_version != vitagene_protocol::V2_SCHEMA_VERSION {
+                return Err(protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!(
+                        "live restore requires a v2 snapshot (checkpoint schema v{})",
+                        manifest.snapshot_schema_version
+                    ),
+                ));
+            }
+            let snapshot = persistence
+                .repo
+                .load_checkpoint_v2(cmd.checkpoint_id)
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?;
+            Simulation::from_snapshot_v2(&snapshot).map_err(|error| {
+                protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!("restore failed: {error}"),
+                )
+            })
+        })();
+        match loaded {
+            Ok(restored) => {
+                self.sim = restored;
+                self.state = SimState::Paused;
+                self.world_epoch = self.world_epoch.saturating_add(1);
+                self.revision = self.revision.saturating_add(1);
+                self.clear_session_state();
+                self.sync_identity();
+                self.push_state_event(SimState::Paused);
+                let tick = self.tick_u64();
+                let mut reply = self.result_reply(
+                    &request,
+                    SimStatus::Completed,
+                    SimReplyResultV1::Restore(RestoreResultV1 {
+                        checkpoint_id: cmd.checkpoint_id,
+                        branch_id: self.branch_id,
+                        world_epoch: self.world_epoch,
+                        tick,
+                        revision: self.revision,
+                    }),
+                );
+                reply.accepted_at_tick = Some(old_tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick);
+                self.respond_now(&request, reply_tx, reply);
+            }
+            Err(error) => {
+                self.state = old_state;
+                let ticket = self.tick_u64();
+                let mut reply = self.base_reply(&request, SimStatus::Failed);
+                reply.accepted_at_tick = Some(old_tick);
+                reply.applied_at_tick = Some(ticket);
+                reply.body = SimReplyBodyV1::Error(error);
+                self.respond_now(&request, reply_tx, reply);
+            }
+        }
+    }
+
+    fn handle_fork_command(
+        &mut self,
+        request: SimRequestV1,
+        reply_tx: SyncSender<SimReplyV1>,
+        cmd: ForkCommandV1,
+    ) {
+        if let Err(error) = cmd.validate() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::InvalidPayload,
+                false,
+                format!("invalid Fork payload: {error}"),
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        if cmd.branch_name.len() > 128 {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::InvalidPayload,
+                false,
+                "branch_name exceeds the persistence catalog limit of 128 bytes",
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        match self.state {
+            SimState::Running | SimState::Stepping => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::InvalidState,
+                    false,
+                    "restore/fork requires the paused state",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            SimState::Restoring => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    SimErrorCode::Busy,
+                    true,
+                    "cannot restore/fork while restoring",
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+            _ => {}
+        }
+        if self.persistence.is_none() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                "checkpoint persistence is not implemented by the stage-3 scheduler host",
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        let old_state = self.state;
+        let old_tick = self.tick_u64();
+        self.state = SimState::Restoring;
+        let loaded: Result<(Simulation, BranchId), SimErrorV1> = (|| {
+            let persistence = self.persistence.as_ref().expect("checked above");
+            let manifest = persistence
+                .repo
+                .load_manifest(cmd.checkpoint_id)
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?;
+            if manifest.world_id != self.world_id {
+                return Err(protocol_error(
+                    SimErrorCode::CheckpointUnavailable,
+                    false,
+                    "checkpoint belongs to a different world",
+                ));
+            }
+            if manifest.snapshot_schema_version != vitagene_protocol::V2_SCHEMA_VERSION {
+                return Err(protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!(
+                        "fork requires a v2 snapshot (checkpoint schema v{})",
+                        manifest.snapshot_schema_version
+                    ),
+                ));
+            }
+            let snapshot = persistence
+                .repo
+                .load_checkpoint_v2(cmd.checkpoint_id)
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?;
+            let restored = Simulation::from_snapshot_v2(&snapshot).map_err(|error| {
+                protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!("fork restore failed: {error}"),
+                )
+            })?;
+            let existing: BTreeSet<BranchId> = persistence
+                .repo
+                .list_branches()
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?
+                .into_iter()
+                .map(|branch| branch.id)
+                .collect();
+            let new_branch_id = derive_fork_branch_id(
+                self.world_id,
+                self.branch_id,
+                cmd.checkpoint_id,
+                &cmd.branch_name,
+                &existing,
+            );
+            persistence
+                .repo
+                .create_branch(new_branch_id, &cmd.branch_name, Some(cmd.checkpoint_id))
+                .map_err(|error| {
+                    persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
+                })?;
+            Ok((restored, new_branch_id))
+        })();
+        match loaded {
+            Ok((restored, new_branch_id)) => {
+                self.sim = restored;
+                self.branch_id = new_branch_id;
+                self.state = SimState::Paused;
+                self.world_epoch = self.world_epoch.saturating_add(1);
+                self.revision = self.revision.saturating_add(1);
+                self.clear_session_state();
+                self.sync_identity();
+                self.push_state_event(SimState::Paused);
+                let tick = self.tick_u64();
+                let mut reply = self.result_reply(
+                    &request,
+                    SimStatus::Completed,
+                    SimReplyResultV1::Fork(ForkResultV1 {
+                        checkpoint_id: cmd.checkpoint_id,
+                        branch_id: self.branch_id,
+                        world_epoch: self.world_epoch,
+                        tick,
+                        revision: self.revision,
+                    }),
+                );
+                reply.accepted_at_tick = Some(old_tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick);
+                self.respond_now(&request, reply_tx, reply);
+            }
+            Err(error) => {
+                self.state = old_state;
+                let ticket = self.tick_u64();
+                let mut reply = self.base_reply(&request, SimStatus::Failed);
+                reply.accepted_at_tick = Some(old_tick);
+                reply.applied_at_tick = Some(ticket);
+                reply.body = SimReplyBodyV1::Error(error);
+                self.respond_now(&request, reply_tx, reply);
+            }
+        }
+    }
+
+    fn encode_checkpoint_cursor(
+        &self,
+        branch_id: BranchId,
+        tick: u64,
+        checkpoint_id: CheckpointId,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(CHECKPOINT_CURSOR_LEN);
+        out.extend_from_slice(CHECKPOINT_CURSOR_MAGIC);
+        out.extend_from_slice(branch_id.as_bytes());
+        out.extend_from_slice(&self.world_epoch.to_le_bytes());
+        out.extend_from_slice(&tick.to_le_bytes());
+        out.extend_from_slice(checkpoint_id.as_digest().as_bytes());
+        out
+    }
+
+    fn parse_checkpoint_cursor(
+        &self,
+        cursor: &[u8],
+        branch_id: BranchId,
+    ) -> Result<(u64, CheckpointId), SimErrorV1> {
+        if cursor.len() != CHECKPOINT_CURSOR_LEN || &cursor[0..4] != CHECKPOINT_CURSOR_MAGIC {
+            return Err(invalid_payload("invalid GetCheckpoints cursor"));
+        }
+        if &cursor[4..20] != branch_id.as_bytes().as_slice() {
+            return Err(protocol_error(
+                SimErrorCode::StaleSnapshot,
+                true,
+                "GetCheckpoints cursor does not match the branch",
+            ));
+        }
+        let epoch = read_u64_le(cursor, 20)?;
+        if epoch != self.world_epoch {
+            return Err(protocol_error(
+                SimErrorCode::StaleSnapshot,
+                true,
+                "GetCheckpoints cursor does not match the world epoch",
+            ));
+        }
+        let tick = read_u64_le(cursor, 28)?;
+        let id_bytes: [u8; 32] = cursor[36..68]
+            .try_into()
+            .map_err(|_| invalid_payload("invalid GetCheckpoints cursor id"))?;
+        Ok((tick, CheckpointId::from_bytes(id_bytes)))
+    }
+
+    fn query_checkpoints(
+        &self,
+        query: &vitagene_protocol::sim::GetCheckpointsQueryV1,
+    ) -> Result<SimReplyResultV1, SimErrorV1> {
+        query
+            .page
+            .validate()
+            .map_err(|error| invalid_payload(format!("invalid page: {error}")))?;
+        let Some(persistence) = self.persistence.as_ref() else {
+            return Err(not_found(
+                "checkpoint catalog is not implemented by the stage-3 scheduler host",
+            ));
+        };
+        let filter = CheckpointFilter {
+            branch_id: Some(query.branch_id),
+            ..CheckpointFilter::default()
+        };
+        let rows = persistence
+            .repo
+            .list_checkpoints(&filter)
+            .map_err(|error| persistence_error_to_sim(&error, SimErrorCode::NotFound))?;
+        let mut summaries = Vec::with_capacity(rows.len());
+        for row in rows {
+            let manifest = persistence
+                .repo
+                .load_manifest(row.id)
+                .map_err(|error| persistence_error_to_sim(&error, SimErrorCode::NotFound))?;
+            let label = persistence.labels.get(&row.id).cloned();
+            let summary = CheckpointSummaryV1::from_manifest(&manifest, label, row.pinned)
+                .map_err(|error| {
+                    protocol_error(
+                        SimErrorCode::PersistenceFailure,
+                        false,
+                        format!("invalid checkpoint summary: {error}"),
+                    )
+                })?;
+            summaries.push(summary);
+        }
+        summaries.sort_by_key(|summary| (summary.tick, summary.checkpoint_id));
+        let after = match &query.page.cursor {
+            Some(cursor) => Some(self.parse_checkpoint_cursor(cursor, query.branch_id)?),
+            None => None,
+        };
+        if let Some((after_tick, after_id)) = after {
+            summaries
+                .retain(|summary| (summary.tick, summary.checkpoint_id) > (after_tick, after_id));
+        }
+        let limit = query.page.limit as usize;
+        let has_more = summaries.len() > limit;
+        if has_more {
+            summaries.truncate(limit);
+        }
+        let next_cursor = if has_more {
+            summaries.last().map(|last| {
+                self.encode_checkpoint_cursor(query.branch_id, last.tick, last.checkpoint_id)
+            })
+        } else {
+            None
+        };
+        let list = CheckpointListV1 {
+            branch_id: query.branch_id,
+            checkpoints: summaries,
+            next_cursor,
+        };
+        list.validate()
+            .map_err(|error| invalid_payload(format!("invalid CheckpointListV1: {error}")))?;
+        Ok(SimReplyResultV1::Checkpoints(list))
+    }
+
+    fn query_checkpoint(
+        &self,
+        checkpoint_id: CheckpointId,
+    ) -> Result<SimReplyResultV1, SimErrorV1> {
+        let Some(persistence) = self.persistence.as_ref() else {
+            return Err(protocol_error(
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                "checkpoint persistence is not implemented by the stage-3 scheduler host",
+            ));
+        };
+        let row = persistence
+            .repo
+            .catalog()
+            .checkpoint_row(checkpoint_id)
+            .map_err(|error| persistence_error_to_sim(&error, SimErrorCode::NotFound))?
+            .ok_or_else(|| not_found(format!("checkpoint {checkpoint_id} not found")))?;
+        if row.status != CheckpointStatus::Committed {
+            return Err(protocol_error(
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                format!("checkpoint {checkpoint_id} is pruned"),
+            ));
+        }
+        let manifest = persistence
+            .repo
+            .load_manifest(checkpoint_id)
+            .map_err(|error| persistence_error_to_sim(&error, SimErrorCode::NotFound))?;
+        let label = persistence.labels.get(&checkpoint_id).cloned();
+        let summary =
+            CheckpointSummaryV1::from_manifest(&manifest, label, row.pinned).map_err(|error| {
+                protocol_error(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    format!("invalid checkpoint summary: {error}"),
+                )
+            })?;
+        Ok(SimReplyResultV1::Checkpoint(Box::new(summary)))
+    }
+
+    fn query_job(&self, job_id: JobId) -> Result<SimReplyResultV1, SimErrorV1> {
+        let Some(persistence) = self.persistence.as_ref() else {
+            return Err(not_found(
+                "checkpoint jobs are not implemented by the stage-3 scheduler host",
+            ));
+        };
+        let status = persistence
+            .jobs
+            .get(&job_id.as_u64())
+            .cloned()
+            .ok_or_else(|| not_found(format!("job {} not found", job_id.as_u64())))?;
+        Ok(SimReplyResultV1::Job(status))
     }
 
     fn control_state(&self) -> ControlStateV1 {
@@ -1640,17 +2487,9 @@ impl HostCore {
                 })?;
                 Ok(SimReplyResultV1::Disassembly(result))
             }
-            SimQueryV1::GetCheckpoints(_) => Err(not_found(
-                "checkpoint catalog is not implemented by the stage-3 scheduler host",
-            )),
-            SimQueryV1::GetCheckpoint(_) => Err(protocol_error(
-                SimErrorCode::CheckpointUnavailable,
-                false,
-                "checkpoint persistence is not implemented by the stage-3 scheduler host",
-            )),
-            SimQueryV1::GetJob(_) => Err(not_found(
-                "checkpoint jobs are not implemented by the stage-3 scheduler host",
-            )),
+            SimQueryV1::GetCheckpoints(q) => self.query_checkpoints(&q),
+            SimQueryV1::GetCheckpoint(q) => self.query_checkpoint(q.checkpoint_id),
+            SimQueryV1::GetJob(q) => self.query_job(q.job_id),
             SimQueryV1::GetTrace(q) => {
                 q.page
                     .validate()
@@ -1937,6 +2776,59 @@ impl HostCore {
     }
 }
 
+fn persistence_error_to_sim(error: &PersistenceError, missing_code: SimErrorCode) -> SimErrorV1 {
+    match error {
+        PersistenceError::CheckpointNotFound { .. } | PersistenceError::BranchNotFound { .. } => {
+            protocol_error(missing_code, false, error.to_string())
+        }
+        PersistenceError::CheckpointPruned { id } => protocol_error(
+            SimErrorCode::CheckpointUnavailable,
+            false,
+            format!("checkpoint {id} is pruned"),
+        ),
+        PersistenceError::QuotaExceeded { .. } => {
+            protocol_error(SimErrorCode::QuotaExceeded, false, error.to_string())
+        }
+        PersistenceError::SizeLimitExceeded { .. } => {
+            protocol_error(SimErrorCode::NoSpace, false, error.to_string())
+        }
+        PersistenceError::StaleHead { .. } => {
+            protocol_error(SimErrorCode::PersistenceFailure, true, error.to_string())
+        }
+        PersistenceError::InvalidRequest(_) => {
+            protocol_error(SimErrorCode::InvalidArgument, false, error.to_string())
+        }
+        _ => protocol_error(SimErrorCode::PersistenceFailure, false, error.to_string()),
+    }
+}
+
+fn derive_fork_branch_id(
+    world_id: WorldId,
+    source_branch_id: BranchId,
+    checkpoint_id: CheckpointId,
+    branch_name: &str,
+    existing: &BTreeSet<BranchId>,
+) -> BranchId {
+    let mut nonce = 0u64;
+    loop {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"vitagene-fork-branch-v1");
+        hasher.update(world_id.as_bytes());
+        hasher.update(source_branch_id.as_bytes());
+        hasher.update(checkpoint_id.as_digest().as_bytes());
+        hasher.update(branch_name.as_bytes());
+        hasher.update(&nonce.to_le_bytes());
+        let hash = hasher.finalize();
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&hash.as_bytes()[..16]);
+        let candidate = BranchId::from_bytes(bytes);
+        if candidate != source_branch_id && !existing.contains(&candidate) {
+            return candidate;
+        }
+        nonce = nonce.saturating_add(1);
+    }
+}
+
 fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64, SimErrorV1> {
     let slice = bytes
         .get(offset..offset + 8)
@@ -1993,6 +2885,9 @@ fn is_subscribe_frames_command(request: &SimRequestV1) -> bool {
 }
 
 #[cfg(test)]
+#[path = "host_persistence_tests.rs"]
+mod persistence_tests;
+#[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;
 
@@ -2008,6 +2903,7 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                 match rx.recv() {
                     Ok(HostMessage::Request { request, reply }) => {
                         core.handle_request(*request, reply);
+                        core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
                             next_tick_at = Some(now + core.tick_period());
@@ -2023,6 +2919,7 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                 match rx.try_recv() {
                     Ok(HostMessage::Request { request, reply }) => {
                         core.handle_request(*request, reply);
+                        core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
                             next_tick_at = Some(now + core.tick_period());
@@ -2047,6 +2944,7 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             let speed = is_speed_command(&request);
                             let subscribe = is_subscribe_frames_command(&request);
                             core.handle_request(*request, reply);
+                            core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;
                                 next_frame_at = None;
@@ -2070,6 +2968,7 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             let speed = is_speed_command(&request);
                             let subscribe = is_subscribe_frames_command(&request);
                             core.handle_request(*request, reply);
+                            core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;
                                 next_frame_at = None;

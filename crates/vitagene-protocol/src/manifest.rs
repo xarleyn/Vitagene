@@ -335,7 +335,9 @@ impl ManifestV1 {
     /// bytes are independent of caller insertion order.
     pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
         VersionRegistry::V1.check(ObjectKind::Manifest, self.schema_version)?;
-        if self.snapshot_schema_version != V1_SCHEMA_VERSION {
+        if self.snapshot_schema_version != V1_SCHEMA_VERSION
+            && self.snapshot_schema_version != crate::registry::V2_SCHEMA_VERSION
+        {
             return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
                 self.snapshot_schema_version,
             ));
@@ -432,7 +434,9 @@ impl ManifestV1 {
         let ruleset_hash = dec.read_digest()?;
         let isa_version = dec.read_u32()?;
         let snapshot_schema_version = dec.read_u16()?;
-        if snapshot_schema_version != V1_SCHEMA_VERSION {
+        if snapshot_schema_version != V1_SCHEMA_VERSION
+            && snapshot_schema_version != crate::registry::V2_SCHEMA_VERSION
+        {
             return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
                 snapshot_schema_version,
             ));

@@ -44,9 +44,12 @@ mod hash;
 pub mod host;
 pub mod lod;
 mod sim;
+pub mod snapshot_v2;
 
 #[cfg(test)]
 mod mechanics_tests;
+#[cfg(test)]
+mod snapshot_v2_tests;
 #[cfg(test)]
 mod tests;
 

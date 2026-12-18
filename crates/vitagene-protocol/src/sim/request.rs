@@ -478,7 +478,8 @@ impl SaveCommandV1 {
 }
 
 /// `Restore { checkpoint_id }`: atomically loads a checkpoint of the active
-/// branch, bumps `world_epoch`, resets `revision`, and starts `Paused`.
+/// branch, bumps `world_epoch`, advances the monotonic session `revision` by
+/// one for activation (never resetting it), and starts `Paused`.
 /// A failed restore leaves the previous world valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RestoreCommandV1 {

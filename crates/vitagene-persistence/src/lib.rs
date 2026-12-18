@@ -36,7 +36,8 @@ pub use gc::{
 };
 pub use repository::{
     BranchInfo, CheckpointFilter, CheckpointHealth, CheckpointState, CheckpointSummary,
-    CommitRequest, CorruptObject, LoadedCheckpoint, VerifyReport, WorldRepository,
+    CommitRequest, CorruptObject, LoadedCheckpoint, LoadedCheckpointV2, VerifyReport,
+    WorldRepository,
 };
 pub use retention::{
     CATALOG_COMMIT_RESERVATION_BASE_BYTES, CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES,

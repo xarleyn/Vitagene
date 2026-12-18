@@ -75,6 +75,9 @@ pub enum SimError {
     /// Protocol frame construction/validation error.
     #[error("protocol error: {0}")]
     Protocol(#[from] ProtocolError),
+    /// Snapshot encoding/decoding/invariant validation failed.
+    #[error("snapshot error: {0}")]
+    Snapshot(String),
     /// Genome handle is not interned in the simulation store.
     #[error("genome {0} is not interned")]
     MissingGenome(GenomeId),

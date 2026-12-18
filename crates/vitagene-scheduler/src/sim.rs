@@ -2554,6 +2554,11 @@ impl Simulation {
     // Accessors
     // -----------------------------------------------------------------
 
+    /// Recomputes the derived weighted-matter cache from authoritative state.
+    pub(crate) fn recompute_weighted_matter_sum(&self) -> i128 {
+        self.compute_totals().weighted_matter
+    }
+
     /// Current committed tick (0 at construction).
     pub fn tick(&self) -> Tick {
         self.tick

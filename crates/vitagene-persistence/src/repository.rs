@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use vitagene_protocol::{
-    BranchId, CheckpointId, CheckpointReason, Digest, GenerationMetricsV1, JournalCursorV1,
-    ManifestBuildParams, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1,
-    V1_SCHEMA_VERSION, VersionRegistry, WorldId, WorldSnapshot,
+    BranchId, CheckpointId, CheckpointReason, Digest, EncodedSection, GenerationMetricsV1,
+    JournalCursorV1, ManifestBuildParams, ManifestV1, ObjectKind, ProtocolError,
+    SectionDescriptorV1, V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VersionRegistry, WorldId,
+    WorldSnapshot, WorldSnapshotV2,
 };
 
 use crate::cas::{
@@ -160,6 +161,25 @@ pub struct LoadedCheckpoint {
     pub manifest: ManifestV1,
     pub snapshot: WorldSnapshot,
     pub skipped_optional_sections: Vec<SectionDescriptorV1>,
+}
+
+/// Result of loading a v2 checkpoint snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedCheckpointV2 {
+    pub id: CheckpointId,
+    pub manifest: ManifestV1,
+    pub snapshot: WorldSnapshotV2,
+    pub skipped_optional_sections: Vec<SectionDescriptorV1>,
+}
+
+fn validate_commit_request_metadata(request: &CommitRequest) -> Result<(), PersistenceError> {
+    if let Some(name) = &request.branch_name {
+        validate_branch_name(name)?;
+    }
+    for tag in &request.tags {
+        validate_tag(tag)?;
+    }
+    Ok(())
 }
 
 /// Filter for `list_checkpoints`.
@@ -327,7 +347,7 @@ impl WorldRepository {
         Ok(*guard)
     }
 
-    /// Commit a snapshot as a new checkpoint.
+    /// Commit a v1 snapshot as a new checkpoint.
     ///
     /// Encodes all sections, stores/reuses objects, stores the manifest object
     /// and performs the single catalog transaction with branch-head CAS.
@@ -336,28 +356,104 @@ impl WorldRepository {
         snapshot: &WorldSnapshot,
         request: CommitRequest,
     ) -> Result<CheckpointId, PersistenceError> {
-        // Validate request metadata before writing any object files.
-        if let Some(name) = &request.branch_name {
-            validate_branch_name(name)?;
-        }
-        for tag in &request.tags {
-            validate_tag(tag)?;
-        }
+        validate_commit_request_metadata(&request)?;
+        let sections = snapshot.encode_sections()?;
+        let parent = request.parent_checkpoint_id.or(request.expected_head);
+        let manifest_params = ManifestBuildParams {
+            branch_id: request.branch_id,
+            reasons: request.reasons.clone(),
+            parent_checkpoint_id: parent,
+            engine_build_id: request.engine_build_id.clone(),
+            generation_metrics: request.generation_metrics.clone(),
+            journal_cursor: request.journal_cursor,
+        };
+        let manifest = snapshot.build_manifest(&sections, manifest_params)?;
+        self.commit_sections(
+            snapshot.world_config.world_id,
+            snapshot.world_config.schema_version,
+            snapshot.scheduler.tick,
+            &sections,
+            manifest,
+            request,
+            VersionRegistry::V1,
+        )
+    }
 
+    /// Commit a v2 snapshot as a new checkpoint.
+    ///
+    /// The manifest is `ManifestV1` with `snapshot_schema_version = 2`; its
+    /// section descriptors reference v2 payloads (`schema_version = 2`) stored
+    /// in the same CAS/catalog. Publication follows the same barrier ordering
+    /// as v1: verified objects first, quota check, then one catalog transaction
+    /// with branch-head CAS. On any failure the previous committed head stays
+    /// intact and newly created unreferenced objects are rolled back.
+    pub fn commit_snapshot_v2(
+        &self,
+        snapshot: &WorldSnapshotV2,
+        request: CommitRequest,
+    ) -> Result<CheckpointId, PersistenceError> {
+        validate_commit_request_metadata(&request)?;
+        let sections = snapshot.encode_sections()?;
+        let parent = request.parent_checkpoint_id.or(request.expected_head);
+        let manifest_params = ManifestBuildParams {
+            branch_id: request.branch_id,
+            reasons: request.reasons.clone(),
+            parent_checkpoint_id: parent,
+            engine_build_id: request.engine_build_id.clone(),
+            generation_metrics: request.generation_metrics.clone(),
+            journal_cursor: request.journal_cursor,
+        };
+        let manifest = snapshot.build_manifest(&sections, manifest_params)?;
+        self.commit_sections(
+            snapshot.world_config.world_id,
+            V2_SCHEMA_VERSION,
+            snapshot.scheduler.tick,
+            &sections,
+            manifest,
+            request,
+            VersionRegistry::V2,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_sections(
+        &self,
+        world_id: WorldId,
+        world_config_version: u16,
+        tick: u64,
+        sections: &[EncodedSection],
+        manifest: ManifestV1,
+        request: CommitRequest,
+        registry: VersionRegistry,
+    ) -> Result<CheckpointId, PersistenceError> {
         let _writer = self.writer_guard()?;
         let compression_level = request.resolved_compression_level();
-        let sections = snapshot.encode_sections()?;
 
         let mut object_records: Vec<ObjectRecord> = Vec::with_capacity(sections.len() + 1);
         let mut created_objects: Vec<Digest> = Vec::new();
-        for section in &sections {
-            let outcome = self.cas.put_raw(
+        for section in sections {
+            if !registry.is_supported(section.kind, section.schema_version) {
+                rollback_created_objects(self, &created_objects);
+                return Err(ProtocolError::UnsupportedSchemaVersion {
+                    kind: section.kind,
+                    version: section.schema_version,
+                }
+                .into());
+            }
+            let outcome = match self.cas.put_raw_v2(
                 section.kind,
                 section.schema_version,
                 &section.canonical_payload,
                 compression_level,
-            )?;
+            ) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    rollback_created_objects(self, &created_objects);
+                    return Err(err);
+                }
+            };
             if outcome.digest != section.object_digest {
+                rollback_created_objects(self, &created_objects);
                 return Err(ProtocolError::DigestMismatch {
                     expected: section.object_digest,
                     actual: outcome.digest,
@@ -377,28 +473,26 @@ impl WorldRepository {
         }
 
         let parent = request.parent_checkpoint_id.or(request.expected_head);
-        let manifest_params = ManifestBuildParams {
-            branch_id: request.branch_id,
-            reasons: request.reasons.clone(),
-            parent_checkpoint_id: parent,
-            engine_build_id: request.engine_build_id.clone(),
-            generation_metrics: request.generation_metrics.clone(),
-            journal_cursor: request.journal_cursor,
-        };
-        let manifest = snapshot.build_manifest(&sections, manifest_params)?;
         let manifest_payload = manifest.encode_payload()?;
-        let manifest_outcome = self.cas.put_raw(
+        let manifest_outcome = match self.cas.put_raw(
             ObjectKind::Manifest,
             V1_SCHEMA_VERSION,
             &manifest_payload,
             compression_level,
-        )?;
+        ) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                rollback_created_objects(self, &created_objects);
+                return Err(err);
+            }
+        };
         if manifest_outcome.created {
             created_objects.push(manifest_outcome.digest);
         }
         let checkpoint_id = CheckpointId::from_digest(manifest_outcome.digest);
         let recomputed = manifest.checkpoint_id()?;
         if recomputed != checkpoint_id {
+            rollback_created_objects(self, &created_objects);
             return Err(PersistenceError::ManifestDigestMismatch {
                 expected: checkpoint_id,
                 actual: recomputed,
@@ -425,21 +519,24 @@ impl WorldRepository {
             .clone()
             .unwrap_or_else(|| format!("branch-{}", request.branch_id.to_hex()));
         let input = CommitInput {
-            world_id: snapshot.world_config.world_id,
-            world_config_version: snapshot.world_config.schema_version,
+            world_id,
+            world_config_version,
             branch_id: request.branch_id,
             branch_name,
             expected_head: request.expected_head,
             checkpoint_id,
             parent_id: parent,
-            tick: snapshot.scheduler.tick,
+            tick,
             state_hash: manifest.state_hash,
             pinned: request.pinned,
             tags: request.tags.clone(),
             objects: object_records,
             created_at: request.created_at,
         };
-        self.catalog.commit(&input)?;
+        if let Err(err) = self.catalog.commit(&input) {
+            rollback_created_objects(self, &created_objects);
+            return Err(err);
+        }
         Ok(checkpoint_id)
     }
 
@@ -464,6 +561,12 @@ impl WorldRepository {
         }
         let manifest = self.read_manifest_object(id)?;
         self.check_manifest_against_row(&manifest, &row)?;
+        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
+            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
+                manifest.snapshot_schema_version,
+            )
+            .into());
+        }
 
         let mut payloads: BTreeMap<(u16, Vec<u8>), Vec<u8>> = BTreeMap::new();
         let mut skipped = Vec::new();
@@ -499,6 +602,87 @@ impl WorldRepository {
 
         let snapshot = WorldSnapshot::from_manifest_sections(&manifest, &payloads)?;
         Ok(LoadedCheckpoint {
+            id,
+            manifest,
+            snapshot,
+            skipped_optional_sections: skipped,
+        })
+    }
+
+    /// Load and fully verify a v2 checkpoint snapshot.
+    pub fn load_checkpoint_v2(
+        &self,
+        id: CheckpointId,
+    ) -> Result<WorldSnapshotV2, PersistenceError> {
+        Ok(self.load_checkpoint_v2_detailed(id)?.snapshot)
+    }
+
+    /// Load a v2 checkpoint with manifest and skipped optional sections.
+    pub fn load_checkpoint_v2_detailed(
+        &self,
+        id: CheckpointId,
+    ) -> Result<LoadedCheckpointV2, PersistenceError> {
+        let row = self
+            .catalog
+            .checkpoint_row(id)?
+            .ok_or(PersistenceError::CheckpointNotFound { id })?;
+        if row.status != CheckpointStatus::Committed {
+            return Err(PersistenceError::CheckpointPruned { id });
+        }
+        let manifest = self.read_manifest_object(id)?;
+        self.check_manifest_against_row(&manifest, &row)?;
+        if manifest.snapshot_schema_version != V2_SCHEMA_VERSION {
+            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
+                manifest.snapshot_schema_version,
+            )
+            .into());
+        }
+
+        let mut payloads: BTreeMap<(u16, Vec<u8>), Vec<u8>> = BTreeMap::new();
+        let mut skipped = Vec::new();
+        for desc in &manifest.sections {
+            let kind = match desc.object_kind() {
+                Ok(kind) => kind,
+                Err(_) => {
+                    if desc.required {
+                        return Err(ProtocolError::UnknownRequiredSectionKind(desc.kind).into());
+                    }
+                    skipped.push(desc.clone());
+                    continue;
+                }
+            };
+            if kind == ObjectKind::Manifest {
+                return Err(ProtocolError::InvalidPayload(
+                    "manifest kind is not allowed as a snapshot section".to_owned(),
+                )
+                .into());
+            }
+            if let Err(err) = VersionRegistry::V2.check(kind, desc.schema_version) {
+                if desc.required {
+                    return Err(err.into());
+                }
+                skipped.push(desc.clone());
+                continue;
+            }
+            if desc.schema_version != V2_SCHEMA_VERSION {
+                if desc.required {
+                    return Err(ProtocolError::UnsupportedSchemaVersion {
+                        kind,
+                        version: desc.schema_version,
+                    }
+                    .into());
+                }
+                skipped.push(desc.clone());
+                continue;
+            }
+            let object = self
+                .cas
+                .get_checked(&desc.object_digest, kind, desc.schema_version)?;
+            payloads.insert((desc.kind, desc.logical_key.clone()), object.payload);
+        }
+
+        let snapshot = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads)?;
+        Ok(LoadedCheckpointV2 {
             id,
             manifest,
             snapshot,
@@ -834,7 +1018,7 @@ impl WorldRepository {
             for desc in &manifest.sections {
                 match desc.object_kind() {
                     Ok(kind) => {
-                        if let Err(err) = VersionRegistry::V1.check(kind, desc.schema_version) {
+                        if let Err(err) = VersionRegistry::V2.check(kind, desc.schema_version) {
                             if desc.required {
                                 closure_issues.push(format!(
                                     "checkpoint {} requires unsupported section {} v{}: {err}",
@@ -998,7 +1182,7 @@ impl WorldRepository {
                                     continue;
                                 }
                             };
-                            if let Err(err) = VersionRegistry::V1.check(kind, desc.schema_version) {
+                            if let Err(err) = VersionRegistry::V2.check(kind, desc.schema_version) {
                                 if desc.required {
                                     issues.push(format!(
                                         "required section {} v{} unsupported: {err}",

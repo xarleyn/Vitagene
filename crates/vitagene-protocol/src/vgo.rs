@@ -108,7 +108,7 @@ impl VgoHeader {
         if self.schema_version == 0 {
             return Err(ProtocolError::InvalidSchemaVersionZero { kind: self.kind });
         }
-        VersionRegistry::V1
+        VersionRegistry::V2
             .check(self.kind, self.schema_version)
             .map_err(|e| match e {
                 ProtocolError::InvalidSchemaVersionZero { kind } => {
@@ -219,7 +219,7 @@ impl VgoHeader {
 
     /// Header sensitivity: schema version supported by this build?
     pub fn check_schema_version(&self) -> Result<(), ProtocolError> {
-        VersionRegistry::V1.check(self.kind, self.schema_version)
+        VersionRegistry::V2.check(self.kind, self.schema_version)
     }
 }
 

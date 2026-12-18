@@ -145,9 +145,45 @@ impl CasStore {
             .join(format!("{hex}.vgo"))
     }
 
-    /// Store a canonical payload, reusing an existing verified object.
+    /// Store a canonical v1 payload (schema version 1 only), reusing an
+    /// existing verified object.
     pub fn put_raw(
         &self,
+        kind: ObjectKind,
+        schema_version: u16,
+        payload: &[u8],
+        compression_level: i32,
+    ) -> Result<PutOutcome, PersistenceError> {
+        self.put_raw_with_registry(
+            VersionRegistry::V1,
+            kind,
+            schema_version,
+            payload,
+            compression_level,
+        )
+    }
+
+    /// Store a canonical payload using the additive v2 schema registry
+    /// (``schema_version`` 1 or an explicitly defined v2 snapshot section).
+    pub fn put_raw_v2(
+        &self,
+        kind: ObjectKind,
+        schema_version: u16,
+        payload: &[u8],
+        compression_level: i32,
+    ) -> Result<PutOutcome, PersistenceError> {
+        self.put_raw_with_registry(
+            VersionRegistry::V2,
+            kind,
+            schema_version,
+            payload,
+            compression_level,
+        )
+    }
+
+    fn put_raw_with_registry(
+        &self,
+        registry: VersionRegistry,
         kind: ObjectKind,
         schema_version: u16,
         payload: &[u8],
@@ -158,7 +194,7 @@ impl CasStore {
                 "compression level {compression_level} out of supported range {MIN_ZSTD_LEVEL}..={MAX_ZSTD_LEVEL}"
             )));
         }
-        VersionRegistry::V1.check(kind, schema_version)?;
+        registry.check(kind, schema_version)?;
         let raw_len = u64::try_from(payload.len())
             .map_err(|_| PersistenceError::ValueOutOfRange("payload length"))?;
         if raw_len > self.limits.max_raw_bytes {

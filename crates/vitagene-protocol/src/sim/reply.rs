@@ -1021,7 +1021,9 @@ impl CheckpointSummaryV1 {
     }
 
     pub fn validate(&self) -> Result<(), ProtocolError> {
-        if self.snapshot_schema_version != V1_SCHEMA_VERSION {
+        if self.snapshot_schema_version != V1_SCHEMA_VERSION
+            && self.snapshot_schema_version != crate::registry::V2_SCHEMA_VERSION
+        {
             return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
                 self.snapshot_schema_version,
             ));

@@ -26,6 +26,7 @@ pub mod sim;
 pub mod sim_v2;
 pub mod sim_v2_queries;
 pub mod snapshot;
+pub mod snapshot_v2;
 pub mod vgo;
 pub mod vgs;
 
@@ -43,8 +44,8 @@ pub use manifest::{
 };
 pub use registry::{
     DEFAULT_MAX_COMPRESSED_OBJECT_BYTES, DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind,
-    V1_SCHEMA_VERSION, VGO_CODEC_ZSTD, VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN, VGO_MAGIC,
-    VersionRegistry,
+    V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VGO_CODEC_ZSTD, VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN,
+    VGO_MAGIC, VersionRegistry, supports_v2_schema,
 };
 pub use sim::{
     BreakpointSpecV1, CommandId, EventType, FrameKindV1, JobId, JobStateV1, JobStatusV1,
@@ -59,4 +60,5 @@ pub use sim_v2_queries::{
     SimV2QueryRequest, SimV2QueryResultType, SimV2QueryResultV1, TraceEntryV2, TracePageV2,
 };
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
+pub use snapshot_v2::{WorldSnapshotV2, fixture_manifest_params_v2};
 pub use vgo::{VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object};
