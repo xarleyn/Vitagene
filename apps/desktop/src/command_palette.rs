@@ -51,6 +51,7 @@ pub enum PaletteAction {
     ResetZoom,
     OpenSettings,
     OpenWorldWizard,
+    OpenGenomeLab,
     ToggleOnboarding,
     TogglePanel(PanelId),
     SetColorMode(CellColorMode),
@@ -293,6 +294,12 @@ pub fn build_palette_entries(
             "palette.action.new_world",
             Some("Ctrl+Shift+W"),
             PaletteAction::OpenWorldWizard,
+        ),
+        (
+            "settings.genome_lab",
+            "palette.action.open_genome_lab",
+            Some("Ctrl+Shift+G"),
+            PaletteAction::OpenGenomeLab,
         ),
         (
             "settings.toggle_onboarding",

@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+vitagene-genome = { path = "../../crates/vitagene-genome" }
+vitagene-genome-lab = { path = "../../crates/vitagene-genome-lab" }
+vitagene-genevm = { path = "../../crates/vitagene-genevm" }
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true
 vitagene-scheduler.workspace = true

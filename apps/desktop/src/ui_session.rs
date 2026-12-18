@@ -425,6 +425,7 @@ pub enum Overlay {
     CommandPalette,
     Settings,
     WorldWizard,
+    GenomeLab,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).

@@ -24,6 +24,11 @@ mod game_modes;
 #[cfg(test)]
 mod game_ux_tests;
 #[cfg_attr(not(test), allow(dead_code))]
+mod genome_lab;
+#[cfg(test)]
+mod genome_lab_tests;
+mod genome_lab_ui;
+#[cfg_attr(not(test), allow(dead_code))]
 mod i18n;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
@@ -69,6 +74,7 @@ use command_palette::{
 };
 use demo_world::WORLD_BOUNDS;
 use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
+use genome_lab::GenomeLabState;
 use i18n::{Language, tr};
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
@@ -437,6 +443,7 @@ struct GenomeViewerState {
     genome: Option<GenomeRefV1>,
     bytes_len: Option<usize>,
     bytes_preview: String,
+    raw_bytes: Option<Vec<u8>>,
     instructions: Vec<DisassemblyInstructionV1>,
     pending_genome_request: Option<u128>,
     pending_disassembly_request: Option<u128>,
@@ -737,6 +744,9 @@ struct VitageneDesktop {
     pending_fit: Option<WorldRect>,
     genome_view: GenomeViewerState,
     live_debugger: LiveDebuggerState,
+    /// Local Genome Lab state (VIT-70): draft editor, validation, compare,
+    /// VM-only sandbox and safe apply dialog. Never sent to the world.
+    genome_lab: GenomeLabState,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
     /// UI-local session state: language, layout, onboarding, wizard, palette,
@@ -800,6 +810,7 @@ impl VitageneDesktop {
             pending_fit: None,
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
+            genome_lab: GenomeLabState::new(),
             color_mode,
             ui,
         }
@@ -1195,6 +1206,9 @@ impl VitageneDesktop {
             PaletteAction::OpenWorldWizard => {
                 self.ui.open_overlay(Overlay::WorldWizard);
                 cx.notify();
+            }
+            PaletteAction::OpenGenomeLab => {
+                self.open_genome_lab(cx);
             }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
@@ -2026,6 +2040,10 @@ impl VitageneDesktop {
 
     fn reset_genome_view(&mut self) {
         self.genome_view = GenomeViewerState::default();
+        // Context/selection changes invalidate any apply proposal/approval
+        // review; the local draft itself stays in the lab until another
+        // genome is loaded.
+        self.genome_lab.apply_state_mut().reset_all();
     }
 
     fn request_genome_view(&mut self, genome: &GenomeRefV1) {
@@ -2073,8 +2091,14 @@ impl VitageneDesktop {
         self.genome_view.bytes_len = Some(result.genome_bytes.len());
         self.genome_view.bytes_preview =
             genome_preview_hex(&result.genome_bytes, MAX_GENOME_PREVIEW_BYTES);
-        self.genome_view.genome = Some(result.genome);
+        self.genome_view.raw_bytes = Some(result.genome_bytes.clone());
+        self.genome_view.genome = Some(result.genome.clone());
         self.genome_view.last_error = None;
+        // Load the selected cell's canonical VGEN bytes into a local draft.
+        // Draft loading never mutates the world or live VM registers.
+        let _ = self
+            .genome_lab
+            .load_genome(Some(result.genome), &result.genome_bytes);
     }
 
     fn apply_disassembly_result(
@@ -2934,6 +2958,20 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "g" {
+                self.open_genome_lab(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if !modifiers.shift
+                && lower == "s"
+                && self.ui.overlay == Overlay::GenomeLab
+                && !self.genome_lab.apply_state().open
+            {
+                self.genome_lab_save_draft(cx);
+                cx.stop_propagation();
+                return;
+            }
             if !modifiers.shift && (key == "," || lower == "comma") {
                 self.open_settings(cx);
                 cx.stop_propagation();
@@ -3003,6 +3041,9 @@ impl VitageneDesktop {
                             cx.notify();
                         }
                     }
+                }
+                Overlay::GenomeLab => {
+                    self.genome_lab_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }
@@ -3894,7 +3935,30 @@ impl VitageneDesktop {
             .child(label)
     }
 
-    fn left_rail(&self) -> impl IntoElement {
+    fn left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let genome_active = self.ui.overlay == Overlay::GenomeLab;
+        let genome_button = div()
+            .id("rail-genome-lab")
+            .size(px(30.0))
+            .flex()
+            .justify_center()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(if genome_active { rgb(CYAN) } else { rgb(LINE) })
+            .bg(if genome_active {
+                rgb(0x0E2635)
+            } else {
+                rgb(0x0B141F)
+            })
+            .text_xs()
+            .text_color(if genome_active { rgb(CYAN) } else { rgb(MUTED) })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.open_genome_lab(cx);
+            }))
+            .child("G");
         div()
             .w(px(52.0))
             .flex_none()
@@ -3907,7 +3971,7 @@ impl VitageneDesktop {
             .border_r_1()
             .border_color(rgb(LINE))
             .child(Self::rail_button("W", true))
-            .child(Self::rail_button("G", false))
+            .child(genome_button)
             .child(Self::rail_button("L", false))
             .child(Self::rail_button("A", false))
             .child(Self::rail_button("S", false))
@@ -5201,6 +5265,14 @@ impl VitageneDesktop {
                 );
             }
         }
+        panel = panel.child(Self::compact_button(
+            "open-genome-lab",
+            tr(lang, "lab.open_button"),
+            false,
+            CYAN,
+            cx,
+            |this, _w, cx| this.open_genome_lab(cx),
+        ));
         let summary = self.inspector_section_summary(hud, InspectorSection::GenomeViewer);
         self.inspector_section_with_body(InspectorSection::GenomeViewer, summary, panel, cx)
     }
@@ -6906,6 +6978,7 @@ impl VitageneDesktop {
             Overlay::CommandPalette => Some(self.command_palette_overlay(cx)),
             Overlay::Settings => Some(self.settings_overlay(cx)),
             Overlay::WorldWizard => Some(self.world_wizard_overlay(cx)),
+            Overlay::GenomeLab => Some(self.genome_lab_overlay(cx)),
         }
     }
 }
@@ -6944,7 +7017,7 @@ impl Render for VitageneDesktop {
             .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .child(self.left_rail())
+            .child(self.left_rail(cx))
             .child(self.center_column(&hud, cx));
         if show_inspector {
             workspace = workspace.child(self.inspector(&hud, cx));
