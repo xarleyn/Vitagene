@@ -39,8 +39,11 @@ use vitagene_protocol::sim::{
     TracePageV1, TraceSubscriptionV1,
 };
 use vitagene_render::{
-    GLOW_PALETTE, GlowAtlasSpec, LodConfig, LodTier, RenderBond, RenderCell, Vec2, WorldRect,
-    WorldSnapshot, fixed_to_f32, glow_atlas_png,
+    BondOverlayAvailability, CELL_PALETTE_VERSION, CellColorMode, CellLifecycleStatus,
+    CellVisualInput, CellVisualStyle, FIELD_PALETTE_VERSION, FieldLegend, GLOW_PALETTE,
+    GlowAtlasSpec, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, RenderBond, RenderCell, Vec2,
+    WorldRect, WorldSnapshot, bond_overlay_availability, build_field_overlays_from_render_layers,
+    compute_cell_visual, fixed_to_f32, genome_palette_slot, glow_atlas_png,
 };
 
 use demo_world::WORLD_BOUNDS;
@@ -289,6 +292,10 @@ struct Hud {
     hover: Option<u64>,
     selected: Option<SelectedView>,
     gap_banner: Option<String>,
+    color_mode: CellColorMode,
+    selected_visual: Option<CellVisualStyle>,
+    field_overlay: FieldOverlayHud,
+    bond_overlay: BondOverlayHud,
 }
 
 /// Committed `GetCell` details cached for the selected cell, bound to one
@@ -606,6 +613,26 @@ struct SelectedView {
     query_error: Option<String>,
 }
 
+/// Honest field-overlay legend state shown in the inspector/viewport HUD.
+#[derive(Debug, Clone, PartialEq)]
+struct FieldOverlayHud {
+    available: bool,
+    status: String,
+    legends: Vec<FieldLegend>,
+    unavailable: Vec<String>,
+    skipped_due_to_limit: usize,
+    max_layers: usize,
+    source_note: String,
+}
+
+/// Honest bond/signal/transport availability state for the inspector.
+#[derive(Debug, Clone, PartialEq)]
+struct BondOverlayHud {
+    bond_count: usize,
+    availability: BondOverlayAvailability,
+    strain_note: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SummarySample {
     tick: u64,
@@ -667,6 +694,8 @@ struct VitageneDesktop {
     pending_fit: Option<WorldRect>,
     genome_view: GenomeViewerState,
     live_debugger: LiveDebuggerState,
+    /// Explicit, UI-local cell colour mode (never persisted in the world).
+    color_mode: CellColorMode,
 }
 
 impl VitageneDesktop {
@@ -694,11 +723,14 @@ impl VitageneDesktop {
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let color_mode = CellColorMode::GenomeHash;
+        let shared = Rc::new(RefCell::new(SharedViewport::new()));
+        shared.borrow_mut().color_mode = color_mode;
 
         Self {
             bridge,
             focus_handle,
-            shared: Rc::new(RefCell::new(SharedViewport::new())),
+            shared,
             atlas_image,
             frames: FramePipeline::new(),
             summary_history: VecDeque::new(),
@@ -720,6 +752,7 @@ impl VitageneDesktop {
             pending_fit: None,
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
+            color_mode,
         }
     }
 
@@ -876,6 +909,14 @@ impl VitageneDesktop {
                 query_error,
             }
         });
+        let selected_visual = selected
+            .as_ref()
+            .map(|view| Self::selected_cell_visual(view, self.color_mode));
+        let field_overlay = Self::field_overlay_hud(
+            current.map(|frame| frame.as_ref()),
+            Some(self.frames.current_snapshot.as_ref()),
+        );
+        let bond_overlay = Self::bond_overlay_hud(current.map(|frame| frame.as_ref()));
         Hud {
             status,
             alpha: self.frames.alpha.clamp(0.0, 1.0),
@@ -893,7 +934,149 @@ impl VitageneDesktop {
             hover: shared.hover,
             selected,
             gap_banner: self.gap_banner.clone(),
+            color_mode: self.color_mode,
+            selected_visual,
+            field_overlay,
+            bond_overlay,
         }
+    }
+
+    /// Builds the visual input for the selected cell from committed details
+    /// (only when the details match the current frame) plus frame attributes.
+    fn selected_visual_input(view: &SelectedView) -> CellVisualInput {
+        let mut input = CellVisualInput {
+            energy_q16_16: Some(view.cell.energy_q16_16),
+            ..CellVisualInput::default()
+        };
+        if let Some(details) = &view.details
+            && details.matches_current
+        {
+            input.genome_digest = Some(*details.details.genome.digest.as_bytes());
+            input.integrity_q16_16 = Some(details.details.integrity_q16_16);
+            input.energy_q16_16 = Some(details.details.energy_q16_16);
+        }
+        input
+    }
+
+    fn selected_cell_visual(view: &SelectedView, mode: CellColorMode) -> CellVisualStyle {
+        compute_cell_visual(mode, Self::selected_visual_input(view))
+    }
+
+    /// Field overlay legend/status. When the snapshot carries render field
+    /// layers they are planned through `vitagene-render` (metadata validated,
+    /// Absolute scale, max 2 layers). `SimFrameV1` wire v1 has no field
+    /// metadata and the scheduler emits no tiles, so the v1 path reports the
+    /// exact `Unavailable` reason instead of inventing pixels.
+    fn field_overlay_hud(
+        frame: Option<&SimFrameV1>,
+        snapshot: Option<&WorldSnapshot>,
+    ) -> FieldOverlayHud {
+        if let Some(snapshot) = snapshot
+            && !snapshot.field_layers.is_empty()
+        {
+            let plan = build_field_overlays_from_render_layers(
+                &snapshot.field_layers,
+                snapshot.tick,
+                MAX_FIELD_OVERLAY_LAYERS,
+            );
+            return FieldOverlayHud {
+                available: plan.has_active(),
+                status: plan.summary(),
+                legends: plan
+                    .active
+                    .iter()
+                    .map(|heatmap| heatmap.legend.clone())
+                    .collect(),
+                unavailable: plan
+                    .unavailable
+                    .iter()
+                    .map(vitagene_render::FieldUnavailable::message)
+                    .collect(),
+                skipped_due_to_limit: plan.skipped_due_to_limit.len(),
+                max_layers: plan.max_layers,
+                source_note: format!(
+                    "CPU RenderImage heatmap · {}-{} layers max · ABSOLUTE scale · palette v{}",
+                    vitagene_render::MIN_FIELD_OVERLAY_LAYERS,
+                    MAX_FIELD_OVERLAY_LAYERS,
+                    FIELD_PALETTE_VERSION
+                ),
+            };
+        }
+        let (status, source_note) = match frame {
+            None => (
+                "FIELD OVERLAY UNAVAILABLE · waiting for the first SimFrameV1 frame"
+                    .to_string(),
+                "No fabricated field data — values are never replaced with zero".to_string(),
+            ),
+            Some(frame) if frame.field_tiles.is_empty() => (
+                format!(
+                    "FIELD OVERLAY UNAVAILABLE · SimFrameV1.field_tiles is empty ({} tiles) — scheduler emits none; GetField host execution deferred",
+                    frame.field_tiles.len()
+                ),
+                "Frame ticks carry FieldTileV1 without units/range/scale/derived metadata; nothing to draw honestly".to_string(),
+            ),
+            Some(frame) => (
+                format!(
+                    "FIELD OVERLAY UNAVAILABLE · {} field tile(s) present, but SimFrameV1 wire v1 lacks units/range/scale/derived metadata; GetField host execution deferred",
+                    frame.field_tiles.len()
+                ),
+                "Tile values cannot be normalized or labelled without metadata".to_string(),
+            ),
+        };
+        FieldOverlayHud {
+            available: false,
+            status,
+            legends: Vec::new(),
+            unavailable: Vec::new(),
+            skipped_due_to_limit: 0,
+            max_layers: MAX_FIELD_OVERLAY_LAYERS,
+            source_note,
+        }
+    }
+
+    fn bond_overlay_hud(frame: Option<&SimFrameV1>) -> BondOverlayHud {
+        BondOverlayHud {
+            bond_count: frame.map(|frame| frame.bonds.len()).unwrap_or(0),
+            // SimFrameV1 v1: endpoints are cell centers, no force/F_break,
+            // no EMIT/RECEIVE or TRANSFER event DTOs.
+            availability: bond_overlay_availability(false, None, None, false, false),
+            strain_note: "strength = clamp(1/(1+|strain|), 0.25, 1.0) is a visual estimate only, not physical tension",
+        }
+    }
+
+    fn color_mode_button_id(mode: CellColorMode) -> &'static str {
+        match mode {
+            CellColorMode::GenomeHash => "color-mode-genome",
+            CellColorMode::EnergyRawEmax => "color-mode-energy",
+            CellColorMode::DamageVsMutation => "color-mode-damage",
+            CellColorMode::ObservedBehavior => "color-mode-behavior",
+        }
+    }
+
+    fn set_color_mode(&mut self, mode: CellColorMode, cx: &mut Context<Self>) {
+        self.color_mode = mode;
+        self.shared.borrow_mut().color_mode = mode;
+        cx.notify();
+    }
+
+    fn refresh_selected_genome_slot(&mut self) {
+        let slot = self.cell_details.as_ref().and_then(|cache| {
+            let frame = self.frames.current_frame.as_ref()?;
+            let matches = cache.snapshot.world_epoch == frame.world_epoch
+                && cache.snapshot.branch_id == frame.branch_id
+                && cache.snapshot.tick == frame.tick
+                && cache.snapshot.revision == frame.revision;
+            matches.then(|| {
+                (
+                    cache.details.cell_id,
+                    genome_palette_slot(
+                        cache.details.genome.digest.as_bytes(),
+                        CELL_PALETTE_VERSION,
+                    ),
+                )
+            })
+        });
+        self.shared.borrow_mut().selected_genome_slot = slot;
     }
 
     fn snap_interpolation(&mut self) {
@@ -959,6 +1142,7 @@ impl VitageneDesktop {
         self.cell_query_attempt = 0;
         self.last_cell_query_snapshot = None;
         self.last_cell_query_error = None;
+        self.shared.borrow_mut().selected_genome_slot = None;
     }
 
     fn cell_query_retry_delay(failed_attempt: u8) -> Duration {
@@ -1032,6 +1216,7 @@ impl VitageneDesktop {
                         snapshot: details.snapshot.clone(),
                         details,
                     });
+                    self.refresh_selected_genome_slot();
                     self.request_genome_view(&genome);
                     self.last_cell_query_error = None;
                     self.pending_cell_query_retry = None;
@@ -1740,6 +1925,7 @@ impl VitageneDesktop {
         let has_gap = gap.is_some();
         self.frames
             .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
+        self.refresh_selected_genome_slot();
         self.summary_history.push_back(SummarySample {
             tick: frame.tick,
             cell_count: frame.summary.cell_count,
@@ -2919,6 +3105,11 @@ impl VitageneDesktop {
             top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(empty));
         }
 
+        let field_status_short = if hud.field_overlay.available {
+            format!("✓ {}", hud.field_overlay.status)
+        } else {
+            "◇ FIELD OVERLAYS UNAVAILABLE · see inspector".to_string()
+        };
         let top_right = Self::overlay_chip()
             .absolute()
             .top(px(12.0))
@@ -2935,7 +3126,23 @@ impl VitageneDesktop {
             )
             .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
                 "VISIBLE {visible} · LOD N {near} / M {mid} / F {far}"
-            )));
+            )))
+            .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
+                "VISUAL {} {} · palette v{}",
+                hud.color_mode.glyph(),
+                hud.color_mode.label(),
+                CELL_PALETTE_VERSION
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if hud.field_overlay.available {
+                        TEAL
+                    } else {
+                        MUTED
+                    }))
+                    .child(field_status_short),
+            );
 
         let bottom_left = Self::overlay_chip()
             .absolute()
@@ -3582,6 +3789,283 @@ impl VitageneDesktop {
             ))
     }
 
+    fn visual_encoding_panel(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
+        let mode = hud.color_mode;
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child("VISUAL ENCODING · UI-LOCAL"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(format!("PALETTE v{CELL_PALETTE_VERSION}")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.0))
+                    .text_color(rgb(MUTED))
+                    .child(mode.description()),
+            );
+
+        let mut mode_row = div().flex().flex_wrap().items_center().gap_2();
+        for candidate in CellColorMode::ALL {
+            let active = candidate == mode;
+            let marker = if active { "●" } else { "○" };
+            let label = format!("{marker} {} {}", candidate.glyph(), candidate.label());
+            mode_row = mode_row.child(Self::compact_button(
+                Self::color_mode_button_id(candidate),
+                label,
+                active,
+                CYAN,
+                cx,
+                move |this, _window, cx| this.set_color_mode(candidate, cx),
+            ));
+        }
+        panel = panel.child(mode_row);
+
+        if let Some(style) = &hud.selected_visual {
+            let status_color = if style.available { TEAL } else { AMBER };
+            let status_label = if style.available {
+                "AVAILABLE"
+            } else {
+                "UNAVAILABLE"
+            };
+            let mut style_chip = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(status_color))
+                .text_xs()
+                .text_color(rgb(status_color))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .child(style.glyph.to_string()),
+                )
+                .child(div().child(status_label));
+            if !style.available {
+                style_chip = style_chip.border_dashed();
+            }
+            panel = panel
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(10.0))
+                                .rounded_sm()
+                                .bg(rgb(style.color.to_rgb_hex())),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT))
+                                .child(style.label.clone()),
+                        ),
+                )
+                .child(style_chip)
+                .child(Self::metric_row(
+                    "Mode",
+                    format!("{} {}", style.glyph, style.mode.label()),
+                ))
+                .child(Self::metric_row(
+                    "Palette / pattern",
+                    format!("v{} · {}", style.palette_version, style.pattern.label()),
+                ));
+            if let Some(secondary_label) = &style.secondary_label {
+                panel = panel.child(Self::metric_row(
+                    "Secondary channel",
+                    format!(
+                        "{} · {}",
+                        style.secondary_glyph.unwrap_or("◇"),
+                        secondary_label
+                    ),
+                ));
+            }
+            if let Some(reason) = style.unavailable_reason {
+                panel = panel.child(Self::metric_row("Unavailable reason", reason));
+            }
+        } else {
+            panel = panel.child(Self::metric_row(
+                "Selected cell",
+                "none — click a cell to compute its visual style",
+            ));
+        }
+
+        let lifecycle = CellLifecycleStatus::Unknown;
+        panel = panel.child(Self::metric_row(
+            "Lifecycle status",
+            format!(
+                "{} {} · pattern {}",
+                lifecycle.glyph(),
+                lifecycle.label(),
+                lifecycle.pattern().label()
+            ),
+        ));
+
+        // Field overlays: legend + honest unavailable/skip state.
+        let field_color = if hud.field_overlay.available {
+            TEAL
+        } else {
+            AMBER
+        };
+        let mut field_chip = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(field_color))
+            .text_xs()
+            .text_color(rgb(field_color))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(if hud.field_overlay.available {
+                        "✓"
+                    } else {
+                        "◇"
+                    }),
+            )
+            .child(div().child(hud.field_overlay.status.clone()));
+        if !hud.field_overlay.available {
+            field_chip = field_chip.border_dashed();
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
+                    "FIELD OVERLAYS · LIMIT 1–{}",
+                    MAX_FIELD_OVERLAY_LAYERS
+                )))
+                .child(field_chip)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(hud.field_overlay.source_note.clone()),
+                ),
+        );
+        if !hud.field_overlay.legends.is_empty() {
+            let mut ramp = div()
+                .flex()
+                .h(px(6.0))
+                .w_full()
+                .rounded_full()
+                .overflow_hidden();
+            for step in 0..5 {
+                let color = vitagene_render::field_ramp_color(step as f32 / 4.0);
+                ramp = ramp.child(div().flex_1().h_full().bg(rgb(color.to_rgb_hex())));
+            }
+            panel = panel.child(ramp);
+            for legend in &hud.field_overlay.legends {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT))
+                                .child(legend.format_title()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.0))
+                                .text_color(rgb(MUTED))
+                                .child(legend.format_metadata()),
+                        ),
+                );
+            }
+        }
+        if hud.field_overlay.skipped_due_to_limit > 0 {
+            panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                "◇ {} valid layer(s) not rendered — limit {}/{}",
+                hud.field_overlay.skipped_due_to_limit,
+                hud.field_overlay.max_layers,
+                MAX_FIELD_OVERLAY_LAYERS
+            )));
+        }
+        for reason in &hud.field_overlay.unavailable {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(format!("◇ {reason}")),
+            );
+        }
+
+        // Bonds/signals/transport availability (no fake flow from strain).
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
+                    "BONDS · SIGNALS · TRANSPORT · {} bond(s)",
+                    hud.bond_overlay.bond_count
+                )))
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(16.0))
+                        .text_color(rgb(MUTED))
+                        .child(hud.bond_overlay.strain_note),
+                ),
+        );
+        for line in hud.bond_overlay.availability.lines() {
+            let available = !line.contains("Unavailable");
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.0))
+                    .text_color(rgb(if available { TEAL } else { MUTED }))
+                    .child(format!("{} {line}", if available { "✓" } else { "◇" })),
+            );
+        }
+        panel
+    }
+
     fn genome_viewer_panel(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.genome_view;
         let mut panel = div()
@@ -4079,6 +4563,7 @@ impl VitageneDesktop {
                 ),
         );
 
+        panel = panel.child(self.visual_encoding_panel(hud, cx));
         panel = panel.child(self.genome_viewer_panel(cx));
         panel = panel.child(self.live_debugger_panel(cx));
 

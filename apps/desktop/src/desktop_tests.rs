@@ -20,7 +20,10 @@ use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use crate::demo_world::{DemoWorld, WORLD_BOUNDS};
 use crate::sim_bridge::{PendingFlags, QueryReply};
-use vitagene_render::ViewSize;
+use vitagene_render::{
+    CellColorMode, CellLifecycleStatus, FieldRange, FieldScale, RenderFieldLayer, ViewSize,
+    WorldRect, contains_role_class_label, genome_palette_slot,
+};
 
 fn open_desktop(cell_count: usize) -> (TestApp, TestAppWindow<VitageneDesktop>) {
     let mut app = TestApp::new();
@@ -1124,5 +1127,245 @@ fn genome_viewer_and_live_debugger_state_are_headless_and_honest() {
         let _ = window;
     });
     window.draw();
+    close_desktop(&mut app, window);
+}
+
+fn test_field_snapshot(tick: u64, include_reserved: bool) -> WorldSnapshot {
+    let make_layer =
+        |id: u32, field_id: u16, layer: u16, tick: u64, scale: FieldScale| RenderFieldLayer {
+            id,
+            bounds: WorldRect::new(-100.0, -100.0, 100.0, 100.0),
+            width: 2,
+            height: 1,
+            values: vec![0, 255],
+            opacity: 0.5,
+            field_id,
+            layer,
+            channel: 3,
+            units: "mg/L".to_string(),
+            range: FieldRange::new(0, 65_536),
+            scale,
+            derived: true,
+            tick,
+        };
+    let mut snapshot = WorldSnapshot::new(tick);
+    snapshot.field_layers = vec![
+        make_layer(1, 30, 0, tick, FieldScale::Absolute),
+        make_layer(2, 10, 0, tick, FieldScale::Absolute),
+        make_layer(3, 20, 1, tick, FieldScale::Absolute),
+    ];
+    if include_reserved {
+        snapshot
+            .field_layers
+            .push(make_layer(4, 99, 0, tick, FieldScale::Relative));
+    }
+    snapshot
+}
+
+#[test]
+fn field_overlay_hud_reports_unavailable_and_limits_metadata_layers() {
+    let world = DemoWorld::new(2);
+    let frame = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+    let empty_snapshot = WorldSnapshot::new(0);
+
+    // Current SimFrameV1 v1 has no field tiles: honest Unavailable, no pixels.
+    let empty = VitageneDesktop::field_overlay_hud(Some(&frame), Some(&empty_snapshot));
+    assert!(!empty.available);
+    assert!(empty.legends.is_empty());
+    assert!(empty.status.contains("field_tiles is empty"));
+    assert!(empty.status.contains("GetField host execution deferred"));
+    assert!(empty.source_note.contains("metadata") || empty.source_note.contains("zero"));
+
+    // Tiles present without metadata are still unavailable (no fabricated range/units).
+    let mut with_tiles = frame.clone();
+    with_tiles
+        .field_tiles
+        .push(vitagene_protocol::dto::FieldTileV1::zeros(1, 0, 0, 0));
+    with_tiles.summary.field_tile_count = 1;
+    let tile_state = VitageneDesktop::field_overlay_hud(Some(&with_tiles), Some(&empty_snapshot));
+    assert!(!tile_state.available);
+    assert!(tile_state.status.contains("1 field tile(s) present"));
+    assert!(tile_state.status.contains("metadata"));
+    assert!(tile_state.status.contains("GetField"));
+
+    // Metadata-backed snapshot: Absolute scale, legend fields, 1-2 layer limit.
+    let snapshot = test_field_snapshot(5, false);
+    let planned = VitageneDesktop::field_overlay_hud(None, Some(&snapshot));
+    assert!(planned.available);
+    assert_eq!(planned.max_layers, 2);
+    assert_eq!(planned.legends.len(), 2);
+    assert_eq!(planned.skipped_due_to_limit, 1);
+    assert_eq!(planned.legends[0].field_id, 10);
+    assert_eq!(planned.legends[1].field_id, 20);
+    assert_eq!(planned.legends[0].scale_label, "ABSOLUTE");
+    assert!(planned.legends[0].format_line().contains("mg/L"));
+    assert!(planned.legends[0].format_line().contains("RANGE"));
+    assert!(planned.legends[0].format_line().contains("DERIVED YES"));
+
+    // A stale layer tick is marked in the legend, not silently blended.
+    let mut stale_snapshot = snapshot.clone();
+    stale_snapshot.tick = 9;
+    let stale = VitageneDesktop::field_overlay_hud(None, Some(&stale_snapshot));
+    assert!(stale.legends[0].stale);
+    assert!(stale.legends[0].format_metadata().contains("STALE"));
+
+    // Reserved scales are reported unavailable, never rendered as if Absolute.
+    let with_reserved = test_field_snapshot(5, true);
+    let reserved = VitageneDesktop::field_overlay_hud(None, Some(&with_reserved));
+    assert!(reserved.available);
+    assert_eq!(reserved.legends.len(), 2);
+    assert!(!reserved.unavailable.is_empty());
+    assert!(
+        reserved
+            .unavailable
+            .iter()
+            .any(|line| line.contains("99/0"))
+    );
+    assert!(
+        reserved
+            .unavailable
+            .iter()
+            .any(|line| line.contains("reserved"))
+    );
+}
+
+#[test]
+fn cell_color_modes_are_headless_deterministic_and_non_color() {
+    let (mut app, mut window) = open_desktop(4);
+    let world = DemoWorld::new(4);
+    window.update(|view, _window, cx| {
+        let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+        let cell_id = frame.cells[0].cell_id;
+        view.select_cell(cell_id);
+        assert_eq!(view.color_mode, CellColorMode::GenomeHash);
+        assert_eq!(view.shared.borrow().color_mode, CellColorMode::GenomeHash);
+
+        // Before GetCell: genome digest is unavailable, never guessed from kind.
+        let hud = view.hud();
+        let initial = hud.selected_visual.as_ref().expect("selected visual style");
+        assert!(!initial.available);
+        assert!(initial.label.contains("GENOME Unavailable"));
+        assert_eq!(initial.pattern.label(), "dashed ring");
+        assert!(!contains_role_class_label(&initial.label));
+        assert!(!hud.field_overlay.available);
+        assert!(hud.field_overlay.status.contains("GetField"));
+        assert!(hud.field_overlay.status.contains("UNAVAILABLE"));
+
+        // Committed GetCell details supply digest + integrity for the selected cell.
+        let snapshot = SnapshotRefV1 {
+            world_epoch: frame.world_epoch,
+            branch_id: frame.branch_id,
+            tick: frame.tick,
+            revision: frame.revision,
+            snapshot_token: None,
+        };
+        let details = valid_cell_details(snapshot.clone(), &frame.cells[0]);
+        let digest = *details.genome.digest.as_bytes();
+        view.cell_details = Some(CachedCellDetails { snapshot, details });
+        view.refresh_selected_genome_slot();
+        let expected_slot = genome_palette_slot(&digest, 1);
+        assert_eq!(
+            view.shared.borrow().selected_genome_slot,
+            Some((cell_id, expected_slot))
+        );
+
+        let genome_hud = view.hud();
+        let genome_style = genome_hud.selected_visual.as_ref().unwrap();
+        assert!(genome_style.available);
+        assert!(genome_style.label.contains("GENOME 11111111"));
+        assert!(genome_style.label.contains("palette v1"));
+        assert_eq!(genome_style.palette_version, 1);
+        assert_eq!(genome_style.pattern.label(), "solid");
+
+        // Explicit mode switches are UI-local and update shared viewport state.
+        view.set_color_mode(CellColorMode::EnergyRawEmax, cx);
+        assert_eq!(view.color_mode, CellColorMode::EnergyRawEmax);
+        assert_eq!(
+            view.shared.borrow().color_mode,
+            CellColorMode::EnergyRawEmax
+        );
+        let energy = view.hud();
+        let energy_style = energy.selected_visual.as_ref().unwrap();
+        assert!(!energy_style.available);
+        assert!(energy_style.label.contains("E_max Unavailable"));
+        assert!(energy_style.label.contains("raw"));
+        assert_eq!(energy_style.pattern.label(), "dashed ring");
+
+        view.set_color_mode(CellColorMode::DamageVsMutation, cx);
+        let damage = view.hud();
+        let damage_style = damage.selected_visual.as_ref().unwrap();
+        assert!(damage_style.available);
+        assert!(damage_style.label.contains("DAMAGE"));
+        assert!(damage_style.label.contains("integrity raw 65536"));
+        assert!(
+            damage_style
+                .secondary_label
+                .as_deref()
+                .unwrap()
+                .contains("MUTATION Unavailable")
+        );
+
+        view.set_color_mode(CellColorMode::ObservedBehavior, cx);
+        let behavior = view.hud();
+        let behavior_style = behavior.selected_visual.as_ref().unwrap();
+        assert!(!behavior_style.available);
+        assert!(behavior_style.label.contains("Unavailable"));
+        assert!(behavior_style.label.contains("roles are never inferred"));
+        assert!(!contains_role_class_label(&behavior_style.label));
+
+        // Non-color lifecycle status: unknown is explicit, never inferred.
+        let lifecycle = CellLifecycleStatus::Unknown;
+        assert!(!lifecycle.is_available());
+        assert!(lifecycle.label().contains("Unavailable"));
+        assert!(!lifecycle.glyph().is_empty());
+        assert_eq!(CellLifecycleStatus::default(), CellLifecycleStatus::Unknown);
+    });
+    window.draw();
+    close_desktop(&mut app, window);
+}
+
+#[test]
+fn bond_visual_hud_reports_honest_unavailable_channels() {
+    let world = DemoWorld::new(6);
+    let frame = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+    let hud = VitageneDesktop::bond_overlay_hud(Some(&frame));
+    assert_eq!(hud.bond_count, frame.bonds.len());
+    assert!(hud.strain_note.contains("not physical tension"));
+    for line in hud.availability.lines() {
+        assert!(
+            line.contains("Unavailable"),
+            "bond channel must be explicit in v1: {line}"
+        );
+    }
+    assert!(hud.availability.tension.contains("strain"));
+    assert!(hud.availability.signal.contains("EMIT/RECEIVE"));
+    assert!(hud.availability.transport.contains("TRANSFER"));
+}
+
+#[test]
+fn cpu_field_renderimage_path_prepaints_valid_layers_and_honors_limit() {
+    let (mut app, mut window) = open_desktop(2);
+    let snapshot = Arc::new(test_field_snapshot(5, true));
+    window.update(|view, _window, _cx| {
+        view.frames.previous_snapshot = Arc::clone(&snapshot);
+        view.frames.current_snapshot = snapshot;
+        view.frames.current_frame = None;
+    });
+    window.draw();
+    window.update(|view, _window, _cx| {
+        let shared = view.shared.borrow();
+        // 3 valid layers + 1 reserved; only the first 2 valid layers render.
+        assert_eq!(shared.field_legends.len(), 2);
+        assert_eq!(shared.field_skipped_due_to_limit, 1);
+        assert_eq!(shared.field_unavailable.len(), 1);
+        assert!(shared.field_unavailable[0].contains("99/0"));
+        assert_eq!(shared.field_legends[0].field_id, 10);
+        assert_eq!(shared.field_legends[1].field_id, 20);
+        // Each active layer is either decoded or waiting for GPUI's image decode.
+        assert_eq!(
+            shared.field_images.len() + shared.field_pending_images.len(),
+            2
+        );
+    });
     close_desktop(&mut app, window);
 }

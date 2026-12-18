@@ -18,17 +18,31 @@
 #![forbid(unsafe_code)]
 
 pub mod atlas;
+pub mod bond_visual;
 pub mod camera;
+pub mod field_overlay;
 pub mod frame;
 pub mod math;
 pub mod picking;
 pub mod snapshot;
+pub mod visual_modes;
 
 pub use atlas::{
     GLOW_PALETTE, GLOW_TILE_PX, GlowAtlasSpec, Rgb8, adler32, crc32, encode_png_rgba,
     glow_atlas_png, glow_atlas_rgba,
 };
+pub use bond_visual::{
+    BondOverlayAvailability, arrowhead_points, bond_overlay_availability, bond_tension_ratio,
+    directional_chevron_points, signal_pulse_point,
+};
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP_FACTOR};
+pub use field_overlay::{
+    FIELD_PALETTE_VERSION, FieldHeatmap, FieldLegend, FieldOverlayPlan, FieldUnavailable,
+    FieldUnavailableReason, MAX_FIELD_HEATMAP_PIXELS, MAX_FIELD_OVERLAY_LAYERS,
+    MIN_FIELD_OVERLAY_LAYERS, RawFieldLayer, build_field_overlays_from_render_layers,
+    build_field_overlays_raw, build_raw_field_heatmap, build_render_field_heatmap,
+    field_ramp_color, field_range_label, field_scale_label, field_units_label, normalize_absolute,
+};
 pub use frame::{
     BondInstance, CellInstance, FieldLayerView, LOD_HYSTERESIS_RATIO, LodConfig, LodCounts,
     LodLevel, LodState, LodTier, PALETTE_SLOTS, TARGET_LOD_THRESHOLDS_PX, TargetLodConfig,
@@ -43,4 +57,10 @@ pub use picking::{PickHit, PickingIndex};
 pub use snapshot::{
     FieldRange, FieldScale, RenderBond, RenderCell, RenderFieldLayer, WorldSnapshot,
     WorldSnapshotLike,
+};
+pub use visual_modes::{
+    CELL_PALETTE_VERSION, CellColorMode, CellLifecycleStatus, CellVisualInput, CellVisualStyle,
+    DAMAGE_MILD_MAX, DAMAGE_PRONOUNCED_MAX, DamageSeverity, ObservedBehavior, VisualPattern,
+    compute_cell_visual, contains_role_class_label, damage_fraction_from_integrity,
+    digest_short_hex, energy_fraction, genome_color, genome_palette_slot, stable_visual_hash,
 };

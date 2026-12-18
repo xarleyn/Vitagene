@@ -27,21 +27,23 @@
 //! the root view, event handlers and the element.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::Image;
 use gpui::{
-    App, Bounds, ContentMask, Corners, Element, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, PathBuilder, Pixels, Point, Refineable as _, RenderImage, Rgba, Style,
-    StyleRefinement, Styled, Window, fill, point, px, rgb, size,
+    App, Bounds, ContentMask, Corners, Element, ElementId, GlobalElementId, ImageFormat,
+    InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Refineable as _, RenderImage, Rgba,
+    Style, StyleRefinement, Styled, Window, fill, point, px, rgb, size,
 };
 use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::{
-    Camera, CellInstance, GLOW_PALETTE, LodConfig, LodTier, PALETTE_SLOTS, Vec2, ViewFrame,
-    ViewSize, WorldRect, WorldSnapshot, build_view_frame_interpolated,
+    Camera, CellColorMode, CellInstance, FieldLegend, FieldRange, GLOW_PALETTE, LodConfig, LodTier,
+    MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
+    build_field_overlays_from_render_layers, build_view_frame_interpolated,
 };
 
 use crate::demo_world::INITIAL_VIEW_BOUNDS;
@@ -112,6 +114,27 @@ impl SelectionState {
     }
 }
 
+/// Cached CPU field heatmap decoded into a GPUI `RenderImage`.
+#[derive(Clone)]
+pub struct CachedFieldImage {
+    pub tick: u64,
+    pub width: u16,
+    pub height: u16,
+    pub range: FieldRange,
+    pub opacity_bits: u32,
+    pub image: Arc<RenderImage>,
+}
+
+impl CachedFieldImage {
+    fn matches(&self, heatmap: &vitagene_render::FieldHeatmap) -> bool {
+        self.tick == heatmap.legend.tick
+            && self.width == heatmap.width
+            && self.height == heatmap.height
+            && self.range == heatmap.legend.range
+            && self.opacity_bits == heatmap.legend.opacity.to_bits()
+    }
+}
+
 /// UI state shared between the root view (event handlers, inspector, status
 /// bar) and the [`WorldViewport`] element.
 pub struct SharedViewport {
@@ -132,6 +155,21 @@ pub struct SharedViewport {
     pub selection: Option<SelectionState>,
     /// Hovered cell id picked from the latest `ViewFrame` index.
     pub hover: Option<u64>,
+    /// Explicit cell colour mode (UI-local; never persisted in the world).
+    pub color_mode: CellColorMode,
+    /// Selected cell's genome-hash palette slot once `GetCell` supplied a digest
+    /// that matches the current frame.
+    pub selected_genome_slot: Option<(u64, u8)>,
+    /// CPU field heatmaps decoded for the viewport (keyed by field/layer).
+    pub field_images: HashMap<(u16, u16), CachedFieldImage>,
+    /// Field PNG assets waiting for GPUI's asynchronous image decode.
+    pub field_pending_images: HashMap<(u16, u16), Arc<Image>>,
+    /// Legends for the field layers active in the last prepaint.
+    pub field_legends: Vec<FieldLegend>,
+    /// Unavailable reasons from the last field overlay plan.
+    pub field_unavailable: Vec<String>,
+    /// Valid layers skipped because of the 1-2 layer limit.
+    pub field_skipped_due_to_limit: usize,
     /// CPU time of the last viewport prepaint + paint, in milliseconds.
     pub last_cpu_ms: f32,
     /// Diagnostics: `[frame_build, grid, bonds, cells]` milliseconds.
@@ -153,6 +191,13 @@ impl SharedViewport {
             atlas: None,
             selection: None,
             hover: None,
+            color_mode: CellColorMode::GenomeHash,
+            selected_genome_slot: None,
+            field_images: HashMap::new(),
+            field_pending_images: HashMap::new(),
+            field_legends: Vec::new(),
+            field_unavailable: Vec::new(),
+            field_skipped_due_to_limit: 0,
             last_cpu_ms: 0.0,
             last_breakdown_ms: [0.0; 4],
         }
@@ -332,6 +377,82 @@ impl Element for WorldViewport {
             view_size,
             &self.lod_config,
         ));
+        // Field overlays: plan at most 1-2 visible layers from the current
+        // snapshot (metadata validated by vitagene-render) and decode each CPU
+        // heatmap PNG into a GPUI RenderImage. Layers without valid metadata
+        // are never replaced with placeholder quads.
+        let visible_field_sources: Vec<vitagene_render::RenderFieldLayer> = frame
+            .field_layers
+            .iter()
+            .filter_map(|view| self.current.field_layers.get(view.layer_index).cloned())
+            .collect();
+        let field_plan = build_field_overlays_from_render_layers(
+            &visible_field_sources,
+            self.current.tick,
+            MAX_FIELD_OVERLAY_LAYERS,
+        );
+        let active_keys: HashSet<(u16, u16)> = field_plan
+            .active
+            .iter()
+            .map(|heatmap| (heatmap.legend.field_id, heatmap.legend.layer))
+            .collect();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared
+                .field_images
+                .retain(|key, _| active_keys.contains(key));
+            shared
+                .field_pending_images
+                .retain(|key, _| active_keys.contains(key));
+            shared.field_legends = field_plan
+                .active
+                .iter()
+                .map(|heatmap| heatmap.legend.clone())
+                .collect();
+            shared.field_unavailable = field_plan
+                .unavailable
+                .iter()
+                .map(vitagene_render::FieldUnavailable::message)
+                .collect();
+            shared.field_skipped_due_to_limit = field_plan.skipped_due_to_limit.len();
+        }
+        for heatmap in &field_plan.active {
+            let key = (heatmap.legend.field_id, heatmap.legend.layer);
+            let already_cached = self
+                .shared
+                .borrow()
+                .field_images
+                .get(&key)
+                .is_some_and(|cached| cached.matches(heatmap));
+            if already_cached {
+                continue;
+            }
+            let pending = self.shared.borrow().field_pending_images.get(&key).cloned();
+            let image = pending.unwrap_or_else(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Png, heatmap.to_png_rgba()))
+            });
+            if let Some(render_image) = image.clone().use_render_image(window, cx) {
+                let mut shared = self.shared.borrow_mut();
+                shared.field_pending_images.remove(&key);
+                shared.field_images.insert(
+                    key,
+                    CachedFieldImage {
+                        tick: heatmap.legend.tick,
+                        width: heatmap.width,
+                        height: heatmap.height,
+                        range: heatmap.legend.range,
+                        opacity_bits: heatmap.legend.opacity.to_bits(),
+                        image: render_image,
+                    },
+                );
+            } else {
+                self.shared
+                    .borrow_mut()
+                    .field_pending_images
+                    .insert(key, image);
+            }
+        }
+
         let atlas = {
             let mut shared = self.shared.borrow_mut();
             shared.frame = Some(Rc::clone(&frame));
@@ -357,11 +478,19 @@ impl Element for WorldViewport {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        let (selection, hover) = {
+        let (selection, hover, field_images, palette_overrides) = {
             let shared = self.shared.borrow();
+            let mut overrides = HashMap::new();
+            if shared.color_mode == CellColorMode::GenomeHash
+                && let Some((cell_id, slot)) = shared.selected_genome_slot
+            {
+                overrides.insert(cell_id, slot);
+            }
             (
                 shared.selection.as_ref().map(SelectionState::cell_id),
                 shared.hover,
+                shared.field_images.clone(),
+                overrides,
             )
         };
         let frame = Rc::clone(&prepaint.frame);
@@ -377,6 +506,8 @@ impl Element for WorldViewport {
                 &palette,
                 selection,
                 hover,
+                &field_images,
+                &palette_overrides,
             )
         });
 
@@ -402,6 +533,8 @@ fn paint_scene(
     palette: &[Rgba; PALETTE_SLOTS as usize],
     selection: Option<u64>,
     hover: Option<u64>,
+    field_images: &HashMap<(u16, u16), CachedFieldImage>,
+    palette_overrides: &HashMap<u64, u8>,
 ) -> [f32; 3] {
     // Deep microscope background.
     window.paint_quad(fill(bounds, rgb(0x03070D)));
@@ -411,7 +544,7 @@ fn paint_scene(
 
     let grid_started = Instant::now();
     paint_grid(window, bounds, frame);
-    paint_field_layers(window, bounds, frame);
+    paint_field_layers(window, bounds, frame, field_images);
     let grid_ms = grid_started.elapsed().as_secs_f32() * 1000.0;
 
     let bonds_started = Instant::now();
@@ -419,7 +552,7 @@ fn paint_scene(
     let bonds_ms = bonds_started.elapsed().as_secs_f32() * 1000.0;
 
     let cells_started = Instant::now();
-    paint_cells(window, bounds, frame, palette, atlas);
+    paint_cells(window, bounds, frame, palette, atlas, palette_overrides);
     let cells_ms = cells_started.elapsed().as_secs_f32() * 1000.0;
 
     if let Some(hover_id) = hover
@@ -501,27 +634,48 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, frame: &ViewFrame) {
     }
 }
 
-/// Placeholder field rendering: translucent tinted quads. The demo world has
-/// no field layers yet; real low-resolution field images arrive later.
-fn paint_field_layers(window: &mut Window, bounds: Bounds<Pixels>, frame: &ViewFrame) {
+/// Paints up to two validated CPU field heatmaps as GPUI `RenderImage`s.
+///
+/// There is no fake placeholder fill: a layer whose heatmap is missing,
+/// pending decode, or tick-mismatched simply is not drawn; the inspector legend
+/// reports its state and the unavailable/skipped reasons.
+fn paint_field_layers(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    frame: &ViewFrame,
+    field_images: &HashMap<(u16, u16), CachedFieldImage>,
+) {
     if frame.field_layers.is_empty() {
         return;
     }
     let origin_x = px_f32(bounds.origin.x);
     let origin_y = px_f32(bounds.origin.y);
-    for layer in &frame.field_layers {
+    for layer in frame.field_layers.iter().take(MAX_FIELD_OVERLAY_LAYERS) {
+        let key = (layer.field_id, layer.layer);
+        let Some(cached) = field_images.get(&key) else {
+            continue;
+        };
+        if cached.tick != layer.tick {
+            continue;
+        }
         let rect = layer.screen_bounds;
-        let quad = fill(
-            Bounds {
-                origin: point(px(origin_x + rect.min_x), px(origin_y + rect.min_y)),
-                size: size(
-                    px((rect.max_x - rect.min_x).max(0.0)),
-                    px((rect.max_y - rect.min_y).max(0.0)),
-                ),
-            },
-            rgb(0x2AE6B4).alpha(0.05 * layer.opacity),
+        let width = px((rect.max_x - rect.min_x).max(0.0));
+        let height = px((rect.max_y - rect.min_y).max(0.0));
+        if px_f32(width) <= 0.0 || px_f32(height) <= 0.0 {
+            continue;
+        }
+        let dest = Bounds {
+            origin: point(px(origin_x + rect.min_x), px(origin_y + rect.min_y)),
+            size: size(width, height),
+        };
+        let _ = window.paint_image(
+            dest,
+            dest,
+            Corners::default(),
+            Arc::clone(&cached.image),
+            0,
+            false,
         );
-        window.paint_quad(quad);
     }
 }
 
@@ -601,6 +755,7 @@ fn paint_cells(
     frame: &ViewFrame,
     palette: &[Rgba; PALETTE_SLOTS as usize],
     atlas: Option<&Arc<RenderImage>>,
+    palette_overrides: &HashMap<u64, u8>,
 ) {
     if frame.cells.is_empty() {
         return;
@@ -630,7 +785,11 @@ fn paint_cells(
             if cell.tier != tier {
                 continue;
             }
-            let color = palette[(cell.palette as usize) % palette.len()];
+            let palette_index = palette_overrides
+                .get(&cell.id)
+                .copied()
+                .unwrap_or(cell.palette);
+            let color = palette[(palette_index as usize) % palette.len()];
             let center_x = origin_x + cell.screen_x;
             let center_y = origin_y + cell.screen_y;
 
@@ -660,7 +819,7 @@ fn paint_cells(
                     origin: point(px(center_x - radius), px(center_y - radius)),
                     size: size(px(radius * 2.0), px(radius * 2.0)),
                 };
-                let source = sprite_source(cell.palette, dest);
+                let source = sprite_source(palette_index, dest);
                 if window
                     .paint_image(
                         dest,
