@@ -24,6 +24,7 @@ pub mod manifest;
 pub mod registry;
 pub mod sim;
 pub mod sim_v2;
+pub mod sim_v2_queries;
 pub mod snapshot;
 pub mod vgo;
 pub mod vgs;
@@ -50,6 +51,12 @@ pub use sim::{
     PageRequestV1, QueryId, SimCommandV1, SimErrorCode, SimErrorV1, SimEventBatchV1, SimEventV1,
     SimFrameV1, SimMessageKindV1, SimMessageV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1,
     SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1,
+};
+pub use sim_v2_queries::{
+    ActionIntentPayloadV1, AnalyticsViewV1, BranchesViewV1, CellVmViewV1, DetectorStateV1,
+    FieldTilesResultV1, LineageViewV1, MilestonesResultV1, OrganismViewV1, SimV2QueryId,
+    SimV2QueryMessage, SimV2QueryMessageKind, SimV2QueryReply, SimV2QueryReplyBodyV1,
+    SimV2QueryRequest, SimV2QueryResultType, SimV2QueryResultV1, TraceEntryV2, TracePageV2,
 };
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
 pub use vgo::{VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object};
