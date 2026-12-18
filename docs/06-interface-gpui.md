@@ -437,14 +437,14 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 
 ### Текущее состояние и границы этапа 3
 
-**Сейчас:** `apps/desktop` — интерактивная GPUI-оболочка с синтетическим
-demo-вьюпортом на `vitagene-render`: 2.5K/5K/10K клеток, pan/zoom к курсору,
-hover/выбор через CPU picking, LOD Near/Mid/Far, свечение через атлас, заглушки
-таймлайна и инспектора. Всё явно помечено `SYNTHETIC DEMO · SIM CORE NOT
-CONNECTED YET`. Ядро, геном/GeneVM, протокол/персистентность (P0+P1),
-`lineage/analytics/replay` и `render` реализованы и покрыты тестами; реальный
-sim-поток, `SimBridge`, инспектор реальных клеток, Genome Debugger/Lab и поля
-ещё не подключены.
+**Сейчас (после волны 3):** headless-вертикаль (`vitagene-scheduler` +
+`vitagene-headless`) работает: 60 Гц-цикл, детерминированный state hash,
+G0-фототроф делится на тике 100, аудит массы/энергии сходится, есть CLI и
+JSON-сценарии. `apps/desktop` уже использует протокольный `SimBridge`
+(`SimFrameV1` Full-кадры), интерполяцию/`SelectionRef`/Inspector MVP и новые
+биндинги, но источник кадров пока `DemoFrameBackend` (синтетика). Реальный
+scheduler-бэкенд в `SimBridge`, `GetCell`-инспектор, Genome Debugger/Lab и
+поля ещё не подключены; на экране сохраняется пометка о демо-источнике.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с

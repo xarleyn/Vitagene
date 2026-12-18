@@ -66,32 +66,38 @@
 
 ## Текущий статус
 
-**Этап 0 завершён; первая волна реализации выполнена, идёт вторая.**
+**Этап 0 завершён; три волны реализации выполнены.** Идёт подготовка к
+подключению реального sim-потока к GPUI-лаборатории.
 
-Уже реализовано и покрыто тестами: `vitagene-core` (Q16.16, `Pcg32`, ID),
-`vitagene-world` (чанки, поля, spatial index), `vitagene-chemistry`
-(диффузия/адвекция/распад с аудитом массы), `vitagene-genome` + `vitagene-genevm`
-(45-инструкционная ISA v1, ассемблер, мутации, VM с топливом/бюджетом),
-`vitagene-protocol` + `vitagene-persistence` (P0/P1, `.vgo`/`.vgs`, golden-
-фикстуры), `vitagene-lineage` / `vitagene-analytics` / `vitagene-replay`,
-`vitagene-render` и интерактивный synthetic demo-вьюпорт в `apps/desktop`
-(2.5K–10K клеток, pan/zoom/picking/LOD; ~120 FPS при 10K в release).
-Реализация `cell`/`metabolism`, `physics`/`morphogenesis`, gateway-протокола и
-калибровки VM идёт во второй волне; `scheduler`, headless-вертикаль и
-`SimBridge` — следующие. Итог разбора `big_research.md` —
-в [docs/12-big-research-decisions.md](docs/12-big-research-decisions.md).
+Реализовано и покрыто тестами: `core`, `world` (+ классификация материальных
+каналов), `chemistry` (+ CFL-валидация), `genome` + `genevm` (45-op ISA v1,
+u-стоимости), `cell` + `metabolism` (реакции 0–8, световой аккумулятор, аудит),
+`physics` + `morphogenesis` (связи, компоненты, стабильные `OrganismId`),
+`evolution`, `lineage` (типизированный DAG, HGT без увеличения depth),
+`analytics` (целевые детекторы), `replay`, `protocol` (P0 + Simulation Gateway
+v1), `persistence` (P0/P1, `.vgo`/`.vgs`), `render` + `SimBridge` в
+`apps/desktop` (Full `SimFrameV1` pipeline; пока `DemoFrameBackend`, реальный
+scheduler ещё не подключён как источник кадров).
+**Headless-вертикаль работает:** `vitagene-scheduler` + `vitagene-headless`
+детерминированно крутят мир с 60 Гц-циклом, G0-фототроф делится на 100-м тике
+(16 клеток к тику 100), аудит массы/энергии сходится, CLI/sceanario/bench
+готовы. Baseline release: 1k пассивных клеток — 662 тика/с (1.5 мс/тик),
+10k пассивных — 62.3 тика/с (16.06 мс/тик, 23.9 MiB); полный эволюционный
+gate на 10k ещё не пройден.
 
-- [x] Концепция и документация
-- [x] Архитектура с GPUI в роли визуальной оболочки
-- [x] Спецификация персистентности, checkpoint-ов и форматов v1
-- [x] Разбор `big_research.md`: ADR-0006…0009, `docs/12`
-- [x] Foundation: `core`, `world`, `chemistry` (+ 87 тестов)
-- [x] GeneVM: `genome`, `genevm` (45-op ISA v1, ассемблер, мутации, VM)
-- [x] Протокол/персистентность P0+P1, `.vgo`/`.vgs`, golden-фикстуры
-- [x] Render + интерактивный GPUI demo-вьюпорт (10K клеток в release)
-- [ ] Этап 1 — Foundation: headless-вертикаль и 10 000 клеток в симуляции
-- [ ] Этап 2 — GeneVM: клетки управляются только геномом (интеграция с миром)
-- [ ] Этап 3 — GPUI Lab: `SimBridge`, реальный мир и инспектор на экране
+- [x] Концепция, архитектура, ADR-0001…0010, разборы `big_research` и Nexus
+- [x] Foundation: `core`, `world`, `chemistry`; GeneVM и геномы
+- [x] `cell`/`metabolism`, `physics`/`morphogenesis`, `lineage`/`analytics`/`replay`
+- [x] Протокол/персистентность P0+P1, `.vgo`/`.vgs`, golden-фикстуры, SimGateway v1
+- [x] Headless-вертикаль: scheduler, CLI, G0-деление, аудит, state hash, сценарии
+- [x] Render + `SimBridge` (протокольные `SimFrameV1`; demo-бэкенд)
+- [ ] Этап 1 — Foundation: полный 10 000-клеточный эволюционный gate и бенчмарк
+- [ ] Этап 2 — GeneVM: интеграция с миром завершена (клетки управляются геномом)
+- [ ] Этап 3 — GPUI Lab: реальный scheduler-бэкенд в `SimBridge`, Inspector на `GetCell`, Genome Debugger
+
+Подробности: [docs/08-roadmap-and-quality.md](docs/08-roadmap-and-quality.md),
+[docs/12-big-research-decisions.md](docs/12-big-research-decisions.md),
+[docs/14-nexus-decisions.md](docs/14-nexus-decisions.md).
 
 ## Структура репозитория
 
