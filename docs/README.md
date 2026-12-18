@@ -38,6 +38,14 @@
 | [threat-model.md](research/threat-model.md) | Модель угроз: импорт `.vgs`/геномов, prompt injection, локальный IPC/MCP, capability/approval, DoS, секреты; таблица риск → мера → проверка |
 | [parallel-determinism-design.md](research/parallel-determinism-design.md) | Dense SoA, batch GeneVM, Rayon с детерминированным слиянием, placement-independent `state_hash`, Virtual Cluster |
 | [gpui-wgpu-viewport-spike.md](research/gpui-wgpu-viewport-spike.md) | GPUI 0.3 vs wgpu: offscreen → `RenderImage` readback, замеры 1080p/1440p, upstream/форк external texture |
+| [visual-encoding.md](research/visual-encoding.md) | Визуальная кодировка клеток, связей, полей и событийных анимаций; не-цветовые каналы, GPUI 0.3 vs wgpu |
+| [save-format-migration-vectors-v2.md](research/save-format-migration-vectors-v2.md) | Векторы миграции/совместимости сохранений v2 (`MIG-V2-00…10`), матрица reader/writer |
+| [research-grid-experiment-catalog.md](research/research-grid-experiment-catalog.md) | Каталог pre-registered экспериментов Research Grid (память, хемотаксис, коллективное поведение, кооперация, стресс) |
+| [agent-budget-quota-policy.md](research/agent-budget-quota-policy.md) | Модель квот/бюджетов агентов: единицы учёта, резервы, fair-share, durable sidecar-учёт |
+| [protocol-compatibility-matrix.md](research/protocol-compatibility-matrix.md) | Матрица совместимости протоколов: клиенты × версии/сообщения, политика minor/major mismatch |
+| [scenario-ecology-design.md](research/scenario-ecology-design.md) | Экологические сценарии этапа 6: хищничество, паразитизм, мутуализм, токсины, сезонность (без hardcode) |
+| [benchmark-plan-10k-100k-1m.md](research/benchmark-plan-10k-100k-1m.md) | План бенчмарков 10k/100k/1M: матрица, метрики, методика, гейты, отчёт |
+| [state-root-hash-v2.md](research/state-root-hash-v2.md) | Контракт StateRootHash v2 и полноты снапшот-схемы (VIT-68) |
 
 ## Architecture Decision Records
 
