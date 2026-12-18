@@ -1,0 +1,70 @@
+# 17. Benchmark harness v1 (VIT-75)
+
+- **Статус:** реализовано (VIT-75), baseline 2026-12-19.
+- **Связанные документы:**
+  [benchmark-plan-10k-100k-1m.md](research/benchmark-plan-10k-100k-1m.md) (VIT-64,
+  схема `vitagene.bench-report` v1),
+  [benchmarks/REPORT.md](../benchmarks/REPORT.md),
+  [benchmarks/README.md](../benchmarks/README.md),
+  [crates/vitagene-bench/README.md](../crates/vitagene-bench/README.md),
+  [02-architecture.md](02-architecture.md), [08-roadmap-and-quality.md](08-roadmap-and-quality.md).
+
+## Что добавлено
+
+Новый крейт `crates/vitagene-bench` (подхватывается workspace `crates/*`;
+корневой `Cargo.toml` не менялся):
+
+1. **Criterion-цели** (`harness = false`, `criterion = "=0.8.2"` в
+   dev-dependencies):
+   - `scheduler` — passive P1K/P10K тик (`Simulation::step`), 30-тиковый прогон;
+   - `genevm` — `GeneVm::run_tick` для `g0_phototroph`/`Idle;HALT` и
+     `step_instruction`;
+   - `state_hash` — `Simulation::state_hash()` на 1k/10k после 10 тиков;
+   - `persistence` — CAS `put_raw`/`get_payload`/dedup (64 KiB) и
+     `WorldRepository::commit_snapshot`/`load_checkpoint` на
+     `WorldSnapshot::fixture_v1()`;
+   - `gpu_readback` (опционально, `--features gpu`) — `OffscreenRenderer` на
+     1080p/1440p, skip без адаптера.
+2. **End-to-end CLI `vitagene-bench`** (`run`/`suite`/`list`) — JSON по схеме
+   `vitagene.bench-report` v1 с фиксированным порядком полей, `BTreeMap` вместо
+   `HashMap`, per-tick latency (nearest-rank p50/p95/p99/max), throughput,
+   `SimCounters`-дельты измеряемого окна, отдельный замер `state_hash`,
+   RSS/peak через OS API, окружение (CPU/ядра/RAM/GPU/ОС/питание/rustc/lock),
+   `git_commit` и команда в `artifacts.notes`.
+3. **Воспроизводимость и детерминизм:**
+   - `suite` запускает каждый повтор отдельным процессом;
+   - CI95 медианы — детерминированный percentile bootstrap (SplitMix64,
+     2000 ресемплов);
+   - `BenchReport::deterministic_json()` — проекция `schema/benchmark_id/status/
+     invalid_reason/engine/config(без repeat_index)/checks`; suite проверяет её
+     побайтовую идентичность между повторами и помечает точку `invalid` при
+     расхождении или `audit_balanced=false`.
+4. **Baseline 2026-12-19** (commit `7beb82b`, AMD эталонном ПК / GPU /
+   Windows 11 Pro / rustc 1.100.1, release): сырые JSON и Criterion-лог в
+   `benchmarks/REPORT.md`, сводка — `benchmarks/REPORT.md`.
+   Ключевые медианы: P1K 718.98 ticks/s (CI 715.23–720.17), P10K 61.68 ticks/s
+   (CI 59.11–64.12), E10K 9.37 ticks/s (CI 8.82–9.71; короткий срез 60 тиков
+   через первое деление 10 000→20 000, один тик деления ~4.9 с).
+
+## Границы и ограничения
+
+- Baseline фиксирует однопоточное состояние до VIT-57 (dense SoA/batch GeneVM/
+  Rayon): `workers=1`, `parallel_backend=false`; `workers=2/4/8` отклоняются
+  CLI. Сравнение «до/после» — только на одном железе/коммите/конфиге.
+- Per-phase тайминги (`metrics.phases_ms`) — `null`: scheduler не экспортирует
+  таймеры фаз; инструментация должна быть feature-gated и не влиять на
+  `state_hash`/RNG.
+- `metrics.state` (raw/stored snapshot bytes) — `null`: snapshot DTO-пайплайн
+  в harness не подключён; `metrics.persistence` для симуляционных прогонов —
+  `null` (checkpoint-путь измеряется Criterion-целью на fixture и будущим
+  VIT-23).
+- `golden_match`, `dto_byte_equal`, `checkpoint_byte_equal`, `ruleset_hash` —
+  `null` (нет golden-реестра/DTO-сравнения/публичного ruleset-хеша).
+- `E10K` использует явный мир 448×448 и spacing 4.0 wu (на 224×224/spacing 2.2
+  деления отклоняются `NoSpace`), 60 warmup + 60 measured тиков, seed 42,
+  мутации 250 000 ppm; это throughput-срез, не полный gate ≥300 тиков и не
+  биологический результат.
+- GPU-часть в baseline не запускалась; `metrics.render` — `null`.
+- Формат отчёта/схемы меняется только через `schema_version` и заметку в
+  `benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1 не
+  затрагиваются.

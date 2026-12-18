@@ -5540,6 +5540,7 @@ dependencies = [
  "vitagene-core",
  "vitagene-genevm",
  "vitagene-genome",
+ "vitagene-gpu",
  "vitagene-persistence",
  "vitagene-protocol",
  "vitagene-scheduler",
