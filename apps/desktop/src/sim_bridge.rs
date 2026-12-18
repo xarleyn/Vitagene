@@ -386,6 +386,16 @@ pub trait FrameSource: Send {
     /// emits at most one coalesced full frame per poll while running.
     fn poll(&mut self, elapsed: Duration, emit: &mut dyn FnMut(SourceOutput));
 
+    /// Cadence at which the bridge worker drains this source while running.
+    ///
+    /// Sources that publish frames on their own wall-clock timer (for example
+    /// the scheduler host) can ask to be polled faster than the requested
+    /// subscription rate so the bridge drains every published frame instead
+    /// of racing the producer's timer and reporting spurious `FrameGap`s.
+    fn poll_rate_hz(&self, requested_hz: u16) -> u16 {
+        requested_hz
+    }
+
     /// Executes one read-only protocol query against committed state.
     fn apply_query(&mut self, query: SimQueryV1) -> Result<SimReplyResultV1, SimErrorV1> {
         let _ = query;
@@ -835,6 +845,15 @@ impl FrameSource for SchedulerBackend {
         // drains its coalesced latest Full frame and observational events.
         self.drain_frame(emit);
         self.drain_events(emit);
+    }
+
+    fn poll_rate_hz(&self, requested_hz: u16) -> u16 {
+        // The host publishes frames on its own timer at the subscription rate.
+        // Polling at the same rate makes the bridge race that timer and miss
+        // single frames (spurious FrameGap + alpha snap); polling 4x faster
+        // drains every published frame while the UI keeps latest-wins
+        // coalescing. Kept bounded so tests can exercise small rates.
+        requested_hz.max(1).saturating_mul(4).min(240)
     }
 
     fn apply_debug_command(
@@ -1656,7 +1675,8 @@ fn worker_loop(
     }
     finish_outputs(&mut *source, &shared, outputs, true);
 
-    let frame_interval = Duration::from_secs_f64(1.0 / f64::from(config.frame_rate_hz));
+    let poll_rate_hz = source.poll_rate_hz(config.frame_rate_hz).max(1);
+    let frame_interval = Duration::from_secs_f64(1.0 / f64::from(poll_rate_hz));
     let mut last_poll = Instant::now();
     let mut next_poll = last_poll;
 
@@ -2840,6 +2860,9 @@ mod tests {
         assert_eq!(backend.world_id, vitagene_scheduler::HOST_WORLD_ID);
         assert_eq!(backend.branch_id, vitagene_scheduler::HOST_BRANCH_ID);
         assert_eq!(backend.world_epoch, vitagene_scheduler::HOST_WORLD_EPOCH);
+        assert_eq!(backend.poll_rate_hz(30), 120);
+        assert_eq!(backend.poll_rate_hz(1), 4);
+        assert_eq!(DemoFrameBackend::new(1).poll_rate_hz(30), 30);
     }
 
     #[test]
