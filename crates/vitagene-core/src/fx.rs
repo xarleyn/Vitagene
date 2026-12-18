@@ -8,7 +8,10 @@
 //!
 //! * Addition/subtraction/negation: saturating on overflow.
 //! * Multiplication: computes the exact 64-bit product, rounds to nearest with
-//!   ties away from zero (`round half away from zero`), then saturates.
+//!   ties away from zero (`round half away from zero`), then saturates. This
+//!   is the canonical Q16.16 `MUL` semantics shared with GeneVM.
+//! * Integer square root (`isqrt`): floor of the real square root using pure
+//!   integer arithmetic; negative inputs return zero.
 //! * Division: computes the exact quotient truncated toward zero, then
 //!   saturates. Division by zero returns `Fx::MAX` for a positive numerator,
 //!   `Fx::MIN` for a negative numerator, and `Fx::ZERO` for a zero numerator.
@@ -213,10 +216,41 @@ impl Fx {
         self.saturating_abs()
     }
 
+    /// Floor square root of the fixed-point value, returned as fixed-point.
+    ///
+    /// For a non-negative raw value `r`, computes `floor(sqrt(r << 16))` as a
+    /// raw Q16.16 result using only integer arithmetic (no floating point).
+    /// Negative inputs (raw `< 0`) return [`Fx::ZERO`]. The intermediate
+    /// `r << 16` fits in `u64` for every non-negative `i32` raw value and the
+    /// result fits in `i32`, so internal arithmetic cannot overflow.
+    pub const fn isqrt(self) -> Self {
+        if self.0 <= 0 {
+            return Fx::ZERO;
+        }
+        // Binary restoring integer square root of `raw * 2^16`.
+        let mut op = (self.0 as u64) << FRAC_BITS;
+        let mut res = 0u64;
+        let mut one = 1u64 << 62;
+        while one > op {
+            one >>= 2;
+        }
+        while one != 0 {
+            if op >= res + one {
+                op -= res + one;
+                res = (res >> 1) + one;
+            } else {
+                res >>= 1;
+            }
+            one >>= 2;
+        }
+        Fx(res as i32)
+    }
+
     /// Saturating fixed-point multiplication.
     ///
     /// The exact product is rounded to nearest, ties away from zero, and then
-    /// clamped to the representable range.
+    /// clamped to the representable range. This is the canonical Q16.16 `MUL`
+    /// rule used by GeneVM as well.
     pub const fn saturating_mul(self, rhs: Self) -> Self {
         let product = (self.0 as i64) * (rhs.0 as i64);
         let rounded = if product >= 0 {
@@ -508,6 +542,51 @@ mod tests {
     }
 
     #[test]
+    fn isqrt_known_values_and_negative_inputs() {
+        assert_eq!(Fx::ZERO.isqrt(), Fx::ZERO);
+        // sqrt(1/65536) = 1/256 -> raw 256.
+        assert_eq!(Fx::from_raw(1).isqrt(), Fx::from_raw(256));
+        // sqrt(0.25) = 0.5.
+        assert_eq!(Fx::from_raw(16_384).isqrt(), Fx::HALF);
+        // sqrt(2) ~= 1.41421356 -> raw 92681.
+        assert_eq!(Fx::from_int(2).isqrt(), Fx::from_raw(92_681));
+        // sqrt(4) = 2 exactly.
+        assert_eq!(Fx::from_int(4).isqrt(), Fx::from_int(2));
+        // sqrt(Fx::MAX) ~= 181.01933 -> raw 11863283.
+        assert_eq!(Fx::MAX.isqrt(), Fx::from_raw(11_863_283));
+        // Negative inputs return zero by contract.
+        assert_eq!(Fx::from_raw(-1).isqrt(), Fx::ZERO);
+        assert_eq!(Fx::NEG_ONE.isqrt(), Fx::ZERO);
+        assert_eq!(Fx::MIN.isqrt(), Fx::ZERO);
+    }
+
+    #[test]
+    fn isqrt_floor_bound_holds_without_overflow() {
+        // Verify floor(sqrt(raw << 16)) <= result < floor(...) + 1 in u128.
+        for raw in [
+            0i32,
+            1,
+            2,
+            255,
+            256,
+            16_383,
+            16_384,
+            65_535,
+            65_536,
+            131_072,
+            262_144,
+            i32::MAX / 2,
+            i32::MAX - 1,
+            i32::MAX,
+        ] {
+            let root = Fx::from_raw(raw).isqrt().to_raw() as u128;
+            let n = (raw as u128) << FRAC_BITS;
+            assert!(root * root <= n, "raw={raw}");
+            assert!((root + 1) * (root + 1) > n, "raw={raw}");
+        }
+    }
+
+    #[test]
     fn saturation_and_checked_variants() {
         assert_eq!(Fx::MAX + Fx::ONE, Fx::MAX);
         assert_eq!(Fx::MIN - Fx::ONE, Fx::MIN);
@@ -595,6 +674,23 @@ mod tests {
             prop_assert_eq!(recomposed, x);
             prop_assert!(x.fract() >= Fx::ZERO);
             prop_assert!(x.fract() < Fx::ONE);
+        }
+
+        #[test]
+        fn isqrt_is_floor_and_monotonic(a: i32, b: i32) {
+            let x = Fx::from_raw(a);
+            let y = Fx::from_raw(b);
+            let n = (a as u128) << FRAC_BITS;
+            if a <= 0 {
+                prop_assert_eq!(x.isqrt(), Fx::ZERO);
+            } else {
+                let root = x.isqrt().to_raw() as u128;
+                prop_assert!(root * root <= n);
+                prop_assert!((root + 1) * (root + 1) > n);
+            }
+            if a <= b {
+                prop_assert!(x.isqrt() <= y.isqrt());
+            }
         }
 
         #[test]

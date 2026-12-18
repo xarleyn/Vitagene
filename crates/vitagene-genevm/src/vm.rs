@@ -1,10 +1,11 @@
 //! GeneVM execution engine, breakpoints, tick reports and single-step API.
 
+use vitagene_core::Fx;
 use vitagene_genome::{Gene, Genome, Instruction, Opcode, Q16_ONE};
 
 use crate::config::VmConfig;
 use crate::inputs::{ActionIntent, CellActions, SenseInputs};
-use crate::state::{CmpFlags, NO_GENE, VmState};
+use crate::state::{CmpFlags, FaultKind, NO_GENE, VmState};
 use crate::trace::{TraceBuffer, TraceEvent};
 
 /// Why a tick (or paused segment) stopped executing.
@@ -321,10 +322,17 @@ impl GeneVm {
     /// Run one VM tick (or resume a tick paused at a breakpoint) until the
     /// instruction budget, fuel, gene table or a breakpoint stops execution.
     ///
+    /// Ticks are atomic with respect to instruction pointers: every tick end
+    /// (including budget exhaustion, fuel starvation, `HALT` or breakpoint
+    /// finish) clears `active_gene` to [`NO_GENE`] and resets `ip` to `0`, and
+    /// each gene activation starts at instruction `0`. Registers, memory,
+    /// flags, epigenome, fuel, fault counters and `last_fault` persist.
+    ///
     /// At the start of a new tick the supplied [`CellActions`] buffer is
     /// cleared and bounded by `config.max_actions_per_tick`. If execution is
     /// paused by a breakpoint mid-tick, the buffer keeps intents emitted so
-    /// far; resume with `run_tick` or `step_instruction`.
+    /// far; resume with `run_tick` or `step_instruction` within that same
+    /// tick (paused state is not a completed tick boundary).
     pub fn run_tick(
         &mut self,
         genome: &Genome,
@@ -623,6 +631,8 @@ impl GeneVm {
     // -----------------------------------------------------------------
 
     fn begin_context(&mut self, genome: &Genome, actions: &mut CellActions) -> RunContext {
+        // A new tick always starts from the gene table's beginning: any gene
+        // interrupted at the previous tick boundary restarts at instruction 0.
         self.state.tick = self.state.tick.wrapping_add(1);
         self.state.halted = false;
         self.state.active_gene = NO_GENE;
@@ -719,6 +729,9 @@ impl GeneVm {
         reason: StopReason,
         actions: &CellActions,
     ) -> TickReport {
+        // Tick-atomic cleanup: no instruction pointer survives a tick end, so
+        // a gene cut off by budget/fuel/HALT restarts from instruction 0 the
+        // next time it is activated.
         let mut report = ctx.report;
         report.stop_reason = reason;
         report.total_fuel_spent = report
@@ -764,14 +777,14 @@ impl GeneVm {
 
         let mut reg_write: Option<(u8, i32)> = None;
         let mut action: Option<ActionIntent> = None;
-        let mut fault = false;
+        let mut fault_kind: Option<FaultKind> = None;
         let mut halted_gene = false;
         let mut next_ip = ip as u32 + 1;
 
         match opcode {
             None => {
                 // Unknown opcode: safe faulting NOP (cost already charged).
-                fault = true;
+                fault_kind = Some(FaultKind::UnknownOpcode);
             }
             Some(op) => match op {
                 Opcode::Add => {
@@ -795,7 +808,7 @@ impl GeneVm {
                     let lhs = self.state.registers[ra as usize];
                     let rhs = self.state.registers[rb as usize];
                     if rhs == 0 {
-                        fault = true;
+                        fault_kind = Some(FaultKind::DivisionByZero);
                         write_reg(&mut self.state, rd, 0, &mut reg_write);
                     } else {
                         let value = q_div(lhs, rhs);
@@ -844,7 +857,12 @@ impl GeneVm {
                     if take {
                         match insn.jump_target(ip, gene_len) {
                             Some(target) => next_ip = target as u32,
-                            None => fault = true,
+                            None => {
+                                // Invalid target: fault, do not jump, and fall
+                                // through to ip + 1. Not-taken conditional
+                                // jumps do not validate their target.
+                                fault_kind = Some(FaultKind::InvalidJump);
+                            }
                         }
                     }
                 }
@@ -858,10 +876,13 @@ impl GeneVm {
                     0 => {
                         let base = self.state.registers[ra as usize] >> 16;
                         let raw_addr = base.saturating_add(imm14 as i32);
-                        let (addr, clamped_fault) = clamp_address(raw_addr);
-                        fault |= clamped_fault;
-                        let value = self.state.memory_word(addr);
-                        write_reg(&mut self.state, rd, value as i32, &mut reg_write);
+                        if let Some(addr) = memory_address(raw_addr) {
+                            let value = self.state.memory_word(addr);
+                            write_reg(&mut self.state, rd, value as i32, &mut reg_write);
+                        } else {
+                            // Out-of-bounds memory fault: do not write `rd`.
+                            fault_kind = Some(FaultKind::InvalidAddress);
+                        }
                     }
                     1 => {
                         let index = imm_raw as usize;
@@ -869,26 +890,29 @@ impl GeneVm {
                             let value = genome.constants[index];
                             write_reg(&mut self.state, rd, value, &mut reg_write);
                         } else {
-                            fault = true;
-                            write_reg(&mut self.state, rd, 0, &mut reg_write);
+                            // Out-of-bounds pool index fault: do not write `rd`.
+                            fault_kind = Some(FaultKind::InvalidAddress);
                         }
                     }
                     2 => {
                         let value = (imm14 as i32) << 16;
                         write_reg(&mut self.state, rd, value, &mut reg_write);
                     }
-                    _ => fault = true,
+                    _ => fault_kind = Some(FaultKind::InvalidOperand),
                 },
                 Opcode::Store => {
                     if rb != 0 {
-                        fault = true;
+                        fault_kind = Some(FaultKind::InvalidOperand);
                     } else {
                         let base = self.state.registers[ra as usize] >> 16;
                         let raw_addr = base.saturating_add(imm14 as i32);
-                        let (addr, clamped_fault) = clamp_address(raw_addr);
-                        fault |= clamped_fault;
-                        let value = self.state.registers[rd as usize] as u32;
-                        self.state.set_memory_word(addr, value);
+                        if let Some(addr) = memory_address(raw_addr) {
+                            let value = self.state.registers[rd as usize] as u32;
+                            self.state.set_memory_word(addr, value);
+                        } else {
+                            // Out-of-bounds store fault: memory is unchanged.
+                            fault_kind = Some(FaultKind::InvalidAddress);
+                        }
                     }
                 }
                 Opcode::Inc => {
@@ -1000,7 +1024,7 @@ impl GeneVm {
                         };
                         push_action(actions, intent, &mut action);
                     } else {
-                        fault = true;
+                        fault_kind = Some(FaultKind::InvalidOperand);
                     }
                 }
                 Opcode::Silence => {
@@ -1012,7 +1036,7 @@ impl GeneVm {
                         };
                         push_action(actions, intent, &mut action);
                     } else {
-                        fault = true;
+                        fault_kind = Some(FaultKind::InvalidOperand);
                     }
                 }
                 Opcode::Repair => {
@@ -1053,8 +1077,9 @@ impl GeneVm {
             },
         }
 
-        if fault {
+        if let Some(kind) = fault_kind {
             self.state.faults = self.state.faults.saturating_add(1);
+            self.state.last_fault = Some(kind);
             ctx.report.faults = ctx.report.faults.saturating_add(1);
         }
 
@@ -1070,7 +1095,8 @@ impl GeneVm {
             reg_write,
             fuel_delta: -cost,
             action,
-            fault,
+            fault: fault_kind.is_some(),
+            fault_kind,
         };
         self.trace.push(event.clone());
         ExecOutcome::Executed(Executed {
@@ -1097,27 +1123,24 @@ fn push_action(
     *recorded = Some(intent);
 }
 
-fn clamp_address(address: i32) -> (usize, bool) {
-    let max = (vitagene_genome::MEMORY_BYTES / 4) as i32 - 1;
-    if address < 0 {
-        (0, true)
-    } else if address > max {
-        (max as usize, true)
+/// Valid memory word address (`0..16`), or `None` when out of bounds.
+fn memory_address(address: i32) -> Option<usize> {
+    let word_count = vitagene_genome::MEMORY_BYTES / 4;
+    if address < 0 || (address as usize) >= word_count {
+        None
     } else {
-        (address as usize, false)
+        Some(address as usize)
     }
 }
 
-/// Saturating Q16.16 multiply (`(a * b) >> 16`, clamped to i32).
+/// Saturating Q16.16 multiply using canonical core [`Fx`] semantics
+/// (round to nearest, ties away from zero, then clamp to `i32`).
 fn q_mul(a: i32, b: i32) -> i32 {
-    let product = (a as i64).saturating_mul(b as i64);
-    let scaled = product >> 16;
-    scaled.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    Fx::from_raw(a).saturating_mul(Fx::from_raw(b)).raw()
 }
 
-/// Saturating Q16.16 divide (`(a << 16) / b`, clamped to i32). Caller checks `b != 0`.
+/// Saturating Q16.16 divide (`(a << 16) / b`, truncated toward zero, then
+/// clamped to `i32`). Caller checks `b != 0`.
 fn q_div(a: i32, b: i32) -> i32 {
-    let numerator = (a as i64) << 16;
-    let quotient = numerator / (b as i64);
-    quotient.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    Fx::from_raw(a).saturating_div(Fx::from_raw(b)).raw()
 }

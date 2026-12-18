@@ -325,7 +325,18 @@ desktop-приложение (React-приложение из черновика
 - Визуальные бенчмарки вьюпорта: время кадра, число примитивов, FPS при 1k/10k
   клеток на эталонном ПК.
 
-**Текущее состояние (этап 0):** `apps/desktop` — статическая GPUI-оболочка
-лаборатории без подключённой симуляции. Она проверяет тулчейн, раскладку и
-дизайн-токены; `SimBridge`, `WorldViewport` и панели данных появятся на этапе 3
-(см. [08-roadmap-and-quality.md](08-roadmap-and-quality.md)).
+**Текущее состояние (после первой волны реализации):** `apps/desktop` —
+интерактивная GPUI-оболочка с синтетическим demo-вьюпортом (`apps/desktop/src/demo_world.rs`,
+`world_viewport.rs`) на `vitagene-render`: 2.5K/5K/10K клеток, pan/zoom к курсору,
+hover/выбор клетки через CPU picking, LOD (`Near/Mid/Far`), свечение через
+атлас спрайтов, таймлайн-заглушка и инспектор выбранной клетки. В release на
+эталонном ПК (эталонный ПК) замерено ~120 FPS при 10 000 клеток
+(viewport CPU ~4.5–4.8 мс/кадр); это synthetic demo, не симуляция.
+
+Ядро (`core`, `world`, `chemistry`), геном/GeneVM, протокол/персистентность
+(P0+P1), `lineage/analytics/replay` и `render` уже реализованы и покрыты
+тестами. Ещё **не подключены**: реальный sim-поток, `SimBridge`, инспектор
+реальных клеток, Genome Debugger/Lab, тепловые карты полей. Всё, что показывает
+desktop сейчас, явно помечено как `SYNTHETIC DEMO · SIM CORE NOT CONNECTED YET`.
+Следующий шаг — связка `vitagene-scheduler` + headless-вертикаль + `SimBridge`
+(этап 3, см. [08-roadmap-and-quality.md](08-roadmap-and-quality.md)).

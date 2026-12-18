@@ -1,9 +1,54 @@
 //! Cell VM state and epigenome (active gene mask).
 
+use std::fmt;
+
 use vitagene_genome::{MEMORY_BYTES, REGISTER_COUNT};
 
 /// Sentinel value for "no active gene".
 pub const NO_GENE: u16 = u16::MAX;
+
+/// Typed reason for a non-fatal GeneVM fault (ADR-0007).
+///
+/// Faults increment [`VmState::faults`], update [`VmState::last_fault`], and
+/// are recorded on trace events. They never abort the tick: execution
+/// continues at the next instruction until `HALT`, gene end, budget/fuel
+/// exhaustion or a breakpoint. Faulting instructions pay their normal opcode
+/// cost (unknown opcodes pay `VmConfig::fault_cost`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FaultKind {
+    /// `DIV` with a zero divisor (writes `0` to `rd` and faults).
+    DivisionByZero,
+    /// Instruction word with an unknown/unassigned opcode (safe faulting NOP).
+    UnknownOpcode,
+    /// Memory word address outside `0..16` or constant-pool index out of
+    /// range; destination register and memory are left unchanged.
+    InvalidAddress,
+    /// Jump target outside `0..gene_len`; the jump is not performed and
+    /// execution falls through to `ip + 1`.
+    InvalidJump,
+    /// Invalid operand encoding/mode (e.g. `LOAD` mode, `STORE` with
+    /// `rb != 0`) or out-of-range target (e.g. `EXPRESS`/`SILENCE` gene).
+    InvalidOperand,
+}
+
+impl FaultKind {
+    /// Stable human-readable variant name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            FaultKind::DivisionByZero => "DivisionByZero",
+            FaultKind::UnknownOpcode => "UnknownOpcode",
+            FaultKind::InvalidAddress => "InvalidAddress",
+            FaultKind::InvalidJump => "InvalidJump",
+            FaultKind::InvalidOperand => "InvalidOperand",
+        }
+    }
+}
+
+impl fmt::Display for FaultKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
 
 /// Flags produced by `CMP` and consumed by conditional jumps.
 ///
@@ -120,8 +165,12 @@ pub struct VmState {
     pub fuel: i32,
     /// Comparison flags set by `CMP`.
     pub flags: CmpFlags,
-    /// Cumulative fault count (unknown opcodes, invalid operands, div-by-zero).
+    /// Cumulative fault count (unknown opcodes, invalid addresses/jumps/
+    /// operands, division by zero). Faults are counted and non-fatal.
     pub faults: u32,
+    /// Most recent fault kind, if any. Persists across ticks until another
+    /// fault overwrites it or the VM state is reset.
+    pub last_fault: Option<FaultKind>,
     /// True when execution is halted for the current tick (finished/starved).
     pub halted: bool,
     /// Active/silenced gene mask.
@@ -144,6 +193,7 @@ impl VmState {
             fuel: fuel.max(0),
             flags: CmpFlags::default(),
             faults: 0,
+            last_fault: None,
             halted: false,
             epigenome: Epigenome::default(),
             tick: 0,

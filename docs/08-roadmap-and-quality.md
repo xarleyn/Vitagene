@@ -2,18 +2,29 @@
 
 Дорожная карта построена вокруг проверяемых критериев готовности. Каждый этап
 завершается только при выполнении критериев и наличии тестов/бенчмарков; нельзя
-переходить к следующему этапу «чтобы быстрее было». Текущий статус — **этап 0
-завершён** (документация, ADR, каркас workspace и GPUI-оболочка).
+переходить к следующему этапу «чтобы быстрее было».
+
+**Текущий статус:** этап 0 завершён; первая волна реализации (этапы 1–2 и
+подготовка этапа 3) выполнена: `core`, `world`, `chemistry`, `genome`,
+`genevm`, `protocol` (P0 + gateway v1), `persistence` (P0 + P1 core, базовый
+`.vgs`), `lineage`, `analytics`, `replay`, `render` и синтетический
+GPUI-вьюпорт. Идёт вторая волна: семантика/калибровка VM, `cell`/`metabolism`,
+`physics`/`morphogenesis`, `sim-protocol-v1`; впереди — `scheduler`,
+headless-вертикаль и `SimBridge`. Подробный разбор `big_research.md` и
+бэклог — в [12-big-research-decisions.md](12-big-research-decisions.md).
 
 ## 8.1. Этапы разработки
 
 ### Этап 0 — Концепция, архитектура и каркас
 
-- **Сделано:** документация (`docs/`), ADR 0001–0005, 19 крейтов-заглушек,
-  workspace, GPUI-оболочка `apps/desktop`, headless-заглушка, `vitagene-core` с ID,
-  `apps/server` (опционально), `rust-toolchain.toml`, `Cargo.lock`.
+- **Сделано:** документация (`docs/`), ADR 0001–0009, 19 крейтов, workspace,
+  GPUI-оболочка `apps/desktop`, `rust-toolchain.toml`, `Cargo.lock`.
 - **Критерий:** `cargo check --workspace` и `cargo test --workspace` проходят;
   desktop собирается с GPUI 0.3.0; документация фиксирует GPUI и персистентность.
+- **Первая волна (выполнено):** `core` (Q16.16, `Pcg32`), `world`, `chemistry`;
+  `genome` + `genevm` (45-op ISA v1); `protocol` + `persistence` (P0/P1, `.vgo`/
+  `.vgs`, golden-фикстуры); `lineage`/`analytics`/`replay`; `render` + интерактивный
+  synthetic demo во `apps/desktop` (~120 FPS при 10k клеток в release).
 
 ### Этап 1 — Foundation (headless-ядро)
 

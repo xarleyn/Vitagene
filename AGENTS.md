@@ -19,6 +19,9 @@
 5. [`docs/08-roadmap-and-quality.md`](docs/08-roadmap-and-quality.md) — критерии готовности и тесты.
 6. Для задач сохранения/восстановления — [`docs/persistence-spec.md`](docs/persistence-spec.md)
    и [`docs/protocol/save-format-v1.md`](docs/protocol/save-format-v1.md).
+7. [`docs/12-big-research-decisions.md`](docs/12-big-research-decisions.md) — что принято
+   из `big_research.md`, что отклонено; ADR-0006…0009 обязательны к соблюдению.
+   Сам `big_research.md` — черновик-предложение, не источник истины.
 
 ## Незыблемые инварианты
 

@@ -13,7 +13,7 @@ mod world;
 
 pub use config::{
     Boundary, ChunkCells, ChunkIter, ChunkRect, DEFAULT_CHUNK_SIZE, DEFAULT_HEIGHT_CELLS,
-    DEFAULT_WIDTH_CELLS, MAX_SPATIAL_BUCKETS, WorldConfig, WorldConfigError,
+    DEFAULT_WIDTH_CELLS, MAX_SPATIAL_BUCKETS, WorldConfig, WorldConfigError, min_image_delta,
 };
 pub use field::{FieldChannel, FieldError, FieldStorage, FlowField};
 pub use spatial::{SpatialError, SpatialIndex};

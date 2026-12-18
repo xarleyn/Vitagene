@@ -5,10 +5,11 @@
 //! the world, never uses floating point or `unsafe`, and is bounded by a
 //! per-tick instruction budget and Q16.16 fuel metering.
 //!
-//! * [`VmConfig`]: budget (32 instructions/tick default), fuel cost table,
-//!   activation cost and trace capacity.
+//! * [`VmConfig`]: budget (32 instructions/tick default), fuel cost table in
+//!   the `u` scale (`1u = 256 raw`), activation cost and trace capacity.
 //! * [`VmState`]: 16 Q16.16 registers, 64 bytes memory, ip, active gene,
-//!   flags, fuel, faults, halted status, [`Epigenome`] mask and tick counter.
+//!   flags, fuel, faults, typed `last_fault`, halted status, [`Epigenome`]
+//!   mask and tick counter.
 //! * [`SenseInputs`]: channel values, gradients, scan results, received signals.
 //! * [`ActionIntent`] / [`CellActions`]: bounded buffer of deterministic intents.
 //! * [`GeneVm`]: tick execution (`run_tick`), single-stepping
@@ -30,15 +31,19 @@
 //!
 //! # Safety and determinism
 //!
-//! * Unknown opcodes become faulting `NOP`s (fuel charged, fault counter
-//!   incremented) — never panic.
-//! * Memory addresses are clamped to `0..16` words and raise a fault on clamp.
-//! * Jump targets outside the gene are ignored and raise a fault.
-//! * Out-of-range constant pool indices yield `0` and raise a fault.
+//! * Faults are counted in `faults`, recorded in typed `last_fault` and on
+//!   trace events, and are non-fatal; execution continues.
+//! * Unknown opcodes become faulting `NOP`s (fuel charged at `fault_cost`).
+//! * Out-of-bounds memory addresses fault without modifying registers or
+//!   memory; out-of-range constant pool indices fault without writing `rd`.
+//! * Out-of-range jump targets fault and fall through to the next instruction
+//!   (not-taken conditional jumps do not validate targets).
 //! * Division by zero writes `0` and raises a fault.
 //! * Fuel is checked before every activation/instruction; execution stops
 //!   before fuel could go negative.
-//! * Arithmetic is Q16.16 with saturating/clamped operations; no `f32`/`f64`.
+//! * Arithmetic is Q16.16 with saturating/clamped operations; `MUL` rounds to
+//!   nearest with ties away from zero (same as core `Fx`), `DIV` truncates
+//!   toward zero. No `f32`/`f64`.
 #![forbid(unsafe_code)]
 
 pub mod config;
@@ -48,9 +53,10 @@ pub mod trace;
 pub mod vm;
 
 pub use config::{
-    DEFAULT_INSTRUCTIONS_PER_TICK, DEFAULT_MAX_ACTIONS_PER_TICK, DEFAULT_TRACE_CAPACITY, VmConfig,
+    DEFAULT_INSTRUCTIONS_PER_TICK, DEFAULT_MAX_ACTIONS_PER_TICK, DEFAULT_TRACE_CAPACITY, U_RAW,
+    VmConfig,
 };
 pub use inputs::{ActionIntent, CellActions, SenseInputs};
-pub use state::{CmpFlags, Epigenome, NO_GENE, VmState};
+pub use state::{CmpFlags, Epigenome, FaultKind, NO_GENE, VmState};
 pub use trace::{TraceBuffer, TraceEvent};
 pub use vm::{BreakCondition, Breakpoint, GeneVm, StepOutcome, StopReason, TickReport};

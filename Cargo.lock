@@ -5095,6 +5095,10 @@ dependencies = [
 [[package]]
 name = "vitagene-cell"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "vitagene-core",
+]
 
 [[package]]
 name = "vitagene-chemistry"
@@ -5169,10 +5173,23 @@ dependencies = [
 [[package]]
 name = "vitagene-metabolism"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "vitagene-cell",
+ "vitagene-core",
+ "vitagene-genevm",
+]
 
 [[package]]
 name = "vitagene-morphogenesis"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "vitagene-analytics",
+ "vitagene-core",
+ "vitagene-physics",
+ "vitagene-world",
+]
 
 [[package]]
 name = "vitagene-persistence"
@@ -5191,6 +5208,11 @@ dependencies = [
 [[package]]
 name = "vitagene-physics"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "vitagene-core",
+ "vitagene-world",
+]
 
 [[package]]
 name = "vitagene-protocol"

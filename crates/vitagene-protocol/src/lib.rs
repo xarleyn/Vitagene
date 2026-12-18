@@ -22,6 +22,7 @@ pub mod error;
 pub mod ids;
 pub mod manifest;
 pub mod registry;
+pub mod sim;
 pub mod snapshot;
 pub mod vgo;
 pub mod vgs;
@@ -42,6 +43,12 @@ pub use registry::{
     DEFAULT_MAX_COMPRESSED_OBJECT_BYTES, DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind,
     V1_SCHEMA_VERSION, VGO_CODEC_ZSTD, VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN, VGO_MAGIC,
     VersionRegistry,
+};
+pub use sim::{
+    BreakpointSpecV1, CommandId, EventType, FrameKindV1, JobId, JobStateV1, JobStatusV1,
+    PageRequestV1, QueryId, SimCommandV1, SimErrorCode, SimErrorV1, SimEventBatchV1, SimEventV1,
+    SimFrameV1, SimMessageKindV1, SimMessageV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1,
+    SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1,
 };
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
 pub use vgo::{VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object};

@@ -135,4 +135,25 @@ pub enum ProtocolError {
     /// `.vgs` container validation error (format constants are in `vgs`).
     #[error("invalid .vgs container: {0}")]
     InvalidVgs(String),
+
+    /// Wire protocol major/minor version is not supported by this build.
+    #[error("unsupported simulation protocol version {major}.{minor}")]
+    UnsupportedProtocolVersion { major: u16, minor: u16 },
+
+    /// Envelope/message/frame/event schema version is not supported.
+    #[error("unsupported {message} schema version {version}")]
+    UnsupportedMessageSchemaVersion { message: &'static str, version: u16 },
+
+    /// Top-level wire message kind is not in the permanent registry.
+    #[error("unknown simulation message kind: {0}")]
+    UnknownMessageKind(u16),
+
+    /// Request/reply/query/command type ID is unknown.
+    #[error("unknown simulation message type: 0x{0:04x}")]
+    UnknownMessageType(u16),
+
+    /// Permanently registered ID whose payload codec is deferred (reserved
+    /// in this protocol version, e.g. `EventType::Mutation`).
+    #[error("unsupported simulation message type in v1: 0x{0:04x}")]
+    UnsupportedMessageType(u16),
 }

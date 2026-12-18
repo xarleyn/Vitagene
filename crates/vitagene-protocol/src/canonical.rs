@@ -92,6 +92,10 @@ impl Encoder {
         self.buf.extend_from_slice(&value.to_le_bytes());
     }
 
+    pub fn write_u128(&mut self, value: u128) {
+        self.buf.extend_from_slice(&value.to_le_bytes());
+    }
+
     pub fn write_digest(&mut self, digest: &Digest) {
         self.buf.extend_from_slice(digest.as_bytes());
     }
@@ -275,6 +279,13 @@ impl<'a> Decoder<'a> {
         Ok(i64::from_le_bytes(array))
     }
 
+    pub fn read_u128(&mut self) -> Result<u128, ProtocolError> {
+        let bytes = self.read_bytes(16)?;
+        let mut array = [0u8; 16];
+        array.copy_from_slice(bytes);
+        Ok(u128::from_le_bytes(array))
+    }
+
     pub fn read_digest(&mut self) -> Result<Digest, ProtocolError> {
         let bytes = self.read_bytes(Digest::LEN)?;
         let mut array = [0u8; 32];
@@ -413,6 +424,7 @@ mod tests {
         enc.write_i32(-123_456);
         enc.write_u64(0x0123_4567_89ab_cdef);
         enc.write_i64(-9_876_543_210);
+        enc.write_u128(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff);
         enc.write_bool(true);
         enc.write_option_tag(false);
         enc.write_f32_finite(-0.0).unwrap();
@@ -429,6 +441,10 @@ mod tests {
         assert_eq!(dec.read_i32().unwrap(), -123_456);
         assert_eq!(dec.read_u64().unwrap(), 0x0123_4567_89ab_cdef);
         assert_eq!(dec.read_i64().unwrap(), -9_876_543_210);
+        assert_eq!(
+            dec.read_u128().unwrap(),
+            0x0011_2233_4455_6677_8899_aabb_ccdd_eeff
+        );
         assert!(dec.read_bool().unwrap());
         assert!(!dec.read_option_tag().unwrap());
         let f = dec.read_f32_finite().unwrap();
@@ -436,6 +452,32 @@ mod tests {
         assert_eq!(dec.read_f64_finite().unwrap(), 1.5);
         assert_eq!(dec.read_string_u32(16, "s").unwrap(), "héllo");
         dec.finish().unwrap();
+    }
+
+    #[test]
+    fn u128_little_endian_roundtrip_and_truncation() {
+        for value in [
+            0u128,
+            1u128,
+            u128::MAX,
+            0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128,
+        ] {
+            let mut enc = Encoder::new();
+            enc.write_u128(value);
+            let bytes = enc.into_bytes();
+            assert_eq!(bytes, value.to_le_bytes());
+            let mut dec = Decoder::new(&bytes);
+            assert_eq!(dec.read_u128().unwrap(), value);
+            dec.finish().unwrap();
+        }
+        let mut dec = Decoder::new(&[0xaa; 15]);
+        assert_eq!(
+            dec.read_u128().unwrap_err(),
+            ProtocolError::UnexpectedEof {
+                needed: 16,
+                available: 15
+            }
+        );
     }
 
     #[test]

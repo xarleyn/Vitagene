@@ -19,7 +19,9 @@
 | 09 | [references.md](09-references.md) | Проекты-вдохновители и технические источники |
 | 10 | [glossary.md](10-glossary.md) | Термины и сокращения |
 | 11 | [persistence-spec.md](persistence-spec.md) | Персистентность, checkpoint-ы, retention, GC, `.vgs`, restore, ветвление, фазы P0–P4 |
+| 12 | [12-big-research-decisions.md](12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
+| — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 
 ## Architecture Decision Records
 
@@ -30,6 +32,10 @@
 | [0003](adr/0003-content-addressed-genomes-and-genevm.md) | Content-addressed хранилище геномов и безопасная GeneVM с учётом стоимости | Accepted |
 | [0004](adr/0004-viewport-rendering-strategy.md) | Поэтапная стратегия рендеринга вьюпорта: GPUI-native → wgpu/внешняя текстура | Accepted |
 | [0005](adr/0005-persistence-cas-and-vgs.md) | Персистентность: CAS + SQLite + portable `.vgs` v1 | Accepted |
+| [0006](adr/0006-simulation-contract.md) | Контракт симуляции: tick 0/1, фазы, Q16.16, stateful RNG, ID | Accepted |
+| [0007](adr/0007-isa-v1-kept-and-semantics.md) | Сохраняем ISA v1 (45 инструкций); семантика, faults, стоимость в `u` | Accepted |
+| [0008](adr/0008-simulation-gateway-v1.md) | Simulation Gateway и wire-протокол v1; `SimFrame` ≠ `WorldSnapshot` | Accepted |
+| [0009](adr/0009-economy-v1.md) | Экономика v1: `u = 1/256 E`, три реестра, реакции как данные | Accepted |
 
 ## Соглашения
 

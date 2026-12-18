@@ -38,8 +38,11 @@ fn one(value: i32) -> i32 {
 #[test]
 fn config_has_positive_costs_for_all_opcodes() {
     let config = VmConfig::default();
+    assert_eq!(U_RAW, 256);
     assert_eq!(config.instructions_per_tick, 32);
     assert_eq!(config.max_actions_per_tick, 64);
+    assert_eq!(config.gene_activation_base_cost, U_RAW);
+    assert_eq!(config.fault_cost, U_RAW);
     assert!(config.gene_activation_base_cost > 0);
     assert!(config.fault_cost > 0);
     for op in Opcode::ALL {
@@ -53,6 +56,63 @@ fn config_has_positive_costs_for_all_opcodes() {
             config.costs[op.as_u8() as usize]
         );
     }
+    // Default u-scale calibration (ADR-0007).
+    let expected_costs = [
+        (Opcode::Add, 1),
+        (Opcode::Sub, 1),
+        (Opcode::Min, 1),
+        (Opcode::Max, 1),
+        (Opcode::Cmp, 1),
+        (Opcode::And, 1),
+        (Opcode::Or, 1),
+        (Opcode::Not, 1),
+        (Opcode::Jmp, 1),
+        (Opcode::Jeq, 1),
+        (Opcode::Jne, 1),
+        (Opcode::Jlt, 1),
+        (Opcode::Jge, 1),
+        (Opcode::Skip, 1),
+        (Opcode::Halt, 1),
+        (Opcode::Inc, 1),
+        (Opcode::Dec, 1),
+        (Opcode::Mul, 2),
+        (Opcode::Div, 3),
+        (Opcode::Load, 2),
+        (Opcode::Store, 2),
+        (Opcode::Sense, 2),
+        (Opcode::Gradient, 3),
+        (Opcode::Scan, 4),
+        (Opcode::Move, 2),
+        (Opcode::Rotate, 2),
+        (Opcode::Thrust, 2),
+        (Opcode::Absorb, 2),
+        (Opcode::Synthesize, 2),
+        (Opcode::Convert, 2),
+        (Opcode::Emit, 2),
+        (Opcode::Receive, 2),
+        (Opcode::Attach, 2),
+        (Opcode::Detach, 2),
+        (Opcode::Transfer, 2),
+        (Opcode::Replicate, 2),
+        (Opcode::Divide, 2),
+        (Opcode::Express, 2),
+        (Opcode::Silence, 2),
+        (Opcode::Repair, 2),
+        (Opcode::Reinforce, 2),
+        (Opcode::Digest, 3),
+        (Opcode::Puncture, 3),
+        (Opcode::Exchange, 3),
+        (Opcode::Integrate, 3),
+    ];
+    assert_eq!(expected_costs.len(), Opcode::ALL.len());
+    for (op, units) in expected_costs {
+        assert_eq!(
+            config.instruction_cost(Some(op)),
+            units * U_RAW,
+            "unexpected cost for {}",
+            op.mnemonic()
+        );
+    }
     assert_eq!(config.instruction_cost(None), config.fault_cost);
     let mut weird = VmConfig::default();
     weird.costs[Opcode::Add.as_u8() as usize] = -5;
@@ -62,6 +122,7 @@ fn config_has_positive_costs_for_all_opcodes() {
     gene.expression_cost = -7;
     assert_eq!(weird.gene_activation_cost(&gene), 0);
     gene.expression_cost = 2 * Q16_ONE;
+    // Gene expression_cost is raw Q16.16 and added as-is.
     assert_eq!(weird.gene_activation_cost(&gene), 2 * Q16_ONE);
 }
 
@@ -96,12 +157,12 @@ fn docs_findfood_reproduction_program_runs_and_emits_expected_intents() {
     assert!(!actions.is_empty());
     assert_eq!(actions.get(0), actions.iter().next());
 
-    // Expression: 2 genes * 1.0. Instructions: FindFood = 17.0, Repro = 8.0.
-    assert_eq!(report.expression_fuel_spent, one(2));
-    assert_eq!(report.instruction_fuel_spent, one(25));
-    assert_eq!(report.total_fuel_spent, one(27));
-    assert_eq!(report.fuel_remaining, one(973));
-    assert_eq!(vm.state.fuel, one(973));
+    // Expression: 2 genes * 1u. Instructions: FindFood = 14u, Repro = 7u.
+    assert_eq!(report.expression_fuel_spent, 2 * U_RAW);
+    assert_eq!(report.instruction_fuel_spent, 21 * U_RAW);
+    assert_eq!(report.total_fuel_spent, 23 * U_RAW);
+    assert_eq!(report.fuel_remaining, one(1000) - 23 * U_RAW);
+    assert_eq!(vm.state.fuel, one(1000) - 23 * U_RAW);
     assert_eq!(vm.state.tick, 1);
     assert!(vm.state.halted);
     assert_eq!(vm.state.active_gene, NO_GENE);
@@ -123,8 +184,9 @@ fn docs_findfood_reproduction_program_runs_and_emits_expected_intents() {
     assert_eq!(first.ip, 0);
     assert_eq!(first.opcode, Some(Opcode::Sense));
     assert_eq!(first.reg_write, Some((0, one(25))));
-    assert_eq!(first.fuel_delta, -one(3));
+    assert_eq!(first.fuel_delta, -(2 * U_RAW));
     assert!(!first.fault);
+    assert_eq!(first.fault_kind, None);
     assert_eq!(first.action, None);
     let absorb = vm.trace.get(6).unwrap();
     assert_eq!(absorb.opcode, Some(Opcode::Absorb));
@@ -177,10 +239,10 @@ fn infinite_loop_is_truncated_by_budget() {
     let report = vm.run_tick(&genome, &inputs, &mut actions);
     assert_eq!(report.stop_reason, StopReason::BudgetExhausted);
     assert_eq!(report.executed_instructions, 32);
-    assert_eq!(report.expression_fuel_spent, one(1));
-    assert_eq!(report.instruction_fuel_spent, one(32));
-    assert_eq!(report.total_fuel_spent, one(33));
-    assert_eq!(report.fuel_remaining, one(67));
+    assert_eq!(report.expression_fuel_spent, U_RAW);
+    assert_eq!(report.instruction_fuel_spent, 32 * U_RAW);
+    assert_eq!(report.total_fuel_spent, 33 * U_RAW);
+    assert_eq!(report.fuel_remaining, one(100) - 33 * U_RAW);
     assert_eq!(report.genes_activated, vec![0]);
     assert!(report.genes_halted.is_empty());
     assert!(vm.state.fuel >= 0);
@@ -189,9 +251,9 @@ fn infinite_loop_is_truncated_by_budget() {
     let report2 = vm.run_tick(&genome, &inputs, &mut actions);
     assert_eq!(report2.tick, 2);
     assert_eq!(report2.executed_instructions, 32);
-    assert_eq!(report2.fuel_remaining, one(34));
+    assert_eq!(report2.fuel_remaining, one(100) - 66 * U_RAW);
 
-    // Custom budget 5: activation + 5 instructions.
+    // Custom budget 5: activation 1u + 5 instructions * 1u.
     let config = VmConfig {
         instructions_per_tick: 5,
         ..VmConfig::default()
@@ -200,7 +262,7 @@ fn infinite_loop_is_truncated_by_budget() {
     let report = vm.run_tick(&genome, &inputs, &mut actions);
     assert_eq!(report.stop_reason, StopReason::BudgetExhausted);
     assert_eq!(report.executed_instructions, 5);
-    assert_eq!(report.total_fuel_spent, one(6));
+    assert_eq!(report.total_fuel_spent, 6 * U_RAW);
 }
 
 #[test]
@@ -212,17 +274,18 @@ fn fuel_starvation_stops_without_going_into_debt() {
     let inputs = SenseInputs::new();
     let mut actions = CellActions::new();
 
-    // Activation = base 1 + gene cost 2 = 3.0; each ADD costs 1.0.
-    // Fuel 6.5 -> after activation 3.5 -> 3 ADDs -> 0.5 left, 4th ADD unaffordable.
-    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(6) + Q16_ONE / 2);
+    // Activation = base 1u + gene COST 2.0E (expression_cost is raw Q16.16)
+    // = 1u + 2E. Each ADD costs 1u. Fuel = 2E + 4.5u -> after activation 3.5u
+    // -> 3 ADDs -> 0.5u left, 4th ADD unaffordable.
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(2) + 4 * U_RAW + U_RAW / 2);
     let report = vm.run_tick(&genome, &inputs, &mut actions);
     assert_eq!(report.stop_reason, StopReason::OutOfFuel);
     assert_eq!(report.executed_instructions, 3);
     assert_eq!(report.genes_activated, vec![0]);
-    assert_eq!(report.expression_fuel_spent, one(3));
-    assert_eq!(report.instruction_fuel_spent, one(3));
-    assert_eq!(report.total_fuel_spent, one(6));
-    assert_eq!(vm.state.fuel, Q16_ONE / 2);
+    assert_eq!(report.expression_fuel_spent, one(2) + U_RAW);
+    assert_eq!(report.instruction_fuel_spent, 3 * U_RAW);
+    assert_eq!(report.total_fuel_spent, one(2) + 4 * U_RAW);
+    assert_eq!(vm.state.fuel, U_RAW / 2);
     assert!(vm.state.fuel >= 0);
     assert!(vm.state.halted);
 
@@ -231,15 +294,15 @@ fn fuel_starvation_stops_without_going_into_debt() {
     assert_eq!(report.stop_reason, StopReason::OutOfFuel);
     assert_eq!(report.executed_instructions, 0);
     assert_eq!(report.genes_activated, Vec::<u16>::new());
-    assert_eq!(vm.state.fuel, Q16_ONE / 2);
+    assert_eq!(vm.state.fuel, U_RAW / 2);
 
-    // Fuel 1.5: can activate (1.0) but cannot pay the first ADD (1.0).
+    // Fuel 1.5u: can activate (1u) but cannot pay the first ADD (1u).
     let genome_plain = assemble("GENE G\n    ADD R0, R0, R0\n    HALT\nEND\n").unwrap();
-    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(1) + Q16_ONE / 2);
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), U_RAW + U_RAW / 2);
     let report = vm.run_tick(&genome_plain, &inputs, &mut actions);
     assert_eq!(report.stop_reason, StopReason::OutOfFuel);
     assert_eq!(report.executed_instructions, 0);
-    assert_eq!(report.fuel_remaining, Q16_ONE / 2);
+    assert_eq!(report.fuel_remaining, U_RAW / 2);
     assert_eq!(report.genes_activated, vec![0]);
 
     // Zero fuel: no activation, no debt.
@@ -258,19 +321,19 @@ fn invalid_opcodes_and_operands_are_safe_faults() {
     let insns = vec![
         // 0: unknown opcode 63
         Instruction::from_word(0xFC00_0000),
-        // 1: LOAD mode 1 pool index 5, constant pool is empty -> fault, rd=0
+        // 1: LOAD mode 1 pool index 5, constant pool is empty -> fault, rd unchanged
         Instruction::encode_unsigned(Opcode::Load, 0, 0, 1, 5),
-        // 2: JMP +50 out of range -> ignored + fault
+        // 2: JMP +50 out of range -> fault, ignored (falls through)
         Instruction::encode(Opcode::Jmp, 0, 0, 0, 50),
-        // 3: LOAD R0, [R1 + 0] with R1 = 100.0 -> clamped to word 15 + fault
+        // 3: LOAD R0, [R1 + 0] with R1 = 100.0 -> address 100 OOB -> fault, rd unchanged
         Instruction::encode(Opcode::Load, 0, 1, 0, 0),
         // 4: DIV R2, R0, R3 with R3 = 0 -> fault, R2 = 0
         Instruction::encode(Opcode::Div, 2, 0, 3, 0),
         // 5: ADD R4, R0, R1 -> normal execution
         Instruction::encode(Opcode::Add, 4, 0, 1, 0),
-        // 6: LOAD mode 3 (invalid) -> fault NOP
+        // 6: LOAD mode 3 (invalid) -> fault, rd unchanged
         Instruction::encode(Opcode::Load, 5, 0, 3, 0),
-        // 7: STORE with rb != 0 -> fault NOP
+        // 7: STORE with rb != 0 -> fault, memory unchanged
         Instruction::encode(Opcode::Store, 0, 1, 1, 0),
         // 8: EXPRESS out of range -> fault, no intent
         Instruction::encode_unsigned(Opcode::Express, 0, 0, 0, 99),
@@ -281,26 +344,31 @@ fn invalid_opcodes_and_operands_are_safe_faults() {
     ];
     let genome = Genome::new(vec![Gene::new("Bad", insns)]);
     let mut vm = GeneVm::with_fuel(VmConfig::default(), one(100));
+    vm.state.set_register(0, 777);
     vm.state.set_register(1, one(100));
+    vm.state.set_register(5, 999);
     vm.state.set_memory_word(15, 0x1234_5678);
     let report = vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
     assert_eq!(report.stop_reason, StopReason::AllGenesDone);
     assert_eq!(report.executed_instructions, 11);
     assert_eq!(report.genes_halted, vec![0]);
     assert_eq!(report.genes_activated, vec![0]);
-    // Faults: unknown opcode, pool OOB, jump OOB, address clamp, div0, load mode, store rb, express, silence = 9.
+    // Faults: unknown opcode, pool OOB, jump OOB, memory OOB, div0, load mode,
+    // store rb, express OOB, silence OOB = 9.
     assert_eq!(report.faults, 9);
     assert_eq!(vm.state.faults, 9);
-    // R0 read clamped memory word 15.
-    assert_eq!(vm.state.register(0), 0x1234_5678u32 as i32);
+    assert_eq!(vm.state.last_fault, Some(FaultKind::InvalidOperand));
+    // Faulting LOADs left their destination registers unchanged.
+    assert_eq!(vm.state.register(0), 777);
     assert_eq!(vm.state.register(2), 0);
-    assert_eq!(vm.state.register(4), 0x1234_5678u32 as i32 + one(100));
-    assert_eq!(vm.state.register(5), 0);
-    // Unknown opcode costs fault_cost (2.0); other faults cost their normal opcode cost.
-    // 2 (fault) + 2 (load) + 1 (jmp) + 2 (load) + 1 (div) + 1 (add) + 2 (load) + 2 (store) + 3 (express) + 3 (silence) + 1 (halt) = 20
-    assert_eq!(report.instruction_fuel_spent, one(20));
-    assert_eq!(report.expression_fuel_spent, one(1));
-    assert_eq!(report.total_fuel_spent, one(21));
+    assert_eq!(vm.state.register(4), 777 + one(100));
+    assert_eq!(vm.state.register(5), 999);
+    assert_eq!(vm.state.memory_word(15), 0x1234_5678);
+    // Costs (u): unknown/fault 1 + load 2 + jmp 1 + load 2 + div 3 + add 1
+    // + load 2 + store 2 + express 2 + silence 2 + halt 1 = 19u.
+    assert_eq!(report.instruction_fuel_spent, 19 * U_RAW);
+    assert_eq!(report.expression_fuel_spent, U_RAW);
+    assert_eq!(report.total_fuel_spent, 20 * U_RAW);
     // The faulting opcodes did not emit intents (Load/Jmp/etc. plus failed Express/Silence).
     assert_eq!(report.actions_emitted, 0);
     let trace = vm.trace.to_vec();
@@ -308,18 +376,27 @@ fn invalid_opcodes_and_operands_are_safe_faults() {
     assert_eq!(trace[0].opcode, None);
     assert!(trace[0].fault);
     assert_eq!(trace[0].word, 0xFC00_0000);
-    for ev in &trace {
-        assert_eq!(ev.tick, 1);
-        assert_eq!(ev.gene, 0);
+    let expected_faults = [
+        Some(FaultKind::UnknownOpcode),
+        Some(FaultKind::InvalidAddress), // pool OOB
+        Some(FaultKind::InvalidJump),    // jump OOB
+        Some(FaultKind::InvalidAddress), // memory address OOB
+        Some(FaultKind::DivisionByZero), // div0
+        None,
+        Some(FaultKind::InvalidOperand), // load mode 3
+        Some(FaultKind::InvalidOperand), // store rb != 0
+        Some(FaultKind::InvalidOperand), // express OOB
+        Some(FaultKind::InvalidOperand), // silence OOB
+        None,
+    ];
+    for (index, expected) in expected_faults.into_iter().enumerate() {
+        assert_eq!(trace[index].fault_kind, expected, "trace[{index}]");
+        assert_eq!(trace[index].fault, expected.is_some(), "trace[{index}]");
+        assert_eq!(trace[index].tick, 1);
+        assert_eq!(trace[index].gene, 0);
     }
-    assert!(trace[2].fault); // jump OOB
-    assert!(trace[3].fault); // clamped memory
-    assert!(trace[4].fault); // div0
-    assert!(!trace[5].fault);
-    assert!(trace[8].fault); // express OOB
-    assert!(trace[9].fault); // silence OOB
     assert_eq!(trace[10].opcode, Some(Opcode::Halt));
-    // Out-of-range jump was ignored: next instruction executed was the LOAD at ip 3.
+    // Out-of-range jump fell through to the LOAD at ip 3.
     assert_eq!(trace[3].ip, 3);
 }
 
@@ -358,7 +435,7 @@ END
     assert_eq!(vm.state.register(2), a + b);
     assert_eq!(vm.state.register(3), a - b);
     assert_eq!(vm.state.register(4), one(30));
-    assert_eq!(vm.state.register(5), 218_453); // floor-ish 10/3 in Q16.16
+    assert_eq!(vm.state.register(5), 218_453); // 10/3 in Q16.16, truncated
     assert_eq!(vm.state.register(6), b);
     assert_eq!(vm.state.register(7), a);
     assert_eq!(vm.state.register(8), a & b);
@@ -382,6 +459,202 @@ END
     vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
     assert_eq!(vm.state.register(0), -one(1));
     assert_eq!(vm.state.register(1), 0);
+}
+
+#[test]
+fn mul_matches_fx_rounding_and_saturation() {
+    let genome = assemble(
+        r#"
+GENE MulSem
+    MUL R10, R0, R1
+    MUL R11, R2, R1
+    MUL R12, R0, R3
+    MUL R13, R4, R4
+    MUL R14, R5, R6
+    HALT
+END
+"#,
+    )
+    .unwrap();
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    // Raw Q16.16 values: R1 = 0.5; R0/R2 = +/-1 raw (one LSB).
+    vm.state.set_register(0, 1);
+    vm.state.set_register(1, 32_768);
+    vm.state.set_register(2, -1);
+    vm.state.set_register(3, 32_767);
+    vm.state.set_register(4, i32::MAX);
+    vm.state.set_register(5, i32::MIN);
+    vm.state.set_register(6, i32::MAX);
+    let report = vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
+    assert_eq!(report.stop_reason, StopReason::AllGenesDone);
+    assert_eq!(report.faults, 0);
+    // Exact half LSB rounds away from zero; just below half rounds to zero.
+    assert_eq!(vm.state.register(10), 1);
+    assert_eq!(vm.state.register(11), -1);
+    assert_eq!(vm.state.register(12), 0);
+    // Overflow saturates to i32::MAX / i32::MIN, never panics.
+    assert_eq!(vm.state.register(13), i32::MAX);
+    assert_eq!(vm.state.register(14), i32::MIN);
+}
+
+#[test]
+fn div_truncates_toward_zero_and_saturates() {
+    let genome = assemble(
+        r#"
+GENE DivSem
+    DIV R2, R0, R1
+    DIV R5, R3, R4
+    DIV R7, R3, R6
+    DIV R10, R8, R9
+    DIV R12, R3, R11
+    HALT
+END
+"#,
+    )
+    .unwrap();
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    vm.state.set_register(0, -65_536); // -1.0
+    vm.state.set_register(1, 196_608); // 3.0
+    vm.state.set_register(3, i32::MIN);
+    vm.state.set_register(4, -1); // raw -1 edge
+    vm.state.set_register(6, 1); // raw +1 edge
+    vm.state.set_register(8, i32::MAX);
+    vm.state.set_register(9, 1);
+    vm.state.set_register(11, -65_536); // -1.0
+    let report = vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
+    assert_eq!(report.stop_reason, StopReason::AllGenesDone);
+    assert_eq!(report.faults, 0);
+    // -1.0 / 3.0 truncates toward zero -> raw -21845.
+    assert_eq!(vm.state.register(2), -21_845);
+    // Extreme ratios saturate instead of overflowing or panicking.
+    assert_eq!(vm.state.register(5), i32::MAX); // i32::MIN / -1 raw
+    assert_eq!(vm.state.register(7), i32::MIN); // i32::MIN / +1 raw
+    assert_eq!(vm.state.register(10), i32::MAX); // i32::MAX / +1 raw
+    assert_eq!(vm.state.register(12), i32::MAX); // i32::MIN / -1.0
+}
+
+#[test]
+fn last_word_store_load_and_oob_access_do_not_modify_state() {
+    let genome = assemble(
+        r#"
+GENE Mem
+    LOAD R0, #100
+    LOAD R1, #15
+    STORE R0, [R1 + 0]
+    LOAD R2, [R1 + 0]
+    LOAD R6, #55
+    LOAD R3, #16
+    STORE R6, [R3 + 0]
+    LOAD R4, [R3 + 0]
+    LOAD R5, #-1
+    STORE R6, [R5 + 0]
+    HALT
+END
+"#,
+    )
+    .unwrap();
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    vm.state.set_register(4, 0x1234_5678);
+    vm.state.set_memory_word(0, 0xAAAA_BBBB);
+    let report = vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
+    assert_eq!(report.stop_reason, StopReason::AllGenesDone);
+    assert_eq!(report.executed_instructions, 11);
+    assert_eq!(report.faults, 3);
+    assert_eq!(vm.state.last_fault, Some(FaultKind::InvalidAddress));
+    // Valid access to the last word (15) stores and loads correctly.
+    assert_eq!(vm.state.memory_word(15), one(100) as u32);
+    assert_eq!(vm.state.register(2), one(100));
+    // OOB STORE (+16) did not clamp to word 15; OOB LOAD (+16) left R4 intact.
+    assert_eq!(vm.state.memory_word(15), one(100) as u32);
+    assert_eq!(vm.state.memory_word(0), 0xAAAA_BBBB);
+    assert_eq!(vm.state.register(4), 0x1234_5678);
+    // OOB STORE (-1) did not wrap or touch word 0.
+    assert_eq!(vm.state.memory_word(0), 0xAAAA_BBBB);
+    let faults: Vec<Option<FaultKind>> = vm.trace.iter().map(|ev| ev.fault_kind).collect();
+    assert_eq!(faults.len(), 11);
+    assert_eq!(faults.iter().filter(|f| f.is_some()).count(), 3);
+    assert_eq!(faults[6], Some(FaultKind::InvalidAddress));
+    assert_eq!(faults[7], Some(FaultKind::InvalidAddress));
+    assert_eq!(faults[9], Some(FaultKind::InvalidAddress));
+}
+
+#[test]
+fn invalid_jumps_fault_without_jumping() {
+    let insns = vec![
+        // 0: JEQ with eq=false -> not taken, target not validated (no fault).
+        Instruction::encode(Opcode::Jeq, 0, 0, 0, 50),
+        // 1: JMP +50 -> target 52 out of range -> fault, fall through.
+        Instruction::encode(Opcode::Jmp, 0, 0, 0, 50),
+        // 2: JMP -5 -> target -3 out of range -> fault, fall through.
+        Instruction::encode(Opcode::Jmp, 0, 0, 0, -5),
+        // 3: JMP +3 -> target 7 == gene_len -> out of range -> fault.
+        Instruction::encode(Opcode::Jmp, 0, 0, 0, 3),
+        // 4: CMP R0, R1 (both 0) -> eq=true.
+        Instruction::encode(Opcode::Cmp, 0, 0, 1, 0),
+        // 5: JEQ +50 taken -> invalid target -> fault, fall through.
+        Instruction::encode(Opcode::Jeq, 0, 0, 0, 50),
+        // 6: HALT.
+        Instruction::encode(Opcode::Halt, 0, 0, 0, 0),
+    ];
+    let genome = Genome::new(vec![Gene::new("Jumps", insns)]);
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    let report = vm.run_tick(&genome, &SenseInputs::new(), &mut CellActions::new());
+    assert_eq!(report.stop_reason, StopReason::AllGenesDone);
+    assert_eq!(report.executed_instructions, 7);
+    assert_eq!(report.faults, 4);
+    assert_eq!(vm.state.faults, 4);
+    assert_eq!(vm.state.last_fault, Some(FaultKind::InvalidJump));
+    let trace = vm.trace.to_vec();
+    assert_eq!(trace.len(), 7);
+    for (index, event) in trace.iter().enumerate() {
+        assert_eq!(event.ip as usize, index, "sequential fallthrough");
+    }
+    assert_eq!(trace[0].fault_kind, None);
+    assert_eq!(trace[1].fault_kind, Some(FaultKind::InvalidJump));
+    assert_eq!(trace[2].fault_kind, Some(FaultKind::InvalidJump));
+    assert_eq!(trace[3].fault_kind, Some(FaultKind::InvalidJump));
+    assert_eq!(trace[4].fault_kind, None);
+    assert_eq!(trace[5].fault_kind, Some(FaultKind::InvalidJump));
+    assert_eq!(trace[6].fault_kind, None);
+    // Costs: 6 instructions at 1u each + HALT 1u = 7u, +1u activation.
+    assert_eq!(report.instruction_fuel_spent, 7 * U_RAW);
+    assert_eq!(report.expression_fuel_spent, U_RAW);
+    assert_eq!(report.total_fuel_spent, 8 * U_RAW);
+}
+
+#[test]
+fn tick_boundaries_reset_gene_and_ip_atomically() {
+    let genome = assemble(
+        "GENE G\n    ADD R0, R0, R0\n    ADD R0, R0, R0\n    ADD R0, R0, R0\n    HALT\nEND\n",
+    )
+    .unwrap();
+    let config = VmConfig {
+        instructions_per_tick: 2,
+        ..VmConfig::default()
+    };
+    let mut vm = GeneVm::with_fuel(config, one(10));
+    vm.state.set_register(0, 1);
+    let mut actions = CellActions::new();
+    let report = vm.run_tick(&genome, &SenseInputs::new(), &mut actions);
+    assert_eq!(report.stop_reason, StopReason::BudgetExhausted);
+    assert_eq!(report.executed_instructions, 2);
+    assert_eq!(vm.state.register(0), 4);
+    // Tick end clears active gene and IP even though the gene was cut mid-way.
+    assert_eq!(vm.state.active_gene, NO_GENE);
+    assert_eq!(vm.state.ip, 0);
+    assert!(vm.state.halted);
+    let report2 = vm.run_tick(&genome, &SenseInputs::new(), &mut actions);
+    assert_eq!(report2.tick, 2);
+    // The gene restarts at instruction 0 (activation is paid again): two more
+    // ADD instructions take 4 -> 8 -> 16.
+    assert_eq!(report2.genes_activated, vec![0]);
+    assert_eq!(report2.executed_instructions, 2);
+    assert_eq!(report2.stop_reason, StopReason::BudgetExhausted);
+    assert_eq!(report2.expression_fuel_spent, U_RAW);
+    assert_eq!(report2.total_fuel_spent, 3 * U_RAW);
+    assert_eq!(vm.state.register(0), 16);
+    assert_eq!(vm.state.active_gene, NO_GENE);
+    assert_eq!(vm.state.ip, 0);
 }
 
 #[test]
@@ -882,9 +1155,10 @@ fn single_step_walks_program_like_run_tick() {
     assert_eq!(steps[8].ip, 0);
     assert_eq!(steps[8].opcode, Some(Opcode::Sense));
     assert_eq!(steps[8].gene_activated, Some(1));
-    // Activation (1.0) + SENSE (3.0) paid in step 9.
-    assert_eq!(steps[8].fuel_delta, -one(4));
-    // Step 6 emits Absorb with fuel -4.0 (instruction only, same step activation already done).
+    // Activation (1u) + SENSE (2u) = 3u paid in this step.
+    assert_eq!(steps[8].fuel_delta, -(3 * U_RAW));
+    // Absorb emits its intent with fuel -2u (instruction only, activation was
+    // already paid when the gene started).
     assert_eq!(
         steps[6].action,
         Some(ActionIntent::Absorb {
@@ -892,14 +1166,14 @@ fn single_step_walks_program_like_run_tick() {
             amount: one(5)
         })
     );
-    assert_eq!(steps[6].fuel_delta, -one(4));
+    assert_eq!(steps[6].fuel_delta, -(2 * U_RAW));
     assert!(steps[12].tick_finished);
     assert_eq!(steps[12].stop_reason, Some(StopReason::AllGenesDone));
     assert!(!vm.is_tick_in_progress());
     assert_eq!(vm.state, reference_vm.state);
     assert_eq!(actions, reference_actions);
     assert_eq!(vm.trace, reference_vm.trace);
-    assert_eq!(reference_report.total_fuel_spent, one(27));
+    assert_eq!(reference_report.total_fuel_spent, 23 * U_RAW);
 
     // Next step starts tick 2.
     let outcome = vm.step_instruction(&genome, &inputs, &mut actions);
@@ -968,6 +1242,7 @@ fn trace_ring_buffer_is_bounded_and_optional() {
             fuel_delta: 0,
             action: None,
             fault: false,
+            fault_kind: None,
         });
         ev.ip = i;
         buffer.push(ev);
@@ -1024,6 +1299,7 @@ fn inputs_helpers_and_state_helpers() {
 
     let mut state = VmState::new(one(5));
     assert_eq!(state.register(0), 0);
+    assert_eq!(state.last_fault, None);
     for reg in 0..16u8 {
         state.set_register(reg, reg as i32);
         assert_eq!(state.register(reg), reg as i32);

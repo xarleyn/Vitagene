@@ -86,12 +86,14 @@ impl Tick {
     /// Returns `true` if this tick is on the schedule of a subsystem running at
     /// `rate_hz` when the base simulation runs at `base_hz`.
     ///
-    /// A rate of zero never runs. A rate greater than or equal to `base_hz`
-    /// runs on every tick. Otherwise the schedule is the exact rational phase
+    /// Tick `0` is the fully materialized initial state and never runs any
+    /// subsystem; the first processed tick is `1`. For ticks `>= 1`, a rate of
+    /// zero never runs, a rate greater than or equal to `base_hz` runs on every
+    /// tick, and otherwise the schedule is the exact rational phase
     /// `(tick * rate_hz) % base_hz == 0`, which matches integer subdivision for
     /// the default rates (60/30/20/10/1 Hz).
     pub const fn is_due(self, rate_hz: u32, base_hz: u32) -> bool {
-        if rate_hz == 0 || base_hz == 0 {
+        if self.0 == 0 || rate_hz == 0 || base_hz == 0 {
             return false;
         }
         if rate_hz >= base_hz {
@@ -161,8 +163,25 @@ mod tests {
 
     #[test]
     fn tick_schedule_matches_default_frequencies() {
-        // 20 Hz environment runs every 3rd 60 Hz tick.
-        for t in 0..120u64 {
+        // Tick 0 is the fully materialized initial state: nothing is due.
+        for (rate, base) in [
+            (0, 60),
+            (1, 60),
+            (10, 60),
+            (20, 60),
+            (30, 60),
+            (60, 60),
+            (120, 60),
+            (0, 0),
+        ] {
+            assert!(
+                !Tick(0).is_due(rate, base),
+                "tick 0 must not be due for {rate}/{base} Hz"
+            );
+        }
+
+        // 20 Hz environment runs every 3rd 60 Hz tick starting at tick 3.
+        for t in 1..120u64 {
             assert_eq!(Tick(t).is_due(20, 60), t % 3 == 0);
             assert_eq!(Tick(t).is_due(30, 60), t % 2 == 0);
             assert!(Tick(t).is_due(60, 60));
@@ -170,8 +189,12 @@ mod tests {
             assert_eq!(Tick(t).is_due(1, 60), t % 60 == 0);
             assert!(!Tick(t).is_due(0, 60));
         }
-        assert!(!Tick(0).is_due(0, 0));
         assert!(Tick(1).is_due(120, 60));
+        assert!(Tick(1).is_due(60, 60));
+        assert!(!Tick(1).is_due(30, 60));
+        assert!(Tick(2).is_due(30, 60));
+        assert!(Tick(3).is_due(20, 60));
+        assert!(!Tick(2).is_due(20, 60));
     }
 
     #[test]

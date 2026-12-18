@@ -2,7 +2,9 @@
 
 use vitagene_core::{CellId, ChunkPos, Fx, Vec2};
 
-use crate::config::{Boundary, ChunkIter, ChunkRect, WorldConfig, WorldConfigError};
+use crate::config::{
+    Boundary, ChunkIter, ChunkRect, WorldConfig, WorldConfigError, min_image_delta,
+};
 use crate::field::{FieldChannel, FieldError, FieldStorage, FlowField};
 use crate::spatial::{SpatialError, SpatialIndex};
 
@@ -217,6 +219,16 @@ impl World {
     /// `[0, extent]` for walled worlds.
     pub fn normalize_position(&self, pos: Vec2) -> Vec2 {
         self.spatial.normalize(pos)
+    }
+
+    /// Shortest vector from `from` to `to` under this world's boundary
+    /// topology and extent.
+    ///
+    /// Toroidal worlds wrap each component into `(-extent/2, extent/2]`
+    /// (positive half-extent on exact ties); walled worlds return the plain
+    /// difference `to - from`.
+    pub fn min_image_delta(&self, from: Vec2, to: Vec2) -> Vec2 {
+        min_image_delta(self.config.world_size(), self.config.boundary, from, to)
     }
 
     /// Maps a continuous position to the field cell containing it.
@@ -686,6 +698,57 @@ mod tests {
         );
         assert_eq!(world.chunks_x(), 2);
         assert_eq!(world.chunks_y(), 3);
+    }
+
+    #[test]
+    fn min_image_delta_toroidal_and_walled() {
+        let torus =
+            World::new(WorldConfig::new(10, 8, Fx::ONE).with_boundary(Boundary::Toroidal)).unwrap();
+        // Wrap across the positive/negative world borders.
+        assert_eq!(
+            torus.min_image_delta(Vec2::from_ints(9, 1), Vec2::from_ints(0, 2)),
+            Vec2::from_ints(1, 1)
+        );
+        assert_eq!(
+            torus.min_image_delta(Vec2::from_ints(1, 7), Vec2::from_ints(9, 0)),
+            Vec2::from_ints(-2, 1)
+        );
+        // Exact half-extent ties keep the positive direction.
+        assert_eq!(
+            torus.min_image_delta(Vec2::from_ints(0, 0), Vec2::from_ints(5, 4)),
+            Vec2::from_ints(5, 4)
+        );
+        // Interior deltas are unchanged.
+        assert_eq!(
+            torus.min_image_delta(
+                Vec2::new(Fx::from_ratio(3, 2), Fx::from_ratio(1, 4)),
+                Vec2::new(Fx::from_ratio(7, 2), Fx::from_ratio(5, 4)),
+            ),
+            Vec2::from_ints(2, 1)
+        );
+        // Free function matches the World method.
+        assert_eq!(
+            min_image_delta(
+                Vec2::from_ints(10, 8),
+                Boundary::Toroidal,
+                Vec2::from_ints(9, 1),
+                Vec2::from_ints(0, 2),
+            ),
+            Vec2::from_ints(1, 1)
+        );
+
+        let walled =
+            World::new(WorldConfig::new(10, 8, Fx::ONE).with_boundary(Boundary::Walled)).unwrap();
+        assert_eq!(
+            walled.min_image_delta(Vec2::from_ints(9, 1), Vec2::from_ints(0, 2)),
+            Vec2::from_ints(-9, 1)
+        );
+        // A delta plus its reverse adds to zero away from half-extent ties.
+        let a = Vec2::from_ints(2, 6);
+        let b = Vec2::from_ints(9, 1);
+        let ab = torus.min_image_delta(a, b);
+        let ba = torus.min_image_delta(b, a);
+        assert_eq!(ab + ba, Vec2::ZERO);
     }
 
     #[test]

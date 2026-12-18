@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use vitagene_genome::Opcode;
 
 use crate::inputs::ActionIntent;
+use crate::state::FaultKind;
 
 /// One trace record for an executed instruction (including faulting NOPs).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,8 @@ pub struct TraceEvent {
     pub action: Option<ActionIntent>,
     /// True when the instruction caused a fault (unknown opcode/bad operand).
     pub fault: bool,
+    /// Typed fault reason when `fault` is true, otherwise `None`.
+    pub fault_kind: Option<FaultKind>,
 }
 
 /// Fixed-capacity ring buffer of [`TraceEvent`]s.

@@ -1332,12 +1332,17 @@ impl GenomeV1 {
     }
 
     /// Domain-separated genome digest used in the logical key.
-    pub fn genome_hash(&self) -> Digest {
+    pub fn compute_genome_hash(isa_version: u32, genome_bytes: &[u8]) -> Digest {
         let mut hasher = blake3::Hasher::new();
         hasher.update(GENOME_KEY_DOMAIN);
-        hasher.update(&self.isa_version.to_le_bytes());
-        hasher.update(&self.genome_bytes);
+        hasher.update(&isa_version.to_le_bytes());
+        hasher.update(genome_bytes);
         Digest::from_bytes(*hasher.finalize().as_bytes())
+    }
+
+    /// Domain-separated genome digest used in the logical key.
+    pub fn genome_hash(&self) -> Digest {
+        Self::compute_genome_hash(self.isa_version, &self.genome_bytes)
     }
 
     pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {

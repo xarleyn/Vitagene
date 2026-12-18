@@ -26,8 +26,10 @@
 | [09-references.md](docs/09-references.md) | Проекты-вдохновители и технические ссылки |
 | [10-glossary.md](docs/10-glossary.md) | Глоссарий терминов |
 | [persistence-spec.md](docs/persistence-spec.md) | Персистентность: CAS, checkpoint-ы, retention, GC, `.vgs`, restore и ветвление |
+| [12-big-research-decisions.md](docs/12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
 | [protocol/save-format-v1.md](docs/protocol/save-format-v1.md) | Бинарные форматы v1: объект `.vgo`, контейнер `.vgs`, golden-фикстуры |
-| [docs/adr/](docs/adr/) | Architecture Decision Records (принятые архитектурные решения) |
+| [protocol/sim-protocol-v1.md](docs/protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: команды, запросы, события, `SimFrame` |
+| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0009) |
 
 ## Ключевые принципы
 
@@ -62,18 +64,32 @@
 
 ## Текущий статус
 
-**Этап 0 — концепция, архитектура и каркас.** Документация и ADR зафиксированы,
-workspace из 19 крейтов-заглушек и приложений создан, GPUI-оболочка собирается и
-открывает статическое окно лаборатории. Симуляция и персистентность ещё не
-реализованы — они расписаны по этапам и фазам P0–P4.
+**Этап 0 завершён; первая волна реализации выполнена, идёт вторая.**
+
+Уже реализовано и покрыто тестами: `vitagene-core` (Q16.16, `Pcg32`, ID),
+`vitagene-world` (чанки, поля, spatial index), `vitagene-chemistry`
+(диффузия/адвекция/распад с аудитом массы), `vitagene-genome` + `vitagene-genevm`
+(45-инструкционная ISA v1, ассемблер, мутации, VM с топливом/бюджетом),
+`vitagene-protocol` + `vitagene-persistence` (P0/P1, `.vgo`/`.vgs`, golden-
+фикстуры), `vitagene-lineage` / `vitagene-analytics` / `vitagene-replay`,
+`vitagene-render` и интерактивный synthetic demo-вьюпорт в `apps/desktop`
+(2.5K–10K клеток, pan/zoom/picking/LOD; ~120 FPS при 10K в release).
+Реализация `cell`/`metabolism`, `physics`/`morphogenesis`, gateway-протокола и
+калибровки VM идёт во второй волне; `scheduler`, headless-вертикаль и
+`SimBridge` — следующие. Итог разбора `big_research.md` —
+в [docs/12-big-research-decisions.md](docs/12-big-research-decisions.md).
 
 - [x] Концепция и документация
 - [x] Архитектура с GPUI в роли визуальной оболочки
 - [x] Спецификация персистентности, checkpoint-ов и форматов v1
-- [x] Каркас workspace, GPUI 0.3 desktop-оболочка, `vitagene-core` (ID)
-- [ ] Этап 1 — Foundation: headless-ядро и 10 000 клеток
-- [ ] Этап 2 — GeneVM: клетки управляются только геномом
-- [ ] Этап 3 — GPUI Lab: живая вертикальная связка «симуляция → экран»
+- [x] Разбор `big_research.md`: ADR-0006…0009, `docs/12`
+- [x] Foundation: `core`, `world`, `chemistry` (+ 87 тестов)
+- [x] GeneVM: `genome`, `genevm` (45-op ISA v1, ассемблер, мутации, VM)
+- [x] Протокол/персистентность P0+P1, `.vgo`/`.vgs`, golden-фикстуры
+- [x] Render + интерактивный GPUI demo-вьюпорт (10K клеток в release)
+- [ ] Этап 1 — Foundation: headless-вертикаль и 10 000 клеток в симуляции
+- [ ] Этап 2 — GeneVM: клетки управляются только геномом (интеграция с миром)
+- [ ] Этап 3 — GPUI Lab: `SimBridge`, реальный мир и инспектор на экране
 
 ## Структура репозитория
 
@@ -85,14 +101,14 @@ Vitagene/
 ├── Cargo.toml                   # workspace: crates/*, apps/desktop, apps/headless
 ├── docs/
 │   ├── README.md
-│   ├── 01-vision.md … 10-glossary.md
+│   ├── 01-vision.md … 12-big-research-decisions.md
 │   ├── persistence-spec.md
-│   ├── protocol/save-format-v1.md
-│   └── adr/
-├── crates/                      # 19 крейтов (сейчас заглушки)
+│   ├── protocol/{save-format-v1,sim-protocol-v1}.md
+│   └── adr/                     # ADR-0001 … ADR-0009
+├── crates/                      # 19 крейтов (часть реализована, часть — заглушки)
 ├── apps/
-│   ├── desktop/                 # GPUI 0.3 визуальная оболочка
-│   ├── headless/                # CLI (vitagene-headless)
+│   ├── desktop/                 # GPUI 0.3 оболочка + synthetic demo viewport
+│   ├── headless/                # CLI (vitagene-headless, заглушка)
 │   └── server/                  # опциональный ASP.NET Core (вне MVP)
 ├── genomes/{primitives,reference,experiments}/
 ├── scenarios/

@@ -241,6 +241,44 @@ impl WorldConfig {
     }
 }
 
+/// Shortest vector from `from` to `to` under the boundary topology.
+///
+/// For [`Boundary::Toroidal`] each component of `to - from` is wrapped into
+/// `(-extent/2, extent/2]` (the positive half-extent is kept on exact ties).
+/// For [`Boundary::Walled`] the plain difference `to - from` is returned.
+/// `extent` is expected to be positive; non-positive axes fall back to the
+/// plain difference.
+pub fn min_image_delta(extent: Vec2, boundary: Boundary, from: Vec2, to: Vec2) -> Vec2 {
+    match boundary {
+        Boundary::Toroidal => Vec2::new(
+            Fx::from_raw(wrap_axis_delta(
+                to.x.raw() as i64 - from.x.raw() as i64,
+                extent.x.raw() as i64,
+            )),
+            Fx::from_raw(wrap_axis_delta(
+                to.y.raw() as i64 - from.y.raw() as i64,
+                extent.y.raw() as i64,
+            )),
+        ),
+        Boundary::Walled => Vec2::new(to.x.saturating_sub(from.x), to.y.saturating_sub(from.y)),
+    }
+}
+
+fn wrap_axis_delta(delta: i64, extent: i64) -> i32 {
+    if extent <= 0 {
+        return clamp_i64_to_i32(delta);
+    }
+    let mut wrapped = delta.rem_euclid(extent);
+    if wrapped > extent / 2 {
+        wrapped -= extent;
+    }
+    clamp_i64_to_i32(wrapped)
+}
+
+fn clamp_i64_to_i32(value: i64) -> i32 {
+    value.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
 fn ceil_div_i128(numerator: i128, denominator: i128) -> i128 {
     (numerator + denominator - 1) / denominator
 }
