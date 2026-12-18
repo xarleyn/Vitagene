@@ -90,6 +90,12 @@ checkpoint-е, чтобы не дублировать события после 
 - продолжительность жизни `L = (death_tick - birth_tick) / 60`; живые клетки —
   цензурированные наблюдения.
 
+Реализация этих формул в `vitagene-analytics` (модуль `derived` и поля
+`shannon_entropy` / `effective_genomes` в `PopulationMetrics`) — целочисленная
+и Q16.16 с фиксированным округлением; детали аппроксимаций, границ насыщения
+и цензурирования описаны в
+[`crates/vitagene-analytics/README.md`](../crates/vitagene-analytics/README.md).
+
 Детекторы milestone-ов (целевое поведение; текущая реализация в
 `vitagene-analytics` упрощена до сверки):
 

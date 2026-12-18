@@ -9,11 +9,17 @@
 
 #![forbid(unsafe_code)]
 
+mod derived;
 mod metrics;
 mod milestones;
 mod observation;
 mod species;
 
+pub use derived::{
+    LifespanObservation, LifespanStats, OrganismComplexity, effective_type_count,
+    energy_efficiency, lifespan_stats, organism_complexity, reproduction_rate,
+    shannon_entropy_bits,
+};
 pub use metrics::{
     DEFAULT_SAMPLE_INTERVAL_TICKS, MetricRow, MetricsTimeSeries, OrganismSizeStats,
     PopulationMetrics,

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use vitagene_core::{BASE_TICK_HZ, Fx, OrganismId, STATISTICS_TICK_HZ, Tick};
 
+use crate::derived::{effective_type_count, shannon_entropy_bits};
 use crate::observation::{
     CellObservation, FieldTotal, PopulationSample, WorldObservation, canonicalize_field_totals,
 };
@@ -59,6 +60,11 @@ pub struct PopulationMetrics {
     /// Gini-Simpson diversity `1 - sum(count_i^2) / N^2` in Q16.16, or `None`
     /// when empty.
     pub gini_simpson: Option<Fx>,
+    /// Shannon entropy `H = -sum p_i log2 p_i` over genome counts in bits
+    /// (Q16.16), or `None` when empty.
+    pub shannon_entropy: Option<Fx>,
+    /// Effective genome count `G_eff = 2^H` in Q16.16, or `None` when empty.
+    pub effective_genomes: Option<Fx>,
     /// Optional per-organism size statistics, `None` when empty.
     pub organism_sizes: Option<OrganismSizeStats>,
     /// Canonical field totals (sorted by field identifier, duplicates merged).
@@ -110,6 +116,8 @@ impl PopulationMetrics {
                 mean_age: None,
                 diversity: None,
                 gini_simpson: None,
+                shannon_entropy: None,
+                effective_genomes: None,
                 organism_sizes: None,
                 field_totals,
             };
@@ -156,6 +164,10 @@ impl PopulationMetrics {
         let gini_simpson =
             (total_sq > 0).then(|| fx_ratio(total_sq.saturating_sub(sum_squares), total_sq));
 
+        let genome_count_values: Vec<u64> = genome_counts.values().copied().collect();
+        let shannon_entropy = shannon_entropy_bits(&genome_count_values);
+        let effective_genomes = shannon_entropy.map(effective_type_count);
+
         let mean_energy = fx_from_raw_mean(
             energies
                 .iter()
@@ -194,6 +206,8 @@ impl PopulationMetrics {
             mean_age,
             diversity,
             gini_simpson,
+            shannon_entropy,
+            effective_genomes,
             organism_sizes,
             field_totals,
         }
@@ -234,6 +248,10 @@ pub struct MetricRow {
     pub diversity: Option<Fx>,
     /// Gini-Simpson diversity in Q16.16 (none when empty).
     pub gini_simpson: Option<Fx>,
+    /// Shannon entropy of genome counts in bits, Q16.16 (none when empty).
+    pub shannon_entropy: Option<Fx>,
+    /// Effective genome count `2^H`, Q16.16 (none when empty).
+    pub effective_genomes: Option<Fx>,
     /// Largest organism size in cells (none when empty).
     pub largest_organism_size: Option<u32>,
     /// Mean organism size in cells (none when empty).
@@ -257,6 +275,8 @@ impl MetricRow {
             mean_age: metrics.mean_age,
             diversity: metrics.diversity,
             gini_simpson: metrics.gini_simpson,
+            shannon_entropy: metrics.shannon_entropy,
+            effective_genomes: metrics.effective_genomes,
             largest_organism_size: metrics.organism_sizes.map(|sizes| sizes.max),
             mean_organism_size: metrics.organism_sizes.map(|sizes| sizes.mean),
         }
@@ -540,6 +560,8 @@ mod tests {
         assert_eq!(metrics.mean_age, None);
         assert_eq!(metrics.diversity, None);
         assert_eq!(metrics.gini_simpson, None);
+        assert_eq!(metrics.shannon_entropy, None);
+        assert_eq!(metrics.effective_genomes, None);
         assert_eq!(metrics.organism_sizes, None);
         assert!(metrics.field_totals.is_empty());
     }
@@ -582,6 +604,10 @@ mod tests {
         assert_eq!(metrics.diversity, Some(Fx::from_ratio(3, 4)));
         // Genome counts are [2, 1, 1] over N=4: 1 - (4+1+1)/16 = 10/16 = 0.625.
         assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(5, 8)));
+        // H = 0.5*1 + 2*0.25*2 = 1.5 bits; G_eff = 2^1.5 ~= 2.828427.
+        assert_eq!(metrics.shannon_entropy, Some(Fx::from_ratio(3, 2)));
+        let g_eff = metrics.effective_genomes.expect("effective genomes");
+        assert!((i64::from(g_eff.to_raw()) - 185_364).abs() <= 8);
         let sizes = metrics.organism_sizes.expect("sizes");
         assert_eq!(sizes.count, 2);
         assert_eq!(sizes.mean, Fx::from_int(2));
@@ -605,6 +631,8 @@ mod tests {
         assert_eq!(row.mean_age, Some(30));
         assert_eq!(row.diversity, Some(Fx::from_ratio(3, 4)));
         assert_eq!(row.gini_simpson, Some(Fx::from_ratio(5, 8)));
+        assert_eq!(row.shannon_entropy, Some(Fx::from_ratio(3, 2)));
+        assert_eq!(row.effective_genomes, metrics.effective_genomes);
         assert_eq!(row.largest_organism_size, Some(2));
         assert_eq!(row.mean_organism_size, Some(Fx::from_int(2)));
 
@@ -727,6 +755,22 @@ mod tests {
         // 1 - (100 + 36 + 4 + 4) / 400 = 256/400 = 0.64.
         assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(16, 25)));
         assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(64, 100)));
+        // Shannon H for counts 10, 6, 2, 2 is ~1.685475 bits; 2^H ~= 3.217137.
+        let h = metrics.shannon_entropy.expect("shannon entropy");
+        assert!((i64::from(h.to_raw()) - 110_459).abs() <= 2);
+        let g_eff = metrics.effective_genomes.expect("effective genomes");
+        assert!((i64::from(g_eff.to_raw()) - 210_794).abs() <= 8);
+    }
+
+    #[test]
+    fn single_genome_population_has_zero_entropy_and_one_effective_genome() {
+        let cells = vec![cell(1, 7, 1, 0, Fx::ONE, 0), cell(2, 7, 1, 0, Fx::ONE, 0)];
+        let metrics = PopulationMetrics::from_cells(Tick(0), &cells);
+        assert_eq!(metrics.shannon_entropy, Some(Fx::ZERO));
+        assert_eq!(metrics.effective_genomes, Some(Fx::ONE));
+        assert_eq!(metrics.to_row().effective_genomes, Some(Fx::ONE));
+        // Deterministic repeat.
+        assert_eq!(PopulationMetrics::from_cells(Tick(0), &cells), metrics);
     }
 
     #[test]
