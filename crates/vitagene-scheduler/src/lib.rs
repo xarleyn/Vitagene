@@ -2,8 +2,9 @@
 //!
 //! # Overview
 //! * [`SimConfig`] collects world, field, cadence, cell, metabolism, VM,
-//!   physics, offspring and sampling configuration with validation and a small
-//!   Genesis-like [`SimConfig::default`].
+//!   physics, morphogenesis, [`MechanicsConfig`], offspring and sampling
+//!   configuration with validation and a small Genesis-like
+//!   [`SimConfig::default`].
 //! * [`Simulation`] owns the world, cell/genome stores, physics bodies and
 //!   bonds, morphogenesis component tracker, chemistry fields, per-cell
 //!   GeneVM state, RNG streams, lineage graph, analytics metrics, replay log,
@@ -15,6 +16,12 @@
 //!   [`vitagene_protocol::SimFrameV1`].
 //! * [`Simulation::audit`] and [`Simulation::summary`] expose exact matter and
 //!   energy conservation accounting plus birth/death/population counters.
+//! * Scheduler mechanics resolve decoded GeneVM intents deterministically:
+//!   `MOVE`/`ROTATE`/`THRUST`, mutual `ATTACH` and `DETACH` bonds with upkeep,
+//!   bond-gated `TRANSFER`, `EMIT`/`RECEIVE` over the `Signal` field, `REPAIR`,
+//!   and `EXCHANGE`/`INTEGRATE` HGT recorded in the lineage DAG. Energy costs
+//!   are deducted from cells and recorded as heat; matter transfers preserve
+//!   the exact audit.
 //!
 //! The crate is headless, deterministic (integer/Q16.16 only, no floats in
 //! state, no `HashMap` iteration in state/output), and forbids unsafe code.
@@ -38,6 +45,8 @@ pub mod lod;
 mod sim;
 
 #[cfg(test)]
+mod mechanics_tests;
+#[cfg(test)]
 mod tests;
 
 pub use actions::{
@@ -47,9 +56,15 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use config::{
-    CadenceConfig, DEFAULT_INITIAL_CELLS, DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS,
-    DEFAULT_NUTRIENTS_RAW, DEFAULT_SPACING_RAW, DEFAULT_WORLD_CELLS, EVOLUTION_TICK_HZ,
-    LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient, NUTRIENT_PATCH_STREAM,
+    CadenceConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
+    DEFAULT_EMIT_PER_STRENGTH_COST_RAW, DEFAULT_HGT_CONTACT_FACTOR_RAW,
+    DEFAULT_HGT_EXCHANGE_COST_RAW, DEFAULT_HGT_INTEGRATE_COST_RAW, DEFAULT_INITIAL_CELLS,
+    DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS, DEFAULT_MOVE_BASE_COST_RAW,
+    DEFAULT_MOVE_MAX_DISTANCE_RAW, DEFAULT_MOVE_PER_UNIT_COST_RAW, DEFAULT_NUTRIENTS_RAW,
+    DEFAULT_PARTNER_SEARCH_RADIUS_RAW, DEFAULT_ROTATE_COST_RAW, DEFAULT_SPACING_RAW,
+    DEFAULT_THRUST_BASE_COST_RAW, DEFAULT_THRUST_MAX_FORCE_RAW, DEFAULT_THRUST_PER_FORCE_COST_RAW,
+    DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW,
+    LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient, MechanicsConfig, NUTRIENT_PATCH_STREAM,
     NutrientPatchPattern, SimConfig, SimConfigError, light_gradient_raw_at, nutrient_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};

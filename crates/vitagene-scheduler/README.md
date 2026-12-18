@@ -18,10 +18,25 @@
   ChemistryConfig`, `cadence: CadenceConfig`, `cell: CellConfig`, `metabolism:
   MetabolismConfig`, `vm: VmConfig` (в `Default` `trace_capacity = 0` для
   пропускной способности; стоимости/бюджет прежние), `physics: PhysicsConfig`,
+  `morphogenesis: MorphogenesisConfig`, `mechanics: MechanicsConfig`,
   `offspring: OffspringConfig`, `metrics_max_rows`. `Default` — малый
   Genesis-подобный мир 32×32 поля (1 wu), 8 стартовых клеток, свет 1.0,
   нутриенты 24q на поле-ячейку, `max_cells = 4096`. `SimConfig::validate() ->
-  Result<(), SimConfigError>`.
+  Result<(), SimConfigError>`; `SimConfig::morphogenesis_config()` возвращает
+  эффективную копию `MorphogenesisConfig` с синхронизированным `physics`.
+- `MechanicsConfig` — параметры и стоимости физических механик (Q16.16 raw):
+  `MOVE` (`move_base_cost_raw = 64`, `move_per_unit_cost_raw = 256`,
+  `move_max_distance = 2.0`), `ROTATE` (`rotate_cost_raw = 64`), `THRUST`
+  (`thrust_base_cost_raw = 64`, `thrust_per_force_cost_raw = 256`,
+  `thrust_max_force = 4.0`), `EMIT` (`emit_base_cost_raw = 128`,
+  `emit_per_strength_cost_raw = 256`, `emit_max_strength = 1.0`),
+  `TRANSFER` (`transfer_cost_raw = 64`), `EXCHANGE`/`INTEGRATE`
+  (`hgt_exchange_cost_raw = 128`, `hgt_integrate_cost_raw = 512`,
+  `hgt_contact_factor ≈ 1.2`), `partner_search_radius = 4.0`; публичные
+  константы `DEFAULT_*` и `HEADING_FULL_TURN_RAW = 65_536`. Курс поворота
+  Q16.16: `1.0 = полный оборот`, направление движения/тяги квантуется в
+  16 фиксированных направлений `division_direction((heading_raw >> 12) & 15)`
+  (шаг 22.5°, 0 = `+X`).
 - Детерминированные паттерны полей (целые/Fx, без float):
   `LightGradient { min_raw, max_raw, axis: LightAxis::{X,Y} }` +
   `light_gradient_raw_at(...)` (точные концы, целочисленная интерполяция по
@@ -57,12 +72,17 @@
     `components()`, `lineage()`, `counters()`, `metrics()`, `last_metrics()`,
     `replay_log()`, `vm_state(id)`, `last_chemistry_report()`,
     `organic_fuel()`, `organic_detritus()`, `heat_raw()`,
-    `external_energy_input_raw()`, `pending_metabolic_count()`.
+    `external_energy_input_raw()`, `pending_metabolic_count()`,
+    `cell_heading_raw(id)`, `pending_hgt_genome(id)`.
 - `SimCounters` — рождения/смерти, replication/division starts/rejections,
   mutation events, VM ticks/instructions/faults/energy, metabolic
-  applied/rejected/deduplicated, unsupported actions, счётчики фаз
-  (chemistry/metabolism/evolution/physics/stats), диагностическое
-  `physics_heat_raw`.
+  applied/rejected/deduplicated, unsupported actions, счётчики механик
+  (`moves`, `rotates`, `thrusts`, `attach_requests`, `attaches`,
+  `attach_rejections`, `detaches`, `transfers`, `emits`, `receives`, `repairs`,
+  `hgt_exchanges`, `hgt_integrations`, `hgt_rejections`,
+  `bond_upkeep_charged`, `bond_upkeep_ruptures` и raw-энергия по каждой
+  механике), счётчики фаз (chemistry/metabolism/evolution/physics/stats),
+  диагностическое `physics_heat_raw`.
 - `BalanceAudit`, `SimSummary`, `WorldBounds`, `SimConfigError`, `SimError`.
 - `ActionEnvelope`, `order_action_envelopes`, `intent_priority`,
   `metabolic_key`, `encode_envelope`/`encode_intent` — канонический конверт
@@ -81,11 +101,11 @@ Metabolism & Signaling → Physics → Evolution → Commit/Statistics**.
 | Частота | Тики (60 Гц база) | Фазы |
 | --- | --- | --- |
 | 20 Гц | 3, 6, 9, … | `Chemistry::step` (диффузия/распад, проверка `StepReport::is_conserved`) |
-| 30 Гц | 2, 4, 6, … | восприятие, `GeneVm::run_tick`, разрешение non-metabolic намерений, evolution |
+| 30 Гц | 2, 4, 6, … | восприятие, `GeneVm::run_tick`, разрешение non-metabolic намерений + mutual `ATTACH`, evolution |
 | 10 Гц | 6, 12, 18, … | `accumulate_light`, применение metabolic-намерений |
 | 60 Гц | каждый | физика `step_physics_with_flow` (flow-поле по умолчанию 0) |
+| каждый базовый тик | 1, 2, 3, … | возраст, базовая поддержка `maintenance_cost_raw` (1u), upkeep связей при `tick % bond_upkeep_interval_ticks == 0` (1u/сторона каждые 6 тиков), sweep смерти |
 | 1 Гц | 60, 120, … | `PopulationMetrics` + `MetricsTimeSeries` |
-| каждый базовый тик | 1, 2, 3, … | возраст, базовая поддержка `maintenance_cost_raw` (1u), sweep смерти |
 
 ### Восприятие и GeneVM (30 Гц)
 
@@ -98,7 +118,10 @@ Q16.16 тиках; `NEIGHBORS` = число соседей в радиусе `3*
 пространственного индекса; `DAMAGE` = `damage_raw`; `WASTE` = `d_raw`;
 `WATER`/`KIN` = 0. Градиенты полевых каналов — центральная разность по X
 `sample(pos + cell_size) - sample(pos - cell_size)`. `SCAN` заполняет
-`NEIGHBORS`/`FOOD`/`DANGER`/`SIGNAL`.
+`NEIGHBORS`/`FOOD`/`DANGER`/`SIGNAL`. Все 16 слотов `received_signals`
+(`RECEIVE slot -> Rd`) заполняются локальной билинейной пробой поля `Signal`
+(в v1 один физический сигнальный канал; `channel` в `EMIT` проверяется на
+`0..16`).
 
 Топливо VM = `cell.energy_raw`: перед `run_tick` в `VmState.fuel`
 записывается энергия клетки, после тика `cell.energy_raw = vm.state.fuel`,
@@ -127,12 +150,70 @@ asc, тик asc, `action_ordinal` asc.
   (`started_tick + duration_ticks <= tick`), планировщик продвигает автомат
   `CellStore::advance_replication` до `ReadyToDivide` и принимает запрос.
   Иначе — атомарный отказ.
-- `EXPRESS`/`SILENCE`/`RECEIVE` — уже применены внутри VM-тика (эпигеном или
-  регистр); принимаются как no-op.
-- Прочие физические действия (`MOVE`, `ROTATE`, `THRUST`, `ATTACH`, `DETACH`,
-  `TRANSFER`, `EMIT`, `REPAIR`, `REINFORCE`, `DIGEST`, `PUNCTURE`, `EXCHANGE`,
-  `INTEGRATE`) в вертикальном срезе не реализованы: атомарно отклоняются без
-  стоимости и изменения состояния (`action_rejected`, `unsupported_actions`).
+- `EXPRESS`/`SILENCE` — уже применены внутри VM-тика (эпигеном);
+  принимаются как no-op. `RECEIVE` — no-op (значение уже прочитано VM из
+  `received_signals`), увеличивает счётчик `receives`.
+- `MOVE { heading, distance }` — сдвиг по 16-направленной таблице на
+  `min(distance, move_max_distance)` (минус — атомарный отказ); стоимость
+  `move_base + ceil(move_per_unit * distance)`, списывается из энергии и
+  добавляется в `heat_raw`; позиция нормализуется границей мира, обновляются
+  индекс мира и тело физики.
+- `ROTATE { delta }` — курс клетки хранится в `headings: BTreeMap<CellId,
+  i32>` (Q16.16 обороты, `rem_euclid(65_536)`); стоимость `rotate_cost_raw`.
+- `THRUST { force }` — знаковая сила вдоль текущего курса, ограничена
+  `±thrust_max_force`; скорость ограничивается `physics.max_speed`; стоимость
+  `thrust_base + ceil(thrust_per_force * |force|)`.
+- `ATTACH { target }` — Q16.16-селектор `target`: неотрицательная целая часть
+  (`target >> 16`) — ранг соседа в детерминированном списке живых клеток в
+  радиусе `partner_search_radius`, отсортированном по `(distance_sq, CellId)`.
+  Запрос попадает в `pending_attach`; взаимные запросы (окно
+  `attach_intent_window_ticks`, оба направления) разрешаются
+  `resolve_attach_requests` в конце фазы действий. При образовании связи обе
+  стороны платят `bond_creation_energy_per_side` (8u) → `heat_raw`, клеткам
+  выставляются `bond_slots`/`bond_id`, `ComponentTracker::add_bond`
+  объединяет организмы; при материальной цене `B` переводится в локальный
+  детрит (потенциал `B`=`D`, аудит закрыт). При отказе пара удаляется из
+  `pending_attach`, растут `attach_rejections`/`action_rejected`.
+- `DETACH { target }` — селектор ранжирует только связанных партнёров;
+  односторонний разрыв (`detach_pair`) без стоимости (VM уже оплатил
+  инструкцию): слоты связей обеих клеток очищаются, компоненты пересчитываются
+  (`resolve_removals`), `detaches += 1`.
+- `TRANSFER { substance: u8, amount, target }` — требует существующей связи с
+  выбранным партнёром; `substance` — канал ресурсов `0..5` (`N,F,B,M,D,X`),
+  `amount` — Q16.16 `q`; перенос атомарен при достатке ресурса у источника и
+  вместимости `MetabolismConfig::capacity_raw` у получателя; материя
+  сохраняется, стоимость `transfer_cost_raw` → `heat_raw`.
+- `EMIT { channel: u8, strength }` — `channel < 16`, `strength > 0`
+  ограничивается `emit_max_strength`; добавляет Q16.16 `strength` в поле
+  `Signal` в поле-ячейке клетки (насыщение `i32`); стоимость
+  `emit_base + ceil(emit_per_strength * strength)` → `heat_raw`. `Signal` —
+  нематериальный канал, вне материального/энергетического реестра; распад и
+  диффузия — химией (`decay_rate=1/4`, `diffusion_rate=1/4`).
+- `REPAIR { amount }` — лечит `min(amount, damage_raw)` через `Cell::repair`
+  по цене `CellConfig::repair_cost_raw(actual)` (12u за 1.0 повреждения);
+  энергия списывается `Cell::repair`, то же значение добавляется в `heat_raw`;
+  при отсутствии повреждений — атомарный отказ.
+- `EXCHANGE { partner }` — выбирает живого соседа по селектору в пределах
+  `partner_search_radius` и проверяет физический контакт
+  `dist <= hgt_contact_factor * (r_a + r_b)`; при успехе платит
+  `hgt_exchange_cost_raw`, сохраняет `PendingHgt { donor_genome, donor_cell,
+  tick }` в `pending_hgt` (входит в `state_hash`).
+- `INTEGRATE { locus }` — требует `pending_hgt`; детерминированно встраивает
+  ген донора `donor.genes[locus % len]` в локус реципиента
+  `locus % (genes.len() + 1)` (либо заменяет ген `locus % genes.len()`, если
+  вставка нарушает лимиты формата), валидирует и интернирует новый геном
+  (`GenomeStore::intern_genome`, старый геном не мутируется), заменяет
+  `cell.genome`, добавляет запись `LineageGraph::add_hgt_transfer` с
+  вертикальным родителем-реципиентом и горизонтальным донором (горизонтальное
+  ребро не увеличивает `birth_depth`), платит `hgt_integrate_cost_raw` →
+  `heat_raw` и снимает `pending_hgt`. Отказы инкрементируют
+  `hgt_rejections`/`action_rejected`.
+- `REINFORCE`, `DIGEST`, `PUNCTURE` пока не реализованы: атомарно
+  отклоняются без стоимости (`action_rejected`, `unsupported_actions`).
+- Любая стоимость механики списывается из `cell.energy_raw` и ровно на ту же
+  raw-величину добавляется в `heat_raw` (энергетический аудит закрыт);
+  материальный перенос/конвертация `B→D` при создании связи сохраняют
+  материю и потенциал.
 
 ### Метаболизм (10 Гц) и поддержка (каждый тик)
 
@@ -169,9 +250,11 @@ asc, тик asc, `action_ordinal` asc.
 Смерть (`kill_cell` / `charge_maintenance` outcome): `B+M+F+D` → локальная
 сетка детрита в поле-ячейке клетки; `N` → поле `Nutrients`; `X` → поле
 `Toxins`; `outcome.heat_raw` (остаток энергии + потеря потенциала `F -> D`)
-→ `heat_raw`; тело/связи/`VmState`/pending/запросы деления удаляются; при
-отсутствии других живых клеток с этим геномом узел линии помечается
-`Extinct`.
+→ `heat_raw`; тело/связи/`VmState`/pending/запросы деления/`headings`/
+`pending_attach`/`pending_hgt` удаляются, слоты связей партнёров очищаются;
+при отсутствии других живых клеток с этим геномом узел линии помечается
+`Extinct`. Разрывы связей по физике (перегрузка/разрыв) и upkeep-нехватке
+также очищают `bond_slots` обеих клеток и пересчитывают компоненты.
 
 ### Эволюция (30 Гц)
 
@@ -231,10 +314,11 @@ BLAKE3-256 по канонической байтовой сериализаци
 стоки химии, `organic_fuel`/`organic_detritus`, интернированные геномы
 (`GenomeId` + канонические байты), клетки (все пулы/состояние/жизненный цикл/
 слоты связей), `VmState` по клеткам, pending-конверты и `divide_requests`,
-тела (позиция/скорость/радиус/масса/remainders) и связи, отображение
-клетка→организм + `next_organism_id`, записи линии в порядке
-`(birth_depth, genome_id)`. Метрики и replay-журнал намеренно не входят
-(производные/внешний журнал).
+`headings` (курсы клеток), `pending_attach`, `pending_hgt`, параметры
+`MorphogenesisConfig`/`MechanicsConfig`, тела (позиция/скорость/радиус/масса/
+remainders) и связи, отображение клетка→организм + `next_organism_id`, записи
+линии в порядке `(birth_depth, genome_id)`. Метрики и replay-журнал намеренно
+не входят (производные/внешний журнал).
 
 ### `SimFrameV1`
 
@@ -295,9 +379,22 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
 
 ## Ограничения вертикального среза
 
-- Движение/тяга/связи/сигналы/атака/HGT не реализованы; `ATTACH` и создание
-  связей отсутствуют (физика контактов и разрыв связей поддержаны, но связи
-  в v1 не создаются). `FlowField` не заполняется.
+- Реализованы `MOVE`/`ROTATE`/`THRUST`, взаимный `ATTACH`/односторонний
+  `DETACH` с созданием/обслуживанием связей и разрывом, `TRANSFER` по связи,
+  `EMIT`/`RECEIVE` через поле `Signal`, `REPAIR`, `EXCHANGE`/`INTEGRATE` с
+  HGT-записью в линии. `REINFORCE`, `DIGEST`, `PUNCTURE` по-прежнему
+  отклоняются (`unsupported_actions`). `FlowField` не заполняется.
+- В v1 один физический канал `Signal`: `EMIT channel` проверяет `channel < 16`,
+  но все `RECEIVE slot` читают одну локальную пробу `Signal`; отдельные
+  каналы/эмиссия токсинов и метаболических веществ не моделируются.
+- `INTEGRATE` переносит один ген донора без переноса/ремаппинга пула констант
+  донора: ссылки `LOAD POOL[idx]` в перенесённом гене трактуются в пуле
+  констант реципиента (выход за границы даёт безопасный VM-fault
+  `InvalidAddress`). Совместимость/иммунитет/вирусы и вероятность HGT не
+  реализованы; `locus` детерминированно задаёт ген донора и слот вставки.
+- `MOVE`/`THRUST` используют 16-фиксированных направлений (без тригонометрии);
+  ориентированное деление по курсу пока не подключено (`plan_division_spawn`
+  получает `None`, как раньше).
 - Кинетическая энергия и тепло физики не входят в энергетический аудит `U`.
 - Пространство имён каналов метаболизма (0..=5) не совпадает с именами
   `vitagene-genome::Channel` для B/M/F/D (см. выше) — геномы используют
@@ -305,7 +402,8 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
 - Однопоточное исполнение (детерминированный порядок стабильных ID);
   параллельный бэкенд и распределённый планировщик — позже.
 - `reproduce_genome` выбирает вид мутации равномерно; mutation profile/
-  copy-fidelity/HGT — позже (VGEN v2).
+  copy-fidelity/HGT — позже (VGEN v2); HGT-мутации в scheduler детерминированы
+  без RNG (`locus`), но постоянный пользовательский профиль HGT не добавлен.
 - Нет checkpoint/restore и `.vgo`-сериализации `Simulation` (этап 4+).
 
 ## Проверка
@@ -315,8 +413,15 @@ cargo test -p vitagene-scheduler
 cargo clippy -p vitagene-scheduler --all-targets -- -D warnings
 ```
 
-Тесты (38, включая 4 host-теста `SimHost`, 3 теста действий и 6 тестов
-семантического LOD v0; API `SimHost` не менялся): тик 0, расписание и границы
+Тесты (48, включая 4 host-теста `SimHost`, 3 теста действий, 10 тестов
+механик VIT-55 и 6 тестов семантического LOD v0; API `SimHost` не менялся):
+`MOVE` (точный сдвиг/клэмп дистанции/цена), `ROTATE`+`THRUST` (курс/скорость/
+heat), взаимный `ATTACH` (слоты/компоненты/цена), upkeep и разрыв при нехватке
+энергии, `DETACH`, `TRANSFER` по связи и отказ без связи, `EMIT`/`RECEIVE`
+через поле `Signal`, `REPAIR`, `EXCHANGE`/`INTEGRATE` (новый геном, HGT-запись
+линии, детерминизм, отказ по дистанции контакта), очистка связей/слотов/
+pending при смерти и валидация `MechanicsConfig`/`MorphogenesisConfig`; тик 0,
+расписание и границы
 1/2/3/6/60, детерминизм и различие seed, сохранение энергии VM без двойного
 списания, первое деление G0 за 100 тиков с аудитом на каждом тике, деление 8
 клеток к тику 100, мутация + линия, смерть от голода и явное убийство с

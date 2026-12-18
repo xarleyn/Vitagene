@@ -12,6 +12,7 @@ use vitagene_core::{
 use vitagene_evolution::{EvolutionError, OffspringConfig};
 use vitagene_genevm::VmConfig;
 use vitagene_metabolism::{MetabolismConfig, MetabolismConfigError};
+use vitagene_morphogenesis::{MorphogenesisConfig, MorphogenesisConfigError};
 use vitagene_physics::{PhysicsConfig, PhysicsConfigError};
 use vitagene_world::{FieldChannel, WorldConfig, WorldConfigError};
 
@@ -244,6 +245,153 @@ impl CadenceConfig {
     }
 }
 
+/// Raw Q16.16 value of a full orientation turn (`360 degrees`).
+///
+/// Headings and `ROTATE` deltas are expressed in Q16.16 turns: `1.0` is one
+/// full revolution. Movement and thrust use the 16-direction fixed table
+/// `{index = (heading_raw >> 12) & 15}` (22.5-degree steps, index 0 = `+X`).
+pub const HEADING_FULL_TURN_RAW: i32 = 65_536;
+/// Default `MOVE` base cost (`0.25u` raw energy).
+pub const DEFAULT_MOVE_BASE_COST_RAW: i32 = 64;
+/// Default `MOVE` cost per Q16.16 world unit of distance (`1u` per unit).
+pub const DEFAULT_MOVE_PER_UNIT_COST_RAW: i32 = 256;
+/// Default `MOVE` maximum distance (`2.0` world units).
+pub const DEFAULT_MOVE_MAX_DISTANCE_RAW: i32 = 2 * 65_536;
+/// Default `ROTATE` cost (`0.25u` raw energy).
+pub const DEFAULT_ROTATE_COST_RAW: i32 = 64;
+/// Default `THRUST` base cost (`0.25u` raw energy).
+pub const DEFAULT_THRUST_BASE_COST_RAW: i32 = 64;
+/// Default `THRUST` cost per Q16.16 force unit (`1u` per unit).
+pub const DEFAULT_THRUST_PER_FORCE_COST_RAW: i32 = 256;
+/// Default `THRUST` maximum force magnitude (`4.0` velocity units).
+pub const DEFAULT_THRUST_MAX_FORCE_RAW: i32 = 4 * 65_536;
+/// Default `EMIT` base cost (`0.5u` raw energy).
+pub const DEFAULT_EMIT_BASE_COST_RAW: i32 = 128;
+/// Default `EMIT` cost per Q16.16 strength unit (`1u` per full signal).
+pub const DEFAULT_EMIT_PER_STRENGTH_COST_RAW: i32 = 256;
+/// Default `EMIT` maximum strength (`1.0` Q16.16 signal raw).
+pub const DEFAULT_EMIT_MAX_STRENGTH_RAW: i32 = 65_536;
+/// Default `TRANSFER` cost (`0.25u` raw energy).
+pub const DEFAULT_TRANSFER_COST_RAW: i32 = 64;
+/// Default `EXCHANGE` (HGT request) cost (`0.5u` raw energy).
+pub const DEFAULT_HGT_EXCHANGE_COST_RAW: i32 = 128;
+/// Default `INTEGRATE` (HGT genome integration) cost (`2u` raw energy).
+pub const DEFAULT_HGT_INTEGRATE_COST_RAW: i32 = 512;
+/// Default HGT contact distance factor (`~1.2` times `r_a + r_b`).
+pub const DEFAULT_HGT_CONTACT_FACTOR_RAW: i32 = 78_643;
+/// Default partner search radius for selector resolution (`4.0` world units).
+pub const DEFAULT_PARTNER_SEARCH_RADIUS_RAW: i32 = 4 * 65_536;
+
+/// Validated configuration of physical cell mechanics owned by the scheduler.
+///
+/// All costs are raw Q16.16 energy (`1u = 256 raw`); distances, forces and
+/// signal strengths are raw Q16.16 world units. Selector-based mechanics
+/// (`ATTACH`/`DETACH`/`TRANSFER`/`EXCHANGE`) resolve their Q16.16 selector as
+/// a non-negative integer rank (integer part) into the deterministic neighbor
+/// list within `partner_search_radius`, ordered by `(distance_sq, CellId)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MechanicsConfig {
+    /// Base energy cost of `MOVE` per intent.
+    pub move_base_cost_raw: i32,
+    /// Additional `MOVE` energy per Q16.16 world unit of distance.
+    pub move_per_unit_cost_raw: i32,
+    /// Maximum distance per `MOVE` intent (Q16.16 world units).
+    pub move_max_distance: Fx,
+    /// Energy cost of `ROTATE`.
+    pub rotate_cost_raw: i32,
+    /// Base energy cost of `THRUST`.
+    pub thrust_base_cost_raw: i32,
+    /// Additional `THRUST` energy per Q16.16 force unit.
+    pub thrust_per_force_cost_raw: i32,
+    /// Maximum `|force|` per `THRUST` intent (Q16.16 velocity units).
+    pub thrust_max_force: Fx,
+    /// Base energy cost of `EMIT`.
+    pub emit_base_cost_raw: i32,
+    /// Additional `EMIT` energy per Q16.16 strength unit.
+    pub emit_per_strength_cost_raw: i32,
+    /// Maximum signal strength per `EMIT` (Q16.16 raw).
+    pub emit_max_strength: Fx,
+    /// Energy cost of `TRANSFER`.
+    pub transfer_cost_raw: i32,
+    /// Energy cost of a successful `EXCHANGE` request.
+    pub hgt_exchange_cost_raw: i32,
+    /// Energy cost of a successful `INTEGRATE` integration.
+    pub hgt_integrate_cost_raw: i32,
+    /// HGT contact distance included between two cells (`*(r_a + r_b)`).
+    pub hgt_contact_factor: Fx,
+    /// Radius within which selector ranks are collected.
+    pub partner_search_radius: Fx,
+}
+
+impl Default for MechanicsConfig {
+    fn default() -> Self {
+        Self {
+            move_base_cost_raw: DEFAULT_MOVE_BASE_COST_RAW,
+            move_per_unit_cost_raw: DEFAULT_MOVE_PER_UNIT_COST_RAW,
+            move_max_distance: Fx::from_raw(DEFAULT_MOVE_MAX_DISTANCE_RAW),
+            rotate_cost_raw: DEFAULT_ROTATE_COST_RAW,
+            thrust_base_cost_raw: DEFAULT_THRUST_BASE_COST_RAW,
+            thrust_per_force_cost_raw: DEFAULT_THRUST_PER_FORCE_COST_RAW,
+            thrust_max_force: Fx::from_raw(DEFAULT_THRUST_MAX_FORCE_RAW),
+            emit_base_cost_raw: DEFAULT_EMIT_BASE_COST_RAW,
+            emit_per_strength_cost_raw: DEFAULT_EMIT_PER_STRENGTH_COST_RAW,
+            emit_max_strength: Fx::from_raw(DEFAULT_EMIT_MAX_STRENGTH_RAW),
+            transfer_cost_raw: DEFAULT_TRANSFER_COST_RAW,
+            hgt_exchange_cost_raw: DEFAULT_HGT_EXCHANGE_COST_RAW,
+            hgt_integrate_cost_raw: DEFAULT_HGT_INTEGRATE_COST_RAW,
+            hgt_contact_factor: Fx::from_raw(DEFAULT_HGT_CONTACT_FACTOR_RAW),
+            partner_search_radius: Fx::from_raw(DEFAULT_PARTNER_SEARCH_RADIUS_RAW),
+        }
+    }
+}
+
+impl MechanicsConfig {
+    /// Validates non-negative costs and strictly positive limits.
+    pub fn validate(&self) -> Result<(), SimConfigError> {
+        if self.move_base_cost_raw < 0
+            || self.move_per_unit_cost_raw < 0
+            || self.rotate_cost_raw < 0
+            || self.thrust_base_cost_raw < 0
+            || self.thrust_per_force_cost_raw < 0
+            || self.emit_base_cost_raw < 0
+            || self.emit_per_strength_cost_raw < 0
+            || self.transfer_cost_raw < 0
+            || self.hgt_exchange_cost_raw < 0
+            || self.hgt_integrate_cost_raw < 0
+        {
+            return Err(SimConfigError::InvalidMechanics(
+                "mechanics costs must be non-negative",
+            ));
+        }
+        if self.move_max_distance <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "move_max_distance must be positive",
+            ));
+        }
+        if self.thrust_max_force <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "thrust_max_force must be positive",
+            ));
+        }
+        if self.emit_max_strength <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "emit_max_strength must be positive",
+            ));
+        }
+        if self.hgt_contact_factor <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "hgt_contact_factor must be positive",
+            ));
+        }
+        if self.partner_search_radius <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "partner_search_radius must be positive",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Complete configuration of a deterministic headless simulation.
 ///
 /// Field initialization values are raw Q16.16 integers:
@@ -299,6 +447,13 @@ pub struct SimConfig {
     pub vm: VmConfig,
     /// Physics tuning (also embedded into morphogenesis placement).
     pub physics: PhysicsConfig,
+    /// Morphogenesis configuration (embedding `physics` is derived from
+    /// [`SimConfig::physics`] at resolution time; keeping a separate copy here
+    /// lets callers override morphogenesis-specific limits).
+    pub morphogenesis: MorphogenesisConfig,
+    /// Physical cell mechanics costs and limits (move/rotate/thrust, bonds,
+    /// transfer, signaling, HGT).
+    pub mechanics: MechanicsConfig,
     /// Offspring genome mutation configuration.
     pub offspring: OffspringConfig,
     /// Optional bound on stored analytics metric rows (`None` = unbounded).
@@ -343,6 +498,8 @@ impl Default for SimConfig {
             metabolism: MetabolismConfig::default(),
             vm,
             physics: PhysicsConfig::default(),
+            morphogenesis: MorphogenesisConfig::default(),
+            mechanics: MechanicsConfig::default(),
             offspring: OffspringConfig::default(),
             metrics_max_rows: Some(4_096),
         }
@@ -350,6 +507,14 @@ impl Default for SimConfig {
 }
 
 impl SimConfig {
+    /// Returns the effective morphogenesis configuration with its embedded
+    /// physics copy synchronized from [`SimConfig::physics`].
+    pub const fn morphogenesis_config(&self) -> MorphogenesisConfig {
+        let mut config = self.morphogenesis;
+        config.physics = self.physics;
+        config
+    }
+
     /// Validates all embedded configurations and cross-field invariants.
     pub fn validate(&self) -> Result<(), SimConfigError> {
         self.world.validate()?;
@@ -423,6 +588,8 @@ impl SimConfig {
         }
         self.cadence.validate(&self.physics)?;
         self.physics.validate()?;
+        self.morphogenesis_config().validate()?;
+        self.mechanics.validate()?;
         if self.cell.initial_energy_raw < 0
             || self.cell.maintenance_cost_raw < 0
             || self.cell.division_cost_raw < 0
@@ -452,6 +619,12 @@ pub enum SimConfigError {
     /// Invalid physics configuration.
     #[error("invalid physics config: {0}")]
     Physics(#[from] PhysicsConfigError),
+    /// Invalid morphogenesis configuration.
+    #[error("invalid morphogenesis config: {0}")]
+    Morphogenesis(#[from] MorphogenesisConfigError),
+    /// Invalid mechanics configuration.
+    #[error("invalid mechanics config: {0}")]
+    InvalidMechanics(&'static str),
     /// Invalid metabolism configuration.
     #[error("invalid metabolism config: {0}")]
     Metabolism(#[from] MetabolismConfigError),

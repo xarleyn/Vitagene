@@ -28,13 +28,19 @@
 //!    by `vitagene-cell` and recorded as heat); `DIVIDE` is accepted only when
 //!    the cell is already `ReadyToDivide` and records a division request for
 //!    the evolution stage. `EXPRESS`/`SILENCE`/`RECEIVE` are internal VM
-//!    effects already applied in the VM tick (accepted no-ops). All other
-//!    physical actions (move/rotate/thrust/attach/detach/transfer/emit/repair/
-//!    reinforce/digest/puncture/exchange/integrate) are unsupported in the v1
-//!    vertical slice and rejected atomically without cost or state change.
-//! 4. **Metabolism & maintenance**: every base tick advances age, charges
-//!    basal maintenance (`cell.maintenance_cost_raw`, death on failure), and
-//!    sweeps unviable cells (energy <= 0, ruptured membrane, damage limit).
+//!    effects already applied in the VM tick (accepted no-ops; `RECEIVE`
+//!    counts). Scheduler-owned physical mechanics resolve deterministically
+//!    and charge energy into `heat_raw`: `MOVE`/`ROTATE`/`THRUST`,
+//!    `ATTACH` (mutual intents batched through `resolve_attach_requests` at
+//!    phase end) / `DETACH` / `TRANSFER` over bonds, `EMIT`/`RECEIVE` via the
+//!    `Signal` field, `REPAIR`, and `EXCHANGE`/`INTEGRATE` HGT with lineage
+//!    provenance. `REINFORCE`/`DIGEST`/`PUNCTURE` are rejected atomically as
+//!    unsupported.
+//! 4. **Metabolism, maintenance & bond upkeep**: every base tick advances age,
+//!    charges basal maintenance (`cell.maintenance_cost_raw`, death on
+//!    failure), charges bond upkeep when due (`charge_bond_upkeep`, rupture on
+//!    failure), and sweeps unviable cells (energy <= 0, ruptured membrane,
+//!    damage limit).
 //!    On `10 Hz` metabolic ticks: add local light to each cell accumulator, then
 //!    apply pending metabolic envelopes. Cells are ordered by highest pending
 //!    intent priority descending, then `CellId` ascending; within one cell,
@@ -95,8 +101,9 @@ use vitagene_metabolism::{
     MetabolicEffect, ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent,
 };
 use vitagene_morphogenesis::{
-    ComponentTracker, DivisionPlacement, MorphogenesisConfig, plan_division_spawn,
-    spawn_daughter_body,
+    AttachRequest, CellBalance, ComponentTracker, DivisionPlacement, bond_upkeep_due,
+    charge_bond_upkeep, detach_pair, division_direction, plan_division_spawn,
+    resolve_attach_requests, spawn_daughter_body,
 };
 use vitagene_physics::{
     BondStore, PhysicsBody, PhysicsConfig, mass_for_components, radius_from_components,
@@ -109,7 +116,7 @@ use crate::actions::{
     ActionEnvelope, MetabolicKey, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
-use crate::config::{CadenceConfig, LIGHT_FULL_RAW, SimConfig};
+use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
 
@@ -121,6 +128,18 @@ pub const FOUNDER_LINEAGE_ID: LineageId = LineageId(1);
 /// ticks. Bounds memory under multi-intent genomes; excess intents are dropped
 /// and counted as metabolic rejections.
 pub const PENDING_METABOLIC_LIMIT: usize = 64;
+
+/// Staged horizontal gene transfer acquired by a successful `EXCHANGE` and
+/// waiting for the recipient's next `INTEGRATE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingHgt {
+    /// Genome of the donor cell at exchange time.
+    pub donor_genome: GenomeId,
+    /// Donor cell that supplied the fragment.
+    pub donor_cell: CellId,
+    /// Tick at which the exchange was resolved.
+    pub tick: Tick,
+}
 
 /// Deterministic lattice placement for founder cells at tick 0.
 ///
@@ -198,7 +217,9 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 /// Gradients for field-backed channels are the X central difference
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
-/// same local observations; other scan slots are zero.
+/// same local observations; other scan slots are zero. Every `RECEIVE` slot
+/// (`0..16`) carries the local bilinear `Signal` field sample (v1 has a single
+/// physical signal channel).
 pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
@@ -272,6 +293,12 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
     inputs.set_scan(ScanChannel::Food, local_n.raw());
     inputs.set_scan(ScanChannel::Danger, local_tox.raw());
     inputs.set_scan(ScanChannel::Signal, local_signal.raw());
+    // v1 exposes one physical diffusible Signal field; every 4-bit RECEIVE
+    // slot windows the same local bilinear sample.
+    let signal_raw = local_signal.raw();
+    for slot in 0..16 {
+        inputs.set_received_signal(slot, signal_raw);
+    }
     inputs
 }
 
@@ -314,6 +341,9 @@ pub struct Simulation {
     pub(crate) action_buf: CellActions,
     pub(crate) pending_metabolic: BTreeMap<CellId, Vec<ActionEnvelope>>,
     pub(crate) divide_requests: BTreeSet<CellId>,
+    pub(crate) headings: BTreeMap<CellId, i32>,
+    pub(crate) pending_attach: BTreeMap<CellId, AttachRequest>,
+    pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
     pub(crate) organic_fuel: Vec<i64>,
     pub(crate) organic_detritus: Vec<i64>,
     pub(crate) stream_simulation: Pcg32,
@@ -392,6 +422,9 @@ impl Simulation {
             action_buf: CellActions::new(),
             pending_metabolic: BTreeMap::new(),
             divide_requests: BTreeSet::new(),
+            headings: BTreeMap::new(),
+            pending_attach: BTreeMap::new(),
+            pending_hgt: BTreeMap::new(),
             organic_fuel: Vec::new(),
             organic_detritus: Vec::new(),
             stream_simulation: Pcg32::new(seed, u64::from(STREAM_SIMULATION)),
@@ -475,6 +508,7 @@ impl Simulation {
             .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
         self.insert_body_sorted(PhysicsBody::new(cell_id, normalized, radius, mass));
         self.vm_states.insert(cell_id, VmState::new(0));
+        self.headings.insert(cell_id, 0);
         let _ = self.components.add_cell(cell_id, self.tick);
         if !self.lineage.contains(genome) {
             let digest = self.genomes.get_digest(genome);
@@ -603,6 +637,7 @@ impl Simulation {
             self.vm_and_actions_phase()?;
         }
         self.metabolism_phase()?;
+        self.bond_upkeep_phase()?;
         if cadence.is_due(next, cadence.physics_hz) {
             self.physics_phase()?;
         }
@@ -737,6 +772,7 @@ impl Simulation {
         for envelope in &resolved {
             self.resolve_non_metabolic_envelope(envelope)?;
         }
+        self.resolve_attach_batch()?;
         Ok(())
     }
 
@@ -823,16 +859,771 @@ impl Simulation {
                     }
                 }
             }
-            ActionIntent::Express { .. }
-            | ActionIntent::Silence { .. }
-            | ActionIntent::Receive { .. } => {
-                // Already applied inside the VM tick (epigenome update or
-                // received-signal register read); scheduler accepts as no-op.
+            ActionIntent::Express { .. } | ActionIntent::Silence { .. } => {
+                // Already applied inside the VM tick (epigenome update);
+                // scheduler accepts as no-op.
             }
-            _ => {
+            ActionIntent::Receive { .. } => {
+                // Already read inside the VM tick from the local Signal field.
+                self.counters.receives = self.counters.receives.saturating_add(1);
+            }
+            ActionIntent::Move { heading, distance } => {
+                self.handle_move(cell_id, heading, distance)?;
+            }
+            ActionIntent::Rotate { delta } => {
+                self.handle_rotate(cell_id, delta)?;
+            }
+            ActionIntent::Thrust { force } => {
+                self.handle_thrust(cell_id, force)?;
+            }
+            ActionIntent::Attach { target } => {
+                self.handle_attach(cell_id, target)?;
+            }
+            ActionIntent::Detach { target } => {
+                self.handle_detach(cell_id, target)?;
+            }
+            ActionIntent::Transfer {
+                substance,
+                amount,
+                target,
+            } => {
+                self.handle_transfer(cell_id, substance, amount, target)?;
+            }
+            ActionIntent::Emit { channel, strength } => {
+                self.handle_emit(cell_id, channel, strength)?;
+            }
+            ActionIntent::Repair { amount } => {
+                self.handle_repair(cell_id, amount)?;
+            }
+            ActionIntent::Exchange { partner } => {
+                self.handle_exchange(cell_id, partner)?;
+            }
+            ActionIntent::Integrate { locus } => {
+                self.handle_integrate(cell_id, locus)?;
+            }
+            ActionIntent::Absorb { .. }
+            | ActionIntent::Synthesize { .. }
+            | ActionIntent::Convert { .. } => {
+                // Metabolic intents never enter the non-metabolic resolver.
+                self.reject_mechanical_action();
+            }
+            ActionIntent::Reinforce { .. }
+            | ActionIntent::Digest { .. }
+            | ActionIntent::Puncture { .. } => {
+                // Not implemented in this vertical slice; rejected atomically.
                 self.counters.action_rejected += 1;
                 self.counters.unsupported_actions += 1;
             }
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // Mechanics (MOVE/ROTATE/THRUST, bonds, transport, signaling, HGT)
+    // -----------------------------------------------------------------
+
+    fn reject_mechanical_action(&mut self) {
+        self.counters.action_rejected = self.counters.action_rejected.saturating_add(1);
+    }
+
+    fn heading_of(&self, cell_id: CellId) -> i32 {
+        self.headings.get(&cell_id).copied().unwrap_or(0)
+    }
+
+    fn heading_direction_index(heading_raw: i32) -> u8 {
+        ((heading_raw >> 12) & 15) as u8
+    }
+
+    /// Checks liveness and deducts `cost_raw` energy, crediting it to heat.
+    fn spend_action_energy(&mut self, cell_id: CellId, cost_raw: i64) -> Result<bool, SimError> {
+        if cost_raw < 0 {
+            return Ok(false);
+        }
+        let Some(cell) = self.cells.get_mut(cell_id) else {
+            return Ok(false);
+        };
+        if !cell.is_alive() || i64::from(cell.energy_raw) < cost_raw {
+            return Ok(false);
+        }
+        cell.energy_raw -= cost_raw as i32;
+        self.heat_raw = self
+            .heat_raw
+            .checked_add(cost_raw)
+            .ok_or(SimError::Overflow("heat"))?;
+        Ok(true)
+    }
+
+    fn cell_is_live(&self, cell_id: CellId) -> bool {
+        self.cells.get(cell_id).is_some_and(Cell::is_alive)
+    }
+
+    /// Deterministic neighbor list within `partner_search_radius`, sorted by
+    /// `(distance_sq, CellId)`. With `only_bonded`, only bonded partners are
+    /// included.
+    fn selector_candidates(&self, cell_id: CellId, only_bonded: bool) -> Vec<CellId> {
+        let Some(cell) = self.cells.get(cell_id) else {
+            return Vec::new();
+        };
+        let radius = self.config.mechanics.partner_search_radius;
+        let radius_sq = i128::from(radius.raw()) * i128::from(radius.raw());
+        let mut candidates: Vec<(i128, CellId)> = Vec::new();
+        for other_id in self.world.query_radius(cell.position, radius) {
+            if other_id == cell_id {
+                continue;
+            }
+            let Some(other) = self.cells.get(other_id) else {
+                continue;
+            };
+            if !other.is_alive() {
+                continue;
+            }
+            if only_bonded && !self.bonds.has_bond(cell_id, other_id) {
+                continue;
+            }
+            let delta = self.world.min_image_delta(cell.position, other.position);
+            let dx = i128::from(delta.x.raw());
+            let dy = i128::from(delta.y.raw());
+            let dist_sq = dx * dx + dy * dy;
+            if dist_sq <= radius_sq {
+                candidates.push((dist_sq, other_id));
+            }
+        }
+        candidates.sort_unstable();
+        candidates.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Resolves a Q16.16 selector as a non-negative rank into the neighbor
+    /// list. Negative selectors and out-of-range ranks fail.
+    fn resolve_partner_selector(
+        &self,
+        cell_id: CellId,
+        selector: i32,
+        only_bonded: bool,
+    ) -> Option<CellId> {
+        if selector < 0 {
+            return None;
+        }
+        let rank = (selector as u32 >> 16) as usize;
+        self.selector_candidates(cell_id, only_bonded)
+            .get(rank)
+            .copied()
+    }
+
+    fn sync_body_position(&mut self, cell_id: CellId, pos: Vec2) {
+        if let Ok(index) = self.bodies.binary_search_by_key(&cell_id, |body| body.id) {
+            self.bodies[index].pos = pos;
+        }
+    }
+
+    fn sync_body_velocity(&mut self, cell_id: CellId, vel: Vec2) {
+        if let Ok(index) = self.bodies.binary_search_by_key(&cell_id, |body| body.id) {
+            self.bodies[index].vel = vel;
+        }
+    }
+
+    fn handle_move(
+        &mut self,
+        cell_id: CellId,
+        heading: i32,
+        distance: i32,
+    ) -> Result<(), SimError> {
+        if distance <= 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let max_distance = self.config.mechanics.move_max_distance.raw().max(0);
+        let distance_raw = distance.min(max_distance);
+        if distance_raw <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let mech = self.config.mechanics;
+        let cost_raw = proportional_energy_cost_raw(
+            mech.move_base_cost_raw,
+            mech.move_per_unit_cost_raw,
+            distance_raw,
+        );
+        let Some(cell) = self.cells.get(cell_id) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let from = cell.position;
+        let old_velocity = cell.velocity;
+        let distance_fx = Fx::from_raw(distance_raw);
+        let direction = division_direction(Self::heading_direction_index(heading));
+        let offset = Vec2::new(
+            direction.x.saturating_mul(distance_fx),
+            direction.y.saturating_mul(distance_fx),
+        );
+        let target = self.world.normalize_position(from.saturating_add(offset));
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        self.world
+            .move_cell(cell_id, target)
+            .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
+        if let Some(cell) = self.cells.get_mut(cell_id) {
+            cell.position = target;
+            cell.velocity = old_velocity;
+        }
+        self.sync_body_position(cell_id, target);
+        self.counters.moves = self.counters.moves.saturating_add(1);
+        self.counters.move_energy_spent_raw =
+            self.counters.move_energy_spent_raw.saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_rotate(&mut self, cell_id: CellId, delta: i32) -> Result<(), SimError> {
+        if delta == 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = i64::from(self.config.mechanics.rotate_cost_raw);
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let current = i64::from(self.heading_of(cell_id));
+        let full = i64::from(HEADING_FULL_TURN_RAW.max(1));
+        let updated = (current + i64::from(delta)).rem_euclid(full) as i32;
+        self.headings.insert(cell_id, updated);
+        self.counters.rotates = self.counters.rotates.saturating_add(1);
+        self.counters.rotate_energy_spent_raw = self
+            .counters
+            .rotate_energy_spent_raw
+            .saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_thrust(&mut self, cell_id: CellId, force: i32) -> Result<(), SimError> {
+        if force == 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let mech = self.config.mechanics;
+        let max_force = mech.thrust_max_force.raw().max(0);
+        let clamped = force.clamp(-max_force, max_force);
+        if clamped == 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let magnitude = clamped.abs();
+        let cost_raw = proportional_energy_cost_raw(
+            mech.thrust_base_cost_raw,
+            mech.thrust_per_force_cost_raw,
+            magnitude,
+        );
+        let Some(velocity_before) = self.cells.get(cell_id).map(|c| c.velocity) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let direction = division_direction(Self::heading_direction_index(self.heading_of(cell_id)));
+        let force_fx = Fx::from_raw(clamped);
+        let delta = Vec2::new(
+            direction.x.saturating_mul(force_fx),
+            direction.y.saturating_mul(force_fx),
+        );
+        let mut velocity = velocity_before.saturating_add(delta);
+        let max_speed = self.config.physics.max_speed;
+        if velocity.length() > max_speed && max_speed > Fx::ZERO {
+            velocity = velocity.normalized_or_zero().scale(max_speed);
+        }
+        if let Some(cell) = self.cells.get_mut(cell_id) {
+            cell.velocity = velocity;
+        }
+        self.sync_body_velocity(cell_id, velocity);
+        self.counters.thrusts = self.counters.thrusts.saturating_add(1);
+        self.counters.thrust_energy_spent_raw = self
+            .counters
+            .thrust_energy_spent_raw
+            .saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_attach(&mut self, cell_id: CellId, target: i32) -> Result<(), SimError> {
+        if !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(partner) = self.resolve_partner_selector(cell_id, target, false) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let tick = self.tick;
+        self.pending_attach
+            .insert(cell_id, AttachRequest::new(cell_id, partner, tick));
+        self.counters.attach_requests = self.counters.attach_requests.saturating_add(1);
+        Ok(())
+    }
+
+    fn clear_bond_slots_for(&mut self, cell_a: CellId, cell_b: CellId, bond_id: BondId) {
+        for cell_id in [cell_a, cell_b] {
+            if let Some(cell) = self.cells.get_mut(cell_id) {
+                for slot in cell.bond_slots.iter_mut() {
+                    if *slot == Some(bond_id) {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_detach(&mut self, cell_id: CellId, target: i32) -> Result<(), SimError> {
+        if !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(partner) = self.resolve_partner_selector(cell_id, target, true) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let Some(event) = detach_pair(&mut self.bonds, cell_id, partner, self.tick) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        self.clear_bond_slots_for(event.cell_a, event.cell_b, event.bond_id);
+        self.components.remove_bond(event.cell_a, event.cell_b);
+        let _ = self.components.resolve_removals(self.tick);
+        self.counters.detaches = self.counters.detaches.saturating_add(1);
+        Ok(())
+    }
+
+    fn handle_transfer(
+        &mut self,
+        cell_id: CellId,
+        substance: u8,
+        amount: i32,
+        target: i32,
+    ) -> Result<(), SimError> {
+        if amount <= 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(resource) = ResourceKind::from_channel(substance) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let Some(partner) = self.resolve_partner_selector(cell_id, target, true) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        if !self.cell_is_live(partner) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let amount_raw = i64::from(amount);
+        let capacity = self
+            .config
+            .metabolism
+            .capacity_raw(resource)
+            .min(i64::from(i32::MAX));
+        let source_pool = self
+            .cells
+            .get(cell_id)
+            .map(|cell| cell_pool_raw(cell, resource))
+            .unwrap_or(0);
+        let target_pool = self
+            .cells
+            .get(partner)
+            .map(|cell| cell_pool_raw(cell, resource))
+            .unwrap_or(0);
+        if i64::from(source_pool) < amount_raw || i64::from(target_pool) + amount_raw > capacity {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = i64::from(self.config.mechanics.transfer_cost_raw);
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        if let Some(source) = self.cells.get_mut(cell_id) {
+            set_cell_pool_raw(source, resource, source_pool - amount);
+        }
+        if let Some(destination) = self.cells.get_mut(partner) {
+            set_cell_pool_raw(destination, resource, target_pool + amount);
+        }
+        self.counters.transfers = self.counters.transfers.saturating_add(1);
+        self.counters.transfer_energy_spent_raw = self
+            .counters
+            .transfer_energy_spent_raw
+            .saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_emit(&mut self, cell_id: CellId, channel: u8, strength: i32) -> Result<(), SimError> {
+        if strength <= 0 || channel >= 16 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let mech = self.config.mechanics;
+        let max_strength = mech.emit_max_strength.raw().max(0);
+        let clamped = strength.min(max_strength);
+        if clamped <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = proportional_energy_cost_raw(
+            mech.emit_base_cost_raw,
+            mech.emit_per_strength_cost_raw,
+            clamped,
+        );
+        let Some(pos) = self.cells.get(cell_id).map(|cell| cell.position) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let (fx, fy, _) = field_cell_coords(&self.world, pos);
+        let current = i64::from(self.world.get_field(FieldChannel::Signal, fx, fy).raw());
+        let updated = current
+            .saturating_add(i64::from(clamped))
+            .clamp(0, i64::from(i32::MAX)) as i32;
+        self.world
+            .set_field(FieldChannel::Signal, fx, fy, Fx::from_raw(updated));
+        self.counters.emits = self.counters.emits.saturating_add(1);
+        self.counters.emit_energy_spent_raw =
+            self.counters.emit_energy_spent_raw.saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_repair(&mut self, cell_id: CellId, amount: i32) -> Result<(), SimError> {
+        if amount <= 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(cell) = self.cells.get(cell_id) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let actual = amount.min(cell.damage_raw.max(0));
+        if actual <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = self.config.cell.repair_cost_raw(actual);
+        if cost_raw <= 0 || cost_raw > i64::from(i32::MAX) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let outcome = match self
+            .cells
+            .get_mut(cell_id)
+            .map(|cell| cell.repair(actual, cost_raw as i32))
+        {
+            Some(Ok(outcome)) => outcome,
+            _ => {
+                self.reject_mechanical_action();
+                return Ok(());
+            }
+        };
+        self.heat_raw = self
+            .heat_raw
+            .checked_add(i64::from(outcome.energy_paid_raw))
+            .ok_or(SimError::Overflow("heat"))?;
+        self.counters.repairs = self.counters.repairs.saturating_add(1);
+        self.counters.repair_energy_spent_raw = self
+            .counters
+            .repair_energy_spent_raw
+            .saturating_add(i64::from(outcome.energy_paid_raw));
+        Ok(())
+    }
+
+    fn handle_exchange(&mut self, cell_id: CellId, partner_selector: i32) -> Result<(), SimError> {
+        if !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let Some(partner) = self.resolve_partner_selector(cell_id, partner_selector, false) else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        let (Some(source), Some(target)) = (self.cells.get(cell_id), self.cells.get(partner))
+        else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        if !target.is_alive() || partner == cell_id {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let delta = self.world.min_image_delta(source.position, target.position);
+        let dx = i128::from(delta.x.raw());
+        let dy = i128::from(delta.y.raw());
+        let dist_sq = dx * dx + dy * dy;
+        let factor = self.config.mechanics.hgt_contact_factor;
+        let radius_sum = source.radius.saturating_add(target.radius);
+        let max_distance = factor.saturating_mul(radius_sum);
+        let max_raw = i128::from(max_distance.raw().max(0));
+        if max_raw <= 0 || dist_sq > max_raw * max_raw {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let donor_genome = target.genome;
+        if !self.genomes.contains(donor_genome) {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let cost_raw = i64::from(self.config.mechanics.hgt_exchange_cost_raw);
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        self.pending_hgt.insert(
+            cell_id,
+            PendingHgt {
+                donor_genome,
+                donor_cell: partner,
+                tick: self.tick,
+            },
+        );
+        self.counters.hgt_exchanges = self.counters.hgt_exchanges.saturating_add(1);
+        self.counters.hgt_energy_spent_raw =
+            self.counters.hgt_energy_spent_raw.saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn handle_integrate(&mut self, cell_id: CellId, locus: u16) -> Result<(), SimError> {
+        if !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let Some(pending) = self.pending_hgt.get(&cell_id).copied() else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        let Some(recipient_id) = self.cells.get(cell_id).map(|cell| cell.genome) else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        let (Some(recipient), Some(donor)) = (
+            self.genomes.get(recipient_id).cloned(),
+            self.genomes.get(pending.donor_genome).cloned(),
+        ) else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        let Some(recombined) = splice_hgt_genome(&recipient, &donor, locus) else {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        };
+        if recombined == donor {
+            // Avoid a self-referential donor edge in the lineage DAG.
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let cost_raw = i64::from(self.config.mechanics.hgt_integrate_cost_raw);
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
+        let new_genome_id = self.genomes.intern_genome(&recombined)?;
+        let digest = self.genomes.get_digest(new_genome_id);
+        self.lineage.add_hgt_transfer(
+            new_genome_id,
+            recipient_id,
+            &[pending.donor_genome],
+            self.tick,
+            cell_id,
+            FOUNDER_LINEAGE_ID,
+            digest,
+        )?;
+        if let Some(cell) = self.cells.get_mut(cell_id) {
+            cell.genome = new_genome_id;
+        }
+        if !self.cells.iter().any(|cell| cell.genome == recipient_id) {
+            let _ = self.lineage.mark_extinct(recipient_id);
+        }
+        self.pending_hgt.remove(&cell_id);
+        self.counters.hgt_integrations = self.counters.hgt_integrations.saturating_add(1);
+        self.counters.hgt_energy_spent_raw =
+            self.counters.hgt_energy_spent_raw.saturating_add(cost_raw);
+        Ok(())
+    }
+
+    fn resolve_attach_batch(&mut self) -> Result<(), SimError> {
+        if self.pending_attach.is_empty() {
+            return Ok(());
+        }
+        let tick = self.tick;
+        let morpho = self.config.morphogenesis_config();
+        let window = morpho.attach_intent_window_ticks;
+        self.pending_attach.retain(|_, request| {
+            request.tick <= tick && tick.get().saturating_sub(request.tick.get()) <= window
+        });
+        if self.pending_attach.is_empty() {
+            return Ok(());
+        }
+        let requests: Vec<AttachRequest> = self.pending_attach.values().copied().collect();
+        let mut balances: BTreeMap<CellId, CellBalance> = BTreeMap::new();
+        for cell in self.cells.iter() {
+            if cell.is_alive() {
+                balances.insert(
+                    cell.id,
+                    CellBalance::new(
+                        Fx::from_raw(cell.energy_raw.max(0)),
+                        Fx::from_raw(cell.free_biomass_raw().max(0)),
+                    ),
+                );
+            }
+        }
+        let report = resolve_attach_requests(
+            &self.world,
+            &self.bodies,
+            &mut self.bonds,
+            &mut balances,
+            &requests,
+            &morpho,
+            tick,
+        )?;
+        let mut total_energy_spent = 0i64;
+        let mut matter_deposits: Vec<(u32, u32, i64)> = Vec::new();
+        for (&id, balance) in &balances {
+            let Some(position) = self.cells.get(id).map(|cell| cell.position) else {
+                continue;
+            };
+            let old_energy = self
+                .cells
+                .get(id)
+                .map(|cell| i64::from(cell.energy_raw.max(0)))
+                .unwrap_or(0);
+            let new_energy = i64::from(balance.energy.raw().max(0));
+            if new_energy < old_energy {
+                let delta = old_energy - new_energy;
+                if let Some(cell) = self.cells.get_mut(id) {
+                    cell.energy_raw = new_energy as i32;
+                }
+                total_energy_spent = total_energy_spent.saturating_add(delta);
+            }
+            let old_matter = self
+                .cells
+                .get(id)
+                .map(|cell| i64::from(cell.b_raw.max(0)))
+                .unwrap_or(0);
+            let new_matter = i64::from(balance.matter.raw().max(0));
+            if new_matter < old_matter {
+                let delta = old_matter - new_matter;
+                if let Some(cell) = self.cells.get_mut(id) {
+                    cell.b_raw = new_matter as i32;
+                }
+                let (fx, fy, _) = field_cell_coords(&self.world, position);
+                matter_deposits.push((fx, fy, delta));
+            }
+        }
+        if total_energy_spent > 0 {
+            self.heat_raw = self
+                .heat_raw
+                .checked_add(total_energy_spent)
+                .ok_or(SimError::Overflow("heat"))?;
+            self.counters.attach_energy_spent_raw = self
+                .counters
+                .attach_energy_spent_raw
+                .saturating_add(total_energy_spent);
+        }
+        let width = self.world.width_cells() as usize;
+        for (fx, fy, delta) in matter_deposits {
+            let grid_index = fy as usize * width + fx as usize;
+            if let Some(slot) = self.organic_detritus.get_mut(grid_index) {
+                *slot = slot
+                    .checked_add(delta)
+                    .ok_or(SimError::Overflow("organic detritus"))?;
+            }
+        }
+        for bond in &report.formed {
+            let bond_id = bond.bond_id;
+            if let Some(cell_a) = self.cells.get_mut(bond.cell_a) {
+                let _ = cell_a.attach_bond(bond.slot_a as usize, bond_id);
+            }
+            if let Some(cell_b) = self.cells.get_mut(bond.cell_b) {
+                let _ = cell_b.attach_bond(bond.slot_b as usize, bond_id);
+            }
+            let _ = self.components.add_bond(bond.cell_a, bond.cell_b, tick);
+            self.pending_attach.remove(&bond.cell_a);
+            self.pending_attach.remove(&bond.cell_b);
+            self.counters.attaches = self.counters.attaches.saturating_add(1);
+        }
+        for rejection in &report.rejected {
+            self.pending_attach.remove(&rejection.cell_a);
+            self.pending_attach.remove(&rejection.cell_b);
+            self.counters.attach_rejections = self.counters.attach_rejections.saturating_add(1);
+            self.reject_mechanical_action();
+        }
+        Ok(())
+    }
+
+    fn bond_upkeep_phase(&mut self) -> Result<(), SimError> {
+        let morpho = self.config.morphogenesis_config();
+        if self.bonds.is_empty() || !bond_upkeep_due(self.tick, &morpho) {
+            return Ok(());
+        }
+        let mut balances: BTreeMap<CellId, CellBalance> = BTreeMap::new();
+        for cell in self.cells.iter() {
+            if cell.is_alive() {
+                balances.insert(
+                    cell.id,
+                    CellBalance::new(Fx::from_raw(cell.energy_raw.max(0)), Fx::ZERO),
+                );
+            }
+        }
+        let report = charge_bond_upkeep(&mut self.bonds, &mut balances, &morpho, self.tick)?;
+        if !report.applied {
+            return Ok(());
+        }
+        let mut total_spent = 0i64;
+        for (&id, balance) in &balances {
+            let Some(cell) = self.cells.get_mut(id) else {
+                continue;
+            };
+            let old_energy = i64::from(cell.energy_raw.max(0));
+            let new_energy = i64::from(balance.energy.raw().max(0));
+            if new_energy < old_energy {
+                let delta = old_energy - new_energy;
+                cell.energy_raw = new_energy as i32;
+                total_spent = total_spent.saturating_add(delta);
+            }
+        }
+        if total_spent > 0 {
+            self.heat_raw = self
+                .heat_raw
+                .checked_add(total_spent)
+                .ok_or(SimError::Overflow("heat"))?;
+        }
+        self.counters.bond_upkeep_energy_spent_raw = self
+            .counters
+            .bond_upkeep_energy_spent_raw
+            .saturating_add(total_spent);
+        self.counters.bond_upkeep_charged = self
+            .counters
+            .bond_upkeep_charged
+            .saturating_add(u64::from(report.charged_bonds));
+        for event in &report.ruptured_bonds {
+            self.clear_bond_slots_for(event.cell_a, event.cell_b, event.bond_id);
+            self.components.remove_bond(event.cell_a, event.cell_b);
+            self.counters.bond_upkeep_ruptures =
+                self.counters.bond_upkeep_ruptures.saturating_add(1);
+        }
+        if !report.ruptured_bonds.is_empty() {
+            let _ = self.components.resolve_removals(self.tick);
         }
         Ok(())
     }
@@ -1096,6 +1887,7 @@ impl Simulation {
             .collect();
         for bond_id in bond_ids {
             if let Some(bond) = self.bonds.remove(bond_id) {
+                self.clear_bond_slots_for(bond.cell_a, bond.cell_b, bond_id);
                 self.components.remove_bond(bond.cell_a, bond.cell_b);
             }
         }
@@ -1104,6 +1896,11 @@ impl Simulation {
         self.vm_states.remove(&id);
         self.pending_metabolic.remove(&id);
         self.divide_requests.remove(&id);
+        self.headings.remove(&id);
+        self.pending_attach.remove(&id);
+        self.pending_attach
+            .retain(|_, request| request.partner != id);
+        self.pending_hgt.remove(&id);
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
         if !self.cells.iter().any(|cell| cell.genome == genome) {
@@ -1183,6 +1980,7 @@ impl Simulation {
         }
         for event in &report.ruptured_bonds {
             self.bonds.remove(event.bond_id);
+            self.clear_bond_slots_for(event.cell_a, event.cell_b, event.bond_id);
             self.components.remove_bond(event.cell_a, event.cell_b);
         }
         if !report.ruptured_bonds.is_empty() {
@@ -1231,10 +2029,7 @@ impl Simulation {
         }
         self.counters.division_attempts += 1;
         let physics = self.config.physics;
-        let morpho = MorphogenesisConfig {
-            physics,
-            ..MorphogenesisConfig::default()
-        };
+        let morpho = self.config.morphogenesis_config();
         let reserve_b = parent.reserved_b_raw().max(0);
         let reserve_m = parent.reserved_m_raw().max(0);
         let parent_b_after = (parent.b_raw - reserve_b).max(0);
@@ -1354,6 +2149,8 @@ impl Simulation {
                     .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
                 self.vm_states.insert(child.id, VmState::new(0));
                 self.pending_metabolic.remove(&child.id);
+                let inherited_heading = self.heading_of(parent_id);
+                self.headings.insert(child.id, inherited_heading);
                 let _ = self.components.add_cell(child.id, self.tick);
                 if offspring.mutated {
                     if !self.lineage.contains(offspring.genome_id) {
@@ -1700,6 +2497,84 @@ impl Simulation {
     pub fn pending_metabolic_count(&self) -> usize {
         self.pending_metabolic.values().map(Vec::len).sum()
     }
+
+    /// Current orientation heading of a live cell in raw Q16.16 turns
+    /// (`1.0 = 65_536 = one full revolution`; new founders start at 0).
+    pub fn cell_heading_raw(&self, id: CellId) -> Option<i32> {
+        self.headings.get(&id).copied()
+    }
+
+    /// Genome staged by a successful `EXCHANGE` for `id`, pending `INTEGRATE`.
+    pub fn pending_hgt_genome(&self, id: CellId) -> Option<GenomeId> {
+        self.pending_hgt
+            .get(&id)
+            .map(|pending| pending.donor_genome)
+    }
+}
+
+/// Rounded-up proportional energy cost `base + ceil(per_unit * amount / 1.0)`
+/// in raw Q16.16 energy, saturating instead of overflowing.
+fn proportional_energy_cost_raw(base_raw: i32, per_unit_raw: i32, amount_raw: i32) -> i64 {
+    let base = i128::from(base_raw.max(0));
+    let per = i128::from(per_unit_raw.max(0));
+    let amount = i128::from(amount_raw.max(0));
+    let extra = (per.saturating_mul(amount).saturating_add(65_535)) / 65_536;
+    let total = base.saturating_add(extra);
+    i64::try_from(total).unwrap_or(i64::MAX)
+}
+
+fn cell_pool_raw(cell: &Cell, resource: ResourceKind) -> i32 {
+    match resource {
+        ResourceKind::Nutrients => cell.n_raw,
+        ResourceKind::Fuel => cell.f_raw,
+        ResourceKind::Biomass => cell.b_raw,
+        ResourceKind::Membrane => cell.m_raw,
+        ResourceKind::Detritus => cell.d_raw,
+        ResourceKind::Toxin => cell.x_raw,
+    }
+}
+
+fn set_cell_pool_raw(cell: &mut Cell, resource: ResourceKind, value: i32) {
+    match resource {
+        ResourceKind::Nutrients => cell.n_raw = value,
+        ResourceKind::Fuel => cell.f_raw = value,
+        ResourceKind::Biomass => cell.b_raw = value,
+        ResourceKind::Membrane => cell.m_raw = value,
+        ResourceKind::Detritus => cell.d_raw = value,
+        ResourceKind::Toxin => cell.x_raw = value,
+    }
+}
+
+/// Deterministically splices one donor gene into the recipient genome at
+/// `locus`: the donor gene is selected by `locus % donor.genes.len()`; the
+/// recipient insertion slot is `locus % (recipient.genes.len() + 1)` when the
+/// resulting genome validates within canonical format limits, otherwise the
+/// recipient slot `locus % recipient.genes.len()` is replaced. Returns `None`
+/// when no changed, valid genome can be produced.
+fn splice_hgt_genome(recipient: &Genome, donor: &Genome, locus: u16) -> Option<Genome> {
+    if recipient.genes.is_empty() || donor.genes.is_empty() {
+        return None;
+    }
+    let donor_index = (locus as usize) % donor.genes.len();
+    let transferred = donor.genes[donor_index].clone();
+    let mut candidate = recipient.clone();
+    let insert_at = (locus as usize) % (candidate.genes.len() + 1);
+    candidate.genes.insert(insert_at, transferred.clone());
+    if candidate.validate().is_err() {
+        candidate = recipient.clone();
+        if candidate.genes.is_empty() {
+            return None;
+        }
+        let replace_at = (locus as usize) % candidate.genes.len();
+        candidate.genes[replace_at] = transferred;
+        if candidate.validate().is_err() {
+            return None;
+        }
+    }
+    if candidate == *recipient {
+        return None;
+    }
+    Some(candidate)
 }
 
 fn genesis_digest_bytes(config: &SimConfig, founder: GenomeId) -> Vec<u8> {

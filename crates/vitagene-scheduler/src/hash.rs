@@ -185,6 +185,31 @@ fn put_counters(h: &mut blake3::Hasher, counters: &SimCounters) {
     put_u64(h, counters.metabolic_rejected);
     put_u64(h, counters.metabolic_deduplicated);
     put_u64(h, counters.unsupported_actions);
+    put_u64(h, counters.moves);
+    put_u64(h, counters.rotates);
+    put_u64(h, counters.thrusts);
+    put_u64(h, counters.attach_requests);
+    put_u64(h, counters.attaches);
+    put_u64(h, counters.attach_rejections);
+    put_u64(h, counters.detaches);
+    put_u64(h, counters.transfers);
+    put_u64(h, counters.emits);
+    put_u64(h, counters.receives);
+    put_u64(h, counters.repairs);
+    put_u64(h, counters.hgt_exchanges);
+    put_u64(h, counters.hgt_integrations);
+    put_u64(h, counters.hgt_rejections);
+    put_u64(h, counters.bond_upkeep_charged);
+    put_u64(h, counters.bond_upkeep_ruptures);
+    put_i64(h, counters.move_energy_spent_raw);
+    put_i64(h, counters.rotate_energy_spent_raw);
+    put_i64(h, counters.thrust_energy_spent_raw);
+    put_i64(h, counters.attach_energy_spent_raw);
+    put_i64(h, counters.transfer_energy_spent_raw);
+    put_i64(h, counters.emit_energy_spent_raw);
+    put_i64(h, counters.repair_energy_spent_raw);
+    put_i64(h, counters.hgt_energy_spent_raw);
+    put_i64(h, counters.bond_upkeep_energy_spent_raw);
     put_u64(h, counters.chemistry_steps);
     put_u64(h, counters.metabolism_steps);
     put_u64(h, counters.evolution_steps);
@@ -298,6 +323,31 @@ impl Simulation {
         put_u32(&mut h, cfg.offspring.mutation_rate_ppm);
         put_fx(&mut h, cfg.physics.drag);
         put_fx(&mut h, cfg.physics.contact_stiffness);
+        let morpho = cfg.morphogenesis_config();
+        put_u16(&mut h, morpho.version);
+        put_fx(&mut h, morpho.attach_max_distance_factor);
+        put_u64(&mut h, morpho.attach_intent_window_ticks);
+        put_fx(&mut h, morpho.bond_creation_energy_per_side);
+        put_fx(&mut h, morpho.bond_creation_matter_per_side);
+        put_fx(&mut h, morpho.bond_upkeep_energy_per_side);
+        put_u64(&mut h, morpho.bond_upkeep_interval_ticks);
+        put_fx(&mut h, morpho.division_spawn_gap);
+        let mech = &cfg.mechanics;
+        put_i32(&mut h, mech.move_base_cost_raw);
+        put_i32(&mut h, mech.move_per_unit_cost_raw);
+        put_fx(&mut h, mech.move_max_distance);
+        put_i32(&mut h, mech.rotate_cost_raw);
+        put_i32(&mut h, mech.thrust_base_cost_raw);
+        put_i32(&mut h, mech.thrust_per_force_cost_raw);
+        put_fx(&mut h, mech.thrust_max_force);
+        put_i32(&mut h, mech.emit_base_cost_raw);
+        put_i32(&mut h, mech.emit_per_strength_cost_raw);
+        put_fx(&mut h, mech.emit_max_strength);
+        put_i32(&mut h, mech.transfer_cost_raw);
+        put_i32(&mut h, mech.hgt_exchange_cost_raw);
+        put_i32(&mut h, mech.hgt_integrate_cost_raw);
+        put_fx(&mut h, mech.hgt_contact_factor);
+        put_fx(&mut h, mech.partner_search_radius);
 
         put_u64(&mut h, self.tick.get());
         put_counters(&mut h, &self.counters);
@@ -394,6 +444,30 @@ impl Simulation {
         put_u64(&mut h, self.divide_requests.len() as u64);
         for id in &self.divide_requests {
             put_u64(&mut h, id.raw());
+        }
+
+        // Cell headings (Q16.16 turns) sorted by CellId.
+        put_u64(&mut h, self.headings.len() as u64);
+        for (id, heading) in &self.headings {
+            put_u64(&mut h, id.raw());
+            put_i32(&mut h, *heading);
+        }
+
+        // Pending mutual ATTACH requests sorted by source CellId.
+        put_u64(&mut h, self.pending_attach.len() as u64);
+        for (id, request) in &self.pending_attach {
+            put_u64(&mut h, id.raw());
+            put_u64(&mut h, request.partner.raw());
+            put_u64(&mut h, request.tick.get());
+        }
+
+        // Pending HGT fragment acquisitions sorted by recipient CellId.
+        put_u64(&mut h, self.pending_hgt.len() as u64);
+        for (id, pending) in &self.pending_hgt {
+            put_u64(&mut h, id.raw());
+            put_u64(&mut h, pending.donor_genome.raw());
+            put_u64(&mut h, pending.donor_cell.raw());
+            put_u64(&mut h, pending.tick.get());
         }
 
         // Physics bodies sorted by CellId.

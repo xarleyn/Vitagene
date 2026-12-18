@@ -53,8 +53,58 @@ pub struct SimCounters {
     pub metabolic_rejected: u64,
     /// Duplicate metabolic intents skipped by 1q-per-reaction-per-tick dedup.
     pub metabolic_deduplicated: u64,
-    /// Unsupported physical-action intents (move/attach/attack/... rejected).
+    /// Unsupported physical-action intents (`REINFORCE`/`DIGEST`/`PUNCTURE`).
     pub unsupported_actions: u64,
+    /// Successful `MOVE` intents.
+    pub moves: u64,
+    /// Successful `ROTATE` intents.
+    pub rotates: u64,
+    /// Successful `THRUST` intents.
+    pub thrusts: u64,
+    /// `ATTACH` requests accepted into the mutual-intent resolver.
+    pub attach_requests: u64,
+    /// Bonds formed by mutual `ATTACH`.
+    pub attaches: u64,
+    /// Mutual `ATTACH` pairs rejected by the resolver.
+    pub attach_rejections: u64,
+    /// Successful one-sided `DETACH` intents.
+    pub detaches: u64,
+    /// Successful `TRANSFER` intents.
+    pub transfers: u64,
+    /// Successful `EMIT` intents.
+    pub emits: u64,
+    /// Accepted `RECEIVE` intents (read-only no-op after VM).
+    pub receives: u64,
+    /// Successful `REPAIR` intents.
+    pub repairs: u64,
+    /// Successful `EXCHANGE` (HGT fragment acquisition) intents.
+    pub hgt_exchanges: u64,
+    /// Successful `INTEGRATE` (HGT genome integration) intents.
+    pub hgt_integrations: u64,
+    /// Rejected `EXCHANGE`/`INTEGRATE` intents.
+    pub hgt_rejections: u64,
+    /// Bonds whose upkeep was successfully charged on a due tick.
+    pub bond_upkeep_charged: u64,
+    /// Bonds ruptured because a side could not pay upkeep.
+    pub bond_upkeep_ruptures: u64,
+    /// Raw energy spent on `MOVE` (recorded as heat).
+    pub move_energy_spent_raw: i64,
+    /// Raw energy spent on `ROTATE` (recorded as heat).
+    pub rotate_energy_spent_raw: i64,
+    /// Raw energy spent on `THRUST` (recorded as heat).
+    pub thrust_energy_spent_raw: i64,
+    /// Raw energy spent on bond creation via `ATTACH` (recorded as heat).
+    pub attach_energy_spent_raw: i64,
+    /// Raw energy spent on `TRANSFER` (recorded as heat).
+    pub transfer_energy_spent_raw: i64,
+    /// Raw energy spent on `EMIT` (recorded as heat).
+    pub emit_energy_spent_raw: i64,
+    /// Raw energy spent on `REPAIR` (recorded as heat).
+    pub repair_energy_spent_raw: i64,
+    /// Raw energy spent on `EXCHANGE`/`INTEGRATE` (recorded as heat).
+    pub hgt_energy_spent_raw: i64,
+    /// Raw energy spent on bond upkeep (recorded as heat).
+    pub bond_upkeep_energy_spent_raw: i64,
     /// Environment/chemistry field steps executed (20 Hz cadence).
     pub chemistry_steps: u64,
     /// Metabolic ticks executed (10 Hz cadence, light accumulator + reactions).
