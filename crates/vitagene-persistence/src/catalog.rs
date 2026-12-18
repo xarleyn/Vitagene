@@ -5,8 +5,11 @@
 //! compare-and-swap inside a single `IMMEDIATE` transaction.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -134,6 +137,141 @@ pub struct CommitInput {
     pub pinned: bool,
     pub tags: Vec<String>,
     pub objects: Vec<ObjectRecord>,
+    /// Optional wall-clock timestamp override (Unix seconds); defaults to the
+    /// current clock when `None`.
+    pub created_at: Option<i64>,
+}
+
+/// Stable identifier of a catalog lease (opaque lowercase hex string).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LeaseId(String);
+
+impl LeaseId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn from_raw(value: impl Into<String>) -> Result<Self, PersistenceError> {
+        let value = value.into();
+        if value.is_empty() || value.len() > 64 {
+            return Err(PersistenceError::InvalidRequest(format!(
+                "lease id must be 1..=64 bytes, got {}",
+                value.len()
+            )));
+        }
+        if !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(PersistenceError::InvalidRequest(
+                "lease id may only contain ASCII alphanumerics, '-' and '_'".to_owned(),
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    fn generate(owner: &str) -> Self {
+        static LEASE_COUNTER: AtomicU64 = AtomicU64::new(1);
+        let counter = LEASE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let now_nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let preimage = format!("vitagene-lease-v1|{owner}|{now_nanos}|{pid}|{counter}");
+        let hash = blake3::hash(preimage.as_bytes());
+        let hex = &hash.to_hex()[..32];
+        Self(hex.to_owned())
+    }
+}
+
+impl fmt::Display for LeaseId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for LeaseId {
+    type Err = PersistenceError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_raw(s)
+    }
+}
+
+/// Active or expired repository lease row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    pub id: LeaseId,
+    pub owner: String,
+    pub expires_at: i64,
+}
+
+/// Collision policy for catalog registration during `.vgs` import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImportCollisionPolicy {
+    /// Reject the import if the world, a branch, or any checkpoint already
+    /// exists in the catalog.
+    #[default]
+    FailOnConflict,
+    /// Accept identical existing rows (same world/branch/checkpoint identity
+    /// and metadata) and skip them; reject conflicting metadata.
+    SkipIdentical,
+}
+
+/// Policy for existing branch heads during `.vgs` import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImportHeadPolicy {
+    /// Never modify an existing branch head (new branches still get their
+    /// imported root as head). This is the default.
+    #[default]
+    NeverOverwrite,
+    /// Set the head of an existing branch only when it is currently empty.
+    FillEmpty,
+    /// Explicitly overwrite the head of an existing branch with the imported
+    /// branch root.
+    ReplaceHead,
+}
+
+/// One checkpoint to register during catalog import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportCheckpointInput {
+    pub id: CheckpointId,
+    pub world_id: WorldId,
+    pub branch_id: BranchId,
+    pub parent_id: Option<CheckpointId>,
+    pub tick: u64,
+    pub state_hash: Digest,
+    pub objects: Vec<ObjectRecord>,
+}
+
+/// One branch to ensure during catalog import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportBranchInput {
+    pub branch_id: BranchId,
+    pub name: String,
+    pub root_checkpoint: Option<CheckpointId>,
+}
+
+/// Atomic catalog registration input for `.vgs` import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportCatalogInput {
+    pub world_id: WorldId,
+    pub world_config_version: u16,
+    pub collision_policy: ImportCollisionPolicy,
+    pub head_policy: ImportHeadPolicy,
+    pub branches: Vec<ImportBranchInput>,
+    pub checkpoints: Vec<ImportCheckpointInput>,
+    pub created_at: Option<i64>,
+}
+
+/// Summary returned by atomic catalog import.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportCatalogSummary {
+    pub branches_created: usize,
+    pub branches_head_updated: usize,
+    pub checkpoints_inserted: usize,
+    pub checkpoints_skipped: usize,
 }
 
 /// Checkpoint row loaded from the catalog.
@@ -224,7 +362,10 @@ impl Catalog {
         }
         let tick_i64 =
             i64::try_from(input.tick).map_err(|_| PersistenceError::ValueOutOfRange("tick"))?;
-        let now = unix_now();
+        let now = input.created_at.unwrap_or_else(unix_now);
+        if now < 0 {
+            return Err(PersistenceError::ValueOutOfRange("checkpoint created_at"));
+        }
         let world_blob = input.world_id.as_bytes().to_vec();
         let branch_blob = input.branch_id.as_bytes().to_vec();
         let checkpoint_blob = input.checkpoint_id.as_bytes().to_vec();
@@ -800,6 +941,674 @@ impl Catalog {
         tx.commit()?;
         Ok(())
     }
+
+    /// Prune (soft-delete) checkpoints in one transaction. Refuses pinned
+    /// checkpoints, branch heads and branch fork checkpoints. Metadata rows and
+    /// tags are retained with status `pruned`; unreferenced objects become GC
+    /// candidates.
+    pub fn prune_checkpoints(
+        &self,
+        ids: &[CheckpointId],
+    ) -> Result<Vec<CheckpointId>, PersistenceError> {
+        let mut ordered: Vec<CheckpointId> = Vec::new();
+        let mut seen: BTreeSet<CheckpointId> = BTreeSet::new();
+        for id in ids {
+            if seen.insert(*id) {
+                ordered.push(*id);
+            }
+        }
+        if ordered.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut protected: BTreeSet<CheckpointId> = BTreeSet::new();
+        {
+            let mut stmt = tx.prepare("SELECT head_checkpoint, fork_checkpoint FROM branches")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, Option<Vec<u8>>>(0)?,
+                    row.get::<_, Option<Vec<u8>>>(1)?,
+                ))
+            })?;
+            for row in rows {
+                let (head, fork) = row?;
+                if let Some(blob) = head {
+                    protected.insert(checkpoint_from_blob(&blob)?);
+                }
+                if let Some(blob) = fork {
+                    protected.insert(checkpoint_from_blob(&blob)?);
+                }
+            }
+        }
+        for id in &ordered {
+            let blob = id.as_bytes().to_vec();
+            let row = match tx
+                .query_row(
+                    "SELECT id, world_id, branch_id, parent_id, tick, created_at, state_hash, status, pinned
+                     FROM checkpoints WHERE id = ?1",
+                    params![&blob],
+                    row_to_checkpoint,
+                )
+                .optional()?
+            {
+                Some(row) => row?,
+                None => return Err(PersistenceError::CheckpointNotFound { id: *id }),
+            };
+            if row.status != CheckpointStatus::Committed {
+                return Err(PersistenceError::CheckpointPruned { id: *id });
+            }
+            if row.pinned {
+                return Err(PersistenceError::CheckpointProtected {
+                    id: *id,
+                    reason: "pinned checkpoint".to_owned(),
+                });
+            }
+            if protected.contains(id) {
+                return Err(PersistenceError::CheckpointProtected {
+                    id: *id,
+                    reason: "branch head or fork checkpoint".to_owned(),
+                });
+            }
+        }
+        for id in &ordered {
+            tx.execute(
+                "UPDATE checkpoints SET status = 'pruned' WHERE id = ?1",
+                params![id.as_bytes().to_vec()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(ordered)
+    }
+
+    /// Acquire a time-limited lease expiring `ttl_secs` from now.
+    pub fn acquire_lease(&self, owner: &str, ttl_secs: i64) -> Result<Lease, PersistenceError> {
+        if ttl_secs <= 0 {
+            return Err(PersistenceError::InvalidRequest(format!(
+                "lease ttl must be positive, got {ttl_secs}"
+            )));
+        }
+        let expires_at = unix_now()
+            .checked_add(ttl_secs)
+            .ok_or(PersistenceError::ValueOutOfRange("lease expiry"))?;
+        self.acquire_lease_until(owner, expires_at)
+    }
+
+    /// Acquire a lease with an explicit absolute expiry (Unix seconds).
+    pub fn acquire_lease_until(
+        &self,
+        owner: &str,
+        expires_at: i64,
+    ) -> Result<Lease, PersistenceError> {
+        validate_lease_owner(owner)?;
+        let id = LeaseId::generate(owner);
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO leases(id, owner, expires_at) VALUES (?1, ?2, ?3)",
+            params![id.as_str(), owner, expires_at],
+        )?;
+        Ok(Lease {
+            id,
+            owner: owner.to_owned(),
+            expires_at,
+        })
+    }
+
+    /// Renew a lease for `ttl_secs` from now.
+    pub fn renew_lease(&self, id: &LeaseId, ttl_secs: i64) -> Result<Lease, PersistenceError> {
+        if ttl_secs <= 0 {
+            return Err(PersistenceError::InvalidRequest(format!(
+                "lease ttl must be positive, got {ttl_secs}"
+            )));
+        }
+        let expires_at = unix_now()
+            .checked_add(ttl_secs)
+            .ok_or(PersistenceError::ValueOutOfRange("lease expiry"))?;
+        self.renew_lease_until(id, expires_at)
+    }
+
+    /// Renew a lease to an explicit absolute expiry (Unix seconds).
+    pub fn renew_lease_until(
+        &self,
+        id: &LeaseId,
+        expires_at: i64,
+    ) -> Result<Lease, PersistenceError> {
+        let conn = self.conn()?;
+        let updated = conn.execute(
+            "UPDATE leases SET expires_at = ?1 WHERE id = ?2",
+            params![expires_at, id.as_str()],
+        )?;
+        if updated == 0 {
+            return Err(PersistenceError::LeaseNotFound { id: id.clone() });
+        }
+        let lease = conn.query_row(
+            "SELECT id, owner, expires_at FROM leases WHERE id = ?1",
+            params![id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        Ok(Lease {
+            id: LeaseId::from_raw(lease.0)?,
+            owner: lease.1,
+            expires_at: lease.2,
+        })
+    }
+
+    /// Release a lease. Returns `false` if it did not exist.
+    pub fn release_lease(&self, id: &LeaseId) -> Result<bool, PersistenceError> {
+        let conn = self.conn()?;
+        let removed = conn.execute("DELETE FROM leases WHERE id = ?1", params![id.as_str()])?;
+        Ok(removed > 0)
+    }
+
+    /// List all lease rows (active and expired) ordered deterministically.
+    pub fn list_leases(&self) -> Result<Vec<Lease>, PersistenceError> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, owner, expires_at FROM leases ORDER BY expires_at ASC, id ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, owner, expires_at) = row?;
+            out.push(Lease {
+                id: LeaseId::from_raw(id)?,
+                owner,
+                expires_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// List leases whose expiry is strictly after `now_unix`.
+    pub fn active_leases(&self, now_unix: i64) -> Result<Vec<Lease>, PersistenceError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, owner, expires_at FROM leases
+             WHERE expires_at > ?1 ORDER BY expires_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![now_unix], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, owner, expires_at) = row?;
+            out.push(Lease {
+                id: LeaseId::from_raw(id)?,
+                owner,
+                expires_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Delete leases expired at or before `now_unix`, returning their ids.
+    pub fn expire_leases(&self, now_unix: i64) -> Result<Vec<LeaseId>, PersistenceError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut expired = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM leases WHERE expires_at <= ?1 ORDER BY expires_at ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(params![now_unix], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                expired.push(LeaseId::from_raw(row?)?);
+            }
+        }
+        tx.execute(
+            "DELETE FROM leases WHERE expires_at <= ?1",
+            params![now_unix],
+        )?;
+        tx.commit()?;
+        Ok(expired)
+    }
+
+    /// Remove catalog metadata rows for objects that are not referenced by a
+    /// committed, pinned, or tagged checkpoint. Returns digests whose `objects`
+    /// row was deleted. Callers must only pass GC-swept digests.
+    pub fn remove_unreferenced_object_rows(
+        &self,
+        digests: &[Digest],
+    ) -> Result<Vec<Digest>, PersistenceError> {
+        let ordered: BTreeSet<Digest> = digests.iter().copied().collect();
+        if ordered.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut removed = Vec::new();
+        for digest in &ordered {
+            let blob = digest.as_bytes().to_vec();
+            let referenced: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM checkpoint_objects co
+                     JOIN checkpoints c ON c.id = co.checkpoint_id
+                     WHERE co.object_hash = ?1 AND (
+                         c.status = 'committed' OR c.pinned = 1
+                         OR EXISTS (
+                             SELECT 1 FROM checkpoint_tags t WHERE t.checkpoint_id = c.id
+                         )
+                     ) LIMIT 1",
+                    params![&blob],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if referenced.is_some() {
+                continue;
+            }
+            tx.execute(
+                "DELETE FROM checkpoint_objects WHERE object_hash = ?1",
+                params![&blob],
+            )?;
+            let rows = tx.execute("DELETE FROM objects WHERE hash = ?1", params![&blob])?;
+            if rows > 0 {
+                removed.push(*digest);
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Atomically register imported world, branches, checkpoints, objects and
+    /// closure edges in one SQLite `IMMEDIATE` transaction.
+    pub fn import_checkpoints(
+        &self,
+        input: &ImportCatalogInput,
+    ) -> Result<ImportCatalogSummary, PersistenceError> {
+        for branch in &input.branches {
+            validate_branch_name(&branch.name)?;
+        }
+        let mut branch_ids = BTreeSet::new();
+        let mut branch_names = BTreeSet::new();
+        for branch in &input.branches {
+            if !branch_ids.insert(branch.branch_id) {
+                return Err(PersistenceError::InvalidRequest(format!(
+                    "duplicate branch {} in import input",
+                    branch.branch_id
+                )));
+            }
+            if !branch_names.insert(branch.name.as_str()) {
+                return Err(PersistenceError::InvalidRequest(format!(
+                    "duplicate branch name {:?} in import input",
+                    branch.name
+                )));
+            }
+        }
+        let mut input_cp_ids = BTreeSet::new();
+        for cp in &input.checkpoints {
+            if !input_cp_ids.insert(cp.id) {
+                return Err(PersistenceError::InvalidRequest(format!(
+                    "duplicate checkpoint {} in import input",
+                    cp.id
+                )));
+            }
+            if cp.world_id != input.world_id {
+                return Err(PersistenceError::WorldMismatch {
+                    expected: input.world_id,
+                    actual: cp.world_id,
+                });
+            }
+            if !branch_ids.contains(&cp.branch_id) {
+                return Err(PersistenceError::InvalidRequest(format!(
+                    "checkpoint {} references branch {} absent from import branches",
+                    cp.id, cp.branch_id
+                )));
+            }
+        }
+        let now = input.created_at.unwrap_or_else(unix_now);
+        if now < 0 {
+            return Err(PersistenceError::ValueOutOfRange("checkpoint created_at"));
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut summary = ImportCatalogSummary::default();
+
+        // 1. World: one world per repository directory.
+        let existing_world: Option<Vec<u8>> = tx
+            .query_row("SELECT id FROM worlds LIMIT 1", [], |row| row.get(0))
+            .optional()?;
+        match existing_world {
+            Some(blob) => {
+                let existing_id = world_id_from_blob(&blob)?;
+                if existing_id != input.world_id {
+                    return Err(PersistenceError::WorldMismatch {
+                        expected: existing_id,
+                        actual: input.world_id,
+                    });
+                }
+                if input.collision_policy == ImportCollisionPolicy::FailOnConflict {
+                    return Err(PersistenceError::ImportConflict(format!(
+                        "world {} is already registered in this repository",
+                        input.world_id
+                    )));
+                }
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO worlds(id, created_at, config_version) VALUES (?1, ?2, ?3)",
+                    params![
+                        input.world_id.as_bytes().to_vec(),
+                        now,
+                        input.world_config_version as i64
+                    ],
+                )?;
+            }
+        }
+
+        // 2. Branches (all existing rows for FK/name checks).
+        let mut existing_branches: BTreeMap<BranchId, BranchRow> = BTreeMap::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT id, world_id, name, head_checkpoint, fork_checkpoint, created_at
+                 FROM branches",
+            )?;
+            let rows = stmt.query_map([], row_to_branch)?;
+            for row in rows {
+                let wrapped = row?;
+                let branch = wrapped?;
+                existing_branches.insert(branch.id, branch);
+            }
+        }
+        let mut names_used: BTreeMap<String, BranchId> = existing_branches
+            .values()
+            .map(|b| (b.name.clone(), b.id))
+            .collect();
+        let mut created_branches: BTreeSet<BranchId> = BTreeSet::new();
+        for branch in &input.branches {
+            if let Some(existing) = existing_branches.get(&branch.branch_id) {
+                if existing.world_id != input.world_id {
+                    return Err(PersistenceError::WorldMismatch {
+                        expected: existing.world_id,
+                        actual: input.world_id,
+                    });
+                }
+                if input.collision_policy == ImportCollisionPolicy::FailOnConflict {
+                    return Err(PersistenceError::ImportConflict(format!(
+                        "branch {} ({:?}) already exists in this repository",
+                        branch.branch_id, existing.name
+                    )));
+                }
+                continue;
+            }
+            if let Some(other) = names_used.get(&branch.name) {
+                return Err(PersistenceError::ImportConflict(format!(
+                    "branch name {:?} is already used by branch {other}",
+                    branch.name
+                )));
+            }
+            tx.execute(
+                "INSERT INTO branches(id, world_id, name, head_checkpoint, fork_checkpoint, created_at)
+                 VALUES (?1, ?2, ?3, NULL, NULL, ?4)",
+                params![
+                    branch.branch_id.as_bytes().to_vec(),
+                    input.world_id.as_bytes().to_vec(),
+                    &branch.name,
+                    now
+                ],
+            )?;
+            names_used.insert(branch.name.clone(), branch.branch_id);
+            created_branches.insert(branch.branch_id);
+            summary.branches_created += 1;
+        }
+
+        // 3. Existing checkpoints and collision policy.
+        let mut existing_checkpoints: BTreeMap<CheckpointId, CheckpointRow> = BTreeMap::new();
+        for cp in &input.checkpoints {
+            let blob = cp.id.as_bytes().to_vec();
+            let existing = match tx
+                .query_row(
+                    "SELECT id, world_id, branch_id, parent_id, tick, created_at, state_hash, status, pinned
+                     FROM checkpoints WHERE id = ?1",
+                    params![&blob],
+                    row_to_checkpoint,
+                )
+                .optional()?
+            {
+                Some(row) => Some(row?),
+                None => None,
+            };
+            if let Some(row) = existing {
+                if input.collision_policy == ImportCollisionPolicy::FailOnConflict {
+                    return Err(PersistenceError::ImportConflict(format!(
+                        "checkpoint {} already exists in this repository",
+                        cp.id
+                    )));
+                }
+                if row.status != CheckpointStatus::Committed {
+                    return Err(PersistenceError::CheckpointPruned { id: cp.id });
+                }
+                if row.world_id != cp.world_id
+                    || row.branch_id != cp.branch_id
+                    || row.tick != cp.tick
+                    || row.state_hash != cp.state_hash
+                {
+                    return Err(PersistenceError::ImportConflict(format!(
+                        "checkpoint {} conflicts with existing catalog metadata",
+                        cp.id
+                    )));
+                }
+                if let (Some(existing_parent), Some(input_parent)) = (row.parent_id, cp.parent_id)
+                    && existing_parent != input_parent
+                {
+                    return Err(PersistenceError::ImportConflict(format!(
+                        "checkpoint {} parent {} conflicts with existing parent {}",
+                        cp.id, input_parent, existing_parent
+                    )));
+                }
+                existing_checkpoints.insert(cp.id, row);
+            }
+        }
+
+        // 4. Object metadata rows (for all checkpoints, including skipped).
+        let mut unique_objects: BTreeMap<Digest, &ObjectRecord> = BTreeMap::new();
+        for cp in &input.checkpoints {
+            for record in &cp.objects {
+                if let Some(prev) = unique_objects.insert(record.digest, record)
+                    && prev != record
+                {
+                    return Err(PersistenceError::ImmutableObjectConflict {
+                        digest: record.digest,
+                        reason: "conflicting metadata for the same object in import input"
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+        for record in unique_objects.values() {
+            let hash_blob = record.digest.as_bytes().to_vec();
+            let existing: Option<(i64, i64, i64, i64)> = tx
+                .query_row(
+                    "SELECT kind, schema_version, raw_bytes, stored_bytes FROM objects WHERE hash = ?1",
+                    params![&hash_blob],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?;
+            if let Some((kind, schema, raw, stored)) = existing {
+                if kind != record.kind.as_u16() as i64
+                    || schema != record.schema_version as i64
+                    || raw < 0
+                    || stored < 0
+                    || raw as u64 != record.raw_bytes
+                    || stored as u64 != record.stored_bytes
+                {
+                    return Err(PersistenceError::ImmutableObjectConflict {
+                        digest: record.digest,
+                        reason: "existing catalog object metadata differs from import record"
+                            .to_owned(),
+                    });
+                }
+            } else {
+                tx.execute(
+                    "INSERT INTO objects(hash, kind, schema_version, raw_bytes, stored_bytes)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        &hash_blob,
+                        record.kind.as_u16() as i64,
+                        record.schema_version as i64,
+                        raw_bytes_to_i64(record.raw_bytes)?,
+                        raw_bytes_to_i64(record.stored_bytes)?,
+                    ],
+                )?;
+            }
+        }
+
+        // 5. Insert new checkpoint rows (parent fixed up after all are present).
+        let mut all_checkpoint_ids: BTreeSet<CheckpointId> =
+            existing_checkpoints.keys().copied().collect();
+        {
+            let mut stmt = tx.prepare("SELECT id FROM checkpoints")?;
+            let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+            for row in rows {
+                all_checkpoint_ids.insert(checkpoint_from_blob(&row?)?);
+            }
+        }
+        all_checkpoint_ids.extend(input_cp_ids.iter().copied());
+        for cp in &input.checkpoints {
+            if existing_checkpoints.contains_key(&cp.id) {
+                summary.checkpoints_skipped += 1;
+                continue;
+            }
+            let tick_i64 =
+                i64::try_from(cp.tick).map_err(|_| PersistenceError::ValueOutOfRange("tick"))?;
+            tx.execute(
+                "INSERT INTO checkpoints(id, world_id, branch_id, parent_id, tick, created_at, state_hash, status, pinned)
+                 VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, 'committed', 0)",
+                params![
+                    cp.id.as_bytes().to_vec(),
+                    cp.world_id.as_bytes().to_vec(),
+                    cp.branch_id.as_bytes().to_vec(),
+                    tick_i64,
+                    now,
+                    cp.state_hash.as_bytes().to_vec(),
+                ],
+            )?;
+            summary.checkpoints_inserted += 1;
+        }
+        for cp in &input.checkpoints {
+            if existing_checkpoints.contains_key(&cp.id) {
+                continue;
+            }
+            if let Some(parent) = cp.parent_id.filter(|p| all_checkpoint_ids.contains(p)) {
+                tx.execute(
+                    "UPDATE checkpoints SET parent_id = ?1 WHERE id = ?2",
+                    params![parent.as_bytes().to_vec(), cp.id.as_bytes().to_vec(),],
+                )?;
+            }
+        }
+
+        // 6. Checkpoint closure edges.
+        for cp in &input.checkpoints {
+            let cp_blob = cp.id.as_bytes().to_vec();
+            let mut seen = BTreeSet::new();
+            for record in &cp.objects {
+                if seen.insert(record.digest) {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO checkpoint_objects(checkpoint_id, object_hash)
+                         VALUES (?1, ?2)",
+                        params![&cp_blob, record.digest.as_bytes().to_vec()],
+                    )?;
+                }
+            }
+        }
+
+        // 7. Branch heads per explicit import policy.
+        for branch in &input.branches {
+            let Some(root) = branch.root_checkpoint else {
+                continue;
+            };
+            let root_blob = root.as_bytes().to_vec();
+            let root_row = match tx
+                .query_row(
+                    "SELECT id, world_id, branch_id, parent_id, tick, created_at, state_hash, status, pinned
+                     FROM checkpoints WHERE id = ?1",
+                    params![&root_blob],
+                    row_to_checkpoint,
+                )
+                .optional()?
+            {
+                Some(row) => row?,
+                None => return Err(PersistenceError::CheckpointNotFound { id: root }),
+            };
+            if root_row.branch_id != branch.branch_id {
+                return Err(PersistenceError::InvalidRequest(format!(
+                    "branch {} root checkpoint {} belongs to branch {}",
+                    branch.branch_id, root, root_row.branch_id
+                )));
+            }
+            if root_row.status != CheckpointStatus::Committed {
+                return Err(PersistenceError::CheckpointPruned { id: root });
+            }
+            if created_branches.contains(&branch.branch_id) {
+                tx.execute(
+                    "UPDATE branches SET head_checkpoint = ?1,
+                        fork_checkpoint = COALESCE(fork_checkpoint, ?1)
+                     WHERE id = ?2",
+                    params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                )?;
+                continue;
+            }
+            let existing = existing_branches.get(&branch.branch_id).ok_or_else(|| {
+                PersistenceError::InvalidCatalogData(format!(
+                    "branch {} missing during import head update",
+                    branch.branch_id
+                ))
+            })?;
+            match input.head_policy {
+                ImportHeadPolicy::NeverOverwrite => {}
+                ImportHeadPolicy::FillEmpty => {
+                    if existing.head_checkpoint.is_none() {
+                        let rows = tx.execute(
+                            "UPDATE branches SET head_checkpoint = ?1,
+                                fork_checkpoint = COALESCE(fork_checkpoint, ?1)
+                             WHERE id = ?2 AND head_checkpoint IS NULL",
+                            params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                        )?;
+                        if rows > 0 {
+                            summary.branches_head_updated += 1;
+                        }
+                    }
+                }
+                ImportHeadPolicy::ReplaceHead => {
+                    if existing.head_checkpoint != Some(root) {
+                        let rows = tx.execute(
+                            "UPDATE branches SET head_checkpoint = ?1 WHERE id = ?2",
+                            params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                        )?;
+                        if rows > 0 {
+                            summary.branches_head_updated += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(summary)
+    }
+}
+
+fn validate_lease_owner(owner: &str) -> Result<(), PersistenceError> {
+    if owner.is_empty() || owner.len() > 256 || owner.chars().any(char::is_control) {
+        return Err(PersistenceError::InvalidRequest(
+            "lease owner must be 1..=256 bytes without control characters".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Validate a checkpoint tag (non-empty, <= 128 bytes, no control chars).
@@ -821,7 +1630,7 @@ pub(crate) fn validate_branch_name(name: &str) -> Result<(), PersistenceError> {
     Ok(())
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))

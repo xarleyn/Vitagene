@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use thiserror::Error;
 use vitagene_protocol::{BranchId, CheckpointId, Digest, ObjectKind, ProtocolError, WorldId};
 
+use crate::catalog::LeaseId;
+
 /// Errors returned by the CAS store, catalog and checkpoint repository.
 #[derive(Debug, Error)]
 pub enum PersistenceError {
@@ -100,6 +102,27 @@ pub enum PersistenceError {
 
     #[error("internal lock poisoned")]
     LockPoisoned,
+
+    #[error(
+        "storage quota exceeded ({kind} quota): required {required_bytes} bytes, limit {limit_bytes} bytes"
+    )]
+    QuotaExceeded {
+        kind: &'static str,
+        required_bytes: u64,
+        limit_bytes: u64,
+    },
+
+    #[error("checkpoint {id} is protected from deletion: {reason}")]
+    CheckpointProtected { id: CheckpointId, reason: String },
+
+    #[error("lease {id} not found")]
+    LeaseNotFound { id: LeaseId },
+
+    #[error("import collision: {0}")]
+    ImportConflict(String),
+
+    #[error("repository lock unavailable: {0}")]
+    RepositoryLocked(String),
 }
 
 impl PersistenceError {

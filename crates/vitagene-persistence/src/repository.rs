@@ -27,6 +27,7 @@ use crate::catalog::{
     validate_tag,
 };
 use crate::error::PersistenceError;
+use crate::retention::{RepoLimits, enforce_hard_quota_after_write};
 
 pub use crate::catalog::BranchRow as BranchInfo;
 pub use crate::catalog::CheckpointStatus as CheckpointState;
@@ -49,6 +50,9 @@ pub struct CommitRequest {
     /// Override Zstd compression level (1..=22). Defaults to 6, or 3 for
     /// autosave-only commits.
     pub compression_level: Option<i32>,
+    /// Optional wall-clock override for catalog `created_at` (Unix seconds).
+    /// Used by deterministic retention tests; defaults to the current clock.
+    pub created_at: Option<i64>,
 }
 
 impl CommitRequest {
@@ -70,6 +74,7 @@ impl CommitRequest {
             pinned: true,
             tags: Vec::new(),
             compression_level: None,
+            created_at: None,
         }
     }
 
@@ -123,6 +128,13 @@ impl CommitRequest {
 
     pub fn with_journal_cursor(mut self, cursor: JournalCursorV1) -> Self {
         self.journal_cursor = cursor;
+        self
+    }
+
+    /// Override the catalog `created_at` timestamp (Unix seconds). Intended
+    /// for deterministic tests and replay imports.
+    pub fn with_created_at_unix(mut self, created_at: i64) -> Self {
+        self.created_at = Some(created_at);
         self
     }
 
@@ -186,6 +198,21 @@ pub struct CorruptObject {
     pub reason: String,
 }
 
+/// Per-checkpoint health report returned by [`WorldRepository::verify_checkpoint`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointHealth {
+    pub id: CheckpointId,
+    pub status: CheckpointStatus,
+    pub healthy: bool,
+    pub manifest_present: bool,
+    pub manifest_valid: bool,
+    pub objects_total: u64,
+    pub objects_ok: u64,
+    pub missing_objects: Vec<Digest>,
+    pub corrupt_objects: Vec<CorruptObject>,
+    pub issues: Vec<String>,
+}
+
 /// Result of `verify(quick | full)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyReport {
@@ -209,10 +236,11 @@ impl VerifyReport {
 
 /// Local persistent world repository (`worlds/<world-id>/` layout).
 pub struct WorldRepository {
-    world_dir: PathBuf,
-    cas: CasStore,
-    catalog: Catalog,
-    writer_lock: Mutex<()>,
+    pub(crate) world_dir: PathBuf,
+    pub(crate) cas: CasStore,
+    pub(crate) catalog: Catalog,
+    pub(crate) writer_lock: Mutex<()>,
+    pub(crate) repo_limits: Mutex<RepoLimits>,
 }
 
 impl WorldRepository {
@@ -226,19 +254,30 @@ impl WorldRepository {
         world_dir: impl AsRef<Path>,
         limits: CasLimits,
     ) -> Result<Self, PersistenceError> {
+        Self::open_with_config(world_dir, limits, RepoLimits::default())
+    }
+
+    /// Open or initialize a world repository with explicit CAS limits and
+    /// repository soft/hard quota configuration.
+    pub fn open_with_config(
+        world_dir: impl AsRef<Path>,
+        cas_limits: CasLimits,
+        repo_limits: RepoLimits,
+    ) -> Result<Self, PersistenceError> {
         let world_dir = world_dir.as_ref().to_path_buf();
         fs::create_dir_all(&world_dir).map_err(|e| PersistenceError::io(&world_dir, e))?;
         for sub in ["objects", "staging", "locks", "exports"] {
             let path = world_dir.join(sub);
             fs::create_dir_all(&path).map_err(|e| PersistenceError::io(&path, e))?;
         }
-        let cas = CasStore::with_limits(&world_dir, limits)?;
+        let cas = CasStore::with_limits(&world_dir, cas_limits)?;
         let catalog = Catalog::open(&world_dir.join(CATALOG_FILENAME))?;
         Ok(Self {
             world_dir,
             cas,
             catalog,
             writer_lock: Mutex::new(()),
+            repo_limits: Mutex::new(repo_limits),
         })
     }
 
@@ -259,10 +298,33 @@ impl WorldRepository {
         &self.cas
     }
 
-    fn writer_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, PersistenceError> {
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    pub(crate) fn writer_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, PersistenceError> {
         self.writer_lock
             .lock()
             .map_err(|_| PersistenceError::LockPoisoned)
+    }
+
+    /// Replace the repository soft/hard quota configuration.
+    pub fn set_repo_limits(&self, limits: RepoLimits) -> Result<(), PersistenceError> {
+        let mut guard = self
+            .repo_limits
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
+        *guard = limits;
+        Ok(())
+    }
+
+    /// Current repository soft/hard quota configuration.
+    pub fn repo_limits(&self) -> Result<RepoLimits, PersistenceError> {
+        let guard = self
+            .repo_limits
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
+        Ok(*guard)
     }
 
     /// Commit a snapshot as a new checkpoint.
@@ -287,6 +349,7 @@ impl WorldRepository {
         let sections = snapshot.encode_sections()?;
 
         let mut object_records: Vec<ObjectRecord> = Vec::with_capacity(sections.len() + 1);
+        let mut created_objects: Vec<Digest> = Vec::new();
         for section in &sections {
             let outcome = self.cas.put_raw(
                 section.kind,
@@ -300,6 +363,9 @@ impl WorldRepository {
                     actual: outcome.digest,
                 }
                 .into());
+            }
+            if outcome.created {
+                created_objects.push(outcome.digest);
             }
             object_records.push(ObjectRecord {
                 digest: outcome.digest,
@@ -327,6 +393,9 @@ impl WorldRepository {
             &manifest_payload,
             compression_level,
         )?;
+        if manifest_outcome.created {
+            created_objects.push(manifest_outcome.digest);
+        }
         let checkpoint_id = CheckpointId::from_digest(manifest_outcome.digest);
         let recomputed = manifest.checkpoint_id()?;
         if recomputed != checkpoint_id {
@@ -342,6 +411,14 @@ impl WorldRepository {
             raw_bytes: manifest_outcome.raw_bytes,
             stored_bytes: manifest_outcome.stored_bytes,
         });
+
+        // Hard quota enforcement happens after object publication but before
+        // the catalog transaction. On rejection, only objects newly created by
+        // this attempt are rolled back; the previous committed head is intact.
+        if let Err(err) = enforce_hard_quota_after_write(self, object_records.len() as u64) {
+            rollback_created_objects(self, &created_objects);
+            return Err(err);
+        }
 
         let branch_name = request
             .branch_name
@@ -360,6 +437,7 @@ impl WorldRepository {
             pinned: request.pinned,
             tags: request.tags.clone(),
             objects: object_records,
+            created_at: request.created_at,
         };
         self.catalog.commit(&input)?;
         Ok(checkpoint_id)
@@ -541,6 +619,31 @@ impl WorldRepository {
         self.catalog.add_tag(id, tag)
     }
 
+    /// Soft-delete (prune) a checkpoint after verifying it is not a branch
+    /// head, fork checkpoint, or pinned. The checkpoint row/tags remain in the
+    /// catalog with status `pruned`; its unreferenced objects become GC
+    /// candidates after the next retention/GC pass.
+    pub fn delete_checkpoint(&self, id: CheckpointId) -> Result<(), PersistenceError> {
+        let _writer = self.writer_guard()?;
+        self.catalog.prune_checkpoints(&[id])?;
+        Ok(())
+    }
+
+    /// Alias for [`WorldRepository::delete_checkpoint`].
+    pub fn prune_checkpoint(&self, id: CheckpointId) -> Result<(), PersistenceError> {
+        self.delete_checkpoint(id)
+    }
+
+    /// Soft-delete several checkpoints atomically; refuses if any is pinned,
+    /// a branch head, or a fork checkpoint.
+    pub fn delete_checkpoints(
+        &self,
+        ids: &[CheckpointId],
+    ) -> Result<Vec<CheckpointId>, PersistenceError> {
+        let _writer = self.writer_guard()?;
+        self.catalog.prune_checkpoints(ids)
+    }
+
     pub fn remove_tag(&self, id: CheckpointId, tag: &str) -> Result<bool, PersistenceError> {
         self.catalog.remove_tag(id, tag)
     }
@@ -688,6 +791,9 @@ impl WorldRepository {
         }
 
         for cp in &checkpoints {
+            if cp.status != CheckpointStatus::Committed {
+                continue;
+            }
             let manifest_digest = cp.id.to_digest();
             if !closure_edges.contains(&(cp.id, manifest_digest)) {
                 catalog_issues.push(format!(
@@ -802,6 +908,210 @@ impl WorldRepository {
         })
     }
 
+    /// Verify a single checkpoint: catalog status, manifest integrity, state
+    /// hash and every reachable section object (presence, kind/schema, hash).
+    /// Missing/corrupt objects are reported in the result rather than silently
+    /// ignored; an unknown checkpoint id returns `CheckpointNotFound`.
+    pub fn verify_checkpoint(
+        &self,
+        id: CheckpointId,
+    ) -> Result<CheckpointHealth, PersistenceError> {
+        let row = self
+            .catalog
+            .checkpoint_row(id)?
+            .ok_or(PersistenceError::CheckpointNotFound { id })?;
+        let mut issues: Vec<String> = Vec::new();
+        if row.status != CheckpointStatus::Committed {
+            issues.push("checkpoint is pruned".to_owned());
+            let manifest_present = self.cas.object_exists(&id.to_digest());
+            return Ok(CheckpointHealth {
+                id,
+                status: row.status,
+                healthy: false,
+                manifest_present,
+                manifest_valid: false,
+                objects_total: 0,
+                objects_ok: 0,
+                missing_objects: Vec::new(),
+                corrupt_objects: Vec::new(),
+                issues,
+            });
+        }
+
+        let mut missing: BTreeSet<Digest> = BTreeSet::new();
+        let mut corrupt: BTreeMap<Digest, String> = BTreeMap::new();
+        let manifest_digest = id.to_digest();
+        let mut manifest_present = false;
+        let mut manifest_valid = false;
+        let mut objects_total = 1u64;
+        let mut objects_ok = 0u64;
+
+        match self
+            .cas
+            .get_checked(&manifest_digest, ObjectKind::Manifest, V1_SCHEMA_VERSION)
+        {
+            Ok(object) => {
+                manifest_present = true;
+                match ManifestV1::decode_payload(&object.payload) {
+                    Ok(manifest) => {
+                        let mut identity_ok = true;
+                        match manifest.checkpoint_id() {
+                            Ok(computed) if computed == id => {}
+                            Ok(computed) => {
+                                issues.push(format!(
+                                    "manifest checkpoint id mismatch: computed {computed}"
+                                ));
+                                identity_ok = false;
+                            }
+                            Err(err) => {
+                                issues.push(format!("manifest checkpoint id error: {err}"));
+                                identity_ok = false;
+                            }
+                        }
+                        if let Err(err) = manifest.verify_state_hash() {
+                            issues.push(format!("manifest state hash error: {err}"));
+                            identity_ok = false;
+                        }
+                        if let Err(err) = self.check_manifest_against_row(&manifest, &row) {
+                            issues.push(format!("manifest/catalog mismatch: {err}"));
+                        }
+                        if identity_ok {
+                            manifest_valid = true;
+                            objects_ok += 1;
+                        }
+                        let object_rows: BTreeMap<Digest, crate::catalog::CatalogObjectRow> = self
+                            .catalog
+                            .object_rows()?
+                            .into_iter()
+                            .map(|r| (r.digest, r))
+                            .collect();
+                        for desc in &manifest.sections {
+                            let kind = match desc.object_kind() {
+                                Ok(kind) => kind,
+                                Err(err) => {
+                                    if desc.required {
+                                        issues.push(format!(
+                                            "required section kind {} unsupported: {err}",
+                                            desc.kind
+                                        ));
+                                    }
+                                    continue;
+                                }
+                            };
+                            if let Err(err) = VersionRegistry::V1.check(kind, desc.schema_version) {
+                                if desc.required {
+                                    issues.push(format!(
+                                        "required section {} v{} unsupported: {err}",
+                                        desc.kind, desc.schema_version
+                                    ));
+                                }
+                                continue;
+                            }
+                            if kind == ObjectKind::Manifest {
+                                issues.push(
+                                    "manifest kind is not allowed as a snapshot section".to_owned(),
+                                );
+                                continue;
+                            }
+                            objects_total += 1;
+                            let catalog_row = object_rows.get(&desc.object_digest);
+                            if catalog_row.is_none() {
+                                issues.push(format!(
+                                    "section {} references object {} missing from objects table",
+                                    desc.kind, desc.object_digest
+                                ));
+                            }
+                            match self.cas.get_checked(
+                                &desc.object_digest,
+                                kind,
+                                desc.schema_version,
+                            ) {
+                                Ok(obj) => {
+                                    if let Some(catalog_row) = catalog_row {
+                                        if catalog_row.kind != kind
+                                            || catalog_row.schema_version != desc.schema_version
+                                        {
+                                            corrupt.insert(
+                                                desc.object_digest,
+                                                format!(
+                                                    "catalog metadata {} v{} differs from section {} v{}",
+                                                    catalog_row.kind,
+                                                    catalog_row.schema_version,
+                                                    kind,
+                                                    desc.schema_version
+                                                ),
+                                            );
+                                            continue;
+                                        }
+                                        if catalog_row.raw_bytes != obj.raw_bytes
+                                            || catalog_row.stored_bytes != obj.stored_bytes
+                                        {
+                                            corrupt.insert(
+                                                desc.object_digest,
+                                                format!(
+                                                    "catalog sizes raw={}/stored={} differ from object raw={}/stored={}",
+                                                    catalog_row.raw_bytes,
+                                                    catalog_row.stored_bytes,
+                                                    obj.raw_bytes,
+                                                    obj.stored_bytes
+                                                ),
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                    objects_ok += 1;
+                                }
+                                Err(PersistenceError::ObjectNotFound { digest }) => {
+                                    missing.insert(digest);
+                                }
+                                Err(PersistenceError::CorruptObject { digest, reason }) => {
+                                    corrupt.insert(digest, reason);
+                                }
+                                Err(err) => {
+                                    corrupt.insert(desc.object_digest, err.to_string());
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        issues.push(format!("manifest payload decode failed: {err}"));
+                    }
+                }
+            }
+            Err(PersistenceError::ObjectNotFound { .. }) => {
+                missing.insert(manifest_digest);
+                issues.push("manifest object is missing".to_owned());
+            }
+            Err(PersistenceError::CorruptObject { digest, reason }) => {
+                corrupt.insert(digest, reason);
+            }
+            Err(err) => {
+                corrupt.insert(manifest_digest, err.to_string());
+            }
+        }
+
+        let healthy = row.status == CheckpointStatus::Committed
+            && manifest_valid
+            && missing.is_empty()
+            && corrupt.is_empty()
+            && issues.is_empty();
+        Ok(CheckpointHealth {
+            id,
+            status: row.status,
+            healthy,
+            manifest_present,
+            manifest_valid,
+            objects_total,
+            objects_ok,
+            missing_objects: missing.into_iter().collect(),
+            corrupt_objects: corrupt
+                .into_iter()
+                .map(|(digest, reason)| CorruptObject { digest, reason })
+                .collect(),
+            issues,
+        })
+    }
+
     fn read_manifest_object(&self, id: CheckpointId) -> Result<ManifestV1, PersistenceError> {
         let object =
             self.cas
@@ -845,6 +1155,16 @@ impl WorldRepository {
             });
         }
         Ok(())
+    }
+}
+
+/// Best-effort rollback of object files newly created by a failed commit or
+/// import attempt. Only call under the writer lock and only for digests that
+/// did not exist before the attempt (never catalog-referenced).
+pub(crate) fn rollback_created_objects(repo: &WorldRepository, created: &[Digest]) {
+    for digest in created {
+        let path = repo.cas.object_path(digest);
+        let _ = fs::remove_file(path);
     }
 }
 

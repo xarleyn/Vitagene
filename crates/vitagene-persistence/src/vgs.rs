@@ -1,20 +1,23 @@
-//! Basic portable `.vgs` container writer/reader with full validation.
+//! Portable `.vgs` container writer/reader with full validation and
+//! atomic catalog import/registration.
 //!
 //! Export resolves the closure of the requested root checkpoints (manifest +
 //! all section descriptor objects), writes every `.vgo` envelope exactly once,
 //! appends the `VGIX` index and `VGSEND01` footer via a temp sibling + sync +
-//! atomic rename. The reader is an in-memory reference validator: it checks
-//! header/footer/index digests, non-overlapping bounded record ranges, each
-//! `.vgo` envelope, root manifests, state hashes, dependency closure and
-//! decompressed-size limits.
+//! atomic rename. The reader validates header/footer/index digests,
+//! non-overlapping bounded record ranges, each `.vgo` envelope, root
+//! manifests, state hashes, dependency closure and decompressed-size limits.
 //!
-//! Catalog import (recreating checkpoints/branches/head policies in a
-//! repository) is a later P3 step; [`ValidatedVgs::store_objects_in_cas`]
-//! covers the object-store half of import.
+//! [`WorldRepository::import_vgs`] validates the container before touching the
+//! repository, stages/verifies objects in the CAS, enforces hard quota, and
+//! registers world/branches/checkpoints/objects in one SQLite transaction with
+//! an explicit collision/head policy. Failures before the catalog commit leave
+//! no partial catalog state (staged objects are rolled back best-effort; a
+//! process crash may leave them for GC).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
@@ -24,13 +27,90 @@ use vitagene_protocol::vgs::{
     VgsLimits,
 };
 use vitagene_protocol::{
-    CheckpointId, Digest, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1,
-    V1_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, WorldSnapshot,
+    BranchId, CheckpointId, Digest, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1,
+    V1_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, WorldId, WorldSnapshot,
 };
 
-use crate::cas::{CasLimits, CasStore, decode_vgo_bytes};
+use crate::cas::{CasLimits, CasStore, DEFAULT_MANUAL_COMPRESSION_LEVEL, decode_vgo_bytes};
+use crate::catalog::{ImportBranchInput, ImportCatalogInput, ImportCheckpointInput, ObjectRecord};
 use crate::error::PersistenceError;
-use crate::repository::WorldRepository;
+use crate::repository::{WorldRepository, rollback_created_objects};
+use crate::retention::enforce_hard_quota_after_write;
+
+pub use crate::catalog::{ImportCollisionPolicy, ImportHeadPolicy};
+
+/// Options for importing/registering a validated `.vgs` into a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsImportOptions {
+    /// Duplicate world/branch/checkpoint collision policy.
+    pub collision_policy: ImportCollisionPolicy,
+    /// Whether existing branch heads may be changed (default: never).
+    pub head_policy: ImportHeadPolicy,
+    /// Zstd level used when writing new objects into the CAS.
+    pub compression_level: i32,
+    /// Container validation limits.
+    pub limits: VgsLimits,
+    /// Optional catalog `created_at` override (Unix seconds).
+    pub created_at: Option<i64>,
+}
+
+impl Default for VgsImportOptions {
+    fn default() -> Self {
+        Self {
+            collision_policy: ImportCollisionPolicy::FailOnConflict,
+            head_policy: ImportHeadPolicy::NeverOverwrite,
+            compression_level: DEFAULT_MANUAL_COMPRESSION_LEVEL,
+            limits: VgsLimits::default(),
+            created_at: None,
+        }
+    }
+}
+
+impl VgsImportOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_collision_policy(mut self, policy: ImportCollisionPolicy) -> Self {
+        self.collision_policy = policy;
+        self
+    }
+
+    pub fn with_head_policy(mut self, policy: ImportHeadPolicy) -> Self {
+        self.head_policy = policy;
+        self
+    }
+
+    pub fn with_compression_level(mut self, level: i32) -> Self {
+        self.compression_level = level;
+        self
+    }
+
+    pub fn with_limits(mut self, limits: VgsLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn with_created_at_unix(mut self, created_at: i64) -> Self {
+        self.created_at = Some(created_at);
+        self
+    }
+}
+
+/// Summary of a successful `.vgs` catalog import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsImportSummary {
+    pub world_id: WorldId,
+    pub root_count: usize,
+    pub checkpoint_ids: Vec<CheckpointId>,
+    pub checkpoints_inserted: usize,
+    pub checkpoints_skipped: usize,
+    pub branches_created: usize,
+    pub branches_head_updated: usize,
+    pub objects_total: usize,
+    pub objects_created: usize,
+    pub container_bytes: u64,
+}
 
 /// Summary of a successful `.vgs` export.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +227,226 @@ impl WorldRepository {
     ) -> Result<VgsExportSummary, PersistenceError> {
         export_vgs(self, checkpoint_ids, output.as_ref(), &VgsLimits::default())
     }
+
+    /// Read/validate a `.vgs` file and import it into this repository.
+    pub fn import_vgs(
+        &self,
+        path: impl AsRef<Path>,
+        options: &VgsImportOptions,
+    ) -> Result<VgsImportSummary, PersistenceError> {
+        let validated = read_vgs_file(path, &options.limits)?;
+        self.import_validated_vgs(&validated, options)
+    }
+
+    /// Validate `.vgs` bytes and import them into this repository.
+    pub fn import_vgs_bytes(
+        &self,
+        bytes: &[u8],
+        options: &VgsImportOptions,
+    ) -> Result<VgsImportSummary, PersistenceError> {
+        let validated = read_vgs_bytes(bytes, &options.limits)?;
+        self.import_validated_vgs(&validated, options)
+    }
+
+    /// Import an already validated `.vgs` container into this repository.
+    ///
+    /// Validation happens before any repository mutation. Objects are staged
+    /// into the CAS with hash checks, hard quota is enforced, then world,
+    /// branches, checkpoints, object metadata and closure edges are committed
+    /// atomically in one SQLite transaction. Existing branch heads are never
+    /// overwritten unless `options.head_policy` explicitly requests it.
+    pub fn import_validated_vgs(
+        &self,
+        validated: &ValidatedVgs,
+        options: &VgsImportOptions,
+    ) -> Result<VgsImportSummary, PersistenceError> {
+        let manifests_vec = validated.root_manifests()?;
+        if manifests_vec.is_empty() {
+            return Err(PersistenceError::InvalidRequest(
+                ".vgs import requires at least one root manifest".to_owned(),
+            ));
+        }
+        let world_id = manifests_vec[0].world_id;
+        let mut manifests: BTreeMap<CheckpointId, ManifestV1> = BTreeMap::new();
+        for manifest in manifests_vec {
+            if manifest.world_id != world_id {
+                return Err(PersistenceError::WorldMismatch {
+                    expected: world_id,
+                    actual: manifest.world_id,
+                });
+            }
+            let id = manifest.checkpoint_id()?;
+            manifests.insert(id, manifest);
+        }
+        let world_config_version = manifests
+            .values()
+            .next()
+            .map(|manifest| manifest.snapshot_schema_version)
+            .unwrap_or(V1_SCHEMA_VERSION);
+
+        let _writer = self.writer_guard()?;
+
+        // Stage/verify objects into the CAS. Existing objects are reused after
+        // hash verification; newly created ones are tracked for rollback.
+        let mut created_objects: Vec<Digest> = Vec::new();
+        let mut records: BTreeMap<Digest, ObjectRecord> = BTreeMap::new();
+        for object in validated.objects.values() {
+            let outcome = match self.cas.put_raw(
+                object.kind,
+                object.schema_version,
+                &object.payload,
+                options.compression_level,
+            ) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    rollback_created_objects(self, &created_objects);
+                    return Err(err);
+                }
+            };
+            if outcome.digest != object.digest {
+                rollback_created_objects(self, &created_objects);
+                return Err(ProtocolError::DigestMismatch {
+                    expected: object.digest,
+                    actual: outcome.digest,
+                }
+                .into());
+            }
+            if outcome.created {
+                created_objects.push(outcome.digest);
+            }
+            records.insert(
+                outcome.digest,
+                ObjectRecord {
+                    digest: outcome.digest,
+                    kind: object.kind,
+                    schema_version: object.schema_version,
+                    raw_bytes: outcome.raw_bytes,
+                    stored_bytes: outcome.stored_bytes,
+                },
+            );
+        }
+
+        if let Err(err) = enforce_hard_quota_after_write(self, records.len() as u64) {
+            rollback_created_objects(self, &created_objects);
+            return Err(err);
+        }
+
+        // Group manifests by branch and derive deterministic branch names.
+        let existing_branches = self.catalog.branch_rows()?;
+        let existing_branch_names: BTreeSet<String> =
+            existing_branches.iter().map(|b| b.name.clone()).collect();
+        let mut by_branch: BTreeMap<BranchId, Vec<(CheckpointId, u64)>> = BTreeMap::new();
+        for (id, manifest) in &manifests {
+            by_branch
+                .entry(manifest.branch_id)
+                .or_default()
+                .push((*id, manifest.tick));
+        }
+
+        let mut branches_input: Vec<ImportBranchInput> = Vec::new();
+        let mut root_heads: BTreeMap<BranchId, CheckpointId> = BTreeMap::new();
+        for (branch_id, mut roots) in by_branch {
+            roots.sort_by_key(|(id, tick)| (*tick, *id));
+            let (root_id, _) = roots.last().copied().ok_or_else(|| {
+                PersistenceError::InvalidCatalogData(format!(
+                    "branch {branch_id} has no root checkpoint"
+                ))
+            })?;
+            let name = if let Some(existing) = existing_branches.iter().find(|b| b.id == branch_id)
+            {
+                existing.name.clone()
+            } else {
+                let base = format!("imported-{}", branch_id.to_hex());
+                let mut candidate = base.clone();
+                let mut suffix = 2u32;
+                while existing_branch_names.contains(&candidate) {
+                    candidate = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                candidate
+            };
+            root_heads.insert(branch_id, root_id);
+            branches_input.push(ImportBranchInput {
+                branch_id,
+                name,
+                root_checkpoint: Some(root_id),
+            });
+        }
+        branches_input.sort_by_key(|branch| branch.branch_id);
+
+        // Build per-checkpoint closure object records.
+        let mut checkpoints_input: Vec<ImportCheckpointInput> = Vec::new();
+        for (id, manifest) in &manifests {
+            let mut closure: BTreeMap<Digest, ObjectRecord> = BTreeMap::new();
+            let manifest_digest = id.to_digest();
+            let manifest_record = records.get(&manifest_digest).ok_or_else(|| {
+                ProtocolError::InvalidVgs(format!(
+                    "root manifest object {manifest_digest} missing from validated objects"
+                ))
+            })?;
+            closure.insert(manifest_digest, manifest_record.clone());
+            for desc in &manifest.sections {
+                if let Some(record) = records.get(&desc.object_digest) {
+                    closure.insert(desc.object_digest, record.clone());
+                } else if desc.required {
+                    rollback_created_objects(self, &created_objects);
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "missing required dependency object {} for checkpoint {id}",
+                        desc.object_digest
+                    ))
+                    .into());
+                }
+            }
+            checkpoints_input.push(ImportCheckpointInput {
+                id: *id,
+                world_id: manifest.world_id,
+                branch_id: manifest.branch_id,
+                parent_id: manifest.parent_checkpoint_id,
+                tick: manifest.tick,
+                state_hash: manifest.state_hash,
+                objects: closure.into_values().collect(),
+            });
+        }
+
+        let input = ImportCatalogInput {
+            world_id,
+            world_config_version,
+            collision_policy: options.collision_policy,
+            head_policy: options.head_policy,
+            branches: branches_input,
+            checkpoints: checkpoints_input,
+            created_at: options.created_at,
+        };
+        let catalog_summary = match self.catalog.import_checkpoints(&input) {
+            Ok(summary) => summary,
+            Err(err) => {
+                rollback_created_objects(self, &created_objects);
+                return Err(err);
+            }
+        };
+        let checkpoint_ids: Vec<CheckpointId> = manifests.keys().copied().collect();
+        Ok(VgsImportSummary {
+            world_id,
+            root_count: validated.roots.len(),
+            checkpoint_ids,
+            checkpoints_inserted: catalog_summary.checkpoints_inserted,
+            checkpoints_skipped: catalog_summary.checkpoints_skipped,
+            branches_created: catalog_summary.branches_created,
+            branches_head_updated: catalog_summary.branches_head_updated,
+            objects_total: validated.objects.len(),
+            objects_created: created_objects.len(),
+            container_bytes: validated.container_bytes,
+        })
+    }
+}
+
+/// Free-function alias for [`WorldRepository::import_vgs`].
+pub fn import_vgs(
+    repo: &WorldRepository,
+    path: impl AsRef<Path>,
+    options: &VgsImportOptions,
+) -> Result<VgsImportSummary, PersistenceError> {
+    repo.import_vgs(path, options)
 }
 
 /// Export selected checkpoint roots and their transitive object closure.
@@ -285,12 +585,18 @@ pub fn export_vgs(
 }
 
 /// Read and fully validate a `.vgs` file into memory.
+///
+/// The container file is read via `seek` + bounded record reads instead of
+/// loading the whole container into a single buffer, so validation avoids the
+/// duplicate full-container copy while still materializing validated object
+/// payloads for closure/state-hash checks.
 pub fn read_vgs_file(
     path: impl AsRef<Path>,
     limits: &VgsLimits,
 ) -> Result<ValidatedVgs, PersistenceError> {
     let path = path.as_ref();
-    let metadata = fs::metadata(path).map_err(|e| PersistenceError::io(path, e))?;
+    let file = fs::File::open(path).map_err(|e| PersistenceError::io(path, e))?;
+    let metadata = file.metadata().map_err(|e| PersistenceError::io(path, e))?;
     if metadata.len() > limits.max_container_bytes {
         return Err(PersistenceError::SizeLimitExceeded {
             context: ".vgs container file",
@@ -298,8 +604,12 @@ pub fn read_vgs_file(
             limit: limits.max_container_bytes,
         });
     }
-    let bytes = fs::read(path).map_err(|e| PersistenceError::io(path, e))?;
-    read_vgs_bytes(&bytes, limits)
+    let mut source = FileSource {
+        path: path.to_path_buf(),
+        file,
+        len: metadata.len(),
+    };
+    validate_vgs_source(&mut source, limits)
 }
 
 /// Validate a `.vgs` container from raw bytes.
@@ -312,15 +622,95 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
             limit: limits.max_container_bytes,
         });
     }
-    if bytes.len() < VGS_HEADER_LEN + VGS_FOOTER_LEN {
-        return Err(ProtocolError::InvalidVgs(format!(
-            ".vgs file too short: {} bytes",
-            bytes.len()
-        ))
-        .into());
+    let mut source = SliceSource { bytes };
+    validate_vgs_source(&mut source, limits)
+}
+
+trait VgsSource {
+    fn len(&self) -> u64;
+    fn read_range(&mut self, offset: u64, len: u64) -> Result<Vec<u8>, PersistenceError>;
+}
+
+struct SliceSource<'a> {
+    bytes: &'a [u8],
+}
+
+impl VgsSource for SliceSource<'_> {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
     }
-    let header = VgsHeader::decode(&bytes[..VGS_HEADER_LEN])?;
-    let footer = VgsFooter::decode(&bytes[bytes.len() - VGS_FOOTER_LEN..])?;
+
+    fn read_range(&mut self, offset: u64, len: u64) -> Result<Vec<u8>, PersistenceError> {
+        let end = offset
+            .checked_add(len)
+            .ok_or(ProtocolError::ArithmeticOverflow)?;
+        if end > self.len() {
+            return Err(ProtocolError::InvalidVgs(format!(
+                "range [{offset}, {end}) out of file bounds"
+            ))
+            .into());
+        }
+        let start_usize = usize::try_from(offset)
+            .map_err(|_| ProtocolError::InvalidVgs("offset overflows usize".to_owned()))?;
+        let end_usize = usize::try_from(end)
+            .map_err(|_| ProtocolError::InvalidVgs("offset overflows usize".to_owned()))?;
+        let slice = self
+            .bytes
+            .get(start_usize..end_usize)
+            .ok_or_else(|| ProtocolError::InvalidVgs("range out of file bounds".to_owned()))?;
+        Ok(slice.to_vec())
+    }
+}
+
+struct FileSource {
+    path: PathBuf,
+    file: fs::File,
+    len: u64,
+}
+
+impl VgsSource for FileSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_range(&mut self, offset: u64, len: u64) -> Result<Vec<u8>, PersistenceError> {
+        let end = offset
+            .checked_add(len)
+            .ok_or(ProtocolError::ArithmeticOverflow)?;
+        if end > self.len {
+            return Err(ProtocolError::InvalidVgs(format!(
+                "range [{offset}, {end}) out of file bounds"
+            ))
+            .into());
+        }
+        let len_usize = usize::try_from(len)
+            .map_err(|_| ProtocolError::InvalidVgs("range length overflows usize".to_owned()))?;
+        let mut buf = vec![0u8; len_usize];
+        self.file
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| PersistenceError::io(&self.path, e))?;
+        self.file
+            .read_exact(&mut buf)
+            .map_err(|e| PersistenceError::io(&self.path, e))?;
+        Ok(buf)
+    }
+}
+
+fn validate_vgs_source<S: VgsSource>(
+    source: &mut S,
+    limits: &VgsLimits,
+) -> Result<ValidatedVgs, PersistenceError> {
+    let file_len = source.len();
+    if file_len < (VGS_HEADER_LEN + VGS_FOOTER_LEN) as u64 {
+        return Err(
+            ProtocolError::InvalidVgs(format!(".vgs file too short: {file_len} bytes")).into(),
+        );
+    }
+    let header_bytes = source.read_range(0, VGS_HEADER_LEN as u64)?;
+    let header = VgsHeader::decode(&header_bytes)?;
+    let footer_bytes =
+        source.read_range(file_len - VGS_FOOTER_LEN as u64, VGS_FOOTER_LEN as u64)?;
+    let footer = VgsFooter::decode(&footer_bytes)?;
     if footer.total_file_length != file_len {
         return Err(ProtocolError::InvalidVgs(format!(
             "footer total_file_length {} != file size {file_len}",
@@ -341,17 +731,8 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
         )
         .into());
     }
-    let index_start_usize = usize::try_from(footer.index_offset)
-        .map_err(|_| ProtocolError::InvalidVgs("index offset overflows usize".to_owned()))?;
-    let index_len_usize = usize::try_from(footer.index_length)
-        .map_err(|_| ProtocolError::InvalidVgs("index length overflows usize".to_owned()))?;
-    let index_end_usize = index_start_usize
-        .checked_add(index_len_usize)
-        .ok_or(ProtocolError::ArithmeticOverflow)?;
-    let index_slice = bytes
-        .get(index_start_usize..index_end_usize)
-        .ok_or_else(|| ProtocolError::InvalidVgs("index out of file bounds".to_owned()))?;
-    let actual_index_digest = Digest::from_bytes(*blake3::hash(index_slice).as_bytes());
+    let index_bytes = source.read_range(footer.index_offset, footer.index_length)?;
+    let actual_index_digest = Digest::from_bytes(*blake3::hash(&index_bytes).as_bytes());
     if actual_index_digest != footer.index_digest {
         return Err(ProtocolError::InvalidVgs(format!(
             "VGIX digest mismatch: footer {}, actual {actual_index_digest}",
@@ -359,12 +740,14 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
         ))
         .into());
     }
-    let index = VgsIndex::decode(index_slice, limits)?;
+    let index = VgsIndex::decode(&index_bytes, limits)?;
     if index.roots.is_empty() {
         return Err(ProtocolError::InvalidVgs("VGIX contains no roots".to_owned()).into());
     }
 
     // Bounds and non-overlap of record ranges.
+    let max_record_bytes =
+        (VGO_HEADER_LEN as u64).saturating_add(limits.object.max_compressed_bytes);
     let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(index.entries.len());
     for entry in &index.entries {
         if entry.record_length < VGO_HEADER_LEN as u64 {
@@ -373,6 +756,13 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
                 entry.digest
             ))
             .into());
+        }
+        if entry.record_length > max_record_bytes {
+            return Err(PersistenceError::SizeLimitExceeded {
+                context: ".vgs record bytes",
+                actual: entry.record_length,
+                limit: max_record_bytes,
+            });
         }
         let end = entry
             .offset
@@ -406,14 +796,8 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
     let mut objects: BTreeMap<Digest, VgsObject> = BTreeMap::new();
     let mut total_decompressed = 0u64;
     for entry in &index.entries {
-        let start = usize::try_from(entry.offset)
-            .map_err(|_| ProtocolError::InvalidVgs("record offset overflows usize".to_owned()))?;
-        let end = usize::try_from(entry.offset + entry.record_length)
-            .map_err(|_| ProtocolError::InvalidVgs("record end overflows usize".to_owned()))?;
-        let record = bytes
-            .get(start..end)
-            .ok_or_else(|| ProtocolError::InvalidVgs("record out of file bounds".to_owned()))?;
-        let object = decode_vgo_bytes(record, &entry.digest, &cas_limits)?;
+        let record = source.read_range(entry.offset, entry.record_length)?;
+        let object = decode_vgo_bytes(&record, &entry.digest, &cas_limits)?;
         if object.stored_bytes != entry.record_length {
             return Err(ProtocolError::InvalidVgs(format!(
                 "record length mismatch for {}",

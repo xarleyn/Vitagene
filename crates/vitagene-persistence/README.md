@@ -1,6 +1,8 @@
 # vitagene-persistence
 
-**Слой:** L5 · **Статус:** реализовано (P0 + P1 core, базовый `.vgs`; P2–P4 впереди)
+**Слой:** L5 · **Статус:** P0/P1 core + компоненты P2–P4
+(retention/quota, GC/leases/recovery, health/prune, `.vgs` import, crash-injection
+тесты, perf-пример); живая интеграция с Simulation/scheduler — отдельно.
 
 Долговременное хранение миров, checkpoint-ы и ветвление.
 
@@ -22,3 +24,167 @@
 Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md),
 [docs/protocol/save-format-v1.md](../../docs/protocol/save-format-v1.md),
 [ADR-0005](../../docs/adr/0005-persistence-cas-and-vgs.md).
+
+## Реализованные API (P0–P4)
+
+### CAS, каталог, репозиторий (P0/P1)
+
+- `CasStore::{put_raw, get_object, get_payload, get_checked, inspect_header, raw_object_bytes}`
+  — `.vgo` v1 + Zstd, лимиты `CasLimits` (raw/compressed/window), no-clobber publish.
+- `Catalog` — SQLite WAL/synchronous FULL, schema v1 (`CATALOG_SCHEMA_VERSION`),
+  атомарный `commit` с CAS head, теги/пины/ветки/leases.
+- `WorldRepository::{open, open_with_limits, open_with_config, open_in_root}`,
+  `commit_snapshot`, `load_checkpoint`, `load_checkpoint_detailed`, `load_manifest`,
+  `list_checkpoints`, `branch_head`, `list_branches`, `create_branch`, tags/pins,
+  `verify(quick | full)`.
+- `CommitRequest::{manual, autosave}` + builder-методы (reasons, parent, pinned,
+  tags, compression, generation metrics, journal cursor, `created_at` override для
+  детерминированных тестов).
+
+### Retention и квоты (P2)
+
+- `RetentionPolicy` (defaults §7): последние 10 autosave на ветку; часовые за 24 ч,
+  дневные за 7 дней, недельные за 4 недели (по одному newest на bucket, union);
+  до 20 незакреплённых milestone на ветку; `protect_tagged` (default true).
+- `WorldRepository::{plan_retention, apply_retention(policy, now_unix, dry_run)}`
+  → `RetentionPlan`/`RetentionReport`: решения по каждому committed checkpoint,
+  `prune_candidates`, `protected_excess` (pins/heads/fork roots/tags сверх правил),
+  `usage`/`usage_after`. Pruned checkpoint-ы помечаются статусом `pruned`
+  (лёгкие метаданные/tags сохраняются), объекты становятся кандидатами GC.
+- `RepoLimits { soft_quota_bytes, hard_quota_bytes }` (default 10 GiB / 12 GiB),
+  `set_repo_limits`, `repo_limits`.
+- `storage_usage()` → `StorageUsage`: `logical_bytes`, `unique_raw_bytes`,
+  `shared_bytes`, `physical_object_bytes`, `catalog_bytes`, `staging_bytes`,
+  `overhead_bytes`, `physical_bytes`, `object_count`, `checkpoint_count`,
+  `pruned_checkpoint_count`, `dedup_ratio` (logical/unique raw),
+  `storage_ratio`, `pressure` (`Ok` / `SoftExceeded` / `HardExceeded`).
+- Жёсткая квота проверяется в `commit_snapshot` и `import_validated_vgs` после
+  публикации объектов, до каталожной транзакции; при превышении возвращается
+  `PersistenceError::QuotaExceeded`, новые объекты этого вызова откатываются
+  (best-effort), предыдущий head остаётся валидным. Защищённые данные (pins и
+  т.п.) никогда не удаляются автоматически; превышение отражается в
+  `protected_excess` и `StorageUsage::pressure`.
+
+### GC, leases, staging и crash recovery (P2)
+
+- Leases: `LeaseId`, `Lease`, `Catalog`/`WorldRepository::{acquire_lease,
+  acquire_lease_until, renew_lease, renew_lease_until, release_lease,
+  list_leases, active_leases, expire_leases}`. Любой активный lease
+  консервативно трактует все CAS-объекты как помеченные (read/write guard
+  репозитория); просроченные leases игнорируются GC и чистятся
+  `expire_leases(now)`.
+- `GcOptions { now_unix, grace_period_secs (default 24h), staging_max_age_secs
+  (default 24h), clean_staging }`;
+  `gc_plan`, `gc_dry_run`, `gc_apply`, `gc(options, dry_run)`.
+  Mark roots: все committed checkpoints, pinned/tagged checkpoints, heads и
+  fork checkpoints веток, плюс транзитивный обход манифестов и
+  `checkpoint_objects`. Sweep — только unmarked `.vgo` старше grace (mtime);
+  `grace_period_secs <= 0` — немедленно. Dry-run не мутирует. При удалении
+  объекта удаляются его unreferenced catalog-строки (`objects`,
+  `checkpoint_objects` от pruned checkpoint-ов). Отсутствующие/повреждённые
+  объекты из mark-замыкания отражаются в плане (`missing_referenced_objects`,
+  `corrupt_referenced_objects`).
+- `cleanup_staging(max_age_secs, now_unix, dry_run)` — очистка stale-файлов
+  `staging/`.
+- `recover()` / `recover_with(&RecoveryOptions)` — проверка целостности
+  каталога/head-ов, отчёт `missing_objects`/`corrupt_objects`, очистка stale
+  staging (если не dry-run), `BranchRecovery` с `head_healthy`/`proposed_head`
+  и `proposed_last_good_checkpoint`. Head-ы не меняются и альтернативный
+  checkpoint не загружается молча.
+- Консервативная блокировка GC: `<world>/locks/gc.lock` через `create_new`
+  (+ in-process `writer_lock`). Второй GC/cleanup получает
+  `PersistenceError::RepositoryLocked`. Файл снимается RAII при успехе/ошибке;
+  после crash процесса его нужно удалить вручную, убедившись, что GC не идёт.
+
+### Health и удаление checkpoint-ов (P2)
+
+- `WorldRepository::{delete_checkpoint, prune_checkpoint, delete_checkpoints}` —
+  отказ (`CheckpointProtected`) для pinned, branch head, fork checkpoint;
+  `CheckpointNotFound`/`CheckpointPruned` для отсутствующих/уже удалённых.
+  Удаление мягкое (status `pruned`), объекты становятся GC-кандидатами.
+- `verify_checkpoint(id)` → `CheckpointHealth`: статус, наличие/валидность
+  манифеста, state hash, проверка всех достижимых секций (наличие, kind/schema,
+  hash, размеры в каталоге), списки missing/corrupt/issues. `verify(quick/full)`
+  сохраняет прежнюю сигнатуру/семантику и пропускает pruned checkpoint-ы.
+
+### Portable `.vgs` export/import (P3)
+
+- `export_vgs` / `WorldRepository::export_vgs` — без изменений контракта.
+- `VgsImportOptions { collision_policy, head_policy, compression_level, limits,
+  created_at }` + builder-методы; `ImportCollisionPolicy::{FailOnConflict
+  (default), SkipIdentical}`, `ImportHeadPolicy::{NeverOverwrite (default),
+  FillEmpty, ReplaceHead}`.
+- `WorldRepository::{import_vgs, import_vgs_bytes, import_validated_vgs}` и
+  free-функция `import_vgs` → `VgsImportSummary`. Валидация контейнера
+  выполняется до мутаций; объекты stag-ятся в CAS с проверкой digest;
+  каталог (world/branches/checkpoints/objects/closure/heads) регистрируется
+  одной SQLite `IMMEDIATE` транзакцией. Исходные manifest/checkpoint ID и
+  state hash сохраняются. При ошибке до/во время каталожной транзакции
+  каталог не меняется, созданные этим вызовом объекты откатываются
+  best-effort (при crash могут остаться orphan-объекты для GC). Существующий
+  head ветки не перезаписывается без явного `ImportHeadPolicy::ReplaceHead`.
+  Отсутствующий в контейнере/каталоге parent обнуляется в catalog `parent_id`
+  (манифест сохраняет исходную ссылку).
+- Streaming reader: `read_vgs_file` читает контейнер через `seek` + чтение
+  записей по offset (без полной копии файла-контейнера в памяти), но
+  `ValidatedVgs` всё ещё материализует payload-ы для проверки замыкания и
+  state hash.
+
+## Лимиты и значения по умолчанию
+
+- `.vgo`: raw ≤ 64 MiB, compressed ≤ 64 MiB, Zstd window log ≤ 26 (64 MiB);
+  автосейв Zstd level 3, ручной/импорт level 6; переопределяется явно.
+- `.vgs`: `VgsLimits::default()` — roots ≤ 1024, entries ≤ 1_000_000,
+  total decompressed ≤ 8 GiB, container ≤ 8 GiB, object limits как у `.vgo`.
+- Retention: константы `DEFAULT_*` в `retention.rs` (10 autosaves, 24h/1h, 7d/1d,
+  4w/1w, 20 milestones, `protect_tagged=true`).
+- Quotas: `DEFAULT_SOFT_QUOTA_BYTES = 10 GiB`, `DEFAULT_HARD_QUOTA_BYTES = 12 GiB`;
+  резерв роста каталога при commit/import: `CATALOG_COMMIT_RESERVATION_BASE_BYTES
+  = 4096` + `CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES = 256` на объект.
+- GC grace / stale staging: 24h (`DEFAULT_GC_GRACE_PERIOD_SECS`,
+  `DEFAULT_STAGING_MAX_AGE_SECS`).
+- Время в catalog/retention/GC — Unix seconds (`i64`), `CommitRequest::with_created_at_unix`
+  и `*Options::now_unix` позволяют детерминированные тесты.
+
+## Тесты и замеры
+
+- `tests/repository.rs`, `tests/golden_fixtures.rs`, `tests/vgs.rs` — P0/P1 и
+  базовый `.vgs` (сохранены без изменения контракта).
+- `tests/retention_quota.rs` — union/retention, protections/protected_excess,
+  dry-run/apply, usage/dedup, hard quota rejection, защита pins.
+- `tests/gc_recovery.rs` — mark/sweep, grace, shared objects, lease lifecycle,
+  lock-file, staging cleanup, recover missing/corrupt.
+- `tests/import_crash.rs` — `.vgs` import roundtrip/collisions/limits/quota,
+  delete protections, per-checkpoint health, crash-injection до/после
+  публикации/манифеста/каталожной транзакции.
+- Perf smoke (ignored/manual):
+  `cargo run -p vitagene-persistence --release --example persistence_perf -- --pages 10000`
+  (пример поддерживает 10k/100k страниц; в debug-прогоне 10k страниц/20 013
+  объектов на Windows commit занял ~148 с из-за синхронного fsync на каждый
+  объект, load ~1.3 с, verify_checkpoint ~1.3 с, GC ~2.2 с; это измерение
+  reference-пути, не обещание производительности).
+
+## Оставшиеся пробелы (P2–P4)
+
+- Нет scheduler checkpoint barrier и живой интеграции `Simulation::capture/restore`
+  (крейт работает с snapshot DTO/фикстурами; интеграция — отдельная задача).
+- Нет асинхронной очереди capture, backpressure, прогресса сохранения и
+  ограниченной памяти при capture; commit синхронный и делает fsync на каждый
+  новый объект (главный вклад в latency больших checkpoint-ов).
+- Milestone-детекторы/пороговые триггеры и replay-журнал/миграции DTO не входят
+  в этот крейт (см. `vitagene-replay`/протокол); replay/parquet-экспорт
+  аналитики не реализованы здесь.
+- XOR-дельты (опциональная фаза 2) не реализованы — только полные `.vgo`.
+- Полностью потоковый импорт без материализации payload-ов в памяти не сделан.
+- `recover()` сообщает и предлагает последний здоровый checkpoint, но не
+  перестраивает каталог из манифестов и не исправляет head автоматически;
+  live backup каталога через SQLite backup API не обёрнут.
+- GC полагается на mtime для grace; каталог не хранит `added_at`. Lock-файл GC
+  после crash процесса требует ручного снятия; multi-process координация
+  писателей ограничена CAS + SQLite + GC lock, читатели должны брать lease.
+- Квота считает фактический `physical_bytes` (объекты + catalog/WAL/SHM +
+  staging) после записи объектов, с консервативным резервом на рост каталога;
+  точная оценка будущего размера SQLite-страниц не делается.
+- Unreferenced entry-объекты в `.vgs` (если контейнер содержит лишние записи)
+  stag-ятся в CAS, но не попадают в `objects` каталога и убираются GC как
+  orphan-объекты после grace.

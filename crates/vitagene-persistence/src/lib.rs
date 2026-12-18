@@ -9,20 +9,39 @@
 pub mod cas;
 pub mod catalog;
 pub mod error;
+pub mod gc;
 pub mod repository;
+pub mod retention;
 pub mod vgs;
 
 pub use cas::{
     CasLimits, CasStore, DEFAULT_AUTOSAVE_COMPRESSION_LEVEL, DEFAULT_MANUAL_COMPRESSION_LEVEL,
     PutOutcome, StoredHeader, StoredObject, decode_vgo_bytes,
 };
-pub use catalog::{CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CheckpointStatus};
+pub use catalog::{
+    CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CheckpointStatus, ImportCollisionPolicy,
+    ImportHeadPolicy, Lease, LeaseId,
+};
 pub use error::PersistenceError;
+pub use gc::{
+    BranchRecovery, DEFAULT_GC_GRACE_PERIOD_SECS, DEFAULT_STAGING_MAX_AGE_SECS, GC_LOCK_FILENAME,
+    GcObjectCandidate, GcOptions, GcPlan, GcReport, RecoveryOptions, RecoveryReport,
+    StagingCleanupReport, StagingFileCandidate,
+};
 pub use repository::{
-    BranchInfo, CheckpointFilter, CheckpointState, CheckpointSummary, CommitRequest, CorruptObject,
-    LoadedCheckpoint, VerifyReport, WorldRepository,
+    BranchInfo, CheckpointFilter, CheckpointHealth, CheckpointState, CheckpointSummary,
+    CommitRequest, CorruptObject, LoadedCheckpoint, VerifyReport, WorldRepository,
+};
+pub use retention::{
+    CATALOG_COMMIT_RESERVATION_BASE_BYTES, CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES,
+    DEFAULT_DAILY_BUCKET_SECS, DEFAULT_DAILY_WINDOW_SECS, DEFAULT_HARD_QUOTA_BYTES,
+    DEFAULT_HOURLY_BUCKET_SECS, DEFAULT_HOURLY_WINDOW_SECS, DEFAULT_LATEST_AUTOSAVES_PER_BRANCH,
+    DEFAULT_MAX_UNPINNED_MILESTONES_PER_BRANCH, DEFAULT_SOFT_QUOTA_BYTES,
+    DEFAULT_WEEKLY_BUCKET_SECS, DEFAULT_WEEKLY_WINDOW_SECS, ProtectedExcess, ProtectedExcessEntry,
+    ProtectionReason, QuotaPressure, RepoLimits, RetentionDecision, RetentionPlan, RetentionPolicy,
+    RetentionReport, RetentionRule, StorageUsage,
 };
 pub use vgs::{
-    ValidatedVgs, VgsCasImportSummary, VgsExportSummary, VgsObject, export_vgs, read_vgs_bytes,
-    read_vgs_file,
+    ValidatedVgs, VgsCasImportSummary, VgsExportSummary, VgsImportOptions, VgsImportSummary,
+    VgsObject, export_vgs, import_vgs, read_vgs_bytes, read_vgs_file,
 };
