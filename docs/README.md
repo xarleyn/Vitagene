@@ -25,6 +25,7 @@
 | 14 | [14-nexus-decisions.md](14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, что отложено/отклонено, карта N0–N10 → этапы |
 | 15 | [15-synapse-decisions.md](15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, аудит чисел и анти-цели |
 | 16 | [16-game-modes-and-scenarios.md](16-game-modes-and-scenarios.md) | Игровые режимы (9 из `01-vision`), Mode vs Scenario vs WorldConfig, онбординг без подыгрывания, связь с этапами 6–9 |
+| 17 | [17-benchmark-harness.md](17-benchmark-harness.md) | Criterion-харнесс `vitagene-bench`, JSON-схема `vitagene.bench-report` v1, baseline и ограничения |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
