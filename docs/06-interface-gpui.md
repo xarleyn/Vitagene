@@ -451,12 +451,18 @@ DisassembleGenome/GetCapabilities`, Inspector на `GetCell` с
 явные visual modes и CPU RenderImage heatmap-путь полей (при пустых
 `field_tiles`/отсутствии данных — честные `Unavailable`), а также UX-оболочка:
 wizard 9 режимов, onboarding, EN/RU i18n, accessibility baseline, UiSession,
-Command Palette и Settings. Ещё не подключены: Save/Restore/Fork (хостовая
-интеграция VIT-53 и desktop UI), Genome Editor/Lab apply, v2-интервенции
-(VIT-65), Timeline/Event Log/World Browser/Lineage/Analytics/Milestones UI,
-host-исполнение v2-запросов GetField/GetCellVm/GetLineage/GetAnalytics/
-GetMilestones (DTO определены в VIT-54); `GetCell` во время Running
-обновляется с троттлингом и помечается как периодический refresh.
+Command Palette и Settings. Инспектор разбит на сворачиваемые группы с
+персистентным состоянием в `UiSession` (`InspectorSectionState`), selection
+идёт по identity `(world/epoch, branch, cell_id)` и перепривязывается к
+каждому принятому кадру (LIVE без 30 Гц-мерцания); `GetCell` во время Running
+обновляется с троттлингом `CELL_DETAILS_REFRESH_TICKS = 30` и помечается как
+периодический refresh; UI-коалесцинг кадров не считается `FrameGap`, а
+баннер уведомлений авто-скрывается через 5 секунд. Ещё не подключены:
+Save/Restore/Fork (хостовая интеграция VIT-53 и desktop UI), Genome
+Editor/Lab apply, v2-интервенции (VIT-65), Timeline/Event Log/World
+Browser/Lineage/Analytics/Milestones UI, host-исполнение v2-запросов
+GetField/GetCellVm/GetLineage/GetAnalytics/GetMilestones (DTO определены в
+VIT-54).
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
