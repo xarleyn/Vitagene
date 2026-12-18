@@ -1,2 +1,20 @@
-//! Vitagene world subsystem.
+//! Vitagene world state: chunks, field buffers, flow field, and spatial index.
+//!
+//! All authoritative coordinates, field values, and flow vectors use Q16.16
+//! fixed point from `vitagene-core`. The crate is headless and contains no
+//! species or organism behavior types.
+
 #![forbid(unsafe_code)]
+
+mod config;
+mod field;
+mod spatial;
+mod world;
+
+pub use config::{
+    Boundary, ChunkCells, ChunkIter, ChunkRect, DEFAULT_CHUNK_SIZE, DEFAULT_HEIGHT_CELLS,
+    DEFAULT_WIDTH_CELLS, MAX_SPATIAL_BUCKETS, WorldConfig, WorldConfigError,
+};
+pub use field::{FieldChannel, FieldError, FieldStorage, FlowField};
+pub use spatial::{SpatialError, SpatialIndex};
+pub use world::{World, WorldError};

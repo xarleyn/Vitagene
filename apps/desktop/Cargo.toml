@@ -9,3 +9,4 @@ publish.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 vitagene-core.workspace = true
+vitagene-render.workspace = true

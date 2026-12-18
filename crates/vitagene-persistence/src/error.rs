@@ -1,0 +1,119 @@
+//! Typed persistence errors.
+
+use std::io;
+use std::path::PathBuf;
+
+use thiserror::Error;
+use vitagene_protocol::{BranchId, CheckpointId, Digest, ObjectKind, ProtocolError, WorldId};
+
+/// Errors returned by the CAS store, catalog and checkpoint repository.
+#[derive(Debug, Error)]
+pub enum PersistenceError {
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("Zstandard compression failed: {0}")]
+    Compression(String),
+
+    #[error("Zstandard decompression failed: {0}")]
+    Decompression(String),
+
+    #[error("size limit exceeded for {context}: {actual} > {limit}")]
+    SizeLimitExceeded {
+        context: &'static str,
+        actual: u64,
+        limit: u64,
+    },
+
+    #[error("object {digest} not found")]
+    ObjectNotFound { digest: Digest },
+
+    #[error("object {digest} is corrupt: {reason}")]
+    CorruptObject { digest: Digest, reason: String },
+
+    #[error("cannot overwrite existing object {digest}: {reason}")]
+    ImmutableObjectConflict { digest: Digest, reason: String },
+
+    #[error("manifest digest mismatch: expected {expected}, computed {actual}")]
+    ManifestDigestMismatch {
+        expected: CheckpointId,
+        actual: CheckpointId,
+    },
+
+    #[error("state hash mismatch: expected {expected}, computed {actual}")]
+    StateHashMismatch { expected: Digest, actual: Digest },
+
+    #[error("checkpoint {id} not found")]
+    CheckpointNotFound { id: CheckpointId },
+
+    #[error("checkpoint {id} is pruned")]
+    CheckpointPruned { id: CheckpointId },
+
+    #[error("branch {branch_id} not found")]
+    BranchNotFound { branch_id: BranchId },
+
+    #[error("world mismatch: catalog has {expected}, got {actual}")]
+    WorldMismatch { expected: WorldId, actual: WorldId },
+
+    #[error("stale head for branch {branch_id}: expected {expected:?}, actual {actual:?}")]
+    StaleHead {
+        branch_id: BranchId,
+        expected: Option<CheckpointId>,
+        actual: Option<CheckpointId>,
+    },
+
+    #[error(
+        "object kind/schema mismatch for {digest}: expected {expected_kind} v{expected_schema}, found {found_kind} v{found_schema}"
+    )]
+    ObjectMetadataMismatch {
+        digest: Digest,
+        expected_kind: ObjectKind,
+        expected_schema: u16,
+        found_kind: ObjectKind,
+        found_schema: u16,
+    },
+
+    #[error("catalog database error: {0}")]
+    Catalog(#[from] rusqlite::Error),
+
+    #[error("catalog integrity error: {0}")]
+    InvalidCatalogData(String),
+
+    #[error("unsupported catalog schema version: {0}")]
+    UnsupportedCatalogVersion(i64),
+
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+
+    #[error("invalid tag: {0}")]
+    InvalidTag(String),
+
+    #[error("value out of range: {0}")]
+    ValueOutOfRange(&'static str),
+
+    #[error("internal lock poisoned")]
+    LockPoisoned,
+}
+
+impl PersistenceError {
+    pub fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self::Io {
+            path: path.into(),
+            source,
+        }
+    }
+
+    pub fn corrupt(digest: Digest, reason: impl Into<String>) -> Self {
+        Self::CorruptObject {
+            digest,
+            reason: reason.into(),
+        }
+    }
+}

@@ -1,8 +1,27 @@
 # vitagene-render
 
-**Слой:** L5 · **Статус:** заглушка (этап 0)
+**Слой:** L5 · **Статус:** реализовано ядро подготовки кадра (этап 3, вьюпорт этапа A по ADR-0004)
 
-Подготовка данных для отрисовки мира без привязки к UI.
+Подготовка данных для отрисовки мира без привязки к UI. Зависимостей нет
+(даже `vitagene-core` не требуется): вход — собственные Q16.16-снимки
+(`WorldSnapshot`/`WorldSnapshotLike`), выход — `ViewFrame`.
+
+## Публичный API
+
+- `Camera` — мир ↔ экран (мир: y вверх, экран: y вниз), `pan_by_screen_delta`,
+  `zoom_at_screen`/`zoom_by_steps` (якорь под курсором неподвижен),
+  `fit_bounds`, `visible_world_rect`.
+- `WorldSnapshot` / `WorldSnapshotLike` — `RenderCell` (Q16.16 мире/радиус/энергия),
+  `RenderBond` (Q16.16 сила), `RenderFieldLayer` (заготовка полей).
+- `build_view_frame(snapshot, camera, viewport, config)` и
+  `build_view_frame_interpolated(prev, current, alpha, camera, viewport, config)` —
+  culling по AABB, LOD `Near`/`Mid`/`Far`, детерминированный порядок по id,
+  экранные инстансы клеток/связей, `LodCounts`, `ViewFrame::pick`.
+- `LodConfig`, `LodTier`, `LodCounts`, `CellInstance`, `BondInstance`,
+  `FieldLayerView`, `PickHit`, `PickingIndex` (CPU-сетка на CSR).
+- `GlowAtlasSpec`, `Rgb8`, `GLOW_PALETTE`, `glow_atlas_rgba`, `glow_atlas_png`,
+  `encode_png_rgba` — атлас мягкого свечения (8 тайлов) и минимальный
+  PNG-энкодер без зависимостей.
 
 ## Ответственность
 

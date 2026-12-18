@@ -1,0 +1,638 @@
+//! Dense field storage and flow field buffers.
+//!
+//! Each scalar environment channel is stored as a dense row-major grid with
+//! explicit current and next buffers for double-buffered (Jacobi) updates.
+//! Authoritative values are fixed-point [`Fx`] integers; no floats are stored.
+
+use std::array;
+use std::fmt;
+
+use vitagene_core::{Fx, Vec2};
+
+/// Enumerated scalar environment channels.
+///
+/// Additional channels can be added in later versions; storage arrays are
+/// indexed by [`FieldChannel::index`] and have length [`FieldChannel::COUNT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FieldChannel {
+    Light,
+    Nutrients,
+    Temperature,
+    Toxins,
+    Oxygen,
+    CarbonDioxide,
+    Signal,
+}
+
+impl FieldChannel {
+    /// All scalar channels in stable index order.
+    pub const ALL: [FieldChannel; 7] = [
+        FieldChannel::Light,
+        FieldChannel::Nutrients,
+        FieldChannel::Temperature,
+        FieldChannel::Toxins,
+        FieldChannel::Oxygen,
+        FieldChannel::CarbonDioxide,
+        FieldChannel::Signal,
+    ];
+
+    /// Number of scalar channels.
+    pub const COUNT: usize = 7;
+
+    /// Stable index of the channel in `[0, COUNT)`.
+    pub const fn index(self) -> usize {
+        match self {
+            FieldChannel::Light => 0,
+            FieldChannel::Nutrients => 1,
+            FieldChannel::Temperature => 2,
+            FieldChannel::Toxins => 3,
+            FieldChannel::Oxygen => 4,
+            FieldChannel::CarbonDioxide => 5,
+            FieldChannel::Signal => 6,
+        }
+    }
+
+    /// Reconstructs a channel from its stable index.
+    pub const fn from_index(index: usize) -> Option<FieldChannel> {
+        match index {
+            0 => Some(FieldChannel::Light),
+            1 => Some(FieldChannel::Nutrients),
+            2 => Some(FieldChannel::Temperature),
+            3 => Some(FieldChannel::Toxins),
+            4 => Some(FieldChannel::Oxygen),
+            5 => Some(FieldChannel::CarbonDioxide),
+            6 => Some(FieldChannel::Signal),
+            _ => None,
+        }
+    }
+
+    /// Stable lowercase identifier (for logs, configuration, and snapshots).
+    pub const fn name(self) -> &'static str {
+        match self {
+            FieldChannel::Light => "light",
+            FieldChannel::Nutrients => "nutrients",
+            FieldChannel::Temperature => "temperature",
+            FieldChannel::Toxins => "toxins",
+            FieldChannel::Oxygen => "oxygen",
+            FieldChannel::CarbonDioxide => "carbon_dioxide",
+            FieldChannel::Signal => "signal",
+        }
+    }
+}
+
+impl fmt::Display for FieldChannel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Errors from field storage and flow field operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FieldError {
+    #[error("field dimensions must be non-zero")]
+    ZeroDimensions,
+    #[error("field grid is too large to allocate")]
+    GridTooLarge,
+    #[error("cell ({x}, {y}) is outside the field grid")]
+    OutOfBounds { x: u32, y: u32 },
+}
+
+fn validate_dims(width: u32, height: u32) -> Result<usize, FieldError> {
+    if width == 0 || height == 0 {
+        return Err(FieldError::ZeroDimensions);
+    }
+    let count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(FieldError::GridTooLarge)?;
+    // Every cell occupies at least 4 bytes in one buffer; Vec requires the
+    // byte length to stay within isize::MAX.
+    if count > (isize::MAX as usize) / 4 {
+        return Err(FieldError::GridTooLarge);
+    }
+    Ok(count)
+}
+
+/// Double-buffered dense storage for all scalar field channels.
+///
+/// Indexing is row-major (`index = y * width + x`). Reading uses the current
+/// buffer; chemistry writes into the next buffer and swaps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldStorage {
+    width: u32,
+    height: u32,
+    current: [Vec<Fx>; FieldChannel::COUNT],
+    next: [Vec<Fx>; FieldChannel::COUNT],
+}
+
+impl FieldStorage {
+    /// Allocates zero-filled current and next buffers for a `width x height` grid.
+    pub fn new(width: u32, height: u32) -> Result<Self, FieldError> {
+        let count = validate_dims(width, height)?;
+        let current = array::from_fn(|_| vec![Fx::ZERO; count]);
+        let next = array::from_fn(|_| vec![Fx::ZERO; count]);
+        Ok(Self {
+            width,
+            height,
+            current,
+            next,
+        })
+    }
+
+    /// Grid width in cells.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Grid height in cells.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Total number of cells.
+    pub fn cell_count(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    fn linear(&self, x: u32, y: u32) -> usize {
+        assert!(
+            x < self.width && y < self.height,
+            "field cell ({x}, {y}) is out of bounds ({} x {})",
+            self.width,
+            self.height
+        );
+        y as usize * self.width as usize + x as usize
+    }
+
+    fn linear_checked(&self, x: u32, y: u32) -> Result<usize, FieldError> {
+        if x < self.width && y < self.height {
+            Ok(y as usize * self.width as usize + x as usize)
+        } else {
+            Err(FieldError::OutOfBounds { x, y })
+        }
+    }
+
+    /// Returns the current value of a cell, or `None` if out of bounds.
+    pub fn try_get(&self, channel: FieldChannel, x: u32, y: u32) -> Option<Fx> {
+        let index = self.linear_checked(x, y).ok()?;
+        Some(self.current[channel.index()][index])
+    }
+
+    /// Returns the current value of a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn get(&self, channel: FieldChannel, x: u32, y: u32) -> Fx {
+        let index = self.linear(x, y);
+        self.current[channel.index()][index]
+    }
+
+    /// Returns the next-buffer value of a cell, or `None` if out of bounds.
+    pub fn try_get_next(&self, channel: FieldChannel, x: u32, y: u32) -> Option<Fx> {
+        let index = self.linear_checked(x, y).ok()?;
+        Some(self.next[channel.index()][index])
+    }
+
+    /// Returns the next-buffer value of a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn get_next(&self, channel: FieldChannel, x: u32, y: u32) -> Fx {
+        let index = self.linear(x, y);
+        self.next[channel.index()][index]
+    }
+
+    /// Sets the current-buffer value of a cell if in bounds.
+    pub fn try_set(
+        &mut self,
+        channel: FieldChannel,
+        x: u32,
+        y: u32,
+        value: Fx,
+    ) -> Result<(), FieldError> {
+        let index = self.linear_checked(x, y)?;
+        self.current[channel.index()][index] = value;
+        Ok(())
+    }
+
+    /// Sets the current-buffer value of a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn set(&mut self, channel: FieldChannel, x: u32, y: u32, value: Fx) {
+        let index = self.linear(x, y);
+        self.current[channel.index()][index] = value;
+    }
+
+    /// Sets the next-buffer value of a cell if in bounds.
+    pub fn try_set_next(
+        &mut self,
+        channel: FieldChannel,
+        x: u32,
+        y: u32,
+        value: Fx,
+    ) -> Result<(), FieldError> {
+        let index = self.linear_checked(x, y)?;
+        self.next[channel.index()][index] = value;
+        Ok(())
+    }
+
+    /// Sets the next-buffer value of a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn set_next(&mut self, channel: FieldChannel, x: u32, y: u32, value: Fx) {
+        let index = self.linear(x, y);
+        self.next[channel.index()][index] = value;
+    }
+
+    /// Current-buffer slice for a channel in row-major order.
+    pub fn current(&self, channel: FieldChannel) -> &[Fx] {
+        &self.current[channel.index()]
+    }
+
+    /// Mutable current-buffer slice for a channel.
+    pub fn current_mut(&mut self, channel: FieldChannel) -> &mut [Fx] {
+        &mut self.current[channel.index()]
+    }
+
+    /// Next-buffer slice for a channel in row-major order.
+    pub fn next(&self, channel: FieldChannel) -> &[Fx] {
+        &self.next[channel.index()]
+    }
+
+    /// Mutable next-buffer slice for a channel.
+    pub fn next_mut(&mut self, channel: FieldChannel) -> &mut [Fx] {
+        &mut self.next[channel.index()]
+    }
+
+    /// Returns the current and next slices for a channel simultaneously.
+    pub fn current_and_next_mut(&mut self, channel: FieldChannel) -> (&[Fx], &mut [Fx]) {
+        let index = channel.index();
+        let Self { current, next, .. } = self;
+        (&current[index], &mut next[index])
+    }
+
+    /// Fills both current and next buffers of a channel with `value`.
+    pub fn fill(&mut self, channel: FieldChannel, value: Fx) {
+        let index = channel.index();
+        self.current[index].fill(value);
+        self.next[index].fill(value);
+    }
+
+    /// Fills both buffers of every channel with `value`.
+    pub fn fill_all(&mut self, value: Fx) {
+        for channel in FieldChannel::ALL {
+            self.fill(channel, value);
+        }
+    }
+
+    /// Clears both buffers of every channel to zero.
+    pub fn clear(&mut self) {
+        self.fill_all(Fx::ZERO);
+    }
+
+    /// Copies the current buffer into the next buffer for one channel.
+    pub fn copy_current_to_next_channel(&mut self, channel: FieldChannel) {
+        let index = channel.index();
+        self.next[index].copy_from_slice(&self.current[index]);
+    }
+
+    /// Copies the current buffer into the next buffer for all channels.
+    pub fn copy_current_to_next(&mut self) {
+        for channel in FieldChannel::ALL {
+            self.copy_current_to_next_channel(channel);
+        }
+    }
+
+    /// Swaps current and next buffers for one channel.
+    pub fn swap_channel(&mut self, channel: FieldChannel) {
+        let index = channel.index();
+        std::mem::swap(&mut self.current[index], &mut self.next[index]);
+    }
+
+    /// Swaps current and next buffers for all channels.
+    pub fn swap_buffers(&mut self) {
+        for channel in FieldChannel::ALL {
+            self.swap_channel(channel);
+        }
+    }
+
+    /// Exact sum of the current buffer for one channel in raw Q16.16 units.
+    pub fn total_raw(&self, channel: FieldChannel) -> i64 {
+        self.current[channel.index()]
+            .iter()
+            .map(|value| value.raw() as i64)
+            .sum()
+    }
+
+    /// Exact sums of all channels' current buffers in raw Q16.16 units.
+    pub fn totals_raw(&self) -> [i64; FieldChannel::COUNT] {
+        array::from_fn(|index| {
+            self.current[index]
+                .iter()
+                .map(|value| value.raw() as i64)
+                .sum()
+        })
+    }
+
+    /// Resizes the grid, preserving overlapping current values by cell
+    /// coordinates. New cells are zero and the next buffer is reset to a copy
+    /// of the new current buffer.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), FieldError> {
+        let count = validate_dims(width, height)?;
+        let old_width = self.width as usize;
+        let old_height = self.height as usize;
+        let new_width = width as usize;
+        let new_height = height as usize;
+        let copy_width = old_width.min(new_width);
+        let copy_height = old_height.min(new_height);
+        for index in 0..FieldChannel::COUNT {
+            let mut new_current = vec![Fx::ZERO; count];
+            if copy_width > 0 && copy_height > 0 {
+                for y in 0..copy_height {
+                    let old_start = y * old_width;
+                    let new_start = y * new_width;
+                    new_current[new_start..new_start + copy_width]
+                        .copy_from_slice(&self.current[index][old_start..old_start + copy_width]);
+                }
+            }
+            let new_next = new_current.clone();
+            self.current[index] = new_current;
+            self.next[index] = new_next;
+        }
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+}
+
+/// Dense vector field used as the world flow/current map for advection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowField {
+    width: u32,
+    height: u32,
+    data: Vec<Vec2>,
+}
+
+impl FlowField {
+    /// Allocates a zero flow field for a `width x height` grid.
+    pub fn new(width: u32, height: u32) -> Result<Self, FieldError> {
+        let count = validate_dims(width, height)?;
+        Ok(Self {
+            width,
+            height,
+            data: vec![Vec2::ZERO; count],
+        })
+    }
+
+    /// Grid width in cells.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Grid height in cells.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Total number of cells.
+    pub fn cell_count(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    fn linear(&self, x: u32, y: u32) -> usize {
+        assert!(
+            x < self.width && y < self.height,
+            "flow cell ({x}, {y}) is out of bounds ({} x {})",
+            self.width,
+            self.height
+        );
+        y as usize * self.width as usize + x as usize
+    }
+
+    /// Returns the flow vector at a cell, or `None` if out of bounds.
+    pub fn try_get(&self, x: u32, y: u32) -> Option<Vec2> {
+        if x < self.width && y < self.height {
+            Some(self.data[y as usize * self.width as usize + x as usize])
+        } else {
+            None
+        }
+    }
+
+    /// Returns the flow vector at a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn get(&self, x: u32, y: u32) -> Vec2 {
+        let index = self.linear(x, y);
+        self.data[index]
+    }
+
+    /// Sets the flow vector at a cell if in bounds.
+    pub fn try_set(&mut self, x: u32, y: u32, value: Vec2) -> Result<(), FieldError> {
+        if x < self.width && y < self.height {
+            let index = y as usize * self.width as usize + x as usize;
+            self.data[index] = value;
+            Ok(())
+        } else {
+            Err(FieldError::OutOfBounds { x, y })
+        }
+    }
+
+    /// Sets the flow vector at a cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `(x, y)` is outside the grid.
+    pub fn set(&mut self, x: u32, y: u32, value: Vec2) {
+        let index = self.linear(x, y);
+        self.data[index] = value;
+    }
+
+    /// Fills every cell with the same flow vector.
+    pub fn fill(&mut self, value: Vec2) {
+        self.data.fill(value);
+    }
+
+    /// Row-major slice of all flow vectors.
+    pub fn data(&self) -> &[Vec2] {
+        &self.data
+    }
+
+    /// Mutable row-major slice of all flow vectors.
+    pub fn data_mut(&mut self) -> &mut [Vec2] {
+        &mut self.data
+    }
+
+    /// Resizes the flow field, preserving overlapping values and zero-filling
+    /// new cells.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), FieldError> {
+        let count = validate_dims(width, height)?;
+        let old_width = self.width as usize;
+        let old_height = self.height as usize;
+        let new_width = width as usize;
+        let new_height = height as usize;
+        let copy_width = old_width.min(new_width);
+        let copy_height = old_height.min(new_height);
+        let mut new_data = vec![Vec2::ZERO; count];
+        if copy_width > 0 && copy_height > 0 {
+            for y in 0..copy_height {
+                let old_start = y * old_width;
+                let new_start = y * new_width;
+                new_data[new_start..new_start + copy_width]
+                    .copy_from_slice(&self.data[old_start..old_start + copy_width]);
+            }
+        }
+        self.width = width;
+        self.height = height;
+        self.data = new_data;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [FieldChannel; FieldChannel::COUNT] = FieldChannel::ALL;
+
+    #[test]
+    fn channel_indices_names_and_roundtrip() {
+        assert_eq!(ALL.len(), FieldChannel::COUNT);
+        for (i, channel) in ALL.into_iter().enumerate() {
+            assert_eq!(channel.index(), i);
+            assert_eq!(FieldChannel::from_index(i), Some(channel));
+            assert_eq!(FieldChannel::from_index(u8::MAX as usize), None);
+            assert!(!channel.name().is_empty());
+        }
+        assert_eq!(FieldChannel::Light.name(), "light");
+        assert_eq!(FieldChannel::CarbonDioxide.to_string(), "carbon_dioxide");
+        let mut sorted = ALL;
+        sorted.sort();
+        assert_eq!(sorted, ALL);
+    }
+
+    #[test]
+    fn invalid_dimensions_are_rejected() {
+        assert_eq!(FieldStorage::new(0, 4), Err(FieldError::ZeroDimensions));
+        assert_eq!(FieldStorage::new(4, 0), Err(FieldError::ZeroDimensions));
+        assert_eq!(FlowField::new(0, 4), Err(FieldError::ZeroDimensions));
+    }
+
+    #[test]
+    fn get_set_and_bounds_checks() {
+        let mut storage = FieldStorage::new(3, 2).unwrap();
+        assert_eq!(storage.cell_count(), 6);
+        assert_eq!(storage.get(FieldChannel::Light, 2, 1), Fx::ZERO);
+        storage.set(FieldChannel::Light, 2, 1, Fx::from_int(7));
+        assert_eq!(storage.get(FieldChannel::Light, 2, 1), Fx::from_int(7));
+        assert_eq!(
+            storage.try_get(FieldChannel::Light, 2, 1),
+            Some(Fx::from_int(7))
+        );
+        assert_eq!(storage.try_get(FieldChannel::Light, 3, 1), None);
+        assert_eq!(storage.try_get(FieldChannel::Light, 2, 2), None);
+        assert_eq!(
+            storage.try_set(FieldChannel::Light, 3, 0, Fx::ONE),
+            Err(FieldError::OutOfBounds { x: 3, y: 0 })
+        );
+        // Channels are independent.
+        assert_eq!(storage.get(FieldChannel::Nutrients, 2, 1), Fx::ZERO);
+    }
+
+    #[test]
+    fn double_buffer_operations() {
+        let mut storage = FieldStorage::new(2, 2).unwrap();
+        storage.set(FieldChannel::Oxygen, 0, 0, Fx::ONE);
+        assert_eq!(storage.get_next(FieldChannel::Oxygen, 0, 0), Fx::ZERO);
+        storage.copy_current_to_next_channel(FieldChannel::Oxygen);
+        assert_eq!(storage.get_next(FieldChannel::Oxygen, 0, 0), Fx::ONE);
+        storage.set_next(FieldChannel::Oxygen, 1, 0, Fx::from_int(2));
+        assert_eq!(storage.get(FieldChannel::Oxygen, 1, 0), Fx::ZERO);
+        storage.swap_channel(FieldChannel::Oxygen);
+        assert_eq!(storage.get(FieldChannel::Oxygen, 1, 0), Fx::from_int(2));
+        assert_eq!(storage.get_next(FieldChannel::Oxygen, 1, 0), Fx::ZERO);
+        storage.swap_buffers();
+        assert_eq!(storage.get(FieldChannel::Oxygen, 1, 0), Fx::ZERO);
+        assert_eq!(
+            storage.get_next(FieldChannel::Oxygen, 1, 0),
+            Fx::from_int(2)
+        );
+    }
+
+    #[test]
+    fn fill_totals_and_mutable_slices() {
+        let mut storage = FieldStorage::new(2, 2).unwrap();
+        storage.fill(FieldChannel::Signal, Fx::from_int(3));
+        assert_eq!(storage.total_raw(FieldChannel::Signal), 4 * 3 * 65536);
+        assert_eq!(storage.totals_raw()[FieldChannel::Signal.index()], 786432);
+        assert_eq!(
+            storage.get_next(FieldChannel::Signal, 1, 1),
+            Fx::from_int(3)
+        );
+        storage.set(FieldChannel::Signal, 0, 0, Fx::from_raw(-65536));
+        assert_eq!(storage.total_raw(FieldChannel::Signal), 3 * 196608 - 65536);
+
+        let (current, next) = storage.current_and_next_mut(FieldChannel::Light);
+        assert_eq!(current.len(), 4);
+        assert_eq!(next.len(), 4);
+        storage.clear();
+        assert_eq!(storage.total_raw(FieldChannel::Signal), 0);
+    }
+
+    #[test]
+    fn resize_preserves_overlap_and_resets_next() {
+        let mut storage = FieldStorage::new(2, 2).unwrap();
+        storage.set(FieldChannel::Temperature, 0, 0, Fx::from_int(1));
+        storage.set(FieldChannel::Temperature, 1, 0, Fx::from_int(2));
+        storage.set(FieldChannel::Temperature, 0, 1, Fx::from_int(3));
+        storage.set(FieldChannel::Temperature, 1, 1, Fx::from_int(4));
+        storage.set_next(FieldChannel::Temperature, 0, 0, Fx::from_int(9));
+
+        storage.resize(3, 1).unwrap();
+        assert_eq!(storage.width(), 3);
+        assert_eq!(storage.height(), 1);
+        assert_eq!(
+            storage.get(FieldChannel::Temperature, 0, 0),
+            Fx::from_int(1)
+        );
+        assert_eq!(
+            storage.get(FieldChannel::Temperature, 1, 0),
+            Fx::from_int(2)
+        );
+        assert_eq!(storage.get(FieldChannel::Temperature, 2, 0), Fx::ZERO);
+        assert_eq!(
+            storage.get_next(FieldChannel::Temperature, 0, 0),
+            Fx::from_int(1)
+        );
+        assert_eq!(storage.get_next(FieldChannel::Temperature, 2, 0), Fx::ZERO);
+        assert_eq!(storage.resize(0, 1), Err(FieldError::ZeroDimensions));
+    }
+
+    #[test]
+    fn flow_field_set_get_fill_and_resize() {
+        let mut flow = FlowField::new(2, 2).unwrap();
+        assert_eq!(flow.get(0, 0), Vec2::ZERO);
+        let wind = Vec2::new(Fx::ONE, Fx::HALF);
+        flow.set(1, 1, wind);
+        assert_eq!(flow.try_get(1, 1), Some(wind));
+        assert_eq!(flow.try_get(2, 0), None);
+        assert_eq!(
+            flow.try_set(2, 0, wind),
+            Err(FieldError::OutOfBounds { x: 2, y: 0 })
+        );
+        flow.fill(Vec2::from_ints(1, 0));
+        assert_eq!(flow.get(0, 0), Vec2::from_ints(1, 0));
+        flow.set(0, 0, Vec2::from_ints(5, 6));
+        flow.resize(1, 2).unwrap();
+        assert_eq!(flow.width(), 1);
+        assert_eq!(flow.height(), 2);
+        assert_eq!(flow.get(0, 0), Vec2::from_ints(5, 6));
+        assert_eq!(flow.get(0, 1), Vec2::from_ints(1, 0));
+    }
+}

@@ -1,2 +1,39 @@
-//! Vitagene analytics subsystem.
+//! Vitagene analytics subsystem: pure observations, fixed-point population
+//! metrics, bounded time series, analytical species clustering and stateful
+//! milestone detectors.
+//!
+//! The crate depends only on `vitagene-core` identifiers and Q16.16
+//! fixed-point arithmetic. It is a pure library with no I/O and no floating
+//! point in stored metrics; all deterministic outputs use sorted vectors or
+//! `BTreeMap`s.
+
 #![forbid(unsafe_code)]
+
+mod metrics;
+mod milestones;
+mod observation;
+mod species;
+
+pub use metrics::{
+    DEFAULT_SAMPLE_INTERVAL_TICKS, MetricRow, MetricsTimeSeries, OrganismSizeStats,
+    PopulationMetrics,
+};
+pub use milestones::{
+    CategoryCaps, CooldownState, CrashDetectorState, DEFAULT_COOLDOWN_TICKS,
+    DEFAULT_CRASH_DROP_PERCENT, DEFAULT_CRASH_WINDOW_TICKS, DEFAULT_GENERATION_STEP,
+    DEFAULT_MULTICELLULAR_MIN_CELLS, DEFAULT_MULTICELLULAR_SUSTAIN_TICKS,
+    DEFAULT_NEW_LINEAGE_NOVELTY_THRESHOLD, DEFAULT_NEW_LINEAGE_PERSISTENCE_TICKS, DetectorConfig,
+    DetectorState, ExtinctionDetectorState, GenerationDetectorState, LineageNoveltyStreak,
+    MilestoneCategory, MilestoneDetector, MilestoneEvent, MilestoneMetrics, MilestoneReason,
+    MulticellularDetectorState, MulticellularObservation, MulticellularStreak,
+    NewLineageDetectorState, NewLineageObservation, ONCE_CAP,
+};
+pub use observation::{
+    CellObservation, FieldTotal, PopulationSample, WorldObservation, canonicalize_field_totals,
+};
+pub use species::{
+    DEFAULT_MAX_BEHAVIOR_FLAG_BIT_DELTA, DEFAULT_MAX_CELL_SIZE_DELTA, DEFAULT_MAX_ENERGY_DELTA,
+    DEFAULT_MAX_GENE_COUNT_DELTA, DEFAULT_MAX_GENOME_LENGTH_DELTA,
+    DEFAULT_MAX_INSTRUCTION_HASH_BIT_DELTA, GenomeSketch, PhenotypeSignature, SpeciesCluster,
+    SpeciesClustering, SpeciesObservation, SpeciesProfile, SpeciesThresholds, cluster_species,
+};
