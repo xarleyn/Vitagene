@@ -60,7 +60,9 @@ use vitagene_render::{
     compute_cell_visual, fixed_to_f32, genome_palette_slot, glow_atlas_png,
 };
 
-use accessibility::{ACCESSIBILITY_SPIKE, STATUS_CUES, cue_for_sim_state};
+use accessibility::{
+    ACCESSIBILITY_SPIKE, FOCUS_RING, MIN_HIT_AREA_PX, STATUS_CUES, cue_for_sim_state,
+};
 use command_palette::{
     PaletteAction, PaletteContext, PaletteEntry, build_palette_entries, filter_entries,
     visual_mode_key,
@@ -72,7 +74,7 @@ use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, format_speed,
 };
-use ui_session::{FocusIndicator, FocusRegion, Overlay, PanelId, UiSession};
+use ui_session::{FocusIndicator, FocusRegion, InspectorSection, Overlay, PanelId, UiSession};
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
 // Design tokens (docs/06-interface-gpui.md, section 6.6).
@@ -532,6 +534,12 @@ const DEBUGGER_UNAVAILABLE_ROWS: &[(&str, &str)] = &[
 const MAX_GENOME_PREVIEW_BYTES: usize = 96;
 const MAX_GENOME_INSTRUCTIONS_SHOWN: usize = 96;
 const MAX_TRACE_ENTRIES_SHOWN: usize = 64;
+/// Metric rows rendered by the selection details section.
+const SELECTION_METRIC_ROWS: usize = 6;
+/// Detail rows rendered by the GetCell section (query + seven fields).
+const GETCELL_DETAIL_FIELDS: usize = 8;
+/// Metric rows rendered by the static v1 unavailable block.
+const INSPECTOR_UNAVAILABLE_ROWS: usize = 4;
 const MAX_TRACE_PAGES_PER_REFRESH: u8 = 4;
 const TRACE_PAGE_LIMIT: u32 = 256;
 
@@ -1235,6 +1243,14 @@ impl VitageneDesktop {
 
     fn cycle_focus_region(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.ui.cycle_focus(forward);
+        if self.ui.focus.focused() == FocusRegion::Inspector {
+            let visible = self.visible_inspector_sections();
+            if !visible.contains(&self.ui.inspector_section_focus)
+                && let Some(first) = visible.first()
+            {
+                self.ui.inspector_section_focus = *first;
+            }
+        }
         cx.notify();
     }
 
@@ -1251,6 +1267,439 @@ impl VitageneDesktop {
     fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
         self.ui.toggle_reduced_motion();
         cx.notify();
+    }
+
+    // ----------------------------------------------------------------------
+    // Collapsible inspector sections
+    // ----------------------------------------------------------------------
+
+    fn show_unavailable_inspector_section(&self) -> bool {
+        self.selected_cell_id().is_none() || !self.ui.layout.is_collapsed(PanelId::LiveDebugger)
+    }
+
+    fn inspector_unavailable_item_count(&self) -> usize {
+        let mut count = 0;
+        if self.selected_cell_id().is_none() {
+            count += INSPECTOR_UNAVAILABLE_ROWS;
+        }
+        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+            count += DEBUGGER_UNAVAILABLE_ROWS.len();
+        }
+        count
+    }
+
+    /// Sections currently present in the inspector (layout/selection aware),
+    /// used for keyboard focus movement so hidden sections are skipped.
+    fn visible_inspector_sections(&self) -> Vec<InspectorSection> {
+        let mut sections = Vec::new();
+        if self.selected_cell_id().is_some() {
+            sections.push(InspectorSection::Selection);
+            sections.push(InspectorSection::GetCell);
+            sections.push(InspectorSection::SimFrame);
+        }
+        sections.push(InspectorSection::Camera);
+        sections.push(InspectorSection::FrameSource);
+        if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
+            sections.push(InspectorSection::VisualEncoding);
+            sections.push(InspectorSection::FieldOverlays);
+            sections.push(InspectorSection::Bonds);
+        }
+        if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
+            sections.push(InspectorSection::GenomeViewer);
+        }
+        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+            sections.push(InspectorSection::LiveDebugger);
+        }
+        if self.show_unavailable_inspector_section() {
+            sections.push(InspectorSection::Unavailable);
+        }
+        sections
+    }
+
+    fn toggle_inspector_section(&mut self, section: InspectorSection, cx: &mut Context<Self>) {
+        self.ui.inspector_section_focus = section;
+        self.ui.toggle_inspector_section(section);
+        cx.notify();
+    }
+
+    fn move_inspector_section_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let visible = self.visible_inspector_sections();
+        if visible.is_empty() {
+            return;
+        }
+        let current = visible
+            .iter()
+            .position(|section| *section == self.ui.inspector_section_focus);
+        let next = match (current, forward) {
+            (Some(index), true) => visible[(index + 1) % visible.len()],
+            (Some(index), false) => visible[(index + visible.len() - 1) % visible.len()],
+            (None, true) => visible[0],
+            (None, false) => visible[visible.len() - 1],
+        };
+        self.ui.inspector_section_focus = next;
+        cx.notify();
+    }
+
+    /// Compact, data-derived summary shown in a collapsed section header.
+    /// Never invents placeholder values when data is unavailable.
+    fn inspector_section_summary(&self, hud: &Hud, section: InspectorSection) -> String {
+        let lang = self.ui.language;
+        match section {
+            InspectorSection::Selection => {
+                if let Some(view) = &hud.selected {
+                    let energy_raw = view
+                        .details
+                        .as_ref()
+                        .map(|details| details.details.energy_q16_16)
+                        .unwrap_or(view.cell.energy_q16_16);
+                    let energy = format!("{:.3}", energy_raw as f32 / 65_536.0);
+                    tr_fmt(
+                        lang,
+                        "inspector.summary.selection",
+                        &[&SELECTION_METRIC_ROWS.to_string(), &energy],
+                    )
+                } else {
+                    tr(lang, "inspector.no_selection_title")
+                }
+            }
+            InspectorSection::GetCell => {
+                if let Some(view) = &hud.selected {
+                    if let Some(details) = &view.details {
+                        let key = if details.matches_current {
+                            "inspector.summary.getcell_live"
+                        } else {
+                            "inspector.summary.getcell_cached"
+                        };
+                        tr_fmt(lang, key, &[&GETCELL_DETAIL_FIELDS.to_string()])
+                    } else if let Some(pending) = &self.pending_cell_query {
+                        tr_fmt(
+                            lang,
+                            "inspector.summary.getcell_pending",
+                            &[
+                                &pending.attempt.to_string(),
+                                &MAX_CELL_QUERY_ATTEMPTS.to_string(),
+                            ],
+                        )
+                    } else if self.pending_cell_query_retry.is_some()
+                        || self.last_cell_query_error.is_some()
+                    {
+                        tr(lang, "inspector.summary.getcell_error")
+                    } else {
+                        tr(lang, "inspector.summary.getcell_unavailable")
+                    }
+                } else {
+                    tr(lang, "inspector.summary.getcell_unavailable")
+                }
+            }
+            InspectorSection::SimFrame => {
+                if let Some(view) = &hud.selected {
+                    tr_fmt(
+                        lang,
+                        "inspector.summary.simframe",
+                        &[
+                            &view.cell.kind.to_string(),
+                            &format!("{:04X}", view.cell.visual_flags),
+                            &view.bond_count.to_string(),
+                        ],
+                    )
+                } else {
+                    tr(lang, "inspector.no_selection_title")
+                }
+            }
+            InspectorSection::Camera => tr_fmt(
+                lang,
+                "inspector.summary.camera",
+                &[
+                    &format!("{:.2}", hud.zoom),
+                    &format!("{:+.1}", hud.center.x),
+                    &format!("{:+.1}", hud.center.y),
+                ],
+            ),
+            InspectorSection::FrameSource => {
+                let synthetic = hud.status.source_label == "SYNTHETIC DEMO";
+                let host = if synthetic {
+                    tr(lang, "inspector.host.synthetic")
+                } else {
+                    tr(lang, "inspector.host.real")
+                };
+                let live_cells = self
+                    .frames
+                    .current_frame
+                    .as_ref()
+                    .map(|frame| frame.summary.cell_count as usize)
+                    .unwrap_or(0);
+                tr_fmt(
+                    lang,
+                    "inspector.summary.frame_source",
+                    &[&host, &fmt_count(live_cells)],
+                )
+            }
+            InspectorSection::VisualEncoding => {
+                let mode = hud.color_mode;
+                let mode_text = format!("{} {}", mode.glyph(), tr(lang, visual_mode_key(mode)));
+                tr_fmt(
+                    lang,
+                    "inspector.summary.visual_encoding",
+                    &[&mode_text, &CELL_PALETTE_VERSION.to_string()],
+                )
+            }
+            InspectorSection::FieldOverlays => {
+                let overlays = &hud.field_overlay;
+                let availability = tr(
+                    lang,
+                    if overlays.available {
+                        "visual.available"
+                    } else {
+                        "visual.unavailable"
+                    },
+                );
+                tr_fmt(
+                    lang,
+                    "inspector.summary.field_overlays",
+                    &[
+                        &availability,
+                        &overlays.legends.len().to_string(),
+                        &overlays.max_layers.to_string(),
+                        &MAX_FIELD_OVERLAY_LAYERS.to_string(),
+                    ],
+                )
+            }
+            InspectorSection::Bonds => {
+                let bonds = &hud.bond_overlay;
+                let lines = bonds.availability.lines();
+                let available = lines
+                    .iter()
+                    .filter(|line| !line.contains("Unavailable"))
+                    .count();
+                tr_fmt(
+                    lang,
+                    "inspector.summary.bonds",
+                    &[
+                        &bonds.bond_count.to_string(),
+                        &available.to_string(),
+                        &lines.len().to_string(),
+                    ],
+                )
+            }
+            InspectorSection::GenomeViewer => {
+                let state = &self.genome_view;
+                if state.pending_genome_request.is_some()
+                    || state.pending_disassembly_request.is_some()
+                {
+                    tr(lang, "genome.pending")
+                } else if let Some(genome) = &state.genome {
+                    let digest = format!("{}…", short_hex(&genome.digest.to_hex(), 12));
+                    tr_fmt(
+                        lang,
+                        "inspector.summary.genome_loaded",
+                        &[&state.instructions.len().to_string(), &digest],
+                    )
+                } else {
+                    tr(lang, "inspector.summary.genome_none")
+                }
+            }
+            InspectorSection::LiveDebugger => {
+                let debug = &self.live_debugger;
+                tr_fmt(
+                    lang,
+                    "inspector.summary.live_debugger",
+                    &[
+                        debug.mode.label(),
+                        &debug.entries.len().to_string(),
+                        &debug.breakpoints.len().to_string(),
+                    ],
+                )
+            }
+            InspectorSection::Unavailable => tr_fmt(
+                lang,
+                "inspector.summary.unavailable",
+                &[&self.inspector_unavailable_item_count().to_string()],
+            ),
+        }
+    }
+
+    /// Critical notices are always rendered above the collapsible sections so
+    /// collapsing (or collapsing all) can never hide an active error.
+    fn inspector_critical_notices(&self, hud: &Hud) -> Vec<String> {
+        let mut notices = Vec::new();
+        if let Some(notice) = Self::bridge_error_notice(&hud.status) {
+            notices.push(notice);
+        }
+        if let Some(view) = &hud.selected
+            && let Some(error) = &view.query_error
+        {
+            notices.push(error.clone());
+        }
+        for error in [
+            self.genome_view.last_error.as_deref(),
+            self.live_debugger.last_error.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if error.starts_with('⚠') {
+                notices.push(error.to_string());
+            } else {
+                notices.push(format!("⚠ {error}"));
+            }
+        }
+        notices
+    }
+
+    fn inspector_section_toggle(
+        &self,
+        section: InspectorSection,
+        summary: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let lang = self.ui.language;
+        let expanded = !self.ui.is_inspector_section_collapsed(section);
+        let glyph = if expanded { "▾" } else { "▸" };
+        let state_label = tr(
+            lang,
+            if expanded {
+                "inspector.section.expanded"
+            } else {
+                "inspector.section.collapsed"
+            },
+        );
+        let focused = self.ui.focus.focused() == FocusRegion::Inspector
+            && self.ui.inspector_section_focus == section;
+        let mut header = div()
+            .id(section.toggle_id())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_h(px(MIN_HIT_AREA_PX))
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(if focused { FOCUS_RING.color } else { LINE }))
+            .bg(rgb(if focused { 0x0E2635 } else { PANEL_ALT }))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.toggle_inspector_section(section, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(CYAN))
+                                    .child(glyph),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(TEXT))
+                                    .child(tr(lang, section.label_key())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(state_label),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(summary),
+            );
+        if focused {
+            header = header.border_2();
+        }
+        header
+    }
+
+    fn inspector_section_with_body(
+        &self,
+        section: InspectorSection,
+        summary: String,
+        body: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let collapsed = self.ui.is_inspector_section_collapsed(section);
+        let mut wrapper = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(self.inspector_section_toggle(section, summary, cx));
+        if !collapsed {
+            wrapper = wrapper.child(body);
+        }
+        wrapper
+    }
+
+    fn inspector_section_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(Self::compact_button(
+                        "inspector-expand-all",
+                        tr(lang, "inspector.expand_all"),
+                        self.ui.inspector_sections.all_expanded(),
+                        CYAN,
+                        cx,
+                        |this, _window, cx| {
+                            this.ui.expand_all_inspector_sections();
+                            cx.notify();
+                        },
+                    ))
+                    .child(Self::compact_button(
+                        "inspector-collapse-all",
+                        tr(lang, "inspector.collapse_all"),
+                        self.ui.inspector_sections.all_collapsed(),
+                        CYAN,
+                        cx,
+                        |this, _window, cx| {
+                            this.ui.collapse_all_inspector_sections();
+                            cx.notify();
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.0))
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "inspector.section.keyboard_hint")),
+            )
     }
 
     fn refresh_selected_genome_slot(&mut self) {
@@ -2533,6 +2982,34 @@ impl VitageneDesktop {
             self.cycle_focus_region(!modifiers.shift, cx);
             cx.stop_propagation();
             return;
+        }
+        if self.ui.focus.focused() == FocusRegion::Inspector {
+            match key {
+                "up" => {
+                    self.move_inspector_section_focus(false, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" => {
+                    self.move_inspector_section_focus(true, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "enter" => {
+                    let visible = self.visible_inspector_sections();
+                    let target = if visible.contains(&self.ui.inspector_section_focus) {
+                        Some(self.ui.inspector_section_focus)
+                    } else {
+                        visible.first().copied()
+                    };
+                    if let Some(section) = target {
+                        self.toggle_inspector_section(section, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
         }
         match key {
             "space" => {
@@ -3977,8 +4454,11 @@ impl VitageneDesktop {
         column
     }
 
-    fn inspector_selected(&self, view: &SelectedView, cx: &mut Context<Self>) -> Div {
+    fn inspector_selected(&self, hud: &Hud, view: &SelectedView, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
+        let selection_summary = self.inspector_section_summary(hud, InspectorSection::Selection);
+        let getcell_summary = self.inspector_section_summary(hud, InspectorSection::GetCell);
+        let simframe_summary = self.inspector_section_summary(hud, InspectorSection::SimFrame);
         let cell = &view.cell;
         let details = view.details.as_ref();
         let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
@@ -4115,16 +4595,10 @@ impl VitageneDesktop {
                 }
             })
             .unwrap_or_else(|| tr(lang, "inspector.unavailable_short"));
-        let mut get_cell_metrics = div()
+        let get_cell_metrics = div()
             .flex()
             .flex_col()
             .flex_none()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child("GETCELL · CELLDETAILSV1"),
-            )
             .child(Self::metric_row(
                 tr(lang, "inspector.query"),
                 view.query_note.clone(),
@@ -4153,30 +4627,16 @@ impl VitageneDesktop {
             .child(Self::metric_row(
                 tr(lang, "inspector.bonds_getcell"),
                 bonds_details_text,
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.omitted"),
+                "VM registers/trace, resources, sensors, organism",
             ));
-        get_cell_metrics = get_cell_metrics.child(Self::metric_row(
-            tr(lang, "inspector.omitted"),
-            "VM registers/trace, resources, sensors, organism",
-        ));
-        if let Some(error_text) = &view.query_error {
-            get_cell_metrics = get_cell_metrics.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(AMBER))
-                    .child(error_text.clone()),
-            );
-        }
 
         let mut frame_metrics = div()
             .flex()
             .flex_col()
             .flex_none()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child("SIMFRAMEV1 · FRAME CELL"),
-            )
             .child(Self::metric_row(
                 tr(lang, "inspector.kind_flags"),
                 format!("kind {} · flags 0x{:04X}", cell.kind, cell.visual_flags),
@@ -4245,90 +4705,113 @@ impl VitageneDesktop {
             _ => tr(lang, "inspector.no_current_frame"),
         };
 
-        div()
+        // Selection identity/status stays visible regardless of section state;
+        // only detailed rows live inside collapsible sections.
+        let selection_header = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(10.0)).rounded_sm().bg(palette_color))
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child(format!(
-                                        "{} #{}",
-                                        tr(lang, "inspector.cell"),
-                                        reference.cell_id
-                                    )),
-                            ),
-                    )
-                    .child(status_chip)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child("snapshot-bound SelectionRef · GetCell + SimFrameV1"),
-                    ),
-            )
-            .child(metrics)
-            .child(get_cell_metrics)
-            .child(frame_metrics)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(CYAN))
-                            .child(tr(lang, "inspector.snapshot")),
-                    )
-                    .child(div().text_xs().text_color(rgb(TEXT)).child(snapshot_line))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(identity_line))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(if view.current_present {
-                                rgb(MUTED)
-                            } else {
-                                rgb(AMBER)
-                            })
-                            .child(current_line),
-                    ),
-            )
+            .gap_1()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(Self::pill_button(
-                        "focus-selection",
-                        tr(lang, "inspector.focus_button"),
-                        false,
-                        CYAN,
-                        cx,
-                        |this, _window, cx| this.focus_selection(cx),
-                    ))
-                    .child(Self::pill_button(
-                        "clear-selection",
-                        tr(lang, "inspector.clear_button"),
-                        false,
-                        CYAN,
-                        cx,
-                        |this, _window, cx| this.clear_selection_inner(cx),
-                    )),
+                    .child(div().size(px(10.0)).rounded_sm().bg(palette_color))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT))
+                            .child(format!(
+                                "{} #{}",
+                                tr(lang, "inspector.cell"),
+                                reference.cell_id
+                            )),
+                    ),
             )
+            .child(status_chip)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("snapshot-bound SelectionRef · GetCell + SimFrameV1"),
+            );
+        let selection_section = self.inspector_section_with_body(
+            InspectorSection::Selection,
+            selection_summary,
+            metrics,
+            cx,
+        );
+        let getcell_section = self.inspector_section_with_body(
+            InspectorSection::GetCell,
+            getcell_summary,
+            get_cell_metrics,
+            cx,
+        );
+        let snapshot_block = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child(tr(lang, "inspector.snapshot")),
+            )
+            .child(div().text_xs().text_color(rgb(TEXT)).child(snapshot_line))
+            .child(div().text_xs().text_color(rgb(MUTED)).child(identity_line))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if view.current_present {
+                        rgb(MUTED)
+                    } else {
+                        rgb(AMBER)
+                    })
+                    .child(current_line),
+            );
+        let simframe_body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(frame_metrics)
+            .child(snapshot_block);
+        let simframe_section = self.inspector_section_with_body(
+            InspectorSection::SimFrame,
+            simframe_summary,
+            simframe_body,
+            cx,
+        );
+        let selection_actions = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(Self::pill_button(
+                "focus-selection",
+                tr(lang, "inspector.focus_button"),
+                false,
+                CYAN,
+                cx,
+                |this, _window, cx| this.focus_selection(cx),
+            ))
+            .child(Self::pill_button(
+                "clear-selection",
+                tr(lang, "inspector.clear_button"),
+                false,
+                CYAN,
+                cx,
+                |this, _window, cx| this.clear_selection_inner(cx),
+            ));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(selection_header)
+            .child(selection_section)
+            .child(getcell_section)
+            .child(simframe_section)
+            .child(selection_actions)
     }
 
     fn inspector_unavailable(lang: Language) -> Div {
@@ -4361,41 +4844,16 @@ impl VitageneDesktop {
             )
     }
 
-    fn visual_encoding_panel(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
+    fn inspector_visual_encoding_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let mode = hud.color_mode;
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pt_3()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(CYAN))
-                            .child(tr(lang, "panel.visual_encoding")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(format!("PALETTE v{CELL_PALETTE_VERSION}")),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(px(16.0))
-                    .text_color(rgb(MUTED))
-                    .child(mode.description()),
-            );
+        let mut body = div().flex().flex_col().gap_2().child(
+            div()
+                .text_xs()
+                .line_height(px(16.0))
+                .text_color(rgb(MUTED))
+                .child(mode.description()),
+        );
 
         let mut mode_row = div().flex().flex_wrap().items_center().gap_2();
         for candidate in CellColorMode::ALL {
@@ -4411,7 +4869,7 @@ impl VitageneDesktop {
                 move |this, _window, cx| this.set_color_mode(candidate, cx),
             ));
         }
-        panel = panel.child(mode_row);
+        body = body.child(mode_row);
 
         if let Some(style) = &hud.selected_visual {
             let status_color = if style.available { TEAL } else { AMBER };
@@ -4440,7 +4898,7 @@ impl VitageneDesktop {
             if !style.available {
                 style_chip = style_chip.border_dashed();
             }
-            panel = panel
+            body = body
                 .child(
                     div()
                         .flex()
@@ -4469,7 +4927,7 @@ impl VitageneDesktop {
                     format!("v{} · {}", style.palette_version, style.pattern.label()),
                 ));
             if let Some(secondary_label) = &style.secondary_label {
-                panel = panel.child(Self::metric_row(
+                body = body.child(Self::metric_row(
                     tr(lang, "visual.secondary"),
                     format!(
                         "{} · {}",
@@ -4479,20 +4937,20 @@ impl VitageneDesktop {
                 ));
             }
             if let Some(reason) = style.unavailable_reason {
-                panel = panel.child(Self::metric_row(
+                body = body.child(Self::metric_row(
                     tr(lang, "visual.unavailable_reason"),
                     reason,
                 ));
             }
         } else {
-            panel = panel.child(Self::metric_row(
+            body = body.child(Self::metric_row(
                 tr(lang, "visual.selected_cell"),
                 tr(lang, "visual.no_selection_hint"),
             ));
         }
 
         let lifecycle = CellLifecycleStatus::Unknown;
-        panel = panel.child(Self::metric_row(
+        body = body.child(Self::metric_row(
             tr(lang, "visual.lifecycle"),
             format!(
                 "{} {} · pattern {}",
@@ -4501,7 +4959,11 @@ impl VitageneDesktop {
                 lifecycle.pattern().label()
             ),
         ));
+        let summary = self.inspector_section_summary(hud, InspectorSection::VisualEncoding);
+        self.inspector_section_with_body(InspectorSection::VisualEncoding, summary, body, cx)
+    }
 
+    fn inspector_field_overlays_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
         // Field overlays: legend + honest unavailable/skip state.
         let field_color = if hud.field_overlay.available {
             TEAL
@@ -4532,27 +4994,11 @@ impl VitageneDesktop {
         if !hud.field_overlay.available {
             field_chip = field_chip.border_dashed();
         }
-        panel = panel.child(
+        let mut body = div().flex().flex_col().gap_2().child(field_chip).child(
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(LINE))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(CYAN))
-                        .child(tr(lang, "visual.field_overlays")),
-                )
-                .child(field_chip)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(hud.field_overlay.source_note.clone()),
-                ),
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(hud.field_overlay.source_note.clone()),
         );
         if !hud.field_overlay.legends.is_empty() {
             let mut ramp = div()
@@ -4565,9 +5011,9 @@ impl VitageneDesktop {
                 let color = vitagene_render::field_ramp_color(step as f32 / 4.0);
                 ramp = ramp.child(div().flex_1().h_full().bg(rgb(color.to_rgb_hex())));
             }
-            panel = panel.child(ramp);
+            body = body.child(ramp);
             for legend in &hud.field_overlay.legends {
-                panel = panel.child(
+                body = body.child(
                     div()
                         .flex()
                         .flex_col()
@@ -4594,7 +5040,7 @@ impl VitageneDesktop {
             }
         }
         if hud.field_overlay.skipped_due_to_limit > 0 {
-            panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+            body = body.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
                 "◇ {} valid layer(s) not rendered — limit {}/{}",
                 hud.field_overlay.skipped_due_to_limit,
                 hud.field_overlay.max_layers,
@@ -4602,41 +5048,29 @@ impl VitageneDesktop {
             )));
         }
         for reason in &hud.field_overlay.unavailable {
-            panel = panel.child(
+            body = body.child(
                 div()
                     .text_xs()
                     .text_color(rgb(AMBER))
                     .child(format!("◇ {reason}")),
             );
         }
+        let summary = self.inspector_section_summary(hud, InspectorSection::FieldOverlays);
+        self.inspector_section_with_body(InspectorSection::FieldOverlays, summary, body, cx)
+    }
 
+    fn inspector_bonds_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
         // Bonds/signals/transport availability (no fake flow from strain).
-        panel = panel.child(
+        let mut body = div().flex().flex_col().gap_2().child(
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(LINE))
-                .child(div().text_xs().text_color(rgb(CYAN)).child(
-                    tr(lang, "visual.bonds").replacen(
-                        "{}",
-                        &hud.bond_overlay.bond_count.to_string(),
-                        1,
-                    ),
-                ))
-                .child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.0))
-                        .text_color(rgb(MUTED))
-                        .child(hud.bond_overlay.strain_note),
-                ),
+                .text_xs()
+                .line_height(px(16.0))
+                .text_color(rgb(MUTED))
+                .child(hud.bond_overlay.strain_note),
         );
         for line in hud.bond_overlay.availability.lines() {
             let available = !line.contains("Unavailable");
-            panel = panel.child(
+            body = body.child(
                 div()
                     .text_xs()
                     .line_height(px(16.0))
@@ -4644,25 +5078,14 @@ impl VitageneDesktop {
                     .child(format!("{} {line}", if available { "✓" } else { "◇" })),
             );
         }
-        panel
+        let summary = self.inspector_section_summary(hud, InspectorSection::Bonds);
+        self.inspector_section_with_body(InspectorSection::Bonds, summary, body, cx)
     }
 
-    fn genome_viewer_panel(&self, cx: &mut Context<Self>) -> Div {
+    fn inspector_genome_viewer_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let state = &self.genome_view;
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pt_3()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child(tr(lang, "panel.genome_viewer")),
-            );
+        let mut panel = div().flex().flex_col().gap_2();
         if let Some(genome) = &state.genome {
             panel = panel
                 .child(Self::metric_row(
@@ -4747,36 +5170,20 @@ impl VitageneDesktop {
                 );
             }
         }
-        if let Some(error) = &state.last_error {
-            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(error.clone()));
-        }
-        let _ = cx;
-        panel
+        let summary = self.inspector_section_summary(hud, InspectorSection::GenomeViewer);
+        self.inspector_section_with_body(InspectorSection::GenomeViewer, summary, panel, cx)
     }
 
-    fn live_debugger_panel(&self, cx: &mut Context<Self>) -> Div {
+    fn inspector_live_debugger_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let debug = &self.live_debugger;
         let selected = self.selected_cell_id();
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pt_3()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child(tr(lang, "panel.live_debugger")),
-            )
-            .child(Self::metric_row(
-                tr(lang, "debugger.selected_cell"),
-                selected
-                    .map(|id| format!("{} {id}", tr(lang, "debugger.cell")))
-                    .unwrap_or_else(|| tr(lang, "debugger.none")),
-            ));
+        let mut panel = div().flex().flex_col().gap_2().child(Self::metric_row(
+            tr(lang, "debugger.selected_cell"),
+            selected
+                .map(|id| format!("{} {id}", tr(lang, "debugger.cell")))
+                .unwrap_or_else(|| tr(lang, "debugger.none")),
+        ));
         let mode_buttons = TraceMode::ALL
             .into_iter()
             .map(|mode| {
@@ -4851,10 +5258,6 @@ impl VitageneDesktop {
                 ),
             );
         }
-        if let Some(error) = &debug.last_error {
-            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(error.clone()));
-        }
-
         let entries_view = if debug.mode == TraceMode::Off {
             div()
                 .text_xs()
@@ -5017,21 +5420,40 @@ impl VitageneDesktop {
                 .collect::<Vec<_>>();
             panel = panel.child(div().flex().flex_col().gap_1().children(rows));
         }
-        panel = panel.child(
-            div()
-                .text_xs()
-                .text_color(rgb(CYAN))
-                .child(tr(lang, "debugger.unavailable_v1")),
-        );
-        for &(label, value) in DEBUGGER_UNAVAILABLE_ROWS {
-            panel = panel.child(Self::metric_row(label, value));
+        let summary = self.inspector_section_summary(hud, InspectorSection::LiveDebugger);
+        self.inspector_section_with_body(InspectorSection::LiveDebugger, summary, panel, cx)
+    }
+
+    fn inspector_unavailable_section(&self, _hud: &Hud, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
+        let mut body = div().flex().flex_col().gap_2();
+        if self.selected_cell_id().is_none() {
+            body = body.child(Self::inspector_unavailable(lang));
         }
-        panel.child(
-            div()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child(tr(lang, "debugger.note")),
-        )
+        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+            let mut debugger_unavailable = div().flex().flex_col().gap_1().child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child(tr(lang, "debugger.unavailable_v1")),
+            );
+            for &(label, value) in DEBUGGER_UNAVAILABLE_ROWS {
+                debugger_unavailable = debugger_unavailable.child(Self::metric_row(label, value));
+            }
+            debugger_unavailable = debugger_unavailable.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "debugger.note")),
+            );
+            body = body.child(debugger_unavailable);
+        }
+        let summary = tr_fmt(
+            lang,
+            "inspector.summary.unavailable",
+            &[&self.inspector_unavailable_item_count().to_string()],
+        );
+        self.inspector_section_with_body(InspectorSection::Unavailable, summary, body, cx)
     }
 
     fn inspector(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5051,7 +5473,7 @@ impl VitageneDesktop {
             .border_color(rgb(if focus_ring_visible { CYAN } else { LINE }));
 
         if let Some(view) = &hud.selected {
-            panel = panel.child(self.inspector_selected(view, cx));
+            panel = panel.child(self.inspector_selected(hud, view, cx));
         } else {
             let (empty_title_key, empty_detail_key) = if !hud.has_frame {
                 ("inspector.no_frame_title", "inspector.no_frame_body")
@@ -5063,96 +5485,101 @@ impl VitageneDesktop {
                     "inspector.no_selection_body",
                 )
             };
-            panel = panel
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(CYAN))
-                                .child(tr(lang, "panel.inspector")),
-                        )
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(TEXT))
-                                .child(tr(lang, empty_title_key)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child(tr(lang, empty_detail_key)),
-                        ),
-                )
-                .child(Self::inspector_unavailable(lang));
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "panel.inspector")),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT))
+                            .child(tr(lang, empty_title_key)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, empty_detail_key)),
+                    ),
+            );
         }
-        if let Some(notice) = Self::bridge_error_notice(&hud.status) {
-            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(notice));
+
+        let notices = self.inspector_critical_notices(hud);
+        if !notices.is_empty() {
+            let mut notice_column = div().flex().flex_col().gap_1();
+            for notice in notices {
+                notice_column =
+                    notice_column.child(div().text_xs().text_color(rgb(AMBER)).child(notice));
+            }
+            panel = panel.child(notice_column);
         }
+        panel = panel.child(self.inspector_section_toolbar(cx));
+
+        let camera_body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(Self::metric_row(
+                        tr(lang, "inspector.zoom"),
+                        format!("{:.2}×", hud.zoom),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "inspector.center"),
+                        format!("x {:+.1} · y {:+.1}", hud.center.x, hud.center.y),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "inspector.viewport"),
+                        format!("{:.0} × {:.0} px", hud.view_w, hud.view_h),
+                    ))
+                    .child(Self::metric_row(
+                        tr(lang, "inspector.alpha"),
+                        format!("{:.2}", hud.alpha),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(Self::pill_button(
+                        "fit-view",
+                        tr(lang, "inspector.fit_world"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.fit_world_to_bounds(cx),
+                    ))
+                    .child(Self::pill_button(
+                        "reset-zoom",
+                        tr(lang, "inspector.reset_zoom"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.reset_zoom(cx),
+                    )),
+            );
+        let camera_summary = self.inspector_section_summary(hud, InspectorSection::Camera);
+        panel = panel.child(self.inspector_section_with_body(
+            InspectorSection::Camera,
+            camera_summary,
+            camera_body,
+            cx,
+        ));
 
         let status = &hud.status;
-        panel = panel.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(CYAN))
-                        .child(tr(lang, "panel.camera")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(Self::metric_row(
-                            tr(lang, "inspector.zoom"),
-                            format!("{:.2}×", hud.zoom),
-                        ))
-                        .child(Self::metric_row(
-                            tr(lang, "inspector.center"),
-                            format!("x {:+.1} · y {:+.1}", hud.center.x, hud.center.y),
-                        ))
-                        .child(Self::metric_row(
-                            tr(lang, "inspector.viewport"),
-                            format!("{:.0} × {:.0} px", hud.view_w, hud.view_h),
-                        ))
-                        .child(Self::metric_row(
-                            tr(lang, "inspector.alpha"),
-                            format!("{:.2}", hud.alpha),
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(Self::pill_button(
-                            "fit-view",
-                            tr(lang, "inspector.fit_world"),
-                            false,
-                            CYAN,
-                            cx,
-                            |this, _window, cx| this.fit_world_to_bounds(cx),
-                        ))
-                        .child(Self::pill_button(
-                            "reset-zoom",
-                            tr(lang, "inspector.reset_zoom"),
-                            false,
-                            CYAN,
-                            cx,
-                            |this, _window, cx| this.reset_zoom(cx),
-                        )),
-                ),
-        );
-
         let synthetic = status.source_label == "SYNTHETIC DEMO";
         let source_color = if synthetic { AMBER } else { TEAL };
         let source_description = if synthetic {
@@ -5160,70 +5587,81 @@ impl VitageneDesktop {
         } else {
             "vitagene-scheduler SimHost runs the real deterministic headless core (embedded G0 phototroph, seed 42, 8 founders, 60 Hz base ticks) and streams 30 Hz Full SimFrameV1 frames. GetCell queries read committed snapshots through the protocol."
         };
-        panel = panel.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(source_color))
-                        .child(if synthetic {
-                            "FRAME SOURCE · SYNTHETIC DEMO FALLBACK"
-                        } else {
-                            "FRAME SOURCE · REAL SCHEDULER HOST"
-                        }),
-                )
-                .child(Self::metric_row("Source", self.bridge.source_label()))
-                .child(Self::metric_row(
-                    "Live cells",
-                    fmt_count(
-                        self.frames
-                            .current_frame
-                            .as_ref()
-                            .map(|f| f.summary.cell_count as usize)
-                            .unwrap_or(0),
-                    ),
-                ))
-                .child(Self::metric_row(
-                    "Subscription",
-                    status
-                        .subscription
-                        .map(|sub| {
-                            format!(
-                                "id {} · {} Hz · {}",
-                                sub.subscription_id.as_u64(),
-                                sub.max_rate_hz,
-                                sub.frame_kind.name()
-                            )
-                        })
-                        .unwrap_or_else(|| "pending".to_string()),
-                ))
-                .child(Self::metric_row(
-                    "Query replies",
-                    format!(
-                        "{} in flight",
-                        usize::from(self.pending_cell_query.is_some())
-                    ),
-                ))
-                .child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.0))
-                        .text_color(rgb(MUTED))
-                        .child(source_description),
+        let frame_source_body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(source_color))
+                    .child(if synthetic {
+                        "FRAME SOURCE · SYNTHETIC DEMO FALLBACK"
+                    } else {
+                        "FRAME SOURCE · REAL SCHEDULER HOST"
+                    }),
+            )
+            .child(Self::metric_row("Source", self.bridge.source_label()))
+            .child(Self::metric_row(
+                "Live cells",
+                fmt_count(
+                    self.frames
+                        .current_frame
+                        .as_ref()
+                        .map(|f| f.summary.cell_count as usize)
+                        .unwrap_or(0),
                 ),
-        );
+            ))
+            .child(Self::metric_row(
+                "Subscription",
+                status
+                    .subscription
+                    .map(|sub| {
+                        format!(
+                            "id {} · {} Hz · {}",
+                            sub.subscription_id.as_u64(),
+                            sub.max_rate_hz,
+                            sub.frame_kind.name()
+                        )
+                    })
+                    .unwrap_or_else(|| "pending".to_string()),
+            ))
+            .child(Self::metric_row(
+                "Query replies",
+                format!(
+                    "{} in flight",
+                    usize::from(self.pending_cell_query.is_some())
+                ),
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.0))
+                    .text_color(rgb(MUTED))
+                    .child(source_description),
+            );
+        let frame_source_summary =
+            self.inspector_section_summary(hud, InspectorSection::FrameSource);
+        panel = panel.child(self.inspector_section_with_body(
+            InspectorSection::FrameSource,
+            frame_source_summary,
+            frame_source_body,
+            cx,
+        ));
 
         if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
-            panel = panel.child(self.visual_encoding_panel(hud, cx));
+            panel = panel.child(self.inspector_visual_encoding_section(hud, cx));
+            panel = panel.child(self.inspector_field_overlays_section(hud, cx));
+            panel = panel.child(self.inspector_bonds_section(hud, cx));
         }
         if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
-            panel = panel.child(self.genome_viewer_panel(cx));
+            panel = panel.child(self.inspector_genome_viewer_section(hud, cx));
         }
         if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
-            panel = panel.child(self.live_debugger_panel(cx));
+            panel = panel.child(self.inspector_live_debugger_section(hud, cx));
+        }
+        if self.show_unavailable_inspector_section() {
+            panel = panel.child(self.inspector_unavailable_section(hud, cx));
         }
 
         panel
@@ -6500,6 +6938,15 @@ impl Render for VitageneDesktop {
         }
         root
     }
+}
+
+/// Fills `{}` placeholders in a localized catalog string from left to right.
+fn tr_fmt(lang: Language, key: &str, args: &[&str]) -> String {
+    let mut out = tr(lang, key);
+    for arg in args {
+        out = out.replacen("{}", arg, 1);
+    }
+    out
 }
 
 /// Formats an integer with `,` thousands separators.

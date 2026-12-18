@@ -74,6 +74,204 @@ impl PanelId {
     }
 }
 
+/// Collapsible section groups inside the right inspector panel.
+///
+/// Kept separate from [`PanelId`]: a panel can be hidden entirely via the
+/// layout model while each inspector section still preserves its own
+/// expand/collapse state independently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InspectorSection {
+    Selection,
+    GetCell,
+    SimFrame,
+    Camera,
+    FrameSource,
+    VisualEncoding,
+    FieldOverlays,
+    Bonds,
+    GenomeViewer,
+    LiveDebugger,
+    Unavailable,
+}
+
+impl InspectorSection {
+    pub const COUNT: usize = 11;
+    pub const ALL: [InspectorSection; Self::COUNT] = [
+        InspectorSection::Selection,
+        InspectorSection::GetCell,
+        InspectorSection::SimFrame,
+        InspectorSection::Camera,
+        InspectorSection::FrameSource,
+        InspectorSection::VisualEncoding,
+        InspectorSection::FieldOverlays,
+        InspectorSection::Bonds,
+        InspectorSection::GenomeViewer,
+        InspectorSection::LiveDebugger,
+        InspectorSection::Unavailable,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            InspectorSection::Selection => 0,
+            InspectorSection::GetCell => 1,
+            InspectorSection::SimFrame => 2,
+            InspectorSection::Camera => 3,
+            InspectorSection::FrameSource => 4,
+            InspectorSection::VisualEncoding => 5,
+            InspectorSection::FieldOverlays => 6,
+            InspectorSection::Bonds => 7,
+            InspectorSection::GenomeViewer => 8,
+            InspectorSection::LiveDebugger => 9,
+            InspectorSection::Unavailable => 10,
+        }
+    }
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            InspectorSection::Selection => "selection",
+            InspectorSection::GetCell => "getcell",
+            InspectorSection::SimFrame => "simframe",
+            InspectorSection::Camera => "camera",
+            InspectorSection::FrameSource => "frame_source",
+            InspectorSection::VisualEncoding => "visual_encoding",
+            InspectorSection::FieldOverlays => "field_overlays",
+            InspectorSection::Bonds => "bonds",
+            InspectorSection::GenomeViewer => "genome_viewer",
+            InspectorSection::LiveDebugger => "live_debugger",
+            InspectorSection::Unavailable => "unavailable",
+        }
+    }
+
+    pub const fn toggle_id(self) -> &'static str {
+        match self {
+            InspectorSection::Selection => "inspector-toggle-selection",
+            InspectorSection::GetCell => "inspector-toggle-getcell",
+            InspectorSection::SimFrame => "inspector-toggle-simframe",
+            InspectorSection::Camera => "inspector-toggle-camera",
+            InspectorSection::FrameSource => "inspector-toggle-frame-source",
+            InspectorSection::VisualEncoding => "inspector-toggle-visual-encoding",
+            InspectorSection::FieldOverlays => "inspector-toggle-field-overlays",
+            InspectorSection::Bonds => "inspector-toggle-bonds",
+            InspectorSection::GenomeViewer => "inspector-toggle-genome-viewer",
+            InspectorSection::LiveDebugger => "inspector-toggle-live-debugger",
+            InspectorSection::Unavailable => "inspector-toggle-unavailable",
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            InspectorSection::Selection => "inspector.section.selection",
+            InspectorSection::GetCell => "inspector.section.getcell",
+            InspectorSection::SimFrame => "inspector.section.simframe",
+            InspectorSection::Camera => "inspector.section.camera",
+            InspectorSection::FrameSource => "inspector.section.frame_source",
+            InspectorSection::VisualEncoding => "inspector.section.visual_encoding",
+            InspectorSection::FieldOverlays => "inspector.section.field_overlays",
+            InspectorSection::Bonds => "inspector.section.bonds",
+            InspectorSection::GenomeViewer => "inspector.section.genome_viewer",
+            InspectorSection::LiveDebugger => "inspector.section.live_debugger",
+            InspectorSection::Unavailable => "inspector.section.unavailable",
+        }
+    }
+
+    /// Verbose Unavailable/host blocks start collapsed; primary selection
+    /// details and existing viewer/debugger content start expanded.
+    pub const fn default_collapsed(self) -> bool {
+        matches!(
+            self,
+            InspectorSection::FrameSource
+                | InspectorSection::FieldOverlays
+                | InspectorSection::Bonds
+                | InspectorSection::Unavailable
+        )
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.id() == id)
+    }
+}
+
+/// Per-section expand/collapse flags persisted with the UI session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectorSectionState {
+    collapsed: [bool; InspectorSection::COUNT],
+}
+
+impl Default for InspectorSectionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InspectorSectionState {
+    pub fn new() -> Self {
+        Self {
+            collapsed: std::array::from_fn(|index| {
+                InspectorSection::ALL[index].default_collapsed()
+            }),
+        }
+    }
+
+    pub fn is_collapsed(&self, section: InspectorSection) -> bool {
+        self.collapsed[section.index()]
+    }
+
+    pub fn set_collapsed(&mut self, section: InspectorSection, collapsed: bool) {
+        self.collapsed[section.index()] = collapsed;
+    }
+
+    /// Toggles one section; returns the new collapsed state.
+    pub fn toggle(&mut self, section: InspectorSection) -> bool {
+        let next = !self.is_collapsed(section);
+        self.set_collapsed(section, next);
+        next
+    }
+
+    pub fn expand_all(&mut self) {
+        self.collapsed = [false; InspectorSection::COUNT];
+    }
+
+    pub fn collapse_all(&mut self) {
+        self.collapsed = [true; InspectorSection::COUNT];
+    }
+
+    pub fn all_collapsed(&self) -> bool {
+        self.collapsed.iter().all(|collapsed| *collapsed)
+    }
+
+    pub fn all_expanded(&self) -> bool {
+        self.collapsed.iter().all(|collapsed| !*collapsed)
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Deterministic bitmask in [`InspectorSection::ALL`] order (`1` = collapsed).
+    pub fn mask(&self) -> String {
+        self.collapsed
+            .iter()
+            .map(|collapsed| if *collapsed { '1' } else { '0' })
+            .collect()
+    }
+
+    /// Restores a mask produced by [`mask`]. Validates the full mask before
+    /// mutating state so malformed snapshots leave the session unchanged.
+    pub fn restore_mask(&mut self, value: &str) -> Result<(), String> {
+        let chars: Vec<char> = value.chars().collect();
+        if chars.len() != InspectorSection::COUNT {
+            return Err(format!("invalid inspector_sections mask: {value}"));
+        }
+        if let Some(ch) = chars.iter().find(|ch| !matches!(ch, '0' | '1')) {
+            return Err(format!("invalid inspector_sections character: {ch}"));
+        }
+        for (index, section) in InspectorSection::ALL.into_iter().enumerate() {
+            self.set_collapsed(section, chars[index] == '1');
+        }
+        Ok(())
+    }
+}
+
 pub const MIN_INSPECTOR_WIDTH: f32 = 240.0;
 pub const MAX_INSPECTOR_WIDTH: f32 = 560.0;
 pub const DEFAULT_INSPECTOR_WIDTH: f32 = 360.0;
@@ -345,6 +543,9 @@ pub struct UiSession {
     pub language: Language,
     pub layout: PanelLayout,
     pub visual: VisualPrefs,
+    pub inspector_sections: InspectorSectionState,
+    /// Focused inspector section for keyboard expand/collapse navigation.
+    pub inspector_section_focus: InspectorSection,
     pub onboarding: OnboardingState,
     pub wizard: WorldWizard,
     pub session_intent: Option<SessionIntent>,
@@ -365,6 +566,8 @@ impl UiSession {
             language,
             layout: PanelLayout::default(),
             visual: VisualPrefs::default(),
+            inspector_sections: InspectorSectionState::default(),
+            inspector_section_focus: InspectorSection::Selection,
             onboarding: OnboardingState::default(),
             wizard: WorldWizard::new(),
             session_intent: None,
@@ -417,6 +620,28 @@ impl UiSession {
 
     pub fn reset_layout(&mut self) {
         self.layout.reset();
+        self.inspector_sections.reset();
+    }
+
+    pub fn is_inspector_section_collapsed(&self, section: InspectorSection) -> bool {
+        self.inspector_sections.is_collapsed(section)
+    }
+
+    pub fn set_inspector_section_collapsed(&mut self, section: InspectorSection, collapsed: bool) {
+        self.inspector_sections.set_collapsed(section, collapsed);
+    }
+
+    /// Toggles one inspector section; returns the new collapsed state.
+    pub fn toggle_inspector_section(&mut self, section: InspectorSection) -> bool {
+        self.inspector_sections.toggle(section)
+    }
+
+    pub fn expand_all_inspector_sections(&mut self) {
+        self.inspector_sections.expand_all();
+    }
+
+    pub fn collapse_all_inspector_sections(&mut self) {
+        self.inspector_sections.collapse_all();
     }
 
     pub fn reset_onboarding(&mut self) {
@@ -488,6 +713,10 @@ impl UiSession {
             self.layout.timeline_height
         ));
         out.push_str(&format!("collapsed={collapsed}\n"));
+        out.push_str(&format!(
+            "inspector_sections={}\n",
+            self.inspector_sections.mask()
+        ));
         out.push_str(&format!("reduced_motion={}\n", self.visual.reduced_motion));
         out.push_str(&format!("ui_scale={}\n", self.visual.ui_scale_percent));
         out.push_str(&format!("onboarding_current={}\n", self.onboarding.current));
@@ -549,6 +778,9 @@ impl UiSession {
                     for (index, panel) in PanelId::ALL.into_iter().enumerate() {
                         staged.layout.set_collapsed(panel, chars[index] == '1');
                     }
+                }
+                "inspector_sections" => {
+                    staged.inspector_sections.restore_mask(value)?;
                 }
                 "reduced_motion" => {
                     staged.visual.reduced_motion =

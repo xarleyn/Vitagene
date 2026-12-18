@@ -24,9 +24,9 @@ use crate::i18n::{
 };
 use crate::onboarding::{OnboardingState, OnboardingStep};
 use crate::ui_session::{
-    COMPACT_WORKSPACE_WIDTH, FocusRegion, MAX_INSPECTOR_WIDTH, MAX_TIMELINE_HEIGHT,
-    MIN_INSPECTOR_WIDTH, MIN_TIMELINE_HEIGHT, MIN_UI_SCALE_PERCENT, Overlay, PanelId, PanelLayout,
-    UiSession, VisualPrefs,
+    COMPACT_WORKSPACE_WIDTH, FocusRegion, InspectorSection, InspectorSectionState,
+    MAX_INSPECTOR_WIDTH, MAX_TIMELINE_HEIGHT, MIN_INSPECTOR_WIDTH, MIN_TIMELINE_HEIGHT,
+    MIN_UI_SCALE_PERCENT, Overlay, PanelId, PanelLayout, UiSession, VisualPrefs,
 };
 
 fn ux_key_event(key: &str, modifiers: Modifiers) -> KeyDownEvent {
@@ -516,6 +516,145 @@ fn ui_session_layout_persistence_focus_and_adaptive_states() {
     restored.reset_onboarding();
     assert_eq!(restored.onboarding, OnboardingState::new());
     assert_eq!(restored.layout, PanelLayout::default());
+}
+
+#[test]
+fn inspector_sections_defaults_toggle_expand_collapse_all_and_persistence_roundtrip() {
+    use InspectorSection::*;
+
+    let state = InspectorSectionState::new();
+    for section in [
+        InspectorSection::FrameSource,
+        InspectorSection::FieldOverlays,
+        InspectorSection::Bonds,
+        InspectorSection::Unavailable,
+    ] {
+        assert!(
+            state.is_collapsed(section),
+            "{} should default collapsed",
+            section.id()
+        );
+    }
+    for section in [
+        Selection,
+        GetCell,
+        SimFrame,
+        Camera,
+        VisualEncoding,
+        GenomeViewer,
+        LiveDebugger,
+    ] {
+        assert!(
+            !state.is_collapsed(section),
+            "{} should default expanded",
+            section.id()
+        );
+    }
+
+    for section in InspectorSection::ALL {
+        assert_eq!(InspectorSection::from_id(section.id()), Some(section));
+        assert!(!section.toggle_id().is_empty());
+        for lang in [Language::En, Language::Ru] {
+            let label = tr(lang, section.label_key());
+            assert!(!label.contains("⟦missing:"));
+            assert!(!label.contains("⟦EN fallback:"));
+        }
+    }
+    for key in [
+        "inspector.expand_all",
+        "inspector.collapse_all",
+        "inspector.section.expanded",
+        "inspector.section.collapsed",
+        "inspector.section.keyboard_hint",
+    ] {
+        for lang in [Language::En, Language::Ru] {
+            let label = tr(lang, key);
+            assert!(!label.contains("⟦missing:"), "{key} missing in {lang:?}");
+            assert!(
+                !label.contains("⟦EN fallback:"),
+                "{key} not translated in {lang:?}"
+            );
+        }
+    }
+
+    // Independent per-section toggling.
+    let mut state = InspectorSectionState::default();
+    assert!(state.toggle(Camera));
+    assert!(state.is_collapsed(Camera));
+    assert!(!state.is_collapsed(Selection));
+    assert!(!state.is_collapsed(GetCell));
+    assert!(!state.is_collapsed(SimFrame));
+    assert!(!state.toggle(Camera));
+    assert!(!state.is_collapsed(Camera));
+
+    let mut session = UiSession::new(Language::En);
+    session.set_inspector_section_collapsed(Selection, true);
+    assert!(session.is_inspector_section_collapsed(Selection));
+    assert!(!session.is_inspector_section_collapsed(Camera));
+
+    session.collapse_all_inspector_sections();
+    assert!(
+        InspectorSection::ALL
+            .iter()
+            .all(|section| session.is_inspector_section_collapsed(*section))
+    );
+    assert!(session.inspector_sections.all_collapsed());
+    session.expand_all_inspector_sections();
+    assert!(
+        InspectorSection::ALL
+            .iter()
+            .all(|section| !session.is_inspector_section_collapsed(*section))
+    );
+    assert!(session.inspector_sections.all_expanded());
+
+    // Persist a mixed state through the local session snapshot round-trip.
+    session.set_inspector_section_collapsed(Selection, true);
+    session.set_inspector_section_collapsed(GenomeViewer, true);
+    assert!(session.toggle_inspector_section(Bonds));
+    assert!(session.is_inspector_section_collapsed(Bonds));
+    let snapshot = session.persist_local();
+    let mask_line = snapshot
+        .lines()
+        .find(|line| line.starts_with("inspector_sections="))
+        .expect("snapshot includes inspector_sections mask");
+    assert_eq!(
+        mask_line.chars().count(),
+        "inspector_sections=".len() + InspectorSection::COUNT
+    );
+
+    let mut restored = UiSession::new(Language::Ru);
+    restored.restore_local(&snapshot).unwrap();
+    for section in InspectorSection::ALL {
+        assert_eq!(
+            restored.is_inspector_section_collapsed(section),
+            session.is_inspector_section_collapsed(section)
+        );
+    }
+    assert_eq!(restored.inspector_sections, session.inspector_sections);
+
+    // Malformed masks are rejected without mutating existing state.
+    let before = restored.inspector_sections.clone();
+    assert!(restored.restore_local("inspector_sections=1\n").is_err());
+    assert_eq!(restored.inspector_sections, before);
+    assert!(
+        restored
+            .restore_local("inspector_sections=0000000000x\n")
+            .is_err()
+    );
+    assert_eq!(restored.inspector_sections, before);
+
+    // Legacy snapshots without the new key remain valid.
+    let legacy = "version=1\nlanguage=en\ncollapsed=000000\n";
+    let mut legacy_session = UiSession::new(Language::En);
+    legacy_session.restore_local(legacy).unwrap();
+    assert_eq!(
+        legacy_session.inspector_sections,
+        InspectorSectionState::new()
+    );
+
+    // Layout reset restores section defaults too.
+    restored.reset_layout();
+    assert_eq!(restored.inspector_sections, InspectorSectionState::new());
 }
 
 #[test]

@@ -1590,3 +1590,212 @@ fn getcell_refresh_is_throttled_while_running_and_immediate_on_pause_step() {
         });
     });
 }
+
+#[test]
+fn inspector_section_summaries_are_data_derived_and_defaults_collapse_verbose_blocks() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _window, _cx| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let cell = frame.cells[0];
+            view.select_cell(cell.cell_id);
+
+            // Verbose Unavailable/host blocks start collapsed; primary content
+            // and existing viewer/debugger groups start expanded.
+            for section in [
+                InspectorSection::FrameSource,
+                InspectorSection::FieldOverlays,
+                InspectorSection::Bonds,
+                InspectorSection::Unavailable,
+            ] {
+                assert!(
+                    view.ui.is_inspector_section_collapsed(section),
+                    "{} should default collapsed",
+                    section.id()
+                );
+            }
+            for section in [
+                InspectorSection::Selection,
+                InspectorSection::GetCell,
+                InspectorSection::SimFrame,
+                InspectorSection::Camera,
+                InspectorSection::VisualEncoding,
+                InspectorSection::GenomeViewer,
+                InspectorSection::LiveDebugger,
+            ] {
+                assert!(
+                    !view.ui.is_inspector_section_collapsed(section),
+                    "{} should default expanded",
+                    section.id()
+                );
+            }
+
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().expect("selected cell view");
+            let energy = format!("{:.3}", selected.cell.energy_q16_16 as f32 / 65_536.0);
+            let selection = view.inspector_section_summary(&hud, InspectorSection::Selection);
+            assert!(selection.contains("6"));
+            assert!(selection.contains(&energy));
+
+            let getcell = view.inspector_section_summary(&hud, InspectorSection::GetCell);
+            assert!(getcell.contains("query in flight"));
+            assert!(getcell.contains(&format!("1/{}", MAX_CELL_QUERY_ATTEMPTS)));
+
+            let simframe = view.inspector_section_summary(&hud, InspectorSection::SimFrame);
+            assert!(simframe.contains(&format!("0x{:04X}", cell.visual_flags)));
+            assert!(simframe.contains(&format!("{} bond(s)", selected.bond_count)));
+
+            let camera = view.inspector_section_summary(&hud, InspectorSection::Camera);
+            assert!(camera.contains(&format!("{:.2}×", hud.zoom)));
+
+            let source = view.inspector_section_summary(&hud, InspectorSection::FrameSource);
+            assert!(source.contains("SYNTHETIC DEMO FALLBACK"));
+            assert!(source.contains("8 live cells"));
+
+            let visual = view.inspector_section_summary(&hud, InspectorSection::VisualEncoding);
+            assert!(visual.contains(&format!("palette v{CELL_PALETTE_VERSION}")));
+
+            let fields = view.inspector_section_summary(&hud, InspectorSection::FieldOverlays);
+            assert!(fields.contains("UNAVAILABLE"));
+            assert!(fields.contains(&format!(
+                "limit {}/{}",
+                hud.field_overlay.max_layers, MAX_FIELD_OVERLAY_LAYERS
+            )));
+
+            let bonds = view.inspector_section_summary(&hud, InspectorSection::Bonds);
+            assert!(bonds.contains(&format!("{} bond(s)", hud.bond_overlay.bond_count)));
+            assert!(bonds.contains("/4 channels"));
+
+            let genome = view.inspector_section_summary(&hud, InspectorSection::GenomeViewer);
+            assert!(genome.contains("no genome loaded") || genome.contains("pending"));
+
+            let debugger = view.inspector_section_summary(&hud, InspectorSection::LiveDebugger);
+            assert!(debugger.contains("0 entries"));
+            assert!(debugger.contains("0 breakpoints"));
+
+            let unavailable = view.inspector_section_summary(&hud, InspectorSection::Unavailable);
+            assert!(unavailable.contains(&DEBUGGER_UNAVAILABLE_ROWS.len().to_string()));
+
+            // A committed GetCell reply changes the summary to live + field count.
+            let pending = view.pending_cell_query.clone().expect("initial query");
+            let details = valid_cell_details(pending.snapshot.clone(), &cell);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details)),
+                },
+                Instant::now(),
+            );
+            let hud = view.hud();
+            let live = view.inspector_section_summary(&hud, InspectorSection::GetCell);
+            assert!(live.contains("live snapshot"));
+            assert!(live.contains(&GETCELL_DETAIL_FIELDS.to_string()));
+
+            // RU summaries use the Russian catalog.
+            view.ui.language = Language::Ru;
+            let ru = view.inspector_section_summary(&hud, InspectorSection::Selection);
+            assert!(ru.contains("метрик"));
+            assert!(!ru.contains("⟦"));
+        });
+        window.draw();
+    });
+}
+
+#[test]
+fn inspector_critical_notices_stay_visible_and_keyboard_toggles_sections() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, window, cx| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            window.focus(&view.focus_handle, cx);
+            assert!(view.focus_handle.is_focused(window));
+            let cell = frame.cells[0];
+            view.select_cell(cell.cell_id);
+
+            // Trigger a GetCell retryable error, collapse everything, and check
+            // the critical notice is still reported outside the sections.
+            let pending = view.pending_cell_query.clone().expect("initial query");
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Err(retryable_error()),
+                },
+                Instant::now(),
+            );
+            view.ui.collapse_all_inspector_sections();
+            let hud = view.hud();
+            let notices = view.inspector_critical_notices(&hud);
+            assert!(
+                notices
+                    .iter()
+                    .any(|notice| notice.contains("GETCELL RETRY") && notice.contains("Busy"))
+            );
+            assert!(hud.selected.is_some(), "selection status stays available");
+
+            // Genome and debugger errors are also surfaced as critical notices.
+            view.genome_view.last_error = Some("GetGenome: Busy · genome busy".to_string());
+            view.live_debugger.last_error = Some("GetTrace: Busy · trace busy".to_string());
+            let hud = view.hud();
+            let notices = view.inspector_critical_notices(&hud);
+            assert!(notices.iter().any(|notice| notice.contains("GetGenome")));
+            assert!(notices.iter().any(|notice| notice.contains("GetTrace")));
+
+            // Keyboard: focus Inspector, move with arrows, toggle with Enter.
+            view.ui.focus.set(FocusRegion::Inspector);
+            view.ui.inspector_section_focus = InspectorSection::Camera;
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
+            key_down(view, window, cx, "down", Modifiers::none());
+            assert_eq!(
+                view.ui.inspector_section_focus,
+                InspectorSection::FrameSource
+            );
+            key_down(view, window, cx, "up", Modifiers::none());
+            assert_eq!(view.ui.inspector_section_focus, InspectorSection::Camera);
+            key_down(view, window, cx, "enter", Modifiers::none());
+            assert!(
+                !view
+                    .ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::Selection),
+                "sections keep independent collapse state"
+            );
+            key_down(view, window, cx, "enter", Modifiers::none());
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
+
+            // Enter does not toggle sections when another focus region is active.
+            view.ui.focus.set(FocusRegion::Viewport);
+            let before = view.ui.inspector_sections.clone();
+            key_down(view, window, cx, "enter", Modifiers::none());
+            assert_eq!(view.ui.inspector_sections, before);
+
+            // Expand/collapse all controls manipulate every section; the
+            // inspector still renders with all sections collapsed.
+            view.ui.collapse_all_inspector_sections();
+            assert!(
+                InspectorSection::ALL
+                    .iter()
+                    .all(|section| view.ui.is_inspector_section_collapsed(*section))
+            );
+            view.ui.expand_all_inspector_sections();
+            assert!(
+                InspectorSection::ALL
+                    .iter()
+                    .all(|section| !view.ui.is_inspector_section_collapsed(*section))
+            );
+            view.ui.collapse_all_inspector_sections();
+            cx.notify();
+        });
+        window.draw();
+    });
+}

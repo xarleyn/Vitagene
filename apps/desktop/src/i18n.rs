@@ -370,6 +370,80 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
         "inspector.no_selection_body",
         "Click a cell in the viewport — the inspector shows its SimFrameV1 snapshot cell and committed GetCell details.",
     ),
+    // Inspector collapsible sections
+    ("inspector.expand_all", "EXPAND ALL"),
+    ("inspector.collapse_all", "COLLAPSE ALL"),
+    ("inspector.section.expanded", "EXPANDED"),
+    ("inspector.section.collapsed", "COLLAPSED"),
+    (
+        "inspector.section.keyboard_hint",
+        "Tab — focus regions · ↑/↓ select section · Enter expand/collapse",
+    ),
+    ("inspector.section.selection", "SELECTION DETAILS"),
+    ("inspector.section.getcell", "GETCELL · CELLDETAILSV1"),
+    ("inspector.section.simframe", "SIMFRAMEV1 · FRAME CELL"),
+    ("inspector.section.camera", "CAMERA · LOCAL VIEW"),
+    (
+        "inspector.section.frame_source",
+        "FRAME SOURCE · HOST / STATUS",
+    ),
+    (
+        "inspector.section.visual_encoding",
+        "VISUAL ENCODING · UI-LOCAL",
+    ),
+    (
+        "inspector.section.field_overlays",
+        "FIELD OVERLAYS · LIMIT 1–2",
+    ),
+    ("inspector.section.bonds", "BONDS · SIGNALS · TRANSPORT"),
+    (
+        "inspector.section.genome_viewer",
+        "GENOME VIEWER · READ-ONLY",
+    ),
+    (
+        "inspector.section.live_debugger",
+        "LIVE DEBUGGER · SELECTED CELL",
+    ),
+    ("inspector.section.unavailable", "UNAVAILABLE IN V1"),
+    ("inspector.summary.selection", "{} metrics · energy {} E"),
+    (
+        "inspector.summary.getcell_live",
+        "live snapshot · {} fields",
+    ),
+    (
+        "inspector.summary.getcell_cached",
+        "cached snapshot · {} fields",
+    ),
+    (
+        "inspector.summary.getcell_pending",
+        "query in flight · attempt {}/{}",
+    ),
+    ("inspector.summary.getcell_error", "error · frame data only"),
+    (
+        "inspector.summary.getcell_unavailable",
+        "not available · frame data only",
+    ),
+    (
+        "inspector.summary.simframe",
+        "kind {} · flags 0x{} · {} bond(s)",
+    ),
+    ("inspector.summary.camera", "zoom {}× · center x {}, y {}"),
+    ("inspector.summary.frame_source", "{} · {} live cells"),
+    ("inspector.host.real", "REAL SCHEDULER HOST"),
+    ("inspector.host.synthetic", "SYNTHETIC DEMO FALLBACK"),
+    ("inspector.summary.visual_encoding", "{} · palette v{}"),
+    (
+        "inspector.summary.field_overlays",
+        "{} · {} layer(s) · limit {}/{}",
+    ),
+    ("inspector.summary.bonds", "{} bond(s) · {}/{} channels"),
+    ("inspector.summary.genome_loaded", "{} instr · digest {}"),
+    ("inspector.summary.genome_none", "no genome loaded"),
+    (
+        "inspector.summary.live_debugger",
+        "{} · {} entries · {} breakpoints",
+    ),
+    ("inspector.summary.unavailable", "{} unavailable item(s)"),
     // Onboarding
     (
         "onboarding.title",
@@ -1071,6 +1145,80 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
         "inspector.no_selection_body",
         "Кликните по клетке во вьюпорте — инспектор покажет её кадр SimFrameV1 и подтверждённые GetCell данные.",
     ),
+    // Inspector collapsible sections
+    ("inspector.expand_all", "РАЗВЕРНУТЬ ВСЕ"),
+    ("inspector.collapse_all", "СВЕРНУТЬ ВСЕ"),
+    ("inspector.section.expanded", "РАЗВЁРНУТО"),
+    ("inspector.section.collapsed", "СВЁРНУТО"),
+    (
+        "inspector.section.keyboard_hint",
+        "Tab — фокус по областям · ↑/↓ выбор раздела · Enter свернуть/развернуть",
+    ),
+    ("inspector.section.selection", "ДАННЫЕ ВЫБОРА"),
+    ("inspector.section.getcell", "GETCELL · CELLDETAILSV1"),
+    ("inspector.section.simframe", "SIMFRAMEV1 · КЛЕТКА КАДРА"),
+    ("inspector.section.camera", "КАМЕРА · ЛОКАЛЬНЫЙ ВИД"),
+    (
+        "inspector.section.frame_source",
+        "ИСТОЧНИК КАДРОВ · ХОСТ / СТАТУС",
+    ),
+    (
+        "inspector.section.visual_encoding",
+        "ВИЗУАЛЬНОЕ КОДИРОВАНИЕ · ЛОКАЛЬНО ДЛЯ UI",
+    ),
+    (
+        "inspector.section.field_overlays",
+        "НАЛОЖЕНИЯ ПОЛЕЙ · ЛИМИТ 1–2",
+    ),
+    ("inspector.section.bonds", "СВЯЗИ · СИГНАЛЫ · ТРАНСПОРТ"),
+    (
+        "inspector.section.genome_viewer",
+        "ПРОСМОТР ГЕНОМА · ТОЛЬКО ЧТЕНИЕ",
+    ),
+    (
+        "inspector.section.live_debugger",
+        "ОТЛАДЧИК · ВЫБРАННАЯ КЛЕТКА",
+    ),
+    ("inspector.section.unavailable", "НЕДОСТУПНО В V1"),
+    ("inspector.summary.selection", "{} метрик · энергия {} E"),
+    ("inspector.summary.getcell_live", "живой снимок · {} полей"),
+    (
+        "inspector.summary.getcell_cached",
+        "кэшированный снимок · {} полей",
+    ),
+    (
+        "inspector.summary.getcell_pending",
+        "запрос в пути · попытка {}/{}",
+    ),
+    (
+        "inspector.summary.getcell_error",
+        "ошибка · только данные кадра",
+    ),
+    (
+        "inspector.summary.getcell_unavailable",
+        "недоступно · только данные кадра",
+    ),
+    (
+        "inspector.summary.simframe",
+        "вид {} · флаги 0x{} · {} связей",
+    ),
+    ("inspector.summary.camera", "масштаб {}× · центр x {}, y {}"),
+    ("inspector.summary.frame_source", "{} · {} живых клеток"),
+    ("inspector.host.real", "РЕАЛЬНЫЙ ХОСТ ПЛАНИРОВЩИКА"),
+    ("inspector.host.synthetic", "СИНТЕТИЧЕСКИЙ ДЕМО-FALLBACK"),
+    ("inspector.summary.visual_encoding", "{} · палитра v{}"),
+    (
+        "inspector.summary.field_overlays",
+        "{} · {} слоёв · лимит {}/{}",
+    ),
+    ("inspector.summary.bonds", "{} связей · {}/{} каналов"),
+    ("inspector.summary.genome_loaded", "{} инстр. · дайджест {}"),
+    ("inspector.summary.genome_none", "геном не загружен"),
+    (
+        "inspector.summary.live_debugger",
+        "{} · {} записей · {} точек останова",
+    ),
+    ("inspector.summary.unavailable", "{} недоступных пунктов"),
     (
         "onboarding.title",
         "ОБУЧЕНИЕ · ТОЛЬКО ПОДСКАЗКИ UI · БЕЗ ВЛИЯНИЯ НА СИМУЛЯЦИЮ",
