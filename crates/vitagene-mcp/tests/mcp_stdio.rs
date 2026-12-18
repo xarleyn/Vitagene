@@ -1,0 +1,463 @@
+//! End-to-end stdio tests: handshake (legacy 2025-11-25 and modern
+//! 2026-07-28), tools/resources over JSON-RPC, clean stdout and error
+//! resilience of the real `vitagene-mcp` binary.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
+
+struct StdioClient {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    reader_handle: Option<thread::JoinHandle<()>>,
+    stderr: Arc<Mutex<String>>,
+}
+
+impl StdioClient {
+    fn spawn(args: &[&str]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn vitagene-mcp");
+        let stdout = child.stdout.take().expect("stdout pipe");
+        let stderr = child.stderr.take().expect("stderr pipe");
+        let (tx, rx) = mpsc::channel();
+        let reader_handle = thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        let stderr_clone = Arc::clone(&stderr_buf);
+        thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                let mut guard = stderr_clone.lock().unwrap_or_else(|p| p.into_inner());
+                guard.push_str(&line);
+                guard.push('\n');
+            }
+        });
+        let stdin = child.stdin.take().expect("stdin pipe");
+        Self {
+            child,
+            stdin: Some(stdin),
+            lines: rx,
+            reader_handle: Some(reader_handle),
+            stderr: stderr_buf,
+        }
+    }
+
+    fn stderr_snapshot(&self) -> String {
+        self.stderr
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn send_value(&mut self, value: &Value) {
+        let text = serde_json::to_string(value).expect("serialize JSON-RPC");
+        self.send_raw(&text);
+    }
+
+    fn send_raw(&mut self, text: &str) {
+        let stdin = self.stdin.as_mut().expect("stdin is open");
+        stdin.write_all(text.as_bytes()).expect("write MCP message");
+        stdin.write_all(b"\n").expect("write newline");
+        stdin.flush().expect("flush stdin");
+    }
+
+    fn read_json_line(&self, deadline: Instant) -> Value {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or(Duration::ZERO);
+        let line = match self.lines.recv_timeout(remaining) {
+            Ok(line) => line,
+            Err(_) => panic!(
+                "timed out waiting for protocol line; stderr:\n{}",
+                self.stderr_snapshot()
+            ),
+        };
+        let value: Value = serde_json::from_str(&line).unwrap_or_else(|error| {
+            panic!(
+                "non-JSON stdout line (protocol must be stdout-only): {line:?}: {error}; stderr:\n{}",
+                self.stderr_snapshot()
+            )
+        });
+        assert_eq!(
+            value.get("jsonrpc").and_then(Value::as_str),
+            Some("2.0"),
+            "stdout line is not JSON-RPC 2.0: {line}"
+        );
+        value
+    }
+
+    fn read_response(&self, id: u64) -> Value {
+        let deadline = Instant::now() + RESPONSE_TIMEOUT;
+        loop {
+            let value = self.read_json_line(deadline);
+            match value.get("id").and_then(Value::as_u64) {
+                Some(found) if found == id => return value,
+                Some(other) => panic!("unexpected response id {other}: {value}"),
+                None => {
+                    // Server notifications are allowed; everything else must be JSON-RPC.
+                    assert!(
+                        value.get("method").is_some(),
+                        "response without id: {value}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn request(&mut self, message: Value) -> Value {
+        let id = message
+            .get("id")
+            .and_then(Value::as_u64)
+            .expect("request must carry numeric id");
+        self.send_value(&message);
+        self.read_response(id)
+    }
+
+    fn close_and_wait(mut self) -> std::process::ExitStatus {
+        drop(self.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            match self.child.try_wait().expect("wait child") {
+                Some(status) => break status,
+                None if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                None => {
+                    let _ = self.child.kill();
+                    panic!(
+                        "server did not exit after stdin EOF; stderr:\n{}",
+                        self.stderr_snapshot()
+                    );
+                }
+            }
+        };
+        if let Some(handle) = self.reader_handle.take() {
+            let _ = handle.join();
+        }
+        status
+    }
+}
+
+fn tool_result_payload(response: &Value) -> &Value {
+    assert!(
+        response.get("error").is_none(),
+        "unexpected JSON-RPC error: {response}"
+    );
+    let result = &response["result"];
+    assert_eq!(
+        result["isError"], false,
+        "tool returned isError: {response}"
+    );
+    &result["structuredContent"]
+}
+
+#[test]
+fn legacy_initialize_stdio_surface_is_clean_and_resilient() {
+    let mut client = StdioClient::spawn(&["--seed", "42", "--ticks", "0"]);
+
+    let init = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "vitagene-mcp-test", "version": "0.1.0"}
+        }
+    }));
+    let result = &init["result"];
+    assert_eq!(result["protocolVersion"], "2025-11-25");
+    assert_eq!(result["serverInfo"]["name"], "vitagene-mcp");
+    assert!(result["capabilities"]["tools"].is_object());
+    assert!(result["capabilities"]["resources"].is_object());
+    assert!(
+        result["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+    assert!(
+        result["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("untrusted")
+    );
+
+    client.send_value(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }));
+
+    let ping = client.request(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
+    assert!(ping.get("result").is_some(), "ping failed: {ping}");
+
+    let tools = client.request(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}));
+    let listed = tools["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(listed.len(), 10);
+    let names: Vec<&str> = listed
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "get_capabilities",
+            "get_world_summary",
+            "get_cell",
+            "get_cells",
+            "get_genome",
+            "disassemble_genome",
+            "get_analytics",
+            "get_lineage",
+            "get_milestones",
+            "get_field",
+        ]
+    );
+    for tool in listed {
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"], true,
+            "{} must be readOnly",
+            tool["name"]
+        );
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+
+    let capabilities = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {"name": "get_capabilities", "arguments": {}}
+    }));
+    let payload = tool_result_payload(&capabilities);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["data"]["adapter"]["read_only"], true);
+    assert_eq!(capabilities["result"]["content"][0]["type"], "text");
+    let content_text = capabilities["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let parsed: Value = serde_json::from_str(content_text).expect("content JSON");
+    assert_eq!(parsed, *payload);
+
+    let resources = client.request(json!({"jsonrpc": "2.0", "id": 5, "method": "resources/list"}));
+    assert_eq!(
+        resources["result"]["resources"].as_array().unwrap().len(),
+        5
+    );
+    let templates = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "resources/templates/list"
+    }));
+    assert_eq!(
+        templates["result"]["resourceTemplates"][0]["uriTemplate"],
+        "vitagene://genome/{id}/disasm{?offset,limit}"
+    );
+
+    let isa = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "resources/read",
+        "params": {"uri": "vitagene://isa/v1"}
+    }));
+    let isa_text = isa["result"]["contents"][0]["text"].as_str().unwrap();
+    let isa_json: Value = serde_json::from_str(isa_text).expect("ISA resource JSON");
+    assert_eq!(isa_json["isa_version"], 1);
+    assert_eq!(isa_json["opcode_count"], 45);
+
+    let world = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "resources/read",
+        "params": {"uri": "vitagene://world/summary"}
+    }));
+    let world_text = world["result"]["contents"][0]["text"].as_str().unwrap();
+    let world_json: Value = serde_json::from_str(world_text).expect("world resource JSON");
+    assert_eq!(world_json["snapshot"]["tick"], 0);
+    assert_eq!(world_json["data"]["state"], "Paused");
+
+    let cells = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": {"name": "get_cells", "arguments": {"limit": 1}}
+    }));
+    let cells_payload = tool_result_payload(&cells);
+    let cell_id = cells_payload["data"]["cells"][0]["cell_id"]
+        .as_u64()
+        .expect("cell id");
+    let cell = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {"name": "get_cell", "arguments": {"cell_id": cell_id}}
+    }));
+    let cell_payload = tool_result_payload(&cell);
+    assert_eq!(cell_payload["data"]["cell_id"], cell_id);
+
+    // Unknown tool is a JSON-RPC error; the server must stay alive.
+    let unknown = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {"name": "set_breakpoint", "arguments": {}}
+    }));
+    assert_eq!(unknown["error"]["code"], -32602);
+
+    // Invalid arguments are tool-level errors with stable codes.
+    let invalid = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {"name": "get_cell", "arguments": {"cell_id": "nope"}}
+    }));
+    assert_eq!(invalid["result"]["isError"], true);
+    assert_eq!(
+        invalid["result"]["structuredContent"]["error"]["code"],
+        "InvalidArgument"
+    );
+
+    // Malformed JSON must not kill the server; the next request still works.
+    client.send_raw("{this is not valid json");
+    client.send_value(&json!({"jsonrpc": "2.0", "id": 13, "method": "ping"}));
+    let deadline = Instant::now() + RESPONSE_TIMEOUT;
+    loop {
+        let value = client.read_json_line(deadline);
+        if value.get("id").and_then(Value::as_u64) == Some(13) {
+            assert!(
+                value.get("result").is_some(),
+                "ping after bad JSON failed: {value}"
+            );
+            break;
+        }
+        assert!(
+            value.get("error").is_some() || value.get("id").is_none(),
+            "unexpected message after malformed JSON: {value}"
+        );
+    }
+
+    let status = client.close_and_wait();
+    assert!(status.success(), "server exit status: {status}");
+}
+
+#[test]
+fn modern_discover_and_inline_meta_requests_work_over_stdio() {
+    let mut client = StdioClient::spawn(&[]);
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "vitagene-mcp-test", "version": "0.1.0"},
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+
+    let discover = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {"_meta": meta}
+    }));
+    let result = &discover["result"];
+    assert_eq!(result["resultType"], "complete");
+    let versions: Vec<&str> = result["supportedVersions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(versions.contains(&"2026-07-28"));
+    assert!(versions.contains(&"2025-11-25"));
+    assert!(result["capabilities"]["tools"].is_object());
+    assert!(result["capabilities"]["resources"].is_object());
+    assert!(
+        result["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+
+    let tools = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {"_meta": meta}
+    }));
+    assert_eq!(tools["result"]["resultType"], "complete");
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 10);
+
+    let summary = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "_meta": meta,
+            "name": "get_world_summary",
+            "arguments": {}
+        }
+    }));
+    let payload = tool_result_payload(&summary);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["snapshot"]["tick"], 0);
+    assert_eq!(payload["data"]["launch"]["seed"], 42);
+
+    let unavailable = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "_meta": meta,
+            "name": "get_field",
+            "arguments": {
+                "field_id": 0,
+                "layer": 0,
+                "min_chunk_x": 0,
+                "min_chunk_y": 0,
+                "max_chunk_x": 0,
+                "max_chunk_y": 0
+            }
+        }
+    }));
+    assert_eq!(unavailable["result"]["isError"], true);
+    assert_eq!(
+        unavailable["result"]["structuredContent"]["error"]["code"],
+        "Unavailable"
+    );
+
+    let status = client.close_and_wait();
+    assert!(status.success(), "server exit status: {status}");
+}
+
+#[test]
+fn help_and_version_exit_without_mcp_traffic() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("--seed"));
+    assert!(text.contains("stdio"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+        .arg("--version")
+        .output()
+        .expect("run --version");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("vitagene-mcp"));
+}
