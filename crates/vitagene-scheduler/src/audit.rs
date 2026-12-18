@@ -148,8 +148,13 @@ pub struct WorldBounds {
 ///
 /// # Energy
 ///
-/// `energy_pool_raw = sum(cell.energy_raw) + sum_r potential_raw(matter_r)`.
-/// The balance identity is:
+/// `energy_pool_raw = sum(cell.energy_raw) + potential_raw`, where the
+/// chemical potential is computed once from the global weighted matter stock
+/// `W = sum_r matter_raw[r] * potential_u_per_q[r]` as
+/// `potential_raw = trunc(W / (Q_RAW / U_RAW))`. Using one aggregate potential
+/// (instead of flooring each resource kind separately) keeps
+/// `B`/`M`/`D` transfers rounding-neutral and lets the ledger match exact
+/// transition deltas. The balance identity is:
 ///
 /// ```text
 /// initial_energy_pool_raw + external_energy_input_raw
@@ -186,7 +191,8 @@ pub struct BalanceAudit {
     pub matter_residual_raw: i64,
     /// Total free energy inside live cells (raw Q16.16 energy).
     pub cell_free_energy_raw: i64,
-    /// Chemical potential of all matter in the world (raw Q16.16 energy).
+    /// Chemical potential of all matter in the world (raw Q16.16 energy),
+    /// rounded once from the global weighted matter stock.
     pub potential_raw: i64,
     /// Free energy + chemical potential.
     pub energy_pool_raw: i64,

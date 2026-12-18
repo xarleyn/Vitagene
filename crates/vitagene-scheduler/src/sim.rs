@@ -86,6 +86,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use vitagene_analytics::{
     CellObservation, FieldTotal, MetricsTimeSeries, PopulationMetrics, PopulationSample,
 };
+use vitagene_cell::units::{Q_RAW, U_RAW};
 use vitagene_cell::{
     Cell, CellConfig, CellStore, DeathCause, DeathOutcome, MaintenanceOutcome, ReplicationAdvance,
 };
@@ -317,8 +318,45 @@ struct Totals {
     matter_organic: i64,
     detritus_pool: i64,
     free_energy: i64,
+    weighted_matter: i128,
     potential: i64,
     total_matter: i64,
+}
+
+/// Converts the global weighted matter sum `sum(matter_raw * potential_u_per_q)`
+/// into raw Q16.16 chemical potential energy.
+///
+/// This is the single global potential function used by the conservation
+/// audit and by phase transitions. Rounding once over the aggregate stock
+/// (instead of once per resource kind) makes the per-transition potential
+/// deltas consistent with the audited pool: transferring matter between
+/// resources with equal potential (`B`/`M`/`D` all 48u/q) no longer drifts by
+/// one raw unit per event.
+pub(crate) fn potential_from_weighted_matter(weighted_matter: i128) -> i64 {
+    let scale = i128::from(Q_RAW / U_RAW);
+    let potential = weighted_matter / scale;
+    potential.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+fn weighted_matter_of(matter: &[i64; MATTER_RESOURCE_COUNT]) -> i128 {
+    let mut weighted = 0i128;
+    for resource in ResourceKind::ALL {
+        weighted += i128::from(matter[resource.index()]) * i128::from(resource.potential_u_per_q());
+    }
+    weighted
+}
+
+fn cell_matter_snapshot(cell: &Cell) -> ([i64; MATTER_RESOURCE_COUNT], i64) {
+    let matter = [
+        i64::from(cell.n_raw.max(0)),
+        i64::from(cell.f_raw.max(0)),
+        i64::from(cell.b_raw.max(0)),
+        i64::from(cell.m_raw.max(0)),
+        i64::from(cell.d_raw.max(0)),
+        i64::from(cell.x_raw.max(0)),
+    ];
+    let energy = i64::from(cell.energy_raw.max(0));
+    (matter, energy)
 }
 
 /// Deterministic headless simulation world.
@@ -347,6 +385,10 @@ pub struct Simulation {
     pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
     pub(crate) organic_fuel: Vec<i64>,
     pub(crate) organic_detritus: Vec<i64>,
+    /// Exact global matter weight `sum(matter_raw * potential_u_per_q)`.
+    /// Derived from cells/fields/organic grids; maintained incrementally so
+    /// phase transitions can compute the audited potential delta in O(1).
+    pub(crate) weighted_matter_sum: i128,
     pub(crate) stream_simulation: Pcg32,
     pub(crate) rng_mutation: Pcg32,
     pub(crate) replay: ReplayLog,
@@ -430,6 +472,7 @@ impl Simulation {
             pending_hgt: BTreeMap::new(),
             organic_fuel: Vec::new(),
             organic_detritus: Vec::new(),
+            weighted_matter_sum: 0,
             stream_simulation: Pcg32::new(seed, u64::from(STREAM_SIMULATION)),
             rng_mutation: Pcg32::new(seed, u64::from(STREAM_MUTATION)),
             replay: ReplayLog::with_default_limits(),
@@ -453,6 +496,7 @@ impl Simulation {
             sim.spawn_cell_at(genome_id, position)?;
         }
         let totals = sim.compute_totals();
+        sim.weighted_matter_sum = totals.weighted_matter;
         sim.initial_matter_raw = totals.total_matter;
         sim.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
         let payload = genesis_digest_bytes(&sim.config, genome_id);
@@ -526,6 +570,7 @@ impl Simulation {
         // conservation ledger so it includes the new founder's energy/matter.
         if self.tick == Tick::ZERO && self.counters.ticks_stepped == 0 {
             let totals = self.compute_totals();
+            self.weighted_matter_sum = totals.weighted_matter;
             self.initial_matter_raw = totals.total_matter;
             self.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
         }
@@ -1816,6 +1861,27 @@ impl Simulation {
                                     .external_energy_input_raw
                                     .checked_add(reaction.external_energy_raw)
                                     .ok_or(SimError::Overflow("external energy"))?;
+                                // Reactions transmute matter between resource
+                                // kinds. Track the exact weighted matter delta
+                                // from every input/output leg.
+                                let mut weight_delta = 0i128;
+                                for (resource, amount) in reaction
+                                    .cell_inputs
+                                    .iter()
+                                    .chain(reaction.local_inputs.iter())
+                                {
+                                    weight_delta -= i128::from(*amount)
+                                        * i128::from(resource.potential_u_per_q());
+                                }
+                                for (resource, amount) in reaction
+                                    .cell_outputs
+                                    .iter()
+                                    .chain(reaction.local_outputs.iter())
+                                {
+                                    weight_delta += i128::from(*amount)
+                                        * i128::from(resource.potential_u_per_q());
+                                }
+                                self.weighted_matter_sum += weight_delta;
                             }
                         }
                     }
@@ -1831,7 +1897,12 @@ impl Simulation {
     fn maintenance_and_sweep(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
         let ids: Vec<CellId> = self.cells.ids().collect();
         for id in ids {
-            let Some((pos, genome)) = self.cells.get(id).map(|c| (c.position, c.genome)) else {
+            let Some((pos, genome, matter_snapshot, energy_snapshot)) =
+                self.cells.get(id).map(|c| {
+                    let (matter, energy) = cell_matter_snapshot(c);
+                    (c.position, c.genome, matter, energy)
+                })
+            else {
                 continue;
             };
             if let Some(cell) = self.cells.get_mut(id) {
@@ -1848,7 +1919,14 @@ impl Simulation {
                         self.counters.maintenance_paid_raw.saturating_add(cost);
                 }
                 Ok(MaintenanceOutcome::Died(outcome)) => {
-                    self.finish_death(id, pos, genome, outcome)?;
+                    self.finish_death(
+                        id,
+                        pos,
+                        genome,
+                        &outcome,
+                        &matter_snapshot,
+                        energy_snapshot,
+                    )?;
                 }
                 Err(_) => {}
             }
@@ -1896,10 +1974,21 @@ impl Simulation {
         }
         let pos = cell.position;
         let genome = cell.genome;
-        let outcome = self.cells.kill_cell(id, cause)?;
-        let returned = outcome.clone();
-        self.finish_death(id, pos, genome, outcome)?;
-        Ok(Some(returned))
+        let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell);
+        let mut outcome = self.cells.kill_cell(id, cause)?;
+        let local_heat = outcome.heat_raw;
+        let exact_heat =
+            self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
+        // Keep the returned diagnosis aligned with the exact ledger heat.
+        // The cell crate's local conversion potential is rounded per cell;
+        // the scheduler ledger rounds the global weighted matter stock, so
+        // fractional-F deaths may differ by one raw unit.
+        outcome.heat_raw = exact_heat;
+        outcome.energy_out_raw = outcome
+            .energy_out_raw
+            .saturating_sub(local_heat)
+            .saturating_add(exact_heat);
+        Ok(Some(outcome))
     }
 
     fn finish_death(
@@ -1907,8 +1996,29 @@ impl Simulation {
         id: CellId,
         pos: Vec2,
         genome: GenomeId,
-        outcome: DeathOutcome,
-    ) -> Result<(), SimError> {
+        outcome: &DeathOutcome,
+        matter_snapshot: &[i64; MATTER_RESOURCE_COUNT],
+        energy_snapshot: i64,
+    ) -> Result<i64, SimError> {
+        let mut added_matter = [0i64; MATTER_RESOURCE_COUNT];
+        added_matter[ResourceKind::Nutrients.index()] = outcome.to_field_nutrients_q;
+        added_matter[ResourceKind::Detritus.index()] = outcome.to_detritus_q;
+        added_matter[ResourceKind::Toxin.index()] = outcome.to_field_toxin_q;
+        let weighted_before = self.weighted_matter_sum;
+        let weighted_after = weighted_before - weighted_matter_of(matter_snapshot)
+            + weighted_matter_of(&added_matter);
+        let potential_before = potential_from_weighted_matter(weighted_before);
+        let potential_after = potential_from_weighted_matter(weighted_after);
+        let heat = energy_snapshot
+            .checked_add(potential_before)
+            .and_then(|value| value.checked_sub(potential_after))
+            .ok_or(SimError::Overflow("heat"))?;
+        debug_assert!(
+            heat >= 0,
+            "death heat must be non-negative: energy={energy_snapshot} \
+             potential_before={potential_before} potential_after={potential_after}"
+        );
+        self.weighted_matter_sum = weighted_after;
         let (fx, fy, index) = field_cell_coords(&self.world, pos);
         self.add_field_raw(
             FieldChannel::Nutrients,
@@ -1928,7 +2038,7 @@ impl Simulation {
         }
         self.heat_raw = self
             .heat_raw
-            .checked_add(outcome.heat_raw)
+            .checked_add(heat)
             .ok_or(SimError::Overflow("heat"))?;
         self.world.remove_cell(id);
         if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
@@ -1962,7 +2072,7 @@ impl Simulation {
         if !self.cells.iter().any(|cell| cell.genome == genome) {
             let _ = self.lineage.mark_extinct(genome);
         }
-        Ok(())
+        Ok(heat)
     }
 
     fn add_field_raw(
@@ -2318,13 +2428,12 @@ impl Simulation {
         matter[4] += detritus_pool;
         let matter_fields = fields_n + fields_x;
         let matter_organic = organic_fuel_total + detritus_pool;
-        let mut potential = 0i64;
         let mut total_matter = 0i64;
-        for resource in ResourceKind::ALL {
-            let raw = matter[resource.index()];
+        for raw in matter {
             total_matter += raw;
-            potential += resource.potential_raw(raw);
         }
+        let weighted_matter = weighted_matter_of(&matter);
+        let potential = potential_from_weighted_matter(weighted_matter);
         Totals {
             matter,
             matter_cells,
@@ -2332,6 +2441,7 @@ impl Simulation {
             matter_organic,
             detritus_pool,
             free_energy,
+            weighted_matter,
             potential,
             total_matter,
         }
@@ -2370,6 +2480,10 @@ impl Simulation {
     /// current committed tick.
     pub fn audit(&self) -> BalanceAudit {
         let totals = self.compute_totals();
+        debug_assert_eq!(
+            self.weighted_matter_sum, totals.weighted_matter,
+            "derived weighted matter cache out of sync"
+        );
         let matter_residual = totals
             .total_matter
             .saturating_add(self.matter_decay_sink_raw)

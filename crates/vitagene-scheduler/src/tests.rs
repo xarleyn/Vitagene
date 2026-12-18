@@ -1128,3 +1128,138 @@ fn config_validation_rejects_bad_patterns() {
     });
     assert!(cfg.validate().is_err());
 }
+
+/// Fast regression for the P0 energy-residual bug (VIT-76): fractional `F`
+/// converted to `D` on death must use the exact global audited potential
+/// delta, not a per-cell rounded potential.
+///
+/// Before the fix, `cell F = 5 raw` + existing detritus `5 raw` made the
+/// decimal potential floor absorb 1 extra raw after death and produced
+/// `energy_residual_raw = -1`.
+#[test]
+fn fractional_fuel_death_uses_global_potential_delta_and_closes_audit() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    config.world = WorldConfig::new(8, 8, Fx::ONE).with_chunk_size(8);
+    config.light_uniform_raw = 0;
+    config.nutrients_uniform_raw = 0;
+    config.toxins_uniform_raw = 0;
+    config.initial_fuel_raw_per_cell = 0;
+    config.initial_detritus_raw_per_cell = 0;
+    let mut sim = idle_sim(config);
+    let id = vitagene_core::CellId(1);
+    let position = sim.cells().get(id).unwrap().position;
+
+    // Inject 5 raw of F into the cell and 5 raw of D into its field cell. The
+    // fractional remainders are what exposed the rounding drift on death.
+    const INJECT_RAW: i64 = 5;
+    sim.cells.get_mut(id).unwrap().f_raw += INJECT_RAW as i32;
+    let (fx, fy, index) = field_cell_coords(sim.world(), position);
+    let _ = (fx, fy);
+    sim.organic_detritus[index] += INJECT_RAW;
+    sim.weighted_matter_sum += i128::from(INJECT_RAW)
+        * i128::from(vitagene_metabolism::ResourceKind::Fuel.potential_u_per_q());
+    sim.weighted_matter_sum += i128::from(INJECT_RAW)
+        * i128::from(vitagene_metabolism::ResourceKind::Detritus.potential_u_per_q());
+
+    // Re-baseline the tick-0 ledger for the injected test matter.
+    let baseline = sim.audit();
+    sim.initial_matter_raw = baseline.matter_total_raw;
+    sim.initial_energy_pool_raw = baseline.energy_pool_raw;
+    let before = sim.audit();
+    assert!(before.balanced);
+
+    let outcome = sim
+        .kill_cell(id, DeathCause::Environmental)
+        .unwrap()
+        .expect("live cell dies");
+    let after = sim.audit();
+    assert_eq!(after.matter_residual_raw, 0);
+    assert_eq!(
+        after.energy_residual_raw, 0,
+        "fractional F->D death must conserve energy"
+    );
+    assert!(after.balanced);
+    assert_eq!(after.heat_raw - before.heat_raw, outcome.heat_raw);
+}
+
+fn prom512_config() -> SimConfig {
+    let mut config = SimConfig {
+        seed: 42,
+        initial_cells: 8,
+        max_cells: 4096,
+        world: WorldConfig::new(32, 32, Fx::ONE).with_chunk_size(16),
+        initial_spacing: Fx::from_raw(262_144),
+        light_uniform_raw: 65_536,
+        nutrients_uniform_raw: 1_572_864,
+        toxins_uniform_raw: 0,
+        temperature_uniform_raw: 0,
+        initial_fuel_raw_per_cell: 0,
+        initial_detritus_raw_per_cell: 0,
+        ..SimConfig::default()
+    };
+    config.offspring.mutation_enabled = false;
+    config.offspring.mutation_rate_ppm = 0;
+    config
+}
+
+fn prom512_sim() -> Simulation {
+    let asm = G0_ASM.replace("WHEN ENERGY >= 1500", "WHEN ENERGY >= 512");
+    Simulation::from_asm(prom512_config(), &asm).expect("prom512 simulation builds")
+}
+
+/// Regression reproducing VIT-76 prom512: first unbalanced tick was 2143
+/// (`live=138`, `deaths=302`, `births=432`, `energy_residual_raw=-1`).
+#[test]
+fn prom512_growth_audit_closes_through_tick_2143_and_2200() {
+    let mut sim = prom512_sim();
+    for tick in 1..=2200u64 {
+        sim.step().unwrap();
+        let audit = sim.audit();
+        assert!(
+            audit.balanced,
+            "audit unbalanced at tick {tick}: matter_residual={} energy_residual={} live={} births={} deaths={}",
+            audit.matter_residual_raw,
+            audit.energy_residual_raw,
+            audit.live_cells,
+            sim.counters().births,
+            sim.counters().deaths
+        );
+        if tick == 2143 {
+            assert_eq!(audit.live_cells, 138);
+            assert_eq!(sim.counters().births, 432);
+            assert_eq!(sim.counters().deaths, 302);
+        }
+    }
+    let audit = sim.audit();
+    assert_eq!(audit.energy_residual_raw, 0);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert!(audit.live_cells > 0, "population still alive at tick 2200");
+}
+
+/// Long VIT-76 regression: 4000-tick prom512 run with the same seed/config
+/// used for the calibration defect (extinction by tick 4000 in the report),
+/// checked every tick for exact audit closure and deterministic rerun hashes.
+/// Ignored by default because two 4000-tick debug runs take ~20 s.
+#[test]
+#[ignore = "long: 4000-tick prom512 determinism/audit run (~20s debug)"]
+fn prom512_long_4000_ticks_balanced_and_deterministic() {
+    let mut a = prom512_sim();
+    let mut b = prom512_sim();
+    for tick in 1..=4000u64 {
+        a.step().unwrap();
+        b.step().unwrap();
+        let audit = a.audit();
+        assert!(
+            audit.balanced,
+            "audit unbalanced at tick {tick}: energy_residual={} matter_residual={}",
+            audit.energy_residual_raw, audit.matter_residual_raw
+        );
+        assert_eq!(a.audit(), b.audit());
+        if tick % 500 == 0 {
+            assert_eq!(a.state_hash(), b.state_hash());
+        }
+    }
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.counters(), b.counters());
+}

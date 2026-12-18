@@ -289,13 +289,24 @@ asc, тик asc, `action_ordinal` asc.
   клетки), `B` (клетки), `M` (клетки), `D` (сетка `organic_detritus` +
   клетки), `X` (поле `Toxins` + клетки). `Light`, `Temperature`, `Signal`,
   `Oxygen`, `CO2` не входят в материальный реестр v1.
-- Потенциал: `sum_r potential_raw(matter_r, potential_u_per_q_r)` по
-  агрегированным итогам ресурсов (порядок `N,F,B,M,D,X`).
+- Потенциал: единый глобальный `potential_raw = trunc(W / (Q_RAW/U_RAW))`, где
+  `W = Σ_r matter_raw[r] * potential_u_per_q[r]` по агрегированным итогам
+  ресурсов (порядок `N,F,B,M,D,X`). Раунд один раз по общему взвешенному
+  запасу (а не по каждому виду ресурса), поэтому переносы веществ с равным
+  потенциалом (`B`/`M`/`D` — 48u/q) не создают дрейф ±1 raw, а смерть/реакции
+  считают дельту потенциала от того же глобального леджера.
 - Энергия: `energy_pool = Σ cell.energy_raw + potential`;
   `energy_residual = initial_energy_pool + external_energy_input_raw -
   energy_pool - heat_raw`.
 - Материя: `matter_residual = matter_total + matter_decay_sink - initial_matter`.
 - `balanced == (matter_residual == 0 && energy_residual == 0)`.
+- Смерть: тепло фиксируется как точная дельта `E + P_before - P_after` по
+  глобальному взвешенному запасу (`weighted_matter_sum`, поддерживается
+  инкрементально на реакциях/смерти), а не как локально округлённый потенциал
+  клетки; поэтому дробные `F` (после делений) не накапливают невязку.
+  Возвращаемый `DeathOutcome` из `Simulation::kill_cell` синхронизирует
+  `heat_raw`/`energy_out_raw` с леджером (VIT-76: S2 patchy тик 1974, S3
+  периодический стресс тик 2032, prom512 тик 2143).
 
 Начальный леджер фиксируется на тике 0 (включая спавны через
 `spawn_cell_at`). Распад материальных полей `Nutrients`/`Toxins` в
@@ -413,8 +424,11 @@ cargo test -p vitagene-scheduler
 cargo clippy -p vitagene-scheduler --all-targets -- -D warnings
 ```
 
-Тесты (48, включая 4 host-теста `SimHost`, 3 теста действий, 10 тестов
-механик VIT-55 и 6 тестов семантического LOD v0; API `SimHost` не менялся):
+Тесты (58 + 1 `#[ignore]` длинный, включая 4 host-теста `SimHost`, 3 теста
+действий, 10 тестов механик VIT-55, 6 тестов семантического LOD v0 и
+регрессии VIT-76: дробная смерть `F->D` на тике 0, prom512 до тика 2200 с
+закрытым аудитом на каждом тике и пиковыми счётчиками тика 2143, плюс
+`#[ignore]` 4000-тиковый prom512 с детерминизмом `state_hash`):
 `MOVE` (точный сдвиг/клэмп дистанции/цена), `ROTATE`+`THRUST` (курс/скорость/
 heat), взаимный `ATTACH` (слоты/компоненты/цена), upkeep и разрыв при нехватке
 энергии, `DETACH`, `TRANSFER` по связи и отказ без связи, `EMIT`/`RECEIVE`

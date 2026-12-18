@@ -117,8 +117,11 @@ fn grant_cell_pool(sim: &mut Simulation, id: CellId, resource: ResourceKind, amo
     // Mirror the injection in the tick-0 conservation ledger so the audit
     // remains exact for the rest of the test.
     let raw = i64::from(amount_raw);
+    let potential_before = crate::sim::potential_from_weighted_matter(sim.weighted_matter_sum);
+    sim.weighted_matter_sum += i128::from(raw) * i128::from(resource.potential_u_per_q());
+    let potential_after = crate::sim::potential_from_weighted_matter(sim.weighted_matter_sum);
     sim.initial_matter_raw += raw;
-    sim.initial_energy_pool_raw += resource.potential_raw(raw);
+    sim.initial_energy_pool_raw += potential_after - potential_before;
 }
 
 fn form_bond_pair(config: SimConfig) -> (Simulation, CellId, CellId) {
