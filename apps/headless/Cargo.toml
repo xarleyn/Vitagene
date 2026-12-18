@@ -1,0 +1,9 @@
+[package]
+name = "vitagene-headless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+vitagene-core = { path = "../../crates/vitagene-core" }

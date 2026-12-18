@@ -1,0 +1,52 @@
+# Rust
+/target/
+**/*.rs.bk
+Cargo.lock.orig
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# .NET (apps/server)
+**/bin/
+**/obj/
+
+# Web tooling (если появится)
+node_modules/
+dist/
+
+# Local simulation artifacts (large generated data)
+/out/
+/snapshots/
+/telemetry/
+*.vgsnap
+*.vgreplay
+*.parquet
+*.prof
+
+# Logs / temp
+*.log
+__pycache__/
+
+# Local OpenCode settings and internal integrations
+/.opencode/opencode.json
+/.opencode/skills/itsaplan/
+
+# Research sources and benchmark outputs stay local
+/docs/research/**
+!/docs/research/**/
+!/docs/research/**/*.md
+/benchmarks/**
+!/benchmarks/**/
+!/benchmarks/**/*.md
+/qa/benchmarks/**
+!/qa/benchmarks/**/
+!/qa/benchmarks/**/*.md
+**/criterion/
+/*-seed*-w*-r*.json
+/*-seed*-w*-aggregate.json
+/e10k*.json
+/p10k*.json

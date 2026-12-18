@@ -1,0 +1,50 @@
+# Документация Vitagene
+
+Здесь собраны концепция, архитектура и рабочие спецификации проекта. Документы
+написаны так, чтобы их можно было читать по отдельности, но связаны ссылками и
+опираются на общий глоссарий.
+
+## Карта документов
+
+| # | Документ | Назначение |
+| --- | --- | --- |
+| 01 | [vision.md](01-vision.md) | Идея, название, принципы, визуальная концепция, игровые режимы, итоговое видение |
+| 02 | [architecture.md](02-architecture.md) | Границы системы, стек, GPUI-оболочка, цикл симуляции, детерминизм, крейты, производительность |
+| 03 | [world-chemistry-metabolism.md](03-world-chemistry-metabolism.md) | Мир, поля, ресурсы, метаболизм, сохранение массы и энергии |
+| 04 | [cell-and-genevm.md](04-cell-and-genevm.md) | Клетка, геном, GeneVM, ISA, мутации, отладчик, примеры генов |
+| 05 | [multicellularity-and-intelligence.md](05-multicellularity-and-intelligence.md) | Связи, дифференцировка, морфогенез, сигнальные сети, продвинутые механики |
+| 06 | [interface-gpui.md](06-interface-gpui.md) | UI на GPUI, вьюпорт мира, Genome Debugger, визуальный язык |
+| 07 | [evolution-analytics.md](07-evolution-analytics.md) | Линия происхождения, виды, метрики, снапшоты, реплеи, аналитика |
+| 08 | [roadmap-and-quality.md](08-roadmap-and-quality.md) | Этапы разработки, критерии готовности, тестирование, риски |
+| 09 | [references.md](09-references.md) | Проекты-вдохновители и технические источники |
+| 10 | [glossary.md](10-glossary.md) | Термины и сокращения |
+| 11 | [persistence-spec.md](persistence-spec.md) | Персистентность, checkpoint-ы, retention, GC, `.vgs`, restore, ветвление, фазы P0–P4 |
+| — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
+
+## Architecture Decision Records
+
+| ADR | Решение | Статус |
+| --- | --- | --- |
+| [0001](adr/0001-gpui-as-visual-shell.md) | GPUI как визуальная оболочка; ядро не зависит от UI | Accepted |
+| [0002](adr/0002-headless-deterministic-simulation.md) | Headless-ядро, фиксированный тик, детерминизм, отдельный sim-поток | Accepted |
+| [0003](adr/0003-content-addressed-genomes-and-genevm.md) | Content-addressed хранилище геномов и безопасная GeneVM с учётом стоимости | Accepted |
+| [0004](adr/0004-viewport-rendering-strategy.md) | Поэтапная стратегия рендеринга вьюпорта: GPUI-native → wgpu/внешняя текстура | Accepted |
+| [0005](adr/0005-persistence-cas-and-vgs.md) | Персистентность: CAS + SQLite + portable `.vgs` v1 | Accepted |
+
+## Соглашения
+
+- **Статус документов.** Пока проект на этапе 0, все документы имеют статус
+  «проект спецификации». Изменения архитектуры фиксируются в ADR, а не только в тексте.
+- **Термины.** Английские имена сущностей (`GeneVM`, `GenomeId`, `SimBridge`)
+  не переводятся; пояснения — в [глоссарии](10-glossary.md).
+- **Ссылки.** Внешние ссылки и проверенные факты о технологиях — в
+  [09-references.md](09-references.md); дата среза по GPUI — 2026-12-18.
+- **Код в документах.** Примеры ассемблера GeneVM — иллюстративные; окончательный
+  бинарный формат и ассемблер фиксируются в ADR/спеке на этапе 2.
+- **Диаграммы.** Mermaid-диаграммы встроены в Markdown и не требуют внешних картинок.
+
+## Быстрый маршрут для нового участника
+
+1. [01-vision.md](01-vision.md) → [02-architecture.md](02-architecture.md).
+2. [04-cell-and-genevm.md](04-cell-and-genevm.md) → [05-multicellularity-and-intelligence.md](05-multicellularity-and-intelligence.md).
+3. [08-roadmap-and-quality.md](08-roadmap-and-quality.md) → взять задачу текущего этапа.
