@@ -1,8 +1,10 @@
 # vitagene-persistence
 
 **Слой:** L5 · **Статус:** P0/P1 core + компоненты P2–P4
-(retention/quota, GC/leases/recovery, health/prune, `.vgs` import, crash-injection
-тесты, perf-пример); живая интеграция с Simulation/scheduler — отдельно.
+(retention/quota, GC/leases/recovery, health/prune, `.vgs` import, sidecar v2
+policy/audit/idempotency/quota-ledger/research metadata, catalog backup/restore,
+crash-injection тесты, perf-пример); живая интеграция с Simulation/scheduler —
+отдельно.
 
 Долговременное хранение миров, checkpoint-ы и ветвление.
 
@@ -10,7 +12,8 @@
 
 - CAS-хранилище объектов `.vgo` (BLAKE3 digest, Zstd-фрейм на объект, staging, fsync, atomic publish).
 - Транзакционный SQLite-каталог (WAL, synchronous FULL): worlds, branches,
-  checkpoints, tags, checkpoint_objects, objects, leases.
+  checkpoints, tags, checkpoint_objects, objects, leases; additive sidecar v2
+  tables вне `ManifestV1`/`state_hash`/`.vgo`/`.vgs`.
 - Манифесты checkpoint-ов, атомарный commit, list/restore/verify, retention и GC.
 - Portable `.vgs` export/import (индекс `VGIX`, footer `VGSEND01`), квоты и leases.
 
@@ -31,8 +34,10 @@
 
 - `CasStore::{put_raw, get_object, get_payload, get_checked, inspect_header, raw_object_bytes}`
   — `.vgo` v1 + Zstd, лимиты `CasLimits` (raw/compressed/window), no-clobber publish.
-- `Catalog` — SQLite WAL/synchronous FULL, schema v1 (`CATALOG_SCHEMA_VERSION`),
-  атомарный `commit` с CAS head, теги/пины/ветки/leases.
+- `Catalog` — SQLite WAL/synchronous FULL, schema v2 (`CATALOG_SCHEMA_VERSION = 2`;
+  v1 → v2 additive migration в одной `IMMEDIATE` транзакции, v0 создаёт v1+v2
+  сразу, повторное открытие идемпотентно, будущая версия отклоняется
+  `UnsupportedCatalogVersion`), атомарный `commit` с CAS head, теги/пины/ветки/leases.
 - `WorldRepository::{open, open_with_limits, open_with_config, open_in_root}`,
   `commit_snapshot`, `load_checkpoint`, `load_checkpoint_detailed`, `load_manifest`,
   `list_checkpoints`, `branch_head`, `list_branches`, `create_branch`, tags/pins,
@@ -130,6 +135,88 @@
   `ValidatedVgs` всё ещё материализует payload-ы для проверки замыкания и
   state hash.
 
+### Sidecar schema v2: audit, proposals/approvals, idempotency, policy, research, quota ledger
+
+Sidecar-таблицы живут в `catalog.sqlite` (`PRAGMA user_version = 2`), но
+полностью изолированы от v1: `ManifestV1`, `state_hash`, `ObjectKind 1..=14`,
+`.vgo`/`.vgs` и checkpoint-полезная нагрузка не меняются, а v1-таблицы каталога
+не затрагиваются миграцией. Все записи привязаны к
+`SidecarContext { world_id, branch_id, tick, phase, command_seq }`; текстовые
+поля ограничены по длине, не содержат control chars и проверяются на
+credential-like паттерны (`SidecarSensitiveMaterial`). Столбцов/полей под
+prompt-ы, секреты, произвольные model transcripts или payload-ы артефактов нет;
+opaque-поля — только канонические protocol/result bytes в пределах лимита.
+
+- **Provenance/audit:** `Catalog::{put_provenance, get_provenance,
+  query_provenance}` + `ProvenanceRecordV1` (канонические байты),
+  `ProvenanceFilter`, `ProvenanceRecordRow`. Записи immutable, дубликат
+  `(proposal_id, approval_id)` отклоняется `SidecarConflict`; контекст сверяется
+  с `world_id`/`branch_id`/`applied_at_tick` записи.
+- **Proposals:** `Catalog::{store_proposal, get_proposal, list_proposals,
+  expire_proposals, revoke_proposal, consume_proposal}`, `InterventionProposalV1`
+  валидируется и хранится с preconditions/hash/idempotency key/kind/origin;
+  lifecycle `open → consumed | revoked | expired`, expiry по tick-границе
+  (`tick >= expires_at_tick`). `consume_proposal` — single-use.
+- **Approvals:** `Catalog::{issue_approval, get_approval, expire_approvals,
+  revoke_approval, consume_approval}`. `issue_approval(..., trusted_local_ui)`
+  требует `trusted_local_ui = true` (host-level policy assertion, не wire-поле),
+  проверяет binding `(proposal_id, content_hash)` с open proposal; approval
+  всегда single-use и с `expires_at_tick > issued_at_tick`.
+  `consume_approval(context, approval_id, proposal_id, content_hash)` одной
+  транзакцией проверяет binding/context/expiry/single-use и атомарно consumes
+  approval + proposal; ошибка откатывает оба.
+- **Durable idempotency:** `Catalog::{record_idempotency, get_idempotency}` +
+  `IdempotencyInput`/`IdempotencyOutcome::{Created, Replayed}`/`IdempotencyRecord`.
+  Уникальность `(world_id, branch_id, key)`; тот же `content_hash` + binding
+  возвращает кэшированный `result_payload` (`Replayed`), другой `content_hash` —
+  `IdempotencyConflict { existing_content_hash, incoming_content_hash }`, другой
+  context/request_id/command_id/proposal/approval — `SidecarConflict`.
+- **Policy/capability grants:** `Catalog::{grant_policy, get_policy_grant,
+  query_policy_grants, expire_policy_grants, revoke_policy_grant,
+  consume_policy_grant}` + `PolicyGrant`/`PolicyGrantQuery`/`StoredPolicyGrant`.
+  Грант связывает actor+capability с полным контекстом, имеет `expires_at_tick`,
+  опциональный `max_uses` и состояния `active/revoked/expired`; consumo проверяет
+  точное совпадение actor/capability/context, expiry и лимит использований.
+- **Research jobs/artifacts metadata:** `Catalog::{put_research_job,
+  get_research_job, put_research_artifact, list_research_artifacts,
+  prune_expired_research, revoke_research_job}` + `ResearchJob`/
+  `ResearchArtifact`/`ResearchPruneReport`. Хранятся только метаданные и
+  `content_hash`/`size_bytes` (без байтов артефактов); expired unpinned metadata
+  удаляется prune-ом, pinned записи сохраняются и учитываются в
+  `pinned_retained`; внешние файлы не трогаются.
+- **Quota accounts + ledger:** `Catalog::{set_quota_limits, get_quota_account,
+  reserve_quota, consume_reserved_quota, release_reserved_quota, consume_quota,
+  adjust_consumed_quota, list_quota_ledger}` + `QuotaAccount`/
+  `QuotaLedgerEntry`/`QuotaOperation`. `consumed + reserved` проверяется против
+  опционального `hard_limit` (`SidecarQuotaExceeded`, атомарный откат),
+  `soft_limit` только отражается `soft_limit_exceeded()`. Каждая мутация пишет
+  ledger-строку в той же `IMMEDIATE` транзакции; `idempotency_key` защищает от
+  повторного reserve/списания; ledger хранит контекст и append-only историю.
+
+### Catalog backup/restore и recovery hardening
+
+- `Catalog::backup_to(destination)` / `WorldRepository::backup_catalog(destination)`
+  → `CatalogBackupInfo`. `rusqlite` в workspace собран без feature `backup`,
+  поэтому используется SQLite `VACUUM INTO` во временный staging-файл рядом с
+  каталогом; затем проверяются `PRAGMA integrity_check`, `user_version` и
+  наличие v1+sidecar таблиц, файл fsync-ится и атомарно переименовывается в
+  `destination`. Живой каталог, его `-wal`/`-shm`/`-journal` не изменяются и не
+  удаляются; destination не должен существовать и не может совпадать с живым
+  каталогом/его companion-файлами (`BackupDestinationExists`/
+  `InvalidBackupTarget`). Ошибка удаляет только собственный staging.
+- `restore_catalog_backup(backup, target)` восстанавливает проверенный backup
+  только в **новый** путь (существующий target отклоняется, живая БД никогда не
+  перезаписывается молча), копируя через staging + verify + fsync + atomic
+  rename.
+- `cleanup_stale_backup_artifacts(catalog_path, now, max_age)` /
+  `Catalog::cleanup_stale_backup_artifacts(max_age)` удаляют только файлы с
+  детерминированными префиксами `<catalog>.backup-staging-*` /
+  `<catalog>.restore-staging-*` и lock `<catalog>.backup.lock` старше `max_age`;
+  `Catalog::open` и `backup_to` вызывают очистку с
+  `DEFAULT_BACKUP_STALE_AGE_SECS = 3600`. Свежий backup-lock удерживает
+  конкурентный backup (`RepositoryLocked`); GC lock `locks/gc.lock` эта очистка
+  не трогает.
+
 ## Лимиты и значения по умолчанию
 
 - `.vgo`: raw ≤ 64 MiB, compressed ≤ 64 MiB, Zstd window log ≤ 26 (64 MiB);
@@ -143,6 +230,7 @@
   = 4096` + `CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES = 256` на объект.
 - GC grace / stale staging: 24h (`DEFAULT_GC_GRACE_PERIOD_SECS`,
   `DEFAULT_STAGING_MAX_AGE_SECS`).
+- Backup stale staging/lock age: 1h (`DEFAULT_BACKUP_STALE_AGE_SECS = 3600`).
 - Время в catalog/retention/GC — Unix seconds (`i64`), `CommitRequest::with_created_at_unix`
   и `*Options::now_unix` позволяют детерминированные тесты.
 
@@ -157,6 +245,13 @@
 - `tests/import_crash.rs` — `.vgs` import roundtrip/collisions/limits/quota,
   delete protections, per-checkpoint health, crash-injection до/после
   публикации/манифеста/каталожной транзакции.
+- `tests/sidecar_v2.rs` — миграция v1→v2 и v0→v2, отклонение будущей версии,
+  reopen-persistence, expiry/revocation, idempotency replay/conflict, policy
+  grants, quota ledger accounting/limits/replay, research metadata prune,
+  backup/restore roundtrip, stale staging/lock cleanup без удаления live DB,
+  transaction rollback через simulated SQLite triggers, отсутствие
+  prompt/secret-столбцов и отклонение credential-like текста, изоляция
+  sidecar от manifest/state_hash/ObjectKind/.vgs.
 - Perf smoke (ignored/manual):
   `cargo run -p vitagene-persistence --release --example persistence_perf -- --pages 10000`
   (пример поддерживает 10k/100k страниц; в debug-прогоне 10k страниц/20 013
@@ -177,11 +272,18 @@
 - XOR-дельты (опциональная фаза 2) не реализованы — только полные `.vgo`.
 - Полностью потоковый импорт без материализации payload-ов в памяти не сделан.
 - `recover()` сообщает и предлагает последний здоровый checkpoint, но не
-  перестраивает каталог из манифестов и не исправляет head автоматически;
-  live backup каталога через SQLite backup API не обёрнут.
+  перестраивает каталог из манифестов и не исправляет head автоматически.
+  Backup каталога использует `VACUUM INTO` (SQLite backup API feature не
+  включён в workspace `rusqlite`), не поддерживает инкрементальный/расписательный
+  backup и требует, чтобы staging и destination были на одной ФС (атомарный
+  rename); restore намеренно не перезаписывает существующий/live каталог —
+  оператор сам подменяет файл после проверки. Секреты/prompt-ы не хранятся
+  структурно; проверка credential-like паттернов эвристическая (не заменяет
+  внешний secret scanning).
 - GC полагается на mtime для grace; каталог не хранит `added_at`. Lock-файл GC
-  после crash процесса требует ручного снятия; multi-process координация
-  писателей ограничена CAS + SQLite + GC lock, читатели должны брать lease.
+  после crash процесса требует ручного снятия (в отличие от stale backup-lock,
+  который чистится по возрасту); multi-process координация писателей ограничена
+  CAS + SQLite + GC lock, читатели должны брать lease.
 - Квота считает фактический `physical_bytes` (объекты + catalog/WAL/SHM +
   staging) после записи объектов, с консервативным резервом на рост каталога;
   точная оценка будущего размера SQLite-страниц не делается.

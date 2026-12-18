@@ -6,21 +6,27 @@
 //! know about ECS memory, pointers, GPU buffers or simulation crates.
 #![forbid(unsafe_code)]
 
+pub mod backup;
 pub mod cas;
 pub mod catalog;
 pub mod error;
 pub mod gc;
 pub mod repository;
 pub mod retention;
+pub mod sidecar;
 pub mod vgs;
 
+pub use backup::{
+    BackupCleanupReport, CatalogBackupInfo, DEFAULT_BACKUP_STALE_AGE_SECS,
+    cleanup_stale_backup_artifacts, restore_catalog_backup,
+};
 pub use cas::{
     CasLimits, CasStore, DEFAULT_AUTOSAVE_COMPRESSION_LEVEL, DEFAULT_MANUAL_COMPRESSION_LEVEL,
     PutOutcome, StoredHeader, StoredObject, decode_vgo_bytes,
 };
 pub use catalog::{
-    CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CheckpointStatus, ImportCollisionPolicy,
-    ImportHeadPolicy, Lease, LeaseId,
+    CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION_V1, CheckpointStatus,
+    ImportCollisionPolicy, ImportHeadPolicy, Lease, LeaseId,
 };
 pub use error::PersistenceError;
 pub use gc::{
@@ -40,6 +46,17 @@ pub use retention::{
     DEFAULT_WEEKLY_BUCKET_SECS, DEFAULT_WEEKLY_WINDOW_SECS, ProtectedExcess, ProtectedExcessEntry,
     ProtectionReason, QuotaPressure, RepoLimits, RetentionDecision, RetentionPlan, RetentionPolicy,
     RetentionReport, RetentionRule, StorageUsage,
+};
+pub use sidecar::{
+    ApprovalState, IdempotencyInput, IdempotencyOutcome, IdempotencyRecord, PolicyGrant,
+    PolicyGrantQuery, PolicyGrantState, ProposalState, ProvenanceFilter, ProvenanceRecordRow,
+    QuotaAccount, QuotaLedgerEntry, QuotaOperation, ResearchArtifact, ResearchJob,
+    ResearchPruneReport, StoredApproval, StoredPolicyGrant, StoredProposal,
+};
+pub use sidecar::{
+    SIDECAR_MAX_ID_TEXT_BYTES, SIDECAR_MAX_METADATA_TEXT_BYTES, SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES,
+    SIDECAR_SCHEMA_VERSION, SIDECAR_TABLES, SidecarContext, reject_sensitive_text,
+    validate_metadata_text, validate_opaque_payload,
 };
 pub use vgs::{
     ValidatedVgs, VgsCasImportSummary, VgsExportSummary, VgsImportOptions, VgsImportSummary,

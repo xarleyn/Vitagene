@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -19,7 +19,15 @@ use vitagene_protocol::{BranchId, CheckpointId, Digest, ObjectKind, WorldId};
 use crate::error::PersistenceError;
 
 /// Current catalog schema version stored in `PRAGMA user_version`.
-pub const CATALOG_SCHEMA_VERSION: i64 = 1;
+///
+/// v1 holds checkpoint/world/branch/object/lease tables. v2 is an additive
+/// migration that adds the sidecar tables (agent audit/provenance, proposals,
+/// approvals, durable idempotency, policy/capability grants, research
+/// metadata and quota ledger) without touching `ManifestV1`, `state_hash`,
+/// `ObjectKind 1..=14` or `.vgs`.
+pub const CATALOG_SCHEMA_VERSION: i64 = 2;
+/// Prior v1 catalog schema version (without sidecar tables).
+pub const CATALOG_SCHEMA_VERSION_V1: i64 = 1;
 /// Catalog file name inside a world directory.
 pub const CATALOG_FILENAME: &str = "catalog.sqlite";
 
@@ -314,6 +322,7 @@ type ExistingCheckpointRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64, Vec<u8>, S
 
 /// SQLite catalog handle (single connection guarded by a mutex).
 pub struct Catalog {
+    path: PathBuf,
     conn: Mutex<Connection>,
 }
 
@@ -323,6 +332,10 @@ impl Catalog {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| PersistenceError::io(parent, e))?;
         }
+        // Only stale backup staging/lock files matching our own deterministic
+        // names are removed; the live catalog and its WAL/SHM/journal files are
+        // never touched.
+        crate::backup::cleanup_stale_on_open(path)?;
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         let journal_mode: String =
@@ -336,20 +349,37 @@ impl Catalog {
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version == 0 {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(SCHEMA_V1_SQL)?;
-            tx.pragma_update(None, "user_version", CATALOG_SCHEMA_VERSION)?;
-            tx.commit()?;
-        } else if version != CATALOG_SCHEMA_VERSION {
-            return Err(PersistenceError::UnsupportedCatalogVersion(version));
+        match version {
+            0 => {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                tx.execute_batch(SCHEMA_V1_SQL)?;
+                tx.execute_batch(crate::sidecar::SCHEMA_V2_SQL)?;
+                tx.pragma_update(None, "user_version", CATALOG_SCHEMA_VERSION)?;
+                tx.commit()?;
+            }
+            CATALOG_SCHEMA_VERSION_V1 => {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                tx.execute_batch(crate::sidecar::SCHEMA_V2_SQL)?;
+                tx.pragma_update(None, "user_version", CATALOG_SCHEMA_VERSION)?;
+                tx.commit()?;
+            }
+            CATALOG_SCHEMA_VERSION => {
+                crate::sidecar::verify_schema(&conn)?;
+            }
+            _ => return Err(PersistenceError::UnsupportedCatalogVersion(version)),
         }
         Ok(Self {
+            path: path.to_path_buf(),
             conn: Mutex::new(conn),
         })
     }
 
-    fn conn(&self) -> Result<MutexGuard<'_, Connection>, PersistenceError> {
+    /// Filesystem path of this catalog database.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>, PersistenceError> {
         self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)
     }
 

@@ -123,6 +123,54 @@ pub enum PersistenceError {
 
     #[error("repository lock unavailable: {0}")]
     RepositoryLocked(String),
+
+    #[error("sidecar {kind} not found: {id}")]
+    SidecarNotFound { kind: &'static str, id: String },
+
+    #[error("sidecar {kind} conflict ({id}): {reason}")]
+    SidecarConflict {
+        kind: &'static str,
+        id: String,
+        reason: String,
+    },
+
+    #[error("sidecar {kind} expired: {id}")]
+    SidecarExpired { kind: &'static str, id: String },
+
+    #[error("sidecar {kind} revoked: {id}")]
+    SidecarRevoked { kind: &'static str, id: String },
+
+    #[error(
+        "idempotency conflict for key {key}: existing content {existing_content_hash}, incoming {incoming_content_hash}"
+    )]
+    IdempotencyConflict {
+        key: String,
+        existing_content_hash: Digest,
+        incoming_content_hash: Digest,
+    },
+
+    #[error("sidecar quota exceeded for {scope}/{unit}: required {required}, limit {limit}")]
+    SidecarQuotaExceeded {
+        scope: String,
+        unit: String,
+        required: u64,
+        limit: u64,
+    },
+
+    #[error("sensitive material rejected in sidecar field {field}: {reason}")]
+    SidecarSensitiveMaterial { field: &'static str, reason: String },
+
+    #[error("catalog backup destination already exists: {0}")]
+    BackupDestinationExists(PathBuf),
+
+    #[error("invalid catalog backup target: {0}")]
+    InvalidBackupTarget(String),
+
+    #[error("catalog backup verification failed: {0}")]
+    BackupVerificationFailed(String),
+
+    #[error("catalog backup failed: {0}")]
+    BackupFailed(String),
 }
 
 impl PersistenceError {
