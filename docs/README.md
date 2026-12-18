@@ -30,6 +30,7 @@
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 | — | [protocol/sim-protocol-v2-extensions.md](protocol/sim-protocol-v2-extensions.md) | Версионируемые расширения v2: внешние вмешательства (InjectGenome/ReplaceGenomeResetVm/EditEnvironment), actor/provenance, approvals, идемпотентность |
+| — | [protocol/sim-protocol-v2-queries.md](protocol/sim-protocol-v2-queries.md) | Версионируемые query/DTO v2.1 (VIT-54): GetCellVm/GetField/GetOrganism/GetLineage/GetAnalytics/GetMilestones/GetBranches/GetTraceV2, ID-реестры, canonical wire, лимиты |
 
 ## Исследования (`docs/research/`)
 
