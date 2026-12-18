@@ -1,0 +1,154 @@
+{
+  "schema": "vitagene.semantic-lod",
+  "schema_version": 1,
+  "level": 1,
+  "level_name": "chunks",
+  "read_only": true,
+  "authoritative": false,
+  "tick": 120,
+  "state_hash": "f1a8b200d2186041eba3e4c8e65dc3154fce8380d27b8f9d755d6713930ad66a",
+  "units": {
+    "energy_raw_per_u": 256,
+    "energy_raw_per_e": 65536,
+    "matter_raw_per_q": 65536,
+    "representation": "integer Q16.16 raw fixed point; energy_e_q16 equals raw in E units; positions/radii are raw Q16.16 world units"
+  },
+  "data": {
+    "chunk_size": 16,
+    "chunks_x": 2,
+    "chunks_y": 2,
+    "chunk_count": 4,
+    "chunks": [
+      {
+        "chunk_x": 0,
+        "chunk_y": 0,
+        "cell_count": 4,
+        "mean_energy": {
+          "status": "available",
+          "value": {
+            "raw": 258048,
+            "u": 1008,
+            "e_q16": 258048
+          },
+          "derived": true
+        },
+        "dominant_genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "bounds": {
+          "status": "available",
+          "value": {
+            "min_x_raw": 603886,
+            "min_y_raw": 698885,
+            "max_x_raw": 1121557,
+            "max_y_raw": 1026558,
+            "max_radius_raw": 80264
+          },
+          "derived": true
+        }
+      },
+      {
+        "chunk_x": 0,
+        "chunk_y": 1,
+        "cell_count": 5,
+        "mean_energy": {
+          "status": "available",
+          "value": {
+            "raw": 258176,
+            "u": 1008,
+            "e_q16": 258176
+          },
+          "derived": true
+        },
+        "dominant_genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "bounds": {
+          "status": "available",
+          "value": {
+            "min_x_raw": 572530,
+            "min_y_raw": 975594,
+            "max_x_raw": 1121557,
+            "max_y_raw": 1493265,
+            "max_radius_raw": 80264
+          },
+          "derived": true
+        }
+      },
+      {
+        "chunk_x": 1,
+        "chunk_y": 0,
+        "cell_count": 4,
+        "mean_energy": {
+          "status": "available",
+          "value": {
+            "raw": 257728,
+            "u": 1006,
+            "e_q16": 257728
+          },
+          "derived": true
+        },
+        "dominant_genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "bounds": {
+          "status": "available",
+          "value": {
+            "min_x_raw": 1070593,
+            "min_y_raw": 572530,
+            "max_x_raw": 1446339,
+            "max_y_raw": 1026558,
+            "max_radius_raw": 80264
+          },
+          "derived": true
+        }
+      },
+      {
+        "chunk_x": 1,
+        "chunk_y": 1,
+        "cell_count": 3,
+        "mean_energy": {
+          "status": "available",
+          "value": {
+            "raw": 258261,
+            "u": 1008,
+            "e_q16": 258261
+          },
+          "derived": true
+        },
+        "dominant_genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "bounds": {
+          "status": "available",
+          "value": {
+            "min_x_raw": 975594,
+            "min_y_raw": 968312,
+            "max_x_raw": 1535631,
+            "max_y_raw": 1383701,
+            "max_radius_raw": 80264
+          },
+          "derived": true
+        }
+      }
+    ],
+    "unavailable": [
+      {
+        "field": "field_channel_means",
+        "reason": "per-chunk field channel aggregates are not tracked by scheduler v0 LOD"
+      },
+      {
+        "field": "species_composition",
+        "reason": "species clustering is not tracked in scheduler v1"
+      }
+    ]
+  }
+}

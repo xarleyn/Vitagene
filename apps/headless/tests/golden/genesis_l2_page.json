@@ -1,0 +1,129 @@
+{
+  "schema": "vitagene.semantic-lod",
+  "schema_version": 1,
+  "level": 2,
+  "level_name": "cells",
+  "read_only": true,
+  "authoritative": false,
+  "tick": 120,
+  "state_hash": "f1a8b200d2186041eba3e4c8e65dc3154fce8380d27b8f9d755d6713930ad66a",
+  "units": {
+    "energy_raw_per_u": 256,
+    "energy_raw_per_e": 65536,
+    "matter_raw_per_q": 65536,
+    "representation": "integer Q16.16 raw fixed point; energy_e_q16 equals raw in E units; positions/radii are raw Q16.16 world units"
+  },
+  "data": {
+    "offset": 2,
+    "limit": 3,
+    "total_cells": 16,
+    "returned": 3,
+    "has_more": true,
+    "next_offset": 5,
+    "cells": [
+      {
+        "cell_id": 3,
+        "position_raw": {
+          "x_raw": 1306778,
+          "y_raw": 795946
+        },
+        "radius_raw": 80264,
+        "energy_raw": 258688,
+        "energy_u": {
+          "status": "available",
+          "value": 1010,
+          "derived": true
+        },
+        "energy_e_q16": {
+          "status": "available",
+          "value": 258688,
+          "derived": true
+        },
+        "age_ticks": 120,
+        "birth_depth": 0,
+        "genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "alive": true
+      },
+      {
+        "cell_id": 4,
+        "position_raw": {
+          "x_raw": 793714,
+          "y_raw": 1055858
+        },
+        "radius_raw": 80264,
+        "energy_raw": 258688,
+        "energy_u": {
+          "status": "available",
+          "value": 1010,
+          "derived": true
+        },
+        "energy_e_q16": {
+          "status": "available",
+          "value": 258688,
+          "derived": true
+        },
+        "age_ticks": 120,
+        "birth_depth": 0,
+        "genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "alive": true
+      },
+      {
+        "cell_id": 5,
+        "position_raw": {
+          "x_raw": 1041293,
+          "y_raw": 1055858
+        },
+        "radius_raw": 80264,
+        "energy_raw": 258688,
+        "energy_u": {
+          "status": "available",
+          "value": 1010,
+          "derived": true
+        },
+        "energy_e_q16": {
+          "status": "available",
+          "value": 258688,
+          "derived": true
+        },
+        "age_ticks": 120,
+        "birth_depth": 0,
+        "genome_digest_prefix": {
+          "status": "available",
+          "value": "d68105c9bae2b67c",
+          "derived": true
+        },
+        "alive": true
+      }
+    ],
+    "unavailable": [
+      {
+        "field": "vm_state",
+        "reason": "GeneVM registers, memory, fuel and faults are not tracked by LOD v0 cell pages"
+      },
+      {
+        "field": "sensors",
+        "reason": "sensor inputs are not tracked by LOD v0 cell pages"
+      },
+      {
+        "field": "action_resolution",
+        "reason": "action results, rejection reasons and reservations are not tracked by LOD v0 cell pages"
+      },
+      {
+        "field": "species",
+        "reason": "species assignment/clustering is not tracked in scheduler v1"
+      },
+      {
+        "field": "lineage_history",
+        "reason": "per-cell lineage history is not embedded in LOD v0 cell pages"
+      }
+    ]
+  }
+}

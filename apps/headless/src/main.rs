@@ -27,7 +27,12 @@ use std::time::Instant;
 use manifest::{ManifestMeta, RuntimeInfo, build_run_manifest, manifest_to_json};
 use serde::Deserialize;
 use vitagene_cell::{CellConfig, units::u_raw};
-use vitagene_core::{Fx, Tick};
+use vitagene_core::{CellId, Fx, Tick};
+use vitagene_replay::{
+    DEFAULT_HASH_CHECK_INTERVAL_TICKS, HashCheckCadence, HashCheckFile, StateHashCheck,
+    compare_hash_check_files,
+};
+use vitagene_scheduler::lod::{LOD_DEFAULT_CELL_LIMIT, LodLevel, LodQuery};
 use vitagene_scheduler::{
     LightAxis, LightCycle, LightGradient, NutrientPatchPattern, SimConfig, SimSummary, Simulation,
 };
@@ -52,6 +57,30 @@ const BENCH_INITIAL_ENERGY_RAW: i32 = u_raw(4_096);
 /// overlapping soft-disc contacts in the auto-sized benchmark world.
 const BENCH_SPACING_RAW: i32 = 144_179;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompareHashFormat {
+    Json,
+    Text,
+}
+
+fn parse_compare_hash_format(value: &str) -> Result<CompareHashFormat, String> {
+    match value {
+        "json" => Ok(CompareHashFormat::Json),
+        "text" => Ok(CompareHashFormat::Text),
+        other => Err(format!(
+            "invalid value `{other}` for --compare-hash-format: expected json or text"
+        )),
+    }
+}
+
+fn parse_lod_level(value: &str) -> Result<LodLevel, String> {
+    LodLevel::parse(value).ok_or_else(|| {
+        format!(
+            "invalid value `{value}` for --lod-level: expected 0..=3 (world, chunks, cells, cell_detail)"
+        )
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct CliArgs {
     seed: Option<u64>,
@@ -64,6 +93,15 @@ struct CliArgs {
     scenario: Option<String>,
     summary_every: Option<u64>,
     report_json: Option<String>,
+    lod_level: Option<LodLevel>,
+    lod_out: Option<String>,
+    lod_offset: Option<u32>,
+    lod_limit: Option<u32>,
+    lod_cell: Option<u64>,
+    hash_every: Option<u64>,
+    hash_checks: Option<String>,
+    compare_hash_files: Option<(String, String)>,
+    compare_hash_format: Option<CompareHashFormat>,
     no_timing: bool,
     bench: bool,
     help: bool,
@@ -133,6 +171,43 @@ where
             }
             "--report-json" => {
                 args.report_json = Some(parse_value(&mut iter, "--report-json")?);
+            }
+            "--lod-level" => {
+                let value = parse_value(&mut iter, "--lod-level")?;
+                args.lod_level = Some(parse_lod_level(&value)?);
+            }
+            "--lod-out" => {
+                args.lod_out = Some(parse_value(&mut iter, "--lod-out")?);
+            }
+            "--lod-offset" => {
+                let value = parse_value(&mut iter, "--lod-offset")?;
+                args.lod_offset = Some(parse_u32_flag(&value, "--lod-offset")?);
+            }
+            "--lod-limit" => {
+                let value = parse_value(&mut iter, "--lod-limit")?;
+                args.lod_limit = Some(parse_u32_flag(&value, "--lod-limit")?);
+            }
+            "--lod-cell" => {
+                let value = parse_value(&mut iter, "--lod-cell")?;
+                args.lod_cell = Some(parse_u64_flag(&value, "--lod-cell")?);
+            }
+            "--hash-every" => {
+                let value = parse_value(&mut iter, "--hash-every")?;
+                args.hash_every = Some(parse_u64_flag(&value, "--hash-every")?);
+            }
+            "--hash-checks" => {
+                args.hash_checks = Some(parse_value(&mut iter, "--hash-checks")?);
+            }
+            "--compare-hash-files" => {
+                let expected = parse_value(&mut iter, "--compare-hash-files")?;
+                let actual = iter
+                    .next()
+                    .ok_or_else(|| "missing second value for --compare-hash-files".to_owned())?;
+                args.compare_hash_files = Some((expected, actual));
+            }
+            "--compare-hash-format" => {
+                let value = parse_value(&mut iter, "--compare-hash-format")?;
+                args.compare_hash_format = Some(parse_compare_hash_format(&value)?);
             }
             "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
@@ -532,6 +607,40 @@ fn config_spacing_raw(sim: &Simulation) -> i32 {
 
 fn run_normal(args: &CliArgs) -> Result<(), String> {
     let run_started = Instant::now();
+    if args.lod_out.is_some() && args.lod_level.is_none() {
+        return Err("--lod-out requires --lod-level".to_owned());
+    }
+    if (args.lod_offset.is_some() || args.lod_limit.is_some())
+        && args.lod_level != Some(LodLevel::Cells)
+    {
+        return Err("--lod-offset/--lod-limit require --lod-level 2 (cells)".to_owned());
+    }
+    if args.lod_cell.is_some() && args.lod_level != Some(LodLevel::CellDetail) {
+        return Err("--lod-cell requires --lod-level 3 (cell_detail)".to_owned());
+    }
+    let lod_query = args.lod_level.map(|level| LodQuery {
+        level,
+        offset: args.lod_offset.unwrap_or(0),
+        limit: args.lod_limit.unwrap_or(LOD_DEFAULT_CELL_LIMIT),
+        cell_id: args.lod_cell.map(CellId::new),
+    });
+    if let Some(query) = &lod_query {
+        query
+            .validate()
+            .map_err(|error| format!("invalid LOD query: {error}"))?;
+    }
+    let hash_interval = args.hash_every.unwrap_or(DEFAULT_HASH_CHECK_INTERVAL_TICKS);
+    let hash_cadence = if args.hash_checks.is_some() {
+        Some(
+            HashCheckCadence::new(hash_interval)
+                .map_err(|error| format!("invalid --hash-every: {error}"))?,
+        )
+    } else {
+        if args.hash_every.is_some() {
+            return Err("--hash-every requires --hash-checks".to_owned());
+        }
+        None
+    };
     // Optional scenario JSON.
     let (scenario, scenario_dir): (Option<ScenarioFile>, Option<PathBuf>) =
         if let Some(path) = args.scenario.as_deref() {
@@ -622,6 +731,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         summary_every
     );
 
+    let mut hash_checks = Vec::new();
     for _ in 0..ticks {
         sim.step().map_err(|error| {
             format!(
@@ -632,6 +742,11 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         let tick = sim.tick().get();
         if summary_every > 0 && tick.is_multiple_of(summary_every) {
             print_summary_line(&sim.summary());
+        }
+        if let Some(cadence) = hash_cadence
+            && cadence.is_due(sim.tick())
+        {
+            hash_checks.push(StateHashCheck::new(sim.tick(), sim.state_hash()));
         }
     }
 
@@ -644,6 +759,14 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             summary.matter_residual_raw,
             summary.energy_residual_raw
         ));
+    }
+    if let Some(path) = args.hash_checks.as_deref() {
+        let file = HashCheckFile::new(hash_interval, &hash_checks);
+        let json = file
+            .to_json_pretty()
+            .map_err(|error| format!("failed to serialize hash checks: {error}"))?;
+        std::fs::write(path, json.as_bytes())
+            .map_err(|error| format!("failed to write hash checks `{path}`: {error}"))?;
     }
     if let Some(report_path) = args.report_json.as_deref() {
         let runtime = if args.no_timing {
@@ -677,6 +800,46 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             })?;
         }
     }
+    if let Some(query) = &lod_query {
+        let report = sim
+            .lod_view(query)
+            .map_err(|error| format!("failed to build LOD report: {error}"))?;
+        let mut json = serde_json::to_string_pretty(&report)
+            .map_err(|error| format!("failed to serialize LOD report: {error}"))?;
+        json.push('\n');
+        match args.lod_out.as_deref() {
+            Some("-") | None => println!("\n{json}"),
+            Some(path) => std::fs::write(path, json.as_bytes())
+                .map_err(|error| format!("failed to write LOD report `{path}`: {error}"))?,
+        }
+    }
+    Ok(())
+}
+
+fn run_compare_hash_files(args: &CliArgs) -> Result<(), String> {
+    let (expected_path, actual_path) = args
+        .compare_hash_files
+        .as_ref()
+        .ok_or_else(|| "internal error: missing compare paths".to_owned())?;
+    let expected_text = std::fs::read_to_string(expected_path)
+        .map_err(|error| format!("failed to read hash check file `{expected_path}`: {error}"))?;
+    let actual_text = std::fs::read_to_string(actual_path)
+        .map_err(|error| format!("failed to read hash check file `{actual_path}`: {error}"))?;
+    let expected = HashCheckFile::from_json(&expected_text)
+        .map_err(|error| format!("failed to parse hash check file `{expected_path}`: {error}"))?;
+    let actual = HashCheckFile::from_json(&actual_text)
+        .map_err(|error| format!("failed to parse hash check file `{actual_path}`: {error}"))?;
+    let report = compare_hash_check_files(&expected, &actual)
+        .map_err(|error| format!("failed to compare hash check files: {error}"))?;
+    match args.compare_hash_format.unwrap_or(CompareHashFormat::Json) {
+        CompareHashFormat::Json => {
+            let json = report
+                .to_json_pretty()
+                .map_err(|error| format!("failed to serialize comparison report: {error}"))?;
+            print!("{json}");
+        }
+        CompareHashFormat::Text => print!("{}", report.to_text()),
+    }
     Ok(())
 }
 
@@ -689,9 +852,40 @@ fn run(args: CliArgs) -> Result<(), String> {
         println!("vitagene-headless {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.compare_hash_files.is_some() {
+        if args.bench
+            || args.report_json.is_some()
+            || args.lod_level.is_some()
+            || args.lod_out.is_some()
+            || args.lod_offset.is_some()
+            || args.lod_limit.is_some()
+            || args.lod_cell.is_some()
+            || args.hash_checks.is_some()
+            || args.hash_every.is_some()
+        {
+            return Err(
+                "--compare-hash-files cannot be combined with simulation output options".to_owned(),
+            );
+        }
+        return run_compare_hash_files(&args);
+    }
+    if args.compare_hash_format.is_some() {
+        return Err("--compare-hash-format requires --compare-hash-files".to_owned());
+    }
     if args.bench {
         if args.report_json.is_some() {
             return Err("--report-json is not supported with --bench".to_owned());
+        }
+        if args.lod_level.is_some()
+            || args.lod_out.is_some()
+            || args.lod_offset.is_some()
+            || args.lod_limit.is_some()
+            || args.lod_cell.is_some()
+        {
+            return Err("LOD options are not supported with --bench".to_owned());
+        }
+        if args.hash_checks.is_some() || args.hash_every.is_some() {
+            return Err("--hash-checks/--hash-every are not supported with --bench".to_owned());
         }
         run_bench(&args)
     } else {
@@ -717,6 +911,18 @@ OPTIONS:\n\
   --scenario <json>       scenario JSON applied on top of defaults (CLI overrides)\n\
   --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
   --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
+  --lod-level <0..3>      semantic LOD JSON for final tick: 0 world, 1 chunks,\n\
+                          2 cells, 3 cell_detail (names accepted)\n\
+  --lod-out <path|->      write LOD JSON to path (stdout when omitted or `-`)\n\
+  --lod-offset <u32>      L2 cells page offset (default 0)\n\
+  --lod-limit <u32>       L2 cells page limit 1..=4096 (default 256)\n\
+  --lod-cell <u64>        target cell id for L3 cell_detail (default lowest live)\n\
+  --hash-checks <path>    write periodic state-hash checks JSON for the run\n\
+  --hash-every <ticks>    hash-check interval in ticks (default 1000; needs --hash-checks)\n\
+  --compare-hash-files <a.json> <b.json>\n\
+                          compare two hash-check files and print a report\n\
+  --compare-hash-format <json|text>\n\
+                          comparison report format (default json)\n\
   --no-timing             omit the non-deterministic runtime block from --report-json\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
@@ -772,6 +978,25 @@ mod tests {
                 "5",
                 "--report-json",
                 "out.json",
+                "--lod-level",
+                "2",
+                "--lod-out",
+                "lod.json",
+                "--lod-offset",
+                "4",
+                "--lod-limit",
+                "8",
+                "--lod-cell",
+                "7",
+                "--hash-every",
+                "10",
+                "--hash-checks",
+                "checks.json",
+                "--compare-hash-files",
+                "a.json",
+                "b.json",
+                "--compare-hash-format",
+                "text",
                 "--no-timing",
                 "--bench",
             ]
@@ -792,6 +1017,15 @@ mod tests {
                 scenario: Some("s.json".to_owned()),
                 summary_every: Some(5),
                 report_json: Some("out.json".to_owned()),
+                lod_level: Some(LodLevel::Cells),
+                lod_out: Some("lod.json".to_owned()),
+                lod_offset: Some(4),
+                lod_limit: Some(8),
+                lod_cell: Some(7),
+                hash_every: Some(10),
+                hash_checks: Some("checks.json".to_owned()),
+                compare_hash_files: Some(("a.json".to_owned(), "b.json".to_owned())),
+                compare_hash_format: Some(CompareHashFormat::Text),
                 no_timing: true,
                 bench: true,
                 help: false,
@@ -805,6 +1039,23 @@ mod tests {
         assert!(parse_args(["--seed"].into_iter().map(String::from)).is_err());
         assert!(parse_args(["--seed", "abc"].into_iter().map(String::from)).is_err());
         assert!(parse_args(["--ticks", "-1"].into_iter().map(String::from)).is_err());
+        assert!(parse_args(["--lod-level", "9"].into_iter().map(String::from)).is_err());
+        assert!(
+            parse_args(
+                ["--compare-hash-files", "only.json"]
+                    .into_iter()
+                    .map(String::from)
+            )
+            .is_err()
+        );
+        assert!(
+            parse_args(
+                ["--compare-hash-format", "yaml"]
+                    .into_iter()
+                    .map(String::from)
+            )
+            .is_err()
+        );
         assert!(parse_args(["--bogus"].into_iter().map(String::from)).is_err());
         let help = parse_args(["--help"].into_iter().map(String::from)).unwrap();
         assert!(help.help);

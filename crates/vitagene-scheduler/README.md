@@ -247,6 +247,52 @@ median_birth_depth_q16_16/max_birth_depth), клетки по возрастан
 phenotype_color_index = 0`), связи по `BondId`, `field_tiles = []`. Кадр
 проходит `SimFrameV1::validate()` и кодируется/декодируется протоколом v1.
 
+## Semantic LOD v0 (`vitagene_scheduler::lod`)
+
+Read-only view для агентов/heads-up UI; не является состоянием симуляции и не
+меняет `state_hash`/RNG/счётчики. Публичный API: `Simulation::lod_view(&LodQuery)
+-> Result<LodReport, LodError>`, `build_lod_report(...)`, `LodLevel`
+(`World=0`, `Chunks=1`, `Cells=2`, `CellDetail=3`, `parse`, `from_number`),
+`LodQuery` (`world()`, `chunks()`, `cells(offset, limit)`,
+`cell_detail(Option<CellId>)`, `for_level`). `LodQuery::validate()` проверяет
+`limit` (`1..=4096`, default 256), `offset` — простой row offset.
+
+- **L0 `world`**: `SimSummary`/`BalanceAudit` поля (tick сверху, `live_cells`,
+  `births/deaths`, `genomes`, `lineage_nodes`, `bonds`, `free_energy_raw`,
+  `matter_total_raw`, `heat_raw`, `external_energy_input_raw`,
+  `matter_residual_raw`, `energy_residual_raw`, `balanced`, `bounds`) плюс
+  производные `mean_energy` (`EnergyReading {raw,u,e_q16}`), `max_birth_depth`,
+  `median_birth_depth_x2`, `organism_count`; `species_count` и перечисленные
+  `unavailable` поля — `Unavailable` с причиной.
+- **L1 `chunks`**: все чанки мировой сетки (`world.iter_chunks` размеры),
+  отсортированы по `(chunk_x, chunk_y)`; агрегаты по клеткам, отнесённым к
+  ближайшей поле-ячейке: `cell_count`, производные `mean_energy`,
+  `dominant_genome_digest_prefix` (BLAKE3 префикс 16 hex, tie-break по
+  digest), `bounds`; пустой чанк — `Unavailable`.
+- **L2 `cells`**: страница клеток по возрастанию `CellId` (`offset`, `limit`,
+  `total_cells`, `returned`, `has_more`, `next_offset`); на клетку `cell_id`,
+  `position_raw`, `radius_raw`, `energy_raw`, производные `energy_u` и
+  `energy_e_q16`, `age_ticks`, `birth_depth`, `genome_digest_prefix`, `alive`;
+  нетрекаемые поля перечислены в `unavailable`.
+- **L3 `cell_detail`**: запрошенная (`--lod-cell`) или минимальная живая
+  клетка: пулы `n/f/b/m/d/x_raw`, `membrane_integrity_raw`, `damage_raw`,
+  `light_accumulator_raw`, `birth_tick`, `genome_id`, `lifecycle`, производный
+  `organism_id`; глубокие поля (`vm_state`, `sensors`, `action_resolution`,
+  `lineage_history`, `species`, `energy_ledger`) — `Unavailable`.
+
+Формат значений: `LodValue<T>::Available { value, derived }` (JSON
+`{"status":"available","value":...,"derived":true|false}`) или
+`Unavailable { reason }` (JSON `{"status":"unavailable","reason":"..."}`);
+`Option` используется только для действительно необязательных фактов
+(`bounds`, `next_offset`). Единицы в `LodReport::units`: `1u = 256 raw`,
+`1E = 65536 raw`, `1q = 65536 raw`; `energy_e_q16` — raw Q16.16 в E.
+`LodReport` содержит `schema = "vitagene.semantic-lod"`, `schema_version = 1`,
+`level`, `level_name`, `read_only: true`, `authoritative: false`, `tick`,
+`state_hash`, `units`, `data`; сериализация через `serde` (`Serialize`) в
+фиксированном порядке полей, без HashMap. Тесты покрывают уровни/валидацию
+limit, пагинацию, `Unavailable`, детерминизм JSON, неизменность
+`state_hash`/счётчиков и совпадение с контрольным прогоном после LOD.
+
 ## Ограничения вертикального среза
 
 - Движение/тяга/связи/сигналы/атака/HGT не реализованы; `ATTACH` и создание
@@ -269,18 +315,21 @@ cargo test -p vitagene-scheduler
 cargo clippy -p vitagene-scheduler --all-targets -- -D warnings
 ```
 
-Тесты (31, включая 4 host-теста `SimHost` и 3 теста действий; API `SimHost`
-не менялся): тик 0, расписание и границы 1/2/3/6/60, детерминизм и различие
-seed, сохранение энергии VM без двойного списания, первое деление G0 за 100
-тиков с аудитом на каждом тике, деление 8 клеток к тику 100, мутация +
-линия, смерть от голода и явное убийство с возвратом ресурсов, конфликт двух
-клеток за одну поле-ячейку, диффузия химии на 20 Гц, roundtrip `SimFrameV1`,
-валидация конфига, `spawn_cell_at`, маппинг сенсоров, хеш с pending-стеком;
-эталонные G1/G2: деление G1 при свете, экономия энергии и выживание G1 в
-темноте дольше G0, тусклая ветка G1 без реакций, набор энергии G2 на
-детрите и гибель без него; паттерны S1–S3: точные значения градиента,
-пятен и светового цикла в выбранных ячейках/тиках, детерминизм хеша,
-короткие прогоны с закрытым аудитом и отклонение некорректных паттернов.
+Тесты (38, включая 4 host-теста `SimHost`, 3 теста действий и 6 тестов
+семантического LOD v0; API `SimHost` не менялся): тик 0, расписание и границы
+1/2/3/6/60, детерминизм и различие seed, сохранение энергии VM без двойного
+списания, первое деление G0 за 100 тиков с аудитом на каждом тике, деление 8
+клеток к тику 100, мутация + линия, смерть от голода и явное убийство с
+возвратом ресурсов, конфликт двух клеток за одну поле-ячейку, диффузия химии
+на 20 Гц, roundtrip `SimFrameV1`, валидация конфига, `spawn_cell_at`, маппинг
+сенсоров, хеш с pending-стеком; эталонные G1/G2: деление G1 при свете,
+экономия энергии и выживание G1 в темноте дольше G0, тусклая ветка G1 без
+реакций, набор энергии G2 на детрите и гибель без него; паттерны S1–S3:
+точные значения градиента, пятен и светового цикла в выбранных
+ячейках/тиках, детерминизм хеша, короткие прогоны с закрытым аудитом и
+отклонение некорректных паттернов; LOD v0: явная лестница уровней,
+`Unavailable`/`derived`, сортировка чанков, пагинация и валидация limit,
+неизменность `state_hash`/счётчиков/RNG и совпадение с контрольным прогоном.
 
 Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
 [ADR-0002](../../docs/adr/0002-headless-deterministic-simulation.md),

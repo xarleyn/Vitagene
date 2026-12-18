@@ -1,0 +1,80 @@
+{
+  "schema": "vitagene.semantic-lod",
+  "schema_version": 1,
+  "level": 0,
+  "level_name": "world",
+  "read_only": true,
+  "authoritative": false,
+  "tick": 120,
+  "state_hash": "f1a8b200d2186041eba3e4c8e65dc3154fce8380d27b8f9d755d6713930ad66a",
+  "units": {
+    "energy_raw_per_u": 256,
+    "energy_raw_per_e": 65536,
+    "matter_raw_per_q": 65536,
+    "representation": "integer Q16.16 raw fixed point; energy_e_q16 equals raw in E units; positions/radii are raw Q16.16 world units"
+  },
+  "data": {
+    "live_cells": 16,
+    "births": 8,
+    "deaths": 0,
+    "genomes": 1,
+    "lineage_nodes": 1,
+    "bonds": 0,
+    "free_energy_raw": 4128768,
+    "matter_total_raw": 1616904192,
+    "heat_raw": 3211264,
+    "external_energy_input_raw": 8650752,
+    "matter_residual_raw": 0,
+    "energy_residual_raw": 0,
+    "balanced": true,
+    "bounds": {
+      "min_x_raw": 572530,
+      "min_y_raw": 572530,
+      "max_x_raw": 1535631,
+      "max_y_raw": 1493265,
+      "max_radius_raw": 80264
+    },
+    "mean_energy": {
+      "status": "available",
+      "value": {
+        "raw": 258048,
+        "u": 1008,
+        "e_q16": 258048
+      },
+      "derived": true
+    },
+    "max_birth_depth": {
+      "status": "available",
+      "value": 1,
+      "derived": true
+    },
+    "median_birth_depth_x2": {
+      "status": "available",
+      "value": 1,
+      "derived": true
+    },
+    "organism_count": {
+      "status": "available",
+      "value": 16,
+      "derived": true
+    },
+    "species_count": {
+      "status": "unavailable",
+      "reason": "species clustering is not tracked in scheduler v1"
+    },
+    "unavailable": [
+      {
+        "field": "behavioral_metrics",
+        "reason": "per-action/behavior metrics are not part of the scheduler v0 semantic summary"
+      },
+      {
+        "field": "energy_ledger_breakdown",
+        "reason": "only the aggregate conservation audit is exposed at LOD v0"
+      },
+      {
+        "field": "field_channel_summary",
+        "reason": "per-channel field totals are not exposed by the LOD v0 world view"
+      }
+    ]
+  }
+}

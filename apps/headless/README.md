@@ -24,6 +24,18 @@ vitagene-headless [OPTIONS]
                           (явные CLI-аргументы перекрывают сценарий)
   --summary-every <n>     печатать summary каждые n тиков; 0 — отключить (60)
   --report-json <path|->  записать канонический Run Manifest JSON в файл (или stdout при `-`)
+  --lod-level <0..3>      семантический LOD JSON финального тика: 0 world,
+                          1 chunks, 2 cells, 3 cell_detail (имена тоже принимаются)
+  --lod-out <path|->      записать LOD JSON в файл (без флага или `-` — stdout)
+  --lod-offset <u32>      offset страницы L2 cells (по умолчанию 0)
+  --lod-limit <u32>       limit страницы L2 cells 1..=4096 (по умолчанию 256)
+  --lod-cell <u64>        id клетки для L3 cell_detail (по умолчанию минимальный живой)
+  --hash-checks <path>    записать периодические state-hash проверки прогона (JSON)
+  --hash-every <ticks>    интервал проверок в тиках (по умолчанию 1000; нужен --hash-checks)
+  --compare-hash-files <a.json> <b.json>
+                          сравнить два файла hash-check и напечатать отчёт
+  --compare-hash-format <json|text>
+                          формат отчёта сравнения (по умолчанию json)
   --no-timing             не включать недетерминированный блок `runtime` в манифест
   --bench                 режим бенчмарка (пассивный HALT-геном, 4096u клетки)
   --help, -h              справка
@@ -57,6 +69,21 @@ cargo run -q -p vitagene-headless -- --genome genomes/reference/g0_phototroph.as
 cargo build --release -p vitagene-headless
 ./target/release/vitagene-headless --bench --cells 1000 --ticks 30
 ./target/release/vitagene-headless --bench --cells 10000 --ticks 30
+
+# Semantic LOD v0 (read-only JSON финального тика; stdout или --lod-out)
+cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json \
+  --summary-every 0 --lod-level 0 --lod-out -
+cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json \
+  --summary-every 0 --lod-level 2 --lod-limit 4 --lod-out dark_l2.json
+
+# Hash-check файлы и сравнение (first_mismatching_check)
+cargo run -q -p vitagene-headless -- --seed 42 --ticks 60 --cells 2 --summary-every 0 \
+  --hash-checks checks-a.json --hash-every 10
+cargo run -q -p vitagene-headless -- --seed 42 --ticks 60 --cells 2 --summary-every 0 \
+  --hash-checks checks-b.json --hash-every 10
+cargo run -q -p vitagene-headless -- --compare-hash-files checks-a.json checks-b.json
+cargo run -q -p vitagene-headless -- --compare-hash-files checks-a.json tampered.json \
+  --compare-hash-format text
 ```
 
 ## Формат вывода
@@ -143,6 +170,84 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.jso
   --report-json out/genesis.json --no-timing
 ```
 
+## Semantic LOD v0 (`--lod-level`)
+
+Флаг `--lod-level <0..3>` (или имя `world`/`chunks`/`cells`/`cell_detail`)
+печатает детерминированный JSON read-only отчёта `vitagene.semantic-lod`
+(schema_version 1) для финального тика. `--lod-out <path>` пишет его в файл;
+без `--lod-out` или с `-` JSON допечатывается в stdout после обычных строк.
+Отчёт не меняет состояние мира, RNG и `state_hash`; в нём есть `read_only:
+true`, `authoritative: false`, `tick`, `state_hash`, таблица `units` и явный
+лестничный уровень:
+
+- **L0 `world`** — `live_cells`, `births`, `deaths`, `genomes`, `lineage_nodes`,
+  `bonds`, `free_energy_raw`, `matter_total_raw`, `heat_raw`,
+  `external_energy_input_raw`, `matter_residual_raw`, `energy_residual_raw`,
+  `balanced`, `bounds`; производные `mean_energy` (raw/u/E), `max_birth_depth`,
+  `median_birth_depth_x2`, `organism_count`; `species_count` и прочие
+  нетрекаемые поля — `Unavailable` с причиной.
+- **L1 `chunks`** — все чанки сетки (`chunk_size`, `chunks_x/y`,
+  `chunk_count`), отсортированные по `(chunk_x, chunk_y)`; на чанк:
+  `cell_count`, производные `mean_energy`, `dominant_genome_digest_prefix`,
+  `bounds`; пустой чанк отдаёт `Unavailable` (не нули).
+- **L2 `cells`** — страница клеток по возрастанию `CellId`: `offset`, `limit`
+  (`1..=4096`, по умолчанию 256), `total_cells`, `returned`, `has_more`,
+  `next_offset`; на клетку: `cell_id`, `position_raw`, `radius_raw`,
+  `energy_raw`, производные `energy_u`/`energy_e_q16`, `age_ticks`,
+  `birth_depth`, `genome_digest_prefix`, `alive`.
+- **L3 `cell_detail`** — одна клетка (`--lod-cell <id>` или минимальный живой
+  `CellId`) с пулами, целостностью, повреждением, светом, `birth_tick`,
+  `genome_id`, `lifecycle`, производным `organism_id` и списком честных
+  `Unavailable` (`vm_state`, `sensors`, `action_resolution`, `lineage_history`,
+  `species`, `energy_ledger`).
+
+Производные/сконвертированные значения лежат в
+`{"status":"available","value":...,"derived":true}`, отсутствующие —
+в `{"status":"unavailable","reason":"..."}`. Единицы: энергия — raw Q16.16
+(`1u = 256 raw`, `1E = 65536 raw`, `energy_e_q16` = raw в единицах E), материя
+— raw q (`1q = 65536 raw`), позиции/радиусы — raw Q16.16. Геномы указываются
+префиксом BLAKE3 digest (16 hex-символов). Golden-файлы L0–L3 для
+`genesis_phototroph` и `dark_starvation` лежат в `apps/headless/tests/golden/`
+и сверяются побайтово.
+
+## Hash-check файлы и сравнение (`--hash-checks`, `--compare-hash-files`)
+
+`--hash-checks <path>` записывает детерминированный JSON
+`vitagene.hash-checks` (schema_version 1) с проверками
+`Simulation::state_hash()` на положительных кратных `--hash-every <ticks>`
+(по умолчанию 1000; тик 0 не является периодической проверкой, как в
+`HashCheckCadence`). Поля: `interval_ticks`, `checks: [{tick, hash(hex64)}]`.
+Манифест `--report-json` не меняется.
+
+`--compare-hash-files <a.json> <b.json>` (формат `--compare-hash-format
+json|text`, по умолчанию json) печатает отчёт
+`vitagene.hash-check-comparison` и завершается кодом 0 при успешном
+построении отчёта (совместимость — в поле `compatible`/`status`; ошибки
+чтения/парсинга — ненулевой код). Сравнение выравнивает проверки по тику и
+выводит:
+
+- `expected_check_count`, `actual_check_count`, `compared_check_count`
+  (общие тики, сравнённые через `compare_state_hashes`),
+  `matching_check_count`, `hash_mismatch_count`,
+  `missing_in_actual_count`/`missing_in_actual`,
+  `extra_in_actual_count`/`extra_in_actual`;
+- `first_mismatching_check`: `kind` (`hash_mismatch`/`missing_in_actual`/
+  `extra_in_actual`), `tick`, `prior_matching_check_tick`,
+  `interval_start_tick`, `interval_end_tick`, `expected_hash`, `actual_hash`;
+- `positional_first_divergence` — результат существующего
+  `find_first_divergence` (сравнение по позиции для справки);
+- `compatible`, `status` (`compatible`/`incompatible`), `reasons` с кодами
+  (`hash_mismatch`, `missing_checks_in_actual`, `extra_checks_in_actual`,
+  `hash_check_interval_mismatch`, `no_checks_compared`, `all_checks_match`) и
+  `honesty_caveat` (также печатается в text-формате).
+
+**Важно:** `first_mismatching_check` — первая несовпавшая *выборка*, а **не
+обязательно** первый тик расхождения. Равенство state hash — точечная проба
+немонотонного предиката: расхождение может случиться между проверками, а
+совпадение хешей после расхождения не доказывает реконвергенцию. Отчёт честно
+ограничивает интервал `[prior_matching_check_tick, mismatch_tick]` и не
+заявляет большего.
+
 ## Тесты
 
 `cargo test -p vitagene-headless` — юнит-тесты парсинга аргументов, сценария
@@ -155,7 +260,12 @@ bench-мира, малого прогона и равенства суммарн
 детерминизм `--report-json` (с `--no-timing` и сравнение детерминированной
 части с `runtime`), совпадение `state_hash` манифеста со stdout, ошибка
 плохого пути отчёта, `--report-json -`, малый `--bench`,
-`--help`/`--version`.
+`--help`/`--version`, golden LOD JSON для `genesis_phototroph` и
+`dark_starvation` (L0–L3, пагинация, валидация limit, stdout), а также
+hash-check файлы: одинаковые прогоны дают совпадающие проверки, сравнение
+совместимо, подмена хеша даёт `first_mismatching_check` с интервалом
+`[20, 30]`, удалённая проверка — `missing_in_actual` с `[30, 40]`, text-отчёт
+содержит honesty caveat.
 
 Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md)
 (раздел 12), [docs/08-roadmap-and-quality.md](../../docs/08-roadmap-and-quality.md).

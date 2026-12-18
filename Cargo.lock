@@ -5511,6 +5511,7 @@ dependencies = [
  "vitagene-core",
  "vitagene-genome",
  "vitagene-protocol",
+ "vitagene-replay",
  "vitagene-scheduler",
  "vitagene-world",
 ]
@@ -5584,6 +5585,8 @@ version = "0.1.0"
 name = "vitagene-replay"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "vitagene-core",
 ]
@@ -5593,6 +5596,8 @@ name = "vitagene-scheduler"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "vitagene-analytics",
  "vitagene-cell",

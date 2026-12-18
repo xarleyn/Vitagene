@@ -72,6 +72,20 @@ pub enum ReplayError {
     /// Hash-check cadence interval must be non-zero.
     #[error("hash check interval must be greater than zero")]
     InvalidHashInterval,
+    /// A hash-check file is malformed or violates its schema.
+    #[error("invalid hash check file: {reason}")]
+    InvalidHashCheckFile {
+        /// Description of the validation failure.
+        reason: String,
+    },
+    /// A hash-check sequence is not strictly increasing by tick.
+    #[error("invalid hash check sequence ({side}): {reason}")]
+    InvalidHashCheckSequence {
+        /// Which input sequence failed (`expected` or `actual`).
+        side: &'static str,
+        /// Description of the validation failure.
+        reason: String,
+    },
     /// A restored snapshot failed validation.
     #[error("replay snapshot is invalid: {reason}")]
     InvalidSnapshot {

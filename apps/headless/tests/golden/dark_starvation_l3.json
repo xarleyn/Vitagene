@@ -1,0 +1,50 @@
+{
+  "schema": "vitagene.semantic-lod",
+  "schema_version": 1,
+  "level": 3,
+  "level_name": "cell_detail",
+  "read_only": true,
+  "authoritative": false,
+  "tick": 140,
+  "state_hash": "f4fbe9e31e79f13e88261c41e84680296c1c911531372617c65af67cb4ba25c8",
+  "units": {
+    "energy_raw_per_u": 256,
+    "energy_raw_per_e": 65536,
+    "matter_raw_per_q": 65536,
+    "representation": "integer Q16.16 raw fixed point; energy_e_q16 equals raw in E units; positions/radii are raw Q16.16 world units"
+  },
+  "data": {
+    "requested_cell_id": null,
+    "resolved_cell_id": null,
+    "cell": {
+      "status": "unavailable",
+      "reason": "no live cells"
+    },
+    "unavailable": [
+      {
+        "field": "vm_state",
+        "reason": "GeneVM registers, memory, fuel and faults are not tracked by LOD v0 (GetCellVm is unavailable in gateway v1)"
+      },
+      {
+        "field": "sensors",
+        "reason": "sensor inputs are not tracked by LOD v0"
+      },
+      {
+        "field": "action_resolution",
+        "reason": "action results, rejection reasons and reservations are not tracked by LOD v0"
+      },
+      {
+        "field": "lineage_history",
+        "reason": "per-cell lineage history is not embedded in LOD v0"
+      },
+      {
+        "field": "species",
+        "reason": "species assignment/clustering is not tracked in scheduler v1"
+      },
+      {
+        "field": "energy_ledger",
+        "reason": "the full per-cell energy/matter ledger is not exposed as a protocol DTO in v1"
+      }
+    ]
+  }
+}

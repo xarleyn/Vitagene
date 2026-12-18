@@ -11,6 +11,7 @@
 
 mod compat;
 mod error;
+mod hash_report;
 mod input;
 mod journal;
 
@@ -21,6 +22,13 @@ pub use compat::{
     find_first_divergence,
 };
 pub use error::ReplayError;
+pub use hash_report::{
+    FirstMismatchingCheck, HASH_CHECK_COMPARISON_SCHEMA, HASH_CHECK_COMPARISON_SCHEMA_VERSION,
+    HASH_CHECK_HONESTY_CAVEAT, HASH_CHECKS_SCHEMA, HASH_CHECKS_SCHEMA_VERSION,
+    HashCheckComparisonReport, HashCheckFile, HashCheckJson, HashCheckReason,
+    PositionalFirstDivergence, compare_hash_check_files, compare_hash_check_sequences,
+    parse_hash_hex,
+};
 pub use input::{ExternalInputKind, InputRecord, Phase, RECORD_HEADER_BYTES};
 pub use journal::{
     DEFAULT_SEGMENT_MAX_BYTES, DEFAULT_SEGMENT_TARGET_BYTES, JournalSegment, JournalSummary,

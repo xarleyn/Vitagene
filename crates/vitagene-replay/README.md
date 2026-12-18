@@ -1,6 +1,6 @@
 # vitagene-replay
 
-**Слой:** L5 · **Статус:** реализовано (foundation + first-divergence helper, 11 тестов)
+**Слой:** L5 · **Статус:** реализовано (foundation + first-divergence helper + hash-check report, тесты в `compat` и `hash_report`)
 
 Журнал внешних входов и проверка воспроизводимости.
 
@@ -15,6 +15,28 @@
   сравнение `StateHashCheck` и поиск первого расхождения
   `find_first_divergence` → `FirstDivergence` (тик, expected/actual hash,
   опциональные phase/cell/field детали для диагностики).
+- Hash-check файлы (`HashCheckFile`, schema `vitagene.hash-checks` v1:
+  `interval_ticks`, `checks: [{tick, hash(hex64)}]`, строгая валидация
+  схемы/версии/возрастания тиков/hex) и честный отчёт сравнения
+  `HashCheckComparisonReport` (`compare_hash_check_sequences`,
+  `compare_hash_check_files`, JSON `to_json_pretty` и text `Display`/`to_text`):
+  - сравнение выравнивается по тику, использует `compare_state_hashes` для
+    общих тиков и `find_first_divergence` для справки
+    (`positional_first_divergence`);
+  - `first_mismatching_check`: `kind` (`hash_mismatch`, `missing_in_actual`,
+    `extra_in_actual`), `tick`, `prior_matching_check_tick`,
+    `interval_start_tick`, `interval_end_tick`, `expected_hash`, `actual_hash`;
+  - счётчики `expected/actual/compared/matching/hash_mismatch/
+    missing_in_actual/extra_in_actual`, списки недостающих/лишних проверок,
+    `compatible`/`status` и `reasons` (`hash_mismatch`,
+    `missing_checks_in_actual`, `extra_checks_in_actual`,
+    `hash_check_interval_mismatch`, `no_checks_compared`, `all_checks_match`);
+  - `honesty_caveat` (в JSON и text): `first_mismatching_check` — первая
+    несовпавшая выборка, **не обязательно** первый тик расхождения;
+    state-hash — немонотонная точечная проба, расхождение может быть между
+    проверками, а совпадение после расхождения не доказывает реконвергенцию.
+    Отчёт ограничивает интервал `[prior_matching_check_tick, mismatch_tick]` и
+    ничего сверх этого не утверждает.
 
 ## Границы
 

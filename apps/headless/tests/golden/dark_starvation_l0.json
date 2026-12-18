@@ -1,0 +1,67 @@
+{
+  "schema": "vitagene.semantic-lod",
+  "schema_version": 1,
+  "level": 0,
+  "level_name": "world",
+  "read_only": true,
+  "authoritative": false,
+  "tick": 140,
+  "state_hash": "f4fbe9e31e79f13e88261c41e84680296c1c911531372617c65af67cb4ba25c8",
+  "units": {
+    "energy_raw_per_u": 256,
+    "energy_raw_per_e": 65536,
+    "matter_raw_per_q": 65536,
+    "representation": "integer Q16.16 raw fixed point; energy_e_q16 equals raw in E units; positions/radii are raw Q16.16 world units"
+  },
+  "data": {
+    "live_cells": 0,
+    "births": 0,
+    "deaths": 8,
+    "genomes": 1,
+    "lineage_nodes": 1,
+    "bonds": 0,
+    "free_energy_raw": 0,
+    "matter_total_raw": 6291456,
+    "heat_raw": 1048576,
+    "external_energy_input_raw": 0,
+    "matter_residual_raw": 0,
+    "energy_residual_raw": 0,
+    "balanced": true,
+    "bounds": null,
+    "mean_energy": {
+      "status": "unavailable",
+      "reason": "no live cells"
+    },
+    "max_birth_depth": {
+      "status": "unavailable",
+      "reason": "no live cells"
+    },
+    "median_birth_depth_x2": {
+      "status": "unavailable",
+      "reason": "no live cells"
+    },
+    "organism_count": {
+      "status": "available",
+      "value": 0,
+      "derived": true
+    },
+    "species_count": {
+      "status": "unavailable",
+      "reason": "species clustering is not tracked in scheduler v1"
+    },
+    "unavailable": [
+      {
+        "field": "behavioral_metrics",
+        "reason": "per-action/behavior metrics are not part of the scheduler v0 semantic summary"
+      },
+      {
+        "field": "energy_ledger_breakdown",
+        "reason": "only the aggregate conservation audit is exposed at LOD v0"
+      },
+      {
+        "field": "field_channel_summary",
+        "reason": "per-channel field totals are not exposed by the LOD v0 world view"
+      }
+    ]
+  }
+}

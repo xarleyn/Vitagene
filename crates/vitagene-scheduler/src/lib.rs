@@ -34,6 +34,7 @@ mod error;
 mod frame;
 mod hash;
 pub mod host;
+pub mod lod;
 mod sim;
 
 #[cfg(test)]

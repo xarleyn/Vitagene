@@ -122,6 +122,9 @@ fn cli_help_and_version_exit_zero() {
     assert!(help.contains("USAGE:"), "help: {help}");
     assert!(help.contains("--bench"), "help: {help}");
     assert!(help.contains("--report-json"), "help: {help}");
+    assert!(help.contains("--lod-level"), "help: {help}");
+    assert!(help.contains("--hash-checks"), "help: {help}");
+    assert!(help.contains("--compare-hash-files"), "help: {help}");
     let version = run_ok(&["--version"]);
     assert!(
         version.starts_with("vitagene-headless "),
@@ -419,4 +422,312 @@ fn cli_report_json_bad_path_fails_nonzero_and_stdout_dash_works() {
         manifest["state_hash"].as_str().unwrap(),
         state_hash_from_stdout(&stdout[..start])
     );
+}
+
+#[test]
+fn cli_lod_golden_outputs_for_genesis_and_dark_starvation() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let scenario = |name: &str| format!("{manifest_dir}/../../scenarios/{name}");
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = scenario("genesis_phototroph.json");
+    let dark = scenario("dark_starvation.json");
+    let cases: Vec<(&str, &str, Vec<&str>)> = vec![
+        ("genesis_l0.json", &genesis, vec!["--lod-level", "0"]),
+        ("genesis_l1.json", &genesis, vec!["--lod-level", "1"]),
+        (
+            "genesis_l2_page.json",
+            &genesis,
+            vec!["--lod-level", "2", "--lod-offset", "2", "--lod-limit", "3"],
+        ),
+        (
+            "genesis_l3_cell.json",
+            &genesis,
+            vec!["--lod-level", "3", "--lod-cell", "3"],
+        ),
+        ("dark_starvation_l0.json", &dark, vec!["--lod-level", "0"]),
+        ("dark_starvation_l2.json", &dark, vec!["--lod-level", "2"]),
+        ("dark_starvation_l3.json", &dark, vec!["--lod-level", "3"]),
+    ];
+    for (golden_name, scenario_path, lod_args) in cases {
+        let out_path = dir.path().join(golden_name);
+        let mut args = vec![
+            "--scenario",
+            scenario_path,
+            "--summary-every",
+            "0",
+            "--lod-out",
+            out_path.to_str().unwrap(),
+        ];
+        args.extend(lod_args);
+        let stdout_a = run_ok(&args);
+        let bytes = std::fs::read(&out_path).unwrap();
+        let golden_path = format!("{manifest_dir}/tests/golden/{golden_name}");
+        let golden = std::fs::read(&golden_path)
+            .unwrap_or_else(|error| panic!("read golden {golden_path}: {error}"));
+        assert_eq!(
+            bytes, golden,
+            "LOD golden mismatch for {golden_name}; stdout:\n{stdout_a}"
+        );
+        assert!(
+            bytes.ends_with(b"\n"),
+            "{golden_name} should end with newline"
+        );
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["schema"], "vitagene.semantic-lod");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["read_only"], true);
+        assert_eq!(value["authoritative"], false);
+        // Determinism: a second run writes byte-identical output.
+        let out_again = dir.path().join(format!("again-{golden_name}"));
+        let mut args_again = args.clone();
+        let out_index = args_again
+            .iter()
+            .position(|arg| *arg == "--lod-out")
+            .unwrap();
+        args_again[out_index + 1] = out_again.to_str().unwrap();
+        let _ = run_ok(&args_again);
+        assert_eq!(std::fs::read(&out_again).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn cli_lod_rejects_invalid_queries_and_supports_stdout() {
+    let output = binary()
+        .args(["--ticks", "1", "--lod-level", "2", "--lod-limit", "0"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid LOD"));
+
+    let output = binary()
+        .args(["--ticks", "1", "--lod-level", "1", "--lod-limit", "2"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("lod-limit"));
+
+    let output = binary()
+        .args(["--ticks", "1", "--lod-out", "x.json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires --lod-level"));
+
+    let stdout = run_ok(&[
+        "--ticks",
+        "1",
+        "--cells",
+        "1",
+        "--width",
+        "8",
+        "--height",
+        "8",
+        "--summary-every",
+        "0",
+        "--lod-level",
+        "2",
+        "--lod-limit",
+        "1",
+    ]);
+    let start = stdout
+        .find("{\n  \"schema\": \"vitagene.semantic-lod\"")
+        .expect("LOD JSON on stdout");
+    let value: serde_json::Value = serde_json::from_str(&stdout[start..]).unwrap();
+    assert_eq!(value["level"], 2);
+    assert_eq!(value["data"]["returned"], 1);
+    assert_eq!(value["data"]["has_more"], false);
+}
+
+#[test]
+fn cli_hash_checks_identical_runs_and_compatible_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    let checks_a = dir.path().join("checks-a.json");
+    let checks_b = dir.path().join("checks-b.json");
+    let common = [
+        "--seed",
+        "42",
+        "--ticks",
+        "60",
+        "--cells",
+        "2",
+        "--width",
+        "16",
+        "--height",
+        "16",
+        "--summary-every",
+        "0",
+    ];
+    let mut args_a = common.to_vec();
+    args_a.extend([
+        "--hash-checks",
+        checks_a.to_str().unwrap(),
+        "--hash-every",
+        "10",
+    ]);
+    let mut args_b = common.to_vec();
+    args_b.extend([
+        "--hash-checks",
+        checks_b.to_str().unwrap(),
+        "--hash-every",
+        "10",
+    ]);
+    let _ = run_ok(&args_a);
+    let _ = run_ok(&args_b);
+    let bytes_a = std::fs::read(&checks_a).unwrap();
+    let bytes_b = std::fs::read(&checks_b).unwrap();
+    assert_eq!(bytes_a, bytes_b, "identical runs produce identical checks");
+    let value: serde_json::Value = serde_json::from_slice(&bytes_a).unwrap();
+    assert_eq!(value["schema"], "vitagene.hash-checks");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["interval_ticks"], 10);
+    let checks = value["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 6);
+    assert_eq!(checks[0]["tick"], 10);
+    assert_eq!(checks[5]["tick"], 60);
+    for check in checks {
+        assert_eq!(check["hash"].as_str().unwrap().len(), 64);
+    }
+
+    let report_json = run_ok(&[
+        "--compare-hash-files",
+        checks_a.to_str().unwrap(),
+        checks_b.to_str().unwrap(),
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&report_json).unwrap();
+    assert_eq!(report["schema"], "vitagene.hash-check-comparison");
+    assert_eq!(report["status"], "compatible");
+    assert_eq!(report["compatible"], true);
+    assert_eq!(report["compared_check_count"], 6);
+    assert_eq!(report["matching_check_count"], 6);
+    assert!(report["first_mismatching_check"].is_null());
+    assert_eq!(report["expected_interval_ticks"], 10);
+    assert_eq!(report["actual_interval_ticks"], 10);
+    assert!(
+        report["honesty_caveat"]
+            .as_str()
+            .unwrap()
+            .contains("NOT necessarily the first divergent tick")
+    );
+
+    let report_text = run_ok(&[
+        "--compare-hash-files",
+        checks_a.to_str().unwrap(),
+        checks_b.to_str().unwrap(),
+        "--compare-hash-format",
+        "text",
+    ]);
+    assert!(report_text.contains("hash-check comparison: status=compatible compatible=true"));
+    assert!(report_text.contains("first_mismatching_check: none"));
+    assert!(report_text.contains("NOT necessarily the first divergent tick"));
+}
+
+#[test]
+fn cli_hash_check_tamper_and_missing_produce_first_mismatching_check_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base.json");
+    let _ = run_ok(&[
+        "--seed",
+        "42",
+        "--ticks",
+        "60",
+        "--cells",
+        "2",
+        "--width",
+        "16",
+        "--height",
+        "16",
+        "--summary-every",
+        "0",
+        "--hash-checks",
+        base.to_str().unwrap(),
+        "--hash-every",
+        "10",
+    ]);
+    let base_json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&base).unwrap()).unwrap();
+
+    // Tamper with the tick-30 hash: prior matching check is tick 20.
+    let mut tampered = base_json.clone();
+    let old_hash = tampered["checks"][2]["hash"].as_str().unwrap().to_owned();
+    let mut tampered_hash = old_hash.clone();
+    let first_char = tampered_hash.remove(0);
+    tampered_hash.insert(0, if first_char == '0' { '1' } else { '0' });
+    assert_ne!(tampered_hash, old_hash);
+    tampered["checks"][2]["hash"] = serde_json::Value::String(tampered_hash.clone());
+    let tampered_path = dir.path().join("tampered.json");
+    std::fs::write(
+        &tampered_path,
+        serde_json::to_string_pretty(&tampered).unwrap(),
+    )
+    .unwrap();
+
+    let report_json = run_ok(&[
+        "--compare-hash-files",
+        base.to_str().unwrap(),
+        tampered_path.to_str().unwrap(),
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&report_json).unwrap();
+    assert_eq!(report["status"], "incompatible");
+    assert_eq!(report["compatible"], false);
+    assert_eq!(report["hash_mismatch_count"], 1);
+    assert_eq!(report["matching_check_count"], 5);
+    let mismatch = &report["first_mismatching_check"];
+    assert_eq!(mismatch["kind"], "hash_mismatch");
+    assert_eq!(mismatch["tick"], 30);
+    assert_eq!(mismatch["prior_matching_check_tick"], 20);
+    assert_eq!(mismatch["interval_start_tick"], 20);
+    assert_eq!(mismatch["interval_end_tick"], 30);
+    assert_eq!(mismatch["expected_hash"], old_hash);
+    assert_eq!(mismatch["actual_hash"], tampered_hash);
+    assert_eq!(report["reasons"][0]["code"], "hash_mismatch");
+    assert!(
+        report["honesty_caveat"]
+            .as_str()
+            .unwrap()
+            .contains("NOT necessarily the first divergent tick")
+    );
+
+    let text = run_ok(&[
+        "--compare-hash-files",
+        base.to_str().unwrap(),
+        tampered_path.to_str().unwrap(),
+        "--compare-hash-format",
+        "text",
+    ]);
+    assert!(text.contains("hash-check comparison: status=incompatible compatible=false"));
+    assert!(text.contains(
+        "first_mismatching_check: kind=hash_mismatch tick=30 prior_matching_check_tick=20 interval=[20, 30]"
+    ));
+    assert!(text.contains("reason: hash_mismatch"));
+    assert!(text.contains("caveat:"));
+    assert!(text.contains("NOT necessarily the first divergent tick"));
+
+    // Drop the tick-40 check: first mismatch is missing_in_actual at tick 40,
+    // with prior matching check tick 30 and interval [30, 40].
+    let mut missing = base_json.clone();
+    missing["checks"].as_array_mut().unwrap().remove(3);
+    let missing_path = dir.path().join("missing.json");
+    std::fs::write(
+        &missing_path,
+        serde_json::to_string_pretty(&missing).unwrap(),
+    )
+    .unwrap();
+    let report_json = run_ok(&[
+        "--compare-hash-files",
+        base.to_str().unwrap(),
+        missing_path.to_str().unwrap(),
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&report_json).unwrap();
+    assert_eq!(report["status"], "incompatible");
+    assert_eq!(report["missing_in_actual_count"], 1);
+    assert_eq!(report["missing_in_actual"][0]["tick"], 40);
+    let mismatch = &report["first_mismatching_check"];
+    assert_eq!(mismatch["kind"], "missing_in_actual");
+    assert_eq!(mismatch["tick"], 40);
+    assert_eq!(mismatch["prior_matching_check_tick"], 30);
+    assert_eq!(mismatch["interval_start_tick"], 30);
+    assert_eq!(mismatch["interval_end_tick"], 40);
+    assert_eq!(mismatch["expected_hash"].as_str().unwrap().len(), 64);
+    assert!(mismatch["actual_hash"].is_null());
+    assert_eq!(report["reasons"][0]["code"], "missing_checks_in_actual");
 }
