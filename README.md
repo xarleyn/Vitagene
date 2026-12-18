@@ -25,6 +25,7 @@
 | [08-roadmap-and-quality.md](docs/08-roadmap-and-quality.md) | Дорожная карта, критерии готовности, тестирование, риски |
 | [09-references.md](docs/09-references.md) | Проекты-вдохновители и технические ссылки |
 | [10-glossary.md](docs/10-glossary.md) | Глоссарий терминов |
+| [11-scientific-protocol.md](docs/11-scientific-protocol.md) | Научный протокол эмерджентности: чек-лист, рубрика, эксперименты, статистика, отчёт |
 | [persistence-spec.md](docs/persistence-spec.md) | Персистентность: CAS, checkpoint-ы, retention, GC, `.vgs`, restore и ветвление |
 | [12-big-research-decisions.md](docs/12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
 | [13-debugger-contract.md](docs/13-debugger-contract.md) | Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, редактор, Compare, Sandbox |

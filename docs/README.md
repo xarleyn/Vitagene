@@ -18,8 +18,9 @@
 | 08 | [roadmap-and-quality.md](08-roadmap-and-quality.md) | Этапы разработки, критерии готовности, тестирование, риски |
 | 09 | [references.md](09-references.md) | Проекты-вдохновители и технические источники |
 | 10 | [glossary.md](10-glossary.md) | Термины и сокращения |
-| 11 | [persistence-spec.md](persistence-spec.md) | Персистентность, checkpoint-ы, retention, GC, `.vgs`, restore, ветвление, фазы P0–P4 |
+| 11 | [11-scientific-protocol.md](11-scientific-protocol.md) | Научный протокол эмерджентности: чек-лист, рубрика первого организма, эксперименты A/B/C, статистика, pre-registration, шаблон отчёта |
 | 12 | [12-big-research-decisions.md](12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
+| — | [persistence-spec.md](persistence-spec.md) | Персистентность, checkpoint-ы, retention, GC, `.vgs`, restore, ветвление, фазы P0–P4 |
 | 13 | [13-debugger-contract.md](13-debugger-contract.md) | Контракт Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, регуляция, сенсоры, действия, энергия, редактор/Compare/Sandbox |
 | 14 | [14-nexus-decisions.md](14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, что отложено/отклонено, карта N0–N10 → этапы |
 | 15 | [15-synapse-decisions.md](15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, аудит чисел и анти-цели |
