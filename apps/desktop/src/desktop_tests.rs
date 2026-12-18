@@ -1799,3 +1799,14 @@ fn inspector_critical_notices_stay_visible_and_keyboard_toggles_sections() {
         window.draw();
     });
 }
+
+#[test]
+fn gap_banner_auto_hides_after_timeout() {
+    let t = Instant::now();
+    assert!(!gap_banner_expired(None, t));
+    assert!(!gap_banner_expired(
+        Some(t),
+        t + GAP_BANNER_AUTO_HIDE - Duration::from_millis(1)
+    ));
+    assert!(gap_banner_expired(Some(t), t + GAP_BANNER_AUTO_HIDE));
+}

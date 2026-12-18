@@ -105,6 +105,13 @@ const CELL_QUERY_RETRY_BASE_MS: u64 = 120;
 /// Paused/step frames still fetch the exact snapshot.
 const CELL_DETAILS_REFRESH_TICKS: u64 = 30;
 
+/// Non-blocking notice banner auto-hidden after this long.
+const GAP_BANNER_AUTO_HIDE: Duration = Duration::from_secs(5);
+
+fn gap_banner_expired(set_at: Option<Instant>, now: Instant) -> bool {
+    set_at.is_some_and(|shown_at| now.saturating_duration_since(shown_at) >= GAP_BANNER_AUTO_HIDE)
+}
+
 /// Protocol frame pipeline: previous/current render snapshots plus the
 /// interpolation weight. `alpha` is forced to `1.0` on pause, step, selection,
 /// epoch/branch change, frame gap and resync (docs/06 §6.5).
@@ -720,6 +727,7 @@ struct VitageneDesktop {
     poll_requested: bool,
     stats: PerfStats,
     gap_banner: Option<String>,
+    gap_banner_at: Option<Instant>,
     cell_details: Option<CachedCellDetails>,
     pending_cell_query: Option<PendingCellQuery>,
     pending_cell_query_retry: Option<CellQueryRetry>,
@@ -782,6 +790,7 @@ impl VitageneDesktop {
             poll_requested: true,
             stats: PerfStats::default(),
             gap_banner: None,
+            gap_banner_at: None,
             cell_details: None,
             pending_cell_query: None,
             pending_cell_query_retry: None,
@@ -1759,9 +1768,15 @@ impl VitageneDesktop {
         cx.notify();
     }
 
+    fn set_gap_banner(&mut self, text: String, now: Instant) {
+        self.gap_banner = Some(text);
+        self.gap_banner_at = Some(now);
+    }
+
     fn request_resync(&mut self, cx: &mut Context<Self>) {
         let _ = self.bridge.request_keyframe();
         self.gap_banner = None;
+        self.gap_banner_at = None;
         self.frames.snap_for_resync();
         self.poll_requested = true;
         cx.notify();
@@ -2508,30 +2523,43 @@ impl VitageneDesktop {
     // ----------------------------------------------------------------------
 
     fn poll_bridge(&mut self, now: Instant) {
+        if gap_banner_expired(self.gap_banner_at, now) {
+            self.gap_banner = None;
+            self.gap_banner_at = None;
+        }
         for notice in self.bridge.drain_notices() {
             match notice {
                 BridgeNotice::FrameGap(gap) => {
-                    self.gap_banner = Some(format!(
-                        "FRAME GAP · frames {}..{} skipped · α snapped to 1",
-                        gap.last_frame_id, gap.next_available_frame_id
-                    ));
+                    self.set_gap_banner(
+                        format!(
+                            "FRAME GAP · frames {}..{} skipped · α snapped to 1",
+                            gap.last_frame_id, gap.next_available_frame_id
+                        ),
+                        now,
+                    );
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::StaleFrame {
                     reason, frame_id, ..
                 } => {
-                    self.gap_banner = Some(format!(
-                        "STALE FRAME #{frame_id} DROPPED · {} · keyframe requested",
-                        reason.label()
-                    ));
+                    self.set_gap_banner(
+                        format!(
+                            "STALE FRAME #{frame_id} DROPPED · {} · keyframe requested",
+                            reason.label()
+                        ),
+                        now,
+                    );
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::InvalidFrame { frame_id, detail } => {
-                    self.gap_banner = Some(format!("INVALID FRAME #{frame_id} DROPPED · {detail}"));
+                    self.set_gap_banner(
+                        format!("INVALID FRAME #{frame_id} DROPPED · {detail}"),
+                        now,
+                    );
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::Resync { reason, count } => {
-                    self.gap_banner = Some(format!("RESYNC #{count} · {reason}"));
+                    self.set_gap_banner(format!("RESYNC #{count} · {reason}"), now);
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::CommandError(_) | BridgeNotice::SourceError(_) => {
@@ -2565,10 +2593,13 @@ impl VitageneDesktop {
             // A first-ever delivery skipping startup frames (last_frame_id == 0)
             // snaps silently; gaps relative to displayed history raise a banner.
             if !(self.frames.current_frame.is_none() && gap_event.last_frame_id == 0) {
-                self.gap_banner = Some(format!(
-                    "FRAME GAP · frames {}..{} skipped · α snapped to 1",
-                    gap_event.last_frame_id, gap_event.next_available_frame_id
-                ));
+                self.set_gap_banner(
+                    format!(
+                        "FRAME GAP · frames {}..{} skipped · α snapped to 1",
+                        gap_event.last_frame_id, gap_event.next_available_frame_id
+                    ),
+                    now,
+                );
             }
         }
         let first_or_context_changed = self.frames.current_frame.as_ref().is_none_or(|previous| {
@@ -6894,6 +6925,7 @@ impl Render for VitageneDesktop {
             || status.pending_any()
             || self.pending_cell_query_retry.is_some()
             || self.has_pending_debug_work()
+            || self.gap_banner.is_some()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {
             self.frame_scheduled = true;

@@ -903,6 +903,9 @@ struct BridgeShared {
     last_frame_id: Option<u64>,
     subscription: Option<FrameSubscriptionV1>,
     slot: Option<Arc<SimFrameV1>>,
+    /// True when `accept_frame` overwrote an undelivered frame in the UI
+    /// latest-wins slot (UI coalescing, not a source-level gap).
+    slot_coalesced: bool,
     last_delivered: Option<DeliveredMark>,
     frames_published: u64,
     frames_delivered: u64,
@@ -934,6 +937,7 @@ impl BridgeShared {
             last_frame_id: None,
             subscription: None,
             slot: None,
+            slot_coalesced: false,
             last_delivered: None,
             frames_published: 0,
             frames_delivered: 0,
@@ -1423,6 +1427,7 @@ impl BridgeShared {
         let frame = Arc::new(frame);
         if self.slot.is_some() {
             self.coalesced_frames += 1;
+            self.slot_coalesced = true;
         }
         self.slot = Some(Arc::clone(&frame));
         self.frames_published += 1;
@@ -1430,6 +1435,12 @@ impl BridgeShared {
     }
 
     fn take_latest(&mut self) -> Option<FrameDelivery> {
+        // UI latest-wins coalescing (slot overwrite) must not be reported as a
+        // FrameGap: it is normal when the UI render loop dips to/past the host
+        // publication rate. True source skips are still detected below when
+        // frame ids jump without a slot overwrite (or arrive via FrameGap).
+        let coalesced = self.slot_coalesced;
+        self.slot_coalesced = false;
         let frame = self.slot.take()?;
         let subscription_id = self
             .subscription
@@ -1470,6 +1481,7 @@ impl BridgeShared {
                 }
             }
         };
+        let gap = if coalesced { None } else { gap };
         self.last_delivered = Some(mark);
         self.frames_delivered += 1;
         if gap.is_some() {
@@ -2379,7 +2391,7 @@ mod tests {
     }
 
     #[test]
-    fn latest_slot_coalesces_and_reports_frame_gap() {
+    fn latest_slot_coalesces_without_frame_gap_noise() {
         let world = DemoWorld::new(20);
         let mut shared = BridgeShared::new("test");
         shared.subscription = Some(FrameSubscriptionV1 {
@@ -2397,20 +2409,13 @@ mod tests {
         assert_eq!(shared.coalesced_frames, 2);
         assert_eq!(shared.slot.as_ref().map(|f| f.frame_id), Some(3));
 
-        // Only the latest frame is delivered; the skipped range is explicit.
+        // Only the latest frame is delivered; UI coalescing is counted in
+        // coalesced_frames but is not surfaced as a FrameGap banner/event.
         let delivery = shared.take_latest().expect("latest frame");
         assert_eq!(delivery.frame.frame_id, 3);
-        let gap = delivery.gap.expect("coalesced frames must report FrameGap");
-        assert_eq!(
-            gap,
-            FrameGapEventV1 {
-                subscription_id: SubscriptionId(7),
-                last_frame_id: 0,
-                next_available_frame_id: 3,
-            }
-        );
+        assert!(delivery.gap.is_none());
         assert!(shared.take_latest().is_none());
-        assert_eq!(shared.frame_gap_count, 1);
+        assert_eq!(shared.frame_gap_count, 0);
         assert_eq!(shared.frames_delivered, 1);
 
         // Frame 4 is latched, then overwritten by 5 before delivery.
@@ -2422,14 +2427,8 @@ mod tests {
         assert_eq!(shared.coalesced_frames, 3);
         let delivery = shared.take_latest().expect("latest frame");
         assert_eq!(delivery.frame.frame_id, 5);
-        assert_eq!(
-            delivery.gap.expect("gap after coalescing"),
-            FrameGapEventV1 {
-                subscription_id: SubscriptionId(7),
-                last_frame_id: 3,
-                next_available_frame_id: 5,
-            }
-        );
+        assert!(delivery.gap.is_none());
+        assert_eq!(shared.frame_gap_count, 0);
 
         // Sequential delivery has no gap.
         let frame6 = world.build_frame(6, 5, 5, SimState::Paused, 1, 1);
@@ -2437,8 +2436,23 @@ mod tests {
         let delivery = shared.take_latest().expect("frame 6");
         assert_eq!(delivery.frame.frame_id, 6);
         assert!(delivery.gap.is_none());
-        assert_eq!(shared.frame_gap_count, 2);
+        assert_eq!(shared.frame_gap_count, 0);
         assert!(shared.take_latest().is_none());
+
+        // A real source-level jump (frame 7 never latched) is still reported.
+        let frame8 = world.build_frame(8, 7, 7, SimState::Paused, 1, 1);
+        assert!(shared.accept_frame(frame8).is_ok());
+        let delivery = shared.take_latest().expect("frame 8");
+        assert_eq!(delivery.frame.frame_id, 8);
+        assert_eq!(
+            delivery.gap.expect("true source skip must report FrameGap"),
+            FrameGapEventV1 {
+                subscription_id: SubscriptionId(7),
+                last_frame_id: 6,
+                next_available_frame_id: 8,
+            }
+        );
+        assert_eq!(shared.frame_gap_count, 1);
 
         // A rejected duplicate frame does not replace the slot or counters.
         let published = shared.frames_published;
