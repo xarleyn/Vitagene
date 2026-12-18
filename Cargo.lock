@@ -5123,13 +5123,19 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
- "vitagene-core",
+ "vitagene-protocol",
  "vitagene-render",
 ]
 
 [[package]]
 name = "vitagene-evolution"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "vitagene-core",
+ "vitagene-genome",
+ "vitagene-lineage",
+]
 
 [[package]]
 name = "vitagene-genevm"
@@ -5159,7 +5165,12 @@ version = "0.1.0"
 name = "vitagene-headless"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "vitagene-cell",
  "vitagene-core",
+ "vitagene-scheduler",
+ "vitagene-world",
 ]
 
 [[package]]
@@ -5238,6 +5249,24 @@ dependencies = [
 [[package]]
 name = "vitagene-scheduler"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "thiserror",
+ "vitagene-analytics",
+ "vitagene-cell",
+ "vitagene-chemistry",
+ "vitagene-core",
+ "vitagene-evolution",
+ "vitagene-genevm",
+ "vitagene-genome",
+ "vitagene-lineage",
+ "vitagene-metabolism",
+ "vitagene-morphogenesis",
+ "vitagene-physics",
+ "vitagene-protocol",
+ "vitagene-replay",
+ "vitagene-world",
+]
 
 [[package]]
 name = "vitagene-signaling"

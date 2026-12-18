@@ -9,7 +9,11 @@ const PERCENT_DENOMINATOR: usize = 100;
 ///
 /// Quantiles never use floating point:
 /// * `median` is the middle value, or the exact Q16.16 average of the two
-///   middle values for an even count.
+///   middle values for an even count (kept for compatibility; it saturates for
+///   extreme depths).
+/// * `median_x2` is the exact doubled median: `2 * middle` for odd counts and
+///   `lower_middle + upper_middle` for even counts. It is stored as `u64` and
+///   never saturates for `u32` depths.
 /// * `p95` uses the nearest-rank definition:
 ///   `rank = ceil(95 * n / 100)`, value at `rank - 1` in ascending order.
 /// * `max` is the maximum depth.
@@ -22,6 +26,8 @@ pub struct GenerationStats {
     pub count: u64,
     /// Median birth depth, or `None` when empty.
     pub median: Option<Fx>,
+    /// Exact doubled median (`lower + upper` / `2 * middle`), or `None` when empty.
+    pub median_x2: Option<u64>,
     /// Nearest-rank 95th percentile birth depth, or `None` when empty.
     pub p95: Option<Fx>,
     /// Maximum birth depth, or `None` when empty.
@@ -41,12 +47,14 @@ impl GenerationStats {
         values.sort_unstable();
         let count = values.len() as u64;
         let median = median_of_sorted(&values);
+        let median_x2 = median_x2_of_sorted(&values);
         let index = p95_index(values.len());
         let p95 = values.get(index).copied().map(fx_from_u32);
         let max = values.last().copied();
         Self {
             count,
             median,
+            median_x2,
             p95,
             max,
         }
@@ -57,15 +65,17 @@ impl GenerationStats {
         self.count == 0
     }
 
-    /// Median truncated toward zero as an integer (convenience for triggers).
+    /// Median floored toward zero as an integer (exact via `median_x2`).
     pub fn median_floor(&self) -> Option<u32> {
-        self.median.map(|value| value.floor().max(0) as u32)
+        let x2 = self.median_x2?;
+        u32::try_from(x2 / 2).ok()
     }
 }
 
 fn fx_from_u32(value: u32) -> Fx {
     // Q16.16 saturates above 32767.999; birth depths are far below that in
-    // practice and saturation is deterministic across platforms.
+    // practice and saturation is deterministic across platforms. Use
+    // `median_x2` for exact large values.
     Fx::from_ratio(i64::from(value), 1)
 }
 
@@ -86,6 +96,19 @@ fn median_of_sorted(sorted: &[u32]) -> Option<Fx> {
     }
 }
 
+fn median_x2_of_sorted(sorted: &[u32]) -> Option<u64> {
+    let len = sorted.len();
+    if len == 0 {
+        return None;
+    }
+    let mid = len / 2;
+    if len % 2 == 1 {
+        Some(u64::from(sorted[mid]) * 2)
+    } else {
+        Some(u64::from(sorted[mid - 1]) + u64::from(sorted[mid]))
+    }
+}
+
 fn p95_index(len: usize) -> usize {
     debug_assert!(len > 0);
     let numerator = P95_NUMERATOR * len;
@@ -102,6 +125,7 @@ mod tests {
         let stats = GenerationStats::from_depths(std::iter::empty());
         assert_eq!(stats.count, 0);
         assert_eq!(stats.median, None);
+        assert_eq!(stats.median_x2, None);
         assert_eq!(stats.p95, None);
         assert_eq!(stats.max, None);
         assert!(stats.is_empty());
@@ -113,6 +137,7 @@ mod tests {
         let stats = GenerationStats::from_depths([30, 10, 20]);
         assert_eq!(stats.count, 3);
         assert_eq!(stats.median, Some(Fx::from_int(20)));
+        assert_eq!(stats.median_x2, Some(40));
         // ceil(0.95 * 3) = 3 -> largest value.
         assert_eq!(stats.p95, Some(Fx::from_int(30)));
         assert_eq!(stats.max, Some(30));
@@ -120,12 +145,13 @@ mod tests {
     }
 
     #[test]
-    fn even_count_median_is_fixed_point_average() {
+    fn even_count_median_is_fixed_point_average_and_exact_x2() {
         let stats = GenerationStats::from_depths([4, 1, 3, 2]);
         assert_eq!(stats.count, 4);
-        // (2 + 3) / 2 = 2.5 exactly in Q16.16.
+        // (2 + 3) / 2 = 2.5 exactly in Q16.16; doubled median is 5.
         assert_eq!(stats.median, Some(Fx::from_ratio(5, 2)));
         assert_eq!(stats.median, Some(Fx::from_raw(2 * 65_536 + 32_768)));
+        assert_eq!(stats.median_x2, Some(5));
         // ceil(0.95 * 4) = 4 -> largest value.
         assert_eq!(stats.p95, Some(Fx::from_int(4)));
         assert_eq!(stats.max, Some(4));
@@ -144,6 +170,16 @@ mod tests {
     fn median_floor_truncates_positive_values() {
         let stats = GenerationStats::from_depths([1, 2]);
         assert_eq!(stats.median, Some(Fx::from_ratio(3, 2)));
+        assert_eq!(stats.median_x2, Some(3));
         assert_eq!(stats.median_floor(), Some(1));
+    }
+
+    #[test]
+    fn median_x2_stays_exact_above_fx_saturation() {
+        let stats = GenerationStats::from_depths([70_000, 80_001]);
+        assert_eq!(stats.median_x2, Some(150_001));
+        // Exact doubled median floor is 75000 even though Fx saturates.
+        assert_eq!(stats.median_floor(), Some(75_000));
+        assert_eq!(stats.median, Some(Fx::MAX));
     }
 }

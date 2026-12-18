@@ -1,0 +1,740 @@
+//! Scheduler integration tests (in-crate so private helpers can also be
+//! exercised where useful). Tests are intentionally small and fast.
+
+#![allow(clippy::field_reassign_with_default)]
+
+use super::*;
+use vitagene_cell::units::u_raw;
+use vitagene_cell::{CellConfig, DeathCause};
+use vitagene_chemistry::ChemistryConfig;
+use vitagene_core::{Fx, Tick, Vec2};
+use vitagene_evolution::OffspringConfig;
+use vitagene_lineage::LineageFate;
+use vitagene_protocol::sim::SimFrameV1;
+use vitagene_protocol::{BranchId, WorldId};
+use vitagene_world::{FieldChannel, WorldConfig};
+
+const G0_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
+const IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
+
+fn idle_sim(mut config: SimConfig) -> Simulation {
+    if config.initial_cells == 0 {
+        config.initial_cells = 1;
+    }
+    Simulation::from_asm(config, IDLE_ASM).expect("idle simulation builds")
+}
+
+fn g0_sim(mut config: SimConfig) -> Simulation {
+    if config.initial_cells == 0 {
+        config.initial_cells = 1;
+    }
+    Simulation::from_asm(config, G0_ASM).expect("g0 simulation builds")
+}
+
+/// Steps one tick and asserts the exact conservation audit closes.
+fn step_checked(sim: &mut Simulation) {
+    sim.step().unwrap();
+    let audit = sim.audit();
+    assert!(
+        audit.balanced,
+        "audit unbalanced at tick {}: matter_residual={} energy_residual={} (heat={} external={} pool={})",
+        sim.tick(),
+        audit.matter_residual_raw,
+        audit.energy_residual_raw,
+        audit.heat_raw,
+        audit.external_energy_input_raw,
+        audit.energy_pool_raw
+    );
+}
+
+#[test]
+fn tick_zero_is_materialized_initial_state_and_hash_is_stable() {
+    let config = SimConfig::default();
+    config.validate().unwrap();
+    let a = g0_sim(config.clone());
+    let b = g0_sim(config.clone());
+    let c = g0_sim(SimConfig {
+        seed: config.seed + 1,
+        ..config.clone()
+    });
+
+    assert_eq!(a.tick(), Tick::ZERO);
+    assert_eq!(a.cells().len(), 8);
+    assert_eq!(a.bodies().len(), 8);
+    assert_eq!(a.genomes().len(), 1);
+    assert_eq!(a.lineage().len(), 1);
+    assert_eq!(a.bonds().len(), 0);
+    assert_eq!(a.counters().ticks_stepped, 0);
+    assert_eq!(a.counters().vm_ticks, 0);
+    assert_eq!(a.metrics().len(), 0);
+    assert!(a.last_metrics().is_none());
+    assert_eq!(a.replay_log().total_records(), 1);
+
+    let audit = a.audit();
+    assert_eq!(audit.tick, Tick::ZERO);
+    assert_eq!(audit.live_cells, 8);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert_eq!(audit.energy_residual_raw, 0);
+    assert_eq!(audit.external_energy_input_raw, 0);
+    assert_eq!(audit.heat_raw, 0);
+    assert!(audit.balanced);
+    assert!(audit.bounds.is_some());
+    // Default initial cell state: 512u energy, 8q B, 4q M per cell.
+    for cell in a.cells().iter() {
+        assert_eq!(cell.energy_raw, u_raw(512));
+        assert_eq!(cell.b_raw, 8 * 65_536);
+        assert_eq!(cell.m_raw, 4 * 65_536);
+        assert_eq!(cell.birth_depth, 0);
+        assert_eq!(cell.birth_tick, Tick::ZERO);
+    }
+    assert_eq!(
+        audit.matter_by_resource[2],
+        8 * 8 * 65_536,
+        "8 cells x 8q biomass"
+    );
+    assert_eq!(
+        audit.matter_by_resource[3],
+        8 * 4 * 65_536,
+        "8 cells x 4q membrane"
+    );
+
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.state_hash_hex().len(), 64);
+    assert_ne!(
+        a.state_hash(),
+        c.state_hash(),
+        "seed must affect the tick-0 hash"
+    );
+    assert_eq!(a.state_hash_hex(), a.state_hash_hex());
+}
+
+#[test]
+fn first_processed_tick_is_one_and_cadences_follow_is_due() {
+    let mut sim = idle_sim(SimConfig {
+        initial_cells: 1,
+        ..SimConfig::default()
+    });
+    assert_eq!(sim.tick(), Tick::ZERO);
+    assert_eq!(sim.counters().physics_steps, 0);
+
+    // Tick 1: physics + maintenance only; no VM/metabolism/chemistry/stats.
+    step_checked(&mut sim);
+    assert_eq!(sim.tick(), Tick(1));
+    let c = sim.counters();
+    assert_eq!(c.ticks_stepped, 1);
+    assert_eq!(c.physics_steps, 1);
+    assert_eq!(c.chemistry_steps, 0);
+    assert_eq!(c.vm_ticks, 0);
+    assert_eq!(c.metabolism_steps, 0);
+    assert_eq!(c.evolution_steps, 0);
+    assert_eq!(c.stats_samples, 0);
+
+    // Tick 2: first 30 Hz VM/action/evolution tick.
+    step_checked(&mut sim);
+    assert_eq!(sim.tick(), Tick(2));
+    assert_eq!(sim.counters().vm_ticks, 1);
+    assert_eq!(sim.counters().evolution_steps, 1);
+    assert_eq!(sim.counters().chemistry_steps, 0);
+    assert_eq!(sim.counters().metabolism_steps, 0);
+
+    // Tick 3: first 20 Hz chemistry step.
+    step_checked(&mut sim);
+    assert_eq!(sim.counters().chemistry_steps, 1);
+    let report = sim.last_chemistry_report().expect("chemistry report");
+    assert!(report.is_conserved());
+    assert!(report.diffusion_applied);
+
+    // Tick 6: first 10 Hz metabolic tick.
+    sim.run_ticks(3).unwrap();
+    assert_eq!(sim.tick(), Tick(6));
+    assert_eq!(sim.counters().chemistry_steps, 2);
+    assert_eq!(sim.counters().vm_ticks, 3);
+    assert_eq!(sim.counters().evolution_steps, 3);
+    assert_eq!(sim.counters().metabolism_steps, 1);
+    assert_eq!(sim.counters().physics_steps, 6);
+    assert_eq!(sim.counters().stats_samples, 0);
+    assert!(sim.audit().balanced);
+
+    // Tick 60: first 1 Hz statistics sample.
+    for _ in 6..60 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.tick(), Tick(60));
+    assert_eq!(sim.counters().chemistry_steps, 20);
+    assert_eq!(sim.counters().vm_ticks, 30);
+    assert_eq!(sim.counters().evolution_steps, 30);
+    assert_eq!(sim.counters().metabolism_steps, 10);
+    assert_eq!(sim.counters().physics_steps, 60);
+    assert_eq!(sim.counters().stats_samples, 1);
+    assert_eq!(sim.metrics().len(), 1);
+    let metrics = sim.last_metrics().expect("metrics at 1 Hz");
+    assert_eq!(metrics.tick, Tick(60));
+    assert_eq!(metrics.cell_count, 1);
+    assert_eq!(metrics.unique_genomes, 1);
+    assert!(metrics.field_totals.iter().any(|t| t.field_id == 0));
+    // Running to tick 120 records a second sample.
+    for _ in 60..120 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.counters().stats_samples, 2);
+    assert_eq!(sim.metrics().len(), 2);
+}
+
+#[test]
+fn deterministic_rerun_same_hash_and_different_seed_differs() {
+    // Same seed/config/ticks -> identical hash at tick 0, 60 and 120.
+    let mut config = SimConfig::default();
+    config.initial_cells = 4;
+    config.seed = 1234;
+    let mut a = g0_sim(config.clone());
+    let mut b = g0_sim(config.clone());
+    assert_eq!(a.state_hash(), b.state_hash());
+    a.run_ticks(60).unwrap();
+    b.run_ticks(60).unwrap();
+    assert_eq!(a.state_hash(), b.state_hash());
+    a.run_ticks(60).unwrap();
+    b.run_ticks(60).unwrap();
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.tick(), Tick(120));
+
+    let mut c = g0_sim(SimConfig {
+        seed: 1235,
+        ..config
+    });
+    c.run_ticks(120).unwrap();
+    assert_ne!(a.state_hash(), c.state_hash());
+    assert_eq!(a.counters(), b.counters());
+}
+
+#[test]
+fn vm_energy_conservation_no_double_charge() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    let mut sim = idle_sim(config);
+    let start_energy = i64::from(u_raw(512));
+    assert_eq!(
+        sim.cells()
+            .get(vitagene_core::CellId(1))
+            .unwrap()
+            .energy_raw as i64,
+        start_energy
+    );
+
+    // Tick 1: maintenance 1u = 256 raw; VM not due.
+    step_checked(&mut sim);
+    let after1 = i64::from(
+        sim.cells()
+            .get(vitagene_core::CellId(1))
+            .unwrap()
+            .energy_raw,
+    );
+    assert_eq!(after1, start_energy - 256);
+    assert_eq!(sim.counters().maintenance_paid_raw, 256);
+    assert_eq!(sim.counters().vm_energy_spent_raw, 0);
+    assert_eq!(sim.heat_raw(), 256);
+
+    // Tick 2: VM activation 1u + HALT 1u = 2u = 512 raw; maintenance 1u = 256.
+    step_checked(&mut sim);
+    let id = vitagene_core::CellId(1);
+    let cell = sim.cells().get(id).unwrap();
+    assert_eq!(cell.energy_raw as i64, start_energy - 4 * 256);
+    assert_eq!(sim.counters().vm_energy_spent_raw, 512);
+    assert_eq!(sim.counters().maintenance_paid_raw, 512);
+    assert_eq!(sim.heat_raw(), 1024);
+    assert_eq!(sim.counters().vm_ticks, 1);
+    assert_eq!(
+        sim.counters().vm_instructions,
+        1,
+        "one HALT instruction executes"
+    );
+    assert_eq!(sim.counters().vm_faults, 0);
+    // VM state fuel reflects post-VM fuel before maintenance of the same tick:
+    // start - tick1 maintenance (256) - VM cost (512) = 130304 raw.
+    assert_eq!(
+        sim.vm_state(id).unwrap().fuel,
+        (start_energy - 3 * 256) as i32
+    );
+    // Energy removed from the cell equals heat recorded (no double charge).
+    let audit = sim.audit();
+    assert_eq!(audit.energy_residual_raw, 0);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert!(audit.balanced);
+    assert_eq!(audit.heat_raw, start_energy - audit.cell_free_energy_raw);
+}
+
+#[test]
+fn first_division_of_g0_phototroph_within_120_ticks_and_audit_closes() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    let mut sim = g0_sim(config);
+    let mut first_birth = None;
+    for _ in 0..120 {
+        step_checked(&mut sim);
+        if first_birth.is_none() && sim.counters().births > 0 {
+            first_birth = Some(sim.tick());
+        }
+    }
+    let first_birth = first_birth.expect("G0 must divide within 120 ticks");
+    assert!(
+        first_birth <= Tick(110),
+        "expected first division near tick 100, got {}",
+        first_birth
+    );
+    assert!(sim.counters().replication_starts >= 1);
+    assert!(sim.counters().division_attempts >= 1);
+    assert!(sim.counters().replication_rejections >= 1);
+    assert_eq!(
+        sim.counters().births,
+        1,
+        "single cell world has one birth in 120 ticks"
+    );
+    assert_eq!(sim.cells().len(), 2);
+    assert_eq!(sim.genomes().len(), 1, "no mutation by default");
+    assert_eq!(sim.lineage().len(), 1);
+    let depths: Vec<u32> = sim.cells().iter().map(|c| c.birth_depth).collect();
+    assert!(depths.contains(&0) && depths.contains(&1));
+    let child = sim
+        .cells()
+        .iter()
+        .find(|c| c.birth_depth == 1)
+        .expect("child depth 1");
+    assert_eq!(child.birth_tick, first_birth);
+    assert_eq!(
+        child.age_at(sim.tick()),
+        sim.tick().get() - first_birth.get()
+    );
+    let audit = sim.audit();
+    assert!(audit.balanced);
+    assert!(
+        audit.external_energy_input_raw > 0,
+        "photosynthesis consumed light"
+    );
+    assert!(audit.heat_raw > 0);
+    assert!(sim.last_chemistry_report().is_some());
+}
+
+#[test]
+fn g0_eight_cells_default_world_divides_by_tick_100_and_stays_balanced() {
+    let mut sim = g0_sim(SimConfig::default());
+    for _ in 0..100 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.tick(), Tick(100));
+    assert_eq!(
+        sim.counters().births,
+        8,
+        "every founder divides on tick 100"
+    );
+    assert_eq!(sim.cells().len(), 16);
+    assert_eq!(sim.counters().deaths, 0);
+    let audit = sim.audit();
+    assert!(audit.balanced);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert_eq!(audit.energy_residual_raw, 0);
+}
+
+#[test]
+fn mutation_enabled_interns_child_genome_and_registers_lineage() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    config.offspring = OffspringConfig::with_mutation(1_000_000);
+    let mut sim = g0_sim(config);
+    for _ in 0..110 {
+        step_checked(&mut sim);
+    }
+    assert!(sim.counters().births >= 1);
+    assert!(sim.counters().mutation_events >= 1);
+    assert!(sim.genomes().len() >= 2);
+    assert!(sim.lineage().len() >= 2);
+    let mutated_child = sim
+        .cells()
+        .iter()
+        .find(|c| c.birth_depth == 1 && c.genome != sim.lineage().iter().next().unwrap().genome_id)
+        .expect("mutated child with new genome id");
+    let record = sim
+        .lineage()
+        .record(mutated_child.genome)
+        .expect("lineage record");
+    assert_eq!(record.birth_depth, 1);
+    assert!(!record.mutation_kind.is_origin());
+    assert_eq!(record.parent_genome_ids.len(), 1);
+    assert_eq!(record.tick, mutated_child.birth_tick);
+    assert_eq!(record.cell_id, mutated_child.id);
+    assert!(record.genome_digest.is_some());
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn death_returns_resources_to_detritus_and_fields_and_audit_closes() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    // 3u start: tick 1 maintenance 1u -> 2u; tick 2 VM HALT costs 2u -> 0u;
+    // tick 2 maintenance cannot be paid -> death by MaintenanceUnpaid.
+    config.cell = CellConfig {
+        initial_energy_raw: 3 * 256,
+        ..CellConfig::default()
+    };
+    let mut sim = idle_sim(config.clone());
+    let initial_audit = sim.audit();
+    let detritus_before: i64 = sim.organic_detritus().iter().sum();
+    assert_eq!(sim.cells().len(), 1);
+    step_checked(&mut sim);
+    assert_eq!(sim.cells().len(), 1);
+    step_checked(&mut sim);
+    assert_eq!(sim.tick(), Tick(2));
+    assert_eq!(sim.cells().len(), 0);
+    assert_eq!(sim.bodies().len(), 0);
+    assert_eq!(sim.counters().deaths, 1);
+    assert_eq!(sim.counters().last_death_tick, Some(Tick(2)));
+    assert_eq!(sim.counters().last_birth_tick, None);
+    assert_eq!(
+        sim.lineage().iter().next().unwrap().fate,
+        LineageFate::Extinct
+    );
+    let detritus_after: i64 = sim.organic_detritus().iter().sum();
+    assert_eq!(
+        detritus_after - detritus_before,
+        12 * 65_536,
+        "B=8q + M=4q returned to detritus as 12q"
+    );
+    let audit = sim.audit();
+    assert!(audit.balanced);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert_eq!(audit.energy_residual_raw, 0);
+    assert_eq!(audit.cell_free_energy_raw, 0);
+    assert_eq!(audit.live_cells, 0);
+    assert!(audit.bounds.is_none());
+    // All initial free energy (3u) of the dead cell was spent on maintenance
+    // + VM and recorded as heat; death had zero remaining energy to add.
+    assert_eq!(audit.heat_raw, 3 * 256);
+    assert_eq!(audit.heat_raw - initial_audit.heat_raw, 3 * 256);
+    assert_eq!(
+        audit.matter_by_resource[4],
+        initial_audit.matter_by_resource[2] + initial_audit.matter_by_resource[3]
+    );
+    assert_eq!(sim.counters().maintenance_paid_raw, 256);
+    assert_eq!(sim.counters().vm_energy_spent_raw, 2 * 256);
+    let summary = sim.summary();
+    assert_eq!(summary.deaths, 1);
+    assert_eq!(summary.live_cells, 0);
+    assert!(summary.balanced);
+}
+
+#[test]
+fn explicit_kill_cell_with_fuel_returns_detritus_and_heat() {
+    // Run G0 until B and M capacities are full and F accumulates (> 0), then
+    // kill it explicitly: F -> D loses 16u/q potential as recorded heat.
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    let mut sim = g0_sim(config);
+    sim.run_ticks(80).unwrap();
+    let id = vitagene_core::CellId(1);
+    let f_before = sim.cells().get(id).unwrap().f_raw;
+    assert!(
+        f_before > 0,
+        "cell should hold free F after capacities fill"
+    );
+    assert_eq!(sim.counters().births, 0, "no division before tick 100");
+    let before = sim.audit();
+    let outcome = sim
+        .kill_cell(id, DeathCause::Environmental)
+        .unwrap()
+        .unwrap();
+    assert!(outcome.is_conserved());
+    assert_eq!(outcome.cause, DeathCause::Environmental);
+    assert!(outcome.heat_raw > 0);
+    let after = sim.audit();
+    assert!(after.balanced);
+    assert_eq!(after.matter_residual_raw, 0);
+    assert_eq!(after.energy_residual_raw, 0);
+    assert_eq!(after.live_cells, 0);
+    assert_eq!(sim.counters().deaths, 1);
+    assert_eq!(
+        after.heat_raw - before.heat_raw,
+        outcome.heat_raw,
+        "death heat recorded exactly once"
+    );
+    assert!(
+        sim.kill_cell(id, DeathCause::Environmental)
+            .unwrap()
+            .is_none(),
+        "second kill returns None (no double release)"
+    );
+}
+
+#[test]
+fn action_conflict_two_cells_same_field_cell_order_independent() {
+    // Field cells are 4 world units wide; both cells sit in field cell (0,0)
+    // which holds exactly 1q of nutrients. Both try to ABSORB 1q on the same
+    // metabolic tick; CellId(1) wins (priority tie -> CellId ascending).
+    let genome = "GENE Grab\n    ABSORB 0, 1\nEND\n";
+    let mut base = SimConfig::default();
+    base.initial_cells = 0;
+    base.world = WorldConfig::new(8, 8, Fx::from_int(4)).with_chunk_size(8);
+    base.light_uniform_raw = 0;
+    base.nutrients_uniform_raw = 65_536; // exactly 1q per field cell
+    base.initial_spacing = Fx::from_int(1);
+    let p1 = Vec2::new(Fx::from_raw(131_072), Fx::from_raw(131_072)); // 2.0, 2.0
+    let p2 = Vec2::new(Fx::from_raw(240_000), Fx::from_raw(131_072)); // ~3.66, 2.0 -> same field cell (0,0)
+
+    let mut sim = Simulation::from_asm(base.clone(), genome).unwrap();
+    let g = sim.genomes().iter().next().unwrap().0;
+    let c1 = sim.spawn_cell_at(g, p1).unwrap();
+    let c2 = sim.spawn_cell_at(g, p2).unwrap();
+    assert_eq!((c1.raw(), c2.raw()), (1, 2));
+    assert_eq!(sim.counters().ticks_stepped, 0);
+
+    for _ in 0..6 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.tick(), Tick(6));
+    let n1 = sim.cells().get(c1).unwrap().n_raw;
+    let n2 = sim.cells().get(c2).unwrap().n_raw;
+    assert_eq!(n1, 65_536, "lower CellId absorbs the full 1q");
+    assert_eq!(
+        n2, 0,
+        "second cell is rejected atomically (no partial/free gain)"
+    );
+    let nutrients = sim.world().get_field(FieldChannel::Nutrients, 0, 0).raw();
+    assert_eq!(nutrients, 0);
+    assert_eq!(sim.counters().metabolic_applied, 1);
+    assert!(sim.counters().metabolic_rejected >= 1);
+    assert!(sim.audit().balanced);
+
+    // Reversing physical placement while keeping CellIds identical must not
+    // change the outcome: CellId(1) still wins, CellId(2) gets nothing.
+    let mut sim_rev = Simulation::from_asm(base, genome).unwrap();
+    let g = sim_rev.genomes().iter().next().unwrap().0;
+    let d1 = sim_rev.spawn_cell_at(g, p2).unwrap();
+    let d2 = sim_rev.spawn_cell_at(g, p1).unwrap();
+    for _ in 0..6 {
+        step_checked(&mut sim_rev);
+    }
+    assert_eq!(sim_rev.cells().get(d1).unwrap().n_raw, 65_536);
+    assert_eq!(sim_rev.cells().get(d2).unwrap().n_raw, 0);
+    let total_absorbed_rev =
+        sim_rev.cells().get(d1).unwrap().n_raw + sim_rev.cells().get(d2).unwrap().n_raw;
+    assert_eq!(total_absorbed_rev, 65_536);
+}
+
+#[test]
+fn chemistry_cadence_diffusion_conserves_fields() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 0;
+    // Ramp from 4096 raw at x=0 (4096 per field cell, clamped to 1.0 = 65536).
+    config.light_uniform_raw = 4096;
+    config.light_gradient_raw_per_cell = 4096;
+    let mut sim = Simulation::from_asm(config, G0_ASM).unwrap();
+    let before_total = sim.world().field_total_raw(FieldChannel::Light);
+    let before_x0 = sim.world().get_field(FieldChannel::Light, 0, 0).raw();
+    let before_x1 = sim.world().get_field(FieldChannel::Light, 1, 0).raw();
+    let before_last = sim
+        .world()
+        .get_field(FieldChannel::Light, sim.world().width_cells() - 1, 0)
+        .raw();
+    step_checked(&mut sim);
+    step_checked(&mut sim);
+    assert_eq!(
+        sim.counters().chemistry_steps,
+        0,
+        "no chemistry before tick 3"
+    );
+    step_checked(&mut sim);
+    assert_eq!(sim.counters().chemistry_steps, 1);
+    let report = *sim.last_chemistry_report().unwrap();
+    assert!(report.is_conserved());
+    assert!(report.diffusion_applied);
+    let after_total = sim.world().field_total_raw(FieldChannel::Light);
+    assert_eq!(
+        before_total, after_total,
+        "diffusion conserves the Light field total"
+    );
+    let after_x0 = sim.world().get_field(FieldChannel::Light, 0, 0).raw();
+    let after_x1 = sim.world().get_field(FieldChannel::Light, 1, 0).raw();
+    let after_last = sim
+        .world()
+        .get_field(FieldChannel::Light, sim.world().width_cells() - 1, 0)
+        .raw();
+    assert_ne!(
+        before_x0, after_x0,
+        "low edge should gain from its neighbour"
+    );
+    // On a linear ramp interior cells have zero second difference, so the
+    // Jacobi diffusion stencil leaves x=1..width-2 unchanged; the toroidal
+    // wrap edges x=0 and x=width-1 carry all the flux.
+    assert_eq!(before_x1, after_x1, "linear ramp interior is stationary");
+    assert_ne!(
+        before_last, after_last,
+        "high edge should lose toward its neighbour"
+    );
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn snapshot_frame_validates_encodes_and_roundtrips() {
+    let mut sim = g0_sim(SimConfig::default());
+    sim.run_ticks(100).unwrap();
+    let world_id = WorldId::from_u128(0x1234);
+    let branch_id = BranchId::from_u128(0x5678);
+    let frame = sim
+        .snapshot_frame(9, world_id, branch_id, 100)
+        .expect("frame builds");
+    frame.validate().unwrap();
+    assert_eq!(frame.tick, 100);
+    assert_eq!(frame.cells.len(), sim.cells().len());
+    assert_eq!(frame.cells.len(), 16);
+    assert_eq!(frame.summary.cell_count as usize, frame.cells.len());
+    assert_eq!(frame.summary.bond_count as usize, 0);
+    assert_eq!(frame.summary.field_tile_count, 0);
+    assert_eq!(frame.summary.max_birth_depth, 1);
+    assert!(frame.summary.median_birth_depth_q16_16.is_some());
+    assert!(frame.cells.windows(2).all(|w| w[0].cell_id < w[1].cell_id));
+    let encoded = frame.encode().unwrap();
+    let decoded = SimFrameV1::decode(&encoded).unwrap();
+    assert_eq!(decoded, frame);
+    assert_eq!(frame.encode().unwrap(), encoded);
+    // frame_id 0 is invalid.
+    assert!(sim.snapshot_frame(0, world_id, branch_id, 100).is_err());
+    // At tick 0 with no cells, empty frame is valid.
+    let mut empty_cfg = SimConfig::default();
+    empty_cfg.initial_cells = 0;
+    let empty = Simulation::from_asm(empty_cfg, G0_ASM).unwrap();
+    let empty_frame = empty.snapshot_frame(1, world_id, branch_id, 0).unwrap();
+    assert!(empty_frame.cells.is_empty());
+    assert_eq!(empty_frame.summary.median_birth_depth_q16_16, None);
+}
+
+#[test]
+fn config_validation_rejects_bad_configs() {
+    let mut cfg = SimConfig::default();
+    cfg.max_cells = 0;
+    assert!(matches!(cfg.validate(), Err(SimConfigError::ZeroMaxCells)));
+    let mut cfg = SimConfig::default();
+    cfg.initial_cells = 100;
+    cfg.max_cells = 10;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::InitialCellsExceedMax { .. })
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.light_uniform_raw = 70_000;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::InvalidLight(_))
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.nutrients_uniform_raw = -1;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::NegativeFieldValue(_))
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.chemistry = cfg
+        .chemistry
+        .with_decay_rate(FieldChannel::Nutrients, Fx::from_raw(256));
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::MatterDecayUnsupported)
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.chemistry =
+        ChemistryConfig::default().with_diffusion_rate(FieldChannel::Light, Fx::from_int(2));
+    assert!(cfg.validate().is_err(), "chemistry validates rate range");
+    let mut cfg = SimConfig::default();
+    cfg.cadence.genevm_hz = 60;
+    cfg.cadence.perception_hz = 30;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::InvalidCadence(_))
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.cadence.physics_hz = 30;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::InvalidCadence(_))
+    ));
+    let mut cfg = SimConfig::default();
+    cfg.offspring = OffspringConfig::with_mutation(vitagene_evolution::MUTATION_RATE_SCALE + 1);
+    assert!(cfg.validate().is_err());
+    let mut cfg = SimConfig::default();
+    cfg.vm.instructions_per_tick = 0;
+    assert!(matches!(
+        cfg.validate(),
+        Err(SimConfigError::InvalidVmConfig)
+    ));
+}
+
+#[test]
+fn spawn_cell_at_is_tick_zero_only_and_requires_known_genome() {
+    let mut cfg = SimConfig::default();
+    cfg.initial_cells = 0;
+    let mut sim = Simulation::from_asm(cfg, G0_ASM).unwrap();
+    let g = sim.genomes().iter().next().unwrap().0;
+    assert!(
+        sim.spawn_cell_at(vitagene_core::GenomeId(999), Vec2::ZERO)
+            .is_err()
+    );
+    let id = sim
+        .spawn_cell_at(g, Vec2::new(Fx::from_int(2), Fx::from_int(2)))
+        .unwrap();
+    assert_eq!(id.raw(), 1);
+    sim.step().unwrap();
+    assert!(
+        sim.spawn_cell_at(g, Vec2::new(Fx::from_int(3), Fx::from_int(3)))
+            .is_err()
+    );
+}
+
+#[test]
+fn sense_channels_expose_energy_light_biomass_for_promoters() {
+    // Direct unit check of channel mapping used by promoters.
+    let sim = g0_sim(SimConfig::default());
+    let cell = sim.cells().iter().next().unwrap();
+    let inputs = build_sense_inputs(sim.world(), cell, Tick::ZERO);
+    let energy = vitagene_genome::Channel::Energy.as_u8() as usize;
+    assert_eq!(
+        inputs.channels[energy],
+        cell.energy_raw * 256,
+        "ENERGY channel is cell energy in Q16.16 u"
+    );
+    let biomass = vitagene_genome::Channel::Biomass.as_u8() as usize;
+    assert_eq!(inputs.channels[biomass], cell.b_raw);
+    let light = vitagene_genome::Channel::Light.as_u8() as usize;
+    assert_eq!(
+        inputs.channels[light], 65_536,
+        "default uniform light = 1.0"
+    );
+    let nutrients = vitagene_genome::Channel::Nutrients.as_u8() as usize;
+    assert_eq!(
+        inputs.channels[nutrients],
+        24 * 65_536,
+        "default nutrients = 24q"
+    );
+    let neighbors = vitagene_genome::Channel::Neighbors.as_u8() as usize;
+    assert_eq!(
+        inputs.channels[neighbors], 0,
+        "founders spaced 4 > 3*radius"
+    );
+}
+
+#[test]
+fn library_is_deterministic_with_populated_pending_state_hashes() {
+    // Verify that state hashes at non-metabolic ticks (where pending
+    // metabolic envelopes exist) are deterministic across runs.
+    let mut cfg = SimConfig::default();
+    cfg.initial_cells = 2;
+    let mut a = g0_sim(cfg.clone());
+    let mut b = g0_sim(cfg);
+    for _ in 0..4 {
+        a.step().unwrap();
+        b.step().unwrap();
+    }
+    assert_eq!(a.tick(), Tick(4));
+    assert!(
+        a.pending_metabolic_count() > 0,
+        "tick 4 has pending VM intents"
+    );
+    assert_eq!(a.state_hash(), b.state_hash());
+    // Different construction paths with identical state (from_asm twice) agree.
+    assert_eq!(a.state_hash_hex(), b.state_hash_hex());
+}

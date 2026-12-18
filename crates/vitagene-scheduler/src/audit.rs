@@ -1,0 +1,196 @@
+//! Conservation audit, scheduler counters, and CLI-facing summary types.
+
+use vitagene_core::Tick;
+use vitagene_metabolism::ResourceKind;
+
+/// Number of v1 matter resources tracked in [`BalanceAudit::matter_by_resource`].
+pub const MATTER_RESOURCE_COUNT: usize = ResourceKind::COUNT;
+
+/// Deterministic scheduler counters (part of the state hash).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimCounters {
+    /// Base ticks stepped since construction (`tick` equals this value at commit).
+    pub ticks_stepped: u64,
+    /// Successful cell divisions (births).
+    pub births: u64,
+    /// Cell deaths (resource return applied).
+    pub deaths: u64,
+    /// Replication copy phases started successfully (`REPLICATE` validated).
+    pub replication_starts: u64,
+    /// `REPLICATE` intents rejected (preconditions not met / already replicating).
+    pub replication_rejections: u64,
+    /// Division attempts from `ReadyToDivide` cells with a validated `DIVIDE`.
+    pub division_attempts: u64,
+    /// Division attempts rejected (no space, low energy, cap, cell error).
+    pub division_rejections: u64,
+    /// Mutated offspring genomes interned.
+    pub mutation_events: u64,
+    /// Tick of the most recent birth, if any.
+    pub last_birth_tick: Option<Tick>,
+    /// Tick of the most recent death, if any.
+    pub last_death_tick: Option<Tick>,
+    /// Number of GeneVM cell ticks executed.
+    pub vm_ticks: u64,
+    /// Total GeneVM instructions executed.
+    pub vm_instructions: u64,
+    /// Total GeneVM faults observed (non-fatal).
+    pub vm_faults: u64,
+    /// Raw energy spent as VM fuel (also recorded as heat).
+    pub vm_energy_spent_raw: i64,
+    /// Action envelopes created from VM intents.
+    pub action_envelopes: u64,
+    /// Non-metabolic intents rejected (unsupported or invalid).
+    pub action_rejected: u64,
+    /// Raw energy spent on replication copying (recorded as heat).
+    pub replication_energy_spent_raw: i64,
+    /// Raw energy spent on physical division costs (recorded as heat).
+    pub division_energy_spent_raw: i64,
+    /// Raw energy spent on basal maintenance (recorded as heat).
+    pub maintenance_paid_raw: i64,
+    /// Metabolic intents applied successfully.
+    pub metabolic_applied: u64,
+    /// Metabolic intents rejected atomically by metabolism/validation.
+    pub metabolic_rejected: u64,
+    /// Duplicate metabolic intents skipped by 1q-per-reaction-per-tick dedup.
+    pub metabolic_deduplicated: u64,
+    /// Unsupported physical-action intents (move/attach/attack/... rejected).
+    pub unsupported_actions: u64,
+    /// Environment/chemistry field steps executed (20 Hz cadence).
+    pub chemistry_steps: u64,
+    /// Metabolic ticks executed (10 Hz cadence, light accumulator + reactions).
+    pub metabolism_steps: u64,
+    /// Evolution phase steps executed (30 Hz cadence).
+    pub evolution_steps: u64,
+    /// Physics steps executed (60 Hz cadence).
+    pub physics_steps: u64,
+    /// Statistics samples recorded (1 Hz cadence).
+    pub stats_samples: u64,
+    /// Diagnostic physics dissipation sum (`PhysicsStepReport::total_heat`, raw Fx).
+    /// Not part of the chemical energy audit (kinetic energy is not in `U`).
+    pub physics_heat_raw: i64,
+}
+
+/// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldBounds {
+    /// Minimum X extent (`min(pos.x - radius)`).
+    pub min_x_raw: i32,
+    /// Minimum Y extent (`min(pos.y - radius)`).
+    pub min_y_raw: i32,
+    /// Maximum X extent (`max(pos.x + radius)`).
+    pub max_x_raw: i32,
+    /// Maximum Y extent (`max(pos.y + radius)`).
+    pub max_y_raw: i32,
+    /// Largest cell radius observed.
+    pub max_radius_raw: i32,
+}
+
+/// Exact conservation audit of the current tick.
+///
+/// # Matter
+///
+/// The v1 matter registry covers `N` (Nutrients field and cells), `F`
+/// (organic fuel grid and cells), `B` (cells), `M` (cells), `D` (detritus
+/// grid and cells), and `X` (Toxins field and cells). Total matter is the sum
+/// over resources and buckets. The matter balance identity is
+/// `matter_residual_raw = matter_total_raw + matter_decay_sink_raw -
+/// matter_initial_raw`; zero means closed.
+///
+/// # Energy
+///
+/// `energy_pool_raw = sum(cell.energy_raw) + sum_r potential_raw(matter_r)`.
+/// The balance identity is:
+///
+/// ```text
+/// initial_energy_pool_raw + external_energy_input_raw
+///     - energy_pool_raw - heat_raw = energy_residual_raw
+/// ```
+///
+/// External input is counted when photosynthesis executes
+/// (`ReactionEffect::external_energy_raw`); heat accumulates reaction heat,
+/// maintenance, VM fuel, replication/division costs, and death heat. Zero
+/// residual means the energy ledger closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceAudit {
+    /// Tick of the audit.
+    pub tick: Tick,
+    /// Live cell count.
+    pub live_cells: u32,
+    /// Aggregate matter per resource in [`ResourceKind::ALL`] order (raw q).
+    pub matter_by_resource: [i64; MATTER_RESOURCE_COUNT],
+    /// Matter held inside live cells (raw q).
+    pub matter_cells_raw: i64,
+    /// Matter in the Nutrients + Toxins world fields (raw q).
+    pub matter_fields_raw: i64,
+    /// Matter in scheduler organic fuel + detritus grids (raw q).
+    pub matter_organic_raw: i64,
+    /// Detritus grid total alone (raw q, subset of `matter_organic_raw`).
+    pub matter_detritus_pool_raw: i64,
+    /// Total matter across cells, fields and organic grids (raw q).
+    pub matter_total_raw: i64,
+    /// Initial total matter captured at tick 0 (raw q).
+    pub matter_initial_raw: i64,
+    /// Cumulative chemistry decay sink on matter channels (always 0 in v1; decay on N/X is rejected).
+    pub matter_decay_sink_raw: i64,
+    /// `matter_total_raw + matter_decay_sink_raw - matter_initial_raw`.
+    pub matter_residual_raw: i64,
+    /// Total free energy inside live cells (raw Q16.16 energy).
+    pub cell_free_energy_raw: i64,
+    /// Chemical potential of all matter in the world (raw Q16.16 energy).
+    pub potential_raw: i64,
+    /// Free energy + chemical potential.
+    pub energy_pool_raw: i64,
+    /// Initial energy pool captured at tick 0.
+    pub initial_energy_pool_raw: i64,
+    /// Cumulative external energy input (photosynthesis light quanta).
+    pub external_energy_input_raw: i64,
+    /// Cumulative irreversible heat sink (energy spent + reaction/death heat).
+    pub heat_raw: i64,
+    /// `initial_energy_pool_raw + external_energy_input_raw - energy_pool_raw - heat_raw`.
+    pub energy_residual_raw: i64,
+    /// True when both residuals are exactly zero.
+    pub balanced: bool,
+    /// Cell bounds, or `None` when the population is empty.
+    pub bounds: Option<WorldBounds>,
+}
+
+/// Compact CLI/status summary for a simulation tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimSummary {
+    /// Current committed tick.
+    pub tick: Tick,
+    /// Live cells.
+    pub live_cells: u32,
+    /// Successful divisions since tick 0.
+    pub births: u64,
+    /// Deaths since tick 0.
+    pub deaths: u64,
+    /// Interned genomes in the store.
+    pub genomes: usize,
+    /// Registered lineage nodes.
+    pub lineage_nodes: usize,
+    /// Active bonds.
+    pub bonds: usize,
+    /// Free cell energy (raw Q16.16 energy).
+    pub free_energy_raw: i64,
+    /// Total matter across all buckets (raw q).
+    pub matter_total_raw: i64,
+    /// Cumulative heat sink (raw Q16.16 energy).
+    pub heat_raw: i64,
+    /// Cumulative external energy input (raw Q16.16 energy).
+    pub external_energy_input_raw: i64,
+    /// Matter residual; zero means balanced.
+    pub matter_residual_raw: i64,
+    /// Energy residual; zero means balanced.
+    pub energy_residual_raw: i64,
+    /// True when both audit residuals are zero.
+    pub balanced: bool,
+    /// Bounds of live cells, if any.
+    pub bounds: Option<WorldBounds>,
+    /// Tick of the first/last birth, if any.
+    pub last_birth_tick: Option<Tick>,
+    /// Median birth depth of live cells in Q16.16 raw (from last/current metrics).
+    pub median_birth_depth_raw: Option<i32>,
+    /// Maximum birth depth of live cells.
+    pub max_birth_depth: Option<u32>,
+}

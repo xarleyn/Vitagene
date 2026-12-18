@@ -20,13 +20,17 @@ pub use metrics::{
 };
 pub use milestones::{
     CategoryCaps, CooldownState, CrashDetectorState, DEFAULT_COOLDOWN_TICKS,
-    DEFAULT_CRASH_DROP_PERCENT, DEFAULT_CRASH_WINDOW_TICKS, DEFAULT_GENERATION_STEP,
+    DEFAULT_CRASH_COOLDOWN_TICKS, DEFAULT_CRASH_DROP_PERCENT, DEFAULT_CRASH_MIN_BASELINE,
+    DEFAULT_CRASH_REARM_PERCENT, DEFAULT_CRASH_REARM_SAMPLES, DEFAULT_CRASH_SAMPLE_INTERVAL_TICKS,
+    DEFAULT_CRASH_WINDOW_SAMPLES, DEFAULT_CRASH_WINDOW_TICKS, DEFAULT_GENERATION_STEP,
     DEFAULT_MULTICELLULAR_MIN_CELLS, DEFAULT_MULTICELLULAR_SUSTAIN_TICKS,
-    DEFAULT_NEW_LINEAGE_NOVELTY_THRESHOLD, DEFAULT_NEW_LINEAGE_PERSISTENCE_TICKS, DetectorConfig,
-    DetectorState, ExtinctionDetectorState, GenerationDetectorState, LineageNoveltyStreak,
-    MilestoneCategory, MilestoneDetector, MilestoneEvent, MilestoneMetrics, MilestoneReason,
-    MulticellularDetectorState, MulticellularObservation, MulticellularStreak,
-    NewLineageDetectorState, NewLineageObservation, ONCE_CAP,
+    DEFAULT_NEW_LINEAGE_DISTANCE_THRESHOLD, DEFAULT_NEW_LINEAGE_MIN_DESCENDANTS,
+    DEFAULT_NEW_LINEAGE_MIN_VERTICAL_TRANSMISSIONS, DEFAULT_NEW_LINEAGE_NOVELTY_THRESHOLD,
+    DEFAULT_NEW_LINEAGE_PERSISTENCE_TICKS, DetectorConfig, DetectorState, ExtinctionDetectorState,
+    GenerationDetectorState, LineageNoveltyStreak, MilestoneCategory, MilestoneDetector,
+    MilestoneEvent, MilestoneMetrics, MilestoneReason, MulticellularDetectorState,
+    MulticellularObservation, MulticellularStreak, NewLineageDetectorState, NewLineageObservation,
+    ONCE_CAP,
 };
 pub use observation::{
     CellObservation, FieldTotal, PopulationSample, WorldObservation, canonicalize_field_totals,

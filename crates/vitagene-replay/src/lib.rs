@@ -16,8 +16,9 @@ mod journal;
 
 pub use compat::{
     CompatibilityField, CompatibilityMismatch, CompatibilityReport,
-    DEFAULT_HASH_CHECK_INTERVAL_TICKS, DeterminismProfile, HashCheckCadence, ReplayCompatibility,
-    ReplayMode, StateHashCheck, StateHashComparison, compare_state_hashes,
+    DEFAULT_HASH_CHECK_INTERVAL_TICKS, DeterminismProfile, FirstDivergence, HashCheckCadence,
+    ReplayCompatibility, ReplayMode, StateHashCheck, StateHashComparison, compare_state_hashes,
+    find_first_divergence,
 };
 pub use error::ReplayError;
 pub use input::{ExternalInputKind, InputRecord, Phase, RECORD_HEADER_BYTES};

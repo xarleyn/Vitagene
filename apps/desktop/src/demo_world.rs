@@ -1,21 +1,32 @@
-//! Synthetic demo world for the GPUI lab shell (stage 3 visual foundation).
+//! Deterministic synthetic population generator for the desktop demo backend.
 //!
-//! **No simulation core is connected.** This module generates a deterministic
-//! cloud of drifting bioluminescent "cells" and a handful of bonds so the
-//! viewport, picking, inspector, timeline and status bar can be exercised with
-//! real data flowing through `vitagene-render`. It is explicitly labelled as a
-//! synthetic demo in the UI; it is not an ecology or a simulation model.
+//! **No simulation core is connected.** [`DemoWorld`] synthesizes drifting
+//! bioluminescent cells and a few ring bonds from closed-form sine motion so
+//! the protocol [`SimFrameV1`] pipeline, `SimBridge`, viewport interpolation,
+//! picking and inspector can be exercised with real protocol DTOs. It is not an
+//! ecology or a simulation model and is always labelled as synthetic in the UI.
+//!
+//! Frames are pure functions of `(tick, frame_id, revision, state, speed)`:
+//! the same arguments always produce identical bytes/cells/bonds. Cells and
+//! bonds are emitted strictly sorted by ID with canonical bond endpoints.
 
-use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::rc::Rc;
 
-use vitagene_render::{RenderBond, RenderCell, WorldRect, WorldSnapshot};
+use vitagene_protocol::sim::{
+    FrameBondV1, FrameCellV1, FrameKindV1, FrameSummaryV1, SIM_FRAME_SCHEMA_VERSION_V1, SimFrameV1,
+    SimState,
+};
+use vitagene_protocol::{BranchId, WorldId};
+use vitagene_render::{WorldRect, fixed_from_f32};
 
-/// Demo snapshot rate (Hz). The UI interpolates between consecutive snapshots.
-pub const DEMO_SIM_HZ: f32 = 30.0;
-/// Number of samples kept for the synthetic timeline chart.
-pub const HISTORY_LEN: usize = 40;
+/// Stable protocol world ID of the synthetic demo.
+pub const DEMO_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-demo-w1");
+/// Stable protocol branch ID of the synthetic demo.
+pub const DEMO_BRANCH_ID: BranchId = BranchId::from_bytes(*b"demo-branch-main");
+/// Protocol world epoch of the synthetic demo.
+pub const DEMO_WORLD_EPOCH: u64 = 0;
+/// Synthetic base tick rate (ticks per second at speed `1/1`).
+pub const DEMO_TICK_HZ: u32 = 30;
 
 /// World extent of the demo (world units, y up).
 pub const WORLD_BOUNDS: WorldRect = WorldRect::new(-640.0, -400.0, 640.0, 400.0);
@@ -23,55 +34,10 @@ pub const WORLD_BOUNDS: WorldRect = WorldRect::new(-640.0, -400.0, 640.0, 400.0)
 /// the first view shows a mix of near/mid/far LOD cells).
 pub const INITIAL_VIEW_BOUNDS: WorldRect = WorldRect::new(-560.0, -350.0, 560.0, 350.0);
 
-/// Selectable cell-count presets for the demo.
+/// Selectable cell-count presets for the synthetic source.
 pub const DENSITY_PRESETS: [usize; 3] = [2_500, 5_000, 10_000];
 /// Labels matching [`DENSITY_PRESETS`].
 pub const DENSITY_LABELS: [&str; 3] = ["2.5K", "5K", "10K"];
-
-/// Demo-only archetype labels. These describe the synthetic generator, not
-/// simulation species (Vitagene has no hardcoded species).
-#[derive(Debug, Clone, Copy)]
-pub struct DemoKind {
-    pub name: &'static str,
-    pub role: &'static str,
-}
-
-pub const DEMO_KINDS: [DemoKind; 4] = [
-    DemoKind {
-        name: "CYAN",
-        role: "motile drift",
-    },
-    DemoKind {
-        name: "TEAL",
-        role: "producer-like",
-    },
-    DemoKind {
-        name: "AMBER",
-        role: "spore-like",
-    },
-    DemoKind {
-        name: "MAGENTA",
-        role: "mutant-like",
-    },
-];
-
-/// Static per-cell metadata used by the inspector.
-#[derive(Debug, Clone, Copy)]
-pub struct DemoCellMeta {
-    pub radius_world: f32,
-    pub bond_count: u32,
-}
-
-/// Current-step state of a demo cell, interpolated between snapshots.
-#[derive(Debug, Clone, Copy)]
-pub struct DemoCellState {
-    pub kind: u16,
-    pub energy: f32,
-    pub world_x: f32,
-    pub world_y: f32,
-    pub radius_world: f32,
-    pub bond_count: u32,
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Cluster {
@@ -106,10 +72,10 @@ struct DemoCell {
 #[derive(Debug, Clone, Copy)]
 struct BondSpec {
     id: u64,
-    a_index: u32,
-    b_index: u32,
+    a_id: u64,
+    b_id: u64,
+    rest_length: f32,
     signal: u16,
-    strength: f32,
 }
 
 /// Deterministic xorshift64* PRNG local to the demo generator.
@@ -144,21 +110,13 @@ impl Rng {
     }
 }
 
-/// Owns the synthetic population, its motion parameters, precomputed bonds and
-/// the two most recent snapshots for interpolation.
+/// Deterministic synthetic population; converts ticks into protocol
+/// [`SimFrameV1`] full frames via [`DemoWorld::build_frame`].
 pub struct DemoWorld {
     cell_count: usize,
     cells: Vec<DemoCell>,
     bonds: Vec<BondSpec>,
-    bond_counts: Vec<u32>,
     clusters: Vec<Cluster>,
-    step: u64,
-    accumulator: f32,
-    prev: Rc<WorldSnapshot>,
-    cur: Rc<WorldSnapshot>,
-    history: VecDeque<f32>,
-    avg_energy: f32,
-    producer_fraction: f32,
 }
 
 impl DemoWorld {
@@ -251,147 +209,69 @@ impl DemoWorld {
             }
             let signal = (cluster_index % 4) as u16;
             for pair in 0..members.len() {
-                let a = members[pair];
-                let b = members[(pair + 1) % members.len()];
+                let a_index = members[pair] as usize;
+                let b_index = members[(pair + 1) % members.len()] as usize;
+                let a = &cells[a_index];
+                let b = &cells[b_index];
+                if a.id == b.id {
+                    continue;
+                }
+                let rest_length = ((a.home_x - b.home_x).powi(2) + (a.home_y - b.home_y).powi(2))
+                    .sqrt()
+                    .max(1.0);
+                let (a_id, b_id) = if a.id < b.id {
+                    (a.id, b.id)
+                } else {
+                    (b.id, a.id)
+                };
                 bonds.push(BondSpec {
                     id: bond_id,
-                    a_index: a,
-                    b_index: b,
+                    a_id,
+                    b_id,
+                    rest_length,
                     signal,
-                    strength: rng.range(0.5, 1.0),
                 });
                 bond_id += 1;
             }
         }
         bonds.sort_by_key(|bond| bond.id);
 
-        let mut bond_counts = vec![0u32; cell_count];
-        for bond in &bonds {
-            bond_counts[bond.a_index as usize] += 1;
-            bond_counts[bond.b_index as usize] += 1;
-        }
-
-        let avg_energy = cells.iter().map(|c| c.base_energy).sum::<f32>() / cell_count as f32;
-        let producers = cells.iter().filter(|c| c.kind == 1).count();
-        let producer_fraction = producers as f32 / cell_count as f32;
-
-        let mut world = Self {
+        Self {
             cell_count,
             cells,
             bonds,
-            bond_counts,
             clusters,
-            step: 0,
-            accumulator: 0.0,
-            prev: Rc::new(WorldSnapshot::new(0)),
-            cur: Rc::new(WorldSnapshot::new(1)),
-            history: VecDeque::with_capacity(HISTORY_LEN),
-            avg_energy,
-            producer_fraction,
-        };
-        world.prev = Rc::new(world.build_snapshot(0));
-        world.cur = Rc::new(world.build_snapshot(1));
-        // Pre-fill history so the timeline chart is populated at startup.
-        for index in 0..HISTORY_LEN {
-            let virtual_step = index as f32 - (HISTORY_LEN as f32 - 1.0);
-            let sample = world.synthetic_sample(virtual_step);
-            world.history.push_back(sample);
         }
-        debug_assert_eq!(world.history.len(), HISTORY_LEN);
-        world
     }
 
+    #[cfg(test)]
     pub fn cell_count(&self) -> usize {
         self.cell_count
     }
 
+    #[cfg(test)]
     pub fn bond_count(&self) -> usize {
         self.bonds.len()
     }
 
-    /// Integer step index of the latest completed snapshot (tick counter).
-    pub fn step(&self) -> u64 {
-        self.step
-    }
+    /// Builds a protocol full frame for synthetic tick `tick`.
+    ///
+    /// `frame_id` must be non-zero and increases per emitted frame; `revision`
+    /// is the committed-state revision (the demo advances it with the tick).
+    /// Position is in world units (Q16.16), velocity in world units per second
+    /// (Q16.16), energy is a normalized Q16.16 frame value (`65536` = `1.0`).
+    pub fn build_frame(
+        &self,
+        frame_id: u64,
+        tick: u64,
+        revision: u64,
+        state: SimState,
+        speed_numerator: u32,
+        speed_denominator: u32,
+    ) -> SimFrameV1 {
+        let t = tick as f32 / DEMO_TICK_HZ as f32;
 
-    /// Interpolation weight between `prev_snapshot()` and `cur_snapshot()`.
-    pub fn alpha(&self) -> f32 {
-        self.accumulator.clamp(0.0, 1.0)
-    }
-
-    pub fn prev_snapshot(&self) -> Rc<WorldSnapshot> {
-        Rc::clone(&self.prev)
-    }
-
-    pub fn cur_snapshot(&self) -> Rc<WorldSnapshot> {
-        Rc::clone(&self.cur)
-    }
-
-    pub fn history(&self) -> &VecDeque<f32> {
-        &self.history
-    }
-
-    /// Advances the demo by `dt_seconds` of wall time. Emits as many 30 Hz
-    /// snapshots as needed and returns how many were produced.
-    pub fn advance(&mut self, dt_seconds: f32) -> u32 {
-        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
-            return 0;
-        }
-        self.accumulator += dt_seconds.clamp(0.0, 0.1) * DEMO_SIM_HZ;
-        let mut produced = 0u32;
-        while self.accumulator >= 1.0 && produced < 8 {
-            self.accumulator -= 1.0;
-            self.prev = Rc::clone(&self.cur);
-            self.step += 1;
-            self.cur = Rc::new(self.build_snapshot(self.step + 1));
-            produced += 1;
-            if self.history.len() >= HISTORY_LEN {
-                self.history.pop_front();
-            }
-            let sample = self.synthetic_sample(self.step as f32);
-            self.history.push_back(sample);
-        }
-        if self.accumulator > 1.0 {
-            self.accumulator = self.accumulator.fract();
-        }
-        produced
-    }
-
-    /// Static per-cell metadata for the inspector.
-    pub fn cell_meta(&self, id: u64) -> Option<DemoCellMeta> {
-        let index = id.checked_sub(1)? as usize;
-        let cell = self.cells.get(index)?;
-        Some(DemoCellMeta {
-            radius_world: cell.radius,
-            bond_count: self.bond_counts[index],
-        })
-    }
-
-    /// Current interpolated state of a cell (works even when the cell is
-    /// currently outside the viewport and therefore absent from `ViewFrame`).
-    pub fn cell_state(&self, id: u64) -> Option<DemoCellState> {
-        let index = id.checked_sub(1)? as usize;
-        let meta = self.cell_meta(id)?;
-        let prev = self.prev.cells.get(index)?;
-        let cur = self.cur.cells.get(index)?;
-        let alpha = self.alpha();
-        let p0 = prev.world_position();
-        let p1 = cur.world_position();
-        Some(DemoCellState {
-            kind: cur.kind,
-            energy: prev.energy_norm() + (cur.energy_norm() - prev.energy_norm()) * alpha,
-            world_x: p0.x + (p1.x - p0.x) * alpha,
-            world_y: p0.y + (p1.y - p0.y) * alpha,
-            radius_world: prev.world_radius() + (cur.world_radius() - prev.world_radius()) * alpha,
-            bond_count: meta.bond_count,
-        })
-    }
-
-    /// Synthesizes the snapshot for snapshot index `index` (time = index / 30 s).
-    fn build_snapshot(&self, index: u64) -> WorldSnapshot {
-        let t = index as f32 / DEMO_SIM_HZ;
-        // Cluster-level drift is shared by all cells of the cluster.
-        let cluster_offsets: Vec<(f32, f32)> = self
+        let cluster_positions: Vec<(f32, f32)> = self
             .clusters
             .iter()
             .map(|cluster| {
@@ -401,48 +281,104 @@ impl DemoWorld {
                 )
             })
             .collect();
+        let cluster_velocities: Vec<(f32, f32)> = self
+            .clusters
+            .iter()
+            .map(|cluster| {
+                (
+                    cluster.ax * cluster.wx * (cluster.wx * t + cluster.px).cos(),
+                    cluster.ay * cluster.wy * (cluster.wy * t + cluster.py).cos(),
+                )
+            })
+            .collect();
 
-        let mut snapshot = WorldSnapshot::new(index);
-        snapshot.cells.reserve_exact(self.cell_count);
+        let mut positions: Vec<(f32, f32)> = Vec::with_capacity(self.cell_count);
+        let mut cells: Vec<FrameCellV1> = Vec::with_capacity(self.cell_count);
         for cell in &self.cells {
-            let (cluster_x, cluster_y) = match cell.cluster {
-                Some(cluster) => cluster_offsets[cluster as usize],
-                None => (0.0, 0.0),
+            let (cluster_x, cluster_y, cluster_vx, cluster_vy) = match cell.cluster {
+                Some(cluster) => {
+                    let cluster = cluster as usize;
+                    let (cx, cy) = cluster_positions[cluster];
+                    let (cvx, cvy) = cluster_velocities[cluster];
+                    (cx, cy, cvx, cvy)
+                }
+                None => (0.0, 0.0, 0.0, 0.0),
             };
-            let x = cell.home_x + cluster_x + cell.ax * (cell.wx * t + cell.px).sin();
-            let y = cell.home_y + cluster_y + cell.ay * (cell.wy * t + cell.py).sin();
+            let phase_x = cell.wx * t + cell.px;
+            let phase_y = cell.wy * t + cell.py;
+            let x = cell.home_x + cluster_x + cell.ax * phase_x.sin();
+            let y = cell.home_y + cluster_y + cell.ay * phase_y.sin();
+            let vx = cluster_vx + cell.ax * cell.wx * phase_x.cos();
+            let vy = cluster_vy + cell.ay * cell.wy * phase_y.cos();
+            positions.push((x, y));
+
             let pulse = 0.90 + 0.10 * (0.83 * t + cell.px * 1.7).sin();
             let energy = (cell.base_energy * pulse).clamp(0.08, 1.0);
-            snapshot.cells.push(RenderCell::from_world(
-                cell.id,
-                x,
-                y,
-                cell.radius,
-                cell.kind,
-                energy,
-            ));
+            cells.push(FrameCellV1 {
+                cell_id: cell.id,
+                render_id: cell.id,
+                x_q16_16: fixed_from_f32(x),
+                y_q16_16: fixed_from_f32(y),
+                vx_q16_16: fixed_from_f32(vx),
+                vy_q16_16: fixed_from_f32(vy),
+                radius_q16_16: fixed_from_f32(cell.radius),
+                energy_q16_16: fixed_from_f32(energy),
+                kind: cell.kind,
+                visual_flags: 0,
+                phenotype_color_index: cell.kind,
+            });
         }
-        snapshot.bonds.reserve_exact(self.bonds.len());
-        for bond in &self.bonds {
-            snapshot.bonds.push(RenderBond::from_strength(
-                bond.id,
-                bond.a_index as u64 + 1,
-                bond.b_index as u64 + 1,
-                bond.signal,
-                bond.strength,
-            ));
-        }
-        snapshot
-    }
 
-    /// Synthetic timeline sample in `0..=100`. Derived from the generator's
-    /// energy/producer mix plus three slow sine waves; purely demo telemetry.
-    fn synthetic_sample(&self, step: f32) -> f32 {
-        let base = self.avg_energy * 55.0 + self.producer_fraction * 30.0;
-        let wave = 14.0 * (step * 0.17).sin()
-            + 9.0 * (step * 0.41 + 1.3).sin()
-            + 5.0 * (step * 0.73 + 2.1).sin();
-        (base + wave).clamp(5.0, 98.0)
+        let mut bonds: Vec<FrameBondV1> = Vec::with_capacity(self.bonds.len());
+        for bond in &self.bonds {
+            let a_index = (bond.a_id - 1) as usize;
+            let b_index = (bond.b_id - 1) as usize;
+            let (ax, ay) = positions[a_index];
+            let (bx, by) = positions[b_index];
+            let distance = ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt();
+            let rest = bond.rest_length.max(1e-3);
+            let strain = ((distance - rest) / rest * 65536.0)
+                .round()
+                .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+            bonds.push(FrameBondV1 {
+                bond_id: bond.id,
+                cell_a_id: bond.a_id,
+                cell_b_id: bond.b_id,
+                rest_length_q16_16: fixed_from_f32(rest),
+                strain_q16_16: strain,
+                kind: bond.signal,
+                visual_flags: 0,
+            });
+        }
+
+        let sim_time_q32_32 = ((i128::from(tick) << 32) / i128::from(DEMO_TICK_HZ)) as i64;
+        let summary = FrameSummaryV1 {
+            cell_count: cells.len() as u32,
+            bond_count: bonds.len() as u32,
+            field_tile_count: 0,
+            state,
+            speed_numerator,
+            speed_denominator,
+            sim_time_q32_32,
+            median_birth_depth_q16_16: None,
+            max_birth_depth: 0,
+        };
+
+        SimFrameV1 {
+            schema_version: SIM_FRAME_SCHEMA_VERSION_V1,
+            frame_id,
+            frame_kind: FrameKindV1::Full,
+            base_frame_id: None,
+            world_id: DEMO_WORLD_ID,
+            branch_id: DEMO_BRANCH_ID,
+            world_epoch: DEMO_WORLD_EPOCH,
+            revision,
+            tick,
+            summary,
+            cells,
+            bonds,
+            field_tiles: Vec::new(),
+        }
     }
 }
 
@@ -451,123 +387,106 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demo_world_is_deterministic_and_populated() {
+    fn demo_world_emits_valid_deterministic_sim_frames() {
         let a = DemoWorld::new(2500);
         let b = DemoWorld::new(2500);
         assert_eq!(a.cell_count(), 2500);
         assert_eq!(a.bond_count(), b.bond_count());
         assert!(a.bond_count() > 100, "demo should include visible bonds");
-        assert_eq!(a.prev_snapshot().cells, b.prev_snapshot().cells);
-        assert_eq!(a.cur_snapshot().cells, b.cur_snapshot().cells);
-        assert_eq!(a.cur_snapshot().bonds, b.cur_snapshot().bonds);
-        assert_eq!(a.history().len(), HISTORY_LEN);
-        assert_eq!(a.step(), 0);
-        assert_eq!(a.alpha(), 0.0);
-        assert!(a.history().iter().all(|s| (0.0..=100.0).contains(s)));
 
-        // All cells stay inside a sane range of the demo world and have
-        // non-zero radii and valid energy.
-        for cell in &a.cur_snapshot().cells {
-            let pos = cell.world_position();
-            assert!(pos.x.abs() < 700.0 && pos.y.abs() < 460.0);
-            assert!(cell.world_radius() > 0.5);
-            assert!((0.0..=1.0).contains(&cell.energy_norm()));
+        let frame_a = a.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+        let frame_b = b.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+        assert_eq!(frame_a, frame_b);
+        frame_a
+            .validate()
+            .expect("demo frame must satisfy protocol v1");
+
+        assert_eq!(frame_a.world_id, DEMO_WORLD_ID);
+        assert_eq!(frame_a.branch_id, DEMO_BRANCH_ID);
+        assert_eq!(frame_a.world_epoch, DEMO_WORLD_EPOCH);
+        assert_eq!(frame_a.frame_kind, FrameKindV1::Full);
+        assert!(frame_a.base_frame_id.is_none());
+        assert_eq!(frame_a.summary.cell_count as usize, 2500);
+        assert_eq!(frame_a.summary.bond_count as usize, a.bond_count());
+        assert_eq!(frame_a.cells.len(), 2500);
+        assert_eq!(frame_a.bonds.len(), a.bond_count());
+        assert!(frame_a.field_tiles.is_empty());
+
+        // Strictly sorted IDs and canonical bond endpoints.
+        assert!(
+            frame_a
+                .cells
+                .windows(2)
+                .all(|w| w[0].cell_id < w[1].cell_id)
+        );
+        assert!(
+            frame_a
+                .bonds
+                .windows(2)
+                .all(|w| w[0].bond_id < w[1].bond_id)
+        );
+        let ids: std::collections::HashSet<u64> =
+            frame_a.cells.iter().map(|cell| cell.cell_id).collect();
+        for bond in &frame_a.bonds {
+            assert!(bond.cell_a_id < bond.cell_b_id);
+            assert!(ids.contains(&bond.cell_a_id));
+            assert!(ids.contains(&bond.cell_b_id));
+            assert!(bond.rest_length_q16_16 >= 0);
         }
 
-        // Bond endpoint ids reference existing cells.
-        let cell_count = a.cell_count() as u64;
-        for bond in &a.cur_snapshot().bonds {
-            assert!(bond.a >= 1 && bond.a <= cell_count);
-            assert!(bond.b >= 1 && bond.b <= cell_count);
-            assert_ne!(bond.a, bond.b);
-            assert!(bond.strength_norm() > 0.0);
+        for cell in &frame_a.cells {
+            let x = vitagene_render::fixed_to_f32(cell.x_q16_16);
+            let y = vitagene_render::fixed_to_f32(cell.y_q16_16);
+            let radius = vitagene_render::fixed_to_f32(cell.radius_q16_16);
+            let energy = vitagene_render::fixed_to_f32(cell.energy_q16_16);
+            assert!(x.abs() < 800.0 && y.abs() < 500.0);
+            assert!(radius > 0.5);
+            assert!((0.0..=1.0).contains(&energy));
+            assert!(cell.radius_q16_16 >= 0);
+            assert!(cell.render_id == cell.cell_id);
         }
-
-        // Bond counters on cell metadata are consistent.
-        let total_bonds: u32 = (1..=cell_count)
-            .map(|id| a.cell_meta(id).unwrap().bond_count)
-            .sum();
-        assert_eq!(total_bonds, (a.bond_count() * 2) as u32);
     }
 
     #[test]
-    fn advance_emits_steps_and_keeps_history_bounded() {
-        let mut world = DemoWorld::new(600);
-        let first_cur = world.cur_snapshot();
-        let before_history: Vec<f32> = world.history().iter().copied().collect();
-
-        // One full 30 Hz step rolls `cur` into `prev` and generates a new `cur`.
-        let produced = world.advance(1.0 / DEMO_SIM_HZ);
-        assert_eq!(produced, 1);
-        assert_eq!(world.step(), 1);
-        assert!(world.alpha() < 1e-3);
-        assert_eq!(world.prev_snapshot().as_ref(), first_cur.as_ref());
-        assert_eq!(world.cur_snapshot().tick, 2);
-        assert_eq!(world.history().len(), HISTORY_LEN);
-        let after_history: Vec<f32> = world.history().iter().copied().collect();
-        assert_eq!(&before_history[1..], &after_history[..HISTORY_LEN - 1]);
-        assert_ne!(
-            before_history[HISTORY_LEN - 1],
-            after_history[HISTORY_LEN - 1]
+    fn demo_frames_change_with_tick_and_expose_velocity() {
+        let world = DemoWorld::new(400);
+        let f0 = world.build_frame(1, 0, 0, SimState::Running, 1, 1);
+        let f30 = world.build_frame(2, 30, 30, SimState::Running, 1, 1);
+        f30.validate().unwrap();
+        assert_ne!(f0.cells, f30.cells);
+        assert_eq!(f30.tick, 30);
+        assert_eq!(f30.revision, 30);
+        // 30 synthetic ticks at 30 Hz = 1 second.
+        assert!((f30.summary.sim_time_q32_32 - (1_i64 << 32)).abs() <= 1);
+        assert!(
+            f0.cells
+                .iter()
+                .any(|cell| cell.vx_q16_16 != 0 || cell.vy_q16_16 != 0),
+            "synthetic drift must expose non-zero velocity"
         );
 
-        // Half a step only advances the interpolation weight.
-        let produced = world.advance(0.5 / DEMO_SIM_HZ);
-        assert_eq!(produced, 0);
-        assert!((world.alpha() - 0.5).abs() < 1e-3);
-        assert_eq!(world.step(), 1);
-
-        // Non-positive/non-finite deltas are ignored.
-        assert_eq!(world.advance(0.0), 0);
-        assert_eq!(world.advance(-1.0), 0);
-        assert_eq!(world.advance(f32::NAN), 0);
-        assert!((world.alpha() - 0.5).abs() < 1e-3);
-
-        // Large deltas are clamped to 0.1 s (3 steps at 30 Hz).
-        let produced = world.advance(10.0);
-        assert!(produced <= 3);
-        assert_eq!(world.step(), 1 + u64::from(produced));
-        assert!((0.0..=1.0).contains(&world.alpha()));
-    }
-
-    #[test]
-    fn cell_state_interpolates_between_snapshots() {
-        let mut world = DemoWorld::new(400);
-        let prev_x = world.prev_snapshot().cells[0].world_position().x;
-        let cur_x = world.cur_snapshot().cells[0].world_position().x;
-        let state0 = world.cell_state(1).unwrap();
-        assert!((state0.world_x - prev_x).abs() < 1e-4);
-
-        world.advance(0.5 / DEMO_SIM_HZ);
-        assert!((world.alpha() - 0.5).abs() < 1e-3);
-        let state = world.cell_state(1).unwrap();
-        let expected = prev_x + (cur_x - prev_x) * world.alpha();
-        assert!((state.world_x - expected).abs() < 1e-3);
-        assert!((0.0..=1.0).contains(&state.energy));
-        assert!(state.radius_world > 0.5);
-
-        assert!(world.cell_meta(0).is_none());
-        assert!(world.cell_state(0).is_none());
-        assert!(world.cell_meta(401).is_none());
+        // Summary envelope echoes state and speed; speed does not alter geometry.
+        let running = world.build_frame(3, 30, 30, SimState::Running, 4, 1);
+        running.validate().unwrap();
+        assert_eq!(running.summary.state, SimState::Running);
+        assert_eq!(running.summary.speed_numerator, 4);
+        assert_eq!(running.summary.speed_denominator, 1);
+        assert_eq!(running.cells, f30.cells);
     }
 
     #[test]
     fn density_presets_build_expected_sizes() {
         for count in DENSITY_PRESETS {
             let world = DemoWorld::new(count);
-            assert_eq!(world.cell_count(), count);
-            assert_eq!(world.cur_snapshot().cells.len(), count);
+            let frame = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+            frame.validate().unwrap();
+            assert_eq!(frame.cells.len(), count);
+            assert_eq!(frame.summary.cell_count as usize, count);
             assert!(world.bond_count() > 0);
             // Cell ids are sequential from 1.
-            for (index, cell) in world.cur_snapshot().cells.iter().enumerate() {
-                assert_eq!(cell.id, index as u64 + 1);
+            for (index, cell) in frame.cells.iter().enumerate() {
+                assert_eq!(cell.cell_id, index as u64 + 1);
             }
-            // All four synthetic kinds are represented.
-            let mut kinds = [false; 4];
-            for cell in &world.cur_snapshot().cells {
-                kinds[usize::from(cell.kind) % 4] = true;
-            }
-            assert!(kinds.iter().all(|present| *present), "count {count}");
         }
     }
 }

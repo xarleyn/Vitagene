@@ -63,6 +63,18 @@ impl Chemistry {
         Ok(())
     }
 
+    /// Validates the configuration against `world`'s current flow field,
+    /// including the combined diffusion + advection CFL bound.
+    ///
+    /// Callers should run this after setting or changing flow fields or the
+    /// chemistry configuration. [`Chemistry::new`] and
+    /// [`Chemistry::set_config`] only validate coefficient ranges because no
+    /// world is available there.
+    pub fn validate_for_world(&self, world: &World) -> Result<(), ChemistryError> {
+        self.config
+            .validate_with_flow(world.max_abs_flow_component())
+    }
+
     /// Cumulative decay sink per channel in raw Q16.16 units since the last reset.
     pub fn cumulative_sinks_raw(&self) -> &[i64; FieldChannel::COUNT] {
         &self.cumulative_sinks_raw
@@ -79,6 +91,11 @@ impl Chemistry {
     }
 
     /// Applies one deterministic field update to the world.
+    ///
+    /// This validates coefficient ranges (already guaranteed by construction)
+    /// but does not re-check the combined CFL bound against the world flow;
+    /// use [`Chemistry::validate_for_world`] or [`Chemistry::step_checked`]
+    /// when non-negativity under strong flow must be enforced.
     pub fn step(&mut self, world: &mut World) -> Result<StepReport, ChemistryError> {
         let report = update_world(world, &self.config);
         for channel in FieldChannel::ALL {
@@ -87,17 +104,44 @@ impl Chemistry {
         }
         Ok(report)
     }
+
+    /// Validates the combined CFL bound against `world`'s flow field and then
+    /// applies one deterministic update.
+    ///
+    /// Returns an error without mutating `world` or cumulative sinks when
+    /// validation fails.
+    pub fn step_checked(&mut self, world: &mut World) -> Result<StepReport, ChemistryError> {
+        self.validate_for_world(world)?;
+        self.step(world)
+    }
 }
 
 /// Applies one deterministic field update to the world using `config`.
 ///
 /// Returns a [`StepReport`] with per-channel before/after totals and sink
-/// accounting. The configuration is validated before any mutation happens.
+/// accounting. Coefficient ranges are validated before any mutation happens;
+/// the combined CFL bound against the world flow field is not checked here.
+/// Use [`update_fields_checked`] or
+/// [`ChemistryConfig::validate_with_flow`] when stability under flow must be
+/// enforced.
 pub fn update_fields(
     world: &mut World,
     config: &ChemistryConfig,
 ) -> Result<StepReport, ChemistryError> {
     config.validate()?;
+    Ok(update_world(world, config))
+}
+
+/// Validates coefficient ranges and the combined diffusion + advection CFL
+/// bound against `world`'s current flow field, then applies one deterministic
+/// update.
+///
+/// Returns an error without mutating `world` when validation fails.
+pub fn update_fields_checked(
+    world: &mut World,
+    config: &ChemistryConfig,
+) -> Result<StepReport, ChemistryError> {
+    config.validate_with_flow(world.max_abs_flow_component())?;
     Ok(update_world(world, config))
 }
 
@@ -735,6 +779,243 @@ mod tests {
         assert!(Chemistry::new(bad).is_err());
     }
 
+    fn balanced_report() -> StepReport {
+        let audits = std::array::from_fn(|index| {
+            let channel = FieldChannel::ALL[index];
+            ChannelAudit {
+                channel,
+                before_raw: 100,
+                after_raw: 90,
+                sink_raw: 10,
+                imbalance_raw: 0,
+            }
+        });
+        StepReport {
+            audits,
+            diffusion_applied: true,
+            advection_applied: true,
+            decay_applied: true,
+        }
+    }
+
+    #[test]
+    fn matter_audit_view_filters_non_matter_channels() {
+        let report = balanced_report();
+        assert!(report.is_conserved());
+        assert!(report.matter_is_conserved());
+        assert_eq!(report.max_abs_imbalance_raw(), 0);
+        assert_eq!(report.max_abs_matter_imbalance_raw(), 0);
+
+        let matter = report.matter_audits();
+        assert_eq!(matter.len(), FieldChannel::MATTER_CHANNELS.len());
+        assert_eq!(
+            matter.map(|audit| audit.channel),
+            FieldChannel::MATTER_CHANNELS
+        );
+        assert!(matter.iter().all(|audit| audit.channel.is_matter()));
+        for (index, audit) in report.audits.iter().enumerate() {
+            assert_eq!(audit.channel, FieldChannel::ALL[index]);
+        }
+
+        // Non-matter imbalances do not fail the v1 matter audit.
+        for channel in FieldChannel::NON_MATTER_CHANNELS {
+            let mut report = balanced_report();
+            report.audits[channel.index()].imbalance_raw = 7;
+            assert!(!report.is_conserved());
+            assert!(report.matter_is_conserved());
+            assert_eq!(report.max_abs_imbalance_raw(), 7);
+            assert_eq!(report.max_abs_matter_imbalance_raw(), 0);
+            assert!(report.matter_audits().iter().all(ChannelAudit::is_balanced));
+        }
+
+        // Any matter imbalance is surfaced by the matter view.
+        for channel in FieldChannel::MATTER_CHANNELS {
+            let mut report = balanced_report();
+            report.audits[channel.index()].imbalance_raw = -5;
+            assert!(!report.is_conserved());
+            assert!(!report.matter_is_conserved());
+            assert_eq!(report.max_abs_matter_imbalance_raw(), 5);
+            assert!(
+                report
+                    .matter_audits()
+                    .iter()
+                    .any(|audit| audit.channel == channel)
+            );
+        }
+    }
+
+    #[test]
+    fn matter_channels_conserve_under_diffusion_decay_and_advection() {
+        for boundary in [Boundary::Toroidal, Boundary::Walled] {
+            let mut world = make_world(7, 5, boundary);
+            for (i, channel) in FieldChannel::ALL.into_iter().enumerate() {
+                for y in 0..5u32 {
+                    for x in 0..7u32 {
+                        let value = if channel == FieldChannel::Light {
+                            Fx::from_int(10 + x as i32)
+                        } else {
+                            Fx::from_int(1 + ((x + y + i as u32) % 5) as i32)
+                        };
+                        world.set_field(channel, x, y, value);
+                    }
+                }
+            }
+            world.fill_flow(Vec2::new(Fx::from_ratio(1, 16), Fx::from_ratio(-1, 16)));
+            let config = ChemistryConfig::default()
+                .with_global_diffusion_rate(Fx::from_ratio(1, 4))
+                .with_decay_rate(FieldChannel::Light, Fx::from_ratio(1, 2))
+                .with_decay_rate(FieldChannel::Signal, Fx::from_ratio(1, 2))
+                .with_decay_rate(FieldChannel::Toxins, Fx::from_ratio(1, 8))
+                .with_advection_strength(Fx::from_ratio(1, 4));
+            assert_eq!(
+                config.validate_with_flow(world.max_abs_flow_component()),
+                Ok(())
+            );
+            let initial_matter = world.field_total_matter_raw();
+            let mut matter_sink = 0i64;
+            for _ in 0..4 {
+                let report = update_fields_checked(&mut world, &config).unwrap();
+                assert!(report.is_conserved(), "report: {report:?}");
+                assert!(report.matter_is_conserved(), "report: {report:?}");
+                assert_eq!(report.max_abs_matter_imbalance_raw(), 0);
+                let matter = report.matter_audits();
+                assert_eq!(matter.len(), 4);
+                assert!(matter.iter().all(|audit| audit.channel.is_matter()));
+                for non_matter in FieldChannel::NON_MATTER_CHANNELS {
+                    assert!(!matter.iter().any(|audit| audit.channel == non_matter));
+                }
+                let light = report.audit(FieldChannel::Light);
+                assert!(light.sink_raw > 0);
+                assert_eq!(light.before_raw - light.after_raw, light.sink_raw);
+                let signal = report.audit(FieldChannel::Signal);
+                assert!(signal.sink_raw > 0);
+                let toxins = report.audit(FieldChannel::Toxins);
+                assert!(toxins.sink_raw > 0);
+                for channel in FieldChannel::ALL {
+                    for y in 0..5 {
+                        for x in 0..7 {
+                            assert!(world.get_field(channel, x, y) >= Fx::ZERO);
+                        }
+                    }
+                }
+                for channel in FieldChannel::MATTER_CHANNELS {
+                    matter_sink += report.audit(channel).sink_raw;
+                }
+            }
+            // Only Toxins decays among matter channels, so its sink equals the field loss.
+            assert!(matter_sink > 0);
+            assert_eq!(initial_matter - world.field_total_matter_raw(), matter_sink);
+        }
+    }
+
+    #[test]
+    fn validate_for_world_uses_flow_field_max() {
+        let mut world = make_world(4, 3, Boundary::Toroidal);
+        let config = ChemistryConfig::default()
+            .with_diffusion_rate(FieldChannel::Nutrients, Fx::from_ratio(1, 4))
+            .with_advection_strength(Fx::from_ratio(3, 4));
+        let chemistry = Chemistry::new(config).unwrap();
+        assert_eq!(chemistry.validate_for_world(&world), Ok(()));
+        // Exact boundary: 0.25 + 4 * 0.75 * 0.25 = 1.0.
+        world.set_flow(2, 1, Vec2::new(Fx::from_ratio(1, 4), Fx::from_ratio(-1, 8)));
+        assert_eq!(world.max_abs_flow_component(), Fx::from_ratio(1, 4));
+        assert_eq!(chemistry.validate_for_world(&world), Ok(()));
+        // One raw unit beyond the boundary violates CFL for Nutrients.
+        let over = Fx::from_raw(Fx::from_ratio(1, 4).raw() + 1);
+        world.set_flow(0, 0, Vec2::new(Fx::ZERO, -over));
+        assert_eq!(world.max_abs_flow_component(), over);
+        assert_eq!(
+            chemistry.validate_for_world(&world),
+            Err(ChemistryError::CflViolation {
+                channel: FieldChannel::Nutrients,
+                diffusion_rate: Fx::from_ratio(1, 4),
+                advection_strength: Fx::from_ratio(3, 4),
+                max_abs_flow_component: over,
+            })
+        );
+    }
+
+    #[test]
+    fn checked_step_rejects_cfl_violation_without_mutating_world_or_sinks() {
+        let mut world = make_world(4, 4, Boundary::Walled);
+        world.set_field(FieldChannel::Nutrients, 1, 1, Fx::ONE);
+        world.set_flow(1, 1, Vec2::new(Fx::from_ratio(1, 4), Fx::ZERO));
+        let config = ChemistryConfig::default()
+            .with_diffusion_rate(FieldChannel::Nutrients, Fx::from_ratio(9, 10))
+            .with_advection_strength(Fx::from_ratio(1, 4));
+        let mut chemistry = Chemistry::new(config).unwrap();
+        let before_world = world.clone();
+        let before_sinks = *chemistry.cumulative_sinks_raw();
+
+        assert!(matches!(
+            chemistry.validate_for_world(&world),
+            Err(ChemistryError::CflViolation {
+                channel: FieldChannel::Nutrients,
+                ..
+            })
+        ));
+        assert!(matches!(
+            chemistry.step_checked(&mut world),
+            Err(ChemistryError::CflViolation { .. })
+        ));
+        assert_eq!(world, before_world);
+        assert_eq!(*chemistry.cumulative_sinks_raw(), before_sinks);
+        assert!(matches!(
+            update_fields_checked(&mut world, &config),
+            Err(ChemistryError::CflViolation { .. })
+        ));
+        assert_eq!(world, before_world);
+
+        // Removing the flow satisfies the bound: the checked step succeeds.
+        let before_fields = world.fields().clone();
+        world.set_flow(1, 1, Vec2::ZERO);
+        let report = chemistry.step_checked(&mut world).unwrap();
+        assert!(report.matter_is_conserved());
+        assert_ne!(world.fields(), &before_fields);
+    }
+
+    #[test]
+    fn checked_step_at_exact_bound_never_goes_negative() {
+        let mut world =
+            World::new(WorldConfig::new(3, 3, Fx::ONE).with_boundary(Boundary::Walled)).unwrap();
+        world.set_field(FieldChannel::Nutrients, 1, 1, Fx::ONE);
+        let quarter = Fx::from_ratio(1, 4);
+        let neg_quarter = Fx::from_ratio(-1, 4).raw();
+        // Four outflow edges from the center cell (1, 1).
+        world.set_flow(1, 1, Vec2::new(quarter, quarter));
+        world.set_flow(0, 1, Vec2::new(Fx::from_raw(neg_quarter), Fx::ZERO));
+        world.set_flow(1, 0, Vec2::new(Fx::ZERO, Fx::from_raw(neg_quarter)));
+        assert_eq!(world.max_abs_flow_component(), quarter);
+        let config = ChemistryConfig::default()
+            .with_diffusion_rate(FieldChannel::Nutrients, quarter)
+            .with_advection_strength(Fx::from_ratio(3, 4));
+        // 0.25 + 4 * 0.75 * 0.25 = 1.0 exactly.
+        assert_eq!(config.validate_with_flow(quarter), Ok(()));
+        let report = update_fields_checked(&mut world, &config).unwrap();
+        assert!(report.is_conserved());
+        assert!(report.matter_is_conserved());
+        assert_eq!(world.get_field(FieldChannel::Nutrients, 1, 1), Fx::ZERO);
+        for (x, y) in [(0, 1), (2, 1), (1, 0), (1, 2)] {
+            assert_eq!(
+                world.get_field(FieldChannel::Nutrients, x, y),
+                Fx::from_ratio(1, 4),
+                "cell ({x}, {y})"
+            );
+        }
+        for channel in FieldChannel::ALL {
+            for y in 0..3 {
+                for x in 0..3 {
+                    assert!(world.get_field(channel, x, y) >= Fx::ZERO);
+                }
+            }
+        }
+        let audit = report.audit(FieldChannel::Nutrients);
+        assert_eq!(audit.before_raw, Fx::ONE_RAW as i64);
+        assert_eq!(audit.after_raw, Fx::ONE_RAW as i64);
+        assert_eq!(audit.sink_raw, 0);
+        assert_eq!(audit.imbalance_raw, 0);
+    }
+
     #[test]
     fn chunk_boundary_crosses_are_processed() {
         let mut world = World::new(
@@ -994,6 +1275,53 @@ mod tests {
                 for x in 0..width {
                     prop_assert_eq!(world.get_field(FieldChannel::Temperature, x, y), value);
                 }
+            }
+        }
+
+        #[test]
+        fn proptest_checked_advection_at_bound_stays_nonnegative(
+            width in 1u32..=6,
+            height in 1u32..=6,
+            toroidal in any::<bool>(),
+            values in prop::collection::vec(0i32..=5 * 65536, 0..=36),
+            flows in prop::collection::vec((-16384i32..=16384, -16384i32..=16384), 0..=36),
+        ) {
+            let boundary = if toroidal { Boundary::Toroidal } else { Boundary::Walled };
+            let mut world = World::new(
+                WorldConfig::new(width, height, Fx::ONE)
+                    .with_chunk_size(2)
+                    .with_boundary(boundary),
+            ).unwrap();
+            for (i, value) in values.iter().enumerate() {
+                let x = i as u32 % width;
+                let y = i as u32 / width;
+                if y >= height {
+                    break;
+                }
+                world.set_field(FieldChannel::Oxygen, x, y, Fx::from_raw(*value));
+            }
+            for (i, &(fx, fy)) in flows.iter().enumerate() {
+                let x = i as u32 % width;
+                let y = i as u32 / width;
+                if y >= height {
+                    break;
+                }
+                world.set_flow(x, y, Vec2::new(Fx::from_raw(fx), Fx::from_raw(fy)));
+            }
+            // strength 1, diffusion 0, max |flow| <= 0.25 => 4 * 1 * 0.25 = 1.
+            let config = ChemistryConfig::default().with_advection_strength(Fx::ONE);
+            let mut previous_total = world.field_total_raw(FieldChannel::Oxygen);
+            for _ in 0..2 {
+                let report = update_fields_checked(&mut world, &config).unwrap();
+                prop_assert!(report.is_conserved());
+                prop_assert!(report.matter_is_conserved());
+                prop_assert_eq!(world.field_total_raw(FieldChannel::Oxygen), previous_total);
+                for y in 0..height {
+                    for x in 0..width {
+                        prop_assert!(world.get_field(FieldChannel::Oxygen, x, y) >= Fx::ZERO);
+                    }
+                }
+                previous_total = world.field_total_raw(FieldChannel::Oxygen);
             }
         }
     }

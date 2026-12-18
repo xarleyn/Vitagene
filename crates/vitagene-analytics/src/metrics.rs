@@ -1,7 +1,7 @@
 //! Deterministic population metrics and a bounded time series. All stored
 //! values are integers or Q16.16 fixed point; no floating point is used.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use vitagene_core::{BASE_TICK_HZ, Fx, OrganismId, STATISTICS_TICK_HZ, Tick};
 
@@ -41,6 +41,9 @@ pub struct PopulationMetrics {
     pub unique_genomes: u32,
     /// Median birth depth of living cells, or `None` when empty.
     pub median_birth_depth: Option<Fx>,
+    /// Exact doubled median birth depth (`lower + upper` for even counts),
+    /// or `None` when empty.
+    pub median_birth_depth_x2: Option<u64>,
     /// Nearest-rank 95th percentile birth depth, or `None` when empty.
     pub p95_birth_depth: Option<Fx>,
     /// Maximum birth depth of living cells, or `None` when empty.
@@ -53,6 +56,9 @@ pub struct PopulationMetrics {
     pub mean_age: Option<u64>,
     /// Simple diversity ratio: unique genomes per living cell, or `None` when empty.
     pub diversity: Option<Fx>,
+    /// Gini-Simpson diversity `1 - sum(count_i^2) / N^2` in Q16.16, or `None`
+    /// when empty.
+    pub gini_simpson: Option<Fx>,
     /// Optional per-organism size statistics, `None` when empty.
     pub organism_sizes: Option<OrganismSizeStats>,
     /// Canonical field totals (sorted by field identifier, duplicates merged).
@@ -96,12 +102,14 @@ impl PopulationMetrics {
                 organism_count: 0,
                 unique_genomes: 0,
                 median_birth_depth: None,
+                median_birth_depth_x2: None,
                 p95_birth_depth: None,
                 max_birth_depth: None,
                 mean_energy: None,
                 median_energy: None,
                 mean_age: None,
                 diversity: None,
+                gini_simpson: None,
                 organism_sizes: None,
                 field_totals,
             };
@@ -110,14 +118,14 @@ impl PopulationMetrics {
         let cell_count_usize = cells.len();
         let cell_count = u32::try_from(cell_count_usize).unwrap_or(u32::MAX);
 
-        let mut genomes: BTreeSet<vitagene_core::GenomeId> = BTreeSet::new();
+        let mut genome_counts: BTreeMap<vitagene_core::GenomeId, u64> = BTreeMap::new();
         let mut organisms: BTreeMap<OrganismId, u32> = BTreeMap::new();
         let mut depths: Vec<u32> = Vec::with_capacity(cell_count_usize);
         let mut energies: Vec<Fx> = Vec::with_capacity(cell_count_usize);
         let mut age_sum: u128 = 0;
 
         for cell in cells {
-            genomes.insert(cell.genome_id);
+            *genome_counts.entry(cell.genome_id).or_insert(0) += 1;
             let size = organisms.entry(cell.organism_id).or_insert(0);
             *size = size.saturating_add(1);
             depths.push(cell.birth_depth);
@@ -128,12 +136,25 @@ impl PopulationMetrics {
         depths.sort_unstable();
         energies.sort_unstable();
 
-        let unique_genomes = u32::try_from(genomes.len()).unwrap_or(u32::MAX);
+        let unique_genomes = u32::try_from(genome_counts.len()).unwrap_or(u32::MAX);
         let organism_count = u32::try_from(organisms.len()).unwrap_or(u32::MAX);
 
         let median_birth_depth = median_sorted_u32(&depths);
+        let median_birth_depth_x2 = median_sorted_u32_x2(&depths);
         let p95_birth_depth = p95_sorted_u32(&depths);
         let max_birth_depth = depths.last().copied();
+
+        let total_cells = i128::try_from(cell_count_usize).unwrap_or(i128::MAX);
+        let total_sq = total_cells.saturating_mul(total_cells);
+        let sum_squares: i128 = genome_counts
+            .values()
+            .map(|count| {
+                let count = i128::from(*count);
+                count.saturating_mul(count)
+            })
+            .sum();
+        let gini_simpson =
+            (total_sq > 0).then(|| fx_ratio(total_sq.saturating_sub(sum_squares), total_sq));
 
         let mean_energy = fx_from_raw_mean(
             energies
@@ -165,12 +186,14 @@ impl PopulationMetrics {
             organism_count,
             unique_genomes,
             median_birth_depth,
+            median_birth_depth_x2,
             p95_birth_depth,
             max_birth_depth,
             mean_energy,
             median_energy,
             mean_age,
             diversity,
+            gini_simpson,
             organism_sizes,
             field_totals,
         }
@@ -195,6 +218,8 @@ pub struct MetricRow {
     pub unique_genomes: u32,
     /// Median birth depth (none when empty).
     pub median_birth_depth: Option<Fx>,
+    /// Exact doubled median birth depth (none when empty).
+    pub median_birth_depth_x2: Option<u64>,
     /// Nearest-rank p95 birth depth (none when empty).
     pub p95_birth_depth: Option<Fx>,
     /// Maximum birth depth (none when empty).
@@ -207,6 +232,8 @@ pub struct MetricRow {
     pub mean_age: Option<u64>,
     /// Simple diversity ratio (none when empty).
     pub diversity: Option<Fx>,
+    /// Gini-Simpson diversity in Q16.16 (none when empty).
+    pub gini_simpson: Option<Fx>,
     /// Largest organism size in cells (none when empty).
     pub largest_organism_size: Option<u32>,
     /// Mean organism size in cells (none when empty).
@@ -222,12 +249,14 @@ impl MetricRow {
             organism_count: metrics.organism_count,
             unique_genomes: metrics.unique_genomes,
             median_birth_depth: metrics.median_birth_depth,
+            median_birth_depth_x2: metrics.median_birth_depth_x2,
             p95_birth_depth: metrics.p95_birth_depth,
             max_birth_depth: metrics.max_birth_depth,
             mean_energy: metrics.mean_energy,
             median_energy: metrics.median_energy,
             mean_age: metrics.mean_age,
             diversity: metrics.diversity,
+            gini_simpson: metrics.gini_simpson,
             largest_organism_size: metrics.organism_sizes.map(|sizes| sizes.max),
             mean_organism_size: metrics.organism_sizes.map(|sizes| sizes.mean),
         }
@@ -409,6 +438,19 @@ pub(crate) fn median_sorted_u32(sorted: &[u32]) -> Option<Fx> {
     }
 }
 
+pub(crate) fn median_sorted_u32_x2(sorted: &[u32]) -> Option<u64> {
+    let len = sorted.len();
+    if len == 0 {
+        return None;
+    }
+    let mid = len / 2;
+    if len % 2 == 1 {
+        Some(u64::from(sorted[mid]) * 2)
+    } else {
+        Some(u64::from(sorted[mid - 1]) + u64::from(sorted[mid]))
+    }
+}
+
 pub(crate) fn p95_sorted_u32(sorted: &[u32]) -> Option<Fx> {
     if sorted.is_empty() {
         return None;
@@ -444,14 +486,18 @@ pub(crate) fn median_fx_values(values: &[Fx]) -> Option<Fx> {
     median_sorted_fx(&sorted)
 }
 
-/// Returns `(median, max)` for a slice of birth depths.
-pub(crate) fn depth_summary(depths: &[u32]) -> (Option<Fx>, Option<u32>) {
+/// Returns `(median, median_x2, max)` for a slice of birth depths.
+pub(crate) fn depth_summary_x2(depths: &[u32]) -> (Option<Fx>, Option<u64>, Option<u32>) {
     if depths.is_empty() {
-        return (None, None);
+        return (None, None, None);
     }
     let mut sorted = depths.to_vec();
     sorted.sort_unstable();
-    (median_sorted_u32(&sorted), sorted.last().copied())
+    (
+        median_sorted_u32(&sorted),
+        median_sorted_u32_x2(&sorted),
+        sorted.last().copied(),
+    )
 }
 
 #[cfg(test)]
@@ -486,12 +532,14 @@ mod tests {
         assert_eq!(metrics.organism_count, 0);
         assert_eq!(metrics.unique_genomes, 0);
         assert_eq!(metrics.median_birth_depth, None);
+        assert_eq!(metrics.median_birth_depth_x2, None);
         assert_eq!(metrics.p95_birth_depth, None);
         assert_eq!(metrics.max_birth_depth, None);
         assert_eq!(metrics.mean_energy, None);
         assert_eq!(metrics.median_energy, None);
         assert_eq!(metrics.mean_age, None);
         assert_eq!(metrics.diversity, None);
+        assert_eq!(metrics.gini_simpson, None);
         assert_eq!(metrics.organism_sizes, None);
         assert!(metrics.field_totals.is_empty());
     }
@@ -520,8 +568,9 @@ mod tests {
         assert_eq!(metrics.cell_count, 4);
         assert_eq!(metrics.organism_count, 2);
         assert_eq!(metrics.unique_genomes, 3);
-        // Birth depths [1, 1, 3, 5]: median (1+3)/2 = 2, p95 nearest rank 4 -> 5.
+        // Birth depths [1, 1, 3, 5]: median (1+3)/2 = 2 (exact x2 = 4), p95 rank 4 -> 5.
         assert_eq!(metrics.median_birth_depth, Some(Fx::from_int(2)));
+        assert_eq!(metrics.median_birth_depth_x2, Some(4));
         assert_eq!(metrics.p95_birth_depth, Some(Fx::from_int(5)));
         assert_eq!(metrics.max_birth_depth, Some(5));
         // Mean energy (2+4+3+5)/4 = 3.5, median (3+4)/2 = 3.5.
@@ -531,6 +580,8 @@ mod tests {
         assert_eq!(metrics.mean_age, Some(30));
         // Diversity 3 / 4 = 0.75.
         assert_eq!(metrics.diversity, Some(Fx::from_ratio(3, 4)));
+        // Genome counts are [2, 1, 1] over N=4: 1 - (4+1+1)/16 = 10/16 = 0.625.
+        assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(5, 8)));
         let sizes = metrics.organism_sizes.expect("sizes");
         assert_eq!(sizes.count, 2);
         assert_eq!(sizes.mean, Fx::from_int(2));
@@ -546,12 +597,14 @@ mod tests {
         assert_eq!(row.organism_count, 2);
         assert_eq!(row.unique_genomes, 3);
         assert_eq!(row.median_birth_depth, Some(Fx::from_int(2)));
+        assert_eq!(row.median_birth_depth_x2, Some(4));
         assert_eq!(row.p95_birth_depth, Some(Fx::from_int(5)));
         assert_eq!(row.max_birth_depth, Some(5));
         assert_eq!(row.mean_energy, Some(Fx::from_ratio(7, 2)));
         assert_eq!(row.median_energy, Some(Fx::from_ratio(7, 2)));
         assert_eq!(row.mean_age, Some(30));
         assert_eq!(row.diversity, Some(Fx::from_ratio(3, 4)));
+        assert_eq!(row.gini_simpson, Some(Fx::from_ratio(5, 8)));
         assert_eq!(row.largest_organism_size, Some(2));
         assert_eq!(row.mean_organism_size, Some(Fx::from_int(2)));
 
@@ -643,5 +696,48 @@ mod tests {
         // (1 + 2) / 2 = 1.5 raw, truncated toward zero to 1 raw.
         assert_eq!(metrics.median_energy, Some(Fx::from_raw(1)));
         assert_eq!(metrics.mean_energy, Some(Fx::from_raw(1)));
+        // Depth median (0+0)/2 = 0, Gini 1 - (1+1)/4 = 0.5 for two unique genomes.
+        assert_eq!(metrics.median_birth_depth_x2, Some(0));
+        assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(1, 2)));
+    }
+
+    #[test]
+    fn toy_twenty_cell_population_metrics_formulas() {
+        // Counts A=10, B=6, C=2, D=2 with depths 2..6 as in docs toy example.
+        let mut cells = Vec::new();
+        let mut id = 1u64;
+        let mut push = |genome: u64, depth: u32, count: usize| {
+            for _ in 0..count {
+                cells.push(cell(id, genome, id, depth, Fx::ONE, 0));
+                id += 1;
+            }
+        };
+        push(1, 2, 4);
+        push(1, 3, 4);
+        push(1, 4, 2);
+        push(2, 4, 4);
+        push(2, 5, 2);
+        push(3, 5, 2);
+        push(4, 6, 2);
+        let metrics = PopulationMetrics::from_cells(Tick(0), &cells);
+        assert_eq!(metrics.cell_count, 20);
+        assert_eq!(metrics.unique_genomes, 4);
+        assert_eq!(metrics.median_birth_depth, Some(Fx::from_int(4)));
+        assert_eq!(metrics.median_birth_depth_x2, Some(8));
+        // 1 - (100 + 36 + 4 + 4) / 400 = 256/400 = 0.64.
+        assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(16, 25)));
+        assert_eq!(metrics.gini_simpson, Some(Fx::from_ratio(64, 100)));
+    }
+
+    #[test]
+    fn large_birth_depths_keep_exact_doubled_median() {
+        let cells = vec![
+            cell(1, 1, 1, 40_000, Fx::ONE, 0),
+            cell(2, 1, 1, 50_000, Fx::ONE, 0),
+        ];
+        let metrics = PopulationMetrics::from_cells(Tick(0), &cells);
+        assert_eq!(metrics.median_birth_depth_x2, Some(90_000));
+        assert_eq!(metrics.median_birth_depth, Some(Fx::MAX));
+        assert_eq!(metrics.to_row().median_birth_depth_x2, Some(90_000));
     }
 }

@@ -17,8 +17,9 @@
 //!
 //! Known GPUI 0.3 limits honoured here: `paint_image` has no per-sprite tint
 //! or opacity, so `CellInstance::alpha` is applied to flat quads only (sprite
-//! cells skip drawing when fully transparent, and the demo never fades existing
-//! cells). Glow strength modulates the sprite footprint rather than alpha.
+//! cells skip drawing when fully transparent; new cells still fade in through
+//! the flat fallback until they are opaque). Glow strength modulates the
+//! sprite footprint rather than alpha.
 //!
 //! All frame preparation, culling, LOD classification, interpolation and
 //! picking live in `vitagene-render`; this module only turns the resulting
@@ -36,17 +37,79 @@ use gpui::{
     LayoutId, PathBuilder, Pixels, Point, Refineable as _, RenderImage, Rgba, Style,
     StyleRefinement, Styled, Window, fill, point, px, rgb, size,
 };
+use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
+use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::{
     Camera, CellInstance, GLOW_PALETTE, LodConfig, LodTier, PALETTE_SLOTS, Vec2, ViewFrame,
-    ViewSize, WorldSnapshot, build_view_frame_interpolated,
+    ViewSize, WorldRect, WorldSnapshot, build_view_frame_interpolated,
 };
 
-use crate::demo_world::{INITIAL_VIEW_BOUNDS, WORLD_BOUNDS};
+use crate::demo_world::INITIAL_VIEW_BOUNDS;
 
 /// Pixels of the viewport element converted to `f32`.
 #[inline]
 fn px_f32(value: Pixels) -> f32 {
     value.as_f32()
+}
+
+/// Context-bound reference to a selected cell, captured from one validated
+/// [`SimFrameV1`] snapshot. Never a bare cell id: stale frames/responses cannot
+/// silently retarget it because the snapshot envelope is part of the reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionRef {
+    pub world_id: WorldId,
+    pub branch_id: BranchId,
+    pub world_epoch: u64,
+    pub tick: u64,
+    pub revision: u64,
+    pub cell_id: u64,
+}
+
+impl SelectionRef {
+    pub fn from_frame(frame: &SimFrameV1, cell_id: u64) -> Self {
+        Self {
+            world_id: frame.world_id,
+            branch_id: frame.branch_id,
+            world_epoch: frame.world_epoch,
+            tick: frame.tick,
+            revision: frame.revision,
+            cell_id,
+        }
+    }
+
+    /// `true` when `frame` is the exact snapshot this reference was taken from.
+    pub fn is_same_snapshot(&self, frame: &SimFrameV1) -> bool {
+        self.world_id == frame.world_id
+            && self.branch_id == frame.branch_id
+            && self.world_epoch == frame.world_epoch
+            && self.tick == frame.tick
+            && self.revision == frame.revision
+    }
+
+    /// `true` when `frame` is in the same world/branch/epoch.
+    pub fn matches_context(&self, frame: &SimFrameV1) -> bool {
+        self.world_id == frame.world_id
+            && self.branch_id == frame.branch_id
+            && self.world_epoch == frame.world_epoch
+    }
+}
+
+/// Selection plus the immutable cell data captured from the frame it came from.
+/// The inspector shows this snapshot data (marked stale) when the live frame has
+/// moved on, and reports `Dead / Not in current frame` when the cell is absent.
+#[derive(Debug, Clone)]
+pub struct SelectionState {
+    pub reference: SelectionRef,
+    pub cell: FrameCellV1,
+    pub bond_count: u32,
+    pub frame_id: u64,
+    pub frame_state: SimState,
+}
+
+impl SelectionState {
+    pub fn cell_id(&self) -> u64 {
+        self.reference.cell_id
+    }
 }
 
 /// UI state shared between the root view (event handlers, inspector, status
@@ -65,9 +128,9 @@ pub struct SharedViewport {
     pub frame: Option<Rc<ViewFrame>>,
     /// Cached GPUI render image of the glow atlas (once decoded).
     pub atlas: Option<Arc<RenderImage>>,
-    /// Selected cell id.
-    pub selection: Option<u64>,
-    /// Hovered cell id.
+    /// Selected cell reference + snapshot data captured at selection time.
+    pub selection: Option<SelectionState>,
+    /// Hovered cell id picked from the latest `ViewFrame` index.
     pub hover: Option<u64>,
     /// CPU time of the last viewport prepaint + paint, in milliseconds.
     pub last_cpu_ms: f32,
@@ -115,13 +178,27 @@ impl SharedViewport {
             && local.y <= self.view_size.height
     }
 
-    /// Fits the demo world into the current viewport, if one is known.
+    /// Fits the initial inspection region into the current viewport.
     pub fn fit_world(&mut self) {
         if self.has_bounds && self.view_size.is_valid() {
-            self.camera.fit_bounds(WORLD_BOUNDS, self.view_size, 0.04);
+            self.camera
+                .fit_bounds(INITIAL_VIEW_BOUNDS, self.view_size, 0.04);
             self.camera_fitted = true;
         } else {
             self.camera_fitted = false;
+        }
+    }
+
+    /// Fits explicit world bounds into the current viewport (`Home`).
+    pub fn fit_bounds(&mut self, bounds: WorldRect, padding: f32) -> bool {
+        if self.has_bounds
+            && self.view_size.is_valid()
+            && self.camera.fit_bounds(bounds, self.view_size, padding)
+        {
+            self.camera_fitted = true;
+            true
+        } else {
+            false
         }
     }
 }
@@ -140,11 +217,12 @@ pub struct ViewportPrepaint {
     build_ms: f32,
 }
 
-/// Custom GPUI element painting one [`ViewFrame`] of the demo world.
+/// Custom GPUI element painting one [`ViewFrame`] built from the SimBridge
+/// frame pipeline (previous/current render snapshots + alpha).
 pub struct WorldViewport {
     shared: Rc<RefCell<SharedViewport>>,
-    previous: Rc<WorldSnapshot>,
-    current: Rc<WorldSnapshot>,
+    previous: Arc<WorldSnapshot>,
+    current: Arc<WorldSnapshot>,
     alpha: f32,
     atlas_image: Arc<Image>,
     palette: [Rgba; PALETTE_SLOTS as usize],
@@ -157,8 +235,8 @@ impl WorldViewport {
     /// and `current` at weight `alpha`.
     pub fn new(
         shared: Rc<RefCell<SharedViewport>>,
-        previous: Rc<WorldSnapshot>,
-        current: Rc<WorldSnapshot>,
+        previous: Arc<WorldSnapshot>,
+        current: Arc<WorldSnapshot>,
         alpha: f32,
         atlas_image: Arc<Image>,
         lod_config: LodConfig,
@@ -230,10 +308,7 @@ impl Element for WorldViewport {
             shared.has_bounds = true;
             shared.view_size = view_size;
             if view_size.is_valid() && !shared.camera_fitted {
-                shared
-                    .camera
-                    .fit_bounds(INITIAL_VIEW_BOUNDS, view_size, 0.04);
-                shared.camera_fitted = true;
+                shared.fit_world();
             }
             need_atlas = shared.atlas.is_none();
         }
@@ -284,7 +359,10 @@ impl Element for WorldViewport {
     ) {
         let (selection, hover) = {
             let shared = self.shared.borrow();
-            (shared.selection, shared.hover)
+            (
+                shared.selection.as_ref().map(SelectionState::cell_id),
+                shared.hover,
+            )
         };
         let frame = Rc::clone(&prepaint.frame);
         let atlas = prepaint.atlas.clone();

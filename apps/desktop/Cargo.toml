@@ -8,5 +8,5 @@ publish.workspace = true
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
-vitagene-core.workspace = true
+vitagene-protocol.workspace = true
 vitagene-render.workspace = true

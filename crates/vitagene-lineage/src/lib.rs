@@ -11,6 +11,9 @@ mod graph;
 mod mutation;
 mod stats;
 
-pub use graph::{LineageError, LineageGraph, MAX_PARENTS};
-pub use mutation::{GenomeDigest, LineageFate, LineageId, MutationKind, MutationRecord};
+pub use graph::{LineageError, LineageGraph, MAX_NON_VERTICAL_PARENTS, MAX_PARENTS};
+pub use mutation::{
+    EdgeKind, GenomeDigest, LineageEdge, LineageEventId, LineageFate, LineageId, MutationKind,
+    MutationRecord,
+};
 pub use stats::GenerationStats;

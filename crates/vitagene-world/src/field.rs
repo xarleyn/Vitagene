@@ -9,10 +9,27 @@ use std::fmt;
 
 use vitagene_core::{Fx, Vec2};
 
+/// Number of matter channels audited for conservation in v1.
+pub const MATTER_CHANNEL_COUNT: usize = 4;
+
+/// Number of non-matter channels excluded from the v1 matter audit.
+pub const NON_MATTER_CHANNEL_COUNT: usize = 3;
+
 /// Enumerated scalar environment channels.
 ///
 /// Additional channels can be added in later versions; storage arrays are
 /// indexed by [`FieldChannel::index`] and have length [`FieldChannel::COUNT`].
+///
+/// For the v1 matter audit (ADR-0009) the channels are partitioned into:
+///
+/// * **Matter**: [`FieldChannel::Nutrients`] (N), [`FieldChannel::Toxins`] (X),
+///   [`FieldChannel::Oxygen`] (O2), and [`FieldChannel::CarbonDioxide`] (CO2).
+///   These are the scalar field pools that enter the conserved matter balance.
+///   Food and biomass are cell pools, not field channels.
+/// * **Non-matter**: [`FieldChannel::Light`] is external energy, not mass;
+///   [`FieldChannel::Temperature`] is a physical state of the medium;
+///   [`FieldChannel::Signal`] is an information carrier excluded from the
+///   conserved matter audit by v1 policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FieldChannel {
     Light,
@@ -38,6 +55,45 @@ impl FieldChannel {
 
     /// Number of scalar channels.
     pub const COUNT: usize = 7;
+
+    /// Matter channels audited for conservation in v1, in stable index order.
+    pub const MATTER_CHANNELS: [FieldChannel; MATTER_CHANNEL_COUNT] = [
+        FieldChannel::Nutrients,
+        FieldChannel::Toxins,
+        FieldChannel::Oxygen,
+        FieldChannel::CarbonDioxide,
+    ];
+
+    /// Non-matter channels excluded from the v1 matter audit, in stable index
+    /// order.
+    pub const NON_MATTER_CHANNELS: [FieldChannel; NON_MATTER_CHANNEL_COUNT] = [
+        FieldChannel::Light,
+        FieldChannel::Temperature,
+        FieldChannel::Signal,
+    ];
+
+    /// Returns `true` when the channel is a conserved matter pool in v1.
+    ///
+    /// Matter channels are `Nutrients`, `Toxins`, `Oxygen`, and
+    /// `CarbonDioxide`. `Light` (external energy), `Temperature` (physical
+    /// state), and `Signal` (information carrier, excluded by v1 policy) are
+    /// not matter channels.
+    pub const fn is_matter(self) -> bool {
+        matches!(
+            self,
+            FieldChannel::Nutrients
+                | FieldChannel::Toxins
+                | FieldChannel::Oxygen
+                | FieldChannel::CarbonDioxide
+        )
+    }
+
+    /// Returns `true` when the channel is excluded from the v1 matter audit.
+    ///
+    /// Always the logical negation of [`FieldChannel::is_matter`].
+    pub const fn is_non_matter(self) -> bool {
+        !self.is_matter()
+    }
 
     /// Stable index of the channel in `[0, COUNT)`.
     pub const fn index(self) -> usize {
@@ -85,6 +141,18 @@ impl fmt::Display for FieldChannel {
         f.write_str(self.name())
     }
 }
+
+/// Matter channels audited for conservation in v1, in stable index order.
+///
+/// Module-level alias of [`FieldChannel::MATTER_CHANNELS`].
+pub const MATTER_CHANNELS: [FieldChannel; MATTER_CHANNEL_COUNT] = FieldChannel::MATTER_CHANNELS;
+
+/// Non-matter channels excluded from the v1 matter audit, in stable index
+/// order.
+///
+/// Module-level alias of [`FieldChannel::NON_MATTER_CHANNELS`].
+pub const NON_MATTER_CHANNELS: [FieldChannel; NON_MATTER_CHANNEL_COUNT] =
+    FieldChannel::NON_MATTER_CHANNELS;
 
 /// Errors from field storage and flow field operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -339,6 +407,39 @@ impl FieldStorage {
         })
     }
 
+    /// Exact sums of the requested `channels` in raw Q16.16 units, indexed by
+    /// [`FieldChannel::index`].
+    ///
+    /// Channels not present in `channels` have a total of zero. Duplicate
+    /// entries are counted once, and summing runs in stable channel-index
+    /// order so the result is independent of the order of `channels`.
+    pub fn totals_raw_for(&self, channels: &[FieldChannel]) -> [i64; FieldChannel::COUNT] {
+        let mut include = [false; FieldChannel::COUNT];
+        for &channel in channels {
+            include[channel.index()] = true;
+        }
+        let mut totals = [0i64; FieldChannel::COUNT];
+        for channel in FieldChannel::ALL {
+            let index = channel.index();
+            if include[index] {
+                totals[index] = self.total_raw(channel);
+            }
+        }
+        totals
+    }
+
+    /// Exact sum of the current buffers of all matter channels
+    /// ([`FieldChannel::MATTER_CHANNELS`]) in raw Q16.16 units.
+    ///
+    /// Non-matter channels (`Light`, `Temperature`, `Signal`) are excluded per
+    /// ADR-0009.
+    pub fn total_raw_matter(&self) -> i64 {
+        FieldChannel::MATTER_CHANNELS
+            .iter()
+            .map(|&channel| self.total_raw(channel))
+            .sum()
+    }
+
     /// Resizes the grid, preserving overlapping current values by cell
     /// coordinates. New cells are zero and the next buffer is reset to a copy
     /// of the new current buffer.
@@ -469,6 +570,20 @@ impl FlowField {
         &mut self.data
     }
 
+    /// Maximum absolute flow component across all cells
+    /// (`max(|flow.x|, |flow.y|)`) in fixed-point flow units.
+    ///
+    /// Uses saturating absolute values (`Fx::MIN` maps to `Fx::MAX`). A
+    /// validated flow field has at least one cell, so the zero fallback is
+    /// only defensive.
+    pub fn max_abs_component(&self) -> Fx {
+        self.data
+            .iter()
+            .map(|flow| flow.x.abs().max(flow.y.abs()))
+            .max()
+            .unwrap_or(Fx::ZERO)
+    }
+
     /// Resizes the flow field, preserving overlapping values and zero-filling
     /// new cells.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), FieldError> {
@@ -515,6 +630,71 @@ mod tests {
         let mut sorted = ALL;
         sorted.sort();
         assert_eq!(sorted, ALL);
+    }
+
+    #[test]
+    fn channel_matter_classification_is_exhaustive_partition() {
+        // Explicit expectations per channel variant.
+        let expected = [
+            (FieldChannel::Light, false),
+            (FieldChannel::Nutrients, true),
+            (FieldChannel::Temperature, false),
+            (FieldChannel::Toxins, true),
+            (FieldChannel::Oxygen, true),
+            (FieldChannel::CarbonDioxide, true),
+            (FieldChannel::Signal, false),
+        ];
+        assert_eq!(expected.len(), FieldChannel::COUNT);
+        for (channel, is_matter) in expected {
+            assert_eq!(channel.is_matter(), is_matter, "channel {channel}");
+            assert_eq!(channel.is_non_matter(), !is_matter, "channel {channel}");
+            assert_eq!(
+                FieldChannel::MATTER_CHANNELS.contains(&channel),
+                is_matter,
+                "MATTER_CHANNELS membership for {channel}"
+            );
+            assert_eq!(
+                FieldChannel::NON_MATTER_CHANNELS.contains(&channel),
+                !is_matter,
+                "NON_MATTER_CHANNELS membership for {channel}"
+            );
+        }
+
+        let mut matter = Vec::new();
+        let mut non_matter = Vec::new();
+        for channel in FieldChannel::ALL {
+            if channel.is_matter() {
+                matter.push(channel);
+            } else {
+                non_matter.push(channel);
+            }
+        }
+        assert_eq!(matter, FieldChannel::MATTER_CHANNELS);
+        assert_eq!(non_matter, FieldChannel::NON_MATTER_CHANNELS);
+        assert_eq!(MATTER_CHANNELS, FieldChannel::MATTER_CHANNELS);
+        assert_eq!(NON_MATTER_CHANNELS, FieldChannel::NON_MATTER_CHANNELS);
+        assert_eq!(MATTER_CHANNELS.len(), MATTER_CHANNEL_COUNT);
+        assert_eq!(NON_MATTER_CHANNELS.len(), NON_MATTER_CHANNEL_COUNT);
+        assert_eq!(
+            MATTER_CHANNEL_COUNT + NON_MATTER_CHANNEL_COUNT,
+            FieldChannel::COUNT
+        );
+        assert!(FieldChannel::Nutrients.is_matter());
+        assert!(FieldChannel::Toxins.is_matter());
+        assert!(FieldChannel::Oxygen.is_matter());
+        assert!(FieldChannel::CarbonDioxide.is_matter());
+        assert!(!FieldChannel::Light.is_matter());
+        assert!(!FieldChannel::Temperature.is_matter());
+        assert!(!FieldChannel::Signal.is_matter());
+
+        // Both partitions are sorted by stable channel index.
+        for channels in [MATTER_CHANNELS.as_slice(), NON_MATTER_CHANNELS.as_slice()] {
+            assert!(
+                channels
+                    .windows(2)
+                    .all(|pair| pair[0].index() < pair[1].index())
+            );
+        }
     }
 
     #[test]
@@ -586,6 +766,55 @@ mod tests {
     }
 
     #[test]
+    fn matter_totals_exclude_non_matter_channels() {
+        let mut storage = FieldStorage::new(2, 2).unwrap();
+        storage.set(FieldChannel::Light, 0, 0, Fx::from_int(5));
+        storage.set(FieldChannel::Nutrients, 0, 0, Fx::from_int(2));
+        storage.set(FieldChannel::Nutrients, 1, 0, Fx::from_raw(-Fx::ONE_RAW));
+        storage.set(FieldChannel::Temperature, 0, 0, Fx::from_int(7));
+        storage.set(FieldChannel::Toxins, 0, 0, Fx::from_int(3));
+        storage.set(FieldChannel::Oxygen, 0, 0, Fx::from_int(4));
+        storage.set(FieldChannel::CarbonDioxide, 0, 0, Fx::from_int(6));
+        storage.set(FieldChannel::Signal, 0, 0, Fx::from_int(9));
+
+        let nutrients_raw = Fx::from_int(2).raw() as i64 + Fx::from_raw(-Fx::ONE_RAW).raw() as i64;
+        assert_eq!(storage.total_raw(FieldChannel::Nutrients), nutrients_raw);
+        assert_eq!(
+            storage.total_raw_matter(),
+            nutrients_raw
+                + Fx::from_int(3).raw() as i64
+                + Fx::from_int(4).raw() as i64
+                + Fx::from_int(6).raw() as i64
+        );
+
+        // Subset totals are indexed by channel index and zero elsewhere.
+        let subset = storage.totals_raw_for(&[
+            FieldChannel::Signal,
+            FieldChannel::Nutrients,
+            FieldChannel::Nutrients,
+        ]);
+        assert_eq!(subset[FieldChannel::Nutrients.index()], nutrients_raw);
+        assert_eq!(
+            subset[FieldChannel::Signal.index()],
+            Fx::from_int(9).raw() as i64
+        );
+        for channel in FieldChannel::ALL {
+            if channel != FieldChannel::Nutrients && channel != FieldChannel::Signal {
+                assert_eq!(subset[channel.index()], 0);
+            }
+        }
+        // Order and duplicates in the filter do not affect the result.
+        let reversed = storage.totals_raw_for(&[FieldChannel::Nutrients, FieldChannel::Signal]);
+        assert_eq!(subset, reversed);
+
+        let matter = storage.totals_raw_for(&FieldChannel::MATTER_CHANNELS);
+        assert_eq!(matter.iter().sum::<i64>(), storage.total_raw_matter());
+        for channel in FieldChannel::NON_MATTER_CHANNELS {
+            assert_eq!(matter[channel.index()], 0);
+        }
+    }
+
+    #[test]
     fn resize_preserves_overlap_and_resets_next() {
         let mut storage = FieldStorage::new(2, 2).unwrap();
         storage.set(FieldChannel::Temperature, 0, 0, Fx::from_int(1));
@@ -612,6 +841,21 @@ mod tests {
         );
         assert_eq!(storage.get_next(FieldChannel::Temperature, 2, 0), Fx::ZERO);
         assert_eq!(storage.resize(0, 1), Err(FieldError::ZeroDimensions));
+    }
+
+    #[test]
+    fn flow_field_max_abs_component_covers_both_axes() {
+        let mut flow = FlowField::new(2, 2).unwrap();
+        assert_eq!(flow.max_abs_component(), Fx::ZERO);
+        flow.set(0, 0, Vec2::new(Fx::from_ratio(-3, 2), Fx::HALF));
+        flow.set(1, 0, Vec2::new(Fx::from_ratio(1, 4), Fx::from_ratio(7, 4)));
+        flow.set(0, 1, Vec2::new(Fx::ONE, Fx::NEG_ONE));
+        assert_eq!(flow.max_abs_component(), Fx::from_ratio(7, 4));
+        flow.set(1, 1, Vec2::new(Fx::ZERO, Fx::from_int(-5)));
+        assert_eq!(flow.max_abs_component(), Fx::from_int(5));
+        // Saturation avoids overflow on the most negative fixed-point value.
+        flow.set(0, 0, Vec2::new(Fx::MIN, Fx::ZERO));
+        assert_eq!(flow.max_abs_component(), Fx::MAX);
     }
 
     #[test]

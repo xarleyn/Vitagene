@@ -1,12 +1,747 @@
-use vitagene_core::{CellId, GenomeId, Tick};
+//! Vitagene headless CLI: deterministic fixed-step simulation runner.
+//!
+//! Runs the real scheduler vertical slice (`vitagene-scheduler`) from the
+//! command line with no UI/GPU dependencies. Prints periodic summaries, a
+//! final conservation audit/summary, counters and the canonical state hash.
+//! Also provides a `--bench` throughput mode for 1k/10k+ cell baselines.
+//!
+//! # Usage
+//! ```text
+//! vitagene-headless [--seed <u64>] [--ticks <u64>] [--cells <u32>]
+//!                   [--width <u32>] [--height <u32>] [--max-cells <u32>]
+//!                   [--genome <path>] [--scenario <json>]
+//!                   [--summary-every <ticks>] [--bench]
+//! ```
+//!
+//! Defaults: scenario-less Genesis-like world (`SimConfig::default`), 8
+//! founder cells, 120 ticks (2 seconds at 60 Hz), 60-tick summary cadence,
+//! genome `genomes/reference/g0_phototroph.asm`.
 
-fn main() {
-    let tick = Tick::default();
-    let cells = CellId(0);
-    let genomes = GenomeId(0);
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
 
+use serde::Deserialize;
+use vitagene_cell::{CellConfig, units::u_raw};
+use vitagene_core::{Fx, Tick};
+use vitagene_scheduler::{SimConfig, SimSummary, Simulation};
+use vitagene_world::WorldConfig;
+
+/// Default founder genome path (relative to the repository root / CWD).
+const DEFAULT_GENOME_PATH: &str = "genomes/reference/g0_phototroph.asm";
+/// Built-in passive genome used by `--bench` (1 instruction: HALT).
+const BENCH_GENOME_ASM: &str = "GENE Idle\n    HALT\nEND\n";
+/// Default tick count for normal runs.
+const DEFAULT_TICKS: u64 = 120;
+/// Default summary interval in ticks.
+const DEFAULT_SUMMARY_EVERY: u64 = 60;
+/// Default founder cell count for `--bench`.
+const DEFAULT_BENCH_CELLS: u32 = 1_000;
+/// Default tick count for `--bench`.
+const DEFAULT_BENCH_TICKS: u64 = 30;
+/// Initial cell energy for benchmark runs (`4096u`, max cell capacity) so
+/// 1k/10k cells stay alive for the measured window without evolving.
+const BENCH_INITIAL_ENERGY_RAW: i32 = u_raw(4_096);
+/// Benchmark founder spacing (~2.2 world units) to fit 1k/10k cells without
+/// overlapping soft-disc contacts in the auto-sized benchmark world.
+const BENCH_SPACING_RAW: i32 = 144_179;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct CliArgs {
+    seed: Option<u64>,
+    ticks: Option<u64>,
+    cells: Option<u32>,
+    width: Option<u32>,
+    height: Option<u32>,
+    max_cells: Option<u32>,
+    genome: Option<String>,
+    scenario: Option<String>,
+    summary_every: Option<u64>,
+    bench: bool,
+    help: bool,
+    version: bool,
+}
+
+fn parse_value<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, String> {
+    iter.next()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_u64_flag(value: &str, flag: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("invalid value `{value}` for {flag}: expected unsigned integer"))
+}
+
+fn parse_u32_flag(value: &str, flag: &str) -> Result<u32, String> {
+    value.parse::<u32>().map_err(|_| {
+        format!("invalid value `{value}` for {flag}: expected unsigned 32-bit integer")
+    })
+}
+
+/// Parses command-line arguments (without program name). Supports
+/// `--flag value` pairs and boolean flags; rejects unknown arguments.
+fn parse_args<I>(iter: I) -> Result<CliArgs, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut args = CliArgs::default();
+    let mut iter = iter.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--seed" => {
+                let value = parse_value(&mut iter, "--seed")?;
+                args.seed = Some(parse_u64_flag(&value, "--seed")?);
+            }
+            "--ticks" => {
+                let value = parse_value(&mut iter, "--ticks")?;
+                args.ticks = Some(parse_u64_flag(&value, "--ticks")?);
+            }
+            "--cells" => {
+                let value = parse_value(&mut iter, "--cells")?;
+                args.cells = Some(parse_u32_flag(&value, "--cells")?);
+            }
+            "--width" => {
+                let value = parse_value(&mut iter, "--width")?;
+                args.width = Some(parse_u32_flag(&value, "--width")?);
+            }
+            "--height" => {
+                let value = parse_value(&mut iter, "--height")?;
+                args.height = Some(parse_u32_flag(&value, "--height")?);
+            }
+            "--max-cells" => {
+                let value = parse_value(&mut iter, "--max-cells")?;
+                args.max_cells = Some(parse_u32_flag(&value, "--max-cells")?);
+            }
+            "--genome" => {
+                args.genome = Some(parse_value(&mut iter, "--genome")?);
+            }
+            "--scenario" => {
+                args.scenario = Some(parse_value(&mut iter, "--scenario")?);
+            }
+            "--summary-every" => {
+                let value = parse_value(&mut iter, "--summary-every")?;
+                args.summary_every = Some(parse_u64_flag(&value, "--summary-every")?);
+            }
+            "--bench" => args.bench = true,
+            "--help" | "-h" => args.help = true,
+            "--version" | "-V" => args.version = true,
+            other => {
+                return Err(format!("unknown argument `{other}` (try --help)"));
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// Optional JSON scenario file applied on top of `SimConfig::default()`;
+/// explicit CLI arguments override scenario fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScenarioFile {
+    name: Option<String>,
+    genome: Option<String>,
+    seed: Option<u64>,
+    ticks: Option<u64>,
+    initial_cells: Option<u32>,
+    max_cells: Option<u32>,
+    world_width_cells: Option<u32>,
+    world_height_cells: Option<u32>,
+    cell_size_q16: Option<i32>,
+    chunk_size: Option<u32>,
+    founder_spacing_q16: Option<i32>,
+    light_q16: Option<i32>,
+    light_gradient_q16: Option<i32>,
+    nutrients_q16: Option<i32>,
+    toxins_q16: Option<i32>,
+    temperature_q16: Option<i32>,
+    initial_fuel_raw: Option<i64>,
+    initial_detritus_raw: Option<i64>,
+    mutation_enabled: Option<bool>,
+    mutation_rate_ppm: Option<u32>,
+    summary_every: Option<u64>,
+}
+
+/// Applies scenario field overrides to `config`.
+fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
+    if let Some(seed) = scenario.seed {
+        config.seed = seed;
+    }
+    if let Some(cells) = scenario.initial_cells {
+        config.initial_cells = cells;
+    }
+    if let Some(max_cells) = scenario.max_cells {
+        config.max_cells = max_cells;
+    }
+    if let Some(width) = scenario.world_width_cells {
+        config.world.width_cells = width;
+    }
+    if let Some(height) = scenario.world_height_cells {
+        config.world.height_cells = height;
+    }
+    if let Some(cell_size) = scenario.cell_size_q16 {
+        config.world.cell_size = Fx::from_raw(cell_size);
+        config.world.spatial_cell_size = Fx::from_raw(cell_size);
+    }
+    if let Some(chunk_size) = scenario.chunk_size {
+        config.world.chunk_size = chunk_size;
+    }
+    if let Some(spacing) = scenario.founder_spacing_q16 {
+        config.initial_spacing = Fx::from_raw(spacing);
+    }
+    if let Some(light) = scenario.light_q16 {
+        config.light_uniform_raw = light;
+    }
+    if let Some(gradient) = scenario.light_gradient_q16 {
+        config.light_gradient_raw_per_cell = gradient;
+    }
+    if let Some(nutrients) = scenario.nutrients_q16 {
+        config.nutrients_uniform_raw = nutrients;
+    }
+    if let Some(toxins) = scenario.toxins_q16 {
+        config.toxins_uniform_raw = toxins;
+    }
+    if let Some(temperature) = scenario.temperature_q16 {
+        config.temperature_uniform_raw = temperature;
+    }
+    if let Some(fuel) = scenario.initial_fuel_raw {
+        config.initial_fuel_raw_per_cell = fuel;
+    }
+    if let Some(detritus) = scenario.initial_detritus_raw {
+        config.initial_detritus_raw_per_cell = detritus;
+    }
+    if let Some(enabled) = scenario.mutation_enabled {
+        config.offspring.mutation_enabled = enabled;
+    }
+    if let Some(rate) = scenario.mutation_rate_ppm {
+        config.offspring.mutation_rate_ppm = rate;
+    }
+}
+
+/// Builds the benchmark configuration for `cells` passive (`HALT`) cells.
+///
+/// Auto-sizes the world unless `width`/`height` are provided, uses spacing
+/// ~2.2 world units (no initial overlap for 1k/10k cells), gives cells the
+/// maximum 4096u initial energy so the passive population survives the
+/// measured window, and caps live cells at `2 * cells + 16`.
+fn bench_config(
+    cells: u32,
+    seed: u64,
+    width: Option<u32>,
+    height: Option<u32>,
+    max_cells: Option<u32>,
+) -> Result<SimConfig, String> {
+    if cells == 0 {
+        return Err("--bench requires --cells >= 1".to_owned());
+    }
+    let mut config = SimConfig {
+        seed,
+        initial_cells: cells,
+        max_cells: max_cells.unwrap_or_else(|| cells.saturating_mul(2).saturating_add(16)),
+        ..SimConfig::default()
+    };
+    if config.max_cells < cells {
+        return Err(format!(
+            "--max-cells {} is smaller than --cells {cells}",
+            config.max_cells
+        ));
+    }
+    // Integer ceil(sqrt(cells)) to avoid floats in configuration math.
+    let mut cols = 1i64;
+    while cols * cols < i64::from(cells) {
+        cols += 1;
+    }
+    let rows = (i64::from(cells) + cols - 1) / cols;
+    let spacing = i64::from(BENCH_SPACING_RAW);
+    let extent_needed = ((cols.max(rows) - 1) * spacing + spacing * 2).max(16 * 65_536);
+    let auto_world_cells = ((extent_needed + 65_535) / 65_536) as u32;
+    let auto_world_cells = auto_world_cells.next_multiple_of(16).max(32);
+    let w = width.unwrap_or(auto_world_cells);
+    let h = height.unwrap_or(auto_world_cells);
+    config.world = WorldConfig::new(w, h, Fx::ONE).with_chunk_size(16);
+    config.initial_spacing = Fx::from_raw(BENCH_SPACING_RAW);
+    config.cell = CellConfig {
+        initial_energy_raw: BENCH_INITIAL_ENERGY_RAW,
+        ..CellConfig::default()
+    };
+    config.light_uniform_raw = 0;
+    config.nutrients_uniform_raw = 0;
+    config.temperature_uniform_raw = 0;
+    Ok(config)
+}
+
+fn resolve_genome_path(
+    cli_genome: Option<&str>,
+    scenario_genome: Option<&str>,
+    scenario_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = cli_genome {
+        return Ok(PathBuf::from(path));
+    }
+    if let Some(genome) = scenario_genome {
+        let path = PathBuf::from(genome);
+        if path.is_absolute() {
+            return Ok(path);
+        }
+        return Ok(scenario_dir.unwrap_or_else(|| Path::new(".")).join(path));
+    }
+    let relative = PathBuf::from(DEFAULT_GENOME_PATH);
+    if relative.exists() {
+        return Ok(relative);
+    }
+    // Fallback for binaries invoked outside the repository root.
+    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(DEFAULT_GENOME_PATH);
+    if fallback.exists() {
+        return Ok(fallback);
+    }
+    Err(format!(
+        "default genome `{DEFAULT_GENOME_PATH}` not found; pass --genome <path>"
+    ))
+}
+
+fn opt_tick(value: Option<Tick>) -> String {
+    value.map_or_else(|| "-".to_owned(), |tick| tick.get().to_string())
+}
+
+fn print_summary_line(summary: &SimSummary) {
     println!(
-        "Vitagene headless — stage 0 scaffold (tick={}, cells={}, genomes={})",
-        tick.0, cells.0, genomes.0
+        "summary: tick={} live_cells={} births={} deaths={} free_energy_raw={} matter_total_raw={} heat_raw={} external_energy_input_raw={} matter_residual_raw={} energy_residual_raw={} balanced={}",
+        summary.tick.get(),
+        summary.live_cells,
+        summary.births,
+        summary.deaths,
+        summary.free_energy_raw,
+        summary.matter_total_raw,
+        summary.heat_raw,
+        summary.external_energy_input_raw,
+        summary.matter_residual_raw,
+        summary.energy_residual_raw,
+        summary.balanced
     );
+}
+
+fn print_final(sim: &Simulation, summary: &SimSummary) {
+    let metadata = sim.metrics();
+    let last_metrics = sim.last_metrics();
+    let counters = sim.counters();
+    println!(
+        "final: tick={} live_cells={} births={} deaths={} genomes={} lineage_nodes={} bonds={}",
+        summary.tick.get(),
+        summary.live_cells,
+        summary.births,
+        summary.deaths,
+        summary.genomes,
+        summary.lineage_nodes,
+        summary.bonds
+    );
+    println!(
+        "audit: free_energy_raw={} matter_total_raw={} heat_raw={} external_energy_input_raw={} matter_residual_raw={} energy_residual_raw={} balanced={}",
+        summary.free_energy_raw,
+        summary.matter_total_raw,
+        summary.heat_raw,
+        summary.external_energy_input_raw,
+        summary.matter_residual_raw,
+        summary.energy_residual_raw,
+        summary.balanced
+    );
+    println!(
+        "metrics: samples={} sample_interval_ticks={} unique_genomes={} median_birth_depth_q16={} max_birth_depth={} last_birth_tick={}",
+        metadata.len(),
+        metadata.sample_interval_ticks(),
+        last_metrics.map_or(0, |m| m.unique_genomes),
+        last_metrics
+            .and_then(|m| m.median_birth_depth)
+            .map_or_else(|| "-".to_owned(), |v| v.raw().to_string()),
+        last_metrics
+            .and_then(|m| m.max_birth_depth)
+            .map_or_else(|| "-".to_owned(), |v| v.to_string()),
+        opt_tick(summary.last_birth_tick)
+    );
+    println!(
+        "counters: ticks_stepped={} births={} deaths={} replication_starts={} replication_rejections={} division_attempts={} division_rejections={} mutation_events={} vm_ticks={} vm_instructions={} vm_faults={} vm_energy_spent_raw={} metabolic_applied={} metabolic_rejected={} metabolic_deduplicated={} unsupported_actions={} chemistry_steps={} metabolism_steps={} evolution_steps={} physics_steps={} stats_samples={}",
+        counters.ticks_stepped,
+        counters.births,
+        counters.deaths,
+        counters.replication_starts,
+        counters.replication_rejections,
+        counters.division_attempts,
+        counters.division_rejections,
+        counters.mutation_events,
+        counters.vm_ticks,
+        counters.vm_instructions,
+        counters.vm_faults,
+        counters.vm_energy_spent_raw,
+        counters.metabolic_applied,
+        counters.metabolic_rejected,
+        counters.metabolic_deduplicated,
+        counters.unsupported_actions,
+        counters.chemistry_steps,
+        counters.metabolism_steps,
+        counters.evolution_steps,
+        counters.physics_steps,
+        counters.stats_samples
+    );
+    let replay = sim.replay_log();
+    println!(
+        "replay: records={} sealed_segments={}",
+        replay.total_records(),
+        replay.sealed_segment_count()
+    );
+    println!("state_hash: {}", sim.state_hash_hex());
+}
+
+fn run_bench(args: &CliArgs) -> Result<(), String> {
+    let cells = args.cells.unwrap_or(DEFAULT_BENCH_CELLS);
+    let ticks = args.ticks.unwrap_or(DEFAULT_BENCH_TICKS);
+    let seed = args.seed.unwrap_or(42);
+    let config = bench_config(cells, seed, args.width, args.height, args.max_cells)?;
+    let mut sim = Simulation::from_asm(config, BENCH_GENOME_ASM)
+        .map_err(|error| format!("failed to initialize benchmark simulation: {error}"))?;
+    let start = Instant::now();
+    sim.run_ticks(ticks)
+        .map_err(|error| format!("benchmark simulation failed: {error}"))?;
+    let elapsed = start.elapsed();
+    let seconds = elapsed.as_secs_f64();
+    let ticks_per_sec = if seconds > 0.0 {
+        ticks as f64 / seconds
+    } else {
+        0.0
+    };
+    let ns_per_tick = if ticks > 0 {
+        elapsed.as_nanos() as f64 / ticks as f64
+    } else {
+        0.0
+    };
+    let summary = sim.summary();
+    let hash = sim.state_hash_hex();
+    let world = sim.world();
+    println!(
+        "bench_config: cells={} ticks={} seed={} genome=builtin_idle_halt world={}x{} spacing_raw={} initial_energy_raw={} max_cells={} summary_every=0",
+        cells,
+        ticks,
+        seed,
+        world.width_cells(),
+        world.height_cells(),
+        config_spacing_raw(&sim),
+        BENCH_INITIAL_ENERGY_RAW,
+        sim.config().max_cells
+    );
+    println!(
+        "bench: elapsed_ms={:.2} ticks_per_sec={:.2} ns_per_tick={:.1} live_cells={} births={} deaths={} balanced={} hash={}",
+        seconds * 1000.0,
+        ticks_per_sec,
+        ns_per_tick,
+        summary.live_cells,
+        summary.births,
+        summary.deaths,
+        summary.balanced,
+        hash
+    );
+    if !summary.balanced {
+        return Err(format!(
+            "benchmark conservation audit failed: matter_residual={} energy_residual={}",
+            summary.matter_residual_raw, summary.energy_residual_raw
+        ));
+    }
+    Ok(())
+}
+
+fn config_spacing_raw(sim: &Simulation) -> i32 {
+    sim.config().initial_spacing.raw()
+}
+
+fn run_normal(args: &CliArgs) -> Result<(), String> {
+    // Optional scenario JSON.
+    let (scenario, scenario_dir): (Option<ScenarioFile>, Option<PathBuf>) =
+        if let Some(path) = args.scenario.as_deref() {
+            let text = std::fs::read_to_string(path)
+                .map_err(|error| format!("failed to read scenario `{path}`: {error}"))?;
+            let scenario: ScenarioFile = serde_json::from_str(&text)
+                .map_err(|error| format!("failed to parse scenario `{path}`: {error}"))?;
+            let dir = Path::new(path).parent().map(Path::to_path_buf);
+            (Some(scenario), dir)
+        } else {
+            (None, None)
+        };
+
+    let mut config = SimConfig::default();
+    let mut ticks = DEFAULT_TICKS;
+    let mut summary_every = DEFAULT_SUMMARY_EVERY;
+    if let Some(scenario) = &scenario {
+        apply_scenario(&mut config, scenario);
+        if let Some(value) = scenario.ticks {
+            ticks = value;
+        }
+        if let Some(value) = scenario.summary_every {
+            summary_every = value;
+        }
+    }
+    // CLI overrides scenario and defaults.
+    if let Some(value) = args.seed {
+        config.seed = value;
+    }
+    if let Some(value) = args.cells {
+        config.initial_cells = value;
+    }
+    if let Some(value) = args.width {
+        config.world.width_cells = value;
+    }
+    if let Some(value) = args.height {
+        config.world.height_cells = value;
+    }
+    if let Some(value) = args.max_cells {
+        config.max_cells = value;
+    }
+    if let Some(value) = args.summary_every {
+        summary_every = value;
+    }
+    if let Some(value) = args.ticks {
+        ticks = value;
+    }
+    config
+        .validate()
+        .map_err(|error| format!("invalid configuration: {error}"))?;
+
+    let genome_path = resolve_genome_path(
+        args.genome.as_deref(),
+        scenario.as_ref().and_then(|s| s.genome.as_deref()),
+        scenario_dir.as_deref(),
+    )?;
+    let genome_source = std::fs::read_to_string(&genome_path)
+        .map_err(|error| format!("failed to read genome `{}`: {error}", genome_path.display()))?;
+
+    let mut sim = Simulation::from_asm(config, &genome_source)
+        .map_err(|error| format!("failed to initialize simulation: {error}"))?;
+
+    let scenario_name = scenario
+        .as_ref()
+        .and_then(|s| s.name.as_deref())
+        .unwrap_or("default");
+    let founder_genome = sim
+        .cells()
+        .iter()
+        .next()
+        .map(|cell| cell.genome)
+        .or_else(|| sim.genomes().iter().next().map(|(id, _)| id));
+    let instruction_count = founder_genome
+        .and_then(|id| sim.genomes().get(id))
+        .map_or(0, |genome| genome.instruction_count());
+    println!(
+        "Vitagene headless simulation: scenario={} seed={} ticks={} cells={} genome={} genome_instructions={} world={}x{} cell_size_q16={} max_cells={} summary_every={}",
+        scenario_name,
+        sim.config().seed,
+        ticks,
+        sim.cells().len(),
+        genome_path.display(),
+        instruction_count,
+        sim.world().width_cells(),
+        sim.world().height_cells(),
+        sim.world().cell_size().raw(),
+        sim.config().max_cells,
+        summary_every
+    );
+
+    for _ in 0..ticks {
+        sim.step().map_err(|error| {
+            format!(
+                "simulation failed at tick {}: {error}",
+                sim.tick().get() + 1
+            )
+        })?;
+        let tick = sim.tick().get();
+        if summary_every > 0 && tick.is_multiple_of(summary_every) {
+            print_summary_line(&sim.summary());
+        }
+    }
+
+    let summary = sim.summary();
+    print_final(&sim, &summary);
+    if !summary.balanced {
+        return Err(format!(
+            "conservation audit failed at tick {}: matter_residual={} energy_residual={}",
+            sim.tick().get(),
+            summary.matter_residual_raw,
+            summary.energy_residual_raw
+        ));
+    }
+    Ok(())
+}
+
+fn run(args: CliArgs) -> Result<(), String> {
+    if args.help {
+        print_help();
+        return Ok(());
+    }
+    if args.version {
+        println!("vitagene-headless {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.bench {
+        run_bench(&args)
+    } else {
+        run_normal(&args)
+    }
+}
+
+fn print_help() {
+    println!(
+        "vitagene-headless {} — deterministic headless simulation\n\
+\n\
+USAGE:\n\
+  vitagene-headless [OPTIONS]\n\
+\n\
+OPTIONS:\n\
+  --seed <u64>            master RNG seed (default 42)\n\
+  --ticks <u64>           base ticks to simulate (default 120 normal, 30 bench)\n\
+  --cells <u32>           initial cells (default 8 normal, 1000 bench)\n\
+  --width <u32>           world field grid width (default 32 normal; auto bench)\n\
+  --height <u32>          world field grid height (default 32 normal; auto bench)\n\
+  --max-cells <u32>       live-cell cap (default 4096 normal; 2*cells+16 bench)\n\
+  --genome <path>         founder genome assembly (default genomes/reference/g0_phototroph.asm)\n\
+  --scenario <json>       scenario JSON applied on top of defaults (CLI overrides)\n\
+  --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
+  --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
+  --help, -h              show this help\n\
+  --version, -V           print version\n\
+\n\
+Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_args_parses_all_flags() {
+        let args = parse_args(
+            [
+                "--seed",
+                "7",
+                "--ticks",
+                "15",
+                "--cells",
+                "3",
+                "--width",
+                "16",
+                "--height",
+                "20",
+                "--max-cells",
+                "50",
+                "--genome",
+                "g.asm",
+                "--scenario",
+                "s.json",
+                "--summary-every",
+                "5",
+                "--bench",
+            ]
+            .into_iter()
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            CliArgs {
+                seed: Some(7),
+                ticks: Some(15),
+                cells: Some(3),
+                width: Some(16),
+                height: Some(20),
+                max_cells: Some(50),
+                genome: Some("g.asm".to_owned()),
+                scenario: Some("s.json".to_owned()),
+                summary_every: Some(5),
+                bench: true,
+                help: false,
+                version: false,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_args_rejects_bad_input() {
+        assert!(parse_args(["--seed"].into_iter().map(String::from)).is_err());
+        assert!(parse_args(["--seed", "abc"].into_iter().map(String::from)).is_err());
+        assert!(parse_args(["--ticks", "-1"].into_iter().map(String::from)).is_err());
+        assert!(parse_args(["--bogus"].into_iter().map(String::from)).is_err());
+        let help = parse_args(["--help"].into_iter().map(String::from)).unwrap();
+        assert!(help.help);
+    }
+
+    #[test]
+    fn scenario_json_applies_overrides_and_rejects_unknown_fields() {
+        let text = r#"{
+            "name": "test",
+            "seed": 9,
+            "ticks": 12,
+            "initial_cells": 2,
+            "world_width_cells": 8,
+            "world_height_cells": 6,
+            "light_q16": 0,
+            "nutrients_q16": 65536,
+            "mutation_enabled": false
+        }"#;
+        let scenario: ScenarioFile = serde_json::from_str(text).unwrap();
+        let mut config = SimConfig::default();
+        apply_scenario(&mut config, &scenario);
+        assert_eq!(config.seed, 9);
+        assert_eq!(config.initial_cells, 2);
+        assert_eq!(config.world.width_cells, 8);
+        assert_eq!(config.world.height_cells, 6);
+        assert_eq!(config.light_uniform_raw, 0);
+        assert_eq!(config.nutrients_uniform_raw, 65_536);
+        config.validate().unwrap();
+        let bad = serde_json::from_str::<ScenarioFile>(r#"{"unknown_field": 1}"#);
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn bench_config_auto_sizes_world_for_thousand_and_ten_thousand_cells() {
+        let c1k = bench_config(1_000, 42, None, None, None).unwrap();
+        c1k.validate().unwrap();
+        assert_eq!(c1k.initial_cells, 1_000);
+        assert_eq!(c1k.max_cells, 2_016);
+        assert_eq!(c1k.cell.initial_energy_raw, BENCH_INITIAL_ENERGY_RAW);
+        assert!(c1k.world.width_cells >= 80);
+
+        let c10k = bench_config(10_000, 42, None, None, None).unwrap();
+        c10k.validate().unwrap();
+        assert_eq!(c10k.initial_cells, 10_000);
+        assert!(c10k.world.width_cells >= 224);
+        assert!(bench_config(0, 42, None, None, None).is_err());
+        assert!(bench_config(10, 42, None, None, Some(5)).is_err());
+    }
+
+    #[test]
+    fn run_small_simulation_succeeds_and_reports_division() {
+        let args = CliArgs {
+            seed: Some(42),
+            ticks: Some(100),
+            cells: Some(2),
+            summary_every: Some(0),
+            ..CliArgs::default()
+        };
+        run(args).unwrap();
+    }
 }

@@ -1,0 +1,448 @@
+//! Canonical state hash for [`Simulation`] (BLAKE3-256).
+//!
+//! The hash is a deterministic, platform-independent byte serialization of
+//! authoritative state fed to BLAKE3. It covers:
+//! * format domain `"vitagene-sim-state-v1"` and key configuration scalars;
+//! * tick, scheduler counters, audit ledger accumulators, RNG stream states;
+//! * all world field current buffers (channel order), flow field, chemistry
+//!   cumulative sinks, organic fuel/detritus grids;
+//! * interned genomes sorted by `GenomeId` (id + canonical bytes);
+//! * cells sorted by `CellId` (all pools/state/lifecycle/bond slots);
+//! * per-cell VM states sorted by `CellId` (registers, memory, fuel, flags,
+//!   faults, epigenome, tick);
+//! * pending metabolic action envelopes and division requests;
+//! * physics bodies sorted by `CellId` (pos/vel/radius/mass/remainders) and
+//!   bonds sorted by `BondId`;
+//! * component tracker cell→organism mapping and next organism id;
+//! * lineage records in canonical `(birth_depth, genome_id)` order.
+//!
+//! Derived analytics rows and the replay journal are intentionally excluded.
+//! Any two runs with the same seed, configuration and external inputs produce
+//! identical hashes at every tick boundary.
+
+use vitagene_cell::LifecycleState;
+use vitagene_core::{Fx, Tick};
+use vitagene_genevm::VmState;
+use vitagene_physics::PhysicsBody;
+use vitagene_replay::Phase;
+
+use crate::actions::encode_envelope;
+use crate::audit::SimCounters;
+use crate::sim::Simulation;
+
+fn put_u8(h: &mut blake3::Hasher, value: u8) {
+    h.update(&[value]);
+}
+
+fn put_bool(h: &mut blake3::Hasher, value: bool) {
+    put_u8(h, u8::from(value));
+}
+
+fn put_u16(h: &mut blake3::Hasher, value: u16) {
+    h.update(&value.to_le_bytes());
+}
+
+fn put_u32(h: &mut blake3::Hasher, value: u32) {
+    h.update(&value.to_le_bytes());
+}
+
+fn put_u64(h: &mut blake3::Hasher, value: u64) {
+    h.update(&value.to_le_bytes());
+}
+
+fn put_i32(h: &mut blake3::Hasher, value: i32) {
+    h.update(&value.to_le_bytes());
+}
+
+fn put_i64(h: &mut blake3::Hasher, value: i64) {
+    h.update(&value.to_le_bytes());
+}
+
+fn put_bytes(h: &mut blake3::Hasher, bytes: &[u8]) {
+    put_u64(h, bytes.len() as u64);
+    h.update(bytes);
+}
+
+fn put_str(h: &mut blake3::Hasher, text: &str) {
+    put_bytes(h, text.as_bytes());
+}
+
+fn put_option_u64(h: &mut blake3::Hasher, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            put_u8(h, 1);
+            put_u64(h, v);
+        }
+        None => put_u8(h, 0),
+    }
+}
+
+fn put_option_tick(h: &mut blake3::Hasher, value: Option<Tick>) {
+    put_option_u64(h, value.map(Tick::get));
+}
+
+fn put_fx(h: &mut blake3::Hasher, value: Fx) {
+    put_i32(h, value.raw());
+}
+
+fn put_vec2(h: &mut blake3::Hasher, value: vitagene_core::Vec2) {
+    put_i32(h, value.x.raw());
+    put_i32(h, value.y.raw());
+}
+
+fn put_lifecycle(h: &mut blake3::Hasher, lifecycle: &LifecycleState) {
+    match lifecycle {
+        LifecycleState::Active => put_u8(h, 0),
+        LifecycleState::Replicating {
+            started_tick,
+            genome_len_instructions,
+            duration_ticks,
+            elapsed_ticks,
+            reserved_b_raw,
+            reserved_m_raw,
+        } => {
+            put_u8(h, 1);
+            put_u64(h, started_tick.get());
+            put_u32(h, *genome_len_instructions);
+            put_u32(h, *duration_ticks);
+            put_u32(h, *elapsed_ticks);
+            put_i32(h, *reserved_b_raw);
+            put_i32(h, *reserved_m_raw);
+        }
+        LifecycleState::ReadyToDivide {
+            started_tick,
+            ready_tick,
+            expires_tick,
+            genome_len_instructions,
+            duration_ticks,
+            reserved_b_raw,
+            reserved_m_raw,
+        } => {
+            put_u8(h, 2);
+            put_u64(h, started_tick.get());
+            put_u64(h, ready_tick.get());
+            put_u64(h, expires_tick.get());
+            put_u32(h, *genome_len_instructions);
+            put_u32(h, *duration_ticks);
+            put_i32(h, *reserved_b_raw);
+            put_i32(h, *reserved_m_raw);
+        }
+        LifecycleState::Dead { cause } => {
+            put_u8(h, 3);
+            put_str(h, cause.name());
+        }
+    }
+}
+
+fn put_vm_state(h: &mut blake3::Hasher, state: &VmState) {
+    for reg in &state.registers {
+        put_i32(h, *reg);
+    }
+    put_bytes(h, &state.memory);
+    put_u32(h, state.ip);
+    put_u16(h, state.active_gene);
+    put_i32(h, state.fuel);
+    put_bool(h, state.flags.eq);
+    put_bool(h, state.flags.lt);
+    put_bool(h, state.flags.gt);
+    put_u32(h, state.faults);
+    match state.last_fault {
+        Some(kind) => {
+            put_u8(h, 1);
+            put_str(h, kind.name());
+        }
+        None => put_u8(h, 0),
+    }
+    put_bool(h, state.halted);
+    put_u64(h, state.epigenome.active.len() as u64);
+    for active in &state.epigenome.active {
+        put_bool(h, *active);
+    }
+    put_u64(h, state.tick);
+}
+
+fn put_counters(h: &mut blake3::Hasher, counters: &SimCounters) {
+    put_u64(h, counters.ticks_stepped);
+    put_u64(h, counters.births);
+    put_u64(h, counters.deaths);
+    put_u64(h, counters.replication_starts);
+    put_u64(h, counters.replication_rejections);
+    put_u64(h, counters.division_attempts);
+    put_u64(h, counters.division_rejections);
+    put_u64(h, counters.mutation_events);
+    put_option_tick(h, counters.last_birth_tick);
+    put_option_tick(h, counters.last_death_tick);
+    put_u64(h, counters.vm_ticks);
+    put_u64(h, counters.vm_instructions);
+    put_u64(h, counters.vm_faults);
+    put_i64(h, counters.vm_energy_spent_raw);
+    put_u64(h, counters.action_envelopes);
+    put_u64(h, counters.action_rejected);
+    put_i64(h, counters.replication_energy_spent_raw);
+    put_i64(h, counters.division_energy_spent_raw);
+    put_i64(h, counters.maintenance_paid_raw);
+    put_u64(h, counters.metabolic_applied);
+    put_u64(h, counters.metabolic_rejected);
+    put_u64(h, counters.metabolic_deduplicated);
+    put_u64(h, counters.unsupported_actions);
+    put_u64(h, counters.chemistry_steps);
+    put_u64(h, counters.metabolism_steps);
+    put_u64(h, counters.evolution_steps);
+    put_u64(h, counters.physics_steps);
+    put_u64(h, counters.stats_samples);
+    put_i64(h, counters.physics_heat_raw);
+}
+
+fn put_body(h: &mut blake3::Hasher, body: &PhysicsBody) {
+    put_u64(h, body.id.raw());
+    put_vec2(h, body.pos);
+    put_vec2(h, body.vel);
+    put_fx(h, body.radius);
+    put_fx(h, body.mass);
+    put_bool(h, body.alive);
+    put_u32(h, body.remainders.pos_x);
+    put_u32(h, body.remainders.pos_y);
+    put_u32(h, body.remainders.vel_x);
+    put_u32(h, body.remainders.vel_y);
+}
+
+impl Simulation {
+    /// Computes the canonical BLAKE3-256 state hash for the committed tick.
+    pub fn state_hash(&self) -> [u8; 32] {
+        let mut h = blake3::Hasher::new();
+        h.update(b"vitagene-sim-state-v1");
+
+        let cfg = &self.config;
+        put_u64(&mut h, cfg.seed);
+        put_u32(&mut h, cfg.world.width_cells);
+        put_u32(&mut h, cfg.world.height_cells);
+        put_fx(&mut h, cfg.world.cell_size);
+        put_u32(&mut h, cfg.world.chunk_size);
+        put_u8(&mut h, u8::from(cfg.world.boundary.is_toroidal()));
+        put_fx(&mut h, cfg.world.spatial_cell_size);
+        put_u32(&mut h, cfg.initial_cells);
+        put_u32(&mut h, cfg.max_cells);
+        put_fx(&mut h, cfg.initial_spacing);
+        put_i32(&mut h, cfg.light_uniform_raw);
+        put_i32(&mut h, cfg.light_gradient_raw_per_cell);
+        put_i32(&mut h, cfg.nutrients_uniform_raw);
+        put_i32(&mut h, cfg.toxins_uniform_raw);
+        put_i32(&mut h, cfg.temperature_uniform_raw);
+        put_i64(&mut h, cfg.initial_fuel_raw_per_cell);
+        put_i64(&mut h, cfg.initial_detritus_raw_per_cell);
+        for rate in cfg.chemistry.diffusion_rates {
+            put_fx(&mut h, rate);
+        }
+        for rate in cfg.chemistry.decay_rates {
+            put_fx(&mut h, rate);
+        }
+        put_fx(&mut h, cfg.chemistry.advection_strength);
+        put_u32(&mut h, cfg.cadence.base_hz);
+        put_u32(&mut h, cfg.cadence.environment_hz);
+        put_u32(&mut h, cfg.cadence.perception_hz);
+        put_u32(&mut h, cfg.cadence.genevm_hz);
+        put_u32(&mut h, cfg.cadence.metabolism_hz);
+        put_u32(&mut h, cfg.cadence.physics_hz);
+        put_u32(&mut h, cfg.cadence.evolution_hz);
+        put_u32(&mut h, cfg.cadence.statistics_hz);
+        put_i32(&mut h, cfg.cell.initial_energy_raw);
+        put_i32(&mut h, cfg.cell.initial_biomass_raw);
+        put_i32(&mut h, cfg.cell.initial_membrane_raw);
+        put_i32(&mut h, cfg.cell.maintenance_cost_raw);
+        put_i32(&mut h, cfg.cell.replication_min_energy_raw);
+        put_i32(&mut h, cfg.cell.division_cost_raw);
+        put_i32(&mut h, cfg.cell.min_daughter_energy_raw);
+        put_u32(&mut h, cfg.vm.instructions_per_tick);
+        put_i32(&mut h, cfg.vm.gene_activation_base_cost);
+        put_i32(&mut h, cfg.vm.fault_cost);
+        for cost in cfg.vm.costs {
+            put_i32(&mut h, cost);
+        }
+        put_bool(&mut h, cfg.offspring.mutation_enabled);
+        put_u32(&mut h, cfg.offspring.mutation_rate_ppm);
+        put_fx(&mut h, cfg.physics.drag);
+        put_fx(&mut h, cfg.physics.contact_stiffness);
+
+        put_u64(&mut h, self.tick.get());
+        put_counters(&mut h, &self.counters);
+        put_i64(&mut h, self.initial_matter_raw);
+        put_i64(&mut h, self.initial_energy_pool_raw);
+        put_i64(&mut h, self.heat_raw);
+        put_i64(&mut h, self.external_energy_input_raw);
+        put_i64(&mut h, self.matter_decay_sink_raw);
+
+        // RNG streams (stateful Pcg32 states are authoritative).
+        put_u64(&mut h, self.stream_simulation.state());
+        put_u64(&mut h, self.stream_simulation.increment());
+        put_u64(&mut h, self.rng_mutation.state());
+        put_u64(&mut h, self.rng_mutation.increment());
+
+        // World scalar fields, flow field, chemistry sinks.
+        for channel in vitagene_world::FieldChannel::ALL {
+            let values = self.world.fields().current(channel);
+            put_u64(&mut h, values.len() as u64);
+            for value in values {
+                put_i32(&mut h, value.raw());
+            }
+        }
+        let flow = self.world.flow().data();
+        put_u64(&mut h, flow.len() as u64);
+        for value in flow {
+            put_vec2(&mut h, *value);
+        }
+        for sink in self.chemistry.cumulative_sinks_raw() {
+            put_i64(&mut h, *sink);
+        }
+        put_u64(&mut h, self.organic_fuel.len() as u64);
+        for value in &self.organic_fuel {
+            put_i64(&mut h, *value);
+        }
+        put_u64(&mut h, self.organic_detritus.len() as u64);
+        for value in &self.organic_detritus {
+            put_i64(&mut h, *value);
+        }
+
+        // Genome store sorted by GenomeId.
+        put_u64(&mut h, self.genomes.len() as u64);
+        for (id, bytes) in self.genomes.iter_bytes() {
+            put_u64(&mut h, id.raw());
+            put_bytes(&mut h, bytes);
+        }
+
+        // Cells sorted by CellId.
+        put_u64(&mut h, self.cells.len() as u64);
+        for cell in self.cells.iter() {
+            put_u64(&mut h, cell.id.raw());
+            put_u64(&mut h, cell.genome.raw());
+            put_vec2(&mut h, cell.position);
+            put_vec2(&mut h, cell.velocity);
+            put_fx(&mut h, cell.radius);
+            put_i32(&mut h, cell.energy_raw);
+            put_i32(&mut h, cell.n_raw);
+            put_i32(&mut h, cell.f_raw);
+            put_i32(&mut h, cell.b_raw);
+            put_i32(&mut h, cell.m_raw);
+            put_i32(&mut h, cell.d_raw);
+            put_i32(&mut h, cell.x_raw);
+            put_u64(&mut h, cell.age_ticks);
+            put_u64(&mut h, cell.birth_tick.get());
+            put_u32(&mut h, cell.birth_depth);
+            put_i32(&mut h, cell.membrane_integrity_raw);
+            put_i32(&mut h, cell.damage_raw);
+            put_i32(&mut h, cell.light_accumulator_raw);
+            put_bool(&mut h, cell.alive);
+            put_lifecycle(&mut h, &cell.lifecycle);
+            for slot in &cell.bond_slots {
+                put_option_u64(&mut h, slot.map(|bond| bond.raw()));
+            }
+        }
+
+        // Per-cell VM states sorted by CellId.
+        put_u64(&mut h, self.vm_states.len() as u64);
+        for (id, state) in &self.vm_states {
+            put_u64(&mut h, id.raw());
+            put_vm_state(&mut h, state);
+        }
+
+        // Pending metabolic envelopes sorted by CellId, FIFO within cell.
+        put_u64(&mut h, self.pending_metabolic.len() as u64);
+        for (id, list) in &self.pending_metabolic {
+            put_u64(&mut h, id.raw());
+            put_u32(&mut h, list.len() as u32);
+            for envelope in list {
+                let mut buffer = Vec::new();
+                encode_envelope(envelope, &mut buffer);
+                put_bytes(&mut h, &buffer);
+            }
+        }
+        put_u64(&mut h, self.divide_requests.len() as u64);
+        for id in &self.divide_requests {
+            put_u64(&mut h, id.raw());
+        }
+
+        // Physics bodies sorted by CellId.
+        let mut body_refs: Vec<&PhysicsBody> = self.bodies.iter().collect();
+        body_refs.sort_by_key(|body| body.id);
+        put_u64(&mut h, body_refs.len() as u64);
+        for body in body_refs {
+            put_body(&mut h, body);
+        }
+
+        // Bonds sorted by BondId (BondStore iterates in ascending order).
+        put_u64(&mut h, self.bonds.len() as u64);
+        for (bond_id, bond) in self.bonds.iter() {
+            put_u64(&mut h, bond_id.raw());
+            put_u64(&mut h, bond.cell_a.raw());
+            put_u64(&mut h, bond.cell_b.raw());
+            put_u8(&mut h, bond.slot_a);
+            put_u8(&mut h, bond.slot_b);
+            put_fx(&mut h, bond.rest_length);
+            put_fx(&mut h, bond.stiffness);
+            put_fx(&mut h, bond.damping);
+            put_u32(&mut h, bond.strain_ticks);
+        }
+
+        // Component tracker: derived organism mapping for live cells + allocator.
+        let mut organism_ids: Vec<(u64, u64)> = self
+            .cells
+            .iter()
+            .map(|cell| {
+                (
+                    cell.id.raw(),
+                    self.components
+                        .component_of(cell.id)
+                        .map(|organism| organism.raw())
+                        .unwrap_or(0),
+                )
+            })
+            .collect();
+        organism_ids.sort_unstable();
+        put_u64(&mut h, organism_ids.len() as u64);
+        for (cell, organism) in organism_ids {
+            put_u64(&mut h, cell);
+            put_u64(&mut h, organism);
+        }
+        put_u64(&mut h, self.components.next_organism_id_raw());
+
+        // Lineage records in canonical (birth_depth, genome_id) order.
+        let records = self.lineage.records_sorted();
+        put_u64(&mut h, records.len() as u64);
+        for record in records {
+            put_u64(&mut h, record.genome_id.raw());
+            put_u32(&mut h, record.parent_genome_ids.len() as u32);
+            for parent in &record.parent_genome_ids {
+                put_u64(&mut h, parent.raw());
+            }
+            put_str(&mut h, record.mutation_kind.as_str());
+            put_u64(&mut h, record.tick.get());
+            put_u64(&mut h, record.cell_id.raw());
+            put_u64(&mut h, record.lineage_id.raw());
+            put_u32(&mut h, record.birth_depth);
+            put_str(&mut h, record.fate.as_str());
+            match record.genome_digest {
+                Some(digest) => {
+                    put_u8(&mut h, 1);
+                    h.update(&digest);
+                }
+                None => put_u8(&mut h, 0),
+            }
+        }
+
+        // Phase tag sanity: pending envelopes always use Phase::TICK; include
+        // constant for domain separation of future phases.
+        put_u8(&mut h, Phase::TICK.code());
+
+        *h.finalize().as_bytes()
+    }
+
+    /// Lowercase hex encoding of [`Simulation::state_hash`] (64 chars).
+    pub fn state_hash_hex(&self) -> String {
+        use std::fmt::Write as _;
+        let bytes = self.state_hash();
+        let mut out = String::with_capacity(64);
+        for byte in bytes {
+            let _ = write!(out, "{byte:02x}");
+        }
+        out
+    }
+}

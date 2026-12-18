@@ -202,6 +202,15 @@ impl World {
         self.fields.totals_raw()
     }
 
+    /// Exact sum of all cells of the matter channels' current buffers in raw
+    /// Q16.16 units.
+    ///
+    /// Non-matter channels (`Light`, `Temperature`, `Signal`) are excluded per
+    /// ADR-0009.
+    pub fn field_total_matter_raw(&self) -> i64 {
+        self.fields.total_raw_matter()
+    }
+
     /// Swaps current and next buffers for all field channels.
     pub fn swap_field_buffers(&mut self) {
         self.fields.swap_buffers();
@@ -334,6 +343,12 @@ impl World {
     /// Mutable access to the flow field.
     pub fn flow_mut(&mut self) -> &mut FlowField {
         &mut self.flow
+    }
+
+    /// Maximum absolute flow component across all cells
+    /// (`max(|flow.x|, |flow.y|)`) in fixed-point flow units.
+    pub fn max_abs_flow_component(&self) -> Fx {
+        self.flow.max_abs_component()
     }
 
     /// Reads the flow vector at a cell.
@@ -517,6 +532,11 @@ mod tests {
             world.field_totals_raw()[FieldChannel::Nutrients.index()],
             9 * 2 * 65536
         );
+        world.fill_field(FieldChannel::Light, Fx::from_int(5));
+        world.fill_field(FieldChannel::Toxins, Fx::from_int(1));
+        assert_eq!(world.field_total_matter_raw(), 9 * (2 + 1) * 65536);
+        world.set_flow(0, 1, Vec2::new(Fx::NEG_ONE, Fx::from_ratio(3, 2)));
+        assert_eq!(world.max_abs_flow_component(), Fx::from_ratio(3, 2));
     }
 
     #[test]

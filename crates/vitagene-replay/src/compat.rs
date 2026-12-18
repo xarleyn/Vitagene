@@ -337,6 +337,110 @@ pub fn compare_state_hashes(
     StateHashComparison::Match
 }
 
+/// Types and helper for locating the first state-hash divergence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstDivergence {
+    /// Tick of the first differing check (or first missing check).
+    pub tick: Tick,
+    /// Expected state hash at that tick, if available.
+    pub expected_hash: Option<[u8; 32]>,
+    /// Actual state hash at that tick, if available.
+    pub actual_hash: Option<[u8; 32]>,
+    /// Optional caller-supplied phase label for diagnostics.
+    pub phase: Option<u16>,
+    /// Optional caller-supplied cell identifier for diagnostics.
+    pub cell_id: Option<u64>,
+    /// Optional caller-supplied field identifier for diagnostics.
+    pub field_id: Option<u16>,
+}
+
+impl FirstDivergence {
+    /// Creates a first-divergence report from two hash checks.
+    pub const fn from_checks(
+        tick: Tick,
+        expected_hash: Option<[u8; 32]>,
+        actual_hash: Option<[u8; 32]>,
+    ) -> Self {
+        Self {
+            tick,
+            expected_hash,
+            actual_hash,
+            phase: None,
+            cell_id: None,
+            field_id: None,
+        }
+    }
+
+    /// Attaches optional phase/cell/field context for UI/debug output.
+    pub const fn with_detail(
+        mut self,
+        phase: u16,
+        cell_id: Option<u64>,
+        field_id: Option<u16>,
+    ) -> Self {
+        self.phase = Some(phase);
+        self.cell_id = cell_id;
+        self.field_id = field_id;
+        self
+    }
+
+    /// Returns `true` when both sides had hashes and they differed.
+    pub fn is_hash_mismatch(&self) -> bool {
+        matches!(
+            (self.expected_hash, self.actual_hash),
+            (Some(expected), Some(actual)) if expected != actual
+        )
+    }
+}
+
+/// Finds the first divergence between two chronological hash-check streams.
+///
+/// Compares checks pairwise by index; the first tick mismatch, hash mismatch
+/// (including either side missing a check) returns a [`FirstDivergence`].
+/// Identical streams return `None`.
+pub fn find_first_divergence(
+    expected: &[StateHashCheck],
+    actual: &[StateHashCheck],
+) -> Option<FirstDivergence> {
+    let max_len = expected.len().max(actual.len());
+    for index in 0..max_len {
+        match (expected.get(index), actual.get(index)) {
+            (Some(expected_check), Some(actual_check)) => {
+                if expected_check.tick != actual_check.tick {
+                    return Some(FirstDivergence::from_checks(
+                        expected_check.tick.min(actual_check.tick),
+                        Some(expected_check.hash),
+                        Some(actual_check.hash),
+                    ));
+                }
+                if expected_check.hash != actual_check.hash {
+                    return Some(FirstDivergence::from_checks(
+                        expected_check.tick,
+                        Some(expected_check.hash),
+                        Some(actual_check.hash),
+                    ));
+                }
+            }
+            (Some(expected_check), None) => {
+                return Some(FirstDivergence::from_checks(
+                    expected_check.tick,
+                    Some(expected_check.hash),
+                    None,
+                ));
+            }
+            (None, Some(actual_check)) => {
+                return Some(FirstDivergence::from_checks(
+                    actual_check.tick,
+                    None,
+                    Some(actual_check.hash),
+                ));
+            }
+            (None, None) => break,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +574,51 @@ mod tests {
             }
         );
         assert!(!expected.compare(&tick_mismatch).is_match());
+    }
+
+    #[test]
+    fn find_first_divergence_reports_tick_and_hash_mismatch() {
+        let expected = [
+            StateHashCheck::new(Tick(1000), hash(1)),
+            StateHashCheck::new(Tick(2000), hash(2)),
+            StateHashCheck::new(Tick(3000), hash(3)),
+        ];
+        let actual = [
+            StateHashCheck::new(Tick(1000), hash(1)),
+            StateHashCheck::new(Tick(2000), hash(9)),
+            StateHashCheck::new(Tick(3000), hash(3)),
+        ];
+        let divergence = find_first_divergence(&expected, &actual).expect("divergence");
+        assert_eq!(divergence.tick, Tick(2000));
+        assert_eq!(divergence.expected_hash, Some(hash(2)));
+        assert_eq!(divergence.actual_hash, Some(hash(9)));
+        assert!(divergence.is_hash_mismatch());
+        assert_eq!(
+            divergence.with_detail(2, Some(42), Some(7)),
+            FirstDivergence {
+                tick: Tick(2000),
+                expected_hash: Some(hash(2)),
+                actual_hash: Some(hash(9)),
+                phase: Some(2),
+                cell_id: Some(42),
+                field_id: Some(7),
+            }
+        );
+
+        assert_eq!(find_first_divergence(&expected, &expected), None);
+        // Missing actual check is a divergence with expected hash only.
+        let shorter = &actual[..1];
+        let divergence = find_first_divergence(&expected, shorter).expect("missing check");
+        assert_eq!(divergence.tick, Tick(2000));
+        assert_eq!(divergence.expected_hash, Some(hash(2)));
+        assert_eq!(divergence.actual_hash, None);
+        assert!(!divergence.is_hash_mismatch());
+        // Tick mismatch at the same index is reported.
+        let shifted = [
+            StateHashCheck::new(Tick(1000), hash(1)),
+            StateHashCheck::new(Tick(2500), hash(2)),
+        ];
+        let divergence = find_first_divergence(&expected, &shifted).expect("tick mismatch");
+        assert_eq!(divergence.tick, Tick(2000));
     }
 }

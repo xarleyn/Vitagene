@@ -1,0 +1,2406 @@
+//! Protocol-typed simulation bridge between the GPUI desktop and a frame
+//! source (currently a synthetic demo backend; a future `vitagene-scheduler`
+//! adapter plugs in through [`FrameSource`] + [`SimBridge::spawn`]).
+//!
+//! # Boundary
+//! - The bridge speaks protocol DTOs from `vitagene_protocol::sim`
+//!   ([`SimFrameV1`], [`SimCommandV1`], [`SimErrorV1`], ...), never simulation
+//!   internals.
+//! - A worker thread owns the [`FrameSource`]. The UI sends protocol-typed
+//!   commands through a bounded `std::sync::mpsc::sync_channel`, and drains a
+//!   single latest-frame slot (`Arc<SimFrameV1>`) on animation frames.
+//! - Frames are validated for protocol shape, world/branch/epoch identity,
+//!   monotonic `frame_id`/`revision`/`tick`, and latched as the latest full
+//!   frame. Unread frames are coalesced; gaps are reported explicitly as
+//!   [`FrameGapEventV1`] on delivery and counted in [`BridgeStatus`].
+//! - `Delta` frames are rejected by protocol validation (v1 is Full-only).
+//!
+//! # Honest current state
+//! [`DemoFrameBackend`] emits deterministic synthetic [`SimFrameV1`] frames
+//! for the demo. [`SchedulerBackend::connect`] intentionally refuses with a
+//! protocol error until the real scheduler worker is wired; it never fakes
+//! frames or claims a connection.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use vitagene_protocol::sim::{
+    ControlStateV1, FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, KeyframeResultV1,
+    RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ, SetSpeedCommandV1,
+    SimCommandV1, SimErrorCode, SimErrorV1, SimFrameV1, SimReplyResultV1, SimState, SpeedResultV1,
+    StepCommandV1, StepResultV1, StepStopReasonV1, SubscribeFramesCommandV1, SubscriptionId,
+};
+use vitagene_protocol::{BranchId, WorldId};
+
+use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
+
+/// Default target frame rate for the frame subscription (protocol default 30 Hz).
+pub const DEFAULT_FRAME_RATE_HZ: u16 = SIM_DEFAULT_FRAME_RATE_HZ;
+/// Default capacity of the UI -> worker command queue.
+pub const DEFAULT_COMMAND_QUEUE_CAPACITY: usize = 64;
+/// Maximum commands the demo backend advances in one poll (catch-up bound).
+pub const MAX_DEMO_TICKS_PER_POLL: u64 = 64;
+/// Rational speed presets documented for v1 (`1/8` .. `32/1`; no `Max`).
+pub const SPEED_PRESETS: &[(u32, u32, &str)] = &[
+    (1, 8, "1/8×"),
+    (1, 4, "1/4×"),
+    (1, 2, "1/2×"),
+    (1, 1, "1×"),
+    (2, 1, "2×"),
+    (4, 1, "4×"),
+    (8, 1, "8×"),
+    (16, 1, "16×"),
+    (32, 1, "32×"),
+];
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn sim_error(code: SimErrorCode, retryable: bool, detail: impl Into<String>) -> SimErrorV1 {
+    SimErrorV1 {
+        code,
+        retryable,
+        detail: detail.into(),
+    }
+}
+
+/// Formats a rational speed for compact UI labels.
+pub fn format_speed(numerator: u32, denominator: u32) -> String {
+    if denominator == 1 {
+        format!("{numerator}×")
+    } else if numerator == 1 {
+        format!("1/{denominator}×")
+    } else {
+        format!("{numerator}/{denominator}×")
+    }
+}
+
+/// Pending confirmation flags shown by the UI while a command is in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PendingFlags {
+    pub starting: bool,
+    pub pausing: bool,
+    pub stepping: bool,
+    pub resyncing: bool,
+}
+
+impl PendingFlags {
+    pub fn any(self) -> bool {
+        self.starting || self.pausing || self.stepping || self.resyncing
+    }
+
+    /// Short label for the active pending confirmation, if any.
+    pub fn label(self) -> Option<&'static str> {
+        if self.pausing {
+            Some("PAUSING…")
+        } else if self.starting {
+            Some("STARTING…")
+        } else if self.stepping {
+            Some("STEPPING…")
+        } else if self.resyncing {
+            Some("RESYNCING…")
+        } else {
+            None
+        }
+    }
+}
+
+/// Result of submitting a command to the bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandOutcome {
+    /// Command entered the bounded worker queue.
+    Queued,
+    /// Ignored because a transition is already awaiting confirmation.
+    IgnoredPending,
+    /// Protocol no-op in the current state (e.g. `Play` while `Running`).
+    IgnoredNoOp,
+}
+
+/// Protocol-typed control commands accepted by [`SimBridge`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeCommand {
+    Play,
+    Pause,
+    Step(StepCommandV1),
+    SetSpeed(SetSpeedCommandV1),
+    RequestKeyframe,
+    Shutdown,
+}
+
+/// Bridge worker configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BridgeConfig {
+    /// Subscription frame rate cap (`1..=240`, default 30).
+    pub frame_rate_hz: u16,
+    /// Bounded UI -> worker command queue capacity (minimum 1).
+    pub command_queue_capacity: usize,
+}
+
+impl Default for BridgeConfig {
+    fn default() -> Self {
+        Self {
+            frame_rate_hz: DEFAULT_FRAME_RATE_HZ,
+            command_queue_capacity: DEFAULT_COMMAND_QUEUE_CAPACITY,
+        }
+    }
+}
+
+/// Envelope context carried by every frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameContext {
+    pub world_id: WorldId,
+    pub branch_id: BranchId,
+    pub world_epoch: u64,
+    pub tick: u64,
+    pub revision: u64,
+}
+
+impl FrameContext {
+    pub fn from_frame(frame: &SimFrameV1) -> Self {
+        Self {
+            world_id: frame.world_id,
+            branch_id: frame.branch_id,
+            world_epoch: frame.world_epoch,
+            tick: frame.tick,
+            revision: frame.revision,
+        }
+    }
+}
+
+/// Why a syntactically valid frame was rejected as stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleReason {
+    WorldIdMismatch,
+    BranchIdMismatch,
+    EpochMismatch,
+    FrameIdNotAdvancing,
+    RevisionRegressed,
+    TickRegressed,
+    TickRevisionMismatch,
+}
+
+impl StaleReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WorldIdMismatch => "world_id mismatch",
+            Self::BranchIdMismatch => "branch_id mismatch",
+            Self::EpochMismatch => "world_epoch mismatch",
+            Self::FrameIdNotAdvancing => "frame_id did not advance",
+            Self::RevisionRegressed => "revision regressed",
+            Self::TickRegressed => "tick regressed",
+            Self::TickRevisionMismatch => "tick/revision mismatch",
+        }
+    }
+}
+
+/// Reason a frame was not latched into the latest-frame slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameRejection {
+    Invalid(String),
+    Stale {
+        reason: StaleReason,
+        frame_id: u64,
+        tick: u64,
+        revision: u64,
+    },
+}
+
+/// Explicit bridge notices for banners/debugging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeNotice {
+    /// A frame gap reported by the source or detected by the bridge.
+    FrameGap(FrameGapEventV1),
+    /// A frame with wrong world/branch/epoch or non-monotonic sequence.
+    StaleFrame {
+        reason: StaleReason,
+        frame_id: u64,
+        tick: u64,
+        revision: u64,
+    },
+    /// A frame that failed protocol validation.
+    InvalidFrame { frame_id: u64, detail: String },
+    /// The bridge requested a fresh full keyframe to resynchronize.
+    Resync { reason: String, count: u64 },
+    /// A command was rejected by the state machine or the source.
+    CommandError(SimErrorV1),
+    /// An asynchronous source failure (fatal; last valid frame stays visible).
+    SourceError(SimErrorV1),
+}
+
+/// Point-in-time projection of bridge/worker state for the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgeStatus {
+    pub source_label: &'static str,
+    pub state: SimState,
+    pub pending: PendingFlags,
+    pub speed_numerator: u32,
+    pub speed_denominator: u32,
+    pub tick: u64,
+    pub revision: u64,
+    pub world_id: Option<WorldId>,
+    pub branch_id: Option<BranchId>,
+    pub world_epoch: Option<u64>,
+    pub subscription: Option<FrameSubscriptionV1>,
+    pub last_frame_id: Option<u64>,
+    pub frames_published: u64,
+    pub frames_delivered: u64,
+    pub coalesced_frames: u64,
+    pub frame_gap_count: u64,
+    pub stale_frames: u64,
+    pub invalid_frames: u64,
+    pub resync_requests: u64,
+    pub command_errors: u64,
+    pub last_error: Option<SimErrorV1>,
+    pub worker_stopped: bool,
+}
+
+impl BridgeStatus {
+    pub fn pending_any(&self) -> bool {
+        self.pending.any()
+    }
+
+    /// `Play` is available from `Paused` (or is a no-op in `Running`).
+    pub fn can_play(&self) -> bool {
+        self.state == SimState::Paused && !self.pending_any()
+    }
+
+    /// `Pause` is available from `Running`.
+    pub fn can_pause(&self) -> bool {
+        self.state == SimState::Running && !self.pending_any()
+    }
+
+    /// `Step` is available only from `Paused` with no pending transition.
+    pub fn can_step(&self) -> bool {
+        self.state == SimState::Paused && !self.pending_any()
+    }
+
+    /// `SetSpeed` is allowed in `Paused`/`Running`/`Stepping` (not `Restoring`/`Error`).
+    pub fn can_set_speed(&self) -> bool {
+        matches!(
+            self.state,
+            SimState::Paused | SimState::Running | SimState::Stepping
+        )
+    }
+
+    /// Short state label including pending confirmations.
+    pub fn state_label(&self) -> &'static str {
+        if let Some(pending) = self.pending.label() {
+            return pending;
+        }
+        match self.state {
+            SimState::Paused => "PAUSED",
+            SimState::Running => "RUNNING",
+            SimState::Stepping => "STEPPING",
+            SimState::Restoring => "RESTORING",
+            SimState::Error => "ERROR",
+        }
+    }
+}
+
+/// One delivered latest full frame plus any gap relative to the previously
+/// delivered frame of the same world/branch/epoch.
+#[derive(Debug, Clone)]
+pub struct FrameDelivery {
+    pub frame: Arc<SimFrameV1>,
+    pub gap: Option<FrameGapEventV1>,
+}
+
+/// Outputs emitted by a frame source into the bridge worker.
+#[allow(dead_code)] // Full protocol-complete seam; non-demo variants are for the future scheduler adapter.
+#[derive(Debug, Clone)]
+pub enum SourceOutput {
+    /// A derived full frame. Validation/sequencing happen in the bridge.
+    Frame(SimFrameV1),
+    /// Asynchronous control state change (e.g. breakpoint pause).
+    Control(ControlStateV1),
+    /// Explicit frame-gap report from the source.
+    FrameGap(FrameGapEventV1),
+    /// Asynchronous source error (fatal: bridge enters `Error`, last frame stays).
+    Error(SimErrorV1),
+}
+
+/// Backend seam: owns frame production and protocol command handling behind
+/// [`SimBridge`].
+///
+/// The bridge worker already performs frame validation, latest-slot
+/// coalescing, FrameGap accounting and state projection. A future scheduler
+/// adapter should implement this trait by forwarding [`FrameSource::apply_command`]
+/// to the real scheduler worker (as protocol requests) and emitting the
+/// `SimFrameV1` frames it receives from that worker through `emit`; it must
+/// not fabricate frames or duplicate bridge sequencing logic.
+pub trait FrameSource: Send {
+    /// Short honest label shown in the UI (e.g. `"SYNTHETIC DEMO"`).
+    fn label(&self) -> &'static str;
+
+    /// Applies one control command. Immediate resulting frames (keyframe,
+    /// step result) may be emitted through `emit`.
+    fn apply_command(
+        &mut self,
+        command: SimCommandV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<SimReplyResultV1, SimErrorV1>;
+
+    /// Advances the source by `elapsed` wall time since the last poll and
+    /// emits at most one coalesced full frame per poll while running.
+    fn poll(&mut self, elapsed: Duration, emit: &mut dyn FnMut(SourceOutput));
+
+    /// Called once with the subscription returned by `SubscribeFrames`.
+    fn attach_subscription(&mut self, subscription: FrameSubscriptionV1) {
+        let _ = subscription;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic demo backend
+// ---------------------------------------------------------------------------
+
+/// Deterministic synthetic backend implementing the protocol command subset
+/// and emitting protocol [`SimFrameV1`] full frames from [`DemoWorld`].
+///
+/// `Play`/`Pause`/`Step`/`SetSpeed` behave like the protocol scheduling
+/// subset: speed only scales how many synthetic ticks elapse per real second
+/// (base 30 ticks/s × rational speed); frame content at a given tick is
+/// deterministic and independent of speed.
+pub struct DemoFrameBackend {
+    world: DemoWorld,
+    state: SimState,
+    tick: u64,
+    revision: u64,
+    speed_numerator: u32,
+    speed_denominator: u32,
+    next_frame_id: u64,
+    subscription: Option<FrameSubscriptionV1>,
+    tick_accumulator: f64,
+}
+
+impl DemoFrameBackend {
+    /// Builds a paused demo backend with `cell_count` cells and speed `1/1`.
+    pub fn new(cell_count: usize) -> Self {
+        Self {
+            world: DemoWorld::new(cell_count),
+            state: SimState::Paused,
+            tick: 0,
+            revision: 0,
+            speed_numerator: 1,
+            speed_denominator: 1,
+            next_frame_id: 1,
+            subscription: None,
+            tick_accumulator: 0.0,
+        }
+    }
+
+    fn build_next_frame(&mut self) -> SimFrameV1 {
+        let frame_id = self.next_frame_id;
+        self.next_frame_id += 1;
+        self.world.build_frame(
+            frame_id,
+            self.tick,
+            self.revision,
+            self.state,
+            self.speed_numerator,
+            self.speed_denominator,
+        )
+    }
+
+    fn control_state(&self) -> ControlStateV1 {
+        ControlStateV1 {
+            state: self.state,
+            tick: self.tick,
+            speed_numerator: self.speed_numerator,
+            speed_denominator: self.speed_denominator,
+        }
+    }
+}
+
+impl FrameSource for DemoFrameBackend {
+    fn label(&self) -> &'static str {
+        "SYNTHETIC DEMO"
+    }
+
+    fn apply_command(
+        &mut self,
+        command: SimCommandV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<SimReplyResultV1, SimErrorV1> {
+        match command {
+            SimCommandV1::SubscribeFrames(cmd) => {
+                cmd.validate().map_err(|err| {
+                    sim_error(SimErrorCode::InvalidPayload, false, err.to_string())
+                })?;
+                let subscription_id = self
+                    .subscription
+                    .map(|subscription| subscription.subscription_id)
+                    .unwrap_or(SubscriptionId(1));
+                let subscription = FrameSubscriptionV1 {
+                    subscription_id,
+                    frame_kind: FrameKindV1::Full,
+                    max_rate_hz: cmd.max_rate_hz,
+                };
+                self.subscription = Some(subscription);
+                emit(SourceOutput::Frame(self.build_next_frame()));
+                Ok(SimReplyResultV1::FrameSubscription(subscription))
+            }
+            SimCommandV1::RequestKeyframe(cmd) => {
+                let Some(subscription) = self.subscription else {
+                    return Err(sim_error(
+                        SimErrorCode::NotFound,
+                        false,
+                        "no active frame subscription",
+                    ));
+                };
+                if subscription.subscription_id != cmd.subscription_id {
+                    return Err(sim_error(
+                        SimErrorCode::NotFound,
+                        false,
+                        "unknown frame subscription",
+                    ));
+                }
+                emit(SourceOutput::Frame(self.build_next_frame()));
+                Ok(SimReplyResultV1::Keyframe(KeyframeResultV1 {
+                    subscription_id: cmd.subscription_id,
+                }))
+            }
+            SimCommandV1::Play => match self.state {
+                SimState::Paused | SimState::Running => {
+                    self.state = SimState::Running;
+                    self.tick_accumulator = 0.0;
+                    Ok(SimReplyResultV1::Control(self.control_state()))
+                }
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "cannot play while a transition is in progress",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::RecoveryRequired,
+                    false,
+                    "play requires restoring a valid world first",
+                )),
+            },
+            SimCommandV1::Pause => match self.state {
+                SimState::Running | SimState::Paused => {
+                    self.state = SimState::Paused;
+                    self.tick_accumulator = 0.0;
+                    Ok(SimReplyResultV1::Control(self.control_state()))
+                }
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "cannot pause while a transition is in progress",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "cannot pause in error state",
+                )),
+            },
+            SimCommandV1::Step(cmd) => {
+                cmd.validate().map_err(|err| {
+                    sim_error(SimErrorCode::InvalidPayload, false, err.to_string())
+                })?;
+                match self.state {
+                    SimState::Paused => {
+                        let count = u64::from(cmd.count);
+                        self.state = SimState::Stepping;
+                        self.tick += count;
+                        self.revision += count;
+                        self.state = SimState::Paused;
+                        self.tick_accumulator = 0.0;
+                        emit(SourceOutput::Frame(self.build_next_frame()));
+                        Ok(SimReplyResultV1::Step(StepResultV1 {
+                            requested_count: cmd.count,
+                            completed_count: cmd.count,
+                            stop_reason: StepStopReasonV1::Completed,
+                            tick: self.tick,
+                            state: self.state,
+                        }))
+                    }
+                    SimState::Stepping | SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "cannot step while a transition is in progress",
+                    )),
+                    SimState::Running | SimState::Error => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "step is only valid while paused",
+                    )),
+                }
+            }
+            SimCommandV1::SetSpeed(cmd) => {
+                cmd.validate().map_err(|err| {
+                    sim_error(SimErrorCode::InvalidPayload, false, err.to_string())
+                })?;
+                match self.state {
+                    SimState::Paused | SimState::Running | SimState::Stepping => {
+                        self.speed_numerator = cmd.numerator;
+                        self.speed_denominator = cmd.denominator;
+                        Ok(SimReplyResultV1::Speed(SpeedResultV1 {
+                            numerator: cmd.numerator,
+                            denominator: cmd.denominator,
+                        }))
+                    }
+                    SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "cannot change speed while restoring",
+                    )),
+                    SimState::Error => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "cannot change speed in error state",
+                    )),
+                }
+            }
+            other => Err(sim_error(
+                SimErrorCode::InvalidState,
+                false,
+                format!(
+                    "command {} is not supported by the synthetic demo backend",
+                    other.id()
+                ),
+            )),
+        }
+    }
+
+    fn poll(&mut self, elapsed: Duration, emit: &mut dyn FnMut(SourceOutput)) {
+        if self.state != SimState::Running || self.subscription.is_none() {
+            return;
+        }
+        if elapsed.is_zero() {
+            return;
+        }
+        let seconds = elapsed.as_secs_f64().min(0.25);
+        let ticks = seconds
+            * f64::from(DEMO_TICK_HZ)
+            * (f64::from(self.speed_numerator) / f64::from(self.speed_denominator));
+        self.tick_accumulator += ticks;
+        let whole = self.tick_accumulator.floor();
+        if whole < 1.0 {
+            return;
+        }
+        self.tick_accumulator -= whole;
+        let advance = (whole as u64).min(MAX_DEMO_TICKS_PER_POLL);
+        self.tick += advance;
+        self.revision += advance;
+        emit(SourceOutput::Frame(self.build_next_frame()));
+    }
+
+    fn attach_subscription(&mut self, subscription: FrameSubscriptionV1) {
+        self.subscription = Some(subscription);
+    }
+}
+
+/// Unimplemented seam for the real `vitagene-scheduler` worker.
+///
+/// **Not connected.** This type exists so the future adapter has a named,
+/// documented home. When the scheduler workstream lands, it should implement
+/// [`FrameSource`] by owning the scheduler session/channel endpoints:
+/// - `apply_command` forwards `SimCommandV1` to the scheduler gateway and
+///   returns its protocol reply (or a protocol error);
+/// - `poll` drains received `SimFrameV1` Full frames from the scheduler worker
+///   and emits them as [`SourceOutput::Frame`] (one per poll at most; the
+///   bridge validates/coalesces them), plus `Control`/`Error` from events.
+///
+/// Until then [`SchedulerBackend::connect`] refuses honestly instead of
+/// pretending to have a scheduler.
+#[allow(dead_code)] // Documented seam for the future vitagene-scheduler adapter.
+pub enum SchedulerBackend {}
+
+#[allow(dead_code)]
+impl SchedulerBackend {
+    /// Always fails with `NotFound`: the real scheduler backend is not wired
+    /// in this build.
+    pub fn connect() -> Result<Self, SimErrorV1> {
+        Err(sim_error(
+            SimErrorCode::NotFound,
+            false,
+            "real vitagene-scheduler backend is not connected in this build",
+        ))
+    }
+}
+
+impl FrameSource for SchedulerBackend {
+    fn label(&self) -> &'static str {
+        match *self {}
+    }
+
+    fn apply_command(
+        &mut self,
+        _command: SimCommandV1,
+        _emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<SimReplyResultV1, SimErrorV1> {
+        match *self {}
+    }
+
+    fn poll(&mut self, _elapsed: Duration, _emit: &mut dyn FnMut(SourceOutput)) {
+        match *self {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bridge shared state / core state machine
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+struct DeliveredMark {
+    world_id: WorldId,
+    branch_id: BranchId,
+    world_epoch: u64,
+    frame_id: u64,
+}
+
+struct BridgeShared {
+    source_label: &'static str,
+    state: SimState,
+    pending: PendingFlags,
+    speed_numerator: u32,
+    speed_denominator: u32,
+    tick: u64,
+    revision: u64,
+    context: Option<FrameContext>,
+    last_frame_id: Option<u64>,
+    subscription: Option<FrameSubscriptionV1>,
+    slot: Option<Arc<SimFrameV1>>,
+    last_delivered: Option<DeliveredMark>,
+    frames_published: u64,
+    frames_delivered: u64,
+    coalesced_frames: u64,
+    frame_gap_count: u64,
+    stale_frames: u64,
+    invalid_frames: u64,
+    resync_requests: u64,
+    command_errors: u64,
+    last_error: Option<SimErrorV1>,
+    notices: VecDeque<BridgeNotice>,
+    worker_stopped: bool,
+}
+
+impl BridgeShared {
+    fn new(source_label: &'static str) -> Self {
+        Self {
+            source_label,
+            state: SimState::Paused,
+            pending: PendingFlags::default(),
+            speed_numerator: 1,
+            speed_denominator: 1,
+            tick: 0,
+            revision: 0,
+            context: None,
+            last_frame_id: None,
+            subscription: None,
+            slot: None,
+            last_delivered: None,
+            frames_published: 0,
+            frames_delivered: 0,
+            coalesced_frames: 0,
+            frame_gap_count: 0,
+            stale_frames: 0,
+            invalid_frames: 0,
+            resync_requests: 0,
+            command_errors: 0,
+            last_error: None,
+            notices: VecDeque::new(),
+            worker_stopped: false,
+        }
+    }
+
+    fn status(&self) -> BridgeStatus {
+        BridgeStatus {
+            source_label: self.source_label,
+            state: self.state,
+            pending: self.pending,
+            speed_numerator: self.speed_numerator,
+            speed_denominator: self.speed_denominator,
+            tick: self.tick,
+            revision: self.revision,
+            world_id: self.context.map(|ctx| ctx.world_id),
+            branch_id: self.context.map(|ctx| ctx.branch_id),
+            world_epoch: self.context.map(|ctx| ctx.world_epoch),
+            subscription: self.subscription,
+            last_frame_id: self.last_frame_id,
+            frames_published: self.frames_published,
+            frames_delivered: self.frames_delivered,
+            coalesced_frames: self.coalesced_frames,
+            frame_gap_count: self.frame_gap_count,
+            stale_frames: self.stale_frames,
+            invalid_frames: self.invalid_frames,
+            resync_requests: self.resync_requests,
+            command_errors: self.command_errors,
+            last_error: self.last_error.clone(),
+            worker_stopped: self.worker_stopped,
+        }
+    }
+
+    fn push_notice(&mut self, notice: BridgeNotice) {
+        const MAX_NOTICES: usize = 64;
+        if self.notices.len() >= MAX_NOTICES {
+            self.notices.pop_front();
+        }
+        self.notices.push_back(notice);
+    }
+
+    fn validate_payload(command: &BridgeCommand) -> Result<(), SimErrorV1> {
+        match command {
+            BridgeCommand::Step(step) => step
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            BridgeCommand::SetSpeed(speed) => speed
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Protocol state-availability rules, independent of pending flags.
+    fn validate_state_only(&self, command: &BridgeCommand) -> Result<(), SimErrorV1> {
+        Self::validate_payload(command)?;
+        match command {
+            BridgeCommand::Play => match self.state {
+                SimState::Paused | SimState::Running => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "play is unavailable during an active transition",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::RecoveryRequired,
+                    false,
+                    "play requires restoring a valid world first",
+                )),
+            },
+            BridgeCommand::Pause => match self.state {
+                SimState::Running | SimState::Paused => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "pause is unavailable during an active transition",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "pause is unavailable in error state",
+                )),
+            },
+            BridgeCommand::Step(_) => match self.state {
+                SimState::Paused => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "step is unavailable during an active transition",
+                )),
+                SimState::Running | SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "step requires the paused state",
+                )),
+            },
+            BridgeCommand::SetSpeed(_) => match self.state {
+                SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "set speed is unavailable while restoring",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "set speed is unavailable in error state",
+                )),
+            },
+            BridgeCommand::RequestKeyframe => match self.state {
+                SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "keyframe request is unavailable while restoring",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "keyframe request is unavailable in error state",
+                )),
+            },
+            BridgeCommand::Shutdown => Ok(()),
+        }
+    }
+
+    /// UI-side validation including pending flags and no-op detection.
+    fn validate_ui(&self, command: &BridgeCommand) -> Result<CommandOutcome, SimErrorV1> {
+        Self::validate_payload(command)?;
+        if self.pending.any() {
+            match command {
+                BridgeCommand::SetSpeed(_) | BridgeCommand::Shutdown => {}
+                _ => return Ok(CommandOutcome::IgnoredPending),
+            }
+        }
+        match command {
+            BridgeCommand::Play if self.state == SimState::Running => {
+                return Ok(CommandOutcome::IgnoredNoOp);
+            }
+            BridgeCommand::Pause if self.state == SimState::Paused => {
+                return Ok(CommandOutcome::IgnoredNoOp);
+            }
+            _ => {}
+        }
+        self.validate_state_only(command)?;
+        Ok(CommandOutcome::Queued)
+    }
+
+    fn mark_pending(&mut self, command: &BridgeCommand) {
+        match command {
+            BridgeCommand::Play => self.pending.starting = true,
+            BridgeCommand::Pause => self.pending.pausing = true,
+            BridgeCommand::Step(_) => self.pending.stepping = true,
+            BridgeCommand::RequestKeyframe => self.pending.resyncing = true,
+            BridgeCommand::SetSpeed(_) | BridgeCommand::Shutdown => {}
+        }
+    }
+
+    fn clear_pending_for(&mut self, command: &BridgeCommand) {
+        match command {
+            BridgeCommand::Play => self.pending.starting = false,
+            BridgeCommand::Pause => {
+                self.pending.pausing = false;
+                self.pending.starting = false;
+            }
+            BridgeCommand::Step(_) => {
+                self.pending.stepping = false;
+                self.pending.starting = false;
+            }
+            BridgeCommand::RequestKeyframe => self.pending.resyncing = false,
+            BridgeCommand::SetSpeed(_) => {}
+            BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
+        }
+    }
+
+    fn record_command_error(&mut self, error: SimErrorV1) {
+        self.command_errors += 1;
+        if error.code == SimErrorCode::Internal {
+            self.state = SimState::Error;
+            self.pending = PendingFlags::default();
+        }
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::CommandError(error));
+    }
+
+    fn record_ui_error(&mut self, error: SimErrorV1) {
+        self.command_errors += 1;
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::CommandError(error));
+    }
+
+    fn clear_last_error_nonfatal(&mut self) {
+        if self
+            .last_error
+            .as_ref()
+            .is_some_and(|e| e.code != SimErrorCode::Internal)
+        {
+            self.last_error = None;
+        }
+    }
+
+    fn apply_speed(&mut self, numerator: u32, denominator: u32) -> bool {
+        if numerator == 0 || denominator == 0 {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "speed numerator/denominator must be non-zero",
+            );
+            self.record_command_error(err);
+            return false;
+        }
+        self.speed_numerator = numerator;
+        self.speed_denominator = denominator;
+        true
+    }
+
+    fn apply_control_fields(&mut self, control: ControlStateV1) -> bool {
+        if control.speed_numerator == 0 || control.speed_denominator == 0 {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "control state reported zero speed",
+            );
+            self.record_command_error(err);
+            return false;
+        }
+        self.state = control.state;
+        self.tick = control.tick;
+        self.speed_numerator = control.speed_numerator;
+        self.speed_denominator = control.speed_denominator;
+        true
+    }
+
+    fn complete_command(
+        &mut self,
+        command: &BridgeCommand,
+        result: Result<SimReplyResultV1, SimErrorV1>,
+    ) {
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.clear_pending_for(command);
+                self.record_command_error(error);
+                return;
+            }
+        };
+        match (command, reply) {
+            (BridgeCommand::Play, SimReplyResultV1::Control(control)) => {
+                self.pending.starting = false;
+                if self.apply_control_fields(control) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::Pause, SimReplyResultV1::Control(control)) => {
+                self.pending.pausing = false;
+                self.pending.starting = false;
+                if self.apply_control_fields(control) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::Step(_), SimReplyResultV1::Step(step)) => {
+                self.state = step.state;
+                self.tick = step.tick;
+                self.pending.stepping = false;
+                self.pending.starting = false;
+                self.clear_last_error_nonfatal();
+            }
+            (BridgeCommand::SetSpeed(_), SimReplyResultV1::Speed(speed)) => {
+                if self.apply_speed(speed.numerator, speed.denominator) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::RequestKeyframe, SimReplyResultV1::Keyframe(key)) => {
+                match self.subscription {
+                    Some(subscription) if subscription.subscription_id == key.subscription_id => {
+                        self.resync_requests += 1;
+                        self.pending.resyncing = false;
+                        self.clear_last_error_nonfatal();
+                    }
+                    _ => {
+                        self.pending.resyncing = false;
+                        let err = sim_error(
+                            SimErrorCode::NotFound,
+                            false,
+                            "keyframe reply referenced an unknown subscription",
+                        );
+                        self.record_command_error(err);
+                    }
+                }
+            }
+            _ => {
+                self.clear_pending_for(command);
+                let err = sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("unexpected reply variant for {command:?}"),
+                );
+                self.record_command_error(err);
+            }
+        }
+    }
+
+    fn apply_control(&mut self, control: ControlStateV1) {
+        let valid = self.apply_control_fields(control);
+        self.pending = PendingFlags::default();
+        if valid {
+            self.clear_last_error_nonfatal();
+        }
+    }
+
+    fn record_source_gap(&mut self, gap: FrameGapEventV1) {
+        if gap.next_available_frame_id <= gap.last_frame_id {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "source reported an invalid frame gap",
+            );
+            self.record_command_error(err);
+            return;
+        }
+        self.frame_gap_count += 1;
+        self.push_notice(BridgeNotice::FrameGap(gap));
+    }
+
+    fn record_source_error(&mut self, error: SimErrorV1) {
+        self.state = SimState::Error;
+        self.pending = PendingFlags::default();
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::SourceError(error));
+    }
+
+    /// Validates and latches a full frame into the latest-frame slot.
+    fn accept_frame(&mut self, frame: SimFrameV1) -> Result<Arc<SimFrameV1>, FrameRejection> {
+        let frame_id = frame.frame_id;
+        let tick = frame.tick;
+        let revision = frame.revision;
+        if let Err(error) = frame.validate() {
+            let detail = error.to_string();
+            self.invalid_frames += 1;
+            self.push_notice(BridgeNotice::InvalidFrame {
+                frame_id,
+                detail: detail.clone(),
+            });
+            return Err(FrameRejection::Invalid(detail));
+        }
+
+        if let Some(active) = self.context {
+            let stale = |reason: StaleReason| FrameRejection::Stale {
+                reason,
+                frame_id,
+                tick,
+                revision,
+            };
+            if frame.world_id != active.world_id {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::WorldIdMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            if frame.branch_id != active.branch_id {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::BranchIdMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            if frame.world_epoch != active.world_epoch {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::EpochMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            let reason = if self
+                .last_frame_id
+                .is_some_and(|last_frame_id| frame_id <= last_frame_id)
+            {
+                Some(StaleReason::FrameIdNotAdvancing)
+            } else if revision < active.revision {
+                Some(StaleReason::RevisionRegressed)
+            } else if tick < active.tick {
+                Some(StaleReason::TickRegressed)
+            } else if revision == active.revision && tick != active.tick {
+                Some(StaleReason::TickRevisionMismatch)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.stale_frames += 1;
+                self.push_notice(BridgeNotice::StaleFrame {
+                    reason,
+                    frame_id,
+                    tick,
+                    revision,
+                });
+                return Err(stale(reason));
+            }
+        }
+
+        self.context = Some(FrameContext::from_frame(&frame));
+        self.last_frame_id = Some(frame_id);
+        self.tick = tick;
+        self.revision = revision;
+        if frame.summary.speed_numerator != 0 && frame.summary.speed_denominator != 0 {
+            self.speed_numerator = frame.summary.speed_numerator;
+            self.speed_denominator = frame.summary.speed_denominator;
+        }
+        if !self.pending.any() {
+            self.state = frame.summary.state;
+        }
+
+        let frame = Arc::new(frame);
+        if self.slot.is_some() {
+            self.coalesced_frames += 1;
+        }
+        self.slot = Some(Arc::clone(&frame));
+        self.frames_published += 1;
+        Ok(frame)
+    }
+
+    fn take_latest(&mut self) -> Option<FrameDelivery> {
+        let frame = self.slot.take()?;
+        let subscription_id = self
+            .subscription
+            .map(|subscription| subscription.subscription_id)
+            .unwrap_or(SubscriptionId(0));
+        let mark = DeliveredMark {
+            world_id: frame.world_id,
+            branch_id: frame.branch_id,
+            world_epoch: frame.world_epoch,
+            frame_id: frame.frame_id,
+        };
+        let gap = match self.last_delivered {
+            Some(last)
+                if last.world_id == mark.world_id
+                    && last.branch_id == mark.branch_id
+                    && last.world_epoch == mark.world_epoch =>
+            {
+                if mark.frame_id > last.frame_id.saturating_add(1) {
+                    Some(FrameGapEventV1 {
+                        subscription_id,
+                        last_frame_id: last.frame_id,
+                        next_available_frame_id: mark.frame_id,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(_) => None,
+            None => {
+                if mark.frame_id > 1 {
+                    Some(FrameGapEventV1 {
+                        subscription_id,
+                        last_frame_id: 0,
+                        next_available_frame_id: mark.frame_id,
+                    })
+                } else {
+                    None
+                }
+            }
+        };
+        self.last_delivered = Some(mark);
+        self.frames_delivered += 1;
+        if gap.is_some() {
+            self.frame_gap_count += 1;
+        }
+        Some(FrameDelivery { frame, gap })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Worker loop
+// ---------------------------------------------------------------------------
+
+fn process_outputs(
+    shared: &Arc<Mutex<BridgeShared>>,
+    outputs: Vec<SourceOutput>,
+) -> Option<String> {
+    let mut resync_reason = None;
+    for output in outputs {
+        match output {
+            SourceOutput::Frame(frame) => {
+                let rejection = lock(shared).accept_frame(frame);
+                if let Err(rejection) = rejection
+                    && resync_reason.is_none()
+                {
+                    resync_reason = Some(match rejection {
+                        FrameRejection::Invalid(detail) => {
+                            format!("invalid frame rejected: {detail}")
+                        }
+                        FrameRejection::Stale { reason, .. } => {
+                            format!("stale frame rejected: {}", reason.label())
+                        }
+                    });
+                }
+            }
+            SourceOutput::Control(control) => lock(shared).apply_control(control),
+            SourceOutput::FrameGap(gap) => lock(shared).record_source_gap(gap),
+            SourceOutput::Error(error) => lock(shared).record_source_error(error),
+        }
+    }
+    resync_reason
+}
+
+fn finish_outputs(
+    source: &mut dyn FrameSource,
+    shared: &Arc<Mutex<BridgeShared>>,
+    outputs: Vec<SourceOutput>,
+    allow_resync: bool,
+) {
+    let Some(reason) = process_outputs(shared, outputs) else {
+        return;
+    };
+    if !allow_resync {
+        return;
+    }
+    let Some(subscription) = lock(shared).subscription else {
+        return;
+    };
+    let request = RequestKeyframeCommandV1 {
+        subscription_id: subscription.subscription_id,
+    };
+    let mut outputs = Vec::new();
+    let reply = {
+        let mut emit = |output: SourceOutput| outputs.push(output);
+        source.apply_command(SimCommandV1::RequestKeyframe(request), &mut emit)
+    };
+    {
+        let mut state = lock(shared);
+        match reply {
+            Ok(SimReplyResultV1::Keyframe(_)) => {
+                state.resync_requests += 1;
+                let count = state.resync_requests;
+                state.push_notice(BridgeNotice::Resync { reason, count });
+            }
+            Ok(_) => {
+                let err = sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    "keyframe request returned an unexpected reply",
+                );
+                state.record_command_error(err);
+            }
+            Err(error) => state.record_command_error(error),
+        }
+    }
+    let _ = process_outputs(shared, outputs);
+}
+
+fn handle_worker_command(
+    source: &mut dyn FrameSource,
+    shared: &Arc<Mutex<BridgeShared>>,
+    command: BridgeCommand,
+) -> bool {
+    if matches!(command, BridgeCommand::Shutdown) {
+        let mut state = lock(shared);
+        state.pending = PendingFlags::default();
+        state.worker_stopped = true;
+        return false;
+    }
+
+    let sim_command = {
+        let mut state = lock(shared);
+        if let Err(error) = state.validate_state_only(&command) {
+            state.clear_pending_for(&command);
+            state.record_command_error(error);
+            return true;
+        }
+        match &command {
+            BridgeCommand::Play => SimCommandV1::Play,
+            BridgeCommand::Pause => SimCommandV1::Pause,
+            BridgeCommand::Step(step) => SimCommandV1::Step(*step),
+            BridgeCommand::SetSpeed(speed) => SimCommandV1::SetSpeed(*speed),
+            BridgeCommand::RequestKeyframe => {
+                let Some(subscription) = state.subscription else {
+                    state.clear_pending_for(&command);
+                    let err = sim_error(SimErrorCode::NotFound, false, "no frame subscription yet");
+                    state.record_command_error(err);
+                    return true;
+                };
+                SimCommandV1::RequestKeyframe(RequestKeyframeCommandV1 {
+                    subscription_id: subscription.subscription_id,
+                })
+            }
+            BridgeCommand::Shutdown => return false,
+        }
+    };
+
+    let mut outputs = Vec::new();
+    let reply = {
+        let mut emit = |output: SourceOutput| outputs.push(output);
+        source.apply_command(sim_command, &mut emit)
+    };
+    lock(shared).complete_command(&command, reply);
+    finish_outputs(source, shared, outputs, true);
+    true
+}
+
+fn worker_loop(
+    mut source: Box<dyn FrameSource>,
+    rx: Receiver<BridgeCommand>,
+    shared: Arc<Mutex<BridgeShared>>,
+    config: BridgeConfig,
+) {
+    // Establish the frame subscription first (protocol session setup).
+    let subscribe = SubscribeFramesCommandV1 {
+        max_rate_hz: config.frame_rate_hz,
+        frame_kind: FrameKindV1::Full,
+    };
+    let mut outputs = Vec::new();
+    let reply = {
+        let mut emit = |output: SourceOutput| outputs.push(output);
+        source.apply_command(SimCommandV1::SubscribeFrames(subscribe), &mut emit)
+    };
+    match reply {
+        Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
+            lock(&shared).subscription = Some(subscription);
+            source.attach_subscription(subscription);
+        }
+        Ok(_) => {
+            let err = sim_error(
+                SimErrorCode::Internal,
+                false,
+                "subscribe frames returned an unexpected reply",
+            );
+            let mut state = lock(&shared);
+            state.record_source_error(err);
+            state.worker_stopped = true;
+            return;
+        }
+        Err(error) => {
+            let mut state = lock(&shared);
+            state.record_source_error(error);
+            state.worker_stopped = true;
+            return;
+        }
+    }
+    finish_outputs(&mut *source, &shared, outputs, true);
+
+    let frame_interval = Duration::from_secs_f64(1.0 / f64::from(config.frame_rate_hz));
+    let mut last_poll = Instant::now();
+    let mut next_poll = last_poll;
+
+    'worker: loop {
+        let running = lock(&shared).state == SimState::Running;
+        let command = if running {
+            let now = Instant::now();
+            if now >= next_poll {
+                match rx.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => break 'worker,
+                }
+            } else {
+                match rx.recv_timeout(next_poll.saturating_duration_since(now)) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break 'worker,
+                }
+            }
+        } else {
+            match rx.recv() {
+                Ok(command) => {
+                    // Do not let a long pause count as elapsed simulation time.
+                    last_poll = Instant::now();
+                    next_poll = last_poll;
+                    Some(command)
+                }
+                Err(_) => break 'worker,
+            }
+        };
+
+        if let Some(command) = command {
+            if !handle_worker_command(&mut *source, &shared, command) {
+                break 'worker;
+            }
+            loop {
+                match rx.try_recv() {
+                    Ok(command) => {
+                        if !handle_worker_command(&mut *source, &shared, command) {
+                            break 'worker;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => break 'worker,
+                }
+            }
+        }
+
+        let running = lock(&shared).state == SimState::Running;
+        if running {
+            let now = Instant::now();
+            if now >= next_poll {
+                let elapsed = now.saturating_duration_since(last_poll);
+                last_poll = now;
+                next_poll = now + frame_interval;
+                let mut outputs = Vec::new();
+                {
+                    let mut emit = |output: SourceOutput| outputs.push(output);
+                    source.poll(elapsed, &mut emit);
+                }
+                finish_outputs(&mut *source, &shared, outputs, true);
+            }
+        } else {
+            last_poll = Instant::now();
+            next_poll = last_poll;
+        }
+    }
+
+    let mut state = lock(&shared);
+    state.worker_stopped = true;
+    state.pending = PendingFlags::default();
+}
+
+// ---------------------------------------------------------------------------
+// Public bridge handle
+// ---------------------------------------------------------------------------
+
+/// UI-facing handle to a bridge worker thread and its latest-frame slot.
+pub struct SimBridge {
+    command_tx: Option<SyncSender<BridgeCommand>>,
+    shared: Arc<Mutex<BridgeShared>>,
+    worker: Option<JoinHandle<()>>,
+    source_label: &'static str,
+}
+
+impl SimBridge {
+    /// Spawns the protocol bridge with the deterministic synthetic demo backend.
+    pub fn spawn_demo(cell_count: usize) -> Self {
+        Self::spawn_demo_with_config(cell_count, BridgeConfig::default())
+    }
+
+    /// Spawns the demo bridge with an explicit configuration (tests/tuning).
+    pub fn spawn_demo_with_config(cell_count: usize, config: BridgeConfig) -> Self {
+        Self::spawn(Box::new(DemoFrameBackend::new(cell_count)), config)
+    }
+
+    /// Spawns a bridge worker thread owning `source`.
+    ///
+    /// This is the seam for a future `SchedulerBackend`: pass a `FrameSource`
+    /// adapter that forwards protocol commands to the scheduler and emits the
+    /// scheduler's `SimFrameV1` frames.
+    pub fn spawn(source: Box<dyn FrameSource>, config: BridgeConfig) -> Self {
+        let source_label = source.label();
+        let frame_rate_hz = if config.frame_rate_hz == 0 {
+            DEFAULT_FRAME_RATE_HZ
+        } else {
+            config.frame_rate_hz.clamp(1, SIM_MAX_FRAME_RATE_HZ)
+        };
+        let command_queue_capacity = config.command_queue_capacity.max(1);
+        let config = BridgeConfig {
+            frame_rate_hz,
+            command_queue_capacity,
+        };
+        let shared = Arc::new(Mutex::new(BridgeShared::new(source_label)));
+        let (command_tx, command_rx) = mpsc::sync_channel(command_queue_capacity);
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("vitagene-simbridge".to_owned())
+            .spawn(move || worker_loop(source, command_rx, worker_shared, config))
+            .expect("failed to spawn sim bridge worker");
+        Self {
+            command_tx: Some(command_tx),
+            shared,
+            worker: Some(worker),
+            source_label,
+        }
+    }
+
+    /// Honest backend label (`"SYNTHETIC DEMO"` until the scheduler connects).
+    pub fn source_label(&self) -> &'static str {
+        self.source_label
+    }
+
+    /// Current worker/core state projection.
+    pub fn status(&self) -> BridgeStatus {
+        lock(&self.shared).status()
+    }
+
+    /// Drains the latest full frame slot. Never blocks on the worker.
+    pub fn poll_frame(&self) -> Option<FrameDelivery> {
+        lock(&self.shared).take_latest()
+    }
+
+    /// Drains explicit bridge notices (gaps, stale/invalid frames, errors, resync).
+    pub fn drain_notices(&self) -> Vec<BridgeNotice> {
+        lock(&self.shared).notices.drain(..).collect()
+    }
+
+    /// Submits a protocol-typed command to the bounded worker queue.
+    pub fn command(&self, command: BridgeCommand) -> Result<CommandOutcome, SimErrorV1> {
+        let Some(command_tx) = self.command_tx.as_ref() else {
+            return Err(sim_error(
+                SimErrorCode::Internal,
+                false,
+                "bridge command channel is closed",
+            ));
+        };
+        let mut shared = lock(&self.shared);
+        if shared.worker_stopped {
+            let err = sim_error(SimErrorCode::Internal, false, "bridge worker is stopped");
+            shared.record_ui_error(err.clone());
+            return Err(err);
+        }
+        let outcome = match shared.validate_ui(&command) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                shared.record_ui_error(error.clone());
+                return Err(error);
+            }
+        };
+        if outcome != CommandOutcome::Queued {
+            return Ok(outcome);
+        }
+        match command_tx.try_send(command.clone()) {
+            Ok(()) => {
+                shared.mark_pending(&command);
+                Ok(CommandOutcome::Queued)
+            }
+            Err(TrySendError::Full(_)) => {
+                let err = sim_error(SimErrorCode::Busy, true, "bridge command queue is full");
+                shared.record_ui_error(err.clone());
+                Err(err)
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                shared.worker_stopped = true;
+                let err = sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    "bridge worker is not running",
+                );
+                shared.record_ui_error(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    pub fn play(&self) -> Result<CommandOutcome, SimErrorV1> {
+        self.command(BridgeCommand::Play)
+    }
+
+    pub fn pause(&self) -> Result<CommandOutcome, SimErrorV1> {
+        self.command(BridgeCommand::Pause)
+    }
+
+    pub fn step(&self, count: u32) -> Result<CommandOutcome, SimErrorV1> {
+        self.command(BridgeCommand::Step(StepCommandV1 { count }))
+    }
+
+    pub fn set_speed(
+        &self,
+        numerator: u32,
+        denominator: u32,
+    ) -> Result<CommandOutcome, SimErrorV1> {
+        self.command(BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+            numerator,
+            denominator,
+        }))
+    }
+
+    pub fn request_keyframe(&self) -> Result<CommandOutcome, SimErrorV1> {
+        self.command(BridgeCommand::RequestKeyframe)
+    }
+}
+
+impl Drop for SimBridge {
+    fn drop(&mut self) {
+        if let Some(command_tx) = self.command_tx.take() {
+            let _ = command_tx.try_send(BridgeCommand::Shutdown);
+            drop(command_tx);
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        lock(&self.shared).worker_stopped = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vitagene_protocol::sim::{FrameKindV1, SIM_FRAME_SCHEMA_VERSION_V1};
+
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            if predicate() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn apply(
+        backend: &mut DemoFrameBackend,
+        command: SimCommandV1,
+    ) -> (Result<SimReplyResultV1, SimErrorV1>, Vec<SourceOutput>) {
+        let mut outputs = Vec::new();
+        let result = {
+            let mut emit = |output: SourceOutput| outputs.push(output);
+            backend.apply_command(command, &mut emit)
+        };
+        (result, outputs)
+    }
+
+    fn emitted_frames(outputs: Vec<SourceOutput>) -> Vec<SimFrameV1> {
+        outputs
+            .into_iter()
+            .filter_map(|output| match output {
+                SourceOutput::Frame(frame) => Some(frame),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn demo_backend_handles_commands_and_is_deterministic() {
+        let mut first = DemoFrameBackend::new(200);
+        let mut second = DemoFrameBackend::new(200);
+        let subscribe = SimCommandV1::SubscribeFrames(SubscribeFramesCommandV1 {
+            max_rate_hz: 30,
+            frame_kind: FrameKindV1::Full,
+        });
+
+        let (reply_a, outputs_a) = apply(&mut first, subscribe.clone());
+        let (reply_b, outputs_b) = apply(&mut second, subscribe);
+        assert_eq!(reply_a, reply_b);
+        let subscription = match reply_a.unwrap() {
+            SimReplyResultV1::FrameSubscription(subscription) => subscription,
+            other => panic!("unexpected subscribe reply: {other:?}"),
+        };
+        assert_eq!(subscription.frame_kind, FrameKindV1::Full);
+        assert_eq!(subscription.max_rate_hz, 30);
+        first.attach_subscription(subscription);
+        second.attach_subscription(subscription);
+        let initial_a = emitted_frames(outputs_a);
+        let initial_b = emitted_frames(outputs_b);
+        assert_eq!(initial_a, initial_b);
+        assert_eq!(initial_a.len(), 1);
+        let initial = &initial_a[0];
+        initial.validate().unwrap();
+        assert_eq!(initial.frame_id, 1);
+        assert_eq!(initial.tick, 0);
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.summary.state, SimState::Paused);
+        assert_eq!(initial.summary.cell_count, 200);
+
+        // Play -> Running without emitting a frame until time advances.
+        let (play_reply, play_outputs) = apply(&mut first, SimCommandV1::Play);
+        let (play_reply_b, _) = apply(&mut second, SimCommandV1::Play);
+        assert_eq!(play_reply, play_reply_b);
+        match play_reply.unwrap() {
+            SimReplyResultV1::Control(control) => {
+                assert_eq!(control.state, SimState::Running);
+                assert_eq!(control.tick, 0);
+            }
+            other => panic!("unexpected play reply: {other:?}"),
+        }
+        assert!(emitted_frames(play_outputs).is_empty());
+
+        // 40 ms at 30 Hz = 1.2 ticks -> one tick per poll.
+        let mut outputs_a = Vec::new();
+        let mut outputs_b = Vec::new();
+        {
+            let mut emit_a = |output: SourceOutput| outputs_a.push(output);
+            let mut emit_b = |output: SourceOutput| outputs_b.push(output);
+            first.poll(Duration::from_millis(40), &mut emit_a);
+            second.poll(Duration::from_millis(40), &mut emit_b);
+        }
+        let frames_a = emitted_frames(outputs_a);
+        let frames_b = emitted_frames(outputs_b);
+        assert_eq!(frames_a, frames_b);
+        assert_eq!(frames_a.len(), 1);
+        assert_eq!(frames_a[0].tick, 1);
+        assert_eq!(frames_a[0].revision, 1);
+        assert_eq!(frames_a[0].summary.state, SimState::Running);
+        frames_a[0].validate().unwrap();
+
+        // Pause stops frame production even when time passes.
+        let (pause_reply, _) = apply(&mut first, SimCommandV1::Pause);
+        let (pause_reply_b, _) = apply(&mut second, SimCommandV1::Pause);
+        assert_eq!(pause_reply, pause_reply_b);
+        match pause_reply.unwrap() {
+            SimReplyResultV1::Control(control) => assert_eq!(control.state, SimState::Paused),
+            other => panic!("unexpected pause reply: {other:?}"),
+        }
+        let mut paused_outputs = Vec::new();
+        {
+            let mut emit = |output: SourceOutput| paused_outputs.push(output);
+            first.poll(Duration::from_millis(120), &mut emit);
+        }
+        assert!(emitted_frames(paused_outputs).is_empty());
+
+        // Step(3) advances exactly three ticks and emits one Full frame.
+        let (step_reply, step_outputs) =
+            apply(&mut first, SimCommandV1::Step(StepCommandV1 { count: 3 }));
+        let (step_reply_b, _) = apply(&mut second, SimCommandV1::Step(StepCommandV1 { count: 3 }));
+        assert_eq!(step_reply, step_reply_b);
+        let step_frames = emitted_frames(step_outputs);
+        assert_eq!(step_frames.len(), 1);
+        assert_eq!(step_frames[0].tick, 4);
+        assert_eq!(step_frames[0].revision, 4);
+        assert_eq!(step_frames[0].summary.state, SimState::Paused);
+        step_frames[0].validate().unwrap();
+        match step_reply.unwrap() {
+            SimReplyResultV1::Step(step) => {
+                assert_eq!(step.requested_count, 3);
+                assert_eq!(step.completed_count, 3);
+                assert_eq!(step.stop_reason, StepStopReasonV1::Completed);
+                assert_eq!(step.tick, 4);
+                assert_eq!(step.state, SimState::Paused);
+            }
+            other => panic!("unexpected step reply: {other:?}"),
+        }
+
+        // Invalid commands fail with protocol errors and do not advance state.
+        let (running_step, _) = apply(&mut first, SimCommandV1::Play);
+        assert!(matches!(running_step, Ok(SimReplyResultV1::Control(_))));
+        let (err_reply, err_outputs) =
+            apply(&mut first, SimCommandV1::Step(StepCommandV1 { count: 1 }));
+        assert!(emitted_frames(err_outputs).is_empty());
+        let err = err_reply.unwrap_err();
+        assert_eq!(err.code, SimErrorCode::InvalidState);
+        let (err_reply, _) = apply(&mut first, SimCommandV1::Pause);
+        assert!(err_reply.is_ok());
+        let (err_reply, _) = apply(
+            &mut first,
+            SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+                numerator: 0,
+                denominator: 1,
+            }),
+        );
+        assert_eq!(err_reply.unwrap_err().code, SimErrorCode::InvalidPayload);
+
+        // SetSpeed changes scheduling only: at 4x, 40 ms = 4.8 ticks.
+        let (speed_reply, _) = apply(
+            &mut first,
+            SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+                numerator: 4,
+                denominator: 1,
+            }),
+        );
+        let (speed_reply_b, _) = apply(
+            &mut second,
+            SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+                numerator: 4,
+                denominator: 1,
+            }),
+        );
+        assert_eq!(speed_reply, speed_reply_b);
+        assert_eq!(
+            speed_reply.unwrap(),
+            SimReplyResultV1::Speed(SpeedResultV1 {
+                numerator: 4,
+                denominator: 1
+            })
+        );
+        let _ = apply(&mut first, SimCommandV1::Play);
+        let _ = apply(&mut second, SimCommandV1::Play);
+        let mut outputs_a = Vec::new();
+        let mut outputs_b = Vec::new();
+        {
+            let mut emit_a = |output: SourceOutput| outputs_a.push(output);
+            let mut emit_b = |output: SourceOutput| outputs_b.push(output);
+            first.poll(Duration::from_millis(40), &mut emit_a);
+            second.poll(Duration::from_millis(40), &mut emit_b);
+        }
+        let frames_a = emitted_frames(outputs_a);
+        let frames_b = emitted_frames(outputs_b);
+        assert_eq!(frames_a, frames_b);
+        assert_eq!(frames_a.len(), 1);
+        assert_eq!(frames_a[0].tick, 8);
+        assert_eq!(frames_a[0].summary.speed_numerator, 4);
+        assert_eq!(frames_a[0].summary.speed_denominator, 1);
+        frames_a[0].validate().unwrap();
+
+        // RequestKeyframe emits a fresh Full frame without advancing the tick.
+        let (key_reply, key_outputs) = apply(
+            &mut first,
+            SimCommandV1::RequestKeyframe(RequestKeyframeCommandV1 {
+                subscription_id: subscription.subscription_id,
+            }),
+        );
+        assert!(matches!(key_reply, Ok(SimReplyResultV1::Keyframe(_))));
+        let key_frames = emitted_frames(key_outputs);
+        assert_eq!(key_frames.len(), 1);
+        assert_eq!(key_frames[0].frame_kind, FrameKindV1::Full);
+        assert_eq!(key_frames[0].tick, 8);
+        assert_ne!(key_frames[0].frame_id, frames_a[0].frame_id);
+        key_frames[0].validate().unwrap();
+    }
+
+    #[test]
+    fn frame_validation_rejects_stale_and_invalid_frames() {
+        let world = DemoWorld::new(16);
+        let mut shared = BridgeShared::new("test");
+        let frame0 = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
+        assert!(shared.accept_frame(frame0.clone()).is_ok());
+        assert_eq!(shared.context, Some(FrameContext::from_frame(&frame0)));
+
+        let frame1 = world.build_frame(2, 1, 1, SimState::Paused, 1, 1);
+        assert!(shared.accept_frame(frame1.clone()).is_ok());
+
+        // Wrong envelope identity.
+        let mut wrong_world = frame1.clone();
+        wrong_world.frame_id = 3;
+        wrong_world.world_id = WorldId::from_bytes(*b"another-world-01");
+        assert_eq!(
+            shared.accept_frame(wrong_world).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::WorldIdMismatch,
+                frame_id: 3,
+                tick: 1,
+                revision: 1,
+            }
+        );
+        let mut wrong_branch = frame1.clone();
+        wrong_branch.frame_id = 3;
+        wrong_branch.branch_id = BranchId::from_bytes(*b"another-branch-1");
+        assert!(matches!(
+            shared.accept_frame(wrong_branch).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::BranchIdMismatch,
+                ..
+            }
+        ));
+        let mut wrong_epoch = frame1.clone();
+        wrong_epoch.frame_id = 3;
+        wrong_epoch.world_epoch += 1;
+        assert!(matches!(
+            shared.accept_frame(wrong_epoch).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::EpochMismatch,
+                ..
+            }
+        ));
+
+        // Non-monotonic sequence: duplicate frame_id, regressed revision/tick.
+        let mut duplicate_id = frame1.clone();
+        duplicate_id.tick = 2;
+        duplicate_id.revision = 2;
+        assert!(matches!(
+            shared.accept_frame(duplicate_id).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::FrameIdNotAdvancing,
+                ..
+            }
+        ));
+
+        let mut regressed_revision = world.build_frame(4, 1, 0, SimState::Paused, 1, 1);
+        regressed_revision.frame_id = 4;
+        assert!(matches!(
+            shared.accept_frame(regressed_revision).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::RevisionRegressed,
+                ..
+            }
+        ));
+
+        let mut regressed_tick = world.build_frame(5, 0, 2, SimState::Paused, 1, 1);
+        regressed_tick.frame_id = 5;
+        assert!(matches!(
+            shared.accept_frame(regressed_tick).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::TickRegressed,
+                ..
+            }
+        ));
+
+        let mut mismatch = world.build_frame(6, 3, 1, SimState::Paused, 1, 1);
+        mismatch.frame_id = 6;
+        assert!(matches!(
+            shared.accept_frame(mismatch).unwrap_err(),
+            FrameRejection::Stale {
+                reason: StaleReason::TickRevisionMismatch,
+                ..
+            }
+        ));
+
+        // Invalid protocol payloads: zero frame_id, unsorted cells, bad schema.
+        let mut zero_id = world.build_frame(0, 2, 2, SimState::Paused, 1, 1);
+        zero_id.frame_id = 0;
+        assert!(matches!(
+            shared.accept_frame(zero_id).unwrap_err(),
+            FrameRejection::Invalid(_)
+        ));
+
+        let mut unsorted = world.build_frame(7, 2, 2, SimState::Paused, 1, 1);
+        unsorted.frame_id = 7;
+        unsorted.cells.swap(0, 1);
+        assert!(matches!(
+            shared.accept_frame(unsorted).unwrap_err(),
+            FrameRejection::Invalid(_)
+        ));
+
+        let mut bad_schema = world.build_frame(8, 2, 2, SimState::Paused, 1, 1);
+        bad_schema.frame_id = 8;
+        bad_schema.schema_version = SIM_FRAME_SCHEMA_VERSION_V1 + 1;
+        assert!(matches!(
+            shared.accept_frame(bad_schema).unwrap_err(),
+            FrameRejection::Invalid(_)
+        ));
+
+        assert_eq!(shared.stale_frames, 7);
+        assert_eq!(shared.invalid_frames, 3);
+        // The faulty frames never displaced the last valid context/frame.
+        assert_eq!(shared.context, Some(FrameContext::from_frame(&frame1)));
+        assert_eq!(shared.last_frame_id, Some(2));
+        assert_eq!(shared.slot.as_ref().map(|frame| frame.frame_id), Some(2));
+    }
+
+    #[test]
+    fn latest_slot_coalesces_and_reports_frame_gap() {
+        let world = DemoWorld::new(20);
+        let mut shared = BridgeShared::new("test");
+        shared.subscription = Some(FrameSubscriptionV1 {
+            subscription_id: SubscriptionId(7),
+            frame_kind: FrameKindV1::Full,
+            max_rate_hz: 30,
+        });
+
+        for frame_id in 1..=3u64 {
+            let frame =
+                world.build_frame(frame_id, frame_id - 1, frame_id - 1, SimState::Paused, 1, 1);
+            assert!(shared.accept_frame(frame).is_ok());
+        }
+        assert_eq!(shared.frames_published, 3);
+        assert_eq!(shared.coalesced_frames, 2);
+        assert_eq!(shared.slot.as_ref().map(|f| f.frame_id), Some(3));
+
+        // Only the latest frame is delivered; the skipped range is explicit.
+        let delivery = shared.take_latest().expect("latest frame");
+        assert_eq!(delivery.frame.frame_id, 3);
+        let gap = delivery.gap.expect("coalesced frames must report FrameGap");
+        assert_eq!(
+            gap,
+            FrameGapEventV1 {
+                subscription_id: SubscriptionId(7),
+                last_frame_id: 0,
+                next_available_frame_id: 3,
+            }
+        );
+        assert!(shared.take_latest().is_none());
+        assert_eq!(shared.frame_gap_count, 1);
+        assert_eq!(shared.frames_delivered, 1);
+
+        // Frame 4 is latched, then overwritten by 5 before delivery.
+        for frame_id in 4..=5u64 {
+            let frame =
+                world.build_frame(frame_id, frame_id - 1, frame_id - 1, SimState::Paused, 1, 1);
+            assert!(shared.accept_frame(frame).is_ok());
+        }
+        assert_eq!(shared.coalesced_frames, 3);
+        let delivery = shared.take_latest().expect("latest frame");
+        assert_eq!(delivery.frame.frame_id, 5);
+        assert_eq!(
+            delivery.gap.expect("gap after coalescing"),
+            FrameGapEventV1 {
+                subscription_id: SubscriptionId(7),
+                last_frame_id: 3,
+                next_available_frame_id: 5,
+            }
+        );
+
+        // Sequential delivery has no gap.
+        let frame6 = world.build_frame(6, 5, 5, SimState::Paused, 1, 1);
+        assert!(shared.accept_frame(frame6).is_ok());
+        let delivery = shared.take_latest().expect("frame 6");
+        assert_eq!(delivery.frame.frame_id, 6);
+        assert!(delivery.gap.is_none());
+        assert_eq!(shared.frame_gap_count, 2);
+        assert!(shared.take_latest().is_none());
+
+        // A rejected duplicate frame does not replace the slot or counters.
+        let published = shared.frames_published;
+        let duplicate = world.build_frame(6, 5, 5, SimState::Paused, 1, 1);
+        assert!(shared.accept_frame(duplicate).is_err());
+        assert!(shared.slot.is_none());
+        assert_eq!(shared.frames_published, published);
+    }
+
+    #[test]
+    fn command_transitions_follow_protocol_matrix() {
+        let mut shared = BridgeShared::new("test");
+        assert_eq!(shared.state, SimState::Paused);
+        assert_eq!((shared.speed_numerator, shared.speed_denominator), (1, 1));
+
+        // Paused: Pause is a no-op, Play queues and sets pending.starting.
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Pause),
+            Ok(CommandOutcome::IgnoredNoOp)
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play),
+            Ok(CommandOutcome::Queued)
+        );
+        shared.mark_pending(&BridgeCommand::Play);
+        assert!(shared.pending.starting);
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play),
+            Ok(CommandOutcome::IgnoredPending)
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Pause),
+            Ok(CommandOutcome::IgnoredPending)
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                    numerator: 0,
+                    denominator: 1
+                }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidPayload
+        );
+        // SetSpeed is still allowed while another transition is pending.
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                numerator: 2,
+                denominator: 1
+            })),
+            Ok(CommandOutcome::Queued)
+        );
+
+        // Confirmed Play -> Running.
+        shared.complete_command(
+            &BridgeCommand::Play,
+            Ok(SimReplyResultV1::Control(ControlStateV1 {
+                state: SimState::Running,
+                tick: 0,
+                speed_numerator: 1,
+                speed_denominator: 1,
+            })),
+        );
+        assert_eq!(shared.state, SimState::Running);
+        assert!(!shared.pending.any());
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play),
+            Ok(CommandOutcome::IgnoredNoOp)
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 1 }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidState
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Pause),
+            Ok(CommandOutcome::Queued)
+        );
+        shared.mark_pending(&BridgeCommand::Pause);
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Pause),
+            Ok(CommandOutcome::IgnoredPending)
+        );
+        shared.complete_command(
+            &BridgeCommand::Pause,
+            Ok(SimReplyResultV1::Control(ControlStateV1 {
+                state: SimState::Paused,
+                tick: 4,
+                speed_numerator: 1,
+                speed_denominator: 1,
+            })),
+        );
+        assert_eq!(shared.state, SimState::Paused);
+        assert_eq!(shared.tick, 4);
+
+        // Step payload validation and pending duplicate handling.
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 0 }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidPayload
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 1_000_001 }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidPayload
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 5 })),
+            Ok(CommandOutcome::Queued)
+        );
+        shared.mark_pending(&BridgeCommand::Step(StepCommandV1 { count: 5 }));
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 1 })),
+            Ok(CommandOutcome::IgnoredPending)
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play),
+            Ok(CommandOutcome::IgnoredPending)
+        );
+        shared.complete_command(
+            &BridgeCommand::Step(StepCommandV1 { count: 5 }),
+            Ok(SimReplyResultV1::Step(StepResultV1 {
+                requested_count: 5,
+                completed_count: 5,
+                stop_reason: StepStopReasonV1::Completed,
+                tick: 9,
+                state: SimState::Paused,
+            })),
+        );
+        assert_eq!(shared.state, SimState::Paused);
+        assert_eq!(shared.tick, 9);
+        assert!(!shared.pending.any());
+
+        // SetSpeed reply updates rational speed; RequestKeyframe needs a subscription.
+        shared.subscription = Some(FrameSubscriptionV1 {
+            subscription_id: SubscriptionId(1),
+            frame_kind: FrameKindV1::Full,
+            max_rate_hz: 30,
+        });
+        shared.complete_command(
+            &BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                numerator: 3,
+                denominator: 2,
+            }),
+            Ok(SimReplyResultV1::Speed(SpeedResultV1 {
+                numerator: 3,
+                denominator: 2,
+            })),
+        );
+        assert_eq!((shared.speed_numerator, shared.speed_denominator), (3, 2));
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::RequestKeyframe),
+            Ok(CommandOutcome::Queued)
+        );
+        shared.mark_pending(&BridgeCommand::RequestKeyframe);
+        shared.complete_command(
+            &BridgeCommand::RequestKeyframe,
+            Ok(SimReplyResultV1::Keyframe(KeyframeResultV1 {
+                subscription_id: SubscriptionId(1),
+            })),
+        );
+        assert_eq!(shared.resync_requests, 1);
+        assert!(!shared.pending.any());
+
+        // Command error clears pending, keeps state, records last_error/notice.
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play),
+            Ok(CommandOutcome::Queued)
+        );
+        shared.mark_pending(&BridgeCommand::Play);
+        shared.complete_command(
+            &BridgeCommand::Play,
+            Err(sim_error(SimErrorCode::Busy, true, "busy")),
+        );
+        assert!(!shared.pending.any());
+        assert_eq!(shared.state, SimState::Paused);
+        assert_eq!(shared.command_errors, 1);
+        assert_eq!(
+            shared.last_error.as_ref().map(|error| error.code),
+            Some(SimErrorCode::Busy)
+        );
+
+        // Stepping: Play/Pause/Step unavailable, SetSpeed/Keyframe allowed.
+        shared.state = SimState::Stepping;
+        for command in [
+            BridgeCommand::Play,
+            BridgeCommand::Pause,
+            BridgeCommand::Step(StepCommandV1 { count: 1 }),
+        ] {
+            assert_eq!(
+                shared.validate_ui(&command).unwrap_err().code,
+                SimErrorCode::Busy
+            );
+        }
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                numerator: 1,
+                denominator: 2
+            })),
+            Ok(CommandOutcome::Queued)
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::RequestKeyframe),
+            Ok(CommandOutcome::Queued)
+        );
+
+        // Restoring: commands -> Busy.
+        shared.state = SimState::Restoring;
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                    numerator: 1,
+                    denominator: 1
+                }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::Busy
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::RequestKeyframe)
+                .unwrap_err()
+                .code,
+            SimErrorCode::Busy
+        );
+
+        // Error: Play -> RecoveryRequired, others InvalidState.
+        shared.state = SimState::Error;
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Play).unwrap_err().code,
+            SimErrorCode::RecoveryRequired
+        );
+        assert_eq!(
+            shared.validate_ui(&BridgeCommand::Pause).unwrap_err().code,
+            SimErrorCode::InvalidState
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::Step(StepCommandV1 { count: 1 }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidState
+        );
+        assert_eq!(
+            shared
+                .validate_ui(&BridgeCommand::SetSpeed(SetSpeedCommandV1 {
+                    numerator: 1,
+                    denominator: 1
+                }))
+                .unwrap_err()
+                .code,
+            SimErrorCode::InvalidState
+        );
+    }
+
+    #[test]
+    fn bridge_worker_drives_demo_backend_and_stops_repaint_when_paused() {
+        let bridge = SimBridge::spawn_demo_with_config(
+            128,
+            BridgeConfig {
+                frame_rate_hz: 30,
+                command_queue_capacity: 8,
+            },
+        );
+        assert_eq!(bridge.source_label(), "SYNTHETIC DEMO");
+
+        // Initial Full frame emitted on subscription.
+        let mut initial = None;
+        assert!(wait_until(|| {
+            if let Some(delivery) = bridge.poll_frame() {
+                initial = Some(delivery);
+                true
+            } else {
+                false
+            }
+        }));
+        let delivery = initial.expect("initial frame");
+        let frame = delivery.frame;
+        frame.validate().unwrap();
+        assert_eq!(frame.frame_id, 1);
+        assert_eq!(frame.tick, 0);
+        assert_eq!(frame.summary.state, SimState::Paused);
+        assert_eq!(frame.summary.cell_count, 128);
+        assert!(delivery.gap.is_none());
+        assert_eq!(frame.world_id, crate::demo_world::DEMO_WORLD_ID);
+        assert_eq!(frame.branch_id, crate::demo_world::DEMO_BRANCH_ID);
+        assert_eq!(frame.world_epoch, crate::demo_world::DEMO_WORLD_EPOCH);
+
+        assert!(wait_until(|| bridge.status().subscription.is_some()));
+        let status = bridge.status();
+        assert_eq!(status.state, SimState::Paused);
+        assert_eq!((status.speed_numerator, status.speed_denominator), (1, 1));
+        assert!(!status.worker_stopped);
+
+        // Step(3) while paused delivers a tick-3 frame and returns to Paused.
+        assert_eq!(bridge.step(3).unwrap(), CommandOutcome::Queued);
+        let mut stepped = None;
+        assert!(wait_until(|| {
+            if let Some(delivery) = bridge.poll_frame()
+                && delivery.frame.tick == 3
+            {
+                stepped = Some(delivery);
+                return true;
+            }
+            let status = bridge.status();
+            status.state == SimState::Paused
+                && status.tick == 3
+                && status.pending == PendingFlags::default()
+        }));
+        let delivery = stepped.expect("step frame");
+        assert_eq!(delivery.frame.tick, 3);
+        assert_eq!(delivery.frame.revision, 3);
+        assert_eq!(delivery.frame.summary.state, SimState::Paused);
+        assert_eq!(delivery.frame.frame_id, 2);
+        assert!(delivery.gap.is_none());
+        assert_eq!(bridge.status().state, SimState::Paused);
+        assert_eq!(bridge.status().last_frame_id, Some(2));
+
+        // SetSpeed is acknowledged through protocol reply.
+        assert_eq!(bridge.set_speed(2, 1).unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| {
+            let status = bridge.status();
+            status.speed_numerator == 2 && status.speed_denominator == 1
+        }));
+
+        // Play runs frames; wait for a Running frame beyond tick 3.
+        assert_eq!(bridge.play().unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| bridge.status().state == SimState::Running));
+        let mut running_frame = None;
+        assert!(wait_until(|| {
+            while let Some(delivery) = bridge.poll_frame() {
+                if delivery.frame.tick > 3 && delivery.frame.summary.state == SimState::Running {
+                    running_frame = Some(delivery.frame);
+                    return true;
+                }
+            }
+            false
+        }));
+        let frame = running_frame.expect("running frame");
+        frame.validate().unwrap();
+        assert_eq!(frame.summary.speed_numerator, 2);
+        assert_eq!(frame.summary.speed_denominator, 1);
+        assert!(frame.tick > 3);
+
+        // Pause stops frame production: no new frame/tick while paused.
+        assert_eq!(bridge.pause().unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| bridge.status().state == SimState::Paused));
+        // Drain anything that landed during the pause transition.
+        while bridge.poll_frame().is_some() {}
+        let paused_tick = bridge.status().tick;
+        let paused_published = bridge.status().frames_published;
+        thread::sleep(Duration::from_millis(120));
+        assert!(bridge.poll_frame().is_none());
+        assert_eq!(bridge.status().tick, paused_tick);
+        assert_eq!(bridge.status().frames_published, paused_published);
+
+        // Keyframe while paused produces a fresh Full frame at the same tick.
+        assert_eq!(bridge.request_keyframe().unwrap(), CommandOutcome::Queued);
+        let mut keyframe = None;
+        assert!(wait_until(|| {
+            if let Some(delivery) = bridge.poll_frame() {
+                keyframe = Some(delivery);
+                true
+            } else {
+                false
+            }
+        }));
+        let keyframe = keyframe.expect("keyframe delivery");
+        assert_eq!(keyframe.frame.tick, paused_tick);
+        assert_eq!(keyframe.frame.frame_kind, FrameKindV1::Full);
+        assert_eq!(keyframe.frame.summary.state, SimState::Paused);
+        assert!(keyframe.frame.frame_id > 2);
+        assert!(wait_until(|| !bridge.status().pending.any()));
+
+        // Invalid command reports a typed error without changing state.
+        let error = bridge.step(0).unwrap_err();
+        assert_eq!(error.code, SimErrorCode::InvalidPayload);
+        assert_eq!(bridge.status().state, SimState::Paused);
+        assert_eq!(
+            bridge.status().last_error.as_ref().map(|e| e.code),
+            Some(SimErrorCode::InvalidPayload)
+        );
+        let notices = bridge.drain_notices();
+        assert!(
+            notices
+                .iter()
+                .any(|notice| matches!(notice, BridgeNotice::CommandError(e) if e.code == SimErrorCode::InvalidPayload))
+        );
+    }
+
+    #[test]
+    fn scheduler_backend_refuses_honestly() {
+        let error = SchedulerBackend::connect().err().expect("stub must refuse");
+        assert_eq!(error.code, SimErrorCode::NotFound);
+        assert!(!error.retryable);
+    }
+}

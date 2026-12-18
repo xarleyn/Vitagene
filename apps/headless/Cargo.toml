@@ -7,3 +7,8 @@ publish.workspace = true
 
 [dependencies]
 vitagene-core = { path = "../../crates/vitagene-core" }
+vitagene-scheduler = { path = "../../crates/vitagene-scheduler" }
+vitagene-world = { path = "../../crates/vitagene-world" }
+vitagene-cell = { path = "../../crates/vitagene-cell" }
+serde = { workspace = true }
+serde_json = { workspace = true }

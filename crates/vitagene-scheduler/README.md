@@ -1,25 +1,272 @@
 # vitagene-scheduler
 
-**Слой:** L4 · **Статус:** заглушка (этап 0)
+**Слой:** L4 · **Статус:** реализовано (вертикальный срез этапа 1)
 
-Оркестратор фиксированного шага симуляции и границ коммита.
+Оркестратор фиксированного шага симуляции, детерминированного разрешения
+намерений, границ коммита, аудита сохранения и канонического хеша состояния.
+Крейт headless (`#![forbid(unsafe_code)]`), без GPU/UI-зависимостей, только
+целочисленная/Q16.16 арифметика в авторитетном состоянии.
 
-## Ответственность
+## Публичный API
 
-- Базовый тик 60 Гц и расписание подсистем (поля 20 Гц, сенсоры/VM/действия 30 Гц,
-  метаболизм/сигналы 10 Гц, физика 60 Гц, статистика 1 Гц — настраиваемо).
-- Детерминированное применение `CellActions`: валидация → стоимость → конфликты
-  (приоритет, затем `CellId`) → коммит.
-- **Commit barrier**: только здесь разрешён согласованный захват снапшота/checkpoint-а;
-  восстановление мира — атомарная замена на этом барьере.
-- Публикация `SimFrame` для UI с частотой 20–30 Гц без влияния на шаг.
+- `SimConfig` — `world: WorldConfig`, `seed`, `initial_cells`, `max_cells`,
+  `initial_spacing`, `light_uniform_raw`, `light_gradient_raw_per_cell`,
+  `nutrients_uniform_raw`, `toxins_uniform_raw`, `temperature_uniform_raw`,
+  `initial_fuel_raw_per_cell`, `initial_detritus_raw_per_cell`, `chemistry:
+  ChemistryConfig`, `cadence: CadenceConfig`, `cell: CellConfig`, `metabolism:
+  MetabolismConfig`, `vm: VmConfig` (в `Default` `trace_capacity = 0` для
+  пропускной способности; стоимости/бюджет прежние), `physics: PhysicsConfig`,
+  `offspring: OffspringConfig`, `metrics_max_rows`. `Default` — малый
+  Genesis-подобный мир 32×32 поля (1 wu), 8 стартовых клеток, свет 1.0,
+  нутриенты 24q на поле-ячейку, `max_cells = 4096`. `SimConfig::validate() ->
+  Result<(), SimConfigError>`.
+- `CadenceConfig` — `base_hz` (60), `environment_hz` (20), `perception_hz`
+  (30, обязан совпадать с `genevm_hz`), `genevm_hz` (30), `metabolism_hz` (10),
+  `physics_hz` (60, обязан совпадать с `base_hz`), `evolution_hz` (30),
+  `statistics_hz` (1).
+- `Simulation`:
+  - `new(config, &Genome)`, `from_asm(config, source)`,
+    `from_genome_bytes(config, bytes)` — создают состояние тика 0; стартовый
+    геном интернируется, основатели расставляются детерминированной решёткой
+    (`founder_positions`), в `ReplayLog` пишется запись `ScenarioChange` с
+    BLAKE3-дайджестом генезиса;
+  - `step() -> Result<(), SimError>`, `run_ticks(n)`;
+  - `spawn_cell_at(genome, pos)` — только на тике 0 до первых шагов (для
+    сценариев/тестов; обновляет начальный аудит-леджер);
+  - `kill_cell(id, DeathCause) -> Result<Option<DeathOutcome>, SimError>` —
+    явная смерть с возвратом ресурсов и записью тепла;
+  - `audit() -> BalanceAudit`, `summary() -> SimSummary`;
+  - `state_hash() -> [u8; 32]`, `state_hash_hex() -> String`;
+  - `snapshot_frame(frame_id, world_id, branch_id, revision) ->
+    Result<SimFrameV1, SimError>` (protocol v1 Full-кадр, валидируется);
+  - аксессоры: `tick()`, `config()`, `cadence()`, `world()`, `cells()`,
+    `bodies()`, `bonds()`, `genomes()`, `chemistry()`, `catalog()`,
+    `components()`, `lineage()`, `counters()`, `metrics()`, `last_metrics()`,
+    `replay_log()`, `vm_state(id)`, `last_chemistry_report()`,
+    `organic_fuel()`, `organic_detritus()`, `heat_raw()`,
+    `external_energy_input_raw()`, `pending_metabolic_count()`.
+- `SimCounters` — рождения/смерти, replication/division starts/rejections,
+  mutation events, VM ticks/instructions/faults/energy, metabolic
+  applied/rejected/deduplicated, unsupported actions, счётчики фаз
+  (chemistry/metabolism/evolution/physics/stats), диагностическое
+  `physics_heat_raw`.
+- `BalanceAudit`, `SimSummary`, `WorldBounds`, `SimConfigError`, `SimError`.
+- `ActionEnvelope`, `order_action_envelopes`, `intent_priority`,
+  `metabolic_key`, `encode_envelope`/`encode_intent` — канонический конверт
+  намерения (ADR-0010) и тотальный порядок разрешения.
+- `WorldEnv`, `field_cell_coords`, `sample_local_light_raw` — адаптер
+  `EnvironmentExchange` к полям мира и локальным органическим сеткам.
+- `build_sense_inputs`, `cell_radius`, `cell_mass`, `founder_positions`.
 
-## Границы
+## Конвейер тика
 
-- Не знает про GPUI; общается с UI/CLI через DTO `vitagene-protocol`.
-- Параллельные фазы детерминированы: слияние по стабильным ID, целочисленные редукции.
-- Не реализует саму симуляцию — вызывает подсистемы.
+`Tick 0` — полностью материализованное начальное состояние; первый
+обрабатываемый тик — `Tick(1)`. Каждая фаза проверяет `Tick::is_due(rate,
+base)`. Порядок фаз: **Environment → Perception+GeneVM+Action resolution →
+Metabolism & Signaling → Physics → Evolution → Commit/Statistics**.
+
+| Частота | Тики (60 Гц база) | Фазы |
+| --- | --- | --- |
+| 20 Гц | 3, 6, 9, … | `Chemistry::step` (диффузия/распад, проверка `StepReport::is_conserved`) |
+| 30 Гц | 2, 4, 6, … | восприятие, `GeneVm::run_tick`, разрешение non-metabolic намерений, evolution |
+| 10 Гц | 6, 12, 18, … | `accumulate_light`, применение metabolic-намерений |
+| 60 Гц | каждый | физика `step_physics_with_flow` (flow-поле по умолчанию 0) |
+| 1 Гц | 60, 120, … | `PopulationMetrics` + `MetricsTimeSeries` |
+| каждый базовый тик | 1, 2, 3, … | возраст, базовая поддержка `maintenance_cost_raw` (1u), sweep смерти |
+
+### Восприятие и GeneVM (30 Гц)
+
+Для живых клеток в порядке возрастания `CellId` строится `SenseInputs`:
+`NUTRIENTS`, `LIGHT`, `TEMPERATURE`, `OXYGEN`, `TOXINS`, `SIGNAL`,
+`PHEROMONE` — билинейные пробы полей; `ENERGY` = `energy_raw * 256` (энергия
+клетки в Q16.16 `u`, поэтому `WHEN ENERGY >= 1536` сравнимо с целыми `u`);
+`BIOMASS` = `b_raw`; `INTEGRITY` = `membrane_integrity_raw`; `AGE` = возраст в
+Q16.16 тиках; `NEIGHBORS` = число соседей в радиусе `3*radius` из
+пространственного индекса; `DAMAGE` = `damage_raw`; `WASTE` = `d_raw`;
+`WATER`/`KIN` = 0. Градиенты полевых каналов — центральная разность по X
+`sample(pos + cell_size) - sample(pos - cell_size)`. `SCAN` заполняет
+`NEIGHBORS`/`FOOD`/`DANGER`/`SIGNAL`.
+
+Топливо VM = `cell.energy_raw`: перед `run_tick` в `VmState.fuel`
+записывается энергия клетки, после тика `cell.energy_raw = vm.state.fuel`,
+разница `spent` один раз добавляется в `heat_raw` (двойного списания нет).
+`VmState` (регистры, память, эпигеном, faults, fuel, tick) хранится по
+`CellId` в `BTreeMap` и входит в хеш; дочерняя клетка получает свежий
+`VmState::new(0)` (эпигеном/регистры не наследуются, ADR-0007). Буфер
+`CellActions` ограничен `VmConfig::max_actions_per_tick`.
+
+### Разрешение действий (30 Гц)
+
+Каждое намерение оборачивается в `ActionEnvelope { tick, phase, source_cell,
+source_gene_reference, source_instruction_address, action_ordinal, intent,
+reservation_ref }` (`source_gene_reference`/`source_instruction_address` пока
+`None`: API VM v1 не отдаёт происхождение интента). Приоритеты v1 (больше —
+раньше): `ABSORB 90`, `SYNTHESIZE 80`, `CONVERT 70`, `REPAIR 60`,
+`REPLICATE 50`, `DIVIDE 40`, остальные 0. Порядок: приоритет desc, `CellId`
+asc, тик asc, `action_ordinal` asc.
+
+- `REPLICATE` → `CellStore::start_replication(cell_id, tick, L, &CellConfig)`;
+  при успехе `copy_cost = 64u + L*u` (сырая цена из `ReplicationStart`)
+  добавляется в `heat_raw`; при отказе состояние не меняется
+  (`replication_rejections`).
+- `DIVIDE` → принимается, если клетка уже `ReadyToDivide`; если клетка
+  `Replicating` и копия завершается на этом базовом тике
+  (`started_tick + duration_ticks <= tick`), планировщик продвигает автомат
+  `CellStore::advance_replication` до `ReadyToDivide` и принимает запрос.
+  Иначе — атомарный отказ.
+- `EXPRESS`/`SILENCE`/`RECEIVE` — уже применены внутри VM-тика (эпигеном или
+  регистр); принимаются как no-op.
+- Прочие физические действия (`MOVE`, `ROTATE`, `THRUST`, `ATTACH`, `DETACH`,
+  `TRANSFER`, `EMIT`, `REPAIR`, `REINFORCE`, `DIGEST`, `PUNCTURE`, `EXCHANGE`,
+  `INTEGRATE`) в вертикальном срезе не реализованы: атомарно отклоняются без
+  стоимости и изменения состояния (`action_rejected`, `unsupported_actions`).
+
+### Метаболизм (10 Гц) и поддержка (каждый тик)
+
+Метаболические намерения (`ABSORB`/`SYNTHESIZE`/`CONVERT`) из VM-тиков
+накапливаются в очереди по клеткам (лимит `PENDING_METABOLIC_LIMIT = 64` на
+клетку между метаболическими тиками) и исполняются на ближайшем 10 Гц тике.
+Байты каналов — **пространство ресурсов `vitagene-metabolism` v1**:
+`0 = N, 1 = F, 2 = B, 3 = M, 4 = D, 5 = X`; прочие значения отклоняются
+(`UnsupportedChannel`). (В `vitagene-genome::Channel` `Biomass = 6`, а имена
+`Fuel/Membrane/Detritus` отсутствуют; поэтому эталонный геном использует
+числовые id 0..5.)
+
+На метаболическом тике:
+
+1. `accumulate_light(cell, env)` для каждой живой клетки: `a' = min(1, a + I)`,
+   где `I` — локальный свет поля (`sample_field(Light)` в Q16.16 `[0,1]`).
+2. Ожидающие намерения: клетки упорядочиваются по максимальному приоритету
+   ожидающего интента (desc), затем `CellId` (asc). Внутри клетки — сначала
+   `ABSORB` (канал asc), затем реакции в каноническом порядке каталога
+   `0, 2, 1, 3, 4, 5, 6, 8`. На каждый ключ (`Absorb(channel)` или
+   `Reaction(id)`) применяется только самое раннее (тик, ordinal) намерение;
+   дубли считаются `metabolic_deduplicated`. Итог: не более 1q на вид реакции
+   и не более одного поглощения на канал ресурса за клетку за метаболический
+   тик. Каждое намерение исполняется `apply_intent` с `WorldEnv` (поля
+   `Nutrients`/`Toxins` по ближайшей поле-ячейке; локальные сетки `organic_fuel`
+   и `organic_detritus` по поле-ячейке); отказ атомарен (`metabolic_rejected`).
+   Из `ReactionEffect` в леджер пишутся `heat_raw` и `external_energy_raw`.
+3. Поддержка: каждый базовый тик `advance_age(1)` и `charge_maintenance` (1u);
+   при нехватке энергии `MaintenanceOutcome::Died` → смерть; затем sweep
+   нежизнеспособных (`energy_raw <= 0` → `MaintenanceUnpaid`,
+   `membrane_integrity_raw <= 0` → `MembraneRuptured`,
+   `damage_raw >= max_damage_raw` → `DamageLimitExceeded`).
+
+Смерть (`kill_cell` / `charge_maintenance` outcome): `B+M+F+D` → локальная
+сетка детрита в поле-ячейке клетки; `N` → поле `Nutrients`; `X` → поле
+`Toxins`; `outcome.heat_raw` (остаток энергии + потеря потенциала `F -> D`)
+→ `heat_raw`; тело/связи/`VmState`/pending/запросы деления удаляются; при
+отсутствии других живых клеток с этим геномом узел линии помечается
+`Extinct`.
+
+### Эволюция (30 Гц)
+
+Для всех живых клеток (снимок `CellId` на начало фазы) вызывается
+`advance_replication`. Для `ReadyToDivide` с принятым `DIVIDE`:
+
+1. `plan_division_spawn(&world, &bodies, parent, parent_radius_after,
+   daughter_radius, None, &MorphogenesisConfig { physics, ..default })` —
+   16 детерминированных направлений, проверка стен/тора и неперекрытия;
+   `NoSpace` → отказ (`division_rejections`), клетка остаётся `ReadyToDivide`.
+2. Проверки: `energy >= division_cost + 2 * min_daughter_energy`, число живых
+   клеток `< max_cells` (иначе отказ до побочных эффектов).
+3. `reproduce_genome(&mut genomes, parent.genome, &offspring, &mut rng_mutation)`
+   → `OffspringGenome`.
+4. `CellStore::divide(parent_id, tick, child_genome, position, has_space,
+   &cell_config)` с реальным предикатом свободного места (неперекрытие
+   дочернего радиуса с живыми телами, кроме родителя, в `min_image`-метрике).
+   При успехе: `division_cost_raw` (64u) → `heat_raw`; дочернее тело
+   (`spawn_daughter_body`), `insert_cell` в мир, свежий `VmState`, запись в
+   `ComponentTracker`; если геном мутирован и новый для линии —
+   `LineageGraph::add_mutation` (родитель → потомок, `birth_depth + 1`), иначе
+   геном помечается `Extant`. Радиусы родителя/потомка пересчитываются из
+   `B+M`; деление энергии/пулов и резервы `8q B / 4q M` выполняет
+   `CellStore::divide`.
+5. `divide_requests` очищается в конце фазы evolution.
+
+### Аудит сохранения
+
+`BalanceAudit` вычисляется из текущего состояния:
+
+- Материя v1: `N` (поле `Nutrients` + клетки), `F` (сетка `organic_fuel` +
+  клетки), `B` (клетки), `M` (клетки), `D` (сетка `organic_detritus` +
+  клетки), `X` (поле `Toxins` + клетки). `Light`, `Temperature`, `Signal`,
+  `Oxygen`, `CO2` не входят в материальный реестр v1.
+- Потенциал: `sum_r potential_raw(matter_r, potential_u_per_q_r)` по
+  агрегированным итогам ресурсов (порядок `N,F,B,M,D,X`).
+- Энергия: `energy_pool = Σ cell.energy_raw + potential`;
+  `energy_residual = initial_energy_pool + external_energy_input_raw -
+  energy_pool - heat_raw`.
+- Материя: `matter_residual = matter_total + matter_decay_sink - initial_matter`.
+- `balanced == (matter_residual == 0 && energy_residual == 0)`.
+
+Начальный леджер фиксируется на тике 0 (включая спавны через
+`spawn_cell_at`). Распад материальных полей `Nutrients`/`Toxins` в
+`SimConfig::validate` запрещён (`MatterDecayUnsupported`) — диффузия
+сохраняется химией точно, распад разрешён только для нематериальных каналов
+(`Signal`, `Light` и т.д.). Тепло физики (`PhysicsStepReport::total_heat`)
+носит диагностический характер (`counters.physics_heat_raw`) и не входит в
+`U`: кинетическая энергия в v1 не учитывается в энергетическом реестре.
+
+### `state_hash`
+
+BLAKE3-256 по канонической байтовой сериализации (`"vitagene-sim-state-v1"`):
+ключевые поля конфига, `tick`, `SimCounters`, накопленные леджеры
+(`initial_*`, `heat`, `external`, `matter_decay_sink`), состояния потоков
+`Pcg32`, все текущие буферы полей мира (по каналам), flow-поле, кумулятивные
+стоки химии, `organic_fuel`/`organic_detritus`, интернированные геномы
+(`GenomeId` + канонические байты), клетки (все пулы/состояние/жизненный цикл/
+слоты связей), `VmState` по клеткам, pending-конверты и `divide_requests`,
+тела (позиция/скорость/радиус/масса/remainders) и связи, отображение
+клетка→организм + `next_organism_id`, записи линии в порядке
+`(birth_depth, genome_id)`. Метрики и replay-журнал намеренно не входят
+(производные/внешний журнал).
+
+### `SimFrameV1`
+
+`snapshot_frame` заполняет Full-кадр: `schema_version = 1`,
+`frame_kind = Full`, `tick`, `revision`, `world_id`/`branch_id` (от
+вызывающего), `world_epoch = 0`, `summary` (cell_count/bond_count/
+field_tile_count = 0/state = Paused/speed 1:1/sim_time_q32_32 = tick/base_hz/
+median_birth_depth_q16_16/max_birth_depth), клетки по возрастанию `CellId`
+(координаты/скорость/радиус/энергия raw Q16.16, `kind = visual_flags =
+phenotype_color_index = 0`), связи по `BondId`, `field_tiles = []`. Кадр
+проходит `SimFrameV1::validate()` и кодируется/декодируется протоколом v1.
+
+## Ограничения вертикального среза
+
+- Движение/тяга/связи/сигналы/атака/HGT не реализованы; `ATTACH` и создание
+  связей отсутствуют (физика контактов и разрыв связей поддержаны, но связи
+  в v1 не создаются). `FlowField` не заполняется.
+- Кинетическая энергия и тепло физики не входят в энергетический аудит `U`.
+- Пространство имён каналов метаболизма (0..=5) не совпадает с именами
+  `vitagene-genome::Channel` для B/M/F/D (см. выше) — геномы используют
+  числовые id; исправление в других крейтах вне владения этой задачи.
+- Однопоточное исполнение (детерминированный порядок стабильных ID);
+  параллельный бэкенд и распределённый планировщик — позже.
+- `reproduce_genome` выбирает вид мутации равномерно; mutation profile/
+  copy-fidelity/HGT — позже (VGEN v2).
+- Нет checkpoint/restore и `.vgo`-сериализации `Simulation` (этап 4+).
+
+## Проверка
+
+```sh
+cargo test -p vitagene-scheduler
+cargo clippy -p vitagene-scheduler --all-targets -- -D warnings
+```
+
+Тесты (19): тик 0, расписание и границы 1/2/3/6/60, детерминизм и различие
+seed, сохранение энергии VM без двойного списания, первое деление G0 за 100
+тиков с аудитом на каждом тике, деление 8 клеток к тику 100, мутация +
+линия, смерть от голода и явное убийство с возвратом ресурсов, конфликт двух
+клеток за одну поле-ячейку, диффузия химии на 20 Гц, roundtrip `SimFrameV1`,
+валидация конфига, `spawn_cell_at`, маппинг сенсоров, хеш с pending-стеком.
 
 Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
 [ADR-0002](../../docs/adr/0002-headless-deterministic-simulation.md),
+[ADR-0006](../../docs/adr/0006-simulation-contract.md),
+[ADR-0007](../../docs/adr/0007-isa-v1-kept-and-semantics.md),
+[ADR-0009](../../docs/adr/0009-economy-v1.md),
+[ADR-0010](../../docs/adr/0010-distribution-ready-invariants.md),
 [docs/persistence-spec.md](../../docs/persistence-spec.md).

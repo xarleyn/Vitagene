@@ -1,0 +1,23 @@
+{
+  "name": "dark_starvation",
+  "genome": "../genomes/reference/g0_phototroph.asm",
+  "seed": 7,
+  "ticks": 140,
+  "initial_cells": 8,
+  "max_cells": 4096,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 262144,
+  "light_q16": 0,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 0,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 60
+}
