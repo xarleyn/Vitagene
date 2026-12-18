@@ -24,10 +24,20 @@
 | 13 | [13-debugger-contract.md](13-debugger-contract.md) | Контракт Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, регуляция, сенсоры, действия, энергия, редактор/Compare/Sandbox |
 | 14 | [14-nexus-decisions.md](14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, что отложено/отклонено, карта N0–N10 → этапы |
 | 15 | [15-synapse-decisions.md](15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, аудит чисел и анти-цели |
+| 16 | [16-game-modes-and-scenarios.md](16-game-modes-and-scenarios.md) | Игровые режимы (9 из `01-vision`), Mode vs Scenario vs WorldConfig, онбординг без подыгрывания, связь с этапами 6–9 |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 | — | [protocol/sim-protocol-v2-extensions.md](protocol/sim-protocol-v2-extensions.md) | Версионируемые расширения v2: внешние вмешательства (InjectGenome/ReplaceGenomeResetVm/EditEnvironment), actor/provenance, approvals, идемпотентность |
+
+## Исследования (`docs/research/`)
+
+| Документ | Назначение |
+| --- | --- |
+| [mcp-and-agent-host.md](research/mcp-and-agent-host.md) | Актуальная редакция MCP, `rmcp`, Agent Skills, MCP Apps; Local Headless vs Local Desktop Bridge; рекомендации для VIT-41 и ADR-0011 |
+| [threat-model.md](research/threat-model.md) | Модель угроз: импорт `.vgs`/геномов, prompt injection, локальный IPC/MCP, capability/approval, DoS, секреты; таблица риск → мера → проверка |
+| [parallel-determinism-design.md](research/parallel-determinism-design.md) | Dense SoA, batch GeneVM, Rayon с детерминированным слиянием, placement-independent `state_hash`, Virtual Cluster |
+| [gpui-wgpu-viewport-spike.md](research/gpui-wgpu-viewport-spike.md) | GPUI 0.3 vs wgpu: offscreen → `RenderImage` readback, замеры 1080p/1440p, upstream/форк external texture |
 
 ## Architecture Decision Records
 
