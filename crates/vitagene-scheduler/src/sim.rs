@@ -116,6 +116,7 @@ use crate::actions::{
     ActionEnvelope, MetabolicKey, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
+use crate::capture::{CapturedActivation, TickCapture, TickCapturePlan, entry_from_step};
 use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
@@ -358,6 +359,8 @@ pub struct Simulation {
     pub(crate) external_energy_input_raw: i64,
     pub(crate) matter_decay_sink_raw: i64,
     pub(crate) last_chemistry_report: Option<StepReport>,
+    pub(crate) capture_plan: TickCapturePlan,
+    pub(crate) tick_capture: TickCapture,
 }
 
 impl std::fmt::Debug for Simulation {
@@ -439,6 +442,8 @@ impl Simulation {
             external_energy_input_raw: 0,
             matter_decay_sink_raw: 0,
             last_chemistry_report: None,
+            capture_plan: TickCapturePlan::default(),
+            tick_capture: TickCapture::default(),
         };
         let mut sim = sim;
         sim.initialize_fields()?;
@@ -622,7 +627,20 @@ impl Simulation {
     }
 
     /// Advances the simulation by one processed base tick.
+    ///
+    /// Debugger capture (`tick_capture`) is cleared at the start of every step
+    /// and also discarded when the step fails, so partial mid-tick captures
+    /// never escape to the host.
     pub fn step(&mut self) -> Result<(), SimError> {
+        self.tick_capture = TickCapture::default();
+        let result = self.step_inner();
+        if result.is_err() {
+            self.tick_capture = TickCapture::default();
+        }
+        result
+    }
+
+    fn step_inner(&mut self) -> Result<(), SimError> {
         let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
         self.tick = next;
         if let Some(cycle) = self.config.light_cycle {
@@ -700,6 +718,7 @@ impl Simulation {
             }
             let genome_id = cell.genome;
             let inputs = build_sense_inputs(&self.world, cell, tick);
+            let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
                 .vm_slot
                 .take()
@@ -712,12 +731,51 @@ impl Simulation {
             state.fuel = energy_before;
             vm.state = state;
             vm.clear_trace();
-            let report = {
+            let (executed_instructions, faults) = {
                 let Some(genome) = self.genomes.get(genome_id) else {
                     self.vm_slot = Some(vm);
                     return Err(SimError::MissingGenome(genome_id));
                 };
-                vm.run_tick(genome, &inputs, &mut self.action_buf)
+                if capture_instructions {
+                    // Only subscribed cells (and cells targeted by active
+                    // breakpoints) run through single-instruction stepping so
+                    // debugger capture can compute per-instruction deltas. The
+                    // VM tick still runs to its natural completed boundary.
+                    let mut executed = 0u32;
+                    let mut faults = 0u32;
+                    loop {
+                        let before = vm.state.clone();
+                        let outcome = vm.step_instruction(genome, &inputs, &mut self.action_buf);
+                        if let Some(gene) = outcome.gene_activated {
+                            self.tick_capture.activations.push(CapturedActivation {
+                                cell_id: id.raw(),
+                                gene_index: gene,
+                            });
+                        }
+                        if outcome.executed {
+                            executed = executed.saturating_add(1);
+                            if outcome.fault {
+                                faults = faults.saturating_add(1);
+                            }
+                            let entry = entry_from_step(
+                                tick.get(),
+                                id,
+                                genome_id,
+                                &before,
+                                &vm.state,
+                                &outcome,
+                            );
+                            self.tick_capture.entries.push(entry);
+                        }
+                        if outcome.tick_finished {
+                            break;
+                        }
+                    }
+                    (executed, faults)
+                } else {
+                    let report = vm.run_tick(genome, &inputs, &mut self.action_buf);
+                    (report.executed_instructions, report.faults)
+                }
             };
             let fuel_after = vm.state.fuel.max(0);
             let new_state = std::mem::replace(&mut vm.state, VmState::new(0));
@@ -739,11 +797,8 @@ impl Simulation {
             self.counters.vm_instructions = self
                 .counters
                 .vm_instructions
-                .saturating_add(u64::from(report.executed_instructions));
-            self.counters.vm_faults = self
-                .counters
-                .vm_faults
-                .saturating_add(u64::from(report.faults));
+                .saturating_add(u64::from(executed_instructions));
+            self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
@@ -1901,6 +1956,7 @@ impl Simulation {
         self.pending_attach
             .retain(|_, request| request.partner != id);
         self.pending_hgt.remove(&id);
+        self.tick_capture.dead_cells.insert(id.raw());
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
         if !self.cells.iter().any(|cell| cell.genome == genome) {
@@ -2123,6 +2179,7 @@ impl Simulation {
                     .saturating_add(division_cost);
                 self.counters.births += 1;
                 self.counters.last_birth_tick = Some(self.tick);
+                self.tick_capture.dividing_cells.insert(parent_id.raw());
                 if offspring.mutated {
                     self.counters.mutation_events += 1;
                 }
@@ -2466,6 +2523,27 @@ impl Simulation {
     /// Per-cell GeneVM architectural state at the last VM tick, if live.
     pub fn vm_state(&self, id: CellId) -> Option<&VmState> {
         self.vm_states.get(&id)
+    }
+
+    /// Installs the debugger capture plan used by subsequent steps. Cells not
+    /// listed keep the untraced `GeneVm::run_tick` path and `trace_capacity=0`.
+    pub fn set_capture_plan(&mut self, plan: TickCapturePlan) {
+        self.capture_plan = plan;
+    }
+
+    /// Current debugger capture plan.
+    pub fn capture_plan(&self) -> &TickCapturePlan {
+        &self.capture_plan
+    }
+
+    /// Capture collected during the last completed step.
+    pub fn tick_capture(&self) -> &TickCapture {
+        &self.tick_capture
+    }
+
+    /// Takes the capture of the last completed step, leaving an empty capture.
+    pub fn take_tick_capture(&mut self) -> TickCapture {
+        std::mem::take(&mut self.tick_capture)
     }
 
     /// Last 20 Hz chemistry step report, if any.

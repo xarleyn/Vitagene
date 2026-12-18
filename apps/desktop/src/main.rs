@@ -32,7 +32,11 @@ use gpui::{
 };
 use gpui_platform::application;
 use vitagene_protocol::sim::{
-    CellDetailsV1, FrameCellV1, SimErrorV1, SimFrameV1, SimReplyResultV1, SimState, SnapshotRefV1,
+    BreakpointHitEventV1, BreakpointId, BreakpointSpecKindV1, BreakpointSpecV1, CellDetailsV1,
+    DisassemblyInstructionV1, FrameCellV1, GenomeRefV1, GenomeResultV1,
+    SIM_DEFAULT_TRACE_RING_CAPACITY, SimErrorV1, SimEventPayloadV1, SimEventV1, SimFrameV1,
+    SimReplyResultV1, SimState, SnapshotRefV1, TraceDroppedEventV1, TraceEntryV1, TraceFilterV1,
+    TracePageV1, TraceSubscriptionV1,
 };
 use vitagene_render::{
     GLOW_PALETTE, GlowAtlasSpec, LodConfig, LodTier, RenderBond, RenderCell, Vec2, WorldRect,
@@ -41,8 +45,8 @@ use vitagene_render::{
 
 use demo_world::WORLD_BOUNDS;
 use sim_bridge::{
-    BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, FrameDelivery, QueryReply,
-    SPEED_PRESETS, SimBridge, format_speed,
+    BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
+    QueryReply, SPEED_PRESETS, SimBridge, format_speed,
 };
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
@@ -319,6 +323,244 @@ struct SelectedDetails {
     matches_current: bool,
 }
 
+/// Live Debugger trace settings (docs/13 §13.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum TraceMode {
+    #[default]
+    Off,
+    Summary,
+    Instructions,
+    StateChanges,
+    Full,
+}
+
+impl TraceMode {
+    const ALL: [TraceMode; 5] = [
+        TraceMode::Off,
+        TraceMode::Summary,
+        TraceMode::Instructions,
+        TraceMode::StateChanges,
+        TraceMode::Full,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            TraceMode::Off => "OFF",
+            TraceMode::Summary => "SUMMARY",
+            TraceMode::Instructions => "INSTRUCTIONS",
+            TraceMode::StateChanges => "STATE CHANGES",
+            TraceMode::Full => "FULL",
+        }
+    }
+
+    /// TraceFilterV1 for the selected cell and mode; `None` for Off (no
+    /// subscription, scheduler keeps `trace_capacity = 0`).
+    fn filter(self, cell_id: u64) -> Option<TraceFilterV1> {
+        match self {
+            TraceMode::Off => None,
+            TraceMode::Summary | TraceMode::Instructions => Some(TraceFilterV1 {
+                cell_ids: vec![cell_id],
+                gene_ids: Vec::new(),
+                opcode_mask: None,
+                only_faults: false,
+                include_registers: false,
+                include_memory_writes: false,
+                include_intents: false,
+            }),
+            TraceMode::StateChanges => Some(TraceFilterV1 {
+                cell_ids: vec![cell_id],
+                gene_ids: Vec::new(),
+                opcode_mask: None,
+                only_faults: false,
+                include_registers: true,
+                include_memory_writes: true,
+                include_intents: false,
+            }),
+            TraceMode::Full => Some(TraceFilterV1 {
+                cell_ids: vec![cell_id],
+                gene_ids: Vec::new(),
+                opcode_mask: None,
+                only_faults: false,
+                include_registers: true,
+                include_memory_writes: true,
+                include_intents: true,
+            }),
+        }
+    }
+}
+
+/// Read-only Genome Viewer state (GetGenome + DisassembleGenome).
+#[derive(Debug, Clone, Default)]
+struct GenomeViewerState {
+    genome: Option<GenomeRefV1>,
+    bytes_len: Option<usize>,
+    bytes_preview: String,
+    instructions: Vec<DisassemblyInstructionV1>,
+    pending_genome_request: Option<u128>,
+    pending_disassembly_request: Option<u128>,
+    last_error: Option<String>,
+}
+
+/// Breakpoint row tracked from `SetBreakpoint`/`RemoveBreakpoint` replies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BreakpointView {
+    id: BreakpointId,
+    spec: BreakpointSpecV1,
+    enabled: bool,
+}
+
+/// Correlated debugger command awaiting its reply.
+#[derive(Debug, Clone)]
+enum PendingDebugAction {
+    SubscribeTrace {
+        cell_id: u64,
+        mode: TraceMode,
+    },
+    UnsubscribeTrace,
+    AddBreakpoint {
+        spec: BreakpointSpecV1,
+        enabled: bool,
+    },
+    RemoveBreakpoint {
+        breakpoint_id: BreakpointId,
+    },
+}
+
+impl PendingDebugAction {
+    fn label(&self) -> &'static str {
+        match self {
+            PendingDebugAction::SubscribeTrace { .. } => "SubscribeTrace",
+            PendingDebugAction::UnsubscribeTrace => "UnsubscribeTrace",
+            PendingDebugAction::AddBreakpoint { .. } => "SetBreakpoint",
+            PendingDebugAction::RemoveBreakpoint { .. } => "RemoveBreakpoint",
+        }
+    }
+}
+
+/// Live Debugger state: trace entries, breakpoints and honest gaps.
+#[derive(Debug, Clone)]
+struct LiveDebuggerState {
+    mode: TraceMode,
+    subscription: Option<TraceSubscriptionV1>,
+    subscription_cell: Option<u64>,
+    entries: Vec<TraceEntryV1>,
+    dropped_count: u64,
+    page_request: Option<u128>,
+    pages_in_refresh: u8,
+    next_cursor: Option<Vec<u8>>,
+    pending_debug: Vec<(u128, PendingDebugAction)>,
+    breakpoints: Vec<BreakpointView>,
+    last_breakpoint_hit: Option<BreakpointHitEventV1>,
+    last_trace_dropped: Option<TraceDroppedEventV1>,
+    last_error: Option<String>,
+}
+
+impl Default for LiveDebuggerState {
+    fn default() -> Self {
+        Self {
+            mode: TraceMode::Off,
+            subscription: None,
+            subscription_cell: None,
+            entries: Vec::new(),
+            dropped_count: 0,
+            page_request: None,
+            pages_in_refresh: 0,
+            next_cursor: None,
+            pending_debug: Vec::new(),
+            breakpoints: Vec::new(),
+            last_breakpoint_hit: None,
+            last_trace_dropped: None,
+            last_error: None,
+        }
+    }
+}
+
+/// Honest v1 debugger gaps (`docs/13-debugger-contract.md` §13.13).
+const DEBUGGER_UNAVAILABLE_ROWS: &[(&str, &str)] = &[
+    (
+        "GetCellVm · registers/memory/flags/IP/fuel/faults",
+        "Unavailable in v1",
+    ),
+    ("Sensors · Observer / Cell Perspective", "Unavailable in v1"),
+    (
+        "ActionResolution · intents success/reason/reserves",
+        "Unavailable in v1",
+    ),
+    (
+        "Regulation Inspector · promoter/epigenome state",
+        "Unavailable in v1",
+    ),
+    (
+        "ip_after / budget_before·after / hit count",
+        "Unavailable in v1",
+    ),
+];
+
+const MAX_GENOME_PREVIEW_BYTES: usize = 96;
+const MAX_GENOME_INSTRUCTIONS_SHOWN: usize = 96;
+const MAX_TRACE_ENTRIES_SHOWN: usize = 64;
+const MAX_TRACE_PAGES_PER_REFRESH: u8 = 4;
+const TRACE_PAGE_LIMIT: u32 = 256;
+
+/// Byte-exact hex preview (raw bytes are never rounded through a string).
+fn genome_preview_hex(bytes: &[u8], max_bytes: usize) -> String {
+    let shown = bytes.len().min(max_bytes);
+    let mut out = String::with_capacity(shown * 3);
+    for (index, byte) in bytes[..shown].iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(&format!("{byte:02X}"));
+    }
+    if bytes.len() > shown {
+        out.push_str(" …");
+    }
+    out
+}
+
+fn format_breakpoint_spec(spec: &BreakpointSpecV1) -> String {
+    match spec {
+        BreakpointSpecV1::GeneEntry {
+            cell_id,
+            gene_index,
+        } => {
+            format!("GeneEntry cell {cell_id} gene {gene_index}")
+        }
+        BreakpointSpecV1::Ip { cell_id, ip } => format!("Ip cell {cell_id} ip {ip}"),
+        BreakpointSpecV1::Opcode { cell_id, opcode } => {
+            format!("Opcode cell {cell_id} opcode {opcode}")
+        }
+        BreakpointSpecV1::RegisterChange {
+            cell_id,
+            register_index,
+        } => format!("RegisterChange cell {cell_id} R{register_index}"),
+        BreakpointSpecV1::Fault { cell_id } => format!("Fault cell {cell_id}"),
+        BreakpointSpecV1::IntentFormed { cell_id } => format!("IntentFormed cell {cell_id}"),
+        BreakpointSpecV1::DivisionOrDeath { cell_id } => {
+            format!("DivisionOrDeath cell {cell_id}")
+        }
+    }
+}
+
+/// Builds the default breakpoint spec for one of the 7 v1 kinds.
+fn breakpoint_spec_for_kind(kind: BreakpointSpecKindV1, cell_id: u64) -> BreakpointSpecV1 {
+    match kind {
+        BreakpointSpecKindV1::GeneEntry => BreakpointSpecV1::GeneEntry {
+            cell_id,
+            gene_index: 0,
+        },
+        BreakpointSpecKindV1::Ip => BreakpointSpecV1::Ip { cell_id, ip: 0 },
+        BreakpointSpecKindV1::Opcode => BreakpointSpecV1::Opcode { cell_id, opcode: 0 },
+        BreakpointSpecKindV1::RegisterChange => BreakpointSpecV1::RegisterChange {
+            cell_id,
+            register_index: 0,
+        },
+        BreakpointSpecKindV1::Fault => BreakpointSpecV1::Fault { cell_id },
+        BreakpointSpecKindV1::IntentFormed => BreakpointSpecV1::IntentFormed { cell_id },
+        BreakpointSpecKindV1::DivisionOrDeath => BreakpointSpecV1::DivisionOrDeath { cell_id },
+    }
+}
+
 /// Non-color status cue: glyph + text + border style accompany color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct StateVisual {
@@ -423,6 +665,8 @@ struct VitageneDesktop {
     last_cell_query_snapshot: Option<(u64, u64, u64)>,
     last_cell_query_error: Option<SimErrorV1>,
     pending_fit: Option<WorldRect>,
+    genome_view: GenomeViewerState,
+    live_debugger: LiveDebuggerState,
 }
 
 impl VitageneDesktop {
@@ -474,6 +718,8 @@ impl VitageneDesktop {
             last_cell_query_snapshot: None,
             last_cell_query_error: None,
             pending_fit: None,
+            genome_view: GenomeViewerState::default(),
+            live_debugger: LiveDebuggerState::default(),
         }
     }
 
@@ -746,12 +992,18 @@ impl VitageneDesktop {
         for reply in self.bridge.take_query_results() {
             self.handle_query_reply(reply, now);
         }
+        for reply in self.bridge.take_debug_results() {
+            self.handle_debug_reply(reply);
+        }
+        for event in self.bridge.take_debug_events() {
+            self.handle_debug_event(event);
+        }
     }
 
-    /// Correlates one query reply with the single in-flight `GetCell` request.
-    /// A retryable failure schedules a bounded retry for the same snapshot key
-    /// without touching selection or cached details.
+    /// Correlates one query reply with its in-flight request (`GetCell`,
+    /// Genome Viewer or Live Debugger trace page).
     fn handle_query_reply(&mut self, reply: QueryReply, now: Instant) {
+        self.handle_non_cell_query_reply(&reply);
         let Some(pending) = self.pending_cell_query.as_ref() else {
             // Late/unsolicited reply after selection/context reset: ignore.
             return;
@@ -775,10 +1027,12 @@ impl VitageneDesktop {
                     && details.snapshot.tick == pending.snapshot.tick
                     && details.snapshot.revision == pending.snapshot.revision
                 {
+                    let genome = details.genome.clone();
                     self.cell_details = Some(CachedCellDetails {
                         snapshot: details.snapshot.clone(),
                         details,
                     });
+                    self.request_genome_view(&genome);
                     self.last_cell_query_error = None;
                     self.pending_cell_query_retry = None;
                     self.cell_query_attempt = 0;
@@ -887,6 +1141,512 @@ impl VitageneDesktop {
     }
 
     // ----------------------------------------------------------------------
+    // Genome Viewer + Live Debugger state
+    // ----------------------------------------------------------------------
+
+    fn selected_cell_id(&self) -> Option<u64> {
+        self.shared
+            .borrow()
+            .selection
+            .as_ref()
+            .map(|selection| selection.reference.cell_id)
+    }
+
+    fn reset_genome_view(&mut self) {
+        self.genome_view = GenomeViewerState::default();
+    }
+
+    fn request_genome_view(&mut self, genome: &GenomeRefV1) {
+        if self.genome_view.genome.as_ref() == Some(genome)
+            && (self.genome_view.bytes_len.is_some()
+                || !self.genome_view.instructions.is_empty()
+                || self.genome_view.pending_genome_request.is_some()
+                || self.genome_view.pending_disassembly_request.is_some())
+        {
+            return;
+        }
+        self.genome_view = GenomeViewerState {
+            genome: Some(genome.clone()),
+            ..GenomeViewerState::default()
+        };
+        match self.bridge.get_genome(genome.clone()) {
+            Ok(request_id) => {
+                self.genome_view.pending_genome_request = Some(request_id);
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.genome_view.last_error = Some(format!(
+                    "GetGenome: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+        match self.bridge.disassemble_genome(genome.clone()) {
+            Ok(request_id) => {
+                self.genome_view.pending_disassembly_request = Some(request_id);
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.genome_view.last_error = Some(format!(
+                    "DisassembleGenome: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+    }
+
+    fn apply_genome_result(&mut self, result: GenomeResultV1) {
+        self.genome_view.bytes_len = Some(result.genome_bytes.len());
+        self.genome_view.bytes_preview =
+            genome_preview_hex(&result.genome_bytes, MAX_GENOME_PREVIEW_BYTES);
+        self.genome_view.genome = Some(result.genome);
+        self.genome_view.last_error = None;
+    }
+
+    fn apply_disassembly_result(
+        &mut self,
+        genome: GenomeRefV1,
+        instructions: Vec<DisassemblyInstructionV1>,
+    ) {
+        self.genome_view.genome = Some(genome);
+        self.genome_view.instructions = instructions;
+        self.genome_view.last_error = None;
+    }
+
+    fn handle_non_cell_query_reply(&mut self, reply: &QueryReply) {
+        if self.genome_view.pending_genome_request == Some(reply.request_id) {
+            self.genome_view.pending_genome_request = None;
+            match &reply.result {
+                Ok(SimReplyResultV1::Genome(result)) => {
+                    self.apply_genome_result(result.clone());
+                }
+                Ok(_) => {
+                    self.genome_view.last_error =
+                        Some("GetGenome returned an unexpected reply".to_string());
+                }
+                Err(error) => {
+                    self.genome_view.last_error = Some(format!(
+                        "GetGenome: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                }
+            }
+            return;
+        }
+        if self.genome_view.pending_disassembly_request == Some(reply.request_id) {
+            self.genome_view.pending_disassembly_request = None;
+            match &reply.result {
+                Ok(SimReplyResultV1::Disassembly(result)) => {
+                    self.apply_disassembly_result(
+                        result.genome.clone(),
+                        result.instructions.clone(),
+                    );
+                }
+                Ok(_) => {
+                    self.genome_view.last_error =
+                        Some("DisassembleGenome returned an unexpected reply".to_string());
+                }
+                Err(error) => {
+                    self.genome_view.last_error = Some(format!(
+                        "DisassembleGenome: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                }
+            }
+            return;
+        }
+        if self.live_debugger.page_request == Some(reply.request_id) {
+            self.live_debugger.page_request = None;
+            match &reply.result {
+                Ok(SimReplyResultV1::TracePage(page)) => {
+                    self.apply_trace_page(page.clone());
+                }
+                Ok(_) => {
+                    self.live_debugger.last_error =
+                        Some("GetTrace returned an unexpected reply".to_string());
+                    self.live_debugger.pages_in_refresh = 0;
+                }
+                Err(error) => {
+                    self.live_debugger.last_error = Some(format!(
+                        "GetTrace: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                    self.live_debugger.pages_in_refresh = 0;
+                }
+            }
+        }
+    }
+
+    fn request_trace_page(&mut self, cursor: Option<Vec<u8>>) {
+        if self.live_debugger.page_request.is_some() {
+            return;
+        }
+        let Some(subscription) = self.live_debugger.subscription else {
+            return;
+        };
+        match self
+            .bridge
+            .get_trace(subscription.subscription_id, TRACE_PAGE_LIMIT, cursor)
+        {
+            Ok(request_id) => {
+                self.live_debugger.page_request = Some(request_id);
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.live_debugger.pages_in_refresh = 0;
+                self.live_debugger.last_error = Some(format!(
+                    "GetTrace: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+    }
+
+    fn apply_trace_page(&mut self, page: TracePageV1) {
+        let first_page = self.live_debugger.pages_in_refresh == 0;
+        if first_page {
+            self.live_debugger.entries = page.entries.clone();
+        } else {
+            for entry in &page.entries {
+                if self
+                    .live_debugger
+                    .entries
+                    .last()
+                    .is_none_or(|last| entry.sequence > last.sequence)
+                {
+                    self.live_debugger.entries.push(entry.clone());
+                }
+            }
+        }
+        self.live_debugger.pages_in_refresh = self.live_debugger.pages_in_refresh.saturating_add(1);
+        self.live_debugger.dropped_count = self.live_debugger.dropped_count.max(page.dropped_count);
+        self.live_debugger.last_error = None;
+        let more_within_budget = page.next_cursor.is_some()
+            && self.live_debugger.pages_in_refresh < MAX_TRACE_PAGES_PER_REFRESH;
+        if more_within_budget
+            && let Some(cursor) = page.next_cursor.clone()
+            && let Some(subscription) = self.live_debugger.subscription
+        {
+            match self.bridge.get_trace(
+                subscription.subscription_id,
+                TRACE_PAGE_LIMIT,
+                Some(cursor.clone()),
+            ) {
+                Ok(request_id) => {
+                    self.live_debugger.page_request = Some(request_id);
+                    self.live_debugger.next_cursor = Some(cursor);
+                    self.poll_requested = true;
+                }
+                Err(error) => {
+                    self.live_debugger.pages_in_refresh = 0;
+                    self.live_debugger.last_error = Some(format!(
+                        "GetTrace: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                }
+            }
+        } else {
+            self.live_debugger.next_cursor = page.next_cursor;
+            self.live_debugger.pages_in_refresh = 0;
+        }
+        // A trace entry carries the selected cell's GenomeRefV1; use it to
+        // drive the read-only Genome Viewer when GetCell details are absent.
+        if self.genome_view.genome.is_none()
+            && let Some(cell_id) = self.selected_cell_id()
+            && let Some(genome) = self
+                .live_debugger
+                .entries
+                .iter()
+                .find(|entry| entry.cell_id == cell_id)
+                .map(|entry| entry.genome.clone())
+        {
+            self.request_genome_view(&genome);
+        }
+    }
+
+    fn unsubscribe_current_trace(&mut self) {
+        if let Some(subscription) = self.live_debugger.subscription.take() {
+            match self.bridge.unsubscribe_trace(subscription.subscription_id) {
+                Ok(request_id) => self
+                    .live_debugger
+                    .pending_debug
+                    .push((request_id, PendingDebugAction::UnsubscribeTrace)),
+                Err(error) => {
+                    self.live_debugger.last_error = Some(format!(
+                        "UnsubscribeTrace: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                }
+            }
+        }
+        self.live_debugger.page_request = None;
+        self.live_debugger.pages_in_refresh = 0;
+        self.live_debugger.next_cursor = None;
+    }
+
+    fn subscribe_trace_for(&mut self, cell_id: u64, mode: TraceMode) {
+        self.unsubscribe_current_trace();
+        self.live_debugger.entries.clear();
+        self.live_debugger.dropped_count = 0;
+        self.live_debugger.subscription_cell = Some(cell_id);
+        let Some(filter) = mode.filter(cell_id) else {
+            return;
+        };
+        match self
+            .bridge
+            .subscribe_trace(filter, SIM_DEFAULT_TRACE_RING_CAPACITY)
+        {
+            Ok(request_id) => {
+                self.live_debugger.pending_debug.push((
+                    request_id,
+                    PendingDebugAction::SubscribeTrace { cell_id, mode },
+                ));
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.live_debugger.last_error = Some(format!(
+                    "SubscribeTrace: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+    }
+
+    /// Reconciles the trace subscription with the current selection and mode.
+    fn sync_trace_for_selection_change(&mut self, selected: Option<u64>) {
+        let mode = self.live_debugger.mode;
+        if mode == TraceMode::Off {
+            self.unsubscribe_current_trace();
+            self.live_debugger.entries.clear();
+            self.live_debugger.subscription_cell = None;
+            return;
+        }
+        match selected {
+            Some(cell_id)
+                if self.live_debugger.subscription.is_some()
+                    && self.live_debugger.subscription_cell == Some(cell_id) =>
+            {
+                // Same cell already subscribed for the active mode.
+            }
+            Some(cell_id) => self.subscribe_trace_for(cell_id, mode),
+            None => {
+                self.unsubscribe_current_trace();
+                self.live_debugger.entries.clear();
+                self.live_debugger.subscription_cell = None;
+            }
+        }
+    }
+
+    fn set_trace_mode(&mut self, mode: TraceMode, cx: &mut Context<Self>) {
+        if self.live_debugger.mode == mode
+            && (mode == TraceMode::Off || self.live_debugger.subscription.is_some())
+        {
+            return;
+        }
+        self.live_debugger.mode = mode;
+        let selected = self.selected_cell_id();
+        match selected {
+            Some(cell_id) if mode != TraceMode::Off => {
+                self.subscribe_trace_for(cell_id, mode);
+            }
+            _ => {
+                self.unsubscribe_current_trace();
+                self.live_debugger.entries.clear();
+                self.live_debugger.dropped_count = 0;
+                self.live_debugger.subscription_cell = None;
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_set_breakpoint(&mut self, spec: BreakpointSpecV1, enabled: bool) {
+        match self.bridge.set_breakpoint(spec, enabled) {
+            Ok(request_id) => {
+                self.live_debugger.pending_debug.push((
+                    request_id,
+                    PendingDebugAction::AddBreakpoint { spec, enabled },
+                ));
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.live_debugger.last_error = Some(format!(
+                    "SetBreakpoint: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+    }
+
+    fn add_breakpoint_for_selected(&mut self, kind: BreakpointSpecKindV1, cx: &mut Context<Self>) {
+        let Some(cell_id) = self.selected_cell_id() else {
+            self.live_debugger.last_error = Some("SetBreakpoint: select a cell first".to_string());
+            cx.notify();
+            return;
+        };
+        let spec = breakpoint_spec_for_kind(kind, cell_id);
+        self.send_set_breakpoint(spec, true);
+        cx.notify();
+    }
+
+    fn remove_breakpoint_row(&mut self, breakpoint_id: BreakpointId, cx: &mut Context<Self>) {
+        match self.bridge.remove_breakpoint(breakpoint_id) {
+            Ok(request_id) => {
+                self.live_debugger.pending_debug.push((
+                    request_id,
+                    PendingDebugAction::RemoveBreakpoint { breakpoint_id },
+                ));
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.live_debugger.last_error = Some(format!(
+                    "RemoveBreakpoint: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_breakpoints(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<BreakpointId> = self
+            .live_debugger
+            .breakpoints
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        for breakpoint_id in ids {
+            match self.bridge.remove_breakpoint(breakpoint_id) {
+                Ok(request_id) => {
+                    self.live_debugger.pending_debug.push((
+                        request_id,
+                        PendingDebugAction::RemoveBreakpoint { breakpoint_id },
+                    ));
+                    self.poll_requested = true;
+                }
+                Err(error) => {
+                    self.live_debugger.last_error = Some(format!(
+                        "RemoveBreakpoint: {} · {}",
+                        error.code.name(),
+                        error.detail
+                    ));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_trace_entries(&mut self, cx: &mut Context<Self>) {
+        self.live_debugger.entries.clear();
+        self.live_debugger.last_error = None;
+        cx.notify();
+    }
+
+    fn handle_debug_reply(&mut self, reply: DebugReply) {
+        let Some(index) = self
+            .live_debugger
+            .pending_debug
+            .iter()
+            .position(|(request_id, _)| *request_id == reply.request_id)
+        else {
+            return;
+        };
+        let (_, action) = self.live_debugger.pending_debug.remove(index);
+        let action_label = action.label();
+        match (action, reply.result) {
+            (
+                PendingDebugAction::SubscribeTrace { cell_id, mode },
+                Ok(Some(SimReplyResultV1::TraceSubscription(subscription))),
+            ) => {
+                if self.live_debugger.mode == mode
+                    && self.live_debugger.subscription_cell == Some(cell_id)
+                {
+                    self.live_debugger.subscription = Some(subscription);
+                    self.live_debugger.entries.clear();
+                    self.live_debugger.dropped_count = 0;
+                    self.live_debugger.pages_in_refresh = 0;
+                    self.live_debugger.last_error = None;
+                    self.request_trace_page(None);
+                    self.poll_requested = true;
+                } else {
+                    // Stale subscription from a superseded selection/mode.
+                    let _ = self.bridge.unsubscribe_trace(subscription.subscription_id);
+                }
+            }
+            (PendingDebugAction::UnsubscribeTrace, Ok(_)) => {}
+            (
+                PendingDebugAction::AddBreakpoint { spec, enabled },
+                Ok(Some(SimReplyResultV1::Breakpoint(result))),
+            ) => {
+                self.live_debugger.breakpoints.push(BreakpointView {
+                    id: result.breakpoint_id,
+                    spec,
+                    enabled,
+                });
+                self.live_debugger.last_error = None;
+            }
+            (PendingDebugAction::RemoveBreakpoint { breakpoint_id }, Ok(_)) => {
+                self.live_debugger
+                    .breakpoints
+                    .retain(|entry| entry.id != breakpoint_id);
+                self.live_debugger.last_error = None;
+            }
+            (_, Ok(_)) => {
+                self.live_debugger.last_error =
+                    Some(format!("{action_label}: unexpected reply payload"));
+            }
+            (_, Err(error)) => {
+                self.live_debugger.last_error = Some(format!(
+                    "{action_label}: {} · {}",
+                    error.code.name(),
+                    error.detail
+                ));
+            }
+        }
+    }
+
+    fn handle_debug_event(&mut self, event: SimEventV1) {
+        match event.payload {
+            SimEventPayloadV1::BreakpointHit(hit) => {
+                self.live_debugger.last_breakpoint_hit = Some(hit);
+                self.poll_requested = true;
+            }
+            SimEventPayloadV1::TraceDropped(dropped) => {
+                self.live_debugger.dropped_count =
+                    self.live_debugger.dropped_count.max(dropped.dropped_count);
+                self.live_debugger.last_trace_dropped = Some(dropped);
+            }
+            _ => {}
+        }
+    }
+
+    fn has_pending_debug_work(&self) -> bool {
+        self.genome_view.pending_genome_request.is_some()
+            || self.genome_view.pending_disassembly_request.is_some()
+            || self.live_debugger.page_request.is_some()
+            || !self.live_debugger.pending_debug.is_empty()
+    }
+
+    fn maybe_refresh_trace(&mut self) {
+        if self.live_debugger.subscription.is_some()
+            && self.live_debugger.page_request.is_none()
+            && self.live_debugger.pages_in_refresh == 0
+        {
+            self.request_trace_page(None);
+        }
+    }
+
+    // ----------------------------------------------------------------------
     // Frame polling + interpolation
     // ----------------------------------------------------------------------
 
@@ -924,10 +1684,16 @@ impl VitageneDesktop {
         }
 
         let was_running = self.bridge.status().state == SimState::Running;
-        if let Some(delivery) = self.bridge.poll_frame() {
+        let delivered_frame = if let Some(delivery) = self.bridge.poll_frame() {
             self.accept_delivery(delivery, was_running, now);
-        }
+            true
+        } else {
+            false
+        };
         self.drain_query_results(now);
+        if delivered_frame {
+            self.maybe_refresh_trace();
+        }
         self.maybe_query_cell_details(now);
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
@@ -968,6 +1734,8 @@ impl VitageneDesktop {
         };
         if selection_context_changed || first_or_context_changed {
             self.reset_cell_query_state();
+            self.reset_genome_view();
+            self.sync_trace_for_selection_change(None);
         }
         let has_gap = gap.is_some();
         self.frames
@@ -1025,6 +1793,7 @@ impl VitageneDesktop {
         if self.pending_cell_query.is_some()
             || self.pending_cell_query_retry.is_some()
             || self.pending_fit.is_some()
+            || self.has_pending_debug_work()
         {
             self.poll_requested = true;
         }
@@ -1197,10 +1966,12 @@ impl VitageneDesktop {
             frame_state: frame.summary.state,
         };
         self.reset_cell_query_state();
+        self.reset_genome_view();
         self.shared.borrow_mut().selection = Some(state);
         // Selection changes snap visual interpolation to the committed frame.
         self.snap_interpolation();
         self.maybe_query_cell_details(Instant::now());
+        self.sync_trace_for_selection_change(Some(cell_id));
     }
 
     fn clear_selection_inner(&mut self, cx: &mut Context<Self>) {
@@ -1211,6 +1982,8 @@ impl VitageneDesktop {
             had
         };
         self.reset_cell_query_state();
+        self.reset_genome_view();
+        self.sync_trace_for_selection_change(None);
         if had_selection {
             self.snap_interpolation();
             cx.notify();
@@ -2809,10 +3582,351 @@ impl VitageneDesktop {
             ))
     }
 
+    fn genome_viewer_panel(&self, cx: &mut Context<Self>) -> Div {
+        let state = &self.genome_view;
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child("GENOME VIEWER · READ-ONLY"),
+            );
+        if let Some(genome) = &state.genome {
+            panel = panel
+                .child(Self::metric_row(
+                    "Genome digest",
+                    short_hex(&genome.digest.to_hex(), 24),
+                ))
+                .child(Self::metric_row(
+                    "ISA / VGEN",
+                    format!("ISA v{} · VGEN v1", genome.isa_version),
+                ));
+        } else {
+            panel = panel.child(Self::metric_row("Genome", "Unavailable"));
+
+            panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(
+                "Select a cell: GetCell provides GenomeRefV1; GetGenome/DisassembleGenome then load the read-only view.",
+            ));
+        }
+        if state.pending_genome_request.is_some() {
+            panel = panel.child(Self::metric_row("GetGenome", "pending…"));
+        } else if let Some(len) = state.bytes_len {
+            panel = panel
+                .child(Self::metric_row("VGEN bytes", format!("{len} bytes")))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT))
+                        .child(format!("Raw hex: {}", state.bytes_preview)),
+                );
+        } else if state.genome.is_some() {
+            panel = panel.child(Self::metric_row("VGEN bytes", "Unavailable"));
+        }
+        if state.pending_disassembly_request.is_some() {
+            panel = panel.child(Self::metric_row("Disassembly", "pending…"));
+        } else if state.instructions.is_empty() {
+            if state.genome.is_some() {
+                panel = panel.child(Self::metric_row("Disassembly", "Unavailable"));
+            }
+        } else {
+            panel = panel.child(Self::metric_row(
+                "Disassembly",
+                format!("{} instructions", state.instructions.len()),
+            ));
+            let shown = state
+                .instructions
+                .iter()
+                .take(MAX_GENOME_INSTRUCTIONS_SHOWN)
+                .map(|instruction| {
+                    div().text_xs().text_color(rgb(TEXT)).child(format!(
+                        "0x{:04X} · {:08X} · {} {}",
+                        instruction.address,
+                        instruction.raw_word,
+                        instruction.mnemonic,
+                        instruction.operands
+                    ))
+                })
+                .collect::<Vec<_>>();
+            panel = panel.child(div().flex().flex_col().gap_1().children(shown));
+            if state.instructions.len() > MAX_GENOME_INSTRUCTIONS_SHOWN {
+                panel = panel.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "showing first {} of {} instructions",
+                    MAX_GENOME_INSTRUCTIONS_SHOWN,
+                    state.instructions.len()
+                )));
+            }
+        }
+        if let Some(error) = &state.last_error {
+            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(error.clone()));
+        }
+        let _ = cx;
+        panel
+    }
+
+    fn live_debugger_panel(&self, cx: &mut Context<Self>) -> Div {
+        let debug = &self.live_debugger;
+        let selected = self.selected_cell_id();
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child("LIVE DEBUGGER · SELECTED CELL"),
+            )
+            .child(Self::metric_row(
+                "Selected cell",
+                selected
+                    .map(|id| format!("cell {id}"))
+                    .unwrap_or_else(|| "none".to_string()),
+            ));
+        let mode_buttons = TraceMode::ALL
+            .into_iter()
+            .map(|mode| {
+                let active = debug.mode == mode;
+                let id = match mode {
+                    TraceMode::Off => "trace-mode-off",
+                    TraceMode::Summary => "trace-mode-summary",
+                    TraceMode::Instructions => "trace-mode-instructions",
+                    TraceMode::StateChanges => "trace-mode-state-changes",
+                    TraceMode::Full => "trace-mode-full",
+                };
+                Self::compact_button(id, mode.label(), active, CYAN, cx, move |this, _w, cx| {
+                    this.set_trace_mode(mode, cx);
+                })
+            })
+            .collect::<Vec<_>>();
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(div().text_xs().text_color(rgb(MUTED)).child("Trace mode"))
+                .children(mode_buttons)
+                .child(Self::compact_button(
+                    "trace-clear",
+                    "CLEAR TRACE",
+                    false,
+                    AMBER,
+                    cx,
+                    |this, _w, cx| this.clear_trace_entries(cx),
+                )),
+        );
+        let subscription_text = match (&debug.subscription, debug.mode) {
+            (Some(sub), _) => format!(
+                "id {} · ring {} · dropped {}",
+                sub.subscription_id.as_u64(),
+                sub.capacity,
+                debug.dropped_count
+            ),
+            (None, TraceMode::Off) => "off · scheduler trace_capacity = 0".to_string(),
+            (None, _) => "no subscription (select a cell; pending…)".to_string(),
+        };
+        panel = panel.child(Self::metric_row("Trace", subscription_text));
+        if let Some(dropped) = &debug.last_trace_dropped {
+            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
+                "TRACE DROPPED · sub {} · total dropped {} · oldest available seq {}",
+                dropped.subscription_id.as_u64(),
+                dropped.dropped_count,
+                dropped.oldest_available_sequence
+            )));
+        }
+        if let Some(hit) = &debug.last_breakpoint_hit {
+            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
+                "BREAKPOINT HIT · bp #{} · cell {} · gene {} · ip {} · tick {}",
+                hit.breakpoint_id.as_u64(),
+                hit.cell_id,
+                hit.gene_index,
+                hit.ip,
+                hit.hit_tick
+            )));
+        }
+        if let Some(error) = &debug.last_error {
+            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(error.clone()));
+        }
+
+        let entries_view = if debug.mode == TraceMode::Off {
+            div().text_xs().text_color(rgb(MUTED)).child(
+                "Trace off: no SubscribeTrace subscription; unobserved cells keep VM trace_capacity = 0.",
+            )
+        } else if debug.entries.is_empty() {
+            div().text_xs().text_color(rgb(MUTED)).child(
+                "No committed trace entries yet (trace is captured only at completed tick boundaries).",
+            )
+        } else {
+            let rows = debug
+                .entries
+                .iter()
+                .take(MAX_TRACE_ENTRIES_SHOWN)
+                .map(|entry| {
+                    let text = match debug.mode {
+                        TraceMode::Summary => format!(
+                            "t{} c{} g{} ip{} word 0x{:08X}",
+                            entry.tick,
+                            entry.cell_id,
+                            entry.gene_index,
+                            entry.ip_before,
+                            entry.instruction_word
+                        ),
+                        _ => format!(
+                            "#{} t{} c{} g{} ip{} word 0x{:08X} flags {}→{} fuel {}→{} energy {}→{} Δr{} Δm{} intent {:?} fault {:?}",
+                            entry.sequence,
+                            entry.tick,
+                            entry.cell_id,
+                            entry.gene_index,
+                            entry.ip_before,
+                            entry.instruction_word,
+                            entry.flags_before,
+                            entry.flags_after,
+                            entry.fuel_before,
+                            entry.fuel_after,
+                            entry.energy_before_q16_16,
+                            entry.energy_after_q16_16,
+                            entry.register_deltas.len(),
+                            entry.memory_deltas.len(),
+                            entry.intent,
+                            entry.fault
+                        ),
+                    };
+                    div().text_xs().text_color(rgb(TEXT)).child(text)
+                })
+                .collect::<Vec<_>>();
+            let mut list = div().flex().flex_col().gap_1().children(rows);
+            if debug.entries.len() > MAX_TRACE_ENTRIES_SHOWN {
+                list = list.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "showing first {} of {} entries",
+                    MAX_TRACE_ENTRIES_SHOWN,
+                    debug.entries.len()
+                )));
+            }
+            list
+        };
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("Trace entries ({})", debug.entries.len())),
+                )
+                .child(entries_view),
+        );
+
+        let bp_kinds: [(BreakpointSpecKindV1, &'static str, &'static str); 7] = [
+            (BreakpointSpecKindV1::GeneEntry, "bp-add-gene", "+ GENE 0"),
+            (BreakpointSpecKindV1::Ip, "bp-add-ip", "+ IP 0"),
+            (BreakpointSpecKindV1::Opcode, "bp-add-opcode", "+ OPCODE 0"),
+            (
+                BreakpointSpecKindV1::RegisterChange,
+                "bp-add-reg",
+                "+ R0 CHANGE",
+            ),
+            (BreakpointSpecKindV1::Fault, "bp-add-fault", "+ FAULT"),
+            (
+                BreakpointSpecKindV1::IntentFormed,
+                "bp-add-intent",
+                "+ INTENT",
+            ),
+            (
+                BreakpointSpecKindV1::DivisionOrDeath,
+                "bp-add-division",
+                "+ DIV/DEATH",
+            ),
+        ];
+        let bp_buttons = bp_kinds
+            .into_iter()
+            .map(|(kind, id, label)| {
+                Self::compact_button(id, label, false, CYAN, cx, move |this, _w, cx| {
+                    this.add_breakpoint_for_selected(kind, cx);
+                })
+            })
+            .collect::<Vec<_>>();
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(div().text_xs().text_color(rgb(MUTED)).child("Breakpoints"))
+                .children(bp_buttons)
+                .child(Self::compact_button(
+                    "bp-clear",
+                    "CLEAR BPS",
+                    false,
+                    AMBER,
+                    cx,
+                    |this, _w, cx| this.clear_breakpoints(cx),
+                )),
+        );
+        if debug.breakpoints.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("No breakpoints (all 7 v1 kinds are cell-scoped)."),
+            );
+        } else {
+            let rows = debug
+                .breakpoints
+                .iter()
+                .map(|entry| {
+                    let breakpoint_id = entry.id;
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
+                            "#{} {} · {}",
+                            entry.id.as_u64(),
+                            format_breakpoint_spec(&entry.spec),
+                            if entry.enabled { "enabled" } else { "disabled" }
+                        )))
+                        .child(Self::compact_button(
+                            "bp-remove-row",
+                            "REMOVE",
+                            false,
+                            AMBER,
+                            cx,
+                            move |this, _w, cx| this.remove_breakpoint_row(breakpoint_id, cx),
+                        ))
+                })
+                .collect::<Vec<_>>();
+            panel = panel.child(div().flex().flex_col().gap_1().children(rows));
+        }
+        panel = panel.child(
+            div()
+                .text_xs()
+                .text_color(rgb(CYAN))
+                .child("UNAVAILABLE IN V1"),
+        );
+        for &(label, value) in DEBUGGER_UNAVAILABLE_ROWS {
+            panel = panel.child(Self::metric_row(label, value));
+        }
+        panel.child(div().text_xs().text_color(rgb(MUTED)).child(
+            "Observation is non-mutating; breakpoints pause only on the boundary of a completed base tick (Step stop_reason = Breakpoint).",
+        ))
+    }
+
     fn inspector(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div()
             .id("inspector-panel")
-            .w(px(310.0))
+            .w(px(360.0))
             .flex_none()
             .flex()
             .flex_col()
@@ -2965,6 +4079,9 @@ impl VitageneDesktop {
                 ),
         );
 
+        panel = panel.child(self.genome_viewer_panel(cx));
+        panel = panel.child(self.live_debugger_panel(cx));
+
         panel
     }
 
@@ -3059,6 +4176,7 @@ impl Render for VitageneDesktop {
             || status.state == SimState::Stepping
             || status.pending_any()
             || self.pending_cell_query_retry.is_some()
+            || self.has_pending_debug_work()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {
             self.frame_scheduled = true;

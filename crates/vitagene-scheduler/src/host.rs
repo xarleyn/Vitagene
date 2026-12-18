@@ -7,11 +7,14 @@
 //!
 //! # Implemented surface
 //! * Commands: `Play`, `Pause`, `Step`, `CancelStep`, `SetSpeed`,
-//!   `SubscribeFrames`, `RequestKeyframe`.
+//!   `SubscribeFrames`, `RequestKeyframe`, `SubscribeTrace`,
+//!   `UnsubscribeTrace`, `SetBreakpoint`, `RemoveBreakpoint`.
 //! * Queries: `GetCapabilities`, `GetWorldSummary`, `GetCell`, `GetCells`,
-//!   `GetGenome`, `DisassembleGenome`.
-//! * Other v1 commands/queries are rejected with typed `SimErrorV1` errors
-//!   (persistence/trace/breakpoints are not part of the stage-3 slice).
+//!   `GetGenome`, `DisassembleGenome`, `GetTrace`.
+//! * Persistence commands/queries (`Save`/`Restore`/`Fork`/checkpoints/jobs)
+//!   are rejected with typed `SimErrorV1` errors.
+//! * Debugger capture is opt-in per subscribed/breakpoint cell and is committed
+//!   only at completed tick boundaries; breakpoints pause the world there.
 //!
 //! # Scheduling and determinism
 //! * Base ticks run at `config.cadence.base_hz * numerator / denominator`
@@ -28,7 +31,7 @@
 //! The crate remains headless, deterministic and free of `unsafe`; wall-clock
 //! pacing uses `Instant`/`Duration` only, never floats.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -38,17 +41,21 @@ use vitagene_core::{CellId, GenomeId};
 use vitagene_genome::{Genome, ISA_VERSION};
 use vitagene_protocol::dto::GenomeV1 as ProtocolGenomeV1;
 use vitagene_protocol::sim::{
-    CapabilitiesV1, CellBoundsV1, CellDetailsV1, CellPageResultV1, CellSummaryV1, ControlStateV1,
+    BreakpointHitEventV1, BreakpointId, BreakpointResultV1, BreakpointSpecV1, CapabilitiesV1,
+    CellBoundsV1, CellDetailsV1, CellPageResultV1, CellSummaryV1, ControlStateV1,
     DisassemblyInstructionV1, DisassemblyResultV1, FrameKindV1, FrameSubscriptionV1, GenomeRefV1,
     GenomeResultV1, KeyframeResultV1, SIM_MAX_CELL_BONDS, SIM_MAX_DETAIL_BYTES,
     SIM_MAX_MNEMONIC_BYTES, SIM_MAX_OPERANDS_BYTES, SIM_PROTOCOL_MAJOR_V1, SIM_PROTOCOL_MINOR_V1,
     SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventPayloadV1, SimEventV1,
     SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestMessageV1,
     SimRequestV1, SimState, SimStatus, SimulationErrorEventV1, SnapshotRefV1, SpeedResultV1,
-    StateChangedEventV1, StepResultV1, StepStopReasonV1, SubscriptionId, WorldSummaryV1,
+    StateChangedEventV1, StepResultV1, StepStopReasonV1, SubscriptionId, TraceDroppedEventV1,
+    TraceEntryV1, TraceFilterV1, TraceMemoryDeltaV1, TracePageV1, TraceRegisterDeltaV1,
+    TraceSubscriptionV1, WorldSummaryV1,
 };
 use vitagene_protocol::{BranchId, WorldId};
 
+use crate::capture::{CapturedTraceEntry, TickCapturePlan};
 use crate::config::SimConfig;
 use crate::error::SimError;
 use crate::sim::Simulation;
@@ -249,7 +256,8 @@ impl SimHost {
         self.shared.take_frame()
     }
 
-    /// Drains buffered observational events (`StateChanged`, `SimulationError`).
+    /// Drains buffered observational events (`StateChanged`, `SimulationError`,
+    /// `BreakpointHit`, `TraceDropped`).
     pub fn drain_events(&self) -> Vec<SimEventV1> {
         self.shared.drain_events()
     }
@@ -275,6 +283,75 @@ struct PendingStep {
     accepted_tick: u64,
 }
 
+/// Per-subscription in-memory trace ring (session-scoped, not persisted).
+struct TraceSubscriptionState {
+    id: SubscriptionId,
+    filter: TraceFilterV1,
+    capacity: u32,
+    ring: VecDeque<TraceEntryV1>,
+    next_sequence: u64,
+    dropped_count: u64,
+}
+
+impl TraceSubscriptionState {
+    fn new(id: SubscriptionId, filter: TraceFilterV1, capacity: u32) -> Self {
+        Self {
+            id,
+            filter,
+            capacity,
+            ring: VecDeque::new(),
+            next_sequence: 1,
+            dropped_count: 0,
+        }
+    }
+
+    fn matches(&self, entry: &CapturedTraceEntry) -> bool {
+        // Empty `cell_ids` subscribes to no cells (keeps the 16-cell cap
+        // explicit); empty `gene_ids` and `opcode_mask = None` mean all.
+        if self.filter.cell_ids.binary_search(&entry.cell_id).is_err() {
+            return false;
+        }
+        if !self.filter.gene_ids.is_empty()
+            && self
+                .filter
+                .gene_ids
+                .binary_search(&entry.gene_index)
+                .is_err()
+        {
+            return false;
+        }
+        if let Some(mask) = self.filter.opcode_mask {
+            let bit = entry.opcode;
+            if bit >= 64 || (mask & (1u64 << bit)) == 0 {
+                return false;
+            }
+        }
+        !self.filter.only_faults || entry.fault.is_some()
+    }
+
+    fn push(&mut self, entry: TraceEntryV1) {
+        if self.ring.len() >= self.capacity as usize {
+            self.ring.pop_front();
+            self.dropped_count = self.dropped_count.saturating_add(1);
+        }
+        self.ring.push_back(entry);
+    }
+
+    fn oldest_available_sequence(&self) -> u64 {
+        self.ring
+            .front()
+            .map(|entry| entry.sequence)
+            .unwrap_or(self.next_sequence)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BreakpointEntry {
+    id: BreakpointId,
+    spec: BreakpointSpecV1,
+    enabled: bool,
+}
+
 struct HostCore {
     sim: Simulation,
     shared: Arc<HostShared>,
@@ -288,6 +365,9 @@ struct HostCore {
     next_frame_id: u64,
     next_subscription_id: u64,
     subscription: Option<FrameSubscriptionV1>,
+    trace_subscriptions: BTreeMap<u64, TraceSubscriptionState>,
+    next_breakpoint_id: u64,
+    breakpoints: BTreeMap<u64, BreakpointEntry>,
     cache: BTreeMap<(u128, u128), (SimRequestV1, SimReplyV1)>,
     cache_order: VecDeque<(u128, u128)>,
     next_event_seq: u64,
@@ -315,6 +395,9 @@ impl HostCore {
             next_frame_id: 1,
             next_subscription_id: 1,
             subscription: None,
+            trace_subscriptions: BTreeMap::new(),
+            next_breakpoint_id: 1,
+            breakpoints: BTreeMap::new(),
             cache: BTreeMap::new(),
             cache_order: VecDeque::new(),
             next_event_seq: 1,
@@ -474,6 +557,173 @@ impl HostCore {
         if frame.validate().is_ok() {
             self.shared.publish_frame(frame);
         }
+    }
+
+    fn ensure_debug_state(&self) -> Result<(), (SimStatus, SimErrorCode, bool, &'static str)> {
+        match self.state {
+            SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+            SimState::Restoring => Err((
+                SimStatus::Rejected,
+                SimErrorCode::Busy,
+                true,
+                "debugger state cannot change while restoring",
+            )),
+            SimState::Error => Err((
+                SimStatus::Rejected,
+                SimErrorCode::InvalidState,
+                false,
+                "debugger state cannot change in error state",
+            )),
+        }
+    }
+
+    fn empty_reply(&self, request: &SimRequestV1, status: SimStatus) -> SimReplyV1 {
+        let mut reply = self.base_reply(request, status);
+        reply.accepted_at_tick = Some(self.tick_u64());
+        reply.body = SimReplyBodyV1::Empty;
+        reply
+    }
+
+    fn sync_capture_plan(&mut self) {
+        let mut instruction_cells = BTreeSet::new();
+        for subscription in self.trace_subscriptions.values() {
+            for raw in &subscription.filter.cell_ids {
+                instruction_cells.insert(CellId::new(*raw));
+            }
+        }
+        for breakpoint in self.breakpoints.values() {
+            if breakpoint.enabled
+                && !matches!(breakpoint.spec, BreakpointSpecV1::DivisionOrDeath { .. })
+            {
+                instruction_cells.insert(CellId::new(breakpoint.spec.cell_id()));
+            }
+        }
+        self.sim
+            .set_capture_plan(TickCapturePlan { instruction_cells });
+    }
+
+    fn build_trace_entry(
+        filter: &TraceFilterV1,
+        entry: &CapturedTraceEntry,
+        genome: GenomeRefV1,
+        sequence: u64,
+    ) -> TraceEntryV1 {
+        let register_deltas = if filter.include_registers {
+            entry
+                .register_deltas
+                .iter()
+                .map(|delta| TraceRegisterDeltaV1 {
+                    register_index: delta.register_index,
+                    before_q16_16: delta.before_q16_16,
+                    after_q16_16: delta.after_q16_16,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let memory_deltas = if filter.include_memory_writes {
+            entry
+                .memory_deltas
+                .iter()
+                .map(|delta| TraceMemoryDeltaV1 {
+                    address: delta.address,
+                    before_raw: delta.before_raw,
+                    after_raw: delta.after_raw,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        TraceEntryV1 {
+            sequence,
+            tick: entry.tick,
+            cell_id: entry.cell_id,
+            genome,
+            gene_index: entry.gene_index,
+            ip_before: entry.ip_before,
+            instruction_word: entry.instruction_word,
+            flags_before: entry.flags_before,
+            flags_after: entry.flags_after,
+            fuel_before: entry.fuel_before,
+            fuel_after: entry.fuel_after,
+            energy_before_q16_16: entry.energy_before_q16_16,
+            energy_after_q16_16: entry.energy_after_q16_16,
+            register_deltas,
+            memory_deltas,
+            intent: if filter.include_intents {
+                entry.intent
+            } else {
+                None
+            },
+            fault: entry.fault,
+        }
+    }
+
+    /// Commits one completed tick's debugger capture: append trace entries to
+    /// subscription rings (emitting `TraceDropped` on overflow) and evaluate
+    /// enabled breakpoints at the tick boundary (emitting `BreakpointHit`).
+    /// Returns true when at least one breakpoint matched in this tick.
+    fn commit_completed_tick(&mut self) -> bool {
+        let capture = self.sim.take_tick_capture();
+        let tick = self.tick_u64();
+        let needed_genomes: BTreeSet<GenomeId> = capture
+            .entries
+            .iter()
+            .map(|entry| entry.genome_id)
+            .collect();
+        let mut genome_refs: BTreeMap<GenomeId, GenomeRefV1> = BTreeMap::new();
+        for genome_id in needed_genomes {
+            if let Some(reference) = self.genome_ref(genome_id) {
+                genome_refs.insert(genome_id, reference);
+            }
+        }
+        let mut dropped_events = Vec::new();
+        for subscription in self.trace_subscriptions.values_mut() {
+            let dropped_before = subscription.dropped_count;
+            for entry in &capture.entries {
+                if !subscription.matches(entry) {
+                    continue;
+                }
+                let Some(genome) = genome_refs.get(&entry.genome_id) else {
+                    continue;
+                };
+                let sequence = subscription.next_sequence;
+                subscription.next_sequence = subscription.next_sequence.saturating_add(1);
+                let protocol_entry =
+                    Self::build_trace_entry(&subscription.filter, entry, genome.clone(), sequence);
+                subscription.push(protocol_entry);
+            }
+            if subscription.dropped_count > dropped_before {
+                dropped_events.push(TraceDroppedEventV1 {
+                    subscription_id: subscription.id,
+                    dropped_count: subscription.dropped_count,
+                    oldest_available_sequence: subscription.oldest_available_sequence(),
+                });
+            }
+        }
+        for event in dropped_events {
+            self.push_event(SimEventPayloadV1::TraceDropped(event));
+        }
+        let mut hits = Vec::new();
+        for breakpoint in self.breakpoints.values() {
+            if !breakpoint.enabled {
+                continue;
+            }
+            if let Some((gene_index, ip)) = capture.match_breakpoint(&breakpoint.spec) {
+                hits.push(BreakpointHitEventV1 {
+                    breakpoint_id: breakpoint.id,
+                    cell_id: breakpoint.spec.cell_id(),
+                    gene_index,
+                    ip,
+                    hit_tick: tick,
+                });
+            }
+        }
+        let hit = !hits.is_empty();
+        for hit in hits {
+            self.push_event(SimEventPayloadV1::BreakpointHit(hit));
+        }
+        hit
     }
 
     fn handle_request(&mut self, request: SimRequestV1, reply_tx: SyncSender<SimReplyV1>) {
@@ -1009,17 +1259,129 @@ impl HostCore {
                 let reply = self.error_reply(&request, status, code, retryable, detail);
                 self.respond_now(&request, reply_tx, reply);
             }
-            SimCommandV1::SubscribeTrace(_)
-            | SimCommandV1::UnsubscribeTrace(_)
-            | SimCommandV1::SetBreakpoint(_)
-            | SimCommandV1::RemoveBreakpoint(_) => {
-                let reply = self.error_reply(
-                    &request,
-                    SimStatus::Rejected,
-                    SimErrorCode::InvalidState,
-                    false,
-                    "trace and breakpoint commands are not implemented by the stage-3 scheduler host",
+            SimCommandV1::SubscribeTrace(cmd) => {
+                if let Err(error) = cmd.validate() {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::InvalidPayload,
+                        false,
+                        format!("invalid SubscribeTrace payload: {error}"),
+                    );
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                if let Err((status, code, retryable, detail)) = self.ensure_debug_state() {
+                    let reply = self.error_reply(&request, status, code, retryable, detail);
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                let tick = self.tick_u64();
+                let subscription_id = SubscriptionId(self.next_subscription_id);
+                self.next_subscription_id = self.next_subscription_id.saturating_add(1);
+                let capacity = cmd.capacity;
+                self.trace_subscriptions.insert(
+                    subscription_id.as_u64(),
+                    TraceSubscriptionState::new(subscription_id, cmd.filter, capacity),
                 );
+                self.sync_capture_plan();
+                let mut reply = self.result_reply(
+                    &request,
+                    SimStatus::Applied,
+                    SimReplyResultV1::TraceSubscription(TraceSubscriptionV1 {
+                        subscription_id,
+                        capacity,
+                    }),
+                );
+                reply.accepted_at_tick = Some(tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick.saturating_add(1));
+                self.respond_now(&request, reply_tx, reply);
+            }
+            SimCommandV1::UnsubscribeTrace(cmd) => {
+                if let Err((status, code, retryable, detail)) = self.ensure_debug_state() {
+                    let reply = self.error_reply(&request, status, code, retryable, detail);
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                let tick = self.tick_u64();
+                if self
+                    .trace_subscriptions
+                    .remove(&cmd.subscription_id.as_u64())
+                    .is_none()
+                {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::NotFound,
+                        false,
+                        "unknown trace subscription",
+                    );
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                self.sync_capture_plan();
+                let mut reply = self.empty_reply(&request, SimStatus::Completed);
+                reply.accepted_at_tick = Some(tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick);
+                self.respond_now(&request, reply_tx, reply);
+            }
+            SimCommandV1::SetBreakpoint(cmd) => {
+                if let Err((status, code, retryable, detail)) = self.ensure_debug_state() {
+                    let reply = self.error_reply(&request, status, code, retryable, detail);
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                let tick = self.tick_u64();
+                let breakpoint_id = BreakpointId(self.next_breakpoint_id);
+                self.next_breakpoint_id = self.next_breakpoint_id.saturating_add(1);
+                self.breakpoints.insert(
+                    breakpoint_id.as_u64(),
+                    BreakpointEntry {
+                        id: breakpoint_id,
+                        spec: cmd.spec,
+                        enabled: cmd.enabled,
+                    },
+                );
+                self.sync_capture_plan();
+                let mut reply = self.result_reply(
+                    &request,
+                    SimStatus::Applied,
+                    SimReplyResultV1::Breakpoint(BreakpointResultV1 { breakpoint_id }),
+                );
+                reply.accepted_at_tick = Some(tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick.saturating_add(1));
+                self.respond_now(&request, reply_tx, reply);
+            }
+            SimCommandV1::RemoveBreakpoint(cmd) => {
+                if let Err((status, code, retryable, detail)) = self.ensure_debug_state() {
+                    let reply = self.error_reply(&request, status, code, retryable, detail);
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                let tick = self.tick_u64();
+                if self
+                    .breakpoints
+                    .remove(&cmd.breakpoint_id.as_u64())
+                    .is_none()
+                {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::NotFound,
+                        false,
+                        "unknown breakpoint id",
+                    );
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                self.sync_capture_plan();
+                let mut reply = self.empty_reply(&request, SimStatus::Completed);
+                reply.accepted_at_tick = Some(tick);
+                reply.applied_at_tick = Some(tick);
+                reply.effective_from_tick = Some(tick);
                 self.respond_now(&request, reply_tx, reply);
             }
         }
@@ -1083,11 +1445,7 @@ impl HostCore {
 
     fn handle_query(&mut self, query: SimQueryV1) -> Result<SimReplyResultV1, SimErrorV1> {
         match query {
-            SimQueryV1::GetCapabilities => Ok(SimReplyResultV1::Capabilities(CapabilitiesV1 {
-                supports_breakpoints: false,
-                supports_trace: false,
-                ..CapabilitiesV1::v1()
-            })),
+            SimQueryV1::GetCapabilities => Ok(SimReplyResultV1::Capabilities(CapabilitiesV1::v1())),
             SimQueryV1::GetWorldSummary(q) => {
                 self.check_snapshot(&q.snapshot)?;
                 let (median_birth_depth_q16_16, max_birth_depth) = self.birth_depth_stats();
@@ -1293,10 +1651,84 @@ impl HostCore {
             SimQueryV1::GetJob(_) => Err(not_found(
                 "checkpoint jobs are not implemented by the stage-3 scheduler host",
             )),
-            SimQueryV1::GetTrace(_) => Err(not_found(
-                "trace subscriptions are not implemented by the stage-3 scheduler host",
-            )),
+            SimQueryV1::GetTrace(q) => {
+                q.page
+                    .validate()
+                    .map_err(|error| invalid_payload(format!("invalid page: {error}")))?;
+                let Some(subscription) = self.trace_subscriptions.get(&q.subscription_id.as_u64())
+                else {
+                    return Err(not_found("unknown trace subscription"));
+                };
+                let after_sequence = match &q.page.cursor {
+                    Some(cursor) => self.parse_trace_cursor(cursor, q.subscription_id)?,
+                    None => 0,
+                };
+                let limit = q.page.limit as usize;
+                let mut entries: Vec<TraceEntryV1> = Vec::new();
+                let mut iter = subscription
+                    .ring
+                    .iter()
+                    .filter(|entry| entry.sequence > after_sequence);
+                for entry in iter.by_ref().take(limit) {
+                    entries.push(entry.clone());
+                }
+                let has_more = iter.next().is_some();
+                let next_cursor = if has_more {
+                    entries
+                        .last()
+                        .map(|entry| self.encode_trace_cursor(q.subscription_id, entry.sequence))
+                } else {
+                    None
+                };
+                let page = TracePageV1 {
+                    subscription_id: q.subscription_id,
+                    world_epoch: self.world_epoch,
+                    branch_id: self.branch_id,
+                    capacity: subscription.capacity,
+                    dropped_count: subscription.dropped_count,
+                    entries,
+                    next_cursor,
+                };
+                page.validate()
+                    .map_err(|error| invalid_payload(format!("invalid TracePageV1: {error}")))?;
+                Ok(SimReplyResultV1::TracePage(page))
+            }
         }
+    }
+
+    fn encode_trace_cursor(&self, subscription_id: SubscriptionId, after_sequence: u64) -> Vec<u8> {
+        let mut out = Vec::with_capacity(44);
+        out.extend_from_slice(b"VGT1");
+        out.extend_from_slice(&subscription_id.as_u64().to_le_bytes());
+        out.extend_from_slice(&self.world_epoch.to_le_bytes());
+        out.extend_from_slice(self.branch_id.as_bytes());
+        out.extend_from_slice(&after_sequence.to_le_bytes());
+        out
+    }
+
+    fn parse_trace_cursor(
+        &self,
+        cursor: &[u8],
+        subscription_id: SubscriptionId,
+    ) -> Result<u64, SimErrorV1> {
+        if cursor.len() != 44 || &cursor[0..4] != b"VGT1" {
+            return Err(invalid_payload("invalid GetTrace cursor"));
+        }
+        let stored_subscription = read_u64_le(cursor, 4)?;
+        let stored_epoch = read_u64_le(cursor, 12)?;
+        let stored_branch = &cursor[20..36];
+        let after_sequence = read_u64_le(cursor, 36)?;
+        if stored_subscription != subscription_id.as_u64()
+            || stored_epoch != self.world_epoch
+            || stored_branch != self.branch_id.as_bytes().as_slice()
+        {
+            return Err(protocol_error(
+                SimErrorCode::StaleSnapshot,
+                true,
+                "GetTrace cursor does not match the subscription, epoch or branch",
+            ));
+        }
+        Ok(after_sequence)
     }
 
     fn birth_depth_stats(&self) -> (Option<i64>, u32) {
@@ -1426,6 +1858,16 @@ impl HostCore {
             return;
         }
         self.revision = self.revision.saturating_add(1);
+        let breakpoint_hit = self.commit_completed_tick();
+        if breakpoint_hit {
+            // Breakpoints stop the world only on the boundary of a completed
+            // base tick; the tick itself always ran to completion above.
+            self.state = SimState::Paused;
+            self.push_state_event(SimState::Paused);
+            if self.subscription.is_some() {
+                self.publish_frame(SimState::Paused);
+            }
+        }
     }
 
     fn step_pending_once(&mut self) {
@@ -1439,15 +1881,22 @@ impl HostCore {
             return;
         }
         self.revision = self.revision.saturating_add(1);
-        let done = match self.pending_step.as_mut() {
+        let breakpoint_hit = self.commit_completed_tick();
+        let (done, stop_reason) = match self.pending_step.as_mut() {
             Some(pending) => {
                 pending.completed = pending.completed.saturating_add(1);
-                pending.completed >= pending.requested
+                if pending.completed >= pending.requested {
+                    (true, StepStopReasonV1::Completed)
+                } else if breakpoint_hit {
+                    (true, StepStopReasonV1::Breakpoint)
+                } else {
+                    (false, StepStopReasonV1::Completed)
+                }
             }
-            None => true,
+            None => (true, StepStopReasonV1::Completed),
         };
         if done {
-            self.finish_pending_step(StepStopReasonV1::Completed, SimStatus::Completed);
+            self.finish_pending_step(stop_reason, SimStatus::Completed);
         }
     }
 

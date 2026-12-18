@@ -35,6 +35,7 @@
 
 mod actions;
 mod audit;
+mod capture;
 mod config;
 mod env;
 mod error;
@@ -55,6 +56,10 @@ pub use actions::{
     intent_priority, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
+pub use capture::{
+    CapturedActivation, CapturedMemoryDelta, CapturedRegisterDelta, CapturedTraceEntry,
+    TickCapture, TickCapturePlan,
+};
 pub use config::{
     CadenceConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
     DEFAULT_EMIT_PER_STRENGTH_COST_RAW, DEFAULT_HGT_CONTACT_FACTOR_RAW,

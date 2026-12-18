@@ -11,8 +11,12 @@ use gpui::{
     Keystroke, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource,
     TestApp, TestAppWindow, TouchPhase, point,
 };
-use vitagene_protocol::Digest;
-use vitagene_protocol::sim::{GenomeRefV1, SimErrorCode};
+use vitagene_protocol::sim::{
+    BreakpointHitEventV1, BreakpointId, BreakpointSpecKindV1, DisassemblyInstructionV1,
+    GenomeRefV1, GenomeResultV1, SimErrorCode, SimEventPayloadV1, SimEventV1, SubscriptionId,
+    TraceDroppedEventV1, TraceEntryV1, TracePageV1, TraceSubscriptionV1,
+};
+use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use crate::demo_world::{DemoWorld, WORLD_BOUNDS};
 use crate::sim_bridge::{PendingFlags, QueryReply};
@@ -927,4 +931,198 @@ fn getcell_non_retryable_error_is_terminal_until_selection_or_frame_changes() {
 fn world_rect_constant_is_still_valid_for_empty_frame_bounds() {
     // Sanity guard for the empty-frame fallback used by Home/Fit.
     assert!(WORLD_BOUNDS.is_valid());
+}
+
+#[test]
+fn genome_viewer_and_live_debugger_state_are_headless_and_honest() {
+    assert!(DEBUGGER_UNAVAILABLE_ROWS.len() >= 4);
+    for (label, value) in DEBUGGER_UNAVAILABLE_ROWS {
+        assert_eq!(*value, "Unavailable in v1");
+        assert!(label.to_ascii_lowercase().contains("unavailable") || !label.is_empty());
+    }
+    let labels: Vec<&str> = DEBUGGER_UNAVAILABLE_ROWS.iter().map(|(l, _)| *l).collect();
+    assert!(labels.iter().any(|l| l.contains("GetCellVm")));
+    assert!(labels.iter().any(|l| l.contains("Sensors")));
+    assert!(labels.iter().any(|l| l.contains("ActionResolution")));
+    assert!(labels.iter().any(|l| l.contains("Regulation")));
+
+    assert!(TraceMode::Off.filter(7).is_none());
+    let summary = TraceMode::Summary.filter(7).unwrap();
+    assert_eq!(summary.cell_ids, vec![7]);
+    assert!(
+        !summary.include_registers && !summary.include_memory_writes && !summary.include_intents
+    );
+    let instructions = TraceMode::Instructions.filter(7).unwrap();
+    assert!(
+        !instructions.include_registers
+            && !instructions.include_memory_writes
+            && !instructions.include_intents
+    );
+    let changes = TraceMode::StateChanges.filter(7).unwrap();
+    assert!(changes.include_registers && changes.include_memory_writes);
+    assert!(!changes.include_intents);
+    let full = TraceMode::Full.filter(7).unwrap();
+    assert!(full.include_registers && full.include_memory_writes && full.include_intents);
+
+    for kind in BreakpointSpecKindV1::ALL {
+        let spec = breakpoint_spec_for_kind(*kind, 42);
+        assert_eq!(spec.cell_id(), 42);
+        assert_eq!(spec.kind(), *kind);
+        assert!(format_breakpoint_spec(&spec).contains("cell 42"));
+    }
+    assert_eq!(
+        genome_preview_hex(&[0x56, 0x47, 0x45, 0x4E, 0x01], 3),
+        "56 47 45 …"
+    );
+    assert_eq!(genome_preview_hex(&[0xAB, 0xCD], 8), "AB CD");
+
+    let (mut app, mut window) = open_desktop(4);
+    let world = DemoWorld::new(4);
+    window.update(|view, window, cx| {
+        let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+        let cell_id = frame.cells[0].cell_id;
+        view.select_cell(cell_id);
+        assert_eq!(view.selected_cell_id(), Some(cell_id));
+        assert!(view.genome_view.genome.is_none());
+        assert!(view.genome_view.last_error.is_none());
+
+        let genome = GenomeRefV1::new(1, Digest::from_bytes([0x42; 32]));
+        view.apply_genome_result(GenomeResultV1 {
+            genome: genome.clone(),
+            genome_bytes: vec![0x56, 0x47, 0x45, 0x4E, 0x01, 0x00],
+        });
+        view.apply_disassembly_result(
+            genome.clone(),
+            vec![DisassemblyInstructionV1 {
+                address: 0,
+                raw_word: 0x3400_0000,
+                mnemonic: "LOAD".to_string(),
+                operands: "R0, #1".to_string(),
+            }],
+        );
+        assert_eq!(view.genome_view.bytes_len, Some(6));
+        assert!(
+            view.genome_view
+                .bytes_preview
+                .starts_with("56 47 45 4E 01 00")
+        );
+        assert_eq!(view.genome_view.instructions.len(), 1);
+        assert_eq!(view.genome_view.genome.as_ref(), Some(&genome));
+
+        let entry = TraceEntryV1 {
+            sequence: 1,
+            tick: 2,
+            cell_id,
+            genome: genome.clone(),
+            gene_index: 0,
+            ip_before: 0,
+            instruction_word: 0x3400_0000,
+            flags_before: 0,
+            flags_after: 0,
+            fuel_before: 1000,
+            fuel_after: 900,
+            energy_before_q16_16: 1000,
+            energy_after_q16_16: 900,
+            register_deltas: Vec::new(),
+            memory_deltas: Vec::new(),
+            intent: Some(13),
+            fault: None,
+        };
+        view.live_debugger.mode = TraceMode::Instructions;
+        view.live_debugger.subscription = Some(TraceSubscriptionV1 {
+            subscription_id: SubscriptionId(9),
+            capacity: 64,
+        });
+        view.live_debugger.subscription_cell = Some(cell_id);
+        view.live_debugger.pages_in_refresh = 0;
+        let page = TracePageV1 {
+            subscription_id: SubscriptionId(9),
+            world_epoch: 0,
+            branch_id: BranchId::from_bytes(*b"branch-000000001"),
+            capacity: 64,
+            dropped_count: 3,
+            entries: vec![entry.clone()],
+            next_cursor: None,
+        };
+        view.apply_trace_page(page);
+        assert_eq!(view.live_debugger.entries.len(), 1);
+        assert_eq!(view.live_debugger.dropped_count, 3);
+        assert_eq!(view.live_debugger.pages_in_refresh, 0);
+
+        // Breakpoint add/remove correlation updates the persistent list.
+        let spec = BreakpointSpecV1::Fault { cell_id };
+        view.live_debugger.pending_debug.push((
+            77,
+            PendingDebugAction::AddBreakpoint {
+                spec,
+                enabled: true,
+            },
+        ));
+        view.handle_debug_reply(DebugReply {
+            request_id: 77,
+            result: Ok(Some(SimReplyResultV1::Breakpoint(
+                vitagene_protocol::sim::BreakpointResultV1 {
+                    breakpoint_id: BreakpointId(5),
+                },
+            ))),
+        });
+        assert_eq!(view.live_debugger.breakpoints.len(), 1);
+        assert_eq!(view.live_debugger.breakpoints[0].id, BreakpointId(5));
+        view.live_debugger.pending_debug.push((
+            78,
+            PendingDebugAction::RemoveBreakpoint {
+                breakpoint_id: BreakpointId(5),
+            },
+        ));
+        view.handle_debug_reply(DebugReply {
+            request_id: 78,
+            result: Ok(None),
+        });
+        assert!(view.live_debugger.breakpoints.is_empty());
+
+        // Events update hit/drop state; other DTO gaps stay explicit.
+        view.handle_debug_event(SimEventV1 {
+            world_id: WorldId::from_bytes(*b"vitagene-genesis"),
+            branch_id: BranchId::from_bytes(*b"branch-000000001"),
+            world_epoch: 0,
+            tick: 2,
+            sequence: 1,
+            payload: SimEventPayloadV1::BreakpointHit(BreakpointHitEventV1 {
+                breakpoint_id: BreakpointId(5),
+                cell_id,
+                gene_index: 0,
+                ip: 0,
+                hit_tick: 2,
+            }),
+        });
+        view.handle_debug_event(SimEventV1 {
+            world_id: WorldId::from_bytes(*b"vitagene-genesis"),
+            branch_id: BranchId::from_bytes(*b"branch-000000001"),
+            world_epoch: 0,
+            tick: 2,
+            sequence: 2,
+            payload: SimEventPayloadV1::TraceDropped(TraceDroppedEventV1 {
+                subscription_id: SubscriptionId(9),
+                dropped_count: 4,
+                oldest_available_sequence: 2,
+            }),
+        });
+        assert_eq!(view.live_debugger.last_breakpoint_hit.unwrap().hit_tick, 2);
+        assert_eq!(
+            view.live_debugger.last_trace_dropped.unwrap().dropped_count,
+            4
+        );
+        assert_eq!(view.live_debugger.dropped_count, 4);
+        assert!(!view.has_pending_debug_work());
+
+        // Explicit demo-backend debug commands fail honestly (no fake trace).
+        let before = view.live_debugger.last_error.clone();
+        view.send_set_breakpoint(spec, true);
+        assert!(view.has_pending_debug_work());
+        assert_eq!(view.live_debugger.last_error, before);
+        let _ = cx;
+        let _ = window;
+    });
+    window.draw();
+    close_desktop(&mut app, window);
 }
