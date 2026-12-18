@@ -29,9 +29,10 @@
 | [12-big-research-decisions.md](docs/12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
 | [13-debugger-contract.md](docs/13-debugger-contract.md) | Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, редактор, Compare, Sandbox |
 | [14-nexus-decisions.md](docs/14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, отложенное/отклонённое, N0–N10 → этапы |
+| [15-synapse-decisions.md](docs/15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, отложенное/отклонённое |
 | [protocol/save-format-v1.md](docs/protocol/save-format-v1.md) | Бинарные форматы v1: объект `.vgo`, контейнер `.vgs`, golden-фикстуры |
 | [protocol/sim-protocol-v1.md](docs/protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: команды, запросы, события, `SimFrame` |
-| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0010) |
+| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0011) |
 
 ## Ключевые принципы
 
@@ -85,7 +86,7 @@ scheduler ещё не подключён как источник кадров).
 10k пассивных — 62.3 тика/с (16.06 мс/тик, 23.9 MiB); полный эволюционный
 gate на 10k ещё не пройден.
 
-- [x] Концепция, архитектура, ADR-0001…0010, разборы `big_research` и Nexus
+- [x] Концепция, архитектура, ADR-0001…0011, разборы `big_research`, Nexus и Synapse
 - [x] Foundation: `core`, `world`, `chemistry`; GeneVM и геномы
 - [x] `cell`/`metabolism`, `physics`/`morphogenesis`, `lineage`/`analytics`/`replay`
 - [x] Протокол/персистентность P0+P1, `.vgo`/`.vgs`, golden-фикстуры, SimGateway v1

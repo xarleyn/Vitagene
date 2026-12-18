@@ -253,3 +253,9 @@ cargo bench --workspace
   любое расширение — явное вмешательство с учётом массы/энергии.
 - Не создавать Nexus-крейты/приложения и отдельную дорожку N0–N10 сейчас:
   принципы N0 встроены в этапы 1/3/4/8 ([14-nexus-decisions.md](14-nexus-decisions.md)).
+- **Synapse (MCP/Agent Skills) — не текущая программа.** Тонкий локальный
+  read-only MCP-адаптер поверх Simulation Gateway возможен только после этапа 3
+  и расширений query/DTO; удалённый сервер, живые вмешательства, MCP Apps,
+  Skill Registry и Nexus Gateway отложены/отклонены. Границы —
+  [ADR-0011](adr/0011-synapse-agent-access-and-skills.md),
+  [15-synapse-decisions.md](15-synapse-decisions.md).

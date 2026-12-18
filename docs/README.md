@@ -22,6 +22,7 @@
 | 12 | [12-big-research-decisions.md](12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
 | 13 | [13-debugger-contract.md](13-debugger-contract.md) | Контракт Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, регуляция, сенсоры, действия, энергия, редактор/Compare/Sandbox |
 | 14 | [14-nexus-decisions.md](14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, что отложено/отклонено, карта N0–N10 → этапы |
+| 15 | [15-synapse-decisions.md](15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, аудит чисел и анти-цели |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 
@@ -39,11 +40,12 @@
 | [0008](adr/0008-simulation-gateway-v1.md) | Simulation Gateway и wire-протокол v1; `SimFrame` ≠ `WorldSnapshot` | Accepted |
 | [0009](adr/0009-economy-v1.md) | Экономика v1: `u = 1/256 E`, три реестра, реакции как данные | Accepted |
 | [0010](adr/0010-distribution-ready-invariants.md) | Distribution-ready инварианты Nexus: plan-independent state_hash, канонические intents, тик/durable commit | Accepted |
+| [0011](adr/0011-synapse-agent-access-and-skills.md) | Synapse: доступ агентов только через Simulation Gateway, provenance sidecar, проектные developer-skills | Accepted |
 
 ## Соглашения
 
 - **Статус документов.** Документы 01–10 — базовая спецификация; ADR фиксируют
-  принятые изменения, `12`/`14` — разборы внешних черновиков, `persistence-spec`/
+  принятые изменения, `12`/`14`/`15` — разборы внешних черновиков, `persistence-spec`/
   `protocol/*` — нормативные форматы. Изменения архитектуры фиксируются в ADR.
 - **Термины.** Английские имена сущностей (`GeneVM`, `GenomeId`, `SimBridge`)
   не переводятся; пояснения — в [глоссарии](10-glossary.md).
