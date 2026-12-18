@@ -3,33 +3,43 @@
 Десктопная визуальная оболочка Vitagene на **GPUI 0.3** (`gpui` + `gpui_platform`).
 
 - Единственное место в workspace, где разрешены зависимости от `gpui` и `gpui_platform`.
-- Отвечает за окно, раскладку, панели, инспектор, Genome Debugger и `WorldViewport`.
+- Отвечает за окно, раскладку, панели, инспектор и `WorldViewport`.
 - Не владеет состоянием симуляции и не импортирует внутренности мира/клеток/VM: только
   DTO `vitagene_protocol::sim` и `vitagene_render::ViewFrame`.
 - Мир приходит через **SimBridge** (`src/sim_bridge.rs`): рабочий поток владеет
-  `FrameSource`, UI отправляет типизированные команды через ограниченную очередь
-  `std::sync::mpsc::sync_channel`, а кадры забирает из слота последнего полного
+  `FrameSource`, UI отправляет типизированные команды/запросы через ограниченную
+  очередь `std::sync::mpsc::sync_channel`, а кадры забирает из слота последнего полного
   `SimFrameV1` (`Arc`). Непрочитанные кадры коалесцируются, разрывы считаются и
   показываются как `FrameGap`.
-- **Сейчас подключён только синтетический backend** `DemoFrameBackend`
-  (`src/demo_world.rs`): он генерирует детерминированные `SimFrameV1` (Full) с
-  протокольным конвертом (`frame_id`, `world_id`, `branch_id`, `world_epoch`,
-  `revision`, `tick`, `summary`, сортированные `cells`/`bonds`) из 2.5K/5K/10K
-  дрейфующих клеток. `vitagene-scheduler` ещё не подключён; все панели явно
-  помечены `SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · CORE NOT CONNECTED YET`.
-  Заготовка `SchedulerBackend::connect()` честно возвращает `NotFound` и не
-  подделывает кадры; шов для будущего адаптера — `SimBridge::spawn(Box<dyn FrameSource>, config)`.
+
+## Источник кадров
+
+При запуске `VitageneDesktop::new` пытается поднять реальный headless core:
+`SimBridge::spawn_scheduler()` → `SchedulerBackend::connect()` → `SimHost::spawn_default()`
+(`vitagene-scheduler`, встроенный G0-фототроф, seed 42, 8 основателей, 60 Гц базовых
+тиков и 30 Гц Full `SimFrameV1`). После успешного старта отправляется обычный
+`Play`-команда через протокол, а источник помечается `◆ VITAGENE SCHEDULER · HEADLESS CORE · LIVE`.
+
+Если реальный scheduler-host не стартует, используется **явный синтетический fallback**
+`SimBridge::spawn_demo(1)` (`DemoFrameBackend`, `src/demo_world.rs`): детерминированные
+Full-кадры с протокольным конвертом, явно помеченные `◇ SYNTHETIC DEMO · NOT SIM CORE`
+и пунктирной рамкой. Fallback не подделывает реальный мир и включается только при
+ошибке старта хоста. `DemoFrameBackend` поддерживает `Play`/`Pause`/`Step`/
+`SetSpeed`/`RequestKeyframe`, но **не поддерживает read-only запросы** (`GetCell`
+возвращает типизированную ошибку `InvalidState`, non-retryable).
+
+Оба источника проходят через один конвейер `SimBridge`: `SimHost`/`DemoWorld` →
+рабочий поток → валидация `SimFrameV1` → слот последнего кадра → UI.
 
 ## Конвейер кадра
 
-1. `DemoFrameBackend` (за рабочим потоком `SimBridge`) выдаёт `SimFrameV1` Full
-   со скоростью ~30 Гц при `Running`; `Play`/`Pause`/`Step(count)`/`SetSpeed(num/den)`
-   и `RequestKeyframe` типизированы DTO протокола.
+1. `FrameSource` (за рабочим потоком `SimBridge`) выдаёт `SimFrameV1` Full;
+   команды и запросы типизированы DTO протокола (`SimCommandV1`, `SimQueryV1`).
 2. Работник проверяет кадр (`SimFrameV1::validate`, `world_id`/`branch_id`/
    `world_epoch`, монотонность `frame_id`/`revision`/`tick`), отбрасывает
    устаревшие/невалидные кадры с явным уведомлением и запросом keyframe,
    кладёт последний валидный кадр в слот и ведёт счётчики `FrameGap`/коалесинга.
-3. UI на `on_next_frame` забирает последний кадр, конвертирует его в
+3. UI на анимационном кадре забирает последний кадр, конвертирует его в
    `WorldSnapshot` (`RenderCell`/`RenderBond`), хранит предыдущий/текущий кадры
    и `alpha`; `vitagene-render` строит `ViewFrame` (камера, LOD Near/Mid/Far,
    picking-индекс, интерполяция позиции/радиуса/энергии, fade-in новых клеток,
@@ -38,7 +48,7 @@
    смене epoch/ветки, `FrameGap` и ресинхронизации. В паузе анимационный цикл не
    запрашивает кадры (перерисовка только по вводу/команде).
 
-## Выделение и инспектор
+## Выделение, `GetCell` и инспектор
 
 - Выделение — контекстная `SelectionRef { world_id, branch_id, world_epoch, tick,
   revision, cell_id }` плюс снимок клетки из кадра, в котором сделан выбор.
@@ -46,11 +56,30 @@
   инспектор показывает данные снимка и помечает их `STALE SNAPSHOT`; если
   клетки нет в текущем кадре — `DEAD / NOT IN CURRENT FRAME`. Кольцо выделения
   следует за выбранным `cell_id` в текущем `ViewFrame`.
-- Inspector MVP по `FrameCellV1`: id, kind, позиция (decimal + raw), радиус,
-  энергия в `E`/`u`/raw (`1u = 256 raw`, `1E = 65536 raw`), скорость (Q16.16,
-  decimal + raw), `visual_flags`, `phenotype_color_index`, `render_id`, число
-  связей в снимке, LOD/видимость. Недоступные в v1 поля (Genome/GeneVM, VM/трасса,
-  Sensors/Resources, Organism) показаны как `Unavailable` с причиной, а не нулями.
+- При выборе клетки UI отправляет `GetCell` через `SimBridge` для точного
+  `SnapshotRefV1` (`world_epoch`, `branch_id`, `tick`, `revision`, `cell_id`).
+  Ответ коррелируется по `request_id`; устаревшие/чужие ответы игнорируются и
+  не могут изменить выбор или кэш.
+- **Политика повторов `GetCell`**: только для `retryable` ошибок и только для
+  того же ключа `(tick, revision, cell_id)`; максимум 3 попытки
+  (`MAX_CELL_QUERY_ATTEMPTS`), линейная задержка `120 ms × номер неудавшейся
+  попытки` (`CELL_QUERY_RETRY_BASE_MS`). Повтор не сбрасывает выделение и не
+  стирает уже полученные данные; при исчерпании лимита или non-retryable
+  ошибке запрос останавливается, а инспектор явно показывает `⚠ GETCELL ERROR`
+  и причину. Смена выделения, смена контекста мира/ветки/epoch, сброс выбора
+  или переход на новый committed-кадр сбрасывают состояние повторов и
+  запускают новый запрос для актуального снимка. Если кадр ушёл вперёд, а
+  выбранная клетка осталась, кэшированные `CellDetailsV1` помечаются как
+  `cached snapshot ... (frame advanced)`, но не выдаются за live.
+- Inspector по `SimFrameV1` (`FrameCellV1`): id, kind, позиция (decimal + raw),
+  радиус, энергия в `E`/`u`/raw (`1u = 256 raw`, `1E = 65536 raw`), скорость
+  (Q16.16, decimal + raw), `visual_flags`, `phenotype_color_index`, `render_id`,
+  число связей в снимке, LOD/видимость.
+- Блок `GETCELL · CELLDETAILSV1`: ссылка на геном (`isa_version` + digest),
+  `integrity_q16_16`, `age_ticks`, `birth_depth`, `orientation_q16_16`,
+  `phenotype_q16_16`, `bond_ids`, статус запроса/ошибки.
+- Недоступные в v1 данные (VM/регистры/трасса, Resources, Sensors,
+  Organism) показаны как `Unavailable` с причиной, а не нулями.
 - Picking — CPU-индекс `ViewFrame` (`frame.pick`, детерминированный tie-break:
   ближайшая клетка, затем меньший id).
 
@@ -60,13 +89,18 @@
   **Ctrl+ЛКМ по выбранной клетке** — снять выбор (multi-select/Shift-добавление —
   будущее, пока одно выделение).
 - **Перетаскивание СКМ** или **Space+drag (ЛКМ)** — панорама. Короткое нажатие
-  Space (без перетаскивания) переключает Play/Pause; во время Space+drag
-  переключение подавляется. Клавиши обрабатываются только при фокусе корневого
-  окна лаборатории (будущий текстовый ввод/редактор генома не перехватывается).
-- **Колесо** — zoom к курсору; **Ctrl+колесо** — точный (fine) zoom; pinch сохранён.
-- **F** — центрировать/сфокусировать выбранную клетку (если есть выделение).
-- **Home** — вписать всё содержимое текущего кадра; **0** — сбросить zoom к 1×;
-  **Esc** — снять выделение; **стрелки** — панорама (Shift — быстрее).
+  Space (без перетаскивания) переключает Play/Pause на отпускании; во время
+  Space+drag переключение подавляется. Клавиши обрабатываются только при фокусе
+  корневого окна лаборатории, поэтому будущий текстовый ввод/редактор генома не
+  перехватывается; модификаторы `Ctrl`/`Alt`/`Win` для корневых горячих клавиш
+  игнорируются.
+- **Колесо** — zoom к курсору; **Ctrl+колесо** — точный (fine) zoom с шагом
+  `0.25×` от обычного; pinch сохранён.
+- **F** — центрировать/сфокусировать выбранную клетку (поднимает zoom минимум
+  до `FOCUS_MIN_ZOOM = 2.0`); **Home** — вписать содержимое текущего кадра;
+  **0** — сбросить zoom к `1×`; **Esc** — снять выделение и очистить состояние
+  `GetCell` (повторный Esc — безопасный no-op); **стрелки** — панорама
+  (Shift — быстрее).
 - Таймлайн: **Play/Pause [Space]**, **Step +1** (только в паузе), пресеты
   скорости `1/8× … 32×` (`SetSpeed`, меняет только планирование реального
   времени).
@@ -74,30 +108,111 @@
   tiles) без analytics-запроса; при `FrameGap`/устаревшем кадре показывается
   баннер с кнопкой `RESYNC KEYFRAME`.
 
+## Статусные индикаторы без опоры на цвет
+
+Состояние, источник и статус выделения дублируются **глифом, текстом и стилем
+рамки**, поэтому различимы без цвета (требование `docs/06-interface-gpui.md`):
+
+| Статус | Глиф | Текст / рамка |
+| --- | --- | --- |
+| Pending (`STARTING…`/`PAUSING…` и т.п.) | `…` | label + пунктирная рамка |
+| Paused | `‖` | `STATE · PAUSED` |
+| Running | `▶` | `STATE · RUNNING` |
+| Stepping | `»` | `STATE · STEPPING` |
+| Restoring | `↻` | `STATE · RESTORING`, пунктир |
+| Error | `⚠` | `STATE · ERROR`, пунктир |
+| Живой источник | `◆` | `VITAGENE SCHEDULER · HEADLESS CORE · LIVE` |
+| Синтетический fallback | `◇` | `SYNTHETIC DEMO · NOT SIM CORE`, пунктир |
+| Выделение live | `✓` | `LIVE · current frame` |
+| Выделение stale | `◐` | `STALE SNAPSHOT · showing selection data`, пунктир |
+| Выделение dead | `✖` | `DEAD / NOT IN CURRENT FRAME`, пунктир |
+
+## Пустые и ошибочные состояния
+
+- **Нет кадра**: инспектор `EMPTY · NO FRAME YET`; вьюпорт `WAITING FOR FIRST
+  SimFrameV1 FULL FRAME…`, строка picking `NO FRAME · PICKING UNAVAILABLE`.
+- **Кадр с 0 клеток**: инспектор `EMPTY WORLD · 0 CELLS`, вьюпорт-плашка
+  `◇ EMPTY FRAME · SimFrameV1 has 0 cells · nothing to pick or inspect`, строка
+  picking `EMPTY FRAME · 0 CELLS · NOTHING TO PICK`; picking недоступен.
+- **Кадр с клетками, но без выбора**: инспектор `No selection` с подсказкой,
+  что показать данные можно кликом по клетке.
+- **Ошибка моста/источника** (`status.last_error`): плашка
+  `⚠ ERROR · <ErrorCode> · <detail> · retryable|non-retryable`; при
+  остановленном worker — `⚠ NO CONNECTION · SimBridge worker stopped · last
+  valid frame stays visible`; в состоянии `Error` без детали — `⚠ ERROR ·
+  simulation entered error state · last valid frame stays visible`. Последний
+  валидный кадр при этом не стирается.
+- **Ошибка `GetCell`**: в инспекторе отображается `⚠ GETCELL RETRY · <code> ·
+  attempt N/3 in X ms · detail` либо `⚠ GETCELL ERROR · <code> · retry limit
+  reached after 3 attempts · detail` / `non-retryable · detail`; кадровые
+  данные остаются доступны, выделение не сбрасывается.
+- **FrameGap / устаревший / невалидный кадр**: баннер с причиной и кнопкой
+  `RESYNC KEYFRAME`.
+
 ## Статусная строка
 
-Показывает источник, состояние (`Paused/Running/Stepping/Restoring/Error` +
-pending `STARTING…/PAUSING…`), рациональную скорость, тик, `frame_id`, целевые
-30 Гц, UI FPS, счётчики `GAPS`/`COALESCED`/`STALE`/`FRAMES`, cells/visible/bonds,
-LOD Near/Mid/Far и CPU-время вьюпорта. В консоль каждые 90 кадров пишется
-строка `[vitagene-desktop] simbridge ...` с метриками.
+Показывает источник и состояние с глифом/текстом, рациональную скорость, тик,
+`frame_id`, целевые 30 Гц, UI FPS, счётчики `GAPS`/`COALESCED`/`STALE`/`FRAMES`,
+cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В консоль каждые
+90 кадров пишется строка `[vitagene-desktop] simbridge ...` с метриками.
+
+## Тесты и проверка
+
+Тесты используют `gpui` feature `test-support` (`TestApp`/`TestAppWindow`,
+offscreen без реального окна/GPU) и детерминированные швы
+`VitageneDesktop::from_bridge` / `#[cfg(test)] new_for_test`, инъекцию
+`FrameDelivery` и прямой вызов `handle_query_reply` вместо ожидания реального
+времени.
+
+Покрытие (`apps/desktop/src/desktop_tests.rs` + модульные тесты):
+
+- window smoke: создание offscreen-окна с `VitageneDesktop`, проверка фокуса,
+  источника, состояния и отрисовка (`WorldViewport::prepaint`);
+- клавиатура и фокус: Space (toggle на отпускании) vs Space+drag (панорама без
+  toggle), `F`, `Home`, `0`, `Esc` и повторный `Esc`, игнорирование
+  Ctrl-модифицированных клавиш и горячих клавиш без фокуса корня;
+- мышь: hover/click picking по отрендеренному `ViewFrame`, Ctrl+LMB deselection,
+  панорама СКМ, wheel zoom и `Ctrl+wheel` (коэффициент шага `0.25`);
+- не-цветовые индикаторы состояния/источника/выделения, три пустых состояния
+  инспектора, empty-world notice, hover-подсказки, тексты ошибок моста;
+- `GetCell`: bounded retry (3 попытки, backoff, отсутствие дублей до срока),
+  сохранность выделения на всех этапах, игнорирование устаревшего ответа,
+  успешное кэширование и переход в `live committed snapshot`, non-retryable
+  ошибка как терминальная до смены кадра/выделения;
+- модульные тесты `demo_world` и `sim_bridge`: детерминизм демо-кадров,
+  переходы команд, валидация/коалесинг/уведомления, реальный `SimHost` через
+  `SchedulerBackend` включая `GetCell`.
+
+Команды (Rust закреплён в `rust-toolchain.toml` — 1.100.1):
+
+```sh
+cargo fmt -p vitagene-desktop -- --check
+cargo check -p vitagene-desktop
+cargo test -p vitagene-desktop
+cargo clippy -p vitagene-desktop --all-targets -- -D warnings
+cargo run -p vitagene-desktop
+```
+
+Для запуска на Windows нужны MSVC Build Tools и Windows SDK; release-сборка
+GPUI дополнительно требует `fxc.exe` (debug-сборка и тесты `test-support`
+обходятся без него).
 
 ## Ограничения текущего этапа
 
-- `vitagene-scheduler` и реальный sim-поток не подключены; backend синтетический.
-- Нет полей (field tiles) в отрисовке; `GetCell`/`GetGenome`/`GetCellVm`/
-  трассировка/отладчик/редактор генома не подключены — соответствующие поля
-  помечены `Unavailable`.
+- Тесты `test-support` работают offscreen: они проверяют CPU-раскладку,
+  `prepaint`/отрисовку, обработчики ввода и переходы состояния, но **не**
+  проверяют реальное создание платформенного окна, GPU-композицию/шейдеры,
+  доставку ОС-событий (Win32), IME/буфер обмена и фактическую плавность 30 Гц.
+- `DemoFrameBackend` — только явный fallback для тестов/ошибки старта scheduler;
+  он не поддерживает `GetCell` и другие read-only запросы.
+- Нет отрисовки field tiles; `GetCellVm`/трассировка/отладчик/редактор генома
+  не подключены — соответствующие поля помечены `Unavailable`.
 - Multi-select и Shift+drag рамка не реализованы; выбор одиночный.
 - Поля `FrameCellV1` (`x/y/vx/vy/radius/energy_q16_16`) трактуются как Q16.16
-  мировые единицы / Q16.16 нормализованная энергия кадра; для реального
-  scheduler-адаптера единицы нужно сверить с контрактом ядра.
+  мировые единицы / Q16.16 нормализованная энергия кадра; при развитии
+  scheduler-адаптера единицы нужно сверять с контрактом ядра.
+- Задержка повторов `GetCell` привязана к `Instant` и проверяется с внедрённым
+  временем; реальный тайминг рабочего потока в offscreen-тестах не измеряется.
 
 Спецификация: [`docs/06-interface-gpui.md`](../../docs/06-interface-gpui.md),
 решение: [`ADR-0001`](../../docs/adr/0001-gpui-as-visual-shell.md).
-
-Запуск после сборки:
-
-```sh
-cargo run -p vitagene-desktop
-```

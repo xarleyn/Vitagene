@@ -11,3 +11,6 @@ gpui_platform.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true
 vitagene-scheduler.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

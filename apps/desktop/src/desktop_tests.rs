@@ -1,0 +1,930 @@
+//! GPUI `test-support` tests for the desktop shell: window smoke, keyboard
+//! focus/gesture routing, mouse picking, non-color status/empty/error states,
+//! and `GetCell` retry correlation.
+
+use super::*;
+
+use std::time::Duration;
+use std::time::Instant;
+
+use gpui::{
+    Keystroke, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource,
+    TestApp, TestAppWindow, TouchPhase, point,
+};
+use vitagene_protocol::Digest;
+use vitagene_protocol::sim::{GenomeRefV1, SimErrorCode};
+
+use crate::demo_world::{DemoWorld, WORLD_BOUNDS};
+use crate::sim_bridge::{PendingFlags, QueryReply};
+use vitagene_render::ViewSize;
+
+fn open_desktop(cell_count: usize) -> (TestApp, TestAppWindow<VitageneDesktop>) {
+    let mut app = TestApp::new();
+    let mut window = app.open_window(|window, cx| {
+        VitageneDesktop::new_for_test(window, cx, SimBridge::spawn_demo(cell_count))
+    });
+    // Deterministic tests never poll the bridge worker: frames are injected
+    // directly through `accept_delivery`, so no animation frame callback races
+    // with the test.
+    window.update(|view, _, _| {
+        view.poll_requested = false;
+    });
+    window.draw();
+    (app, window)
+}
+
+fn close_desktop(app: &mut TestApp, window: TestAppWindow<VitageneDesktop>) {
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+fn with_desktop(cell_count: usize, f: impl FnOnce(&mut TestAppWindow<VitageneDesktop>)) {
+    let (mut app, mut window) = open_desktop(cell_count);
+    f(&mut window);
+    close_desktop(&mut app, window);
+}
+
+fn inject_frame(
+    view: &mut VitageneDesktop,
+    world: &DemoWorld,
+    frame_id: u64,
+    tick: u64,
+    revision: u64,
+    state: SimState,
+) -> Arc<SimFrameV1> {
+    let frame = Arc::new(world.build_frame(frame_id, tick, revision, state, 1, 1));
+    view.accept_delivery(
+        FrameDelivery {
+            frame: Arc::clone(&frame),
+            gap: None,
+        },
+        false,
+        Instant::now(),
+    );
+    frame
+}
+
+fn set_test_bounds(view: &VitageneDesktop) {
+    let mut shared = view.shared.borrow_mut();
+    shared.has_bounds = true;
+    shared.bounds = Bounds {
+        origin: point(px(100.0), px(100.0)),
+        size: size(px(800.0), px(600.0)),
+    };
+    shared.view_size = ViewSize::new(800.0, 600.0);
+}
+
+fn key_event(key: &str, modifiers: Modifiers, is_held: bool) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers,
+            key: key.to_string(),
+            key_char: None,
+        },
+        is_held,
+        prefer_character_input: false,
+    }
+}
+
+fn key_up_event(key: &str) -> KeyUpEvent {
+    KeyUpEvent {
+        keystroke: Keystroke {
+            modifiers: Modifiers::none(),
+            key: key.to_string(),
+            key_char: None,
+        },
+    }
+}
+
+fn key_down(
+    view: &mut VitageneDesktop,
+    window: &mut Window,
+    cx: &mut Context<VitageneDesktop>,
+    key: &str,
+    modifiers: Modifiers,
+) {
+    view.on_root_key_down(&key_event(key, modifiers, false), window, cx);
+}
+
+fn key_up(
+    view: &mut VitageneDesktop,
+    window: &mut Window,
+    cx: &mut Context<VitageneDesktop>,
+    key: &str,
+) {
+    view.on_root_key_up(&key_up_event(key), window, cx);
+}
+
+fn mouse_down_event(
+    position: Point<Pixels>,
+    button: MouseButton,
+    modifiers: Modifiers,
+) -> MouseDownEvent {
+    MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    }
+}
+
+fn mouse_up_event(
+    position: Point<Pixels>,
+    button: MouseButton,
+    modifiers: Modifiers,
+) -> MouseUpEvent {
+    MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+    }
+}
+
+fn mouse_move_event(
+    position: Point<Pixels>,
+    pressed_button: Option<MouseButton>,
+) -> MouseMoveEvent {
+    MouseMoveEvent {
+        position,
+        pressed_button,
+        modifiers: Modifiers::none(),
+    }
+}
+
+fn scroll_event(position: Point<Pixels>, lines_y: f32, control: bool) -> ScrollEvent {
+    ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(Point { x: 0.0, y: lines_y }),
+        modifiers: Modifiers {
+            control,
+            ..Modifiers::none()
+        },
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    }
+}
+
+fn base_status(source: &'static str, state: SimState) -> BridgeStatus {
+    BridgeStatus {
+        source_label: source,
+        state,
+        pending: PendingFlags::default(),
+        speed_numerator: 1,
+        speed_denominator: 1,
+        tick: 0,
+        revision: 0,
+        world_id: None,
+        branch_id: None,
+        world_epoch: None,
+        subscription: None,
+        last_frame_id: None,
+        frames_published: 0,
+        frames_delivered: 0,
+        coalesced_frames: 0,
+        frame_gap_count: 0,
+        stale_frames: 0,
+        invalid_frames: 0,
+        resync_requests: 0,
+        command_errors: 0,
+        last_error: None,
+        worker_stopped: false,
+    }
+}
+
+fn retryable_error() -> SimErrorV1 {
+    SimErrorV1 {
+        code: SimErrorCode::Busy,
+        retryable: true,
+        detail: "worker busy".to_string(),
+    }
+}
+
+fn non_retryable_error() -> SimErrorV1 {
+    SimErrorV1 {
+        code: SimErrorCode::NotFound,
+        retryable: false,
+        detail: "cell unavailable".to_string(),
+    }
+}
+
+fn valid_cell_details(snapshot: SnapshotRefV1, cell: &FrameCellV1) -> CellDetailsV1 {
+    CellDetailsV1 {
+        snapshot,
+        cell_id: cell.cell_id,
+        genome: GenomeRefV1::new(1, Digest::from_bytes([0x11; 32])),
+        x_q16_16: cell.x_q16_16,
+        y_q16_16: cell.y_q16_16,
+        vx_q16_16: cell.vx_q16_16,
+        vy_q16_16: cell.vy_q16_16,
+        orientation_q16_16: 0,
+        radius_q16_16: cell.radius_q16_16,
+        energy_q16_16: cell.energy_q16_16,
+        integrity_q16_16: 65_536,
+        phenotype_q16_16: 0,
+        age_ticks: 12,
+        birth_depth: 1,
+        bond_ids: Vec::new(),
+    }
+}
+
+#[test]
+fn gpui_test_support_opens_and_draws_desktop_window() {
+    let (mut app, mut window) = open_desktop(8);
+    assert_eq!(app.windows().len(), 1);
+    window.update(|view, window, _cx| {
+        assert!(view.focus_handle.is_focused(window));
+        // The test seam uses the explicit synthetic source and starts paused.
+        assert_eq!(view.bridge.source_label(), "SYNTHETIC DEMO");
+        let status = view.bridge.status();
+        assert_eq!(status.state, SimState::Paused);
+        let visual = VitageneDesktop::state_visual(&status);
+        assert_eq!(visual.label, "PAUSED");
+        assert_eq!(visual.glyph, "‖");
+    });
+    // Re-render after layout so the viewport prepaint path runs with bounds.
+    window.draw();
+    close_desktop(&mut app, window);
+}
+
+#[test]
+fn status_visuals_are_not_color_only_and_empty_error_states_are_explicit() {
+    let paused = VitageneDesktop::state_visual(&base_status("SYNTHETIC DEMO", SimState::Paused));
+    let running = VitageneDesktop::state_visual(&base_status("SYNTHETIC DEMO", SimState::Running));
+    let stepping =
+        VitageneDesktop::state_visual(&base_status("SYNTHETIC DEMO", SimState::Stepping));
+    let restoring =
+        VitageneDesktop::state_visual(&base_status("SYNTHETIC DEMO", SimState::Restoring));
+    let error = VitageneDesktop::state_visual(&base_status("SYNTHETIC DEMO", SimState::Error));
+    let pending = {
+        let mut status = base_status("SYNTHETIC DEMO", SimState::Paused);
+        status.pending.starting = true;
+        VitageneDesktop::state_visual(&status)
+    };
+    // Every state carries a distinct text label and glyph, and transient/error
+    // states additionally use a dashed border.
+    assert_eq!(paused.label, "PAUSED");
+    assert_eq!(running.label, "RUNNING");
+    assert_eq!(stepping.label, "STEPPING");
+    assert_eq!(restoring.label, "RESTORING");
+    assert_eq!(error.label, "ERROR");
+    assert_eq!(pending.label, "STARTING…");
+    let glyphs = [
+        paused.glyph,
+        running.glyph,
+        stepping.glyph,
+        restoring.glyph,
+        error.glyph,
+        pending.glyph,
+    ];
+    for (index, glyph) in glyphs.iter().enumerate() {
+        assert!(!glyph.is_empty());
+        assert!(glyphs.iter().skip(index + 1).all(|other| other != glyph));
+    }
+    assert!(pending.dashed && restoring.dashed && error.dashed);
+    assert!(!paused.dashed && !running.dashed && !stepping.dashed);
+
+    let synthetic =
+        VitageneDesktop::source_visual(&base_status("SYNTHETIC DEMO", SimState::Paused));
+    assert_eq!(synthetic.glyph, "◇");
+    assert!(synthetic.text.contains("SYNTHETIC DEMO"));
+    assert!(synthetic.text.contains("NOT SIM CORE"));
+    assert!(synthetic.dashed);
+    let live = VitageneDesktop::source_visual(&base_status(
+        "VITAGENE SCHEDULER · HEADLESS CORE",
+        SimState::Running,
+    ));
+    assert_eq!(live.glyph, "◆");
+    assert!(live.text.contains("LIVE"));
+    assert!(!live.dashed);
+    assert_ne!(synthetic.glyph, live.glyph);
+
+    let live_sel = VitageneDesktop::selection_visual(true, false);
+    let stale_sel = VitageneDesktop::selection_visual(true, true);
+    let dead_sel = VitageneDesktop::selection_visual(false, false);
+    assert_ne!(live_sel.glyph, stale_sel.glyph);
+    assert_ne!(live_sel.glyph, dead_sel.glyph);
+    assert_ne!(stale_sel.glyph, dead_sel.glyph);
+    assert!(live_sel.label.contains("LIVE"));
+    assert!(stale_sel.label.contains("STALE"));
+    assert!(dead_sel.label.contains("DEAD") && dead_sel.label.contains("NOT IN CURRENT FRAME"));
+    assert!(stale_sel.dashed && dead_sel.dashed && !live_sel.dashed);
+
+    let (no_frame_title, no_frame_detail) = VitageneDesktop::inspector_empty_state(false, 0);
+    let (empty_title, empty_detail) = VitageneDesktop::inspector_empty_state(true, 0);
+    let (no_selection_title, no_selection_detail) = VitageneDesktop::inspector_empty_state(true, 8);
+    assert!(no_frame_title.contains("NO FRAME"));
+    assert!(no_frame_detail.contains("no cells"));
+    assert!(empty_title.contains("0 CELLS"));
+    assert!(empty_detail.contains("no cells"));
+    assert_eq!(no_selection_title, "No selection");
+    assert!(no_selection_detail.contains("Click a cell"));
+    assert_ne!(no_frame_title, empty_title);
+    assert_ne!(empty_title, no_selection_title);
+
+    let empty_notice = VitageneDesktop::empty_world_notice(true, 0).unwrap();
+    assert!(empty_notice.contains("EMPTY FRAME") && empty_notice.contains("0 cells"));
+    assert!(VitageneDesktop::empty_world_notice(false, 0).is_none());
+    assert!(VitageneDesktop::empty_world_notice(true, 3).is_none());
+    assert!(VitageneDesktop::empty_world_notice(false, 0).is_none());
+
+    let hover_no_frame = VitageneDesktop::hover_status_text(false, 0, None);
+    let hover_empty = VitageneDesktop::hover_status_text(true, 0, None);
+    let hover_cell = VitageneDesktop::hover_status_text(true, 3, Some(7));
+    assert!(hover_no_frame.contains("NO FRAME"));
+    assert!(hover_empty.contains("EMPTY FRAME") && hover_empty.contains("0 CELLS"));
+    assert!(hover_cell.contains("CELL #7"));
+
+    let mut with_error = base_status("VITAGENE SCHEDULER · HEADLESS CORE", SimState::Running);
+    with_error.last_error = Some(retryable_error());
+    let notice = VitageneDesktop::bridge_error_notice(&with_error).unwrap();
+    assert!(notice.contains("⚠ ERROR") && notice.contains("Busy") && notice.contains("retryable"));
+
+    let mut stopped = base_status("VITAGENE SCHEDULER · HEADLESS CORE", SimState::Running);
+    stopped.worker_stopped = true;
+    let notice = VitageneDesktop::bridge_error_notice(&stopped).unwrap();
+    assert!(notice.contains("⚠ NO CONNECTION") && notice.contains("last valid frame"));
+
+    let mut error_state = base_status("VITAGENE SCHEDULER · HEADLESS CORE", SimState::Error);
+    error_state.last_error = None;
+    let notice = VitageneDesktop::bridge_error_notice(&error_state).unwrap();
+    assert!(notice.contains("⚠ ERROR") && notice.contains("error state"));
+
+    assert!(
+        VitageneDesktop::bridge_error_notice(&base_status("SYNTHETIC DEMO", SimState::Paused))
+            .is_none()
+    );
+}
+
+#[test]
+fn keyboard_space_toggles_on_release_and_space_drag_consumes_toggle() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, window, cx| {
+            inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            window.focus(&view.focus_handle, cx);
+            assert!(view.focus_handle.is_focused(window));
+
+            // Short Space press: toggles Play on key release.
+            key_down(view, window, cx, "space", Modifiers::none());
+            assert!(view.space_down && view.space_toggle_armed);
+            assert!(!view.space_dragging);
+            key_up(view, window, cx, "space");
+            assert!(!view.space_down && !view.space_toggle_armed);
+            let status = view.bridge.status();
+            assert!(
+                status.pending.starting || status.state == SimState::Running,
+                "Space release should issue Play, got {status:?}"
+            );
+        });
+    });
+
+    with_desktop(8, |window| {
+        window.update(|view, window, cx| {
+            inject_frame(view, &world, 2, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            window.focus(&view.focus_handle, cx);
+            assert!(view.bridge.status().can_play());
+
+            let start = point(px(100.0 + 300.0), px(100.0 + 250.0));
+            let end = point(px(100.0 + 356.0), px(100.0 + 282.0));
+            let before = view.shared.borrow().camera.center();
+
+            key_down(view, window, cx, "space", Modifiers::none());
+            assert!(view.space_down && view.space_toggle_armed);
+            view.on_viewport_mouse_down_left(
+                &mouse_down_event(start, MouseButton::Left, Modifiers::none()),
+                window,
+                cx,
+            );
+            assert!(view.space_dragging && !view.space_toggle_armed);
+            let drag = view.drag.as_ref().expect("drag state");
+            assert_eq!(drag.mode, DragMode::Pan);
+            assert!(drag.space_pan);
+
+            view.on_viewport_mouse_move(
+                &mouse_move_event(end, Some(MouseButton::Left)),
+                window,
+                cx,
+            );
+            view.on_viewport_mouse_up_left(
+                &mouse_up_event(end, MouseButton::Left, Modifiers::none()),
+                window,
+                cx,
+            );
+            assert!(view.drag.is_none());
+            let after = view.shared.borrow().camera.center();
+            assert!(
+                (after.x - before.x).abs() > 1.0 && (after.y - before.y).abs() > 1.0,
+                "Space+drag must pan the camera: {before:?} -> {after:?}"
+            );
+
+            // Releasing Space after a Space+drag must not toggle Play/Pause.
+            key_up(view, window, cx, "space");
+            assert!(!view.space_down && !view.space_dragging);
+            let status = view.bridge.status();
+            assert_eq!(status.state, SimState::Paused);
+            assert!(!status.pending.starting);
+        });
+    });
+}
+
+#[test]
+fn keyboard_f_home_zero_escape_and_focus_guard() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, window, cx| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            window.focus(&view.focus_handle, cx);
+            assert!(view.focus_handle.is_focused(window));
+
+            let cell = frame.cells[0];
+            view.select_cell(cell.cell_id);
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(cell.cell_id)
+            );
+
+            // F focuses the selection and raises zoom to at least FOCUS_MIN_ZOOM.
+            {
+                let mut shared = view.shared.borrow_mut();
+                shared.camera.set_center(Vec2::new(-999.0, -999.0));
+                shared.camera.set_zoom(0.5);
+            }
+            key_down(view, window, cx, "f", Modifiers::none());
+            {
+                let shared = view.shared.borrow();
+                let center = shared.camera.center();
+                let target_x = fixed_to_f32(cell.x_q16_16);
+                let target_y = fixed_to_f32(cell.y_q16_16);
+                assert!((center.x - target_x).abs() < 1e-3);
+                assert!((center.y - target_y).abs() < 1e-3);
+                assert!(shared.camera.zoom() >= FOCUS_MIN_ZOOM);
+            }
+
+            // Home fits the current frame bounds with 4% padding.
+            key_down(view, window, cx, "home", Modifiers::none());
+            {
+                let shared = view.shared.borrow();
+                let bounds = frame_world_bounds(&frame);
+                let expected_center = bounds.center();
+                let center = shared.camera.center();
+                assert!((center.x - expected_center.x).abs() < 1e-2);
+                assert!((center.y - expected_center.y).abs() < 1e-2);
+                let expected_zoom = (800.0 * 0.92 / bounds.width())
+                    .min(600.0 * 0.92 / bounds.height())
+                    .clamp(0.02, 64.0);
+                assert!((shared.camera.zoom() - expected_zoom).abs() < 1e-2);
+            }
+
+            // 0 resets zoom to 1x.
+            view.shared.borrow_mut().camera.set_zoom(3.0);
+            key_down(view, window, cx, "0", Modifiers::none());
+            assert!((view.shared.borrow().camera.zoom() - 1.0).abs() < 1e-6);
+
+            // Esc clears selection and query state; a second Esc is a safe no-op.
+            key_down(view, window, cx, "escape", Modifiers::none());
+            assert!(view.shared.borrow().selection.is_none());
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.cell_details.is_none());
+            assert!(view.last_cell_query_error.is_none());
+            let camera_before_second_esc = view.shared.borrow().camera.center();
+            let zoom_before_second_esc = view.shared.borrow().camera.zoom();
+            key_down(view, window, cx, "escape", Modifiers::none());
+            assert!(view.shared.borrow().selection.is_none());
+            assert_eq!(
+                view.shared.borrow().camera.center(),
+                camera_before_second_esc
+            );
+            assert_eq!(view.shared.borrow().camera.zoom(), zoom_before_second_esc);
+
+            // Control-modified shortcuts are ignored by the root handler.
+            view.select_cell(cell.cell_id);
+            view.shared.borrow_mut().camera.set_zoom(2.0);
+            key_down(
+                view,
+                window,
+                cx,
+                "0",
+                Modifiers {
+                    control: true,
+                    ..Modifiers::none()
+                },
+            );
+            assert!((view.shared.borrow().camera.zoom() - 2.0).abs() < 1e-6);
+            assert!(view.shared.borrow().selection.is_some());
+
+            // Focus guard: when focus leaves the lab root, shortcuts are ignored.
+            let other_focus = cx.focus_handle();
+            window.focus(&other_focus, cx);
+            assert!(!view.focus_handle.is_focused(window));
+            key_down(view, window, cx, "0", Modifiers::none());
+            key_down(view, window, cx, "escape", Modifiers::none());
+            key_down(view, window, cx, "space", Modifiers::none());
+            assert!((view.shared.borrow().camera.zoom() - 2.0).abs() < 1e-6);
+            assert!(view.shared.borrow().selection.is_some());
+            assert!(!view.space_down && !view.space_toggle_armed);
+
+            // Refocusing the lab root restores shortcut handling.
+            window.focus(&view.focus_handle, cx);
+            key_down(view, window, cx, "0", Modifiers::none());
+            assert!((view.shared.borrow().camera.zoom() - 1.0).abs() < 1e-6);
+        });
+    });
+}
+
+#[test]
+fn mouse_picking_ctrl_wheel_and_pan_paths_work_on_rendered_viewport() {
+    let world = DemoWorld::new(40);
+    with_desktop(40, |window| {
+        let frame = {
+            let mut injected = None;
+            window.update(|view, _, _| {
+                injected = Some(inject_frame(view, &world, 1, 0, 0, SimState::Paused));
+            });
+            injected.unwrap()
+        };
+        // Draw after injecting so `WorldViewport::prepaint` builds the picking
+        // index from the deterministic injected frame (polling stays disabled).
+        window.draw();
+
+        window.update(|view, window, cx| {
+            let (cell_id, screen_pos) = {
+                let shared = view.shared.borrow();
+                assert!(shared.has_bounds);
+                assert!(shared.view_size.is_valid());
+                let frame = shared.frame.as_ref().expect("viewport frame");
+                let cell = frame
+                    .cells
+                    .iter()
+                    .find(|cell| cell.screen_x > 0.0 && cell.screen_y > 0.0)
+                    .expect("a visible viewport cell");
+                let bounds = shared.bounds;
+                let x = bounds.origin.x.as_f32() + cell.screen_x;
+                let y = bounds.origin.y.as_f32() + cell.screen_y;
+                (cell.id, point(px(x), px(y)))
+            };
+            assert!(
+                frame.cells.iter().any(|cell| cell.cell_id == cell_id),
+                "picked cell must belong to the injected frame"
+            );
+
+            // Hover picks through the render index.
+            view.on_viewport_mouse_move(
+                &mouse_move_event(screen_pos, None),
+                window,
+                cx,
+            );
+            assert_eq!(view.shared.borrow().hover, Some(cell_id));
+
+            // LMB click selects the cell and schedules GetCell.
+            view.on_viewport_mouse_down_left(
+                &mouse_down_event(screen_pos, MouseButton::Left, Modifiers::none()),
+                window,
+                cx,
+            );
+            view.on_viewport_mouse_up_left(
+                &mouse_up_event(screen_pos, MouseButton::Left, Modifiers::none()),
+                window,
+                cx,
+            );
+            assert_eq!(
+                view.shared.borrow().selection.as_ref().map(SelectionState::cell_id),
+                Some(cell_id)
+            );
+            assert!(view.pending_cell_query.is_some());
+            assert!(view.cell_details.is_none());
+
+            // Ctrl+LMB on the selected cell removes selection.
+            view.on_viewport_mouse_down_left(
+                &mouse_down_event(screen_pos, MouseButton::Left, Modifiers::none()),
+                window,
+                cx,
+            );
+            view.on_viewport_mouse_up_left(
+                &mouse_up_event(
+                    screen_pos,
+                    MouseButton::Left,
+                    Modifiers {
+                        control: true,
+                        ..Modifiers::none()
+                    },
+                ),
+                window,
+                cx,
+            );
+            assert!(view.shared.borrow().selection.is_none());
+
+            // Middle-button drag pans the camera.
+            let bounds = view.shared.borrow().bounds;
+            let center_pos = bounds.center();
+            let after_pan_pos = point(center_pos.x + px(24.0), center_pos.y + px(-12.0));
+            let before_pan = view.shared.borrow().camera.center();
+            view.on_viewport_mouse_down_middle(
+                &mouse_down_event(center_pos, MouseButton::Middle, Modifiers::none()),
+                window,
+                cx,
+            );
+            view.on_viewport_mouse_move(
+                &mouse_move_event(after_pan_pos, Some(MouseButton::Middle)),
+                window,
+                cx,
+            );
+            view.on_viewport_mouse_up_middle(
+                &mouse_up_event(after_pan_pos, MouseButton::Middle, Modifiers::none()),
+                window,
+                cx,
+            );
+            assert!(view.drag.is_none());
+            let after_pan = view.shared.borrow().camera.center();
+            assert_ne!(before_pan, after_pan);
+
+            // Wheel zooms to cursor; Ctrl+wheel applies a 0.25x step factor.
+            let zoom_pos = bounds.center();
+            view.reset_zoom(cx);
+            assert!((view.shared.borrow().camera.zoom() - 1.0).abs() < 1e-6);
+            view.on_viewport_scroll(&scroll_event(zoom_pos, 1.0, false), window, cx);
+            let normal_zoom = view.shared.borrow().camera.zoom();
+            view.reset_zoom(cx);
+            assert!((view.shared.borrow().camera.zoom() - 1.0).abs() < 1e-6);
+            view.on_viewport_scroll(&scroll_event(zoom_pos, 1.0, true), window, cx);
+            let ctrl_zoom = view.shared.borrow().camera.zoom();
+            assert!(normal_zoom > 1.0 && ctrl_zoom > 1.0);
+            let normal_steps = normal_zoom.ln();
+            let ctrl_steps = ctrl_zoom.ln();
+            assert!(
+                ((ctrl_steps / normal_steps) - 0.25).abs() < 1e-3,
+                "Ctrl+wheel should scale wheel steps by 0.25: normal {normal_zoom}, ctrl {ctrl_zoom}"
+            );
+        });
+    });
+}
+
+#[test]
+fn getcell_retry_preserves_selection_is_bounded_and_recovers() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, _| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let first_cell = frame.cells[0];
+            let second_cell = frame.cells[1];
+            let t0 = Instant::now();
+
+            view.select_cell(first_cell.cell_id);
+            let selection_before = view
+                .shared
+                .borrow()
+                .selection
+                .clone()
+                .expect("selection after click");
+            let selection_ref = selection_before.reference.clone();
+            let pending = view
+                .pending_cell_query
+                .clone()
+                .expect("initial GetCell request");
+            assert_eq!(pending.attempt, 1);
+            let query_key = (
+                pending.snapshot.tick,
+                pending.snapshot.revision,
+                pending.cell_id,
+            );
+            assert_eq!(query_key, (frame.tick, frame.revision, first_cell.cell_id));
+
+            // First retryable failure: schedule attempt 2, keep selection/cache clean.
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Err(retryable_error()),
+                },
+                t0,
+            );
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.cell_details.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(|s| &s.reference),
+                Some(&selection_ref)
+            );
+            let retry = view.pending_cell_query_retry.expect("scheduled retry");
+            assert_eq!(retry.key, query_key);
+            assert_eq!(retry.next_attempt, 2);
+            assert_eq!(
+                retry.not_before,
+                t0 + VitageneDesktop::cell_query_retry_delay(1)
+            );
+
+            // Before backoff expiry, no duplicate query is sent.
+            view.maybe_query_cell_details(t0 + Duration::from_millis(1));
+            assert!(view.pending_cell_query.is_none());
+            assert_eq!(
+                view.pending_cell_query_retry
+                    .map(|retry| retry.next_attempt),
+                Some(2)
+            );
+
+            // At backoff expiry, attempt 2 is sent once; selection is unchanged.
+            view.maybe_query_cell_details(retry.not_before + Duration::from_millis(1));
+            let pending2 = view.pending_cell_query.clone().expect("retry request");
+            assert_eq!(pending2.attempt, 2);
+            assert_ne!(pending2.request_id, pending.request_id);
+            assert_eq!(pending2.snapshot, pending.snapshot);
+            assert!(view.pending_cell_query_retry.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(first_cell.cell_id)
+            );
+
+            // Second retryable failure schedules attempt 3; third exhausts budget.
+            let t1 = retry.not_before + Duration::from_millis(1);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending2.request_id,
+                    result: Err(retryable_error()),
+                },
+                t1,
+            );
+            let retry2 = view.pending_cell_query_retry.expect("second retry");
+            assert_eq!(retry2.next_attempt, 3);
+            view.maybe_query_cell_details(retry2.not_before + Duration::from_millis(1));
+            let pending3 = view.pending_cell_query.clone().expect("third request");
+            assert_eq!(pending3.attempt, MAX_CELL_QUERY_ATTEMPTS);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending3.request_id,
+                    result: Err(retryable_error()),
+                },
+                retry2.not_before + Duration::from_millis(1),
+            );
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+            assert_eq!(
+                view.last_cell_query_error.as_ref().map(|e| e.code),
+                Some(SimErrorCode::Busy)
+            );
+            assert!(view.cell_details.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(first_cell.cell_id)
+            );
+
+            // Bounded: no further request for the exhausted snapshot key.
+            view.maybe_query_cell_details(Instant::now() + Duration::from_secs(60));
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+
+            // Changing selection resets correlation; a late reply for the old
+            // request is ignored and cannot corrupt the new selection.
+            view.select_cell(second_cell.cell_id);
+            let pending_new = view
+                .pending_cell_query
+                .clone()
+                .expect("new selection query");
+            assert_eq!(pending_new.cell_id, second_cell.cell_id);
+            assert_ne!(pending_new.request_id, pending3.request_id);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending3.request_id,
+                    result: Err(retryable_error()),
+                },
+                Instant::now(),
+            );
+            assert!(view.pending_cell_query.is_some());
+            assert!(view.last_cell_query_error.is_none());
+            assert!(view.cell_details.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(second_cell.cell_id)
+            );
+
+            // A valid reply for the current request caches details, clears error
+            // state and never resets the selection.
+            let details = valid_cell_details(pending_new.snapshot.clone(), &second_cell);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending_new.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details.clone())),
+                },
+                Instant::now(),
+            );
+            let cached = view.cell_details.as_ref().expect("cached details");
+            assert_eq!(cached.details, details);
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+            assert!(view.last_cell_query_error.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(second_cell.cell_id)
+            );
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().expect("selected HUD state");
+            assert!(selected.details.as_ref().is_some_and(|d| d.matches_current));
+            assert!(selected.query_note.contains("live committed snapshot"));
+
+            // Once cached for this snapshot, no duplicate query is issued.
+            view.maybe_query_cell_details(Instant::now() + Duration::from_secs(1));
+            assert!(view.pending_cell_query.is_none());
+        });
+    });
+}
+
+#[test]
+fn getcell_non_retryable_error_is_terminal_until_selection_or_frame_changes() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, _| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let cell_id = frame.cells[0].cell_id;
+            view.select_cell(cell_id);
+            let pending = view.pending_cell_query.clone().expect("initial query");
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Err(non_retryable_error()),
+                },
+                Instant::now(),
+            );
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+            assert_eq!(
+                view.last_cell_query_error.as_ref().map(|e| e.code),
+                Some(SimErrorCode::NotFound)
+            );
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(cell_id)
+            );
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().unwrap();
+            assert!(selected.query_note.contains("GetCell error"));
+            assert!(
+                selected
+                    .query_error
+                    .as_ref()
+                    .is_some_and(|text| text.contains("non-retryable"))
+            );
+
+            // Non-retryable failure is not retried for the same snapshot.
+            view.maybe_query_cell_details(Instant::now() + Duration::from_secs(10));
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+
+            // The next committed frame with the same selection starts a fresh query.
+            let frame2 = inject_frame(view, &world, 2, 1, 1, SimState::Paused);
+            assert!(frame2.cells.iter().any(|cell| cell.cell_id == cell_id));
+            view.maybe_query_cell_details(Instant::now());
+            let pending_new = view
+                .pending_cell_query
+                .clone()
+                .expect("fresh query for new frame");
+            assert_eq!(pending_new.snapshot.tick, 1);
+            assert_eq!(pending_new.attempt, 1);
+            assert!(view.last_cell_query_error.is_none());
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(SelectionState::cell_id),
+                Some(cell_id)
+            );
+        });
+    });
+}
+
+#[test]
+fn world_rect_constant_is_still_valid_for_empty_frame_bounds() {
+    // Sanity guard for the empty-frame fallback used by Home/Fit.
+    assert!(WORLD_BOUNDS.is_valid());
+}

@@ -13,6 +13,8 @@
 //! and `vitagene_render`.
 
 mod demo_world;
+#[cfg(test)]
+mod desktop_tests;
 mod sim_bridge;
 mod world_viewport;
 
@@ -20,7 +22,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, FontWeight, Image, ImageFormat,
@@ -39,7 +41,7 @@ use vitagene_render::{
 
 use demo_world::WORLD_BOUNDS;
 use sim_bridge::{
-    BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, FrameDelivery,
+    BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, FrameDelivery, QueryReply,
     SPEED_PRESETS, SimBridge, format_speed,
 };
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
@@ -63,6 +65,10 @@ const MAX_SUMMARY_HISTORY: usize = 48;
 const CLICK_DRAG_THRESHOLD_PX: f32 = 4.0;
 const ARROW_PAN_STEP_PX: f32 = 72.0;
 const FOCUS_MIN_ZOOM: f32 = 2.0;
+/// Bounded UI-side retry budget for one `GetCell` snapshot query.
+const MAX_CELL_QUERY_ATTEMPTS: u8 = 3;
+/// Linear backoff base between retryable `GetCell` attempts.
+const CELL_QUERY_RETRY_BASE_MS: u64 = 120;
 
 /// Protocol frame pipeline: previous/current render snapshots plus the
 /// interpolation weight. `alpha` is forced to `1.0` on pause, step, selection,
@@ -270,6 +276,7 @@ struct Hud {
     view_w: f32,
     view_h: f32,
     visible: usize,
+    has_frame: bool,
     total_cells: usize,
     total_bonds: usize,
     near: usize,
@@ -294,6 +301,15 @@ struct PendingCellQuery {
     request_id: u128,
     cell_id: u64,
     snapshot: SnapshotRefV1,
+    attempt: u8,
+}
+
+/// Scheduled retry for a retryable `GetCell` failure on one snapshot key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CellQueryRetry {
+    key: (u64, u64, u64),
+    next_attempt: u8,
+    not_before: Instant,
 }
 
 #[derive(Clone)]
@@ -301,6 +317,35 @@ struct SelectedDetails {
     snapshot: SnapshotRefV1,
     details: CellDetailsV1,
     matches_current: bool,
+}
+
+/// Non-color status cue: glyph + text + border style accompany color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StateVisual {
+    label: &'static str,
+    glyph: &'static str,
+    color: u32,
+    dashed: bool,
+}
+
+/// Source badge visual; synthetic fallback is dashed and explicitly labelled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SourceVisual {
+    glyph: &'static str,
+    text: String,
+    color: u32,
+    border: u32,
+    bg: u32,
+    dashed: bool,
+}
+
+/// Selection/liveness cue with glyph, label and border style in addition to color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SelectionVisual {
+    glyph: &'static str,
+    label: &'static str,
+    color: u32,
+    dashed: bool,
 }
 
 struct SelectedView {
@@ -316,6 +361,7 @@ struct SelectedView {
     view_visible: bool,
     details: Option<SelectedDetails>,
     query_note: String,
+    query_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,7 +372,7 @@ struct SummarySample {
     field_tile_count: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragMode {
     Click,
     Pan,
@@ -372,6 +418,8 @@ struct VitageneDesktop {
     gap_banner: Option<String>,
     cell_details: Option<CachedCellDetails>,
     pending_cell_query: Option<PendingCellQuery>,
+    pending_cell_query_retry: Option<CellQueryRetry>,
+    cell_query_attempt: u8,
     last_cell_query_snapshot: Option<(u64, u64, u64)>,
     last_cell_query_error: Option<SimErrorV1>,
     pending_fit: Option<WorldRect>,
@@ -379,13 +427,6 @@ struct VitageneDesktop {
 
 impl VitageneDesktop {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let atlas_spec = GlowAtlasSpec::default();
-        let atlas_png = glow_atlas_png(&atlas_spec, &GLOW_PALETTE);
-        let atlas_image = Arc::new(Image::from_bytes(ImageFormat::Png, atlas_png));
-
-        let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
-
         let bridge = SimBridge::spawn_scheduler().unwrap_or_else(|error| {
             eprintln!(
                 "[vitagene-desktop] failed to start scheduler host: {} ({}) — using explicit synthetic demo fallback",
@@ -397,6 +438,18 @@ impl VitageneDesktop {
         // Auto-play the real headless core on launch; the protocol state still
         // starts Paused and transitions through a normal Play command.
         let _ = bridge.play();
+        Self::from_bridge(window, cx, bridge)
+    }
+
+    /// Builds the desktop view over an already-spawned bridge without sending
+    /// an initial Play command. Test seam for deterministic GPUI window tests.
+    fn from_bridge(window: &mut Window, cx: &mut Context<Self>, bridge: SimBridge) -> Self {
+        let atlas_spec = GlowAtlasSpec::default();
+        let atlas_png = glow_atlas_png(&atlas_spec, &GLOW_PALETTE);
+        let atlas_image = Arc::new(Image::from_bytes(ImageFormat::Png, atlas_png));
+
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
 
         Self {
             bridge,
@@ -416,10 +469,17 @@ impl VitageneDesktop {
             gap_banner: None,
             cell_details: None,
             pending_cell_query: None,
+            pending_cell_query_retry: None,
+            cell_query_attempt: 0,
             last_cell_query_snapshot: None,
             last_cell_query_error: None,
             pending_fit: None,
         }
+    }
+
+    #[cfg(test)]
+    fn new_for_test(window: &mut Window, cx: &mut Context<Self>, bridge: SimBridge) -> Self {
+        Self::from_bridge(window, cx, bridge)
     }
 
     // ----------------------------------------------------------------------
@@ -499,13 +559,62 @@ impl VitageneDesktop {
                         details.snapshot.tick, details.snapshot.revision
                     )
                 }
-            } else if self.pending_cell_query.is_some() {
-                "GetCell · query in flight…".to_string()
+            } else if let Some(pending) = &self.pending_cell_query {
+                format!(
+                    "GetCell · query in flight (attempt {}/{})…",
+                    pending.attempt, MAX_CELL_QUERY_ATTEMPTS
+                )
+            } else if let Some(retry) = &self.pending_cell_query_retry {
+                let code = self
+                    .last_cell_query_error
+                    .as_ref()
+                    .map(|error| error.code.name())
+                    .unwrap_or("retryable");
+                format!(
+                    "GetCell · {code} · retry {}/{} scheduled · frame data only",
+                    retry.next_attempt, MAX_CELL_QUERY_ATTEMPTS
+                )
             } else if let Some(error) = &self.last_cell_query_error {
-                format!("GetCell · {} · frame data only", error.code.name())
+                let retry_state = if error.retryable {
+                    "retry limit reached"
+                } else {
+                    "non-retryable"
+                };
+                format!(
+                    "GetCell error · {} · {retry_state} · frame data only",
+                    error.code.name()
+                )
             } else {
                 "GetCell · not available · frame data only".to_string()
             };
+            let query_error = self.last_cell_query_error.as_ref().map(|error| {
+                if let Some(retry) = &self.pending_cell_query_retry {
+                    format!(
+                        "⚠ GETCELL RETRY · {} · attempt {}/{} in {} ms · {}",
+                        error.code.name(),
+                        retry.next_attempt,
+                        MAX_CELL_QUERY_ATTEMPTS,
+                        retry
+                            .not_before
+                            .saturating_duration_since(Instant::now())
+                            .as_millis(),
+                        error.detail
+                    )
+                } else if error.retryable {
+                    format!(
+                        "⚠ GETCELL ERROR · {} · retry limit reached after {} attempts · {}",
+                        error.code.name(),
+                        MAX_CELL_QUERY_ATTEMPTS,
+                        error.detail
+                    )
+                } else {
+                    format!(
+                        "⚠ GETCELL ERROR · {} · non-retryable · {}",
+                        error.code.name(),
+                        error.detail
+                    )
+                }
+            });
             SelectedView {
                 state: state.clone(),
                 cell,
@@ -518,6 +627,7 @@ impl VitageneDesktop {
                 view_visible: view_cell.is_some(),
                 details,
                 query_note,
+                query_error,
             }
         });
         Hud {
@@ -527,6 +637,7 @@ impl VitageneDesktop {
             center: shared.camera.center(),
             view_w: shared.view_size.width,
             view_h: shared.view_size.height,
+            has_frame: current.is_some(),
             visible,
             total_cells,
             total_bonds,
@@ -598,45 +709,94 @@ impl VitageneDesktop {
     fn reset_cell_query_state(&mut self) {
         self.cell_details = None;
         self.pending_cell_query = None;
+        self.pending_cell_query_retry = None;
+        self.cell_query_attempt = 0;
         self.last_cell_query_snapshot = None;
         self.last_cell_query_error = None;
     }
 
-    fn drain_query_results(&mut self) {
+    fn cell_query_retry_delay(failed_attempt: u8) -> Duration {
+        Duration::from_millis(
+            CELL_QUERY_RETRY_BASE_MS.saturating_mul(u64::from(failed_attempt.max(1))),
+        )
+    }
+
+    /// Schedules a bounded retry for the same snapshot key. Selection is never
+    /// touched here; a terminal error remains visible to the inspector.
+    fn schedule_cell_query_retry(
+        &mut self,
+        key: (u64, u64, u64),
+        failed_attempt: u8,
+        now: Instant,
+    ) {
+        if failed_attempt >= MAX_CELL_QUERY_ATTEMPTS {
+            self.pending_cell_query_retry = None;
+            return;
+        }
+        let next_attempt = failed_attempt.saturating_add(1);
+        self.pending_cell_query_retry = Some(CellQueryRetry {
+            key,
+            next_attempt,
+            not_before: now + Self::cell_query_retry_delay(failed_attempt),
+        });
+        self.poll_requested = true;
+    }
+
+    fn drain_query_results(&mut self, now: Instant) {
         for reply in self.bridge.take_query_results() {
-            let Some(pending) = self.pending_cell_query.as_ref() else {
-                continue;
-            };
-            if pending.request_id != reply.request_id {
-                continue;
-            }
-            let Some(pending) = self.pending_cell_query.take() else {
-                continue;
-            };
-            match reply.result {
-                Ok(SimReplyResultV1::Cell(details)) => {
-                    if details.cell_id == pending.cell_id
-                        && details.snapshot.world_epoch == pending.snapshot.world_epoch
-                        && details.snapshot.branch_id == pending.snapshot.branch_id
-                        && details.snapshot.tick == pending.snapshot.tick
-                        && details.snapshot.revision == pending.snapshot.revision
-                    {
-                        self.cell_details = Some(CachedCellDetails {
-                            snapshot: details.snapshot.clone(),
-                            details,
-                        });
-                        self.last_cell_query_error = None;
-                    }
+            self.handle_query_reply(reply, now);
+        }
+    }
+
+    /// Correlates one query reply with the single in-flight `GetCell` request.
+    /// A retryable failure schedules a bounded retry for the same snapshot key
+    /// without touching selection or cached details.
+    fn handle_query_reply(&mut self, reply: QueryReply, now: Instant) {
+        let Some(pending) = self.pending_cell_query.as_ref() else {
+            // Late/unsolicited reply after selection/context reset: ignore.
+            return;
+        };
+        if pending.request_id != reply.request_id {
+            return;
+        }
+        let Some(pending) = self.pending_cell_query.take() else {
+            return;
+        };
+        let key = (
+            pending.snapshot.tick,
+            pending.snapshot.revision,
+            pending.cell_id,
+        );
+        match reply.result {
+            Ok(SimReplyResultV1::Cell(details)) => {
+                if details.cell_id == pending.cell_id
+                    && details.snapshot.world_epoch == pending.snapshot.world_epoch
+                    && details.snapshot.branch_id == pending.snapshot.branch_id
+                    && details.snapshot.tick == pending.snapshot.tick
+                    && details.snapshot.revision == pending.snapshot.revision
+                {
+                    self.cell_details = Some(CachedCellDetails {
+                        snapshot: details.snapshot.clone(),
+                        details,
+                    });
+                    self.last_cell_query_error = None;
+                    self.pending_cell_query_retry = None;
+                    self.cell_query_attempt = 0;
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    self.last_cell_query_error = Some(error);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.last_cell_query_error = Some(error.clone());
+                if error.retryable {
+                    self.schedule_cell_query_retry(key, pending.attempt, now);
+                } else {
+                    self.pending_cell_query_retry = None;
                 }
             }
         }
     }
 
-    fn maybe_query_cell_details(&mut self) {
+    fn maybe_query_cell_details(&mut self, now: Instant) {
         if self.pending_cell_query.is_some() {
             return;
         }
@@ -657,8 +817,15 @@ impl VitageneDesktop {
             return;
         }
         let query_key = (frame.tick, frame.revision, cell_id);
-        if self.last_cell_query_snapshot == Some(query_key) {
-            return;
+        if self
+            .last_cell_query_snapshot
+            .is_some_and(|key| key != query_key)
+        {
+            // Frame advanced while the selection stayed put: start a fresh
+            // query for the new committed snapshot and drop old retry state.
+            self.last_cell_query_error = None;
+            self.pending_cell_query_retry = None;
+            self.cell_query_attempt = 0;
         }
         let already_cached = self.cell_details.as_ref().is_some_and(|cache| {
             cache.details.cell_id == cell_id
@@ -668,6 +835,23 @@ impl VitageneDesktop {
         if already_cached {
             return;
         }
+        let attempt = if let Some(retry) = self.pending_cell_query_retry {
+            if retry.key != query_key {
+                self.pending_cell_query_retry = None;
+                self.cell_query_attempt = 0;
+                1
+            } else if now < retry.not_before {
+                return;
+            } else {
+                retry.next_attempt
+            }
+        } else if self.last_cell_query_snapshot == Some(query_key) {
+            // Already attempted for this key and no retry is pending
+            // (non-retryable error or retry budget exhausted).
+            return;
+        } else {
+            1
+        };
         let snapshot = SnapshotRefV1 {
             world_epoch: frame.world_epoch,
             branch_id: frame.branch_id,
@@ -681,13 +865,23 @@ impl VitageneDesktop {
                     request_id,
                     cell_id,
                     snapshot,
+                    attempt,
                 });
                 self.last_cell_query_snapshot = Some(query_key);
+                self.pending_cell_query_retry = None;
+                self.cell_query_attempt = attempt;
                 self.poll_requested = true;
             }
             Err(error) => {
                 self.last_cell_query_snapshot = Some(query_key);
+                self.cell_query_attempt = attempt;
+                let retryable = error.retryable;
                 self.last_cell_query_error = Some(error);
+                if retryable {
+                    self.schedule_cell_query_retry(query_key, attempt, now);
+                } else {
+                    self.pending_cell_query_retry = None;
+                }
             }
         }
     }
@@ -733,8 +927,8 @@ impl VitageneDesktop {
         if let Some(delivery) = self.bridge.poll_frame() {
             self.accept_delivery(delivery, was_running, now);
         }
-        self.drain_query_results();
-        self.maybe_query_cell_details();
+        self.drain_query_results(now);
+        self.maybe_query_cell_details(now);
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
             self.frames.snap();
@@ -828,7 +1022,10 @@ impl VitageneDesktop {
         }
         self.stats.frames += 1;
         self.poll_requested = false;
-        if self.pending_cell_query.is_some() || self.pending_fit.is_some() {
+        if self.pending_cell_query.is_some()
+            || self.pending_cell_query_retry.is_some()
+            || self.pending_fit.is_some()
+        {
             self.poll_requested = true;
         }
 
@@ -1003,7 +1200,7 @@ impl VitageneDesktop {
         self.shared.borrow_mut().selection = Some(state);
         // Selection changes snap visual interpolation to the committed frame.
         self.snap_interpolation();
-        self.maybe_query_cell_details();
+        self.maybe_query_cell_details(Instant::now());
     }
 
     fn clear_selection_inner(&mut self, cx: &mut Context<Self>) {
@@ -1546,20 +1743,168 @@ impl VitageneDesktop {
             .bg(rgba(0x060C14E6))
     }
 
-    fn state_visual(status: &BridgeStatus) -> (&'static str, u32) {
+    /// Visual status cue duplicated by glyph, text and border style so state is
+    /// never communicated by color alone (docs/06 §6.6, T17).
+    fn state_visual(status: &BridgeStatus) -> StateVisual {
         let label = status.state_label();
-        let color = if status.pending_any() {
-            CYAN
-        } else {
-            match status.state {
-                SimState::Paused => MUTED,
-                SimState::Running => TEAL,
-                SimState::Stepping => CYAN,
-                SimState::Restoring => AMBER,
-                SimState::Error => AMBER,
+        if status.pending_any() {
+            return StateVisual {
+                label,
+                glyph: "…",
+                color: CYAN,
+                dashed: true,
+            };
+        }
+        match status.state {
+            SimState::Paused => StateVisual {
+                label,
+                glyph: "‖",
+                color: MUTED,
+                dashed: false,
+            },
+            SimState::Running => StateVisual {
+                label,
+                glyph: "▶",
+                color: TEAL,
+                dashed: false,
+            },
+            SimState::Stepping => StateVisual {
+                label,
+                glyph: "»",
+                color: CYAN,
+                dashed: false,
+            },
+            SimState::Restoring => StateVisual {
+                label,
+                glyph: "↻",
+                color: AMBER,
+                dashed: true,
+            },
+            SimState::Error => StateVisual {
+                label,
+                glyph: "⚠",
+                color: AMBER,
+                dashed: true,
+            },
+        }
+    }
+
+    fn is_synthetic_source(status: &BridgeStatus) -> bool {
+        status.source_label == "SYNTHETIC DEMO"
+    }
+
+    /// Source badge with an explicit glyph and label; synthetic fallback also
+    /// uses a dashed border instead of amber color alone.
+    fn source_visual(status: &BridgeStatus) -> SourceVisual {
+        if Self::is_synthetic_source(status) {
+            SourceVisual {
+                glyph: "◇",
+                text: "SYNTHETIC DEMO · NOT SIM CORE".to_string(),
+                color: AMBER,
+                border: 0x4A3A1A,
+                bg: 0x1A1408,
+                dashed: true,
             }
-        };
-        (label, color)
+        } else {
+            SourceVisual {
+                glyph: "◆",
+                text: format!("{} · LIVE", status.source_label),
+                color: TEAL,
+                border: 0x1C4A3A,
+                bg: 0x0A1A16,
+                dashed: false,
+            }
+        }
+    }
+
+    fn selection_visual(current_present: bool, stale: bool) -> SelectionVisual {
+        if !current_present {
+            SelectionVisual {
+                glyph: "✖",
+                label: "DEAD / NOT IN CURRENT FRAME",
+                color: AMBER,
+                dashed: true,
+            }
+        } else if stale {
+            SelectionVisual {
+                glyph: "◐",
+                label: "STALE SNAPSHOT · showing selection data",
+                color: AMBER,
+                dashed: true,
+            }
+        } else {
+            SelectionVisual {
+                glyph: "✓",
+                label: "LIVE · current frame",
+                color: TEAL,
+                dashed: false,
+            }
+        }
+    }
+
+    fn inspector_empty_state(has_frame: bool, total_cells: usize) -> (&'static str, &'static str) {
+        if !has_frame {
+            (
+                "EMPTY · NO FRAME YET",
+                "Waiting for the first SimFrameV1 frame — there are no cells to inspect.",
+            )
+        } else if total_cells == 0 {
+            (
+                "EMPTY WORLD · 0 CELLS",
+                "The current SimFrameV1 has no cells; nothing can be selected in the inspector.",
+            )
+        } else {
+            (
+                "No selection",
+                "Click a cell in the viewport — the inspector shows its SimFrameV1 snapshot cell and committed GetCell details.",
+            )
+        }
+    }
+
+    fn bridge_error_notice(status: &BridgeStatus) -> Option<String> {
+        if let Some(error) = &status.last_error {
+            let retry = if error.retryable {
+                "retryable"
+            } else {
+                "non-retryable"
+            };
+            return Some(format!(
+                "⚠ ERROR · {} · {} · {retry}",
+                error.code.name(),
+                error.detail
+            ));
+        }
+        if status.worker_stopped {
+            return Some(
+                "⚠ NO CONNECTION · SimBridge worker stopped · last valid frame stays visible"
+                    .to_string(),
+            );
+        }
+        if status.state == SimState::Error {
+            return Some(
+                "⚠ ERROR · simulation entered error state · last valid frame stays visible"
+                    .to_string(),
+            );
+        }
+        None
+    }
+
+    fn empty_world_notice(has_frame: bool, total_cells: usize) -> Option<String> {
+        (has_frame && total_cells == 0).then(|| {
+            "◇ EMPTY FRAME · SimFrameV1 has 0 cells · nothing to pick or inspect".to_string()
+        })
+    }
+
+    fn hover_status_text(has_frame: bool, total_cells: usize, hover: Option<u64>) -> String {
+        if !has_frame {
+            "NO FRAME · PICKING UNAVAILABLE".to_string()
+        } else if total_cells == 0 {
+            "EMPTY FRAME · 0 CELLS · NOTHING TO PICK".to_string()
+        } else if let Some(id) = hover {
+            format!("HOVER · CELL #{id} · CLICK TO SELECT")
+        } else {
+            "PICKING READY · CPU INDEX · DETERMINISTIC TIE-BREAK".to_string()
+        }
     }
 
     // ----------------------------------------------------------------------
@@ -1568,16 +1913,60 @@ impl VitageneDesktop {
 
     fn top_bar(&self, hud: &Hud) -> impl IntoElement {
         let status = &hud.status;
-        let (state_label, state_color) = Self::state_visual(status);
-        let synthetic = status.source_label == "SYNTHETIC DEMO";
-        let source_color = if synthetic { AMBER } else { TEAL };
-        let source_border = if synthetic { 0x4A3A1A } else { 0x1C4A3A };
-        let source_bg = if synthetic { 0x1A1408 } else { 0x0A1A16 };
-        let source_text = if synthetic {
-            "SYNTHETIC DEMO · NOT SIM CORE".to_string()
-        } else {
-            format!("{} · LIVE", status.source_label)
-        };
+        let state_visual = Self::state_visual(status);
+        let source_visual = Self::source_visual(status);
+        let mut state_chip = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(state_visual.color))
+            .bg(rgb(0x0A131D))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(state_visual.color))
+                    .child(state_visual.glyph),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(state_visual.color))
+                    .child(format!("STATE · {}", state_visual.label)),
+            );
+        if state_visual.dashed {
+            state_chip = state_chip.border_dashed();
+        }
+        let mut source_chip = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(source_visual.border))
+            .bg(rgb(source_visual.bg))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(source_visual.color))
+                    .child(source_visual.glyph),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(source_visual.color))
+                    .child(source_visual.text.clone()),
+            );
+        if source_visual.dashed {
+            source_chip = source_chip.border_dashed();
+        }
         let world_hex = status
             .world_id
             .map(|id| short_hex(&id.to_hex(), 8))
@@ -1623,44 +2012,8 @@ impl VitageneDesktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(LINE))
-                            .bg(rgb(0x0A131D))
-                            .child(div().size(px(6.0)).rounded_full().bg(rgb(state_color)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(state_color))
-                                    .child(format!("STATE · {state_label}")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(source_border))
-                            .bg(rgb(source_bg))
-                            .child(div().size(px(6.0)).rounded_full().bg(rgb(source_color)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(source_color))
-                                    .child(source_text),
-                            ),
-                    )
+                    .child(state_chip)
+                    .child(source_chip)
                     .child(
                         div()
                             .px_3()
@@ -1732,12 +2085,18 @@ impl VitageneDesktop {
         let mid = fmt_count(hud.mid);
         let far = fmt_count(hud.far);
 
-        let synthetic = hud.status.source_label == "SYNTHETIC DEMO";
-        let source_color = if synthetic { AMBER } else { TEAL };
+        let synthetic = Self::is_synthetic_source(&hud.status);
+        let source_visual = Self::source_visual(&hud.status);
         let source_line = if synthetic {
-            "SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · FALLBACK".to_string()
+            format!(
+                "{} SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · FALLBACK",
+                source_visual.glyph
+            )
         } else {
-            format!("LIVE · {} · SimFrameV1 FULL", hud.status.source_label)
+            format!(
+                "{} LIVE · {} · SimFrameV1 FULL",
+                source_visual.glyph, hud.status.source_label
+            )
         };
         let mut top_left = Self::overlay_chip()
             .absolute()
@@ -1756,15 +2115,20 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(source_color))
+                    .text_color(rgb(source_visual.color))
                     .child(source_line),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child(if hud.status.last_frame_id.is_none() {
+                    .child(if !hud.has_frame {
                         "WAITING FOR FIRST SimFrameV1 FULL FRAME…".to_string()
+                    } else if hud.total_cells == 0 {
+                        format!(
+                            "0 cells · {bond_count} bonds · Full SimFrameV1 @ {} Hz target · α {:.2}",
+                            DEFAULT_FRAME_RATE_HZ, hud.alpha
+                        )
                     } else {
                         format!(
                             "{cell_count} cells · {bond_count} bonds · Full SimFrameV1 @ {} Hz target · α {:.2}",
@@ -1772,12 +2136,14 @@ impl VitageneDesktop {
                         )
                     }),
             );
-        if let Some(error) = &hud.status.last_error {
-            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                "ERROR · {} · {}",
-                error.code.name(),
-                error.detail
-            )));
+        if synthetic {
+            top_left = top_left.border_dashed();
+        }
+        if let Some(error) = Self::bridge_error_notice(&hud.status) {
+            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
+        }
+        if let Some(empty) = Self::empty_world_notice(hud.has_frame, hud.total_cells) {
+            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(empty));
         }
 
         let top_right = Self::overlay_chip()
@@ -1815,14 +2181,14 @@ impl VitageneDesktop {
                 "F — focus selection · Home — fit world · 0 — reset zoom · Esc — clear selection · Arrows — pan · Space — play/pause",
             );
 
-        let (hover_text, hover_border) = match hud.hover {
-            Some(id) => (format!("HOVER · CELL #{id} · CLICK TO SELECT"), rgb(CYAN)),
-            None => (
-                "PICKING READY · CPU INDEX · DETERMINISTIC TIE-BREAK".to_string(),
-                rgb(LINE),
-            ),
+        let hover_text = Self::hover_status_text(hud.has_frame, hud.total_cells, hud.hover);
+        let hover_border = if hud.hover.is_some() {
+            rgb(CYAN)
+        } else {
+            rgb(LINE)
         };
-        let bottom_right = Self::overlay_chip()
+        let picking_unavailable = !hud.has_frame || hud.total_cells == 0;
+        let mut bottom_right = Self::overlay_chip()
             .absolute()
             .right(px(12.0))
             .bottom(px(12.0))
@@ -1834,6 +2200,9 @@ impl VitageneDesktop {
                 rgb(MUTED)
             })
             .child(hover_text);
+        if picking_unavailable {
+            bottom_right = bottom_right.border_dashed();
+        }
 
         let banner = hud.gap_banner.as_ref().map(|gap_text| {
             div()
@@ -2115,13 +2484,26 @@ impl VitageneDesktop {
         let details = view.details.as_ref();
         let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
         let palette_color = rgb(GLOW_PALETTE[palette_index].to_rgb_hex());
-        let (status_text, status_color) = if !view.current_present {
-            ("DEAD / NOT IN CURRENT FRAME", AMBER)
-        } else if view.stale {
-            ("STALE SNAPSHOT · showing selection data", AMBER)
-        } else {
-            ("LIVE · current frame", TEAL)
-        };
+        let status_visual = Self::selection_visual(view.current_present, view.stale);
+        let status_text = status_visual.label;
+        let status_color = status_visual.color;
+        let status_glyph = status_visual.glyph;
+        let mut status_chip = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(status_color))
+            .text_xs()
+            .text_color(rgb(status_color))
+            .child(div().font_weight(FontWeight::BOLD).child(status_glyph))
+            .child(div().child(status_text));
+        if status_visual.dashed {
+            status_chip = status_chip.border_dashed();
+        }
         let x_raw = details.map(|d| d.details.x_q16_16).unwrap_or(cell.x_q16_16);
         let y_raw = details.map(|d| d.details.y_q16_16).unwrap_or(cell.y_q16_16);
         let vx_raw = details
@@ -2244,6 +2626,14 @@ impl VitageneDesktop {
             "Omitted v1 data",
             "VM registers/trace, resources, sensors, organism",
         ));
+        if let Some(error_text) = &view.query_error {
+            get_cell_metrics = get_cell_metrics.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(error_text.clone()),
+            );
+        }
 
         let mut frame_metrics = div()
             .flex()
@@ -2345,12 +2735,7 @@ impl VitageneDesktop {
                                     .child(format!("CELL #{}", reference.cell_id)),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(status_color))
-                            .child(format!("● {status_text}")),
-                    )
+                    .child(status_chip)
                     .child(
                         div()
                             .text_xs()
@@ -2441,6 +2826,8 @@ impl VitageneDesktop {
         if let Some(view) = &hud.selected {
             panel = panel.child(self.inspector_selected(view, cx));
         } else {
+            let (empty_title, empty_detail) =
+                Self::inspector_empty_state(hud.has_frame, hud.total_cells);
             panel = panel
                 .child(
                     div()
@@ -2453,13 +2840,14 @@ impl VitageneDesktop {
                                 .text_lg()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(TEXT))
-                                .child("No selection"),
+                                .child(empty_title),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(
-                            "Click a cell in the viewport — the inspector shows its SimFrameV1 snapshot cell.",
-                        )),
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(empty_detail)),
                 )
                 .child(Self::inspector_unavailable());
+        }
+        if let Some(notice) = Self::bridge_error_notice(&hud.status) {
+            panel = panel.child(div().text_xs().text_color(rgb(AMBER)).child(notice));
         }
 
         let status = &hud.status;
@@ -2583,7 +2971,10 @@ impl VitageneDesktop {
     fn status_bar(&self, hud: &Hud) -> impl IntoElement {
         let status = &hud.status;
         let running = status.state == SimState::Running;
-        let (_, state_color) = Self::state_visual(status);
+        let state_visual = Self::state_visual(status);
+        let state_color = state_visual.color;
+        let state_glyph = state_visual.glyph;
+        let source_visual = Self::source_visual(status);
         let fps_text = if running && self.stats.fps > 0.0 {
             format!("{:.1} FPS", self.stats.fps)
         } else {
@@ -2633,24 +3024,22 @@ impl VitageneDesktop {
                     .items_center()
                     .gap_2()
                     .flex_none()
-                    .child(div().size(px(6.0)).rounded_full().bg(rgb(state_color)))
                     .child(
                         div()
-                            .text_color(rgb(if status.source_label == "SYNTHETIC DEMO" {
-                                AMBER
-                            } else {
-                                TEAL
-                            }))
-                            .child(format!(
-                                "{} · SIMBRIDGE · SimFrameV1 FULL{}",
-                                status.source_label,
-                                if status.source_label == "SYNTHETIC DEMO" {
-                                    " · FALLBACK"
-                                } else {
-                                    " · LIVE"
-                                }
-                            )),
-                    ),
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(state_color))
+                            .child(state_glyph),
+                    )
+                    .child(div().text_color(rgb(source_visual.color)).child(format!(
+                        "{} {} · SIMBRIDGE · SimFrameV1 FULL{}",
+                        source_visual.glyph,
+                        source_visual.text,
+                        if Self::is_synthetic_source(status) {
+                            " · FALLBACK"
+                        } else {
+                            ""
+                        }
+                    ))),
             )
             .child(div().truncate().child(right_text))
     }
@@ -2669,6 +3058,7 @@ impl Render for VitageneDesktop {
         let should_schedule = status.state == SimState::Running
             || status.state == SimState::Stepping
             || status.pending_any()
+            || self.pending_cell_query_retry.is_some()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {
             self.frame_scheduled = true;
