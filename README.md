@@ -34,7 +34,8 @@
 | [docs/isa-v1.md](docs/isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u` |
 | [protocol/save-format-v1.md](docs/protocol/save-format-v1.md) | Бинарные форматы v1: объект `.vgo`, контейнер `.vgs`, golden-фикстуры |
 | [protocol/sim-protocol-v1.md](docs/protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: команды, запросы, события, `SimFrame` |
-| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0011) |
+| [protocol/sim-protocol-v2-extensions.md](docs/protocol/sim-protocol-v2-extensions.md) | Расширения v2: внешние вмешательства, actor/provenance, approvals, идемпотентность |
+| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0012) |
 
 ## Ключевые принципы
 
@@ -120,8 +121,8 @@ Vitagene/
 │   ├── README.md
 │   ├── 01-vision.md … 13-debugger-contract.md
 │   ├── persistence-spec.md
-│   ├── protocol/{save-format-v1,sim-protocol-v1}.md
-│   └── adr/                     # ADR-0001 … ADR-0009
+│   ├── protocol/{save-format-v1,sim-protocol-v1,sim-protocol-v2-extensions}.md
+│   └── adr/                     # ADR-0001 … ADR-0012
 ├── crates/                      # 19 крейтов (часть реализована, часть — заглушки)
 ├── apps/
 │   ├── desktop/                 # GPUI 0.3 оболочка + synthetic demo viewport

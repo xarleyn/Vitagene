@@ -23,6 +23,7 @@ pub mod ids;
 pub mod manifest;
 pub mod registry;
 pub mod sim;
+pub mod sim_v2;
 pub mod snapshot;
 pub mod vgo;
 pub mod vgs;

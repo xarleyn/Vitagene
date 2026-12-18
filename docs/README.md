@@ -27,6 +27,7 @@
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
+| — | [protocol/sim-protocol-v2-extensions.md](protocol/sim-protocol-v2-extensions.md) | Версионируемые расширения v2: внешние вмешательства (InjectGenome/ReplaceGenomeResetVm/EditEnvironment), actor/provenance, approvals, идемпотентность |
 
 ## Architecture Decision Records
 
@@ -43,6 +44,7 @@
 | [0009](adr/0009-economy-v1.md) | Экономика v1: `u = 1/256 E`, три реестра, реакции как данные | Accepted |
 | [0010](adr/0010-distribution-ready-invariants.md) | Distribution-ready инварианты Nexus: plan-independent state_hash, канонические intents, тик/durable commit | Accepted |
 | [0011](adr/0011-synapse-agent-access-and-skills.md) | Synapse: доступ агентов только через Simulation Gateway, provenance sidecar, проектные developer-skills | Accepted |
+| [0012](adr/0012-external-interventions-and-provenance.md) | Внешние вмешательства и provenance v2: InjectGenome/ReplaceGenomeResetVm/EditEnvironment, approvals, durable idempotency, sidecar audit | Accepted |
 
 ## Соглашения
 
