@@ -98,6 +98,10 @@ const FOCUS_MIN_ZOOM: f32 = 2.0;
 const MAX_CELL_QUERY_ATTEMPTS: u8 = 3;
 /// Linear backoff base between retryable `GetCell` attempts.
 const CELL_QUERY_RETRY_BASE_MS: u64 = 120;
+/// Minimum committed-tick distance between background `GetCell` refreshes for
+/// a live selection while the world is running (30 ticks ≈ 0.5 s at 60 Hz).
+/// Paused/step frames still fetch the exact snapshot.
+const CELL_DETAILS_REFRESH_TICKS: u64 = 30;
 
 /// Protocol frame pipeline: previous/current render snapshots plus the
 /// interpolation weight. `alpha` is forced to `1.0` on pause, step, selection,
@@ -621,7 +625,8 @@ struct SelectionVisual {
 
 struct SelectedView {
     state: SelectionState,
-    /// Cell data displayed by the inspector (snapshot data when stale).
+    /// Cell data displayed by the inspector: live frame data while the cell is
+    /// present in the current committed frame, last known snapshot otherwise.
     cell: FrameCellV1,
     bond_count: u32,
     stale: bool,
@@ -819,20 +824,22 @@ impl VitageneDesktop {
             .map(|frame| frame.summary.bond_count as usize)
             .unwrap_or(0);
         let selected = shared.selection.as_ref().map(|state| {
-            let stale = current.is_none_or(|frame| !state.reference.is_same_snapshot(frame));
-            let current_cell = current.and_then(|frame| find_cell(frame, state.reference.cell_id));
+            // Selection identity is (world/epoch, branch, cell_id). The
+            // reference is rebound to each accepted frame while the cell is
+            // present, so the live frame is authoritative and stale/dead only
+            // applies when the cell is absent or the context no longer matches.
+            let current_cell = current
+                .filter(|frame| state.reference.matches_context(frame))
+                .and_then(|frame| find_cell(frame, state.reference.cell_id));
             let current_present = current_cell.is_some();
-            let cell = if stale {
-                state.cell
-            } else {
-                current_cell.copied().unwrap_or(state.cell)
-            };
-            let bond_count = if stale {
-                state.bond_count
-            } else {
+            let stale = current.is_none_or(|frame| !state.reference.is_same_snapshot(frame));
+            let cell = current_cell.copied().unwrap_or(state.cell);
+            let bond_count = if current_present {
                 current
                     .map(|frame| cell_bond_count(frame, state.reference.cell_id))
                     .unwrap_or(state.bond_count)
+            } else {
+                state.bond_count
             };
             let view_cell = view_frame.and_then(|frame| frame.cell(state.reference.cell_id));
             let details = self
@@ -861,7 +868,7 @@ impl VitageneDesktop {
                     "GetCell · live committed snapshot (CellDetailsV1)".to_string()
                 } else {
                     format!(
-                        "GetCell · cached snapshot tick {} rev {} (frame advanced)",
+                        "GetCell · snapshot tick {} rev {} (periodic refresh)",
                         details.snapshot.tick, details.snapshot.revision
                     )
                 }
@@ -979,12 +986,12 @@ impl VitageneDesktop {
             energy_q16_16: Some(view.cell.energy_q16_16),
             ..CellVisualInput::default()
         };
-        if let Some(details) = &view.details
-            && details.matches_current
-        {
+        if let Some(details) = &view.details {
+            // Genome digest and integrity come from the latest cached GetCell
+            // snapshot; the live energy always comes from the current frame so
+            // the color does not flicker while a refresh is in flight.
             input.genome_digest = Some(*details.details.genome.digest.as_bytes());
             input.integrity_q16_16 = Some(details.details.integrity_q16_16);
-            input.energy_q16_16 = Some(details.details.energy_q16_16);
         }
         input
     }
@@ -1442,7 +1449,44 @@ impl VitageneDesktop {
         if !reference.matches_context(&frame) || find_cell(&frame, cell_id).is_none() {
             return;
         }
+        // Throttle background `GetCell` refreshes while the world is running:
+        // querying every 30 Hz frame floods the bridge worker and makes the
+        // inspector values churn. Paused/step/keyframe frames still fetch the
+        // exact snapshot so single-step inspection stays authoritative.
+        let cached = self.cell_details.as_ref().filter(|cache| {
+            cache.details.cell_id == cell_id
+                && cache.snapshot.world_epoch == frame.world_epoch
+                && cache.snapshot.branch_id == frame.branch_id
+        });
+        let cached_matches = cached.is_some_and(|cache| {
+            cache.snapshot.tick == frame.tick && cache.snapshot.revision == frame.revision
+        });
+        let refresh_due = match cached {
+            Some(_) if cached_matches => false,
+            Some(cache) if frame.summary.state == SimState::Running => {
+                frame.tick
+                    >= cache
+                        .snapshot
+                        .tick
+                        .saturating_add(CELL_DETAILS_REFRESH_TICKS)
+            }
+            Some(_) => true,
+            None => true,
+        };
+        if !refresh_due {
+            return;
+        }
         let query_key = (frame.tick, frame.revision, cell_id);
+        if frame.summary.state == SimState::Running
+            && let Some((last_tick, _, last_cell)) = self.last_cell_query_snapshot
+            && last_cell == cell_id
+            && last_tick != frame.tick
+            && frame.tick < last_tick.saturating_add(CELL_DETAILS_REFRESH_TICKS)
+        {
+            // Previous attempt (successful or failed) belongs to a recent
+            // running snapshot; wait for the next refresh window.
+            return;
+        }
         if self
             .last_cell_query_snapshot
             .is_some_and(|key| key != query_key)
@@ -1452,14 +1496,6 @@ impl VitageneDesktop {
             self.last_cell_query_error = None;
             self.pending_cell_query_retry = None;
             self.cell_query_attempt = 0;
-        }
-        let already_cached = self.cell_details.as_ref().is_some_and(|cache| {
-            cache.details.cell_id == cell_id
-                && cache.snapshot.tick == frame.tick
-                && cache.snapshot.revision == frame.revision
-        });
-        if already_cached {
-            return;
         }
         let attempt = if let Some(retry) = self.pending_cell_query_retry {
             if retry.key != query_key {
@@ -2112,6 +2148,24 @@ impl VitageneDesktop {
         let has_gap = gap.is_some();
         self.frames
             .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
+        // Keep a live selection bound to the current committed frame so the
+        // selection ring and inspector follow the cell smoothly instead of
+        // flipping between the click-time snapshot and the live frame every
+        // tick (visible as "STALE SNAPSHOT" flicker and a jumping ring).
+        {
+            let mut shared = self.shared.borrow_mut();
+            if let Some(selection) = shared.selection.as_mut()
+                && selection.reference.matches_context(frame.as_ref())
+                && let Some(cell) = find_cell(frame.as_ref(), selection.reference.cell_id).copied()
+            {
+                let cell_id = selection.reference.cell_id;
+                selection.reference = SelectionRef::from_frame(frame.as_ref(), cell_id);
+                selection.cell = cell;
+                selection.bond_count = cell_bond_count(frame.as_ref(), cell_id);
+                selection.frame_id = frame.frame_id;
+                selection.frame_state = frame.summary.state;
+            }
+        }
         self.refresh_selected_genome_slot();
         self.summary_history.push_back(SummarySample {
             tick: frame.tick,
@@ -2922,9 +2976,13 @@ impl VitageneDesktop {
             )
             .child(
                 div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
                     .text_xs()
                     .text_color(rgb(TEXT))
                     .text_right()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(value.into()),
             )
     }
@@ -2957,9 +3015,13 @@ impl VitageneDesktop {
                     )
                     .child(
                         div()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
                             .text_xs()
                             .text_color(rgb(TEXT))
                             .text_right()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .child(format!("E {e_value:.4} · u {u_value:.2} · raw {raw}")),
                     ),
             )

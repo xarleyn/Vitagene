@@ -1369,3 +1369,224 @@ fn cpu_field_renderimage_path_prepaints_valid_layers_and_honors_limit() {
     });
     close_desktop(&mut app, window);
 }
+
+#[test]
+fn selection_rebinds_to_each_accepted_frame_and_stays_live_until_absent() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, _| {
+            let frame0 = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let cell_id = frame0.cells[0].cell_id;
+            view.select_cell(cell_id);
+            assert_eq!(
+                view.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .unwrap()
+                    .reference
+                    .tick,
+                0
+            );
+
+            // A running frame advances the selection reference/cell/bond count
+            // instead of leaving the reference on the click-time snapshot.
+            let frame1 = inject_frame(view, &world, 2, 30, 30, SimState::Running);
+            let expected = *frame1
+                .cells
+                .iter()
+                .find(|cell| cell.cell_id == cell_id)
+                .expect("selected cell present in live frame");
+            let selection = view.shared.borrow().selection.clone().unwrap();
+            assert_eq!(selection.reference.tick, 30);
+            assert_eq!(selection.reference.revision, 30);
+            assert_eq!(selection.reference.cell_id, cell_id);
+            assert_eq!(selection.frame_id, 2);
+            assert_eq!(selection.frame_state, SimState::Running);
+            assert_eq!(selection.cell, expected);
+            assert_eq!(selection.bond_count, cell_bond_count(&frame1, cell_id));
+
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().expect("live selection");
+            assert!(selected.current_present);
+            assert!(!selected.stale);
+            assert_eq!(selected.cell.energy_q16_16, expected.energy_q16_16);
+            let live = VitageneDesktop::selection_visual(selected.current_present, selected.stale);
+            assert_eq!(live.glyph, "✓");
+            assert!(live.label.contains("LIVE"));
+            assert!(!live.dashed);
+
+            // Absence in a later frame is the only source of a STALE/DEAD cue;
+            // the previous snapshot data is retained for display.
+            let mut absent = world.build_frame(3, 60, 60, SimState::Running, 1, 1);
+            absent.cells.retain(|cell| cell.cell_id != cell_id);
+            absent.summary.cell_count = absent.cells.len() as u32;
+            view.accept_delivery(
+                FrameDelivery {
+                    frame: Arc::new(absent),
+                    gap: None,
+                },
+                true,
+                Instant::now(),
+            );
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().expect("absent selection kept");
+            assert!(!selected.current_present);
+            assert!(selected.stale);
+            assert_eq!(selected.cell, expected);
+            let dead = VitageneDesktop::selection_visual(selected.current_present, selected.stale);
+            assert!(dead.label.contains("DEAD") && dead.dashed);
+        });
+    });
+}
+
+#[test]
+fn hud_uses_live_energy_and_cached_genome_with_periodic_refresh_label() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, _| {
+            let frame0 = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let cell_id = frame0.cells[0].cell_id;
+            view.select_cell(cell_id);
+
+            let pending = view.pending_cell_query.clone().expect("initial query");
+            let mut details = valid_cell_details(pending.snapshot.clone(), &frame0.cells[0]);
+            details.integrity_q16_16 = 42_000;
+            details.energy_q16_16 = 1;
+            details.genome = GenomeRefV1::new(1, Digest::from_bytes([0x2A; 32]));
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details.clone())),
+                },
+                Instant::now(),
+            );
+
+            // Advance the live frame without issuing a new GetCell yet.
+            let frame1 = inject_frame(view, &world, 2, 5, 5, SimState::Running);
+            let live_cell = *frame1
+                .cells
+                .iter()
+                .find(|cell| cell.cell_id == cell_id)
+                .unwrap();
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().unwrap();
+            assert!(selected.current_present);
+            assert!(!selected.stale);
+            assert_eq!(selected.cell.energy_q16_16, live_cell.energy_q16_16);
+            let cached_rel = selected.details.as_ref().expect("cached details");
+            assert!(!cached_rel.matches_current);
+            assert!(selected.query_note.contains("periodic refresh"));
+            assert!(!selected.query_note.contains("frame advanced"));
+            assert!(!selected.query_note.contains("cached snapshot"));
+
+            // Energy/ring come from the live frame; genome digest and integrity
+            // come from the latest cached GetCell details.
+            let input = VitageneDesktop::selected_visual_input(selected);
+            assert_eq!(input.energy_q16_16, Some(live_cell.energy_q16_16));
+            assert_eq!(input.genome_digest, Some(*details.genome.digest.as_bytes()));
+            assert_eq!(input.integrity_q16_16, Some(42_000));
+            let visual = hud.selected_visual.as_ref().expect("selected visual");
+            assert!(visual.label.contains("GENOME 2A2A2A2A"));
+        });
+    });
+}
+
+#[test]
+fn getcell_refresh_is_throttled_while_running_and_immediate_on_pause_step() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, _| {
+            let frame0 = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            set_test_bounds(view);
+            let cell_id = frame0.cells[0].cell_id;
+            view.select_cell(cell_id);
+
+            let mut queried_ticks = Vec::new();
+            let pending = view.pending_cell_query.clone().expect("initial request");
+            queried_ticks.push(pending.snapshot.tick);
+            let details = valid_cell_details(pending.snapshot.clone(), &frame0.cells[0]);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details)),
+                },
+                Instant::now(),
+            );
+
+            for tick in 1..=90u64 {
+                let frame = inject_frame(view, &world, tick + 1, tick, tick, SimState::Running);
+                view.maybe_query_cell_details(Instant::now());
+                if let Some(pending) = view.pending_cell_query.clone() {
+                    queried_ticks.push(pending.snapshot.tick);
+                    let cell = frame
+                        .cells
+                        .iter()
+                        .find(|cell| cell.cell_id == cell_id)
+                        .expect("cell present");
+                    let details = valid_cell_details(pending.snapshot.clone(), cell);
+                    view.handle_query_reply(
+                        QueryReply {
+                            request_id: pending.request_id,
+                            result: Ok(SimReplyResultV1::Cell(details)),
+                        },
+                        Instant::now(),
+                    );
+                }
+            }
+            // 30 Hz running frames must not issue GetCell every tick: only the
+            // initial select (0) plus one refresh per 30-tick window.
+            assert_eq!(queried_ticks, vec![0, 30, 60, 90]);
+            for pair in queried_ticks.windows(2) {
+                assert!(pair[1] - pair[0] >= CELL_DETAILS_REFRESH_TICKS);
+            }
+
+            // Paused and stepping frames fetch the exact snapshot immediately,
+            // even inside the running throttle window.
+            let paused = inject_frame(view, &world, 95, 91, 91, SimState::Paused);
+            view.maybe_query_cell_details(Instant::now());
+            let pending = view
+                .pending_cell_query
+                .clone()
+                .expect("paused frame queries immediately");
+            assert_eq!(pending.snapshot.tick, 91);
+            let cell = paused
+                .cells
+                .iter()
+                .find(|cell| cell.cell_id == cell_id)
+                .unwrap();
+            let details = valid_cell_details(pending.snapshot.clone(), cell);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details)),
+                },
+                Instant::now(),
+            );
+
+            let stepping = inject_frame(view, &world, 96, 92, 92, SimState::Stepping);
+            view.maybe_query_cell_details(Instant::now());
+            let pending = view
+                .pending_cell_query
+                .clone()
+                .expect("step frame queries immediately");
+            assert_eq!(pending.snapshot.tick, 92);
+            let cell = stepping
+                .cells
+                .iter()
+                .find(|cell| cell.cell_id == cell_id)
+                .unwrap();
+            let details = valid_cell_details(pending.snapshot.clone(), cell);
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: pending.request_id,
+                    result: Ok(SimReplyResultV1::Cell(details)),
+                },
+                Instant::now(),
+            );
+            assert!(view.pending_cell_query.is_none());
+        });
+    });
+}
