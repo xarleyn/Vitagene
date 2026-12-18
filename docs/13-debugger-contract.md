@@ -1,0 +1,171 @@
+# 13. Контракт Genome Debugger и Genome Lab (v1)
+
+Статус: нормативный UX/данные-контракт этапа 3 и последующих этапов. Wire-схемы
+не дублируются: ID, поля DTO, лимиты и статусы — в
+[protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) и
+[ADR-0007](adr/0007-isa-v1-kept-and-semantics.md),
+[ADR-0008](adr/0008-simulation-gateway-v1.md),
+[ADR-0009](adr/0009-economy-v1.md). Общие UX-инварианты, вьюпорт и инспектор —
+в [06-interface-gpui.md](06-interface-gpui.md).
+
+## 13.1. Границы и инварианты
+
+- Debugger и Genome Lab читают только DTO `vitagene-protocol` (и `ViewFrame` для
+  вьюпорта); прямого доступа к миру, ECS, CAS или SQLite нет.
+- Наблюдение (открытие панелей, трасса, точки останова, сравнение) не меняет
+  состояние мира, RNG и результат при одинаковом числе завершённых тиков.
+- UI не исполняет GeneVM и не пересчитывает биологические/физические величины;
+  отсутствующие данные показываются как `Unavailable`, а не как ноль.
+- Любой показ данных привязан к `SnapshotRefV1 { world_epoch, branch_id, tick,
+  revision }` или к тику/подписке трассы; устаревшие ответы игнорируются.
+- Редактирование генома — только черновик; вмешательство в мир — отдельная явная
+  команда с подтверждением и журналированием (см. 13.10).
+- Отклонены как основа: `regulatory_bias`, 41-инструкционная ISA C1, стабильные
+  gene ID и любые «скрытые» исполнения живой клетки по одной инструкции.
+
+## 13.2. Live и Sandbox debugger; единица шага
+
+| Режим | Где исполняется | Что можно в v1 |
+| --- | --- | --- |
+| Live Debugger | Живой мир / sim worker | Прикрепиться к клетке, подписаться на трассу, ставить точки останова; мир останавливается только на границе завершённого базового тика |
+| Sandbox Debugger | Изолированный экземпляр движка (не живой мир) | VM-only песочница (ближайшая цель); пошаговое исполнение инструкций — только здесь и после появления sandbox-контракта |
+
+- VM-такт атомарен: бюджет 32 инструкции, активные гены выбираются по приоритету
+  (при равенстве — по индексу), каждый запуск гена начинается с `IP 0`;
+  незавершённые гены между тактами не продолжаются.
+- В v1 нет команды «Next VM Cycle» и нет intra-instruction stepping
+  (`CapabilitiesV1::supports_intra_instruction_step = false`). `Step` двигает
+  мир на базовые тики; `StepStopReasonV1::Breakpoint` сообщает об остановке.
+- Live Debugger показывает трассу завершённого тика и позицию совпадения
+  breakpoint; «состояние до инструкции» — это курсор трассы, а не мир.
+  Авторитетное состояние мира — всегда committed state границы тика.
+- Подписки и breakpoints живут в пределах сессии и сбрасываются при `Restore`/
+  `Fork` (смена `world_epoch`); клиент переподписывается сам.
+
+## 13.3. Точки останова v1
+
+- Поддерживаемые `BreakpointSpecKindV1` (все cell-scoped, `cell_id` обязателен):
+  `GeneEntry`, `Ip`, `Opcode`, `RegisterChange`, `Fault`, `IntentFormed`,
+  `DivisionOrDeath`.
+- Команды v1: `SetBreakpoint` (0x000D), `RemoveBreakpoint` (0x000E); событие
+  `BreakpointHit` (0x2004), payload — `breakpoint_id, cell_id, gene_index, ip,
+  hit_tick`.
+- Совпадение фиксируется во время VM, но мир ставится на паузу только после
+  завершения базового тика. При `Step` останов даёт `stop_reason = Breakpoint`.
+- В v1 нет условных выражений, watchpoints, genome-scope и точек останова на
+  произвольные фазы: UI не показывает такие контролы как доступные.
+- Ограничение частоты срабатываний (hit count) в v1 отсутствует; не выводить
+  счётчик как факт.
+
+## 13.4. Трассировка v1
+
+- Трасса — наблюдательный кольцевой буфер на подписку (`SubscribeTrace` 0x000B, `UnsubscribeTrace` 0x000C, чтение `GetTrace` 0x100A страницами; default 256, max 4096 записей). По умолчанию трасса выключена; планировщик обязан устанавливать `trace_capacity = 0` для неотслеживаемых клеток.
+- Лимиты `TraceFilterV1`: `cell_ids` — до 16 клеток (строго возрастающие, default 16), `gene_ids ≤ 128` (строго возрастающие), `opcode_mask`, `only_faults`, `include_registers`, `include_memory_writes`, `include_intents`. Ёмкость кольца на подписку: default 16 384, max 262 144 записи.
+- Переполнение теряет старейшие записи, увеличивает `dropped_count` и присылает `TraceDropped` (0x2008) с `oldest_available_sequence`; пропуск отмечается явно, без «склейки» как непрерывной истории.
+
+| Режим UI | Настройки `TraceFilterV1` |
+| --- | --- |
+| Off | Нет подписки; `trace_capacity = 0` |
+| Summary | Выбранные клетки, без register/memory/intent деталей (сводка по записям) |
+| Instructions | `include_registers = false`, `include_memory_writes = false`, `include_intents = false` |
+| State Changes | `include_registers = true`, `include_memory_writes = true` |
+| Full | Все `include_* = true`, допустим `only_faults` |
+
+- Доступные поля `TraceEntryV1`: `sequence`, `tick`, `cell_id`, `genome` (`GenomeRefV1`), `gene_index`, `ip_before`, `instruction_word`, `flags_before/after`, `fuel_before/after`, `energy_before/after_q16_16`, `register_deltas` (≤32), `memory_deltas` (≤64), `intent: Option<u16>`, `fault: Option<u16>`.
+- Чего в v1 нет и что нельзя дорисовывать: `ip_after`, `budget_before/after`, полный payload `ActionIntent`, причина отказа промотора, hit count. Либо добавить поле в будущую версию DTO, либо показывать `Unavailable`.
+- Трасса не заменяет replay: `JournalSegmentV1` хранит только внешние недетерминированные входы, события — наблюдательный поток сессии с gap/resync.
+
+## 13.5. Представление GeneVM
+
+- Регистры: `R0..R15`, 16 × Q16.16 (`i32` raw). Отображение — decimal/raw/hex по выбору; копирование raw не идёт через округлённую строку.
+- Память: 64 байта = 16 little-endian 32-битных слов; адресация VM — слова `base_reg + imm14` (0..15). Запись в word 15 корректна; выход за границу — fault `InvalidAddress`, при этом **ни регистр, ни память не меняются**.
+- Флаги `CMP`: `eq`, `lt`, `gt` (изначально `false`). IP относителен текущему гену (0 при простое).
+- Faults: счётчик `faults` и типизированный `last_fault: Option<FaultKind>` (`DivisionByZero`, `UnknownOpcode`, `InvalidAddress`, `InvalidJump`, `InvalidOperand`). Faults не фатальны для клетки, но видны в observability.
+- Топливо: `fuel` — Q16.16 raw. Единицы: `1u = 256 raw`, `1E = 65536 raw`. Стоимости инструкций и активации в `VmConfig` заданы в `u` (активация — `1u` + `expression_cost` гена; неизвестный/fault-опкод — `1u`); физические действия оплачиваются отдельно метаболизмом/планировщиком.
+- Различать `tick` симуляции (базовый) и `VmState::tick` (номер VM-такта, начинается с 0 и растёт на каждом VM-такте); в UI подписи «Sim tick» и «VM tick» раздельны. `VmState` в v1 не входит в `CellDetailsV1`: до появления запроса/трассы показывать `Unavailable`, не реконструировать.
+
+## 13.6. Regulation Inspector
+
+- Реальные поля VGEN v1: промотор — `logic` (`All`/`Any`), `conditions` (≤4; `Channel`/`GeneActive`, `compare_op` `Lt/Le/Gt/Ge/Eq/Ne`, порог Q16.16); гена — `priority`, `expression_cost` (Q16.16, ≥0); эпигеном — биты active/silenced маски.
+- Состояния гена в такте: `Silenced`, `PromoterFalse`, `NotReached`, `Executing`, `Halted`, `CutOff` (обрыв по бюджету/топливу; на следующем такте ген снова стартует с `IP 0`). Состояния «paused» нет. Если ядро не отдало состояние/причину через DTO или трассу, UI показывает `Unavailable`.
+- `EXPRESS`/`SILENCE` немедленно меняют маску эпигенома; порядок генов на такт зафиксирован в его начале, поэтому изменение влияет только на ещё не стартовавшие гены. Недопустимая операция (`EXPRESS` для уже активного гена, `SILENCE` для уже silenced, индекс вне диапазона) даёт fault `InvalidOperand`.
+
+## 13.7. Sensors и перспективы
+
+- Реальные каналы `Channel::ALL` (0..15): `Nutrients`, `Energy`, `Light`,
+  `Temperature`, `Oxygen`, `Toxins`, `Biomass`, `Water`, `Integrity`, `Age`,
+  `Neighbors`, `Signal`, `Pheromone`, `Damage`, `Waste`, `Kin`.
+- `ScanChannel::ALL` (0..7): `Neighbors`, `Kin`, `NearestDist`, `NearestDir`,
+  `Signal`, `Danger`, `Food`, `Empty`; индексы 8..15 зарезервированы.
+  `SenseInputs` содержит `channels[16]`, `gradients[16]`, `scan[16]`,
+  `received_signals[16]`; слот `RECEIVE` — 0..15.
+- **Observer Perspective** показывает наблюдателю все доступные значения;
+  **Cell Perspective** — только то, что реально получил VM (`SenseInputs`, локальное
+  знание клетки). UI не пересчитывает сенсоры сам: значения берутся из ядра.
+- В v1 нет запроса сенсоров и VM-состояния клетки (`GetCellVm`/`Sensors`
+  отсутствуют); в Live Debugger эти панели честно показывают `Unavailable`
+  до будущего DTO.
+
+## 13.8. Action Inspector
+
+- VM пишет намерения в `CellActions` (лимит по умолчанию 64 на тик;
+  `ActionIntent` — 21 вариант): `Move`, `Rotate`, `Thrust`, `Absorb`,
+  `Synthesize`, `Convert`, `Emit`, `Receive`, `Attach`, `Detach`, `Transfer`,
+  `Replicate`, `Divide`, `Express`, `Silence`, `Repair`, `Reinforce`, `Digest`,
+  `Puncture`, `Exchange`, `Integrate`.
+- Намерение ≠ результат: успех/отказ, причина отказа и резервы появляются
+  только после реализации планировщика и соответствующего query/события; до
+  этого UI не изобретает «resolved» и не показывает выдуманные причины.
+- `TraceEntryV1.intent` — только `u16` id, без payload; полный payload
+  намерения в v1 не передаётся (см. 13.4).
+
+## 13.9. Energy Debugger
+
+- Сейчас доступно топливо VM (`fuel` из трассы/будущего VM DTO) в raw/`u`/`E`.
+- Полный энергетический ledger — после появления данных метаболизма по ADR-0009: `U = E_free + P_matter + E_transport + E_reserved + H`; для закрытого мира при выключенных внешних источниках `U` не возрастает. Единицы: `1E = 65536 raw`, `1u = 256 raw`, материя `1q = 65536 raw`.
+- Аудит массы: `M_world = M_fields + M_cells + M_detritus + M_transport + M_pending`; `Light`, `Temperature`, `Signal` не входят в материальный аудит.
+- Повреждения (`damage`) — не мутации: показывать отдельно, не наследовать и не смешивать с изменениями генома. Без данных ledger — `Unavailable`.
+
+## 13.10. Genome Explorer и Editor
+
+- Формат — VGEN v1 (`magic "VGEN"`, `format_version = 1`, `isa_version = 1`; до 256 генов, 4096 инструкций, 1024 константы; имя гена 1..32 ASCII; ≤4 условий промотора; `expression_cost ≥ 0`). Ссылка — `GenomeRefV1 { isa_version, digest }`, где `digest = BLAKE3("VGEG1" || isa_version || bytes)`; `GenomeId` — handle интернированного хранилища и **не** равен hash.
+- Имена генов в VGEN v1 не уникальны, стабильных gene ID нет. Сопоставление генов при сравнении/редактировании — предполагаемое (по позиции/содержимому), если нет записи мутации; UI не выдаёт предположение за доказанное.
+- Представления: Assembly (синтаксис ассемблера `vitagene-genome`), Raw words (32-битные слова), Bit view (поля `opcode/rd/ra/rb/imm14`). Неизвестный opcode показывается как raw-слово с предупреждением, не подменяется.
+- Источник истины ISA — `crates/vitagene-genome/src/isa.rs`; UI использует общий `InstructionDescriptor` из ядра (будущий API), а не собственную таблицу.
+- Черновик: FSM с `draft_id` и монотонным `revision`; правки создают новый черновик, исходный геном неизменяем. Ответ валидации для старого `revision` отклоняется; `Apply` недоступен, пока текущий `revision` не валиден.
+- Различать структурные ошибки/предупреждения (формат, лимиты, декодирование, операнды, переходы, промотор) и runtime-fault (`FaultKind`). Невалидный черновик не отправляется в мир.
+- Apply — неизменяемый workflow: черновик ≠ интервенция; по умолчанию checkpoint + новая ветка до применения и checkpoint `UserIntervention` после; проверяются предусловия (актуальность `revision`, состояние мира). Ошибка оставляет ветку неизменной. `SelectionOrigin` (`Evolved`, `UserDirected`, `ScenarioDirected`, `Mixed`, `Unassessed`) — черновик перечня, в wire v1 ещё не входит. Команды `InjectGenome`/`EditGenome`/`EditEnvironment`/`ReplaceGenome` в v1 только зарезервированы (бэклог).
+
+## 13.11. Genome Compare
+
+- Уровни: геном → ген → инструкция/слово → промотор и стоимость → записи
+  мутаций/происхождения. Diff — UI-only представление, не влияющий на движок.
+- Выравнивание по умолчанию предполагаемое; если есть запись мутации/происхождения
+  — показывать её как подтверждённый источник. Не заявлять приспособленность
+  или «лучше/хуже» без измерений и `SelectionOrigin`.
+
+## 13.12. Sandbox-режимы и формулировки
+
+- Песочница — изолированный экземпляр движка; изменения черновика/мутаций в ней
+  не затрагивают живой мир (его `state_hash`, RNG, очереди) и не являются
+  интервенцией.
+- Режимы: `VM-only` (первый и ближайший), затем `Recorded`, `Isolated Cell`,
+  `Snapshot`, `Paired`. В v1 wire-команд песочницы нет; UI не обещает
+  неподдерживаемые режимы.
+- Формулировки: «песочница», «не влияет на основной мир», «без утверждений о
+  приспособленности»; учебная демонстрация мутаций явно помечена как демо.
+- Пошаговое исполнение одной инструкции допустимо только в sandbox (будущее);
+  в Live-режиме оно запрещено и не маскируется под шаг мира.
+
+## 13.13. Честные пробелы v1 и будущие DTO
+
+- В v1 отсутствуют запросы/поля: `GetCellVm` (регистры, память, флаги, IP,
+  активный ген, `fuel`, faults, состояния генов), `Sensors` (входы VM — Observer
+  и Cell Perspective), `GetOrganism`, `GetLineage`, `GetAnalytics`,
+  `GetMilestones`, `GetField`, `ActionResolution` (результаты/причины/резервы
+  намерений). До их появления соответствующие панели показывают `Unavailable`
+  или скрыты, а не заполняются догадками.
+- В `TraceEntryV1` не хватает `ip_after`, `budget_before/after`, полного
+  `ActionIntent`, причины промотора и hit count; `intent`/`fault` — только id.
+- `SelectionOrigin`, durable `intervention_id`, песочница, редактор с apply и
+  сравнение — бэклог/будущие версии; не выдавать их за реализованные в v1.

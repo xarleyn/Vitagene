@@ -13,13 +13,15 @@
 | 03 | [world-chemistry-metabolism.md](03-world-chemistry-metabolism.md) | Мир, поля, ресурсы, метаболизм, сохранение массы и энергии |
 | 04 | [cell-and-genevm.md](04-cell-and-genevm.md) | Клетка, геном, GeneVM, ISA, мутации, отладчик, примеры генов |
 | 05 | [multicellularity-and-intelligence.md](05-multicellularity-and-intelligence.md) | Связи, дифференцировка, морфогенез, сигнальные сети, продвинутые механики |
-| 06 | [interface-gpui.md](06-interface-gpui.md) | UI на GPUI, вьюпорт мира, Genome Debugger, визуальный язык |
+| 06 | [interface-gpui.md](06-interface-gpui.md) | UI на GPUI, UX-инварианты, слои данных, вьюпорт мира, Inspector MVP, визуальный язык |
 | 07 | [evolution-analytics.md](07-evolution-analytics.md) | Линия происхождения, виды, метрики, снапшоты, реплеи, аналитика |
 | 08 | [roadmap-and-quality.md](08-roadmap-and-quality.md) | Этапы разработки, критерии готовности, тестирование, риски |
 | 09 | [references.md](09-references.md) | Проекты-вдохновители и технические источники |
 | 10 | [glossary.md](10-glossary.md) | Термины и сокращения |
 | 11 | [persistence-spec.md](persistence-spec.md) | Персистентность, checkpoint-ы, retention, GC, `.vgs`, restore, ветвление, фазы P0–P4 |
 | 12 | [12-big-research-decisions.md](12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
+| 13 | [13-debugger-contract.md](13-debugger-contract.md) | Контракт Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, регуляция, сенсоры, действия, энергия, редактор/Compare/Sandbox |
+| 14 | [14-nexus-decisions.md](14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, что отложено/отклонено, карта N0–N10 → этапы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 
@@ -36,11 +38,13 @@
 | [0007](adr/0007-isa-v1-kept-and-semantics.md) | Сохраняем ISA v1 (45 инструкций); семантика, faults, стоимость в `u` | Accepted |
 | [0008](adr/0008-simulation-gateway-v1.md) | Simulation Gateway и wire-протокол v1; `SimFrame` ≠ `WorldSnapshot` | Accepted |
 | [0009](adr/0009-economy-v1.md) | Экономика v1: `u = 1/256 E`, три реестра, реакции как данные | Accepted |
+| [0010](adr/0010-distribution-ready-invariants.md) | Distribution-ready инварианты Nexus: plan-independent state_hash, канонические intents, тик/durable commit | Accepted |
 
 ## Соглашения
 
-- **Статус документов.** Пока проект на этапе 0, все документы имеют статус
-  «проект спецификации». Изменения архитектуры фиксируются в ADR, а не только в тексте.
+- **Статус документов.** Документы 01–10 — базовая спецификация; ADR фиксируют
+  принятые изменения, `12`/`14` — разборы внешних черновиков, `persistence-spec`/
+  `protocol/*` — нормативные форматы. Изменения архитектуры фиксируются в ADR.
 - **Термины.** Английские имена сущностей (`GeneVM`, `GenomeId`, `SimBridge`)
   не переводятся; пояснения — в [глоссарии](10-glossary.md).
 - **Ссылки.** Внешние ссылки и проверенные факты о технологиях — в

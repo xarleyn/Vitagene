@@ -133,14 +133,14 @@ flowchart LR
 | L3 | `vitagene-morphogenesis` | Правила прикрепления клеток, роста, дифференцировки и формы |
 | L3 | `vitagene-evolution` | Репликация, применение мутаций, события рождения/смерти |
 | L3 | `vitagene-lineage` | DAG происхождения, записи мутаций, демография линий |
-| L4 | `vitagene-scheduler` | Фиксированный шаг, расписание подсистем, commit barrier, разрешение конфликтов действий, снимки |
+| L4 | `vitagene-scheduler` | Фиксированный шаг, расписание подсистем, commit barrier, разрешение конфликтов действий, снимки; в будущем (после этапа 8) — in-process harness `Virtual Cluster`, сейчас не реализуется |
 | L5 | `vitagene-persistence` | CAS-объекты, Zstd, SQLite-каталог, манифесты, checkpoints, restore, GC, `.vgs` import/export |
 | L5 | `vitagene-replay` | Журнал внешних входов, проверка воспроизводимости, replay от checkpoint |
 | L5 | `vitagene-analytics` | Метрики популяций, временные ряды, Parquet-агрегаты |
 | L5 | `vitagene-render` | Адаптеры представления: камера, LOD, culling, `ViewFrame`; **без импорта GPUI** |
 | L5 | `vitagene-gpu` | Опциональный `wgpu`/WGSL бэкенд для полей и GPU-рендеринга; не владеет истиной |
 | App | `apps/desktop` (`vitagene-desktop`) | GPUI-оболочка: окно, панели, вьюпорт, Genome Debugger, `SimBridge` |
-| App | `apps/headless` (`vitagene-headless`) | CLI: прогон сценариев, seed, тики, сохранения/восстановление, бенчмарки, без UI |
+| App | `apps/headless` (`vitagene-headless`) | CLI: прогон сценариев, seed, тики, сохранения/восстановление, бенчмарки, без UI; в будущем — local-first Research Grid runner (seed sweep), распределённый вариант — после этапа 8 |
 | App | `apps/server` (опционально, вне MVP) | ASP.NET Core health/API-заглушка; подключается позже через `vitagene-protocol` |
 
 Зависимости L3-крейтов между собой (например, `metabolism` ↔ `signaling`) уточняются
@@ -184,13 +184,27 @@ flowchart LR
 могут быть не бит-в-бит детерминированными и явно помечаются как snapshot-only или
 verified replay (см. [persistence-spec.md](persistence-spec.md), раздел 10).
 
+**Независимость от плана исполнения (distribution-ready).** Одинаковые seed,
+конфиг (`WorldConfig`), версии ruleset/ISA/engine и журнал внешних входов
+`(tick, phase, sequence)` дают одинаковый канонический `state_hash` при любом
+плане исполнения: числе потоков, порядке обхода чанков/пар, будущих локальном
+параллельном и распределённом бэкендах. Владение вычислениями, размещение,
+`WorkerId` и эпохи — эфемерная инфраструктурная метаинформация: она не входит
+в авторитетное состояние, `state_hash` и RNG. Наблюдатель (камера, UI, вьюпорт)
+никогда не активирует и не меняет симуляцию; мир bounded-first. Полный контракт
+и инварианты NXS-001..016 — в [ADR-0010](adr/0010-distribution-ready-invariants.md)
+и [14-nexus-decisions.md](14-nexus-decisions.md).
+
 - **Фиксированная арифметика.** Авторитетное состояние мира и GeneVM используют
   целочисленные типы с фиксированной точкой (Q16.16 и целочисленные координаты
   чанков/тиков). `f32`/`f64` допустимы только в UI, рендеринге, камере и подготовке
   кадров; на границе ядра — явная конвертация.
 - **RNG-потоки.** Никакого глобального `thread_rng`. Поток выводится из
-  `(seed, tick, cell_id, stream_id)` или хранится как явное состояние; алгоритм и
-  версия PRNG входят в конфиг и снапшот.
+  `(seed, tick, cell_id, stream_id)` или хранится как явное состояние; домены
+  `stream_id` перечислены в реестре (`simulation`, `genevm`, `actions`,
+  `mutation`, `fields`, `interactions`) и привязаны к канонической
+  сущности/событию, а не к worker/потоку/порядку; алгоритм и версия PRNG входят
+  в конфиг и снапшот. Counter-based RNG — только через новый ADR.
 - **Порядок обхода.** В симуляции запрещены итерации по `HashMap`/`HashSet` без
   сортировки. Стабильные ID, плотные массивы, детерминированные порядки слияния.
 - **Параллельное исполнение.** Фаза вычислений читает неизменяемый снимок и пишет
@@ -201,6 +215,19 @@ verified replay (см. [persistence-spec.md](persistence-spec.md), раздел 
   воздействий. `seed` сам по себе недостаточен (см. persistence-spec, раздел 10).
 - **Проверка.** `cargo test` включает golden-тест: одинаковые seed+конфиг дают
   одинаковый хеш состояния; число потоков не влияет на результат reference mode.
+- **Намерения и целостность.** Планировщик формирует канонический конверт
+  намерения `(tick, phase, source_cell, source_gene_reference,
+  source_instruction_address, action_ordinal, kind, target, payload,
+  reservation_ref?)`; он живёт в scheduler/trace и не входит в 45-op ISA или
+  горячий payload `CellActions`/`ActionIntent`. Политика конфликтов v1 —
+  приоритет действия → `CellId`. Runtime handles, индексы и worker-метаданные
+  не попадают в DTO и авторитетное состояние.
+- **Два термина коммита.** `tick_commit` — согласованное завершение тика в
+  памяти (commit barrier, `revision`, `applied_at_tick`; шлюз: `Applied`/
+  `Completed`). `durable_commit` — объекты + манифест + CAS + SQLite
+  зафиксированы (job `Committed`); по умолчанию не на каждом тике,
+  `replication_factor = 1` не защита от отказа, а durability/health-метаданные
+  живут в каталоге, не в `state_hash`.
 
 ## 2.8. Потоковая модель GPUI ↔ симуляция
 
@@ -319,7 +346,9 @@ Vitagene/
 - [ADR-0007 — ISA v1 (45 инструкций) и семантика](adr/0007-isa-v1-kept-and-semantics.md)
 - [ADR-0008 — Simulation Gateway и протокол v1](adr/0008-simulation-gateway-v1.md)
 - [ADR-0009 — Экономика v1](adr/0009-economy-v1.md)
+- [ADR-0010 — Distribution-ready инварианты](adr/0010-distribution-ready-invariants.md)
 - [12-big-research-decisions.md](12-big-research-decisions.md) — итог разбора `big_research.md`
+- [14-nexus-decisions.md](14-nexus-decisions.md) — разбор `Vitagene Nexus.md`: вердикт, соответствие этапам, отложенное
 - [persistence-spec.md](persistence-spec.md) — полная спецификация хранения и checkpoint-ов
 - [protocol/save-format-v1.md](protocol/save-format-v1.md) — бинарные форматы v1
 - [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) — wire-протокол шлюза v1

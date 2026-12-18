@@ -20,16 +20,18 @@
 | [03-world-chemistry-metabolism.md](docs/03-world-chemistry-metabolism.md) | Мир, химические поля, ресурсы, метаболизм и баланс вещества/энергии |
 | [04-cell-and-genevm.md](docs/04-cell-and-genevm.md) | Клетка, геном, GeneVM, система инструкций, мутации, отладчик |
 | [05-multicellularity-and-intelligence.md](docs/05-multicellularity-and-intelligence.md) | Межклеточные связи, дифференцировка, морфогенез, сигнальные сети, продвинутые механики |
-| [06-interface-gpui.md](docs/06-interface-gpui.md) | UI на GPUI, рендеринг мира, Genome Debugger, дизайн-токены |
+| [06-interface-gpui.md](docs/06-interface-gpui.md) | UI на GPUI, UX-инварианты, рендеринг мира, Inspector MVP, дизайн-токены |
 | [07-evolution-analytics.md](docs/07-evolution-analytics.md) | Линия происхождения, виды, метрики, снапшоты, реплеи, аналитика |
 | [08-roadmap-and-quality.md](docs/08-roadmap-and-quality.md) | Дорожная карта, критерии готовности, тестирование, риски |
 | [09-references.md](docs/09-references.md) | Проекты-вдохновители и технические ссылки |
 | [10-glossary.md](docs/10-glossary.md) | Глоссарий терминов |
 | [persistence-spec.md](docs/persistence-spec.md) | Персистентность: CAS, checkpoint-ы, retention, GC, `.vgs`, restore и ветвление |
 | [12-big-research-decisions.md](docs/12-big-research-decisions.md) | Разбор `big_research.md`: что принято, что отклонено, что в бэклоге |
+| [13-debugger-contract.md](docs/13-debugger-contract.md) | Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, редактор, Compare, Sandbox |
+| [14-nexus-decisions.md](docs/14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, отложенное/отклонённое, N0–N10 → этапы |
 | [protocol/save-format-v1.md](docs/protocol/save-format-v1.md) | Бинарные форматы v1: объект `.vgo`, контейнер `.vgs`, golden-фикстуры |
 | [protocol/sim-protocol-v1.md](docs/protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: команды, запросы, события, `SimFrame` |
-| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0009) |
+| [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0010) |
 
 ## Ключевые принципы
 
@@ -101,7 +103,7 @@ Vitagene/
 ├── Cargo.toml                   # workspace: crates/*, apps/desktop, apps/headless
 ├── docs/
 │   ├── README.md
-│   ├── 01-vision.md … 12-big-research-decisions.md
+│   ├── 01-vision.md … 13-debugger-contract.md
 │   ├── persistence-spec.md
 │   ├── protocol/{save-format-v1,sim-protocol-v1}.md
 │   └── adr/                     # ADR-0001 … ADR-0009
