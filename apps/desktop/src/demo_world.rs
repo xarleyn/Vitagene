@@ -34,10 +34,11 @@ pub const WORLD_BOUNDS: WorldRect = WorldRect::new(-640.0, -400.0, 640.0, 400.0)
 /// the first view shows a mix of near/mid/far LOD cells).
 pub const INITIAL_VIEW_BOUNDS: WorldRect = WorldRect::new(-560.0, -350.0, 560.0, 350.0);
 
-/// Selectable cell-count presets for the synthetic source.
+/// Cell-count presets used by the synthetic-source tests (the desktop UI no
+/// longer exposes synthetic density switches; the real scheduler world is
+/// configured by `SimConfig`).
+#[cfg(test)]
 pub const DENSITY_PRESETS: [usize; 3] = [2_500, 5_000, 10_000];
-/// Labels matching [`DENSITY_PRESETS`].
-pub const DENSITY_LABELS: [&str; 3] = ["2.5K", "5K", "10K"];
 
 #[derive(Debug, Clone, Copy)]
 struct Cluster {

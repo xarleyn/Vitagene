@@ -1,0 +1,1075 @@
+use super::*;
+use vitagene_protocol::sim::{
+    DisassembleGenomeQueryV1, GetCellQueryV1, GetCellsQueryV1, GetGenomeQueryV1,
+    GetWorldSummaryQueryV1, PageRequestV1, StepCommandV1, SubscribeFramesCommandV1,
+};
+
+const SESSION: u128 = 0x1234_5678;
+
+fn small_config() -> SimConfig {
+    SimConfig {
+        initial_cells: 4,
+        max_cells: 32,
+        seed: 42,
+        ..SimConfig::default()
+    }
+}
+
+fn new_host(config: SimConfig, asm: &str) -> SimHost {
+    let sim = Simulation::from_asm(config, asm).expect("simulation builds");
+    SimHost::spawn(sim).expect("host spawns")
+}
+
+fn command(
+    request_id: u128,
+    world_id: WorldId,
+    branch_id: BranchId,
+    world_epoch: u64,
+    revision: u64,
+    command: SimCommandV1,
+) -> SimRequestV1 {
+    SimRequestV1::command(
+        request_id,
+        SESSION,
+        world_id,
+        branch_id,
+        world_epoch,
+        revision,
+        command,
+    )
+}
+
+fn query(
+    request_id: u128,
+    world_id: WorldId,
+    branch_id: BranchId,
+    world_epoch: u64,
+    revision: u64,
+    query: SimQueryV1,
+) -> SimRequestV1 {
+    SimRequestV1::query(
+        request_id,
+        SESSION,
+        world_id,
+        branch_id,
+        world_epoch,
+        revision,
+        query,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn subscribe(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    max_rate_hz: u16,
+) -> FrameSubscriptionV1 {
+    let reply = host
+        .request(command(
+            request_id,
+            world_id,
+            branch_id,
+            epoch,
+            revision,
+            SimCommandV1::SubscribeFrames(SubscribeFramesCommandV1 {
+                max_rate_hz,
+                frame_kind: FrameKindV1::Full,
+            }),
+        ))
+        .expect("subscribe reply");
+    assert_eq!(reply.status, SimStatus::Applied, "{reply:?}");
+    match reply.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::FrameSubscription(subscription)) => subscription,
+        other => panic!("unexpected subscribe reply body: {other:?}"),
+    }
+}
+
+fn result_of(reply: SimReplyV1) -> SimReplyResultV1 {
+    match reply.body {
+        SimReplyBodyV1::Result(result) => result,
+        other => panic!(
+            "expected Result body, got {other:?} (status {:?})",
+            reply.status
+        ),
+    }
+}
+
+fn error_of(reply: SimReplyV1) -> SimErrorV1 {
+    match reply.body {
+        SimReplyBodyV1::Error(error) => error,
+        other => panic!("expected Error body, got {other:?}"),
+    }
+}
+
+fn snapshot_of(frame: &SimFrameV1) -> SnapshotRefV1 {
+    SnapshotRefV1 {
+        world_epoch: frame.world_epoch,
+        branch_id: frame.branch_id,
+        tick: frame.tick,
+        revision: frame.revision,
+        snapshot_token: None,
+    }
+}
+
+fn step(
+    host: &SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    epoch: u64,
+    revision: u64,
+    request_id: u128,
+    count: u32,
+) -> (SimReplyV1, StepResultV1) {
+    let reply = host
+        .request(command(
+            request_id,
+            world_id,
+            branch_id,
+            epoch,
+            revision,
+            SimCommandV1::Step(StepCommandV1 { count }),
+        ))
+        .expect("step reply");
+    let Some(SimReplyResultV1::Step(result)) = (match &reply.body {
+        SimReplyBodyV1::Result(result) => Some(result),
+        _ => None,
+    }) else {
+        panic!("unexpected step reply: {reply:?}");
+    };
+    let result = *result;
+    (reply, result)
+}
+
+#[test]
+fn host_command_state_transitions_and_typed_errors() {
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let world = host.world_id();
+    let branch = host.branch_id();
+    let epoch = host.world_epoch();
+
+    let subscription = subscribe(&host, world, branch, epoch, 0, 1, 30);
+    assert_eq!(subscription.frame_kind, FrameKindV1::Full);
+    let frame = host.take_latest_frame().expect("initial frame");
+    frame.validate().unwrap();
+    assert_eq!(frame.frame_id, 1);
+    assert_eq!(frame.tick, 0);
+    assert_eq!(frame.revision, 0);
+    assert_eq!(frame.summary.state, SimState::Paused);
+    assert_eq!(frame.summary.cell_count, 4);
+    assert_eq!(frame.world_id, world);
+    assert_eq!(frame.branch_id, branch);
+    assert_eq!(frame.world_epoch, epoch);
+    assert_eq!(frame.summary.speed_numerator, 1);
+    assert_eq!(frame.summary.speed_denominator, 1);
+
+    // Step(3) runs exactly three base ticks and publishes one Paused frame.
+    let (step_reply, step_result) = step(&host, world, branch, epoch, 0, 2, 3);
+    assert_eq!(step_reply.status, SimStatus::Completed);
+    assert_eq!(step_result.requested_count, 3);
+    assert_eq!(step_result.completed_count, 3);
+    assert_eq!(step_result.stop_reason, StepStopReasonV1::Completed);
+    assert_eq!(step_result.tick, 3);
+    assert_eq!(step_result.state, SimState::Paused);
+    let stepped_frame = host.take_latest_frame().expect("step frame");
+    stepped_frame.validate().unwrap();
+    assert_eq!(stepped_frame.tick, 3);
+    assert_eq!(stepped_frame.revision, 3);
+    assert_eq!(stepped_frame.summary.state, SimState::Paused);
+    assert!(stepped_frame.frame_id > frame.frame_id);
+
+    // Play -> Running, second Play is a Completed no-op.
+    let play = host
+        .request(command(3, world, branch, epoch, 3, SimCommandV1::Play))
+        .unwrap();
+    assert_eq!(play.status, SimStatus::Applied);
+    match play.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Control(control)) => {
+            assert_eq!(control.state, SimState::Running);
+            assert!(control.tick >= 3);
+        }
+        other => panic!("unexpected Play reply: {other:?}"),
+    }
+    let play_again = host
+        .request(command(4, world, branch, epoch, 3, SimCommandV1::Play))
+        .unwrap();
+    assert_eq!(play_again.status, SimStatus::Completed);
+    match play_again.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Control(control)) => {
+            assert_eq!(control.state, SimState::Running);
+        }
+        other => panic!("unexpected Play no-op reply: {other:?}"),
+    }
+
+    // Step while Running is rejected with InvalidState.
+    let step_while_running = host
+        .request(command(
+            5,
+            world,
+            branch,
+            epoch,
+            3,
+            SimCommandV1::Step(StepCommandV1 { count: 1 }),
+        ))
+        .unwrap();
+    assert_eq!(step_while_running.status, SimStatus::Rejected);
+    assert_eq!(
+        error_of(step_while_running).code,
+        SimErrorCode::InvalidState
+    );
+
+    // SetSpeed while Running changes only the real-time pacing fraction.
+    let speed = host
+        .request(command(
+            6,
+            world,
+            branch,
+            epoch,
+            3,
+            SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+                numerator: 2,
+                denominator: 1,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(speed.status, SimStatus::Applied);
+    match speed.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Speed(result)) => {
+            assert_eq!((result.numerator, result.denominator), (2, 1));
+        }
+        other => panic!("unexpected SetSpeed reply: {other:?}"),
+    }
+
+    // Pause returns to Paused and reports the committed tick.
+    let pause = host
+        .request(command(7, world, branch, epoch, 3, SimCommandV1::Pause))
+        .unwrap();
+    assert_eq!(pause.status, SimStatus::Applied);
+    let (paused_tick, paused_state) = match pause.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Control(control)) => (control.tick, control.state),
+        other => panic!("unexpected Pause reply: {other:?}"),
+    };
+    assert_eq!(paused_state, SimState::Paused);
+    let mut paused_frame = None;
+    while let Some(candidate) = host.take_latest_frame() {
+        candidate.validate().unwrap();
+        paused_frame = Some(candidate);
+    }
+    let paused_frame = paused_frame.expect("pause frame");
+    assert_eq!(paused_frame.summary.state, SimState::Paused);
+    assert_eq!(paused_frame.tick, paused_tick);
+    assert_eq!(paused_frame.revision, paused_tick);
+
+    // Pause while Paused is a Completed no-op.
+    let pause_noop = host
+        .request(command(
+            8,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Pause,
+        ))
+        .unwrap();
+    assert_eq!(pause_noop.status, SimStatus::Completed);
+
+    // CancelStep is only valid while Stepping.
+    let cancel = host
+        .request(command(
+            9,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::CancelStep,
+        ))
+        .unwrap();
+    assert_eq!(cancel.status, SimStatus::Rejected);
+    assert_eq!(error_of(cancel).code, SimErrorCode::InvalidState);
+
+    // Unsupported v1 commands return typed Rejected errors.
+    let save = host
+        .request(command(
+            10,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Save(vitagene_protocol::sim::SaveCommandV1 {
+                reason: vitagene_protocol::CheckpointReason::Manual,
+                label: None,
+                pin: false,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(save.status, SimStatus::Rejected);
+    assert_eq!(error_of(save).code, SimErrorCode::InvalidState);
+
+    let restore = host
+        .request(command(
+            11,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Restore(vitagene_protocol::sim::RestoreCommandV1 {
+                checkpoint_id: vitagene_protocol::CheckpointId::from_bytes([0u8; 32]),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(restore.status, SimStatus::Rejected);
+    assert_eq!(error_of(restore).code, SimErrorCode::CheckpointUnavailable);
+
+    // Invalid payload: Step(0).
+    let bad_step = host
+        .request(command(
+            12,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Step(StepCommandV1 { count: 0 }),
+        ))
+        .unwrap();
+    assert_eq!(bad_step.status, SimStatus::Rejected);
+    assert_eq!(error_of(bad_step).code, SimErrorCode::InvalidPayload);
+
+    // Envelope binding precedence: unknown world, stale epoch, expected mismatches.
+    let wrong_world = host
+        .request(command(
+            13,
+            WorldId::from_u128(99),
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Pause,
+        ))
+        .unwrap();
+    assert_eq!(wrong_world.status, SimStatus::Rejected);
+    assert_eq!(error_of(wrong_world).code, SimErrorCode::NotFound);
+
+    let stale_epoch = host
+        .request(command(
+            14,
+            world,
+            branch,
+            epoch + 1,
+            paused_tick,
+            SimCommandV1::Pause,
+        ))
+        .unwrap();
+    assert_eq!(stale_epoch.status, SimStatus::Rejected);
+    assert_eq!(error_of(stale_epoch).code, SimErrorCode::StaleEpoch);
+
+    let mut revision_conflict = command(15, world, branch, epoch, paused_tick, SimCommandV1::Pause);
+    revision_conflict.expected_revision = Some(paused_tick + 100);
+    let reply = host.request(revision_conflict).unwrap();
+    assert_eq!(reply.status, SimStatus::Rejected);
+    assert_eq!(error_of(reply).code, SimErrorCode::RevisionConflict);
+
+    let mut tick_conflict = command(16, world, branch, epoch, paused_tick, SimCommandV1::Pause);
+    tick_conflict.expected_tick = Some(paused_tick + 100);
+    let reply = host.request(tick_conflict).unwrap();
+    assert_eq!(reply.status, SimStatus::Rejected);
+    assert_eq!(error_of(reply).code, SimErrorCode::StaleSnapshot);
+
+    // Unsupported protocol version is rejected before idempotency.
+    let mut bad_version = command(17, world, branch, epoch, paused_tick, SimCommandV1::Pause);
+    bad_version.protocol_major = 9;
+    let reply = host.request(bad_version).unwrap();
+    assert_eq!(reply.status, SimStatus::Rejected);
+    assert_eq!(error_of(reply).code, SimErrorCode::UnsupportedVersion);
+
+    // Request idempotency: same request_id + identical request replays the
+    // cached reply without re-executing; a different request conflicts.
+    let step_one = command(
+        100,
+        world,
+        branch,
+        epoch,
+        paused_tick,
+        SimCommandV1::Step(StepCommandV1 { count: 1 }),
+    );
+    let first = host.request(step_one.clone()).unwrap();
+    let first_result = result_of(first.clone());
+    let second = host.request(step_one).unwrap();
+    assert_eq!(first, second);
+    let SimReplyResultV1::Step(result) = first_result else {
+        panic!("expected Step result");
+    };
+    assert_eq!(result.tick, paused_tick + 1);
+
+    let conflict = host
+        .request(command(
+            100,
+            world,
+            branch,
+            epoch,
+            paused_tick,
+            SimCommandV1::Step(StepCommandV1 { count: 2 }),
+        ))
+        .unwrap();
+    assert_eq!(conflict.status, SimStatus::Rejected);
+    assert_eq!(error_of(conflict).code, SimErrorCode::RequestIdConflict);
+
+    // Event stream carries StateChanged observations with monotonic sequence.
+    let events = host.drain_events();
+    assert!(!events.is_empty());
+    assert!(
+        events
+            .windows(2)
+            .all(|pair| pair[0].sequence < pair[1].sequence)
+    );
+    assert!(events.iter().any(|event| matches!(
+        event.payload,
+        SimEventPayloadV1::StateChanged(StateChangedEventV1 {
+            state: SimState::Running,
+            ..
+        })
+    )));
+
+    let started = Instant::now();
+    drop(host);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "host shutdown should not hang"
+    );
+}
+
+#[test]
+fn host_queries_match_simulation_state_and_validate_snapshots() {
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let world = host.world_id();
+    let branch = host.branch_id();
+    let epoch = host.world_epoch();
+    subscribe(&host, world, branch, epoch, 0, 1, 30);
+    let initial = host.take_latest_frame().expect("initial frame");
+    assert_eq!(initial.tick, 0);
+
+    // Advance to tick 12 with G0 cells alive.
+    let (_, step_result) = step(&host, world, branch, epoch, 0, 2, 12);
+    assert_eq!(step_result.tick, 12);
+    let frame = host.take_latest_frame().expect("step frame");
+    frame.validate().unwrap();
+    assert_eq!(frame.tick, 12);
+    assert_eq!(frame.revision, 12);
+    let snapshot = snapshot_of(&frame);
+    let revision = frame.revision;
+
+    // GetCapabilities is accurate for this host.
+    let capabilities = result_of(
+        host.request(query(
+            10,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCapabilities,
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Capabilities(capabilities) = capabilities else {
+        panic!("expected Capabilities");
+    };
+    capabilities.validate().unwrap();
+    assert_eq!(capabilities.protocol_major, 1);
+    assert_eq!(capabilities.protocol_minor, 0);
+    assert_eq!(capabilities.max_step_count, 1_000_000);
+    assert_eq!(capabilities.max_frame_cells, 131_072);
+    assert!(!capabilities.supports_delta_frames);
+    assert!(!capabilities.supports_intra_instruction_step);
+    assert!(!capabilities.supports_breakpoints);
+    assert!(!capabilities.supports_trace);
+
+    // GetWorldSummary matches the committed frame/simulation.
+    let summary = result_of(
+        host.request(query(
+            11,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 {
+                snapshot: snapshot.clone(),
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::WorldSummary(summary) = summary else {
+        panic!("expected WorldSummary");
+    };
+    assert_eq!(summary.snapshot, snapshot);
+    assert_eq!(summary.world_id, world);
+    assert_eq!(summary.state, SimState::Paused);
+    assert_eq!(summary.cell_count, 4);
+    assert_eq!(summary.bond_count, 0);
+    assert_eq!(summary.genome_count, 1);
+    assert_eq!(summary.max_birth_depth, 0);
+    assert_eq!(summary.median_birth_depth_q16_16, Some(0));
+
+    // GetCell(1) matches both the frame cell and CellDetailsV1 semantics.
+    let cell_reply = result_of(
+        host.request(query(
+            12,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCell(GetCellQueryV1 {
+                snapshot: snapshot.clone(),
+                cell_id: 1,
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Cell(details) = cell_reply else {
+        panic!("expected Cell details");
+    };
+    details.validate().unwrap();
+    assert_eq!(details.snapshot, snapshot);
+    assert_eq!(details.cell_id, 1);
+    assert_eq!(details.genome.isa_version, 1);
+    assert_eq!(details.orientation_q16_16, 0);
+    assert_eq!(details.phenotype_q16_16, 0);
+    assert_eq!(details.age_ticks, 12);
+    assert_eq!(details.birth_depth, 0);
+    assert!(details.bond_ids.is_empty());
+    assert!(details.energy_q16_16 > 0);
+    assert_eq!(details.integrity_q16_16, 65_536);
+    let frame_cell = frame
+        .cells
+        .iter()
+        .find(|cell| cell.cell_id == 1)
+        .expect("frame cell 1");
+    assert_eq!(details.x_q16_16, frame_cell.x_q16_16);
+    assert_eq!(details.y_q16_16, frame_cell.y_q16_16);
+    assert_eq!(details.radius_q16_16, frame_cell.radius_q16_16);
+    assert_eq!(details.energy_q16_16, frame_cell.energy_q16_16);
+
+    // GetGenome returns canonical bytes matching the cell genome digest.
+    let genome = result_of(
+        host.request(query(
+            13,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetGenome(GetGenomeQueryV1 {
+                genome: details.genome.clone(),
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Genome(genome) = genome else {
+        panic!("expected Genome result");
+    };
+    genome.validate().unwrap();
+    assert_eq!(genome.genome, details.genome);
+    let expected_digest =
+        ProtocolGenomeV1::compute_genome_hash(genome.genome.isa_version, &genome.genome_bytes);
+    assert_eq!(genome.genome.digest, expected_digest);
+    assert!(Genome::decode(&genome.genome_bytes).is_ok());
+
+    // DisassembleGenome yields strictly sorted instruction lines matching words.
+    let disassembly = result_of(
+        host.request(query(
+            14,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::DisassembleGenome(DisassembleGenomeQueryV1 {
+                genome: details.genome.clone(),
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Disassembly(disassembly) = disassembly else {
+        panic!("expected Disassembly result");
+    };
+    disassembly.validate().unwrap();
+    assert_eq!(disassembly.genome, details.genome);
+    assert!(!disassembly.instructions.is_empty());
+    assert!(
+        disassembly
+            .instructions
+            .windows(2)
+            .all(|pair| pair[0].address < pair[1].address)
+    );
+    assert!(
+        disassembly
+            .instructions
+            .iter()
+            .all(|instruction| !instruction.mnemonic.is_empty())
+    );
+
+    // GetCells pagination + bounds filter + cursor snapshot binding.
+    let page_one = result_of(
+        host.request(query(
+            15,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCells(GetCellsQueryV1 {
+                snapshot: snapshot.clone(),
+                bounds: None,
+                page: PageRequestV1 {
+                    limit: 3,
+                    cursor: None,
+                },
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Cells(page_one) = page_one else {
+        panic!("expected Cells page");
+    };
+    page_one.validate().unwrap();
+    assert_eq!(page_one.cells.len(), 3);
+    assert_eq!(
+        page_one
+            .cells
+            .iter()
+            .map(|cell| cell.cell_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(page_one.cells[0].genome, details.genome);
+    let cursor = page_one.next_cursor.expect("second page cursor");
+    let page_two = result_of(
+        host.request(query(
+            16,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCells(GetCellsQueryV1 {
+                snapshot: snapshot.clone(),
+                bounds: None,
+                page: PageRequestV1 {
+                    limit: 3,
+                    cursor: Some(cursor.clone()),
+                },
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Cells(page_two) = page_two else {
+        panic!("expected second Cells page");
+    };
+    assert_eq!(
+        page_two
+            .cells
+            .iter()
+            .map(|cell| cell.cell_id)
+            .collect::<Vec<_>>(),
+        vec![4]
+    );
+    assert!(page_two.next_cursor.is_none());
+
+    let bounds = CellBoundsV1 {
+        min_x_q16_16: details.x_q16_16,
+        min_y_q16_16: details.y_q16_16,
+        max_x_q16_16: details.x_q16_16,
+        max_y_q16_16: details.y_q16_16,
+    };
+    let bounded = result_of(
+        host.request(query(
+            17,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCells(GetCellsQueryV1 {
+                snapshot: snapshot.clone(),
+                bounds: Some(bounds),
+                page: PageRequestV1::default(),
+            }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::Cells(bounded) = bounded else {
+        panic!("expected bounded Cells page");
+    };
+    assert_eq!(bounded.cells.len(), 1);
+    assert_eq!(bounded.cells[0].cell_id, 1);
+
+    // Missing entity and stale snapshot/cursor are typed errors.
+    let missing_cell = host
+        .request(query(
+            18,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetCell(GetCellQueryV1 {
+                snapshot: snapshot.clone(),
+                cell_id: 999_999,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(missing_cell.status, SimStatus::Rejected);
+    assert_eq!(error_of(missing_cell).code, SimErrorCode::NotFound);
+
+    let mut stale_snapshot = snapshot.clone();
+    stale_snapshot.tick -= 1;
+    let stale = host
+        .request(query(
+            19,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 {
+                snapshot: stale_snapshot,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(stale.status, SimStatus::Rejected);
+    assert_eq!(error_of(stale).code, SimErrorCode::StaleSnapshot);
+
+    let mut token_snapshot = snapshot.clone();
+    token_snapshot.snapshot_token = Some(vec![1, 2, 3]);
+    let stale = host
+        .request(query(
+            20,
+            world,
+            branch,
+            epoch,
+            revision,
+            SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 {
+                snapshot: token_snapshot,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(stale.status, SimStatus::Rejected);
+    assert_eq!(error_of(stale).code, SimErrorCode::StaleSnapshot);
+
+    // Step one tick: old cursor/snapshot are stale against the new state.
+    let (_, next) = step(&host, world, branch, epoch, revision, 21, 1);
+    assert_eq!(next.tick, 13);
+    let frame = host.take_latest_frame().expect("tick 13 frame");
+    let new_snapshot = snapshot_of(&frame);
+    let stale_page = host
+        .request(query(
+            22,
+            world,
+            branch,
+            epoch,
+            frame.revision,
+            SimQueryV1::GetCells(GetCellsQueryV1 {
+                snapshot: new_snapshot,
+                bounds: None,
+                page: PageRequestV1 {
+                    limit: 3,
+                    cursor: Some(cursor),
+                },
+            }),
+        ))
+        .unwrap();
+    assert_eq!(stale_page.status, SimStatus::Rejected);
+    assert_eq!(error_of(stale_page).code, SimErrorCode::StaleSnapshot);
+
+    // Unsupported v1 queries fail with typed errors.
+    let trace = host
+        .request(query(
+            23,
+            world,
+            branch,
+            epoch,
+            frame.revision,
+            SimQueryV1::GetTrace(vitagene_protocol::sim::GetTraceQueryV1 {
+                subscription_id: SubscriptionId(1),
+                page: PageRequestV1::default(),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(trace.status, SimStatus::Rejected);
+    assert_eq!(error_of(trace).code, SimErrorCode::NotFound);
+
+    // Real G0 division: after 100 ticks from tick 0 the population grows.
+    let host2 = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    subscribe(&host2, world, branch, epoch, 0, 1, 30);
+    let _ = host2.take_latest_frame();
+    let (_, grown) = step(&host2, world, branch, epoch, 0, 2, 100);
+    assert_eq!(grown.tick, 100);
+    let grown_frame = host2.take_latest_frame().expect("tick 100 frame");
+    grown_frame.validate().unwrap();
+    assert_eq!(grown_frame.tick, 100);
+    assert!(grown_frame.summary.cell_count > 4);
+    assert_eq!(
+        grown_frame.summary.cell_count as usize,
+        grown_frame.cells.len()
+    );
+    assert!(
+        grown_frame
+            .cells
+            .windows(2)
+            .all(|pair| pair[0].cell_id < pair[1].cell_id)
+    );
+    assert_eq!(grown_frame.summary.max_birth_depth, 1);
+    let grown_snapshot = snapshot_of(&grown_frame);
+    let summary = result_of(
+        host2
+            .request(query(
+                30,
+                world,
+                branch,
+                epoch,
+                grown_frame.revision,
+                SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 {
+                    snapshot: grown_snapshot,
+                }),
+            ))
+            .unwrap(),
+    );
+    let SimReplyResultV1::WorldSummary(summary) = summary else {
+        panic!("expected WorldSummary");
+    };
+    assert_eq!(
+        summary.cell_count as usize,
+        grown_frame.summary.cell_count as usize
+    );
+    assert!(summary.median_birth_depth_q16_16.is_some());
+    drop(host);
+    drop(host2);
+}
+
+#[test]
+fn host_step_is_exact_deterministic_and_cancellable() {
+    let world = HOST_WORLD_ID;
+    let branch = HOST_BRANCH_ID;
+    let epoch = HOST_WORLD_EPOCH;
+
+    let host_a = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let host_b = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    subscribe(&host_a, world, branch, epoch, 0, 1, 30);
+    subscribe(&host_b, world, branch, epoch, 0, 1, 30);
+    let _ = host_a.take_latest_frame();
+    let _ = host_b.take_latest_frame();
+
+    let (reply_a, result_a) = step(&host_a, world, branch, epoch, 0, 2, 37);
+    let (reply_b, result_b) = step(&host_b, world, branch, epoch, 0, 2, 37);
+    assert_eq!(reply_a.status, SimStatus::Completed);
+    assert_eq!(reply_b.status, SimStatus::Completed);
+    assert_eq!(result_a, result_b);
+    assert_eq!(result_a.tick, 37);
+    assert_eq!(result_a.completed_count, 37);
+    let frame_a = host_a.take_latest_frame().expect("frame a");
+    let frame_b = host_b.take_latest_frame().expect("frame b");
+    frame_a.validate().unwrap();
+    assert_eq!(frame_a, frame_b);
+    assert_eq!(frame_a.tick, 37);
+    assert_eq!(frame_a.revision, 37);
+
+    let (_, result_a2) = step(&host_a, world, branch, epoch, 37, 3, 13);
+    let (_, result_b2) = step(&host_b, world, branch, epoch, 37, 3, 13);
+    assert_eq!(result_a2, result_b2);
+    assert_eq!(result_a2.tick, 50);
+
+    // CancelStep stops a long Step at a completed tick boundary.
+    let idle_asm = "GENE Idle\n    HALT\nEND\n";
+    let host = new_host(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 7,
+            ..SimConfig::default()
+        },
+        idle_asm,
+    );
+    subscribe(&host, world, branch, epoch, 0, 1, 30);
+    let _ = host.take_latest_frame();
+    let step_request = command(
+        10,
+        world,
+        branch,
+        epoch,
+        0,
+        SimCommandV1::Step(StepCommandV1 { count: 1_000_000 }),
+    );
+    let cancel_request = command(11, world, branch, epoch, 0, SimCommandV1::CancelStep);
+    let (step_reply, cancel_reply) = std::thread::scope(|scope| {
+        let step_handle = scope.spawn(|| host.request(step_request).expect("step reply"));
+        std::thread::sleep(Duration::from_millis(5));
+        let cancel_reply = host.request(cancel_request).expect("cancel reply");
+        (step_handle.join().expect("step thread"), cancel_reply)
+    });
+    assert_eq!(cancel_reply.status, SimStatus::Applied);
+    let cancel_control = match cancel_reply.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Control(control)) => control,
+        other => panic!("unexpected CancelStep reply: {other:?}"),
+    };
+    assert_eq!(cancel_control.state, SimState::Paused);
+    assert_eq!(step_reply.status, SimStatus::Cancelled);
+    let SimReplyResultV1::Step(cancelled) = result_of(step_reply) else {
+        panic!("expected Step result");
+    };
+    assert_eq!(cancelled.stop_reason, StepStopReasonV1::Cancelled);
+    assert_eq!(cancelled.requested_count, 1_000_000);
+    assert!(cancelled.completed_count < cancelled.requested_count);
+    assert_eq!(cancelled.state, SimState::Paused);
+    assert_eq!(cancelled.tick, u64::from(cancelled.completed_count));
+    assert_eq!(cancel_control.tick, cancelled.tick);
+    let frame = host.take_latest_frame().expect("cancel frame");
+    frame.validate().unwrap();
+    assert_eq!(frame.summary.state, SimState::Paused);
+    assert_eq!(frame.tick, cancelled.tick);
+    assert_eq!(frame.revision, cancelled.tick);
+
+    // The host remains usable after cancellation.
+    let (_, after) = step(&host, world, branch, epoch, cancelled.tick, 12, 2);
+    assert_eq!(after.tick, cancelled.tick + 2);
+    drop(host_a);
+    drop(host_b);
+    drop(host);
+}
+
+#[test]
+fn host_play_publishes_frames_pauses_cleanly_and_stops_fast() {
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let world = host.world_id();
+    let branch = host.branch_id();
+    let epoch = host.world_epoch();
+    subscribe(&host, world, branch, epoch, 0, 1, 30);
+    let _ = host.take_latest_frame();
+
+    // SetSpeed while paused is acknowledged and does not advance ticks.
+    let speed = host
+        .request(command(
+            2,
+            world,
+            branch,
+            epoch,
+            0,
+            SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+                numerator: 2,
+                denominator: 1,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(speed.status, SimStatus::Applied);
+
+    let play = host
+        .request(command(3, world, branch, epoch, 0, SimCommandV1::Play))
+        .unwrap();
+    assert_eq!(play.status, SimStatus::Applied);
+
+    // Collect ~200 ms of wall-clock frames at the 30 Hz subscription cap.
+    let started = Instant::now();
+    let mut frames: Vec<SimFrameV1> = Vec::new();
+    let mut last_frame_id = 0u64;
+    while started.elapsed() < Duration::from_millis(220) {
+        if let Some(frame) = host.take_latest_frame() {
+            frame.validate().unwrap();
+            assert!(frame.frame_id > last_frame_id);
+            last_frame_id = frame.frame_id;
+            assert_eq!(frame.summary.state, SimState::Running);
+            frames.push(frame);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        frames.len() >= 3,
+        "expected >=3 frames at 30 Hz in 220 ms, got {}",
+        frames.len()
+    );
+    assert!(
+        frames
+            .windows(2)
+            .all(|pair| pair[1].tick >= pair[0].tick && pair[1].frame_id > pair[0].frame_id)
+    );
+    // 2x speed runs ~120 base ticks per second; frame summaries reflect 2/1.
+    let last = frames.last().expect("last running frame");
+    assert_eq!(last.summary.speed_numerator, 2);
+    assert_eq!(last.summary.speed_denominator, 1);
+    assert!(
+        last.tick >= 4,
+        "expected progress at 2x speed, tick={}",
+        last.tick
+    );
+
+    let pause = host
+        .request(command(
+            4,
+            world,
+            branch,
+            epoch,
+            last.revision,
+            SimCommandV1::Pause,
+        ))
+        .unwrap();
+    assert_eq!(pause.status, SimStatus::Applied);
+    let paused_tick = match pause.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Control(control)) => {
+            assert_eq!(control.state, SimState::Paused);
+            control.tick
+        }
+        other => panic!("unexpected Pause reply: {other:?}"),
+    };
+    let paused_frame = {
+        let mut latest = None;
+        while let Some(frame) = host.take_latest_frame() {
+            frame.validate().unwrap();
+            latest = Some(frame);
+        }
+        latest.expect("paused frame")
+    };
+    assert_eq!(paused_frame.summary.state, SimState::Paused);
+    assert_eq!(paused_frame.tick, paused_tick);
+
+    // While paused the host blocks: no frames and no tick progress.
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(host.take_latest_frame().is_none());
+    let snapshot = snapshot_of(&paused_frame);
+    let summary = result_of(
+        host.request(query(
+            5,
+            world,
+            branch,
+            epoch,
+            paused_frame.revision,
+            SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 { snapshot }),
+        ))
+        .unwrap(),
+    );
+    let SimReplyResultV1::WorldSummary(summary) = summary else {
+        panic!("expected WorldSummary");
+    };
+    assert_eq!(summary.snapshot.tick, paused_tick);
+    assert_eq!(summary.snapshot.revision, paused_frame.revision);
+    assert_eq!(summary.state, SimState::Paused);
+
+    // RequestKeyframe while paused publishes a fresh Full frame at the same tick.
+    let keyframe = host
+        .request(command(
+            6,
+            world,
+            branch,
+            epoch,
+            paused_frame.revision,
+            SimCommandV1::RequestKeyframe(vitagene_protocol::sim::RequestKeyframeCommandV1 {
+                subscription_id: SubscriptionId(1),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(keyframe.status, SimStatus::Applied);
+    let keyframe_frame = host.take_latest_frame().expect("keyframe frame");
+    keyframe_frame.validate().unwrap();
+    assert_eq!(keyframe_frame.frame_kind, FrameKindV1::Full);
+    assert_eq!(keyframe_frame.tick, paused_tick);
+    assert_eq!(keyframe_frame.revision, paused_frame.revision);
+    assert_eq!(keyframe_frame.summary.state, SimState::Paused);
+    assert!(keyframe_frame.frame_id > paused_frame.frame_id);
+
+    let shutdown_started = Instant::now();
+    drop(host);
+    assert!(
+        shutdown_started.elapsed() < Duration::from_secs(1),
+        "worker shutdown should not hang"
+    );
+}

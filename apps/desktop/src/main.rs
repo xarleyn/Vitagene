@@ -1,15 +1,16 @@
 //! Vitagene desktop shell on GPUI 0.3.
 //!
 //! Stage 3 slice: the viewport is driven by protocol [`SimFrameV1`] full
-//! frames that arrive through [`SimBridge`] from a [`FrameSource`] backend and
-//! are converted to `vitagene_render::ViewFrame` (camera, LOD, picking,
-//! interpolation). The only backend currently wired is the deterministic
-//! synthetic demo backend; `vitagene-scheduler` is not connected yet and every
-//! surface labels that honestly.
+//! frames that arrive through [`SimBridge`] from the real `vitagene-scheduler`
+//! host (`SchedulerBackend` over `SimHost`) and are converted to
+//! `vitagene_render::ViewFrame` (camera, LOD, picking, interpolation). The
+//! deterministic synthetic `DemoFrameBackend` remains only as an explicit
+//! fallback/tests and is labelled honestly.
 //!
 //! Ownership rules (see `docs/06-interface-gpui.md`): GPUI lives only here, the
 //! render layer stays UI-agnostic, and no simulation internals are imported —
-//! only protocol DTOs (`vitagene_protocol::sim`) and `vitagene_render`.
+//! only protocol DTOs (`vitagene_protocol::sim`), the scheduler host adapter
+//! and `vitagene_render`.
 
 mod demo_world;
 mod sim_bridge;
@@ -28,13 +29,15 @@ use gpui::{
     Window, WindowBounds, WindowOptions, div, prelude::*, px, relative, rgb, rgba, size,
 };
 use gpui_platform::application;
-use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
+use vitagene_protocol::sim::{
+    CellDetailsV1, FrameCellV1, SimErrorV1, SimFrameV1, SimReplyResultV1, SimState, SnapshotRefV1,
+};
 use vitagene_render::{
     GLOW_PALETTE, GlowAtlasSpec, LodConfig, LodTier, RenderBond, RenderCell, Vec2, WorldRect,
     WorldSnapshot, fixed_to_f32, glow_atlas_png,
 };
 
-use demo_world::{DENSITY_LABELS, DENSITY_PRESETS, WORLD_BOUNDS};
+use demo_world::WORLD_BOUNDS;
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, FrameDelivery,
     SPEED_PRESETS, SimBridge, format_speed,
@@ -93,10 +96,6 @@ impl FramePipeline {
             last_frame_at: None,
             snap_next: false,
         }
-    }
-
-    fn reset(&mut self) {
-        *self = Self::new();
     }
 
     /// Snaps visual interpolation to the latest committed snapshot (`alpha = 1`).
@@ -281,6 +280,29 @@ struct Hud {
     gap_banner: Option<String>,
 }
 
+/// Committed `GetCell` details cached for the selected cell, bound to one
+/// snapshot reference and correlated by request id.
+#[derive(Debug, Clone)]
+struct CachedCellDetails {
+    snapshot: SnapshotRefV1,
+    details: CellDetailsV1,
+}
+
+/// UI-side correlation state for one in-flight `GetCell` query.
+#[derive(Debug, Clone)]
+struct PendingCellQuery {
+    request_id: u128,
+    cell_id: u64,
+    snapshot: SnapshotRefV1,
+}
+
+#[derive(Clone)]
+struct SelectedDetails {
+    snapshot: SnapshotRefV1,
+    details: CellDetailsV1,
+    matches_current: bool,
+}
+
 struct SelectedView {
     state: SelectionState,
     /// Cell data displayed by the inspector (snapshot data when stale).
@@ -292,6 +314,8 @@ struct SelectedView {
     current_revision: Option<u64>,
     view_tier: Option<LodTier>,
     view_visible: bool,
+    details: Option<SelectedDetails>,
+    query_note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -332,7 +356,6 @@ struct PerfStats {
 
 struct VitageneDesktop {
     bridge: SimBridge,
-    density_preset: usize,
     focus_handle: gpui::FocusHandle,
     shared: Rc<RefCell<SharedViewport>>,
     atlas_image: Arc<Image>,
@@ -347,6 +370,11 @@ struct VitageneDesktop {
     poll_requested: bool,
     stats: PerfStats,
     gap_banner: Option<String>,
+    cell_details: Option<CachedCellDetails>,
+    pending_cell_query: Option<PendingCellQuery>,
+    last_cell_query_snapshot: Option<(u64, u64, u64)>,
+    last_cell_query_error: Option<SimErrorV1>,
+    pending_fit: Option<WorldRect>,
 }
 
 impl VitageneDesktop {
@@ -358,14 +386,20 @@ impl VitageneDesktop {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
-        let bridge = SimBridge::spawn_demo(DENSITY_PRESETS[0]);
-        // Auto-play the synthetic demo on launch; the protocol state still
+        let bridge = SimBridge::spawn_scheduler().unwrap_or_else(|error| {
+            eprintln!(
+                "[vitagene-desktop] failed to start scheduler host: {} ({}) — using explicit synthetic demo fallback",
+                error.code.name(),
+                error.detail
+            );
+            SimBridge::spawn_demo(1)
+        });
+        // Auto-play the real headless core on launch; the protocol state still
         // starts Paused and transitions through a normal Play command.
         let _ = bridge.play();
 
         Self {
             bridge,
-            density_preset: 0,
             focus_handle,
             shared: Rc::new(RefCell::new(SharedViewport::new())),
             atlas_image,
@@ -380,6 +414,11 @@ impl VitageneDesktop {
             poll_requested: true,
             stats: PerfStats::default(),
             gap_banner: None,
+            cell_details: None,
+            pending_cell_query: None,
+            last_cell_query_snapshot: None,
+            last_cell_query_error: None,
+            pending_fit: None,
         }
     }
 
@@ -430,6 +469,43 @@ impl VitageneDesktop {
                     .unwrap_or(state.bond_count)
             };
             let view_cell = view_frame.and_then(|frame| frame.cell(state.reference.cell_id));
+            let details = self
+                .cell_details
+                .as_ref()
+                .filter(|cache| {
+                    cache.details.cell_id == state.reference.cell_id
+                        && cache.snapshot.world_epoch == state.reference.world_epoch
+                        && cache.snapshot.branch_id == state.reference.branch_id
+                })
+                .map(|cache| {
+                    let matches_current = current.is_some_and(|frame| {
+                        cache.snapshot.world_epoch == frame.world_epoch
+                            && cache.snapshot.branch_id == frame.branch_id
+                            && cache.snapshot.tick == frame.tick
+                            && cache.snapshot.revision == frame.revision
+                    });
+                    SelectedDetails {
+                        snapshot: cache.snapshot.clone(),
+                        details: cache.details.clone(),
+                        matches_current,
+                    }
+                });
+            let query_note = if let Some(details) = &details {
+                if details.matches_current {
+                    "GetCell · live committed snapshot (CellDetailsV1)".to_string()
+                } else {
+                    format!(
+                        "GetCell · cached snapshot tick {} rev {} (frame advanced)",
+                        details.snapshot.tick, details.snapshot.revision
+                    )
+                }
+            } else if self.pending_cell_query.is_some() {
+                "GetCell · query in flight…".to_string()
+            } else if let Some(error) = &self.last_cell_query_error {
+                format!("GetCell · {} · frame data only", error.code.name())
+            } else {
+                "GetCell · not available · frame data only".to_string()
+            };
             SelectedView {
                 state: state.clone(),
                 cell,
@@ -440,6 +516,8 @@ impl VitageneDesktop {
                 current_revision: current.map(|frame| frame.revision),
                 view_tier: view_cell.map(|cell| cell.tier),
                 view_visible: view_cell.is_some(),
+                details,
+                query_note,
             }
         });
         Hud {
@@ -506,28 +584,112 @@ impl VitageneDesktop {
         cx.notify();
     }
 
-    fn set_density(&mut self, preset: usize, cx: &mut Context<Self>) {
-        if preset >= DENSITY_PRESETS.len() || self.density_preset == preset {
+    fn apply_pending_fit(&mut self) -> bool {
+        let Some(bounds) = self.pending_fit else {
+            return false;
+        };
+        let fitted = self.shared.borrow_mut().fit_bounds(bounds, 0.10);
+        if fitted {
+            self.pending_fit = None;
+        }
+        fitted
+    }
+
+    fn reset_cell_query_state(&mut self) {
+        self.cell_details = None;
+        self.pending_cell_query = None;
+        self.last_cell_query_snapshot = None;
+        self.last_cell_query_error = None;
+    }
+
+    fn drain_query_results(&mut self) {
+        for reply in self.bridge.take_query_results() {
+            let Some(pending) = self.pending_cell_query.as_ref() else {
+                continue;
+            };
+            if pending.request_id != reply.request_id {
+                continue;
+            }
+            let Some(pending) = self.pending_cell_query.take() else {
+                continue;
+            };
+            match reply.result {
+                Ok(SimReplyResultV1::Cell(details)) => {
+                    if details.cell_id == pending.cell_id
+                        && details.snapshot.world_epoch == pending.snapshot.world_epoch
+                        && details.snapshot.branch_id == pending.snapshot.branch_id
+                        && details.snapshot.tick == pending.snapshot.tick
+                        && details.snapshot.revision == pending.snapshot.revision
+                    {
+                        self.cell_details = Some(CachedCellDetails {
+                            snapshot: details.snapshot.clone(),
+                            details,
+                        });
+                        self.last_cell_query_error = None;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.last_cell_query_error = Some(error);
+                }
+            }
+        }
+    }
+
+    fn maybe_query_cell_details(&mut self) {
+        if self.pending_cell_query.is_some() {
             return;
         }
-        self.density_preset = preset;
-        self.bridge = SimBridge::spawn_demo(DENSITY_PRESETS[preset]);
-        let _ = self.bridge.play();
-        self.frames.reset();
-        self.summary_history.clear();
-        self.gap_banner = None;
-        self.drag = None;
-        self.space_dragging = false;
-        self.last_animation_at = None;
-        self.stats = PerfStats::default();
-        self.poll_requested = true;
-        {
-            let mut shared = self.shared.borrow_mut();
-            shared.selection = None;
-            shared.hover = None;
-            shared.frame = None;
+        let Some(frame) = self.frames.current_frame.clone() else {
+            return;
+        };
+        let selected = {
+            let shared = self.shared.borrow();
+            shared
+                .selection
+                .as_ref()
+                .map(|selection| (selection.reference.cell_id, selection.reference.clone()))
+        };
+        let Some((cell_id, reference)) = selected else {
+            return;
+        };
+        if !reference.matches_context(&frame) || find_cell(&frame, cell_id).is_none() {
+            return;
         }
-        cx.notify();
+        let query_key = (frame.tick, frame.revision, cell_id);
+        if self.last_cell_query_snapshot == Some(query_key) {
+            return;
+        }
+        let already_cached = self.cell_details.as_ref().is_some_and(|cache| {
+            cache.details.cell_id == cell_id
+                && cache.snapshot.tick == frame.tick
+                && cache.snapshot.revision == frame.revision
+        });
+        if already_cached {
+            return;
+        }
+        let snapshot = SnapshotRefV1 {
+            world_epoch: frame.world_epoch,
+            branch_id: frame.branch_id,
+            tick: frame.tick,
+            revision: frame.revision,
+            snapshot_token: None,
+        };
+        match self.bridge.get_cell(snapshot.clone(), cell_id) {
+            Ok(request_id) => {
+                self.pending_cell_query = Some(PendingCellQuery {
+                    request_id,
+                    cell_id,
+                    snapshot,
+                });
+                self.last_cell_query_snapshot = Some(query_key);
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                self.last_cell_query_snapshot = Some(query_key);
+                self.last_cell_query_error = Some(error);
+            }
+        }
     }
 
     // ----------------------------------------------------------------------
@@ -571,6 +733,9 @@ impl VitageneDesktop {
         if let Some(delivery) = self.bridge.poll_frame() {
             self.accept_delivery(delivery, was_running, now);
         }
+        self.drain_query_results();
+        self.maybe_query_cell_details();
+        let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
             self.frames.snap();
         }
@@ -589,17 +754,26 @@ impl VitageneDesktop {
                 ));
             }
         }
-        {
+        let first_or_context_changed = self.frames.current_frame.as_ref().is_none_or(|previous| {
+            previous.world_id != frame.world_id
+                || previous.branch_id != frame.branch_id
+                || previous.world_epoch != frame.world_epoch
+        });
+        let selection_context_changed = {
             let mut shared = self.shared.borrow_mut();
-            let context_changed = shared
+            let changed = shared
                 .selection
                 .as_ref()
                 .is_some_and(|selection| !selection.reference.matches_context(&frame));
-            if context_changed {
+            if changed {
                 // Epoch/branch/world changed: entity references do not carry over.
                 shared.selection = None;
                 shared.hover = None;
             }
+            changed
+        };
+        if selection_context_changed || first_or_context_changed {
+            self.reset_cell_query_state();
         }
         let has_gap = gap.is_some();
         self.frames
@@ -612,6 +786,12 @@ impl VitageneDesktop {
         });
         if self.summary_history.len() > MAX_SUMMARY_HISTORY {
             self.summary_history.pop_front();
+        }
+        if first_or_context_changed {
+            // Fit the real scheduler world (near-origin 32x32 field units)
+            // instead of the older synthetic demo frame region.
+            self.pending_fit = Some(frame_world_bounds(&frame));
+            let _ = self.apply_pending_fit();
         }
     }
 
@@ -648,6 +828,9 @@ impl VitageneDesktop {
         }
         self.stats.frames += 1;
         self.poll_requested = false;
+        if self.pending_cell_query.is_some() || self.pending_fit.is_some() {
+            self.poll_requested = true;
+        }
 
         if self.stats.frames.is_multiple_of(LOG_EVERY_FRAMES) {
             self.log_perf();
@@ -816,9 +999,11 @@ impl VitageneDesktop {
             frame_id: frame.frame_id,
             frame_state: frame.summary.state,
         };
+        self.reset_cell_query_state();
         self.shared.borrow_mut().selection = Some(state);
         // Selection changes snap visual interpolation to the committed frame.
         self.snap_interpolation();
+        self.maybe_query_cell_details();
     }
 
     fn clear_selection_inner(&mut self, cx: &mut Context<Self>) {
@@ -828,6 +1013,7 @@ impl VitageneDesktop {
             shared.hover = None;
             had
         };
+        self.reset_cell_query_state();
         if had_selection {
             self.snap_interpolation();
             cx.notify();
@@ -1383,6 +1569,15 @@ impl VitageneDesktop {
     fn top_bar(&self, hud: &Hud) -> impl IntoElement {
         let status = &hud.status;
         let (state_label, state_color) = Self::state_visual(status);
+        let synthetic = status.source_label == "SYNTHETIC DEMO";
+        let source_color = if synthetic { AMBER } else { TEAL };
+        let source_border = if synthetic { 0x4A3A1A } else { 0x1C4A3A };
+        let source_bg = if synthetic { 0x1A1408 } else { 0x0A1A16 };
+        let source_text = if synthetic {
+            "SYNTHETIC DEMO · NOT SIM CORE".to_string()
+        } else {
+            format!("{} · LIVE", status.source_label)
+        };
         let world_hex = status
             .world_id
             .map(|id| short_hex(&id.to_hex(), 8))
@@ -1456,14 +1651,14 @@ impl VitageneDesktop {
                             .py_1()
                             .rounded_full()
                             .border_1()
-                            .border_color(rgb(0x4A3A1A))
-                            .bg(rgb(0x1A1408))
-                            .child(div().size(px(6.0)).rounded_full().bg(rgb(AMBER)))
+                            .border_color(rgb(source_border))
+                            .bg(rgb(source_bg))
+                            .child(div().size(px(6.0)).rounded_full().bg(rgb(source_color)))
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(AMBER))
-                                    .child("SYNTHETIC BACKEND · SIM CORE OFFLINE"),
+                                    .text_color(rgb(source_color))
+                                    .child(source_text),
                             ),
                     )
                     .child(
@@ -1537,6 +1732,13 @@ impl VitageneDesktop {
         let mid = fmt_count(hud.mid);
         let far = fmt_count(hud.far);
 
+        let synthetic = hud.status.source_label == "SYNTHETIC DEMO";
+        let source_color = if synthetic { AMBER } else { TEAL };
+        let source_line = if synthetic {
+            "SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · FALLBACK".to_string()
+        } else {
+            format!("LIVE · {} · SimFrameV1 FULL", hud.status.source_label)
+        };
         let mut top_left = Self::overlay_chip()
             .absolute()
             .top(px(12.0))
@@ -1554,8 +1756,8 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(AMBER))
-                    .child("SYNTHETIC DEMO · SIMBRIDGE PROTOCOL · CORE NOT CONNECTED YET"),
+                    .text_color(rgb(source_color))
+                    .child(source_line),
             )
             .child(
                 div()
@@ -1826,9 +2028,10 @@ impl VitageneDesktop {
                             .items_center()
                             .gap_3()
                             .child(
-                                div().text_xs().text_color(rgb(CYAN)).child(
-                                    "POPULATION · FRAME SUMMARY (CELLS/BONDS) · UI PLACEHOLDER",
-                                ),
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(CYAN))
+                                    .child("POPULATION · FRAME SUMMARY (CELLS/BONDS) · SIMFRAMEV1"),
                             )
                             .child(
                                 div()
@@ -1909,6 +2112,7 @@ impl VitageneDesktop {
 
     fn inspector_selected(&self, view: &SelectedView, cx: &mut Context<Self>) -> Div {
         let cell = &view.cell;
+        let details = view.details.as_ref();
         let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
         let palette_color = rgb(GLOW_PALETTE[palette_index].to_rgb_hex());
         let (status_text, status_color) = if !view.current_present {
@@ -1918,64 +2122,188 @@ impl VitageneDesktop {
         } else {
             ("LIVE · current frame", TEAL)
         };
-        let x = fixed_to_f32(cell.x_q16_16);
-        let y = fixed_to_f32(cell.y_q16_16);
-        let radius = fixed_to_f32(cell.radius_q16_16);
-        let vx = fixed_to_f32(cell.vx_q16_16);
-        let vy = fixed_to_f32(cell.vy_q16_16);
+        let x_raw = details.map(|d| d.details.x_q16_16).unwrap_or(cell.x_q16_16);
+        let y_raw = details.map(|d| d.details.y_q16_16).unwrap_or(cell.y_q16_16);
+        let vx_raw = details
+            .map(|d| d.details.vx_q16_16)
+            .unwrap_or(cell.vx_q16_16);
+        let vy_raw = details
+            .map(|d| d.details.vy_q16_16)
+            .unwrap_or(cell.vy_q16_16);
+        let radius_raw = details
+            .map(|d| d.details.radius_q16_16)
+            .unwrap_or(cell.radius_q16_16);
+        let energy_raw = details
+            .map(|d| d.details.energy_q16_16)
+            .unwrap_or(cell.energy_q16_16);
+        let x = fixed_to_f32(x_raw);
+        let y = fixed_to_f32(y_raw);
+        let radius = fixed_to_f32(radius_raw);
+        let vx = fixed_to_f32(vx_raw);
+        let vy = fixed_to_f32(vy_raw);
         let reference = &view.state.reference;
 
         let mut metrics = div().flex().flex_col().flex_none();
-        metrics = metrics.child(Self::energy_row(cell.energy_q16_16));
+        metrics = metrics.child(Self::energy_row(energy_raw));
         metrics = metrics.child(Self::metric_row(
             "Position",
             format!("x {x:+.3} · y {y:+.3} u"),
         ));
         metrics = metrics.child(Self::metric_row(
             "Position raw",
-            format!("x {} · y {}", cell.x_q16_16, cell.y_q16_16),
+            format!("x {x_raw} · y {y_raw}"),
         ));
         metrics = metrics.child(Self::metric_row(
             "Radius",
-            format!("{radius:.3} u · raw {}", cell.radius_q16_16),
+            format!("{radius:.3} u · raw {radius_raw}"),
         ));
         metrics = metrics.child(Self::metric_row(
-            "Velocity (frame)",
+            "Velocity",
             format!("vx {vx:+.3} · vy {vy:+.3}"),
         ));
         metrics = metrics.child(Self::metric_row(
             "Velocity raw",
-            format!("vx {} · vy {}", cell.vx_q16_16, cell.vy_q16_16),
+            format!("vx {vx_raw} · vy {vy_raw}"),
         ));
-        metrics = metrics.child(Self::metric_row(
-            "Kind / flags",
-            format!("kind {} · flags 0x{:04X}", cell.kind, cell.visual_flags),
+
+        let genome_text = details
+            .map(|d| {
+                format!(
+                    "isa v{} · {}…",
+                    d.details.genome.isa_version,
+                    short_hex(&d.details.genome.digest.to_hex(), 16)
+                )
+            })
+            .unwrap_or_else(|| "Unavailable (GetCell pending/stale)".to_string());
+        let integrity_text = details
+            .map(|d| {
+                format!(
+                    "{:.4} · raw {}",
+                    d.details.integrity_q16_16 as f32 / 65_536.0,
+                    d.details.integrity_q16_16
+                )
+            })
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let age_text = details
+            .map(|d| format!("{} ticks", d.details.age_ticks))
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let birth_depth_text = details
+            .map(|d| d.details.birth_depth.to_string())
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let orientation_text = details
+            .map(|d| format!("raw {} · not tracked in v1", d.details.orientation_q16_16))
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let phenotype_text = details
+            .map(|d| format!("raw {} · not evaluated in v1", d.details.phenotype_q16_16))
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let bonds_details_text = details
+            .map(|d| {
+                if d.details.bond_ids.is_empty() {
+                    "0".to_string()
+                } else {
+                    let ids: Vec<String> = d
+                        .details
+                        .bond_ids
+                        .iter()
+                        .take(4)
+                        .map(u64::to_string)
+                        .collect();
+                    let suffix = if d.details.bond_ids.len() > 4 {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{} · [{}{}]",
+                        d.details.bond_ids.len(),
+                        ids.join(", "),
+                        suffix
+                    )
+                }
+            })
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let mut get_cell_metrics = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child("GETCELL · CELLDETAILSV1"),
+            )
+            .child(Self::metric_row("Query", view.query_note.clone()))
+            .child(Self::metric_row("Genome ref", genome_text))
+            .child(Self::metric_row("Integrity (Q16.16)", integrity_text))
+            .child(Self::metric_row("Age", age_text))
+            .child(Self::metric_row("Birth depth", birth_depth_text))
+            .child(Self::metric_row("Orientation", orientation_text))
+            .child(Self::metric_row("Phenotype", phenotype_text))
+            .child(Self::metric_row("Bonds (GetCell)", bonds_details_text));
+        get_cell_metrics = get_cell_metrics.child(Self::metric_row(
+            "Omitted v1 data",
+            "VM registers/trace, resources, sensors, organism",
         ));
-        metrics = metrics.child(Self::metric_row(
-            "Phenotype / render",
-            format!(
-                "idx {} · render_id {}",
-                cell.phenotype_color_index, cell.render_id
-            ),
-        ));
-        metrics = metrics.child(Self::metric_row(
-            "Bonds (snapshot)",
-            format!("{}", view.bond_count),
-        ));
+
+        let mut frame_metrics = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(CYAN))
+                    .child("SIMFRAMEV1 · FRAME CELL"),
+            )
+            .child(Self::metric_row(
+                "Kind / visual flags",
+                format!("kind {} · flags 0x{:04X}", cell.kind, cell.visual_flags),
+            ))
+            .child(Self::metric_row(
+                "Phenotype color / render",
+                format!(
+                    "idx {} · render_id {}",
+                    cell.phenotype_color_index, cell.render_id
+                ),
+            ))
+            .child(Self::metric_row(
+                "Bonds (frame snapshot)",
+                format!("{}", view.bond_count),
+            ));
         let lod_text = match (view.view_tier, view.view_visible) {
             (Some(tier), true) => format!("{} · visible", tier.label()),
             _ => "culled / off-screen".to_string(),
         };
-        metrics = metrics.child(Self::metric_row("View LOD", lod_text));
+        frame_metrics = frame_metrics.child(Self::metric_row("View LOD", lod_text));
+        frame_metrics = frame_metrics.child(Self::metric_row(
+            "Unavailable (v1 gaps)",
+            "Resources N/F/B/M/X · VM/trace · Sensors · Organism",
+        ));
 
-        let snapshot_line = format!(
-            "frame #{} · tick {} · rev {} · epoch {} · {}",
-            view.state.frame_id,
-            reference.tick,
-            reference.revision,
-            reference.world_epoch,
-            view.state.frame_state.name()
-        );
+        let snapshot_line = if let Some(d) = details {
+            let relation = if d.matches_current {
+                "matches live frame"
+            } else {
+                "cached snapshot; frame advanced"
+            };
+            format!(
+                "GetCell #{} · tick {} · rev {} · epoch {} · {}",
+                d.details.cell_id,
+                d.snapshot.tick,
+                d.snapshot.revision,
+                d.snapshot.world_epoch,
+                relation
+            )
+        } else {
+            format!(
+                "frame #{} · tick {} · rev {} · epoch {} · {}",
+                view.state.frame_id,
+                reference.tick,
+                reference.revision,
+                reference.world_epoch,
+                view.state.frame_state.name()
+            )
+        };
         let identity_line = format!(
             "world {}… · branch {}… · cell {}",
             short_hex(&reference.world_id.to_hex(), 8),
@@ -2027,10 +2355,12 @@ impl VitageneDesktop {
                         div()
                             .text_xs()
                             .text_color(rgb(MUTED))
-                            .child("snapshot-bound SelectionRef · SimFrameV1 cell"),
+                            .child("snapshot-bound SelectionRef · GetCell + SimFrameV1"),
                     ),
             )
             .child(metrics)
+            .child(get_cell_metrics)
+            .child(frame_metrics)
             .child(
                 div()
                     .flex()
@@ -2083,14 +2413,14 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(CYAN))
-                    .child("UNAVAILABLE IN V1 BRIDGE"),
+                    .child("UNAVAILABLE IN V1"),
             )
-            .child(Self::metric_row("Genome / GeneVM", "Unavailable"))
+            .child(Self::metric_row("Resources N/F/B/M/X", "Unavailable"))
             .child(Self::metric_row("VM / registers / trace", "Unavailable"))
-            .child(Self::metric_row("Sensors / Resources", "Unavailable"))
+            .child(Self::metric_row("Sensors / ActionResolution", "Unavailable"))
             .child(Self::metric_row("Organism", "Unavailable"))
             .child(div().text_xs().text_color(rgb(MUTED)).child(
-                "Not zero: these queries are not wired in this stage (GetCellVm is not in v1).",
+                "Not zero: select a cell for GetCell (genome ref, integrity, age, birth depth, bonds); GetCellVm/trace/organism are not in v1.",
             ))
     }
 
@@ -2184,6 +2514,13 @@ impl VitageneDesktop {
                 ),
         );
 
+        let synthetic = status.source_label == "SYNTHETIC DEMO";
+        let source_color = if synthetic { AMBER } else { TEAL };
+        let source_description = if synthetic {
+            "DemoFrameBackend emits deterministic synthetic SimFrameV1 Full frames through SimBridge. This is an explicit fallback source, not the simulation core."
+        } else {
+            "vitagene-scheduler SimHost runs the real deterministic headless core (embedded G0 phototroph, seed 42, 8 founders, 60 Hz base ticks) and streams 30 Hz Full SimFrameV1 frames. GetCell queries read committed snapshots through the protocol."
+        };
         panel = panel.child(
             div()
                 .flex()
@@ -2192,46 +2529,24 @@ impl VitageneDesktop {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(CYAN))
-                        .child("SYNTHETIC DEMO SOURCE · NOT SIMULATION CORE"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(Self::compact_button(
-                            "density-0",
-                            DENSITY_LABELS[0],
-                            self.density_preset == 0,
-                            CYAN,
-                            cx,
-                            |this, _window, cx| this.set_density(0, cx),
-                        ))
-                        .child(Self::compact_button(
-                            "density-1",
-                            DENSITY_LABELS[1],
-                            self.density_preset == 1,
-                            CYAN,
-                            cx,
-                            |this, _window, cx| this.set_density(1, cx),
-                        ))
-                        .child(Self::compact_button(
-                            "density-2",
-                            DENSITY_LABELS[2],
-                            self.density_preset == 2,
-                            CYAN,
-                            cx,
-                            |this, _window, cx| this.set_density(2, cx),
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child(format!("{} cells", fmt_count(self.frames.current_frame.as_ref().map(|f| f.summary.cell_count as usize).unwrap_or(0)))),
-                        ),
+                        .text_color(rgb(source_color))
+                        .child(if synthetic {
+                            "FRAME SOURCE · SYNTHETIC DEMO FALLBACK"
+                        } else {
+                            "FRAME SOURCE · REAL SCHEDULER HOST"
+                        }),
                 )
                 .child(Self::metric_row("Source", self.bridge.source_label()))
+                .child(Self::metric_row(
+                    "Live cells",
+                    fmt_count(
+                        self.frames
+                            .current_frame
+                            .as_ref()
+                            .map(|f| f.summary.cell_count as usize)
+                            .unwrap_or(0),
+                    ),
+                ))
                 .child(Self::metric_row(
                     "Subscription",
                     status
@@ -2246,12 +2561,19 @@ impl VitageneDesktop {
                         })
                         .unwrap_or_else(|| "pending".to_string()),
                 ))
+                .child(Self::metric_row(
+                    "Query replies",
+                    format!(
+                        "{} in flight",
+                        usize::from(self.pending_cell_query.is_some())
+                    ),
+                ))
                 .child(
                     div()
                         .text_xs()
                         .line_height(px(16.0))
                         .text_color(rgb(MUTED))
-                        .child("DemoFrameBackend emits deterministic SimFrameV1 Full frames through SimBridge; vitagene-scheduler is not connected, so world state is synthetic and read-only."),
+                        .child(source_description),
                 ),
         );
 
@@ -2312,10 +2634,23 @@ impl VitageneDesktop {
                     .gap_2()
                     .flex_none()
                     .child(div().size(px(6.0)).rounded_full().bg(rgb(state_color)))
-                    .child(div().text_color(rgb(AMBER)).child(format!(
-                        "{} · SIMBRIDGE PROTOCOL · CORE NOT CONNECTED YET",
-                        status.source_label
-                    ))),
+                    .child(
+                        div()
+                            .text_color(rgb(if status.source_label == "SYNTHETIC DEMO" {
+                                AMBER
+                            } else {
+                                TEAL
+                            }))
+                            .child(format!(
+                                "{} · SIMBRIDGE · SimFrameV1 FULL{}",
+                                status.source_label,
+                                if status.source_label == "SYNTHETIC DEMO" {
+                                    " · FALLBACK"
+                                } else {
+                                    " · LIVE"
+                                }
+                            )),
+                    ),
             )
             .child(div().truncate().child(right_text))
     }
@@ -2323,6 +2658,10 @@ impl VitageneDesktop {
 
 impl Render for VitageneDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = self.apply_pending_fit();
+        if self.pending_fit.is_some() {
+            self.poll_requested = true;
+        }
         // Keep a GPU animation frame loop only while the bridge is active or a
         // one-shot poll (initial frame / command result) was requested. Paused
         // windows schedule no frames and repaint only on input.

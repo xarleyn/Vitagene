@@ -33,6 +33,7 @@ mod env;
 mod error;
 mod frame;
 mod hash;
+pub mod host;
 mod sim;
 
 #[cfg(test)]
@@ -51,6 +52,10 @@ pub use config::{
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;
+pub use host::{
+    G0_PHOTOTROPH_ASM, HOST_BRANCH_ID, HOST_WORLD_EPOCH, HOST_WORLD_ID, SimHost,
+    default_genesis_simulation,
+};
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_sense_inputs, cell_mass,
     cell_radius, founder_positions,

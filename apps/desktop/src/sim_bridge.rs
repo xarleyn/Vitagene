@@ -1,14 +1,14 @@
 //! Protocol-typed simulation bridge between the GPUI desktop and a frame
-//! source (currently a synthetic demo backend; a future `vitagene-scheduler`
-//! adapter plugs in through [`FrameSource`] + [`SimBridge::spawn`]).
+//! source ([`SchedulerBackend`] over the real `vitagene-scheduler` host, with
+//! [`DemoFrameBackend`] kept as an explicit synthetic fallback/tests).
 //!
 //! # Boundary
 //! - The bridge speaks protocol DTOs from `vitagene_protocol::sim`
-//!   ([`SimFrameV1`], [`SimCommandV1`], [`SimErrorV1`], ...), never simulation
-//!   internals.
+//!   ([`SimFrameV1`], [`SimCommandV1`], [`SimQueryV1`], [`SimErrorV1`], ...),
+//!   never simulation internals.
 //! - A worker thread owns the [`FrameSource`]. The UI sends protocol-typed
-//!   commands through a bounded `std::sync::mpsc::sync_channel`, and drains a
-//!   single latest-frame slot (`Arc<SimFrameV1>`) on animation frames.
+//!   commands/queries through a bounded `std::sync::mpsc::sync_channel`, and
+//!   drains a single latest-frame slot (`Arc<SimFrameV1>`) on animation frames.
 //! - Frames are validated for protocol shape, world/branch/epoch identity,
 //!   monotonic `frame_id`/`revision`/`tick`, and latched as the latest full
 //!   frame. Unread frames are coalesced; gaps are reported explicitly as
@@ -16,24 +16,29 @@
 //! - `Delta` frames are rejected by protocol validation (v1 is Full-only).
 //!
 //! # Honest current state
-//! [`DemoFrameBackend`] emits deterministic synthetic [`SimFrameV1`] frames
-//! for the demo. [`SchedulerBackend::connect`] intentionally refuses with a
-//! protocol error until the real scheduler worker is wired; it never fakes
-//! frames or claims a connection.
+//! [`SchedulerBackend`] wraps [`SimHost`] over the deterministic headless core
+//! (`Simulation` with the embedded G0 phototroph) and forwards protocol
+//! commands/queries to it. [`DemoFrameBackend`] remains available only behind
+//! the explicit `spawn_demo*` entry points for tests/fallback and is labelled
+//! `"SYNTHETIC DEMO"`.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use vitagene_protocol::sim::{
-    ControlStateV1, FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, KeyframeResultV1,
-    RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ, SetSpeedCommandV1,
-    SimCommandV1, SimErrorCode, SimErrorV1, SimFrameV1, SimReplyResultV1, SimState, SpeedResultV1,
-    StepCommandV1, StepResultV1, StepStopReasonV1, SubscribeFramesCommandV1, SubscriptionId,
+    ControlStateV1, FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, GetCellQueryV1,
+    KeyframeResultV1, RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ,
+    SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimFrameV1, SimQueryV1,
+    SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1,
+    SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1, SubscribeFramesCommandV1,
+    SubscriptionId,
 };
 use vitagene_protocol::{BranchId, WorldId};
+use vitagene_scheduler::SimHost;
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
 
@@ -122,7 +127,7 @@ pub enum CommandOutcome {
     IgnoredNoOp,
 }
 
-/// Protocol-typed control commands accepted by [`SimBridge`].
+/// Protocol-typed control commands/queries accepted by [`SimBridge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeCommand {
     Play,
@@ -130,6 +135,11 @@ pub enum BridgeCommand {
     Step(StepCommandV1),
     SetSpeed(SetSpeedCommandV1),
     RequestKeyframe,
+    /// Read-only protocol query correlated by the UI-side `request_id`.
+    Query {
+        request_id: u128,
+        query: SimQueryV1,
+    },
     Shutdown,
 }
 
@@ -311,6 +321,13 @@ pub struct FrameDelivery {
     pub gap: Option<FrameGapEventV1>,
 }
 
+/// Correlated reply to a queued read-only protocol query.
+#[derive(Debug, Clone)]
+pub struct QueryReply {
+    pub request_id: u128,
+    pub result: Result<SimReplyResultV1, SimErrorV1>,
+}
+
 /// Outputs emitted by a frame source into the bridge worker.
 #[allow(dead_code)] // Full protocol-complete seam; non-demo variants are for the future scheduler adapter.
 #[derive(Debug, Clone)]
@@ -349,6 +366,16 @@ pub trait FrameSource: Send {
     /// Advances the source by `elapsed` wall time since the last poll and
     /// emits at most one coalesced full frame per poll while running.
     fn poll(&mut self, elapsed: Duration, emit: &mut dyn FnMut(SourceOutput));
+
+    /// Executes one read-only protocol query against committed state.
+    fn apply_query(&mut self, query: SimQueryV1) -> Result<SimReplyResultV1, SimErrorV1> {
+        let _ = query;
+        Err(sim_error(
+            SimErrorCode::InvalidState,
+            false,
+            "this frame source does not support protocol queries",
+        ))
+    }
 
     /// Called once with the subscription returned by `SubscribeFrames`.
     fn attach_subscription(&mut self, subscription: FrameSubscriptionV1) {
@@ -597,50 +624,154 @@ impl FrameSource for DemoFrameBackend {
     }
 }
 
-/// Unimplemented seam for the real `vitagene-scheduler` worker.
-///
-/// **Not connected.** This type exists so the future adapter has a named,
-/// documented home. When the scheduler workstream lands, it should implement
-/// [`FrameSource`] by owning the scheduler session/channel endpoints:
-/// - `apply_command` forwards `SimCommandV1` to the scheduler gateway and
-///   returns its protocol reply (or a protocol error);
-/// - `poll` drains received `SimFrameV1` Full frames from the scheduler worker
-///   and emits them as [`SourceOutput::Frame`] (one per poll at most; the
-///   bridge validates/coalesces them), plus `Control`/`Error` from events.
-///
-/// Until then [`SchedulerBackend::connect`] refuses honestly instead of
-/// pretending to have a scheduler.
-#[allow(dead_code)] // Documented seam for the future vitagene-scheduler adapter.
-pub enum SchedulerBackend {}
+/// Honest label for the real scheduler-backed source.
+pub const SCHEDULER_SOURCE_LABEL: &str = "VITAGENE SCHEDULER · HEADLESS CORE";
 
-#[allow(dead_code)]
+/// Real frame-source adapter over a [`SimHost`] worker thread.
+///
+/// Commands and queries are forwarded as protocol [`SimRequestV1`] envelopes;
+/// replies become protocol results/errors and full frames are drained from the
+/// host's coalesced latest-frame slot. All blocking waits happen on the bridge
+/// worker thread (never on the UI thread); the host worker owns the
+/// [`vitagene_scheduler::Simulation`].
+pub struct SchedulerBackend {
+    host: SimHost,
+    world_id: WorldId,
+    branch_id: BranchId,
+    world_epoch: u64,
+    revision: u64,
+    session_id: u128,
+    next_request_id: u128,
+}
+
 impl SchedulerBackend {
-    /// Always fails with `NotFound`: the real scheduler backend is not wired
-    /// in this build.
+    /// Spawns the real scheduler host with the default Genesis G0 world.
     pub fn connect() -> Result<Self, SimErrorV1> {
-        Err(sim_error(
-            SimErrorCode::NotFound,
-            false,
-            "real vitagene-scheduler backend is not connected in this build",
-        ))
+        let host = SimHost::spawn_default()?;
+        Ok(Self::from_host(host))
+    }
+
+    /// Wraps an already-spawned host (tests/custom worlds).
+    pub fn from_host(host: SimHost) -> Self {
+        let world_id = host.world_id();
+        let branch_id = host.branch_id();
+        let world_epoch = host.world_epoch();
+        Self {
+            host,
+            world_id,
+            branch_id,
+            world_epoch,
+            revision: 0,
+            session_id: 0x5649_5441_4745_4E45,
+            next_request_id: 1,
+        }
+    }
+
+    fn next_request_id(&mut self) -> u128 {
+        let request_id = self.next_request_id;
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        request_id
+    }
+
+    fn observe_frame(&mut self, frame: &SimFrameV1) {
+        self.world_id = frame.world_id;
+        self.branch_id = frame.branch_id;
+        self.world_epoch = frame.world_epoch;
+        if frame.revision >= self.revision {
+            self.revision = frame.revision;
+        }
+    }
+
+    fn interpret_reply(&mut self, reply: SimReplyV1) -> Result<SimReplyResultV1, SimErrorV1> {
+        if reply.branch_id == self.branch_id && reply.world_epoch == self.world_epoch {
+            if reply.revision >= self.revision {
+                self.revision = reply.revision;
+            }
+        } else {
+            self.branch_id = reply.branch_id;
+            self.world_epoch = reply.world_epoch;
+            self.revision = reply.revision;
+        }
+        match reply.status {
+            SimStatus::Rejected | SimStatus::Failed => match reply.body {
+                SimReplyBodyV1::Error(error) => Err(error),
+                other => Err(sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("rejected/failed reply without error body: {other:?}"),
+                )),
+            },
+            _ => match reply.body {
+                SimReplyBodyV1::Result(result) => Ok(result),
+                SimReplyBodyV1::Empty => Err(sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!(
+                        "reply status {:?} carried an empty body for message_type 0x{:04x}",
+                        reply.status, reply.message_type
+                    ),
+                )),
+                SimReplyBodyV1::Error(error) => Err(error),
+            },
+        }
+    }
+
+    fn drain_frame(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
+        if let Some(frame) = self.host.take_latest_frame() {
+            self.observe_frame(&frame);
+            emit(SourceOutput::Frame(frame));
+        }
     }
 }
 
 impl FrameSource for SchedulerBackend {
     fn label(&self) -> &'static str {
-        match *self {}
+        SCHEDULER_SOURCE_LABEL
     }
 
     fn apply_command(
         &mut self,
-        _command: SimCommandV1,
-        _emit: &mut dyn FnMut(SourceOutput),
+        command: SimCommandV1,
+        emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<SimReplyResultV1, SimErrorV1> {
-        match *self {}
+        let request_id = self.next_request_id();
+        let request = SimRequestV1::command(
+            request_id,
+            self.session_id,
+            self.world_id,
+            self.branch_id,
+            self.world_epoch,
+            self.revision,
+            command,
+        );
+        let reply = self.host.request(request)?;
+        let result = self.interpret_reply(reply)?;
+        // State-changing commands (SubscribeFrames, RequestKeyframe, Play,
+        // Pause, Step) publish an immediate Full frame on the host; forward it
+        // into the bridge's validation/coalescing pipeline.
+        self.drain_frame(emit);
+        Ok(result)
     }
 
-    fn poll(&mut self, _elapsed: Duration, _emit: &mut dyn FnMut(SourceOutput)) {
-        match *self {}
+    fn apply_query(&mut self, query: SimQueryV1) -> Result<SimReplyResultV1, SimErrorV1> {
+        let request_id = self.next_request_id();
+        let request = SimRequestV1::query(
+            request_id,
+            self.session_id,
+            self.world_id,
+            self.branch_id,
+            self.world_epoch,
+            self.revision,
+            query,
+        );
+        let reply = self.host.request(request)?;
+        self.interpret_reply(reply)
+    }
+
+    fn poll(&mut self, _elapsed: Duration, emit: &mut dyn FnMut(SourceOutput)) {
+        // The scheduler host owns wall-clock tick/frame pacing; polling just
+        // drains its coalesced latest Full frame (if any).
+        self.drain_frame(emit);
     }
 }
 
@@ -679,6 +810,7 @@ struct BridgeShared {
     command_errors: u64,
     last_error: Option<SimErrorV1>,
     notices: VecDeque<BridgeNotice>,
+    query_results: VecDeque<QueryReply>,
     worker_stopped: bool,
 }
 
@@ -707,8 +839,22 @@ impl BridgeShared {
             command_errors: 0,
             last_error: None,
             notices: VecDeque::new(),
+            query_results: VecDeque::new(),
             worker_stopped: false,
         }
+    }
+
+    fn record_query_result(
+        &mut self,
+        request_id: u128,
+        result: Result<SimReplyResultV1, SimErrorV1>,
+    ) {
+        const MAX_QUERY_RESULTS: usize = 32;
+        if self.query_results.len() >= MAX_QUERY_RESULTS {
+            self.query_results.pop_front();
+        }
+        self.query_results
+            .push_back(QueryReply { request_id, result });
     }
 
     fn status(&self) -> BridgeStatus {
@@ -814,6 +960,7 @@ impl BridgeShared {
                     "set speed is unavailable in error state",
                 )),
             },
+            BridgeCommand::Query { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
                 SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
                 SimState::Restoring => Err(sim_error(
@@ -836,7 +983,9 @@ impl BridgeShared {
         Self::validate_payload(command)?;
         if self.pending.any() {
             match command {
-                BridgeCommand::SetSpeed(_) | BridgeCommand::Shutdown => {}
+                BridgeCommand::SetSpeed(_)
+                | BridgeCommand::Query { .. }
+                | BridgeCommand::Shutdown => {}
                 _ => return Ok(CommandOutcome::IgnoredPending),
             }
         }
@@ -859,7 +1008,7 @@ impl BridgeShared {
             BridgeCommand::Pause => self.pending.pausing = true,
             BridgeCommand::Step(_) => self.pending.stepping = true,
             BridgeCommand::RequestKeyframe => self.pending.resyncing = true,
-            BridgeCommand::SetSpeed(_) | BridgeCommand::Shutdown => {}
+            BridgeCommand::SetSpeed(_) | BridgeCommand::Query { .. } | BridgeCommand::Shutdown => {}
         }
     }
 
@@ -875,7 +1024,7 @@ impl BridgeShared {
                 self.pending.starting = false;
             }
             BridgeCommand::RequestKeyframe => self.pending.resyncing = false,
-            BridgeCommand::SetSpeed(_) => {}
+            BridgeCommand::SetSpeed(_) | BridgeCommand::Query { .. } => {}
             BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
         }
     }
@@ -995,6 +1144,7 @@ impl BridgeShared {
                     }
                 }
             }
+            (BridgeCommand::Query { .. }, _) => {}
             _ => {
                 self.clear_pending_for(command);
                 let err = sim_error(
@@ -1285,6 +1435,17 @@ fn handle_worker_command(
         return false;
     }
 
+    // Read-only queries bypass the control-command pending/state matrix: they
+    // are correlated by request_id and executed synchronously on the worker.
+    let command = match command {
+        BridgeCommand::Query { request_id, query } => {
+            let result = source.apply_query(query);
+            lock(shared).record_query_result(request_id, result);
+            return true;
+        }
+        other => other,
+    };
+
     let sim_command = {
         let mut state = lock(shared);
         if let Err(error) = state.validate_state_only(&command) {
@@ -1308,7 +1469,7 @@ fn handle_worker_command(
                     subscription_id: subscription.subscription_id,
                 })
             }
-            BridgeCommand::Shutdown => return false,
+            BridgeCommand::Query { .. } | BridgeCommand::Shutdown => return false,
         }
     };
 
@@ -1419,7 +1580,13 @@ fn worker_loop(
             if now >= next_poll {
                 let elapsed = now.saturating_duration_since(last_poll);
                 last_poll = now;
-                next_poll = now + frame_interval;
+                // Keep the poll phase aligned to the prior deadline instead of
+                // `now + interval`: OS sleep overshoot would otherwise drift
+                // below the host's 30 Hz publication rate and coalesce frames.
+                next_poll += frame_interval;
+                while next_poll <= now {
+                    next_poll += frame_interval;
+                }
                 let mut outputs = Vec::new();
                 {
                     let mut emit = |output: SourceOutput| outputs.push(output);
@@ -1448,10 +1615,24 @@ pub struct SimBridge {
     shared: Arc<Mutex<BridgeShared>>,
     worker: Option<JoinHandle<()>>,
     source_label: &'static str,
+    next_query_id: AtomicU64,
 }
 
 impl SimBridge {
-    /// Spawns the protocol bridge with the deterministic synthetic demo backend.
+    /// Spawns the bridge over the real `vitagene-scheduler` host (default
+    /// Genesis G0 phototroph world, seed 42, 8 founders).
+    pub fn spawn_scheduler() -> Result<Self, SimErrorV1> {
+        Self::spawn_scheduler_with_config(BridgeConfig::default())
+    }
+
+    /// Spawns the real scheduler bridge with an explicit bridge configuration.
+    pub fn spawn_scheduler_with_config(config: BridgeConfig) -> Result<Self, SimErrorV1> {
+        let backend = SchedulerBackend::connect()?;
+        Ok(Self::spawn(Box::new(backend), config))
+    }
+
+    /// Spawns the protocol bridge with the deterministic synthetic demo backend
+    /// (explicit fallback/tests only; labelled `"SYNTHETIC DEMO"`).
     pub fn spawn_demo(cell_count: usize) -> Self {
         Self::spawn_demo_with_config(cell_count, BridgeConfig::default())
     }
@@ -1490,12 +1671,33 @@ impl SimBridge {
             shared,
             worker: Some(worker),
             source_label,
+            next_query_id: AtomicU64::new(1),
         }
     }
 
-    /// Honest backend label (`"SYNTHETIC DEMO"` until the scheduler connects).
+    /// Honest backend label (`"VITAGENE SCHEDULER · HEADLESS CORE"` for the
+    /// real source, `"SYNTHETIC DEMO"` for the explicit demo fallback).
     pub fn source_label(&self) -> &'static str {
         self.source_label
+    }
+
+    /// Submits a read-only protocol query to the bridge worker. Returns the
+    /// UI-side correlation `request_id`; poll [`SimBridge::take_query_results`]
+    /// for the correlated reply. Never blocks on the scheduler.
+    pub fn query(&self, query: SimQueryV1) -> Result<u128, SimErrorV1> {
+        let request_id = u128::from(self.next_query_id.fetch_add(1, Ordering::Relaxed));
+        self.command(BridgeCommand::Query { request_id, query })?;
+        Ok(request_id)
+    }
+
+    /// Convenience wrapper for a `GetCell` query bound to `snapshot`.
+    pub fn get_cell(&self, snapshot: SnapshotRefV1, cell_id: u64) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetCell(GetCellQueryV1 { snapshot, cell_id }))
+    }
+
+    /// Drains correlated query replies since the previous call.
+    pub fn take_query_results(&self) -> Vec<QueryReply> {
+        lock(&self.shared).query_results.drain(..).collect()
     }
 
     /// Current worker/core state projection.
@@ -1605,7 +1807,7 @@ impl Drop for SimBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vitagene_protocol::sim::{FrameKindV1, SIM_FRAME_SCHEMA_VERSION_V1};
+    use vitagene_protocol::sim::{FrameKindV1, GetCellsQueryV1, SIM_FRAME_SCHEMA_VERSION_V1};
 
     const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -2397,10 +2599,225 @@ mod tests {
         );
     }
 
+    fn wait_query(bridge: &SimBridge, request_id: u128) -> Result<SimReplyResultV1, SimErrorV1> {
+        let mut result = None;
+        assert!(
+            wait_until(|| {
+                for reply in bridge.take_query_results() {
+                    if reply.request_id == request_id {
+                        result = Some(reply.result);
+                        return true;
+                    }
+                }
+                false
+            }),
+            "query reply {request_id} timed out"
+        );
+        result.expect("query reply captured")
+    }
+
     #[test]
-    fn scheduler_backend_refuses_honestly() {
-        let error = SchedulerBackend::connect().err().expect("stub must refuse");
+    fn scheduler_backend_connects_and_exposes_real_host_metadata() {
+        let backend = SchedulerBackend::connect().expect("real scheduler host starts");
+        assert_eq!(backend.label(), SCHEDULER_SOURCE_LABEL);
+        assert_ne!(backend.label(), "SYNTHETIC DEMO");
+        assert_eq!(backend.world_id, vitagene_scheduler::HOST_WORLD_ID);
+        assert_eq!(backend.branch_id, vitagene_scheduler::HOST_BRANCH_ID);
+        assert_eq!(backend.world_epoch, vitagene_scheduler::HOST_WORLD_EPOCH);
+    }
+
+    #[test]
+    fn bridge_drives_real_scheduler_pause_step_and_get_cell_queries() {
+        let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
+            frame_rate_hz: 30,
+            command_queue_capacity: 16,
+        })
+        .expect("scheduler bridge spawns");
+        assert_eq!(bridge.source_label(), SCHEDULER_SOURCE_LABEL);
+
+        // Initial Full frame emitted on subscription.
+        let mut initial = None;
+        assert!(wait_until(|| {
+            if let Some(delivery) = bridge.poll_frame() {
+                initial = Some(delivery);
+                true
+            } else {
+                false
+            }
+        }));
+        let initial = initial.expect("initial real frame");
+        assert!(initial.gap.is_none());
+        let frame = initial.frame;
+        frame.validate().unwrap();
+        assert_eq!(frame.frame_id, 1);
+        assert_eq!(frame.tick, 0);
+        assert_eq!(frame.revision, 0);
+        assert_eq!(frame.summary.state, SimState::Paused);
+        assert_eq!(
+            frame.summary.cell_count,
+            vitagene_scheduler::SimConfig::default().initial_cells
+        );
+        assert_eq!(frame.world_id, vitagene_scheduler::HOST_WORLD_ID);
+        assert_eq!(frame.branch_id, vitagene_scheduler::HOST_BRANCH_ID);
+        assert_eq!(frame.world_epoch, vitagene_scheduler::HOST_WORLD_EPOCH);
+        assert!(wait_until(|| bridge.status().subscription.is_some()));
+        assert_eq!(bridge.status().state, SimState::Paused);
+        assert_eq!(
+            (
+                bridge.status().speed_numerator,
+                bridge.status().speed_denominator
+            ),
+            (1, 1)
+        );
+
+        // Step(3) runs exactly three real ticks and delivers a Paused frame.
+        assert_eq!(bridge.step(3).unwrap(), CommandOutcome::Queued);
+        let mut stepped = None;
+        assert!(wait_until(|| {
+            while let Some(delivery) = bridge.poll_frame() {
+                if delivery.frame.tick == 3 {
+                    stepped = Some(delivery);
+                    return true;
+                }
+            }
+            let status = bridge.status();
+            status.state == SimState::Paused
+                && status.tick == 3
+                && status.pending == PendingFlags::default()
+        }));
+        let stepped = stepped.expect("step-3 frame");
+        assert!(stepped.gap.is_none());
+        stepped.frame.validate().unwrap();
+        assert_eq!(stepped.frame.tick, 3);
+        assert_eq!(stepped.frame.revision, 3);
+        assert_eq!(stepped.frame.summary.state, SimState::Paused);
+        assert_eq!(bridge.status().state, SimState::Paused);
+
+        // GetCell / GetCells / GetCapabilities queries over the bridge.
+        let snapshot = SnapshotRefV1 {
+            world_epoch: stepped.frame.world_epoch,
+            branch_id: stepped.frame.branch_id,
+            tick: stepped.frame.tick,
+            revision: stepped.frame.revision,
+            snapshot_token: None,
+        };
+        let request_id = bridge.get_cell(snapshot.clone(), 1).unwrap();
+        let reply = wait_query(&bridge, request_id);
+        let SimReplyResultV1::Cell(details) = reply.expect("GetCell succeeds") else {
+            panic!("expected CellDetails");
+        };
+        details.validate().unwrap();
+        assert_eq!(details.snapshot, snapshot);
+        assert_eq!(details.cell_id, 1);
+        assert_eq!(details.genome.isa_version, 1);
+        assert_eq!(details.age_ticks, 3);
+        assert_eq!(details.birth_depth, 0);
+        assert_eq!(details.integrity_q16_16, 65_536);
+        assert!(details.energy_q16_16 > 0);
+
+        let request_id = bridge
+            .query(SimQueryV1::GetCells(GetCellsQueryV1 {
+                snapshot: snapshot.clone(),
+                bounds: None,
+                page: vitagene_protocol::sim::PageRequestV1 {
+                    limit: 3,
+                    cursor: None,
+                },
+            }))
+            .unwrap();
+        let reply = wait_query(&bridge, request_id).expect("GetCells succeeds");
+        let SimReplyResultV1::Cells(page) = reply else {
+            panic!("expected CellPageResult");
+        };
+        page.validate().unwrap();
+        assert_eq!(page.cells.len(), 3);
+        assert_eq!(
+            page.cells
+                .iter()
+                .map(|cell| cell.cell_id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(page.next_cursor.is_some());
+
+        let request_id = bridge.query(SimQueryV1::GetCapabilities).unwrap();
+        let reply = wait_query(&bridge, request_id).expect("GetCapabilities succeeds");
+        let SimReplyResultV1::Capabilities(capabilities) = reply else {
+            panic!("expected Capabilities");
+        };
+        capabilities.validate().unwrap();
+        assert!(!capabilities.supports_delta_frames);
+        assert!(!capabilities.supports_intra_instruction_step);
+
+        // Stale snapshot and missing cell return typed protocol errors.
+        let mut stale = snapshot.clone();
+        stale.tick -= 1;
+        let request_id = bridge.get_cell(stale, 1).unwrap();
+        let error = wait_query(&bridge, request_id).expect_err("stale snapshot rejected");
+        assert_eq!(error.code, SimErrorCode::StaleSnapshot);
+        let request_id = bridge.get_cell(snapshot.clone(), 999_999).unwrap();
+        let error = wait_query(&bridge, request_id).expect_err("missing cell rejected");
         assert_eq!(error.code, SimErrorCode::NotFound);
-        assert!(!error.retryable);
+
+        // Play streams real Running frames; SetSpeed is acknowledged; Pause stops.
+        assert_eq!(bridge.set_speed(2, 1).unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| {
+            let status = bridge.status();
+            status.speed_numerator == 2 && status.speed_denominator == 1
+        }));
+        assert_eq!(bridge.play().unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| bridge.status().state == SimState::Running));
+        let mut running_frame = None;
+        assert!(wait_until(|| {
+            while let Some(delivery) = bridge.poll_frame() {
+                if delivery.frame.tick > 3 && delivery.frame.summary.state == SimState::Running {
+                    running_frame = Some(delivery.frame);
+                    return true;
+                }
+            }
+            false
+        }));
+        let frame = running_frame.expect("running real frame");
+        frame.validate().unwrap();
+        assert!(frame.tick > 3);
+        assert_eq!(frame.summary.speed_numerator, 2);
+        assert_eq!(frame.summary.speed_denominator, 1);
+        assert!(frame.summary.cell_count >= 8);
+
+        assert_eq!(bridge.pause().unwrap(), CommandOutcome::Queued);
+        assert!(wait_until(|| {
+            let status = bridge.status();
+            status.state == SimState::Paused && status.pending == PendingFlags::default()
+        }));
+        while bridge.poll_frame().is_some() {}
+        let paused_tick = bridge.status().tick;
+        let paused_published = bridge.status().frames_published;
+        thread::sleep(Duration::from_millis(120));
+        assert!(bridge.poll_frame().is_none());
+        assert_eq!(bridge.status().tick, paused_tick);
+        assert_eq!(bridge.status().frames_published, paused_published);
+
+        // Keyframe while paused works against the real host.
+        assert_eq!(bridge.request_keyframe().unwrap(), CommandOutcome::Queued);
+        let mut keyframe = None;
+        assert!(wait_until(|| {
+            if let Some(delivery) = bridge.poll_frame() {
+                keyframe = Some(delivery);
+                return true;
+            }
+            false
+        }));
+        let keyframe = keyframe.expect("paused keyframe");
+        keyframe.frame.validate().unwrap();
+        assert_eq!(keyframe.frame.tick, paused_tick);
+        assert_eq!(keyframe.frame.frame_kind, FrameKindV1::Full);
+        assert_eq!(keyframe.frame.summary.state, SimState::Paused);
+
+        let started = Instant::now();
+        drop(bridge);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "bridge drop must not hang"
+        );
     }
 }

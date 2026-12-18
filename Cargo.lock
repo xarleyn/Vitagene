@@ -5125,6 +5125,7 @@ dependencies = [
  "gpui_platform",
  "vitagene-protocol",
  "vitagene-render",
+ "vitagene-scheduler",
 ]
 
 [[package]]
