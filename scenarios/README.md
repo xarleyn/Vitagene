@@ -13,6 +13,8 @@
 | Поле | Тип | Смысл |
 | --- | --- | --- |
 | `name` | string | имя сценария для вывода |
+| `description` | string | необязательное описание (метаданные, в `SimConfig` не входят) |
+| `seeds_planned` | array u64 | необязательный список планируемых seed серии (метаданные для Run Manifest) |
 | `genome` | string | путь к `.asm`; относительный — от каталога файла сценария |
 | `seed` | u64 | мастер-seed RNG |
 | `ticks` | u64 | число базовых тиков (60 Гц) |
@@ -24,7 +26,10 @@
 | `founder_spacing_q16` | i32 | шаг решётки основателей (Q16.16) |
 | `light_q16` | i32 | равномерный свет поля `Light` (`0..=65536`, 1.0 = полный) |
 | `light_gradient_q16` | i32 | прибавка света на поле-ячейку по X (raw, клампится в `[0,1]`) |
+| `light_gradient` | object | линейный градиент `{min_q16, max_q16, axis}`; `axis` = `"x"` или `"y"`; концы точные, промежуточные ячейки — целочисленная интерполяция по `dimension-1`; взаимоисключим с `light_gradient_q16 != 0` и `light_cycle` |
+| `light_cycle` | object | периодический свет `{period_ticks, on_ticks, on_level_q16, off_level_q16}`; фаза = `tick % period_ticks`, тики `< on_ticks` яркие; поле `Light` переустанавливается равномерно каждый базовый тик; взаимоисключим с градиентами |
 | `nutrients_q16` | i32 | равномерные нутриенты поля `Nutrients` (Q16.16 `q` на поле-ячейку; 65536 = 1q) |
+| `nutrient_patches` | object | детерминированные пятна `{seed?, count, radius, inside_q16, outside_q16}`; центры — `Pcg32(seed, NUTRIENT_PATCH_STREAM)`, `x=next_bounded_u32(width)`, `y=next_bounded_u32(height)`; диск `dx²+dy² <= radius²` в поле-ячейках без заворачивания; `seed` по умолчанию = `seed` сценария; переопределяет равномерное поле нутриентов |
 | `toxins_q16` | i32 | равномерные токсины поля `Toxins` (Q16.16 `q` на поле-ячейку) |
 | `temperature_q16` | i32 | равномерная температура (вне материального аудита) |
 | `initial_fuel_raw`, `initial_detritus_raw` | i64 | стартовые локальные `F`/`D` на поле-ячейку (raw Q16.16 `q`) |
@@ -69,6 +74,57 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json
 Ожидаемые строки: `final: tick=140 live_cells=0 births=0 deaths=8 ...`,
 `balanced=true`, `matter_residual_raw=0 energy_residual_raw=0`.
 
+### `s1_light_gradient.json` и `s1_light_gradient_g1.json` (S1)
+
+Планируемый мир S1: 512×512 поле-ячеек (1 wu), 256 основателей, seed 1000
+(серия `seeds_planned = 1000..1031`), 36000 тиков, световой градиент
+`0.1..1.0` по X (`min_q16 = 6554`, `max_q16 = 65536`), нутриенты 24q
+равномерно. `s1_light_gradient.json` использует G0, а
+`s1_light_gradient_g1.json` — G1 отдельной контрольной группой (CLI грузит
+один геном; смешанная популяция G0+G1 в одном мире — следующий шаг, пока
+не реализована). Мутации выключены.
+
+```sh
+# Короткий прогон для проверки (полный мир и 36000 тиков — вне unit-тестов)
+cargo run -q -p vitagene-headless -- --scenario scenarios/s1_light_gradient.json \
+  --width 32 --height 32 --cells 8 --ticks 30 --summary-every 0
+# Быстрый прогон на полном 512×512 (инициализация мира заметна в debug)
+cargo run -q -p vitagene-headless -- --scenario scenarios/s1_light_gradient.json \
+  --ticks 4 --summary-every 0
+```
+
+### `s2_patchy_nutrients.json` и `s2_uniform_control.json` (S2)
+
+Планируемый мир S2: 512×512, 256 основателей, seed 2000 (серия
+`2000..2031`), 36000 тиков, свет 1.0, 32 детерминированных пятна радиуса
+8 поле-ячеек: 64q внутри (`4194304` raw), 2q снаружи (`131072` raw),
+`nutrient_patches.seed = 2000`. `s2_uniform_control.json` — равномерный
+контроль с той же суммарной массой нутриентов: `218709` raw на поле-ячейку
+(точное целое: `218709 * 512² = 5654 * 64q + 256490 * 2q`; подтверждено
+тестом `s2_uniform_control_scenario_has_equal_total_nutrient_mass` и
+headless-прогоном на тике 0: `matter_total_raw = 57534578688` совпадает у
+обоих сценариев).
+
+```sh
+cargo run -q -p vitagene-headless -- --scenario scenarios/s2_patchy_nutrients.json \
+  --width 32 --height 32 --cells 8 --ticks 60 --summary-every 0
+cargo run -q -p vitagene-headless -- --scenario scenarios/s2_uniform_control.json \
+  --width 32 --height 32 --cells 8 --ticks 60 --summary-every 0
+```
+
+### `s3_periodic_stress.json` (S3)
+
+Планируемый мир S3: 512×512, 256 основателей, seed 3000 (серия
+`3000..3031`), 36000 тиков (10 циклов по 600), световой цикл 600 тиков:
+480 ярких на 1.0 (`65536`) + 120 тёмных на 0.0 (`0`), нутриенты 24q
+равномерно, G0. Тёмная фаза начинается на тике 480 (фаза
+`tick % 600`); на тике 600 снова светлая фаза.
+
+```sh
+cargo run -q -p vitagene-headless -- --scenario scenarios/s3_periodic_stress.json \
+  --width 32 --height 32 --cells 8 --ticks 600 --summary-every 0
+```
+
 ### Прямые CLI-запуски (без сценария)
 
 ```sh
@@ -86,7 +142,10 @@ cargo build --release -p vitagene-headless
 
 ## Будущее (этапы 4+)
 
-День/ночь, сезоны, источники/стоки, токсичные зоны, острова для
-видообразования, стрессовые условия для checkpoint-триггеров и `ruleset_hash`
-появятся вместе с персистентностью и эволюционными сценариями. См.
-[docs/03-world-chemistry-metabolism.md](../docs/03-world-chemistry-metabolism.md).
+Полные сценарии S1–S3 на 512×512 и 36000 тиков требуют release-прогона и
+отдельного бенчмарка; unit/интеграционные тесты используют короткие тики и
+(для S1–S3) CLI-перекрытия `--width/--height/--cells/--ticks`. Смешанные
+популяции G0+G1 в одном мире, день/ночь с динамическим источником света,
+сезоны, источники/стоки, токсичные зоны, острова для видообразования и
+`ruleset_hash` появятся вместе с персистентностью и эволюционными
+сценариями. См. [docs/03-world-chemistry-metabolism.md](../docs/03-world-chemistry-metabolism.md).

@@ -31,6 +31,7 @@
 | [13-debugger-contract.md](docs/13-debugger-contract.md) | Genome Debugger и Genome Lab v1: трасса, breakpoints, GeneVM, редактор, Compare, Sandbox |
 | [14-nexus-decisions.md](docs/14-nexus-decisions.md) | Разбор `Vitagene Nexus.md`: distribution-ready инварианты, отложенное/отклонённое, N0–N10 → этапы |
 | [15-synapse-decisions.md](docs/15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, отложенное/отклонённое |
+| [docs/isa-v1.md](docs/isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u` |
 | [protocol/save-format-v1.md](docs/protocol/save-format-v1.md) | Бинарные форматы v1: объект `.vgo`, контейнер `.vgs`, golden-фикстуры |
 | [protocol/sim-protocol-v1.md](docs/protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: команды, запросы, события, `SimFrame` |
 | [docs/adr/](docs/adr/) | Architecture Decision Records (ADR-0001…ADR-0011) |

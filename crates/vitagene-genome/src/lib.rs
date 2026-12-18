@@ -4,6 +4,8 @@
 //!
 //! * [`isa`]: ISA v1 32-bit instruction encoding (45 opcodes, registers
 //!   `R0..R15`, signed/unsigned 14-bit immediate, relative jumps).
+//! * [`descriptor`]: shared machine-readable descriptors for all 45 opcodes
+//!   (source of truth stays `isa.rs`).
 //! * [`genome`]: genes, promoter conditions, and the canonical versioned
 //!   binary genome format (`VGEN`, format 1, ISA v1).
 //! * [`store`]: immutable content-addressed [`GenomeStore`] (BLAKE3 digest,
@@ -21,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod asm;
+pub mod descriptor;
 pub mod fixed;
 pub mod genome;
 pub mod isa;
@@ -28,6 +31,10 @@ pub mod mutate;
 pub mod store;
 
 pub use asm::{AsmError, assemble, assemble_to_bytes, disassemble, disassemble_bytes};
+pub use descriptor::{
+    ControlFlowKind, FlagEffect, InstructionDescriptor, MemoryAccessKind, OPCODE_DESCRIPTORS,
+    opcode_descriptors,
+};
 pub use fixed::{FixedParseError, format_q16, parse_q16};
 pub use genome::{
     CompareOp, Condition, ConditionSource, Gene, Genome, GenomeError, Promoter, PromoterLogic,

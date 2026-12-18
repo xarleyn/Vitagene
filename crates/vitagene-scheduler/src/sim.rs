@@ -501,7 +501,23 @@ impl Simulation {
         }
         let light = self.config.light_uniform_raw;
         let gradient = self.config.light_gradient_raw_per_cell;
-        if gradient == 0 {
+        let light_gradient = self.config.light_gradient;
+        let light_cycle = self.config.light_cycle;
+        let nutrient_patches = self.config.nutrient_patches;
+        if let Some(cycle) = light_cycle {
+            self.world.fill_field(
+                FieldChannel::Light,
+                Fx::from_raw(cycle.level_raw_at(Tick::ZERO)),
+            );
+        } else if let Some(linear) = light_gradient {
+            for y in 0..height {
+                for x in 0..width {
+                    let raw = crate::config::light_gradient_raw_at(&linear, width, height, x, y);
+                    self.world
+                        .set_field(FieldChannel::Light, x, y, Fx::from_raw(raw));
+                }
+            }
+        } else if gradient == 0 {
             self.world
                 .fill_field(FieldChannel::Light, Fx::from_raw(light));
         } else {
@@ -514,10 +530,38 @@ impl Simulation {
                 }
             }
         }
-        self.world.fill_field(
-            FieldChannel::Nutrients,
-            Fx::from_raw(self.config.nutrients_uniform_raw),
-        );
+        if let Some(patches) = nutrient_patches {
+            self.world
+                .fill_field(FieldChannel::Nutrients, Fx::from_raw(patches.outside_raw));
+            let centers = crate::config::nutrient_patch_centers(&patches, width, height);
+            let radius_sq = i64::from(patches.radius) * i64::from(patches.radius);
+            for &(cx, cy) in &centers {
+                let r = i64::from(patches.radius);
+                let y_start = i64::from(cy).saturating_sub(r).max(0) as u32;
+                let y_end = (i64::from(cy) + r).min(i64::from(height) - 1);
+                let x_start = i64::from(cx).saturating_sub(r).max(0) as u32;
+                let x_end = (i64::from(cx) + r).min(i64::from(width) - 1);
+                for y in y_start..=y_end as u32 {
+                    for x in x_start..=x_end as u32 {
+                        let dx = i64::from(x) - i64::from(cx);
+                        let dy = i64::from(y) - i64::from(cy);
+                        if dx * dx + dy * dy <= radius_sq {
+                            self.world.set_field(
+                                FieldChannel::Nutrients,
+                                x,
+                                y,
+                                Fx::from_raw(patches.inside_raw),
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            self.world.fill_field(
+                FieldChannel::Nutrients,
+                Fx::from_raw(self.config.nutrients_uniform_raw),
+            );
+        }
         self.world.fill_field(
             FieldChannel::Toxins,
             Fx::from_raw(self.config.toxins_uniform_raw),
@@ -547,6 +591,10 @@ impl Simulation {
     pub fn step(&mut self) -> Result<(), SimError> {
         let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
         self.tick = next;
+        if let Some(cycle) = self.config.light_cycle {
+            self.world
+                .fill_field(FieldChannel::Light, Fx::from_raw(cycle.level_raw_at(next)));
+        }
         let cadence = self.config.cadence;
         if cadence.is_due(next, cadence.environment_hz) {
             self.environment_phase()?;
@@ -1666,5 +1714,41 @@ fn genesis_digest_bytes(config: &SimConfig, founder: GenomeId) -> Vec<u8> {
     hasher.update(&founder.raw().to_le_bytes());
     hasher.update(&config.light_uniform_raw.to_le_bytes());
     hasher.update(&config.nutrients_uniform_raw.to_le_bytes());
+    match config.light_gradient {
+        Some(gradient) => {
+            hasher.update(b"light_gradient");
+            hasher.update(&gradient.min_raw.to_le_bytes());
+            hasher.update(&gradient.max_raw.to_le_bytes());
+            hasher.update(&[match gradient.axis {
+                crate::config::LightAxis::X => 0,
+                crate::config::LightAxis::Y => 1,
+            }]);
+        }
+        None => {
+            hasher.update(b"no_light_gradient");
+        }
+    }
+    if let Some(cycle) = config.light_cycle {
+        hasher.update(b"light_cycle");
+        hasher.update(&cycle.period_ticks.to_le_bytes());
+        hasher.update(&cycle.on_ticks.to_le_bytes());
+        hasher.update(&cycle.on_level_raw.to_le_bytes());
+        hasher.update(&cycle.off_level_raw.to_le_bytes());
+    } else {
+        hasher.update(b"no_light_cycle");
+    }
+    match config.nutrient_patches {
+        Some(patches) => {
+            hasher.update(b"nutrient_patches");
+            hasher.update(&patches.seed.to_le_bytes());
+            hasher.update(&patches.count.to_le_bytes());
+            hasher.update(&patches.radius.to_le_bytes());
+            hasher.update(&patches.inside_raw.to_le_bytes());
+            hasher.update(&patches.outside_raw.to_le_bytes());
+        }
+        None => {
+            hasher.update(b"no_nutrient_patches");
+        }
+    }
     hasher.finalize().as_bytes().to_vec()
 }

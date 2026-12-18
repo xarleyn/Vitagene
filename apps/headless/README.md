@@ -23,6 +23,8 @@ vitagene-headless [OPTIONS]
   --scenario <json>       JSON-сценарий поверх SimConfig::default()
                           (явные CLI-аргументы перекрывают сценарий)
   --summary-every <n>     печатать summary каждые n тиков; 0 — отключить (60)
+  --report-json <path|->  записать канонический Run Manifest JSON в файл (или stdout при `-`)
+  --no-timing             не включать недетерминированный блок `runtime` в манифест
   --bench                 режим бенчмарка (пассивный HALT-геном, 4096u клетки)
   --help, -h              справка
   --version, -V           версия
@@ -106,14 +108,54 @@ cargo build --release -p vitagene-headless
 масштабирования: однопоточный обход `BTreeMap` клеток/VM-состояний, аллокации
 `GeneVm::run_tick` на каждую клетку-тик и `BTreeMap`-бакеты в физике.
 
+## Run Manifest (`--report-json`)
+
+Флаг `--report-json <path|->` пишет канонический JSON-манифест прогона (при
+`-` JSON допечатывается в stdout после обычных строк вывода). Схема:
+`schema = "vitagene.run-manifest"`, `schema_version = 1`. Поля идут в
+фиксированном порядке сериализации (без HashMap):
+
+- `engine`: имя/версия CLI, `isa_version = 1`, `genome_format_version = 1`,
+  `protocol_schema_version = 1`, `sim_protocol = "sim-protocol-v1"`,
+  `state_hash_algorithm = "blake3-256"`, алгоритм/версия RNG;
+- `scenario`: имя, путь (если есть), описание, `seeds_planned`,
+  `summary_every`;
+- `seed`, `ticks`;
+- `world`: геометрия/границы/лимиты, `light` (равномерный/градиент/цикл),
+  `nutrients` (равномерные/пятна), токсины/температура/локальные `F`/`D`,
+  скорости диффузии/распада по каналам, cadence и mutation;
+- `genomes`: ссылка основателя (`role`, `path`, `source_blake3` по тексту
+  `.asm`, `canonical_blake3` по каноническим VGEN-байтам в store, число
+  инструкций и генов);
+- `final_summary`, `audit`, `counters`, `replay` (сводка журнала и курсор,
+  `next_seq`), `state_hash`;
+- `runtime` (`elapsed_ms`) — единственное недетерминированное поле; при
+  `--no-timing` оно отсутствует, поэтому весь файл побайтово воспроизводим.
+  Без `--no-timing` детерминированная часть (всё, кроме `runtime`) также
+  побайтово/семантически совпадает на повторных запусках.
+
+Манифест пишется только после успешной проверки `balanced`; ошибка записи
+(например, несуществующий каталог) возвращает ненулевой код выхода.
+`--report-json` не поддерживается вместе с `--bench`.
+
+```sh
+cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json \
+  --report-json out/genesis.json --no-timing
+```
+
 ## Тесты
 
 `cargo test -p vitagene-headless` — юнит-тесты парсинга аргументов, сценария
-JSON, авто-размера bench-мира и малого прогона, плюс интеграционные
-`tests/cli.rs` (запуск собранного бинарника): побайтовый детерминизм вывода
-для `--seed 42 --ticks 100 --cells 8` (16 живых клеток, 8 рождений, баланс
-0/0), ненулевые коды ошибок, сценарии `genesis_phototroph`/`dark_starvation`,
-малый `--bench`, `--help`/`--version`.
+JSON (включая `light_gradient`/`light_cycle`/`nutrient_patches`), авто-размера
+bench-мира, малого прогона и равенства суммарной массы S2 patchy/uniform
+контроля, плюс интеграционные `tests/cli.rs` (запуск собранного бинарника):
+побайтовый детерминизм вывода для `--seed 42 --ticks 100 --cells 8` (16 живых
+клеток, 8 рождений, баланс 0/0), ненулевые коды ошибок, сценарии
+`genesis_phototroph`/`dark_starvation`, короткие прогоны S1–S3, побайтовый
+детерминизм `--report-json` (с `--no-timing` и сравнение детерминированной
+части с `runtime`), совпадение `state_hash` манифеста со stdout, ошибка
+плохого пути отчёта, `--report-json -`, малый `--bench`,
+`--help`/`--version`.
 
 Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md)
 (раздел 12), [docs/08-roadmap-and-quality.md](../../docs/08-roadmap-and-quality.md).

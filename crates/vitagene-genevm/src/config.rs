@@ -20,6 +20,63 @@ pub const DEFAULT_TRACE_CAPACITY: usize = 256;
 /// energy and are added as-is.
 pub const U_RAW: i32 = 256;
 
+/// Default VM cost of an opcode in `u` units (`1u = U_RAW = 256 raw`).
+///
+/// This is the mapping used by [`VmConfig::default`] (ADR-0007, docs/04 §4.5):
+/// simple ALU/logic/control/`INC`/`DEC` are 1u; `MUL`, `LOAD`, `STORE`,
+/// `SENSE` and most action/metabolic/regulatory instructions are 2u; `DIV`,
+/// `GRADIENT`, `DIGEST`, `PUNCTURE`, `EXCHANGE`, `INTEGRATE` are 3u; `SCAN`
+/// is 4u. Unknown opcodes use [`VmConfig::fault_cost`] (1u by default).
+pub const fn default_opcode_cost_u(opcode: Opcode) -> u16 {
+    match opcode {
+        Opcode::Add
+        | Opcode::Sub
+        | Opcode::Min
+        | Opcode::Max
+        | Opcode::Cmp
+        | Opcode::And
+        | Opcode::Or
+        | Opcode::Not
+        | Opcode::Jmp
+        | Opcode::Jeq
+        | Opcode::Jne
+        | Opcode::Jlt
+        | Opcode::Jge
+        | Opcode::Skip
+        | Opcode::Halt
+        | Opcode::Inc
+        | Opcode::Dec => 1,
+        Opcode::Mul
+        | Opcode::Load
+        | Opcode::Store
+        | Opcode::Sense
+        | Opcode::Move
+        | Opcode::Rotate
+        | Opcode::Thrust
+        | Opcode::Absorb
+        | Opcode::Synthesize
+        | Opcode::Convert
+        | Opcode::Emit
+        | Opcode::Receive
+        | Opcode::Attach
+        | Opcode::Detach
+        | Opcode::Transfer
+        | Opcode::Replicate
+        | Opcode::Divide
+        | Opcode::Express
+        | Opcode::Silence
+        | Opcode::Repair
+        | Opcode::Reinforce => 2,
+        Opcode::Div
+        | Opcode::Gradient
+        | Opcode::Digest
+        | Opcode::Puncture
+        | Opcode::Exchange
+        | Opcode::Integrate => 3,
+        Opcode::Scan => 4,
+    }
+}
+
 /// Configuration for [`crate::GeneVm`].
 ///
 /// All fuel costs are Q16.16 fixed-point energy values on the `u` scale
@@ -57,69 +114,20 @@ impl Default for VmConfig {
             costs: [0; 64],
             trace_capacity: DEFAULT_TRACE_CAPACITY,
         };
-        let one = U_RAW;
-        let two = 2 * U_RAW;
-        let three = 3 * U_RAW;
-        let four = 4 * U_RAW;
-        for (op, cost) in [
-            // Simple arithmetic and bitwise logic: 1u.
-            (Opcode::Add, one),
-            (Opcode::Sub, one),
-            (Opcode::Min, one),
-            (Opcode::Max, one),
-            (Opcode::Cmp, one),
-            (Opcode::And, one),
-            (Opcode::Or, one),
-            (Opcode::Not, one),
-            // Control flow: 1u.
-            (Opcode::Jmp, one),
-            (Opcode::Jeq, one),
-            (Opcode::Jne, one),
-            (Opcode::Jlt, one),
-            (Opcode::Jge, one),
-            (Opcode::Skip, one),
-            (Opcode::Halt, one),
-            // More expensive arithmetic and memory accesses.
-            (Opcode::Mul, two),
-            (Opcode::Div, three),
-            (Opcode::Load, two),
-            (Opcode::Store, two),
-            (Opcode::Inc, one),
-            (Opcode::Dec, one),
-            // Perception: SENSE 2u, GRADIENT 3u, SCAN 4u.
-            (Opcode::Sense, two),
-            (Opcode::Gradient, three),
-            (Opcode::Scan, four),
-            // Actions (VM instruction cost only; physical costs are separate).
-            (Opcode::Move, two),
-            (Opcode::Rotate, two),
-            (Opcode::Thrust, two),
-            (Opcode::Absorb, two),
-            (Opcode::Synthesize, two),
-            (Opcode::Convert, two),
-            (Opcode::Emit, two),
-            (Opcode::Receive, two),
-            (Opcode::Attach, two),
-            (Opcode::Detach, two),
-            (Opcode::Transfer, two),
-            (Opcode::Replicate, two),
-            (Opcode::Divide, two),
-            (Opcode::Express, two),
-            (Opcode::Silence, two),
-            (Opcode::Repair, two),
-            (Opcode::Reinforce, two),
-            (Opcode::Digest, three),
-            (Opcode::Puncture, three),
-            (Opcode::Exchange, three),
-            (Opcode::Integrate, three),
-        ] {
-            config.costs[op.as_u8() as usize] = cost;
+        for opcode in Opcode::ALL {
+            config.costs[opcode.as_u8() as usize] = default_opcode_cost_u(opcode) as i32 * U_RAW;
         }
         config
     }
 }
 
 impl VmConfig {
+    /// Raw fuel cost of executing a defined opcode (convenience alias for
+    /// [`VmConfig::instruction_cost`]).
+    pub fn opcode_cost_for(&self, opcode: Opcode) -> i32 {
+        self.instruction_cost(Some(opcode))
+    }
+
     /// Fuel cost of executing a defined opcode (non-negative).
     ///
     /// Unknown opcode words use [`VmConfig::fault_cost`] (1u by default).

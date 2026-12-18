@@ -15,6 +15,8 @@ use vitagene_protocol::{BranchId, WorldId};
 use vitagene_world::{FieldChannel, WorldConfig};
 
 const G0_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
+const G1_ASM: &str = include_str!("../../../genomes/reference/g1_dark_response.asm");
+const G2_ASM: &str = include_str!("../../../genomes/reference/g2_detritivore.asm");
 const IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 
 fn idle_sim(mut config: SimConfig) -> Simulation {
@@ -737,4 +739,392 @@ fn library_is_deterministic_with_populated_pending_state_hashes() {
     assert_eq!(a.state_hash(), b.state_hash());
     // Different construction paths with identical state (from_asm twice) agree.
     assert_eq!(a.state_hash_hex(), b.state_hash_hex());
+}
+
+#[test]
+fn g1_under_light_grows_and_divides_with_closed_audit() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    let mut sim = Simulation::from_asm(config, G1_ASM).expect("G1 assembles and builds");
+    let genomes = sim.genomes();
+    let first = genomes.iter().next().map(|(_, g)| g).unwrap();
+    assert_eq!(first.instruction_count(), 12);
+    assert_eq!(first.genes.len(), 3);
+    let initial_energy = sim.cells().iter().next().expect("founder cell").energy_raw;
+    for _ in 0..160 {
+        step_checked(&mut sim);
+    }
+    assert!(
+        sim.counters().births >= 1,
+        "G1 must divide under full light; counters={:?}",
+        sim.counters()
+    );
+    assert!(sim.cells().len() >= 2);
+    assert!(sim.counters().deaths == 0);
+    assert!(sim.audit().external_energy_input_raw > 0);
+    assert!(sim.audit().cell_free_energy_raw >= i64::from(initial_energy));
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn g1_darkness_saves_energy_and_survives_longer_than_g0() {
+    let dark = SimConfig {
+        initial_cells: 1,
+        light_uniform_raw: 0,
+        nutrients_uniform_raw: 0,
+        ..SimConfig::default()
+    };
+
+    let mut g0 = Simulation::from_asm(dark.clone(), G0_ASM).expect("G0 builds");
+    let mut g0_death = None;
+    for _ in 0..600 {
+        step_checked(&mut g0);
+        if g0.cells().is_empty() {
+            g0_death = g0.counters().last_death_tick;
+            break;
+        }
+    }
+    let g0_death = g0_death.expect("G0 starves in darkness");
+    let g0_vm_spent = g0.counters().vm_energy_spent_raw;
+
+    let mut g1 = Simulation::from_asm(dark, G1_ASM).expect("G1 builds");
+    let mut g1_death = None;
+    for _ in 0..600 {
+        step_checked(&mut g1);
+        if g1.cells().is_empty() {
+            g1_death = g1.counters().last_death_tick;
+            break;
+        }
+    }
+    let g1_death = g1_death.expect("G1 starves in darkness");
+    let g1_vm_spent = g1.counters().vm_energy_spent_raw;
+
+    assert!(
+        g1_death > Tick(g0_death.get() + 100),
+        "G1 should idle far longer than G0: g0_death={g0_death:?} g1_death={g1_death:?}"
+    );
+    assert!(
+        g1_vm_spent < g0_vm_spent,
+        "G1 should spend less VM energy: g0={g0_vm_spent} g1={g1_vm_spent}"
+    );
+    assert!(g0.audit().balanced && g1.audit().balanced);
+    assert_eq!(g1.audit().matter_residual_raw, 0);
+    assert_eq!(g1.audit().energy_residual_raw, 0);
+}
+
+#[test]
+fn g1_dim_light_branch_idles_without_reactions() {
+    let mut config = SimConfig::default();
+    config.initial_cells = 1;
+    config.light_uniform_raw = 6_554; // 0.1: promoter active, body threshold 0.25 not met
+    config.nutrients_uniform_raw = 0;
+    let mut sim = Simulation::from_asm(config, G1_ASM).expect("G1 builds");
+    for _ in 0..30 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.counters().metabolic_applied, 0);
+    assert_eq!(sim.audit().external_energy_input_raw, 0);
+    assert_eq!(sim.cells().len(), 1);
+    assert!(sim.counters().vm_energy_spent_raw > 0);
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn g2_detritivore_gains_energy_with_detritus_and_dies_without() {
+    let fed_config = SimConfig {
+        initial_cells: 1,
+        light_uniform_raw: 0,
+        nutrients_uniform_raw: 0,
+        initial_detritus_raw_per_cell: 64 * 65_536,
+        ..SimConfig::default()
+    };
+    let mut fed = Simulation::from_asm(fed_config.clone(), G2_ASM).expect("G2 builds");
+    let first = fed.genomes().iter().next().map(|(_, g)| g).unwrap();
+    assert_eq!(first.instruction_count(), 4);
+    assert_eq!(first.genes.len(), 2);
+    let start_energy = fed.cells().iter().next().unwrap().energy_raw;
+    let start_detritus: i64 = fed.organic_detritus().iter().sum();
+    for _ in 0..200 {
+        step_checked(&mut fed);
+    }
+    let fed_cell = fed.cells().iter().next().expect("G2 survives on detritus");
+    assert_eq!(fed.counters().deaths, 0);
+    assert!(
+        fed_cell.energy_raw > start_energy,
+        "G2 must gain energy from detritus: start={start_energy} now={}",
+        fed_cell.energy_raw
+    );
+    assert!(fed.counters().metabolic_applied >= 30);
+    let end_detritus: i64 = fed.organic_detritus().iter().sum();
+    assert!(end_detritus < start_detritus, "digestion consumed local D");
+    assert_eq!(fed.audit().external_energy_input_raw, 0);
+    assert!(fed.audit().balanced);
+
+    let starved_config = SimConfig {
+        initial_detritus_raw_per_cell: 0,
+        ..fed_config
+    };
+    let mut starved = Simulation::from_asm(starved_config, G2_ASM).expect("G2 builds");
+    for _ in 0..200 {
+        step_checked(&mut starved);
+    }
+    assert_eq!(starved.cells().len(), 0, "G2 dies without detritus");
+    assert_eq!(starved.counters().deaths, 1);
+    assert_eq!(starved.counters().metabolic_applied, 0);
+    assert!(starved.audit().balanced);
+}
+
+#[test]
+fn light_gradient_pattern_is_exact_deterministic_and_audit_closes() {
+    let gradient = LightGradient {
+        min_raw: 0,
+        max_raw: 65_536,
+        axis: LightAxis::X,
+    };
+    let config = SimConfig {
+        initial_cells: 1,
+        world: WorldConfig::new(5, 3, Fx::ONE).with_chunk_size(2),
+        light_gradient: Some(gradient),
+        ..SimConfig::default()
+    };
+    let mut a = g0_sim(config.clone());
+    let mut b = g0_sim(config);
+    for y in 0..3 {
+        for x in 0..5 {
+            let expected = (x as i32) * 16_384;
+            let actual = a.world().get_field(FieldChannel::Light, x, y).raw();
+            assert_eq!(actual, expected, "gradient at ({x},{y})");
+            assert_eq!(
+                actual,
+                light_gradient_raw_at(&gradient, 5, 3, x, y),
+                "gradient helper at ({x},{y})"
+            );
+        }
+    }
+    step_checked(&mut a);
+    step_checked(&mut b);
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.world().get_field(FieldChannel::Light, 0, 0).raw(), 0);
+    assert_eq!(a.world().get_field(FieldChannel::Light, 4, 2).raw(), 65_536);
+
+    // Y-axis gradient endpoints and midpoint.
+    let y_gradient = LightGradient {
+        min_raw: 6_554,
+        max_raw: 65_536,
+        axis: LightAxis::Y,
+    };
+    assert_eq!(light_gradient_raw_at(&y_gradient, 4, 5, 0, 0), 6_554);
+    assert_eq!(light_gradient_raw_at(&y_gradient, 4, 5, 0, 4), 65_536);
+    assert_eq!(light_gradient_raw_at(&y_gradient, 4, 5, 0, 2), 36_045);
+
+    // Short G0 run with a gradient in the default-sized world stays balanced.
+    let mut run_config = SimConfig {
+        light_gradient: Some(gradient),
+        ..SimConfig::default()
+    };
+    run_config.initial_cells = 8;
+    let mut sim = g0_sim(run_config);
+    for _ in 0..30 {
+        step_checked(&mut sim);
+    }
+    assert!(sim.audit().balanced);
+    assert_eq!(sim.audit().matter_residual_raw, 0);
+    assert_eq!(sim.audit().energy_residual_raw, 0);
+}
+
+#[test]
+fn nutrient_patch_pattern_is_exact_deterministic_and_audit_closes() {
+    let pattern = NutrientPatchPattern {
+        seed: 123,
+        count: 4,
+        radius: 4,
+        inside_raw: 64 * 65_536,
+        outside_raw: 2 * 65_536,
+    };
+    let config = SimConfig {
+        initial_cells: 1,
+        world: WorldConfig::new(64, 64, Fx::ONE).with_chunk_size(16),
+        light_uniform_raw: 0,
+        nutrients_uniform_raw: 0,
+        nutrient_patches: Some(pattern),
+        ..SimConfig::default()
+    };
+    let a = idle_sim(config.clone());
+    let b = idle_sim(config);
+    let centers = nutrient_patch_centers(&pattern, 64, 64);
+    assert_eq!(centers.len(), 4);
+    for &(cx, cy) in &centers {
+        assert_eq!(
+            a.world().get_field(FieldChannel::Nutrients, cx, cy).raw(),
+            pattern.inside_raw,
+            "center ({cx},{cy}) is inside a patch"
+        );
+    }
+    let mut inside_cells = 0usize;
+    let mut outside_sample = None;
+    for y in 0..64 {
+        for x in 0..64 {
+            let in_patch = centers.iter().any(|&(cx, cy)| {
+                let dx = i64::from(x) - i64::from(cx);
+                let dy = i64::from(y) - i64::from(cy);
+                dx * dx + dy * dy <= i64::from(pattern.radius) * i64::from(pattern.radius)
+            });
+            let value = a.world().get_field(FieldChannel::Nutrients, x, y).raw();
+            if in_patch {
+                assert_eq!(value, pattern.inside_raw);
+                inside_cells += 1;
+            } else {
+                assert_eq!(value, pattern.outside_raw);
+                outside_sample.get_or_insert((x, y));
+            }
+        }
+    }
+    assert!(inside_cells > 0);
+    assert!(outside_sample.is_some());
+    assert_eq!(a.state_hash(), b.state_hash());
+
+    // Short G0 run with patchy nutrients stays balanced.
+    let run_config = SimConfig {
+        initial_cells: 8,
+        nutrient_patches: Some(NutrientPatchPattern {
+            seed: 7,
+            count: 8,
+            radius: 4,
+            inside_raw: 64 * 65_536,
+            outside_raw: 2 * 65_536,
+        }),
+        ..SimConfig::default()
+    };
+    let mut sim = g0_sim(run_config);
+    for _ in 0..60 {
+        step_checked(&mut sim);
+    }
+    assert!(sim.audit().balanced);
+    assert_eq!(sim.audit().matter_residual_raw, 0);
+    assert_eq!(sim.audit().energy_residual_raw, 0);
+}
+
+#[test]
+fn light_cycle_pattern_is_exact_at_ticks_deterministic_and_audit_closes() {
+    let cycle = LightCycle {
+        period_ticks: 12,
+        on_ticks: 8,
+        on_level_raw: 65_536,
+        off_level_raw: 0,
+    };
+    let config = SimConfig {
+        initial_cells: 1,
+        world: WorldConfig::new(8, 8, Fx::ONE).with_chunk_size(4),
+        light_cycle: Some(cycle),
+        ..SimConfig::default()
+    };
+    let mut a = idle_sim(config.clone());
+    let mut b = idle_sim(config);
+    assert_eq!(cycle.level_raw_at(Tick(0)), 65_536);
+    assert_eq!(cycle.level_raw_at(Tick(7)), 65_536);
+    assert_eq!(cycle.level_raw_at(Tick(8)), 0);
+    assert_eq!(cycle.level_raw_at(Tick(11)), 0);
+    assert_eq!(cycle.level_raw_at(Tick(12)), 65_536);
+
+    for tick in 1..=24u64 {
+        step_checked(&mut a);
+        step_checked(&mut b);
+        let expected = if tick % 12 < 8 { 65_536 } else { 0 };
+        for &(x, y) in &[(0u32, 0u32), (3, 5), (7, 7)] {
+            assert_eq!(
+                a.world().get_field(FieldChannel::Light, x, y).raw(),
+                expected,
+                "light cycle at tick {tick} cell ({x},{y})"
+            );
+        }
+    }
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert!(a.audit().balanced);
+
+    // Short G0 run across bright/dark phases with default-sized world.
+    let run_config = SimConfig {
+        initial_cells: 8,
+        light_cycle: Some(LightCycle {
+            period_ticks: 12,
+            on_ticks: 8,
+            on_level_raw: 65_536,
+            off_level_raw: 0,
+        }),
+        ..SimConfig::default()
+    };
+    let mut sim = g0_sim(run_config);
+    for tick in 1..=48u64 {
+        step_checked(&mut sim);
+        let expected = if tick % 12 < 8 { 65_536 } else { 0 };
+        assert_eq!(
+            sim.world().get_field(FieldChannel::Light, 0, 0).raw(),
+            expected
+        );
+    }
+    assert!(sim.audit().balanced);
+    assert_eq!(sim.audit().matter_residual_raw, 0);
+    assert_eq!(sim.audit().energy_residual_raw, 0);
+}
+
+#[test]
+fn config_validation_rejects_bad_patterns() {
+    let mut cfg = SimConfig::default();
+    cfg.light_gradient = Some(LightGradient {
+        min_raw: 0,
+        max_raw: 70_000,
+        axis: LightAxis::X,
+    });
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SimConfig::default();
+    cfg.light_cycle = Some(LightCycle {
+        period_ticks: 0,
+        on_ticks: 0,
+        on_level_raw: 0,
+        off_level_raw: 0,
+    });
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SimConfig::default();
+    cfg.light_cycle = Some(LightCycle {
+        period_ticks: 10,
+        on_ticks: 11,
+        on_level_raw: 65_536,
+        off_level_raw: 0,
+    });
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SimConfig::default();
+    cfg.light_gradient = Some(LightGradient {
+        min_raw: 0,
+        max_raw: 65_536,
+        axis: LightAxis::X,
+    });
+    cfg.light_cycle = Some(LightCycle {
+        period_ticks: 10,
+        on_ticks: 5,
+        on_level_raw: 65_536,
+        off_level_raw: 0,
+    });
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SimConfig::default();
+    cfg.nutrient_patches = Some(NutrientPatchPattern {
+        seed: 1,
+        count: 0,
+        radius: 4,
+        inside_raw: 65_536,
+        outside_raw: 0,
+    });
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SimConfig::default();
+    cfg.nutrient_patches = Some(NutrientPatchPattern {
+        seed: 1,
+        count: 1,
+        radius: 4,
+        inside_raw: 65_536,
+        outside_raw: -1,
+    });
+    assert!(cfg.validate().is_err());
 }

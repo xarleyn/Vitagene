@@ -5166,10 +5166,14 @@ version = "0.1.0"
 name = "vitagene-headless"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "serde",
  "serde_json",
+ "tempfile",
  "vitagene-cell",
  "vitagene-core",
+ "vitagene-genome",
+ "vitagene-protocol",
  "vitagene-scheduler",
  "vitagene-world",
 ]

@@ -48,7 +48,8 @@ pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, Wo
 pub use config::{
     CadenceConfig, DEFAULT_INITIAL_CELLS, DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS,
     DEFAULT_NUTRIENTS_RAW, DEFAULT_SPACING_RAW, DEFAULT_WORLD_CELLS, EVOLUTION_TICK_HZ,
-    LIGHT_FULL_RAW, SimConfig, SimConfigError,
+    LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient, NUTRIENT_PATCH_STREAM,
+    NutrientPatchPattern, SimConfig, SimConfigError, light_gradient_raw_at, nutrient_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;

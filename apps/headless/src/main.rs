@@ -10,21 +10,27 @@
 //! vitagene-headless [--seed <u64>] [--ticks <u64>] [--cells <u32>]
 //!                   [--width <u32>] [--height <u32>] [--max-cells <u32>]
 //!                   [--genome <path>] [--scenario <json>]
-//!                   [--summary-every <ticks>] [--bench]
+//!                   [--summary-every <ticks>] [--report-json <path|->]
+//!                   [--no-timing] [--bench]
 //! ```
 //!
 //! Defaults: scenario-less Genesis-like world (`SimConfig::default`), 8
 //! founder cells, 120 ticks (2 seconds at 60 Hz), 60-tick summary cadence,
 //! genome `genomes/reference/g0_phototroph.asm`.
 
+mod manifest;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use manifest::{ManifestMeta, RuntimeInfo, build_run_manifest, manifest_to_json};
 use serde::Deserialize;
 use vitagene_cell::{CellConfig, units::u_raw};
 use vitagene_core::{Fx, Tick};
-use vitagene_scheduler::{SimConfig, SimSummary, Simulation};
+use vitagene_scheduler::{
+    LightAxis, LightCycle, LightGradient, NutrientPatchPattern, SimConfig, SimSummary, Simulation,
+};
 use vitagene_world::WorldConfig;
 
 /// Default founder genome path (relative to the repository root / CWD).
@@ -57,6 +63,8 @@ struct CliArgs {
     genome: Option<String>,
     scenario: Option<String>,
     summary_every: Option<u64>,
+    report_json: Option<String>,
+    no_timing: bool,
     bench: bool,
     help: bool,
     version: bool,
@@ -123,6 +131,10 @@ where
                 let value = parse_value(&mut iter, "--summary-every")?;
                 args.summary_every = Some(parse_u64_flag(&value, "--summary-every")?);
             }
+            "--report-json" => {
+                args.report_json = Some(parse_value(&mut iter, "--report-json")?);
+            }
+            "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
             "--help" | "-h" => args.help = true,
             "--version" | "-V" => args.version = true,
@@ -140,6 +152,8 @@ where
 #[serde(deny_unknown_fields)]
 struct ScenarioFile {
     name: Option<String>,
+    description: Option<String>,
+    seeds_planned: Option<Vec<u64>>,
     genome: Option<String>,
     seed: Option<u64>,
     ticks: Option<u64>,
@@ -152,7 +166,10 @@ struct ScenarioFile {
     founder_spacing_q16: Option<i32>,
     light_q16: Option<i32>,
     light_gradient_q16: Option<i32>,
+    light_gradient: Option<LightGradientFile>,
+    light_cycle: Option<LightCycleFile>,
     nutrients_q16: Option<i32>,
+    nutrient_patches: Option<NutrientPatchesFile>,
     toxins_q16: Option<i32>,
     temperature_q16: Option<i32>,
     initial_fuel_raw: Option<i64>,
@@ -160,6 +177,40 @@ struct ScenarioFile {
     mutation_enabled: Option<bool>,
     mutation_rate_ppm: Option<u32>,
     summary_every: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GradientAxisFile {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LightGradientFile {
+    min_q16: i32,
+    max_q16: i32,
+    axis: GradientAxisFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NutrientPatchesFile {
+    seed: Option<u64>,
+    count: u32,
+    radius: u32,
+    inside_q16: i32,
+    outside_q16: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LightCycleFile {
+    period_ticks: u64,
+    on_ticks: u64,
+    on_level_q16: i32,
+    off_level_q16: i32,
 }
 
 /// Applies scenario field overrides to `config`.
@@ -195,8 +246,35 @@ fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
     if let Some(gradient) = scenario.light_gradient_q16 {
         config.light_gradient_raw_per_cell = gradient;
     }
+    if let Some(gradient) = &scenario.light_gradient {
+        config.light_gradient = Some(LightGradient {
+            min_raw: gradient.min_q16,
+            max_raw: gradient.max_q16,
+            axis: match gradient.axis {
+                GradientAxisFile::X => LightAxis::X,
+                GradientAxisFile::Y => LightAxis::Y,
+            },
+        });
+    }
+    if let Some(cycle) = &scenario.light_cycle {
+        config.light_cycle = Some(LightCycle {
+            period_ticks: cycle.period_ticks,
+            on_ticks: cycle.on_ticks,
+            on_level_raw: cycle.on_level_q16,
+            off_level_raw: cycle.off_level_q16,
+        });
+    }
     if let Some(nutrients) = scenario.nutrients_q16 {
         config.nutrients_uniform_raw = nutrients;
+    }
+    if let Some(patches) = &scenario.nutrient_patches {
+        config.nutrient_patches = Some(NutrientPatchPattern {
+            seed: patches.seed.unwrap_or(config.seed),
+            count: patches.count,
+            radius: patches.radius,
+            inside_raw: patches.inside_q16,
+            outside_raw: patches.outside_q16,
+        });
     }
     if let Some(toxins) = scenario.toxins_q16 {
         config.toxins_uniform_raw = toxins;
@@ -453,6 +531,7 @@ fn config_spacing_raw(sim: &Simulation) -> i32 {
 }
 
 fn run_normal(args: &CliArgs) -> Result<(), String> {
+    let run_started = Instant::now();
     // Optional scenario JSON.
     let (scenario, scenario_dir): (Option<ScenarioFile>, Option<PathBuf>) =
         if let Some(path) = args.scenario.as_deref() {
@@ -566,6 +645,38 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             summary.energy_residual_raw
         ));
     }
+    if let Some(report_path) = args.report_json.as_deref() {
+        let runtime = if args.no_timing {
+            None
+        } else {
+            Some(RuntimeInfo {
+                elapsed_ms: u64::try_from(run_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            })
+        };
+        let scenario_meta = scenario.as_ref();
+        let genome_path_text = genome_path.display().to_string();
+        let meta = ManifestMeta {
+            scenario_name,
+            scenario_path: args.scenario.as_deref(),
+            description: scenario_meta.and_then(|value| value.description.as_deref()),
+            seeds_planned: scenario_meta
+                .and_then(|value| value.seeds_planned.as_deref())
+                .unwrap_or(&[]),
+            ticks,
+            summary_every,
+            genome_path: &genome_path_text,
+            genome_source: &genome_source,
+        };
+        let manifest = build_run_manifest(&sim, &meta, runtime);
+        let json = manifest_to_json(&manifest)?;
+        if report_path == "-" {
+            println!("\n{json}");
+        } else {
+            std::fs::write(report_path, json.as_bytes()).map_err(|error| {
+                format!("failed to write report manifest `{report_path}`: {error}")
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -579,6 +690,9 @@ fn run(args: CliArgs) -> Result<(), String> {
         return Ok(());
     }
     if args.bench {
+        if args.report_json.is_some() {
+            return Err("--report-json is not supported with --bench".to_owned());
+        }
         run_bench(&args)
     } else {
         run_normal(&args)
@@ -602,6 +716,8 @@ OPTIONS:\n\
   --genome <path>         founder genome assembly (default genomes/reference/g0_phototroph.asm)\n\
   --scenario <json>       scenario JSON applied on top of defaults (CLI overrides)\n\
   --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
+  --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
+  --no-timing             omit the non-deterministic runtime block from --report-json\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
   --version, -V           print version\n\
@@ -654,6 +770,9 @@ mod tests {
                 "s.json",
                 "--summary-every",
                 "5",
+                "--report-json",
+                "out.json",
+                "--no-timing",
                 "--bench",
             ]
             .into_iter()
@@ -672,6 +791,8 @@ mod tests {
                 genome: Some("g.asm".to_owned()),
                 scenario: Some("s.json".to_owned()),
                 summary_every: Some(5),
+                report_json: Some("out.json".to_owned()),
+                no_timing: true,
                 bench: true,
                 help: false,
                 version: false,
@@ -714,6 +835,37 @@ mod tests {
         config.validate().unwrap();
         let bad = serde_json::from_str::<ScenarioFile>(r#"{"unknown_field": 1}"#);
         assert!(bad.is_err());
+
+        let patterned: ScenarioFile = serde_json::from_str(
+            r#"{
+                "name": "patterns",
+                "seeds_planned": [1, 2],
+                "light_gradient": {"min_q16": 6554, "max_q16": 65536, "axis": "x"},
+                "nutrient_patches": {"count": 2, "radius": 3, "inside_q16": 4194304, "outside_q16": 131072},
+                "light_cycle": {"period_ticks": 12, "on_ticks": 8, "on_level_q16": 65536, "off_level_q16": 0},
+                "seed": 77
+            }"#,
+        )
+        .unwrap();
+        let mut config = SimConfig::default();
+        apply_scenario(&mut config, &patterned);
+        assert_eq!(
+            config.light_gradient,
+            Some(LightGradient {
+                min_raw: 6554,
+                max_raw: 65536,
+                axis: LightAxis::X
+            })
+        );
+        let patches = config.nutrient_patches.unwrap();
+        assert_eq!(patches.seed, 77);
+        assert_eq!(patches.count, 2);
+        let cycle = config.light_cycle.unwrap();
+        assert_eq!(cycle.period_ticks, 12);
+        assert_eq!(cycle.level_raw_at(Tick(8)), 0);
+        assert!(config.validate().is_err(), "gradient + cycle conflict");
+        config.light_gradient = None;
+        config.validate().unwrap();
     }
 
     #[test]
@@ -743,5 +895,52 @@ mod tests {
             ..CliArgs::default()
         };
         run(args).unwrap();
+    }
+
+    #[test]
+    fn s2_uniform_control_scenario_has_equal_total_nutrient_mass() {
+        let patchy: ScenarioFile =
+            serde_json::from_str(include_str!("../../../scenarios/s2_patchy_nutrients.json"))
+                .unwrap();
+        let uniform: ScenarioFile =
+            serde_json::from_str(include_str!("../../../scenarios/s2_uniform_control.json"))
+                .unwrap();
+        let mut patchy_config = SimConfig::default();
+        apply_scenario(&mut patchy_config, &patchy);
+        patchy_config.validate().unwrap();
+        let mut uniform_config = SimConfig::default();
+        apply_scenario(&mut uniform_config, &uniform);
+        uniform_config.validate().unwrap();
+        assert_eq!(patchy_config.world.width_cells, 512);
+        assert_eq!(patchy_config.world.height_cells, 512);
+
+        let pattern = patchy_config.nutrient_patches.unwrap();
+        let width = patchy_config.world.width_cells;
+        let height = patchy_config.world.height_cells;
+        let mut grid = vec![false; (width * height) as usize];
+        for (cx, cy) in vitagene_scheduler::nutrient_patch_centers(&pattern, width, height) {
+            let r = i64::from(pattern.radius);
+            let y0 = (i64::from(cy) - r).max(0) as u32;
+            let y1 = (i64::from(cy) + r).min(i64::from(height) - 1) as u32;
+            let x0 = (i64::from(cx) - r).max(0) as u32;
+            let x1 = (i64::from(cx) + r).min(i64::from(width) - 1) as u32;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let dx = i64::from(x) - i64::from(cx);
+                    let dy = i64::from(y) - i64::from(cy);
+                    if dx * dx + dy * dy <= r * r {
+                        grid[(y * width + x) as usize] = true;
+                    }
+                }
+            }
+        }
+        let inside = grid.iter().filter(|value| **value).count() as i64;
+        let cells = i64::from(width) * i64::from(height);
+        let patchy_total = inside * i64::from(pattern.inside_raw)
+            + (cells - inside) * i64::from(pattern.outside_raw);
+        let uniform_total = cells * i64::from(uniform_config.nutrients_uniform_raw);
+        assert_eq!(inside, 5_654);
+        assert_eq!(patchy_total, uniform_total);
+        assert_eq!(patchy_total, 57_333_252_096);
     }
 }

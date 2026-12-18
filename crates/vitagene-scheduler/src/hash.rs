@@ -225,7 +225,43 @@ impl Simulation {
         put_fx(&mut h, cfg.initial_spacing);
         put_i32(&mut h, cfg.light_uniform_raw);
         put_i32(&mut h, cfg.light_gradient_raw_per_cell);
+        match cfg.light_gradient {
+            Some(gradient) => {
+                put_u8(&mut h, 1);
+                put_i32(&mut h, gradient.min_raw);
+                put_i32(&mut h, gradient.max_raw);
+                put_u8(
+                    &mut h,
+                    match gradient.axis {
+                        crate::config::LightAxis::X => 0,
+                        crate::config::LightAxis::Y => 1,
+                    },
+                );
+            }
+            None => put_u8(&mut h, 0),
+        }
+        match cfg.light_cycle {
+            Some(cycle) => {
+                put_u8(&mut h, 1);
+                put_u64(&mut h, cycle.period_ticks);
+                put_u64(&mut h, cycle.on_ticks);
+                put_i32(&mut h, cycle.on_level_raw);
+                put_i32(&mut h, cycle.off_level_raw);
+            }
+            None => put_u8(&mut h, 0),
+        }
         put_i32(&mut h, cfg.nutrients_uniform_raw);
+        match cfg.nutrient_patches {
+            Some(patches) => {
+                put_u8(&mut h, 1);
+                put_u64(&mut h, patches.seed);
+                put_u32(&mut h, patches.count);
+                put_u32(&mut h, patches.radius);
+                put_i32(&mut h, patches.inside_raw);
+                put_i32(&mut h, patches.outside_raw);
+            }
+            None => put_u8(&mut h, 0),
+        }
         put_i32(&mut h, cfg.toxins_uniform_raw);
         put_i32(&mut h, cfg.temperature_uniform_raw);
         put_i64(&mut h, cfg.initial_fuel_raw_per_cell);

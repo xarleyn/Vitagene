@@ -11,7 +11,9 @@
 
 - `SimConfig` — `world: WorldConfig`, `seed`, `initial_cells`, `max_cells`,
   `initial_spacing`, `light_uniform_raw`, `light_gradient_raw_per_cell`,
-  `nutrients_uniform_raw`, `toxins_uniform_raw`, `temperature_uniform_raw`,
+  `light_gradient: Option<LightGradient>`, `light_cycle: Option<LightCycle>`,
+  `nutrients_uniform_raw`, `nutrient_patches: Option<NutrientPatchPattern>`,
+  `toxins_uniform_raw`, `temperature_uniform_raw`,
   `initial_fuel_raw_per_cell`, `initial_detritus_raw_per_cell`, `chemistry:
   ChemistryConfig`, `cadence: CadenceConfig`, `cell: CellConfig`, `metabolism:
   MetabolismConfig`, `vm: VmConfig` (в `Default` `trace_capacity = 0` для
@@ -20,6 +22,17 @@
   Genesis-подобный мир 32×32 поля (1 wu), 8 стартовых клеток, свет 1.0,
   нутриенты 24q на поле-ячейку, `max_cells = 4096`. `SimConfig::validate() ->
   Result<(), SimConfigError>`.
+- Детерминированные паттерны полей (целые/Fx, без float):
+  `LightGradient { min_raw, max_raw, axis: LightAxis::{X,Y} }` +
+  `light_gradient_raw_at(...)` (точные концы, целочисленная интерполяция по
+  `dimension-1`); `NutrientPatchPattern { seed, count, radius, inside_raw,
+  outside_raw }` + `nutrient_patch_centers(...)` (PCG32-поток
+  `NUTRIENT_PATCH_STREAM`, диски в поле-ячейках без заворачивания);
+  `LightCycle { period_ticks, on_ticks, on_level_raw, off_level_raw }` +
+  `LightCycle::level_raw_at(tick)` (фаза `tick % period_ticks < on_ticks`;
+  поле `Light` переустанавливается равномерно каждый базовый тик). Паттерны
+  входят в `state_hash` и digest генезиса; взаимоисключимые световые паттерны
+  отклоняются `SimConfigError::ConflictingLightPatterns`.
 - `CadenceConfig` — `base_hz` (60), `environment_hz` (20), `perception_hz`
   (30, обязан совпадать с `genevm_hz`), `genevm_hz` (30), `metabolism_hz` (10),
   `physics_hz` (60, обязан совпадать с `base_hz`), `evolution_hz` (30),
@@ -256,12 +269,18 @@ cargo test -p vitagene-scheduler
 cargo clippy -p vitagene-scheduler --all-targets -- -D warnings
 ```
 
-Тесты (19): тик 0, расписание и границы 1/2/3/6/60, детерминизм и различие
+Тесты (31, включая 4 host-теста `SimHost` и 3 теста действий; API `SimHost`
+не менялся): тик 0, расписание и границы 1/2/3/6/60, детерминизм и различие
 seed, сохранение энергии VM без двойного списания, первое деление G0 за 100
 тиков с аудитом на каждом тике, деление 8 клеток к тику 100, мутация +
 линия, смерть от голода и явное убийство с возвратом ресурсов, конфликт двух
 клеток за одну поле-ячейку, диффузия химии на 20 Гц, roundtrip `SimFrameV1`,
-валидация конфига, `spawn_cell_at`, маппинг сенсоров, хеш с pending-стеком.
+валидация конфига, `spawn_cell_at`, маппинг сенсоров, хеш с pending-стеком;
+эталонные G1/G2: деление G1 при свете, экономия энергии и выживание G1 в
+темноте дольше G0, тусклая ветка G1 без реакций, набор энергии G2 на
+детрите и гибель без него; паттерны S1–S3: точные значения градиента,
+пятен и светового цикла в выбранных ячейках/тиках, детерминизм хеша,
+короткие прогоны с закрытым аудитом и отклонение некорректных паттернов.
 
 Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
 [ADR-0002](../../docs/adr/0002-headless-deterministic-simulation.md),

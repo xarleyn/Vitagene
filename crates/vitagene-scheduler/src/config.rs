@@ -7,7 +7,7 @@ use vitagene_cell::CellConfig;
 use vitagene_chemistry::{ChemistryConfig, ChemistryError};
 use vitagene_core::{
     BASE_TICK_HZ, ENVIRONMENT_TICK_HZ, Fx, GENEVM_TICK_HZ, METABOLISM_TICK_HZ, PERCEPTION_TICK_HZ,
-    PHYSICS_TICK_HZ, STATISTICS_TICK_HZ, Tick,
+    PHYSICS_TICK_HZ, Pcg32, STATISTICS_TICK_HZ, Tick,
 };
 use vitagene_evolution::{EvolutionError, OffspringConfig};
 use vitagene_genevm::VmConfig;
@@ -31,6 +31,125 @@ pub const DEFAULT_WORLD_CELLS: u32 = 32;
 pub const DEFAULT_MAX_CELLS: u32 = 4_096;
 /// Default initial cell count (Genesis-like small world).
 pub const DEFAULT_INITIAL_CELLS: u32 = 8;
+/// PCG32 stream selector used to place deterministic nutrient patch centers.
+pub const NUTRIENT_PATCH_STREAM: u64 = 0x4e50_4154_4348_0001;
+
+/// Axis along which a deterministic linear light gradient is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightAxis {
+    /// Gradient increases with field column `x`.
+    X,
+    /// Gradient increases with field row `y`.
+    Y,
+}
+
+/// Deterministic linear light gradient across the initial field
+/// (`0..=65536` raw Q16.16, inclusive endpoints).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightGradient {
+    /// Light value at coordinate 0 (raw Q16.16 `0..=65536`).
+    pub min_raw: i32,
+    /// Light value at the last coordinate along `axis` (raw Q16.16).
+    pub max_raw: i32,
+    /// Gradient axis (X or Y field cells).
+    pub axis: LightAxis,
+}
+
+/// Deterministic scattered nutrient patches on the initial field.
+///
+/// Centers are drawn with `Pcg32::new(seed, NUTRIENT_PATCH_STREAM)` using
+/// `next_bounded_u32(width)` then `next_bounded_u32(height)` per patch. A
+/// field cell belongs to a patch when `dx*dx + dy*dy <= radius*radius`
+/// (grid-cell distance without wrapping).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NutrientPatchPattern {
+    /// Seed for deterministic patch center placement.
+    pub seed: u64,
+    /// Number of patches.
+    pub count: u32,
+    /// Patch radius in field cells (inclusive).
+    pub radius: u32,
+    /// Nutrients value inside any patch (raw Q16.16 q per field cell).
+    pub inside_raw: i32,
+    /// Nutrients background value outside every patch (raw Q16.16 q).
+    pub outside_raw: i32,
+}
+
+/// Deterministic periodic light schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightCycle {
+    /// Cycle period in base ticks.
+    pub period_ticks: u64,
+    /// Number of bright ticks at the start of each period.
+    pub on_ticks: u64,
+    /// Light level on bright ticks (raw Q16.16 `0..=65536`).
+    pub on_level_raw: i32,
+    /// Light level on dark ticks (raw Q16.16 `0..=65536`).
+    pub off_level_raw: i32,
+}
+
+impl LightCycle {
+    /// Returns the light level at `tick` for this schedule.
+    ///
+    /// Phase is `tick % period_ticks`; ticks with phase `< on_ticks` are
+    /// bright, the rest are dark. Tick 0 is bright when `on_ticks > 0`.
+    pub const fn level_raw_at(&self, tick: Tick) -> i32 {
+        if self.period_ticks == 0 {
+            return self.off_level_raw;
+        }
+        if tick.get() % self.period_ticks < self.on_ticks {
+            self.on_level_raw
+        } else {
+            self.off_level_raw
+        }
+    }
+}
+
+/// Returns the raw Q16.16 light level of `gradient` at field cell `(x, y)`.
+///
+/// Endpoints are exact (`min_raw` at coordinate 0, `max_raw` at the last
+/// coordinate). Intermediate cells use deterministic integer interpolation
+/// over `dimension - 1`; the result is clamped to `0..=65536`.
+pub fn light_gradient_raw_at(
+    gradient: &LightGradient,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+) -> i32 {
+    let (coord, max_index) = match gradient.axis {
+        LightAxis::X => (x, width.saturating_sub(1)),
+        LightAxis::Y => (y, height.saturating_sub(1)),
+    };
+    if max_index == 0 {
+        return gradient.min_raw.clamp(0, LIGHT_FULL_RAW);
+    }
+    let span = i64::from(gradient.max_raw) - i64::from(gradient.min_raw);
+    let delta = span * i64::from(coord) / i64::from(max_index);
+    let raw = i64::from(gradient.min_raw) + delta;
+    raw.clamp(0, i64::from(LIGHT_FULL_RAW)) as i32
+}
+
+/// Generates the deterministic patch centers for `pattern` in row-major draw
+/// order (all X,Y pairs are returned even if patches overlap).
+pub fn nutrient_patch_centers(
+    pattern: &NutrientPatchPattern,
+    width: u32,
+    height: u32,
+) -> Vec<(u32, u32)> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let mut rng = Pcg32::new(pattern.seed, NUTRIENT_PATCH_STREAM);
+    let count = pattern.count as usize;
+    let mut centers = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = rng.next_bounded_u32(width);
+        let y = rng.next_bounded_u32(height);
+        centers.push((x, y));
+    }
+    centers
+}
 
 /// Subsystem cadences in Hz relative to [`CadenceConfig::base_hz`].
 ///
@@ -150,8 +269,16 @@ pub struct SimConfig {
     pub light_uniform_raw: i32,
     /// Optional per-column light gradient in raw Q16.16 per field cell along X.
     pub light_gradient_raw_per_cell: i32,
+    /// Optional deterministic linear light gradient over the initial field.
+    /// Takes precedence over `light_uniform_raw`/`light_gradient_raw_per_cell`.
+    pub light_gradient: Option<LightGradient>,
+    /// Optional deterministic periodic light schedule applied every base tick.
+    /// Takes precedence over all other light field initialization.
+    pub light_cycle: Option<LightCycle>,
     /// Uniform initial Nutrients field value in raw Q16.16 q per field cell.
     pub nutrients_uniform_raw: i32,
+    /// Optional deterministic nutrient patches (overrides the uniform field).
+    pub nutrient_patches: Option<NutrientPatchPattern>,
     /// Uniform initial Toxins field value in raw Q16.16 q per field cell.
     pub toxins_uniform_raw: i32,
     /// Uniform initial Temperature field value (not part of matter/energy audit).
@@ -202,7 +329,10 @@ impl Default for SimConfig {
             initial_spacing: Fx::from_raw(DEFAULT_SPACING_RAW),
             light_uniform_raw: DEFAULT_LIGHT_RAW,
             light_gradient_raw_per_cell: 0,
+            light_gradient: None,
+            light_cycle: None,
             nutrients_uniform_raw: DEFAULT_NUTRIENTS_RAW,
+            nutrient_patches: None,
             toxins_uniform_raw: 0,
             temperature_uniform_raw: 0,
             initial_fuel_raw_per_cell: 0,
@@ -237,6 +367,37 @@ impl SimConfig {
         }
         if !(0..=LIGHT_FULL_RAW).contains(&self.light_uniform_raw) {
             return Err(SimConfigError::InvalidLight(self.light_uniform_raw));
+        }
+        if let Some(gradient) = &self.light_gradient {
+            if !(0..=LIGHT_FULL_RAW).contains(&gradient.min_raw)
+                || !(0..=LIGHT_FULL_RAW).contains(&gradient.max_raw)
+            {
+                return Err(SimConfigError::InvalidLightGradient);
+            }
+            if self.light_gradient_raw_per_cell != 0 || self.light_cycle.is_some() {
+                return Err(SimConfigError::ConflictingLightPatterns);
+            }
+        }
+        if let Some(cycle) = &self.light_cycle {
+            if cycle.period_ticks == 0 || cycle.on_ticks > cycle.period_ticks {
+                return Err(SimConfigError::InvalidLightCycle);
+            }
+            if !(0..=LIGHT_FULL_RAW).contains(&cycle.on_level_raw)
+                || !(0..=LIGHT_FULL_RAW).contains(&cycle.off_level_raw)
+            {
+                return Err(SimConfigError::InvalidLightCycle);
+            }
+            if self.light_gradient_raw_per_cell != 0 {
+                return Err(SimConfigError::ConflictingLightPatterns);
+            }
+        }
+        if let Some(patches) = &self.nutrient_patches
+            && (patches.count == 0
+                || patches.radius == 0
+                || patches.inside_raw < 0
+                || patches.outside_raw < 0)
+        {
+            return Err(SimConfigError::InvalidNutrientPatchPattern);
         }
         if self.nutrients_uniform_raw < 0 {
             return Err(SimConfigError::NegativeFieldValue("nutrients_uniform_raw"));
@@ -314,6 +475,21 @@ pub enum SimConfigError {
     /// Uniform light must be within Q16.16 `[0, 1]`.
     #[error("light_uniform_raw {0} must be in 0..=65536")]
     InvalidLight(i32),
+    /// A linear light gradient endpoint was outside Q16.16 `[0, 1]`.
+    #[error("light gradient endpoints must be in 0..=65536")]
+    InvalidLightGradient,
+    /// A periodic light cycle had a zero period, `on_ticks > period`, or an
+    /// out-of-range level.
+    #[error("light cycle requires period > 0, on_ticks <= period, and levels in 0..=65536")]
+    InvalidLightCycle,
+    /// More than one light pattern was configured (gradient, per-cell
+    /// gradient, or cycle).
+    #[error("light_gradient, light_gradient_raw_per_cell and light_cycle are mutually exclusive")]
+    ConflictingLightPatterns,
+    /// Nutrient patch pattern requires count > 0, radius > 0 and
+    /// non-negative inside/outside values.
+    #[error("nutrient patches require count > 0, radius > 0 and non-negative levels")]
+    InvalidNutrientPatchPattern,
     /// Field/organic initial value was negative.
     #[error("initial value {0} must be non-negative")]
     NegativeFieldValue(&'static str),

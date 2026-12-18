@@ -1,0 +1,32 @@
+{
+  "name": "s2_patchy_nutrients",
+  "description": "S2 patchy nutrients: 32 deterministic patches radius 8 cells, 64q inside / 2q outside; G0.",
+  "seeds_planned": [2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031],
+  "genome": "../genomes/reference/g0_phototroph.asm",
+  "seed": 2000,
+  "ticks": 36000,
+  "initial_cells": 256,
+  "max_cells": 4096,
+  "world_width_cells": 512,
+  "world_height_cells": 512,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 262144,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 131072,
+  "nutrient_patches": {
+    "seed": 2000,
+    "count": 32,
+    "radius": 8,
+    "inside_q16": 4194304,
+    "outside_q16": 131072
+  },
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 600
+}

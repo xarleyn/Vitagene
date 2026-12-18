@@ -10,5 +10,11 @@ vitagene-core = { path = "../../crates/vitagene-core" }
 vitagene-scheduler = { path = "../../crates/vitagene-scheduler" }
 vitagene-world = { path = "../../crates/vitagene-world" }
 vitagene-cell = { path = "../../crates/vitagene-cell" }
+vitagene-genome = { path = "../../crates/vitagene-genome" }
+vitagene-protocol = { path = "../../crates/vitagene-protocol" }
+blake3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -15,6 +15,8 @@
 //! * [`GeneVm`]: tick execution (`run_tick`), single-stepping
 //!   (`step_instruction`), breakpoints (`Breakpoint`, `BreakCondition`),
 //!   and bounded tracing (`TraceBuffer`, `TraceEvent`).
+//! * [`conformance`]: deterministic ISA v1 conformance harness with
+//!   hard-coded normative fixtures and an explicit `SpecGap` status.
 //!
 //! # Execution model
 //!
@@ -47,6 +49,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod conformance;
 pub mod inputs;
 pub mod state;
 pub mod trace;
@@ -54,7 +57,11 @@ pub mod vm;
 
 pub use config::{
     DEFAULT_INSTRUCTIONS_PER_TICK, DEFAULT_MAX_ACTIONS_PER_TICK, DEFAULT_TRACE_CAPACITY, U_RAW,
-    VmConfig,
+    VmConfig, default_opcode_cost_u,
+};
+pub use conformance::{
+    ConformanceCase, ConformanceReport, ConformanceRow, ConformanceStatus, ConformanceSummary,
+    conformance_cases, run_case, run_conformance,
 };
 pub use inputs::{ActionIntent, CellActions, SenseInputs};
 pub use state::{CmpFlags, Epigenome, FaultKind, NO_GENE, VmState};
