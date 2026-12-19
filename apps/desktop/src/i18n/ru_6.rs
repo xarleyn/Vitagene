@@ -1166,21 +1166,15 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ("statusbar.idle", "ПРОСТОЙ"),
     (
         "statusbar.right",
-        "СОСТОЯНИЕ {} · СКОРОСТЬ {}/{} · TICK {} · КАДР {} · ЦЕЛЬ {} Hz · {} · РАЗРЫВЫ {} (ОБЪЕДИНЕНО {}) · УСТАРЕЛО {} · КАДРОВ {} · КЛЕТОК {} · ВИДИМО {} · СВЯЗЕЙ {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} мс",
+        "TICK {} · КАДР {} · ЦЕЛЬ {} Hz · {} · РАЗРЫВЫ {} (ОБЪЕДИНЕНО {}) · УСТАРЕЛО {} · КАДРОВ {} · КЛЕТОК {} · ВИДИМО {} · СВЯЗЕЙ {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} мс",
     ),
     ("statusbar.source", "{} {} · SIMBRIDGE · SimFrameV1 FULL{}"),
     ("statusbar.fallback", " · РЕЗЕРВ"),
     ("viewport.visible_lod", "{} {} · LOD N {} / M {} / F {}"),
     ("viewport.visual_palette", "{} {} {} · палитра v{}"),
     ("timeline.waiting_summary", "ОЖИДАНИЕ СВОДКИ SimFrameV1…"),
-    (
-        "timeline.summary",
-        "TICK {} · КЛЕТОК {} · СВЯЗЕЙ {} · ПОЛЕВЫХ ТАЙЛОВ {} · α {} · СКОРОСТЬ {} · {}",
-    ),
-    (
-        "timeline.summary_no_frame",
-        "TICK {} · КАДРА ЕЩЁ НЕТ · СКОРОСТЬ {} · {}",
-    ),
+    ("timeline.summary", "ПОЛЕВЫХ ТАЙЛОВ {} · α {} · СКОРОСТЬ {}"),
+    ("timeline.summary_no_frame", "КАДРА ЕЩЁ НЕТ"),
     (
         "inspector.omitted.value",
         "Регистры/трасса VM, ресурсы, сенсоры, организм",

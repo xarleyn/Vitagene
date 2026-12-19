@@ -17,48 +17,27 @@ impl DesktopRuntime {
         } else {
             tr(self.ui.language, "timeline.play")
         };
-        let speed_label = format_speed(status.speed_numerator, status.speed_denominator);
         let summary = self.summary_history.back();
         let lang = self.ui.language;
-        let state_label = Self::status_state_label(lang, status);
         let dev_mode = self.ui.visual.dev_mode;
-        let summary_text = summary
-            .map(|sample| {
-                if dev_mode {
+        let speed_label = format_speed(status.speed_numerator, status.speed_denominator);
+        let summary_text = if dev_mode {
+            summary
+                .map(|sample| {
                     tr_fmt(
                         lang,
                         "timeline.summary",
                         &[
-                            &sample.tick.to_string(),
-                            &fmt_count(sample.cell_count as usize),
-                            &fmt_count(sample.bond_count as usize),
                             &sample.field_tile_count.to_string(),
                             &format!("{:.2}", hud.alpha),
                             &speed_label,
-                            &state_label,
                         ],
                     )
-                } else {
-                    tr_fmt(
-                        lang,
-                        "timeline.summary_game",
-                        &[
-                            &sample.tick.to_string(),
-                            &fmt_count(sample.cell_count as usize),
-                            &fmt_count(sample.bond_count as usize),
-                            &speed_label,
-                            &state_label,
-                        ],
-                    )
-                }
-            })
-            .unwrap_or_else(|| {
-                tr_fmt(
-                    lang,
-                    "timeline.summary_no_frame",
-                    &[&status.tick.to_string(), &speed_label, &state_label],
-                )
-            });
+                })
+                .unwrap_or_else(|| tr(lang, "timeline.summary_no_frame"))
+        } else {
+            tr(lang, "timeline.summary_game")
+        };
 
         let speed_buttons: Vec<Stateful<Div>> = SPEED_PRESETS
             .iter()

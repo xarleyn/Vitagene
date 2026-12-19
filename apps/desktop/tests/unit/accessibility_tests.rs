@@ -15,7 +15,7 @@ use crate::ui_session::{InspectorSection, Overlay, PanelId};
 use gpui::private::serde_json::{self, Value};
 use gpui::{
     Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
-    VisualTestContext,
+    VisualTestContext, size,
 };
 use std::collections::BTreeSet;
 
@@ -869,6 +869,97 @@ fn accessibility_game_view_hides_protocol_jargon_and_dev_mode_restores_details()
 }
 
 #[test]
+fn accessibility_status_bar_owns_single_canonical_telemetry_block() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        let tree = draw_tree(&view, cx);
+        let telemetry =
+            find_by_element_id(&tree, "statusbar-telemetry").expect("statusbar telemetry node");
+        assert_eq!(node_role(telemetry), "Group");
+        let label = node_label(telemetry);
+        assert!(label.contains("TICK"), "telemetry: {label}");
+        assert!(
+            label.contains("CELLS") || label.contains("КЛЕТКИ"),
+            "telemetry: {label}"
+        );
+        assert!(
+            label.contains("FPS") || label.contains("IDLE") || label.contains("ПРОСТОЙ"),
+            "telemetry: {label}"
+        );
+        for duplicate in ["STATE", "PAUSED", "LOD", "CPU", "FRAME SUMMARY"] {
+            assert!(
+                !label.contains(duplicate),
+                "status telemetry must not duplicate {duplicate}: {label}"
+            );
+        }
+
+        let state =
+            find_by_element_id(&tree, "statusbar-state").expect("statusbar state indicator node");
+        assert_eq!(node_role(state), "Group");
+        let state_label = node_label(state);
+        assert!(
+            state_label.contains("PAUSED") || state_label.contains("ПАУЗА"),
+            "state indicator: {state_label}"
+        );
+        assert!(!state_label.contains("TICK") && !state_label.contains("CELLS"));
+        let exact_state_nodes = nodes(&tree)
+            .values()
+            .filter(|node| node_label(node) == state_label)
+            .count();
+        assert_eq!(
+            exact_state_nodes, 1,
+            "exactly one visible state indicator node"
+        );
+        let tick_nodes = nodes(&tree)
+            .values()
+            .filter(|node| node_label(node).contains("TICK "))
+            .count();
+        assert_eq!(tick_nodes, 1, "TICK appears only in statusbar telemetry");
+
+        let bar_bounds = cx.debug_bounds("status-bar").expect("status bar bounds");
+        let telemetry_bounds = cx
+            .debug_bounds("statusbar-telemetry")
+            .expect("statusbar telemetry bounds");
+        assert!(
+            bar_bounds.size.width >= px(1000.0),
+            "1024 px window status bar width: {:?}",
+            bar_bounds.size.width
+        );
+        assert!(telemetry_bounds.origin.x >= bar_bounds.origin.x);
+        assert!(
+            telemetry_bounds.origin.x + telemetry_bounds.size.width
+                <= bar_bounds.origin.x + bar_bounds.size.width + px(0.5),
+            "telemetry must fit inside the status bar: telemetry={telemetry_bounds:?} bar={bar_bounds:?}"
+        );
+        assert!(
+            telemetry_bounds.size.width > px(80.0),
+            "telemetry must not collapse/truncate: {telemetry_bounds:?}"
+        );
+
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.set_language(Language::Ru);
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        assert_game_view_tree_clean(&tree, Language::Ru);
+        let telemetry = find_by_element_id(&tree, "statusbar-telemetry").expect("ru telemetry");
+        let label = node_label(telemetry);
+        assert!(
+            label.contains("TICK") && label.contains("КЛЕТКИ"),
+            "{label}"
+        );
+        let live = find_by_element_id(&tree, "a11y-live-status").expect("ru live status");
+        let live_label = node_label(live);
+        assert!(
+            !live_label.contains("TICK") && !live_label.contains("КЛЕТКИ"),
+            "live announcement must stay concise: {live_label}"
+        );
+    });
+}
+
+#[test]
 fn accessibility_live_status_announcements_cover_states_gap_trace_intervention_breakpoint() {
     // Pure composer covers every required status channel and is non-color.
     let input = LiveStatusInput {
@@ -931,6 +1022,10 @@ fn accessibility_live_status_announcements_cover_states_gap_trace_intervention_b
         let live = find_by_element_id(&tree, "a11y-live-status").expect("live status");
         let label = node_label(live);
         assert!(label.contains("Simulation state"));
+        assert!(
+            !label.contains("TICK") && !label.contains("CELLS") && !label.contains("FPS"),
+            "live status must not repeat per-frame telemetry: {label}"
+        );
         // Real desktop status bar reflects the injected FrameGap / intervention
         // state on the next frame.
         cx.update(|_, app| {
@@ -957,6 +1052,10 @@ fn accessibility_live_status_announcements_cover_states_gap_trace_intervention_b
         assert!(label.contains("Trace dropped"), "label: {label}");
         assert!(label.contains("Breakpoint #4"), "label: {label}");
         assert!(label.contains("cell 77"), "label: {label}");
+        assert!(
+            !label.contains("TICK") && !label.contains("CELLS") && !label.contains("FPS"),
+            "live status must stay concise after events: {label}"
+        );
     });
 }
 

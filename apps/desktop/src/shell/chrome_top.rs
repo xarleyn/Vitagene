@@ -9,66 +9,8 @@ impl DesktopRuntime {
     pub(crate) fn top_bar(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.ui.language;
         let status = &hud.status;
-        let state_visual = Self::state_visual_for(lang, status);
         let dev_mode = self.ui.visual.dev_mode;
-        let source_visual = Self::source_visual_for_mode(lang, dev_mode, status);
         let mode = self.active_mode();
-        let mut state_chip = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(rgb(state_visual.color))
-            .bg(rgb(0x0A131D))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(state_visual.color))
-                    .child(state_visual.glyph),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(state_visual.color))
-                    .child(format!(
-                        "{} · {}",
-                        tr(lang, "top.state"),
-                        state_visual.label
-                    )),
-            );
-        if state_visual.dashed {
-            state_chip = state_chip.border_dashed();
-        }
-        let mut source_chip = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(rgb(source_visual.border))
-            .bg(rgb(source_visual.bg))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(source_visual.color))
-                    .child(source_visual.glyph),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(source_visual.color))
-                    .child(source_visual.text.clone()),
-            );
-        if source_visual.dashed {
-            source_chip = source_chip.border_dashed();
-        }
         let world_hex = status
             .world_id
             .map(|id| short_hex(&id.to_hex(), 8))
@@ -100,22 +42,14 @@ impl DesktopRuntime {
                     )
                     .child(div().text_xs().text_color(rgb(MUTED)).child("//"))
                     .child(div().text_sm().text_color(rgb(TEXT)).child(format!(
-                        "{} {} · {} {} · {} {} · {} {}",
+                        "{} {} · {} {} · {} {}",
                         tr(lang, "top.world"),
                         world_hex,
                         tr(lang, "top.epoch"),
                         status.world_epoch.unwrap_or(0),
-                        tr(lang, "top.tick"),
-                        status.tick,
                         tr(lang, "top.mode"),
                         mode.canonical_name(),
-                    )))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(tr(lang, "app.subtitle")),
-                    ),
+                    ))),
             )
             .child(
                 div()
@@ -171,8 +105,6 @@ impl DesktopRuntime {
                             cx.notify();
                         },
                     ))
-                    .child(state_chip)
-                    .child(source_chip)
                     .child(if dev_mode {
                         div().child(
                             div()
@@ -370,91 +302,12 @@ impl DesktopRuntime {
 
         let synthetic = Self::is_synthetic_source(&hud.status);
         let dev_mode = self.ui.visual.dev_mode;
-        let source_visual = Self::source_visual_for_mode(lang, dev_mode, &hud.status);
-        let source_line = if synthetic {
-            source_visual.text.clone()
-        } else if dev_mode {
-            format!(
-                "{} · {} · {}",
-                source_visual.glyph,
-                tr(lang, "viewport.source_live"),
-                hud.status.source_label
-            )
-        } else {
-            source_visual.text.clone()
-        };
-        let mut top_left = Self::overlay_chip()
-            .absolute()
-            .top(px(inset))
-            .left(px(inset))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_xs().text_color(rgb(CYAN)).child(tr(
-                lang,
-                if dev_mode {
-                    "viewport.title"
-                } else {
-                    "viewport.title_game"
-                },
-            )))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(source_visual.color))
-                    .child(if synthetic || !dev_mode {
-                        format!("{} {}", source_visual.glyph, source_line)
-                    } else {
-                        source_line
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(if !hud.has_frame {
-                        tr(
-                            lang,
-                            if dev_mode {
-                                "viewport.waiting"
-                            } else {
-                                "viewport.waiting_game"
-                            },
-                        )
-                    } else {
-                        format!(
-                            "{} {} · {} {} · {}",
-                            cell_count,
-                            tr(lang, "unit.cells"),
-                            bond_count,
-                            tr(lang, "unit.bonds"),
-                            if dev_mode {
-                                tr(lang, "viewport.target")
-                                    .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
-                                    .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
-                            } else {
-                                tr_fmt(
-                                    lang,
-                                    "viewport.target_game",
-                                    &[&DEFAULT_FRAME_RATE_HZ.to_string()],
-                                )
-                            }
-                        )
-                    }),
-            );
-        if synthetic {
-            top_left = top_left.border_dashed();
-        } else if hud.color_mode == CellColorMode::ObservedBehavior
-            && !self.shared.borrow().ecology.colors.is_empty()
-        {
-            top_left = top_left.child(self.ecology_panel(cx));
-        }
+        let mut critical_items: Vec<Div> = Vec::new();
         if let Some(error) = Self::bridge_error_notice_for_mode(lang, dev_mode, &hud.status) {
-            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
+            critical_items.push(div().text_xs().text_color(rgb(AMBER)).child(error));
         }
         if hud.has_frame && hud.total_cells == 0 {
-            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(tr(
+            critical_items.push(div().text_xs().text_color(rgb(AMBER)).child(tr(
                 lang,
                 if dev_mode {
                     "viewport.empty_notice"
@@ -464,7 +317,7 @@ impl DesktopRuntime {
             )));
         }
         if let Some(notice) = &self.navigation.notice {
-            top_left = top_left.child(
+            critical_items.push(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
@@ -472,18 +325,84 @@ impl DesktopRuntime {
                     .child(format!("⚠ {}", notice.text)),
             );
         }
-
-        let field_status_short = if dev_mode {
-            if hud.field_overlay.available {
-                format!("✓ {}", hud.field_overlay.status)
+        let top_left = if dev_mode {
+            let source_visual = Self::source_visual_for_mode(lang, true, &hud.status);
+            let source_line = if synthetic {
+                source_visual.text.clone()
             } else {
-                tr(lang, "viewport.field_unavailable")
+                format!(
+                    "{} · {} · {}",
+                    source_visual.glyph,
+                    tr(lang, "viewport.source_live"),
+                    hud.status.source_label
+                )
+            };
+            let mut chip = Self::overlay_chip()
+                .absolute()
+                .top(px(inset))
+                .left(px(inset))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(CYAN))
+                        .child(tr(lang, "viewport.title")),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(source_visual.color))
+                        .child(if synthetic {
+                            format!("{} {}", source_visual.glyph, source_line)
+                        } else {
+                            source_line
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(if !hud.has_frame {
+                            tr(lang, "viewport.waiting")
+                        } else {
+                            format!(
+                                "{} {} · {} {} · {}",
+                                cell_count,
+                                tr(lang, "unit.cells"),
+                                bond_count,
+                                tr(lang, "unit.bonds"),
+                                tr(lang, "viewport.target")
+                                    .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
+                                    .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
+                            )
+                        }),
+                );
+            if synthetic {
+                chip = chip.border_dashed();
+            } else if hud.color_mode == CellColorMode::ObservedBehavior
+                && !self.shared.borrow().ecology.colors.is_empty()
+            {
+                chip = chip.child(self.ecology_panel(cx));
             }
-        } else if hud.field_overlay.available {
-            format!("✓ {}", tr(lang, "viewport.field_available_game"))
+            Some(chip.children(critical_items))
+        } else if critical_items.is_empty() {
+            None
         } else {
-            tr(lang, "viewport.field_unavailable_game")
+            Some(
+                Self::overlay_chip()
+                    .absolute()
+                    .top(px(inset))
+                    .left(px(inset))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(critical_items),
+            )
         };
+
         let mut top_right = Self::overlay_chip()
             .absolute()
             .top(px(inset))
@@ -496,9 +415,15 @@ impl DesktopRuntime {
                 "{} {:.2}×",
                 tr(lang, "viewport.zoom"),
                 hud.zoom
-            )))
-            .child(div().text_xs().text_color(rgb(MUTED)).child(if dev_mode {
-                tr_fmt(
+            )));
+        if dev_mode {
+            let field_status_short = if hud.field_overlay.available {
+                format!("✓ {}", hud.field_overlay.status)
+            } else {
+                tr(lang, "viewport.field_unavailable")
+            };
+            top_right = top_right
+                .child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
                     lang,
                     "viewport.visible_lod",
                     &[
@@ -508,12 +433,8 @@ impl DesktopRuntime {
                         &mid.to_string(),
                         &far.to_string(),
                     ],
-                )
-            } else {
-                tr_fmt(lang, "viewport.visible_game", &[&visible.to_string()])
-            }))
-            .child(div().text_xs().text_color(rgb(CYAN)).child(if dev_mode {
-                tr_fmt(
+                )))
+                .child(div().text_xs().text_color(rgb(CYAN)).child(tr_fmt(
                     lang,
                     "viewport.visual_palette",
                     &[
@@ -526,47 +447,40 @@ impl DesktopRuntime {
                             CELL_PALETTE_VERSION.to_string()
                         },
                     ],
-                )
-            } else {
-                tr_fmt(
-                    lang,
-                    "viewport.visual_game",
-                    &[
-                        hud.color_mode.glyph(),
-                        &tr(lang, visual_mode_game_key(hud.color_mode)),
-                    ],
-                )
-            }))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(if hud.field_overlay.available {
-                        TEAL
-                    } else {
-                        MUTED
-                    }))
-                    .child(field_status_short),
-            );
-        if dev_mode && hud.color_mode == CellColorMode::PhenotypeNatural {
-            top_right = top_right.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(
-                        if hud.phenotype_table_mapped > 0 && hud.phenotype_table_error.is_none() {
+                )))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if hud.field_overlay.available {
                             TEAL
                         } else {
-                            AMBER
-                        },
-                    ))
-                    .child(self.phenotype_legend_line(lang)),
-            );
-            if let Some(error) = &hud.phenotype_table_error {
+                            MUTED
+                        }))
+                        .child(field_status_short),
+                );
+            if hud.color_mode == CellColorMode::PhenotypeNatural {
                 top_right = top_right.child(
                     div()
                         .text_xs()
-                        .text_color(rgb(AMBER))
-                        .child(format!("◇ {error}")),
+                        .text_color(rgb(
+                            if hud.phenotype_table_mapped > 0 && hud.phenotype_table_error.is_none()
+                            {
+                                TEAL
+                            } else {
+                                AMBER
+                            },
+                        ))
+                        .child(self.phenotype_legend_line(lang)),
                 );
+                if let Some(error) = &hud.phenotype_table_error {
+                    top_right = top_right.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(format!("◇ {error}")),
+                    );
+                }
+                }
             }
         }
         if self.ui.follow_selection
@@ -687,7 +601,7 @@ impl DesktopRuntime {
                 )
         });
 
-        let viewport = div()
+        let mut viewport = div()
             .id("world-viewport")
             .relative()
             .flex_1()
@@ -723,8 +637,11 @@ impl DesktopRuntime {
             )
             .on_scroll(cx.listener(Self::on_viewport_scroll))
             .on_pinch(cx.listener(Self::on_viewport_pinch))
-            .child(element)
-            .child(top_left)
+            .child(element);
+        if let Some(top_left) = top_left {
+            viewport = viewport.child(top_left);
+        }
+        let viewport = viewport
             .child(top_right)
             .child(bottom_left)
             .child(bottom_right)

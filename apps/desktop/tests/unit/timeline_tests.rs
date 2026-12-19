@@ -945,11 +945,48 @@ fn replay_stays_unavailable_with_metadata_only_compatibility_lines() {
 }
 
 #[test]
+fn timeline_panel_title_and_summary_avoid_status_telemetry_duplication() {
+    for language in Language::ALL {
+        let title = tr(language, "panel.timeline");
+        assert_eq!(
+            title,
+            if language == Language::En {
+                "Population"
+            } else {
+                "Популяция"
+            }
+        );
+        assert!(!title.to_uppercase().contains("FRAME SUMMARY"));
+        assert!(!title.to_uppercase().contains("SIMFRAMEV1"));
+
+        let summary = tr(language, "timeline.summary_game");
+        assert!(
+            !summary.contains("{}"),
+            "hint must be self-contained: {summary}"
+        );
+        let upper = summary.to_uppercase();
+        for duplicate in ["TICK", "CELLS", "STATE", "SPEED", "FPS", "SIMFRAMEV1"] {
+            assert!(
+                !upper.contains(duplicate),
+                "{language:?} timeline summary duplicates status telemetry {duplicate}: {summary}"
+            );
+        }
+        assert!(!tr(language, "timeline.summary_game").contains("⟦missing:"));
+    }
+    // Dev Mode keeps the technical field summary without repeating status telemetry.
+    let dev_summary = tr(Language::En, "timeline.summary");
+    assert!(dev_summary.contains("FIELD TILES"));
+    assert!(!dev_summary.contains("TICK") && !dev_summary.contains("CELLS"));
+}
+
+#[test]
 fn timeline_i18n_catalog_parity_and_labels() {
     catalog_parity_report().expect("EN/RU catalog parity");
     let mut keys: Vec<&'static str> = vec![
         "palette.action.open_timeline",
+        "panel.timeline",
         "timeline.rail",
+        "timeline.summary_game",
         "timeline.title",
         "timeline.subtitle",
         "timeline.protocol_badge",

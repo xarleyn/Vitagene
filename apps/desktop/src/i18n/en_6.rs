@@ -1093,7 +1093,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("statusbar.idle", "IDLE"),
     (
         "statusbar.right",
-        "STATE {} · SPEED {}/{} · TICK {} · FRAME {} · TARGET {} Hz · {} · GAPS {} (COALESCED {}) · STALE {} · FRAMES {} · CELLS {} · VISIBLE {} · BONDS {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} ms",
+        "TICK {} · FRAME {} · TARGET {} Hz · {} · GAPS {} (COALESCED {}) · STALE {} · FRAMES {} · CELLS {} · VISIBLE {} · BONDS {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} ms",
     ),
     ("statusbar.source", "{} {} · SIMBRIDGE · SimFrameV1 FULL{}"),
     ("statusbar.fallback", " · FALLBACK"),
@@ -1103,14 +1103,8 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "timeline.waiting_summary",
         "WAITING FOR SimFrameV1 SUMMARY…",
     ),
-    (
-        "timeline.summary",
-        "TICK {} · CELLS {} · BONDS {} · FIELD TILES {} · α {} · SPEED {} · {}",
-    ),
-    (
-        "timeline.summary_no_frame",
-        "TICK {} · NO FRAME YET · SPEED {} · {}",
-    ),
+    ("timeline.summary", "FIELD TILES {} · α {} · SPEED {}"),
+    ("timeline.summary_no_frame", "NO FRAME YET"),
     (
         "inspector.omitted.value",
         "VM registers/trace, resources, sensors, organism",

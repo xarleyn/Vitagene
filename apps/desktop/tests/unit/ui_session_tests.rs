@@ -1029,6 +1029,57 @@ fn palette_lists_session_reset_and_resize_commands_in_both_languages() {
 }
 
 #[test]
+fn desktop_1024x576_renders_canonical_status_bar_and_timeline_smoke() {
+    let mut app = TestApp::new();
+    let mut window = app.open_window_with_options(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(1024.0), px(576.0)),
+            })),
+            ..Default::default()
+        },
+        |window, cx| VitageneDesktop::new_for_test(window, cx, SimBridge::spawn_demo(4)),
+    );
+    window.update(|view, _, _| view.poll_requested = false);
+    window.draw();
+    window.update(|view, window, cx| {
+        let viewport = window.viewport_size();
+        assert!(
+            viewport.width.as_f32() >= px(1000.0).as_f32(),
+            "expected 1024-wide test window, got {viewport:?}"
+        );
+        assert!(!view.ui.visual.dev_mode, "Game View default");
+        assert!(
+            view.last_effective.timeline_height.is_some(),
+            "timeline panel remains visible at 1024x576"
+        );
+        assert!(view.last_effective.inspector_width.is_some());
+        cx.notify();
+    });
+    for language in [Language::Ru, Language::En] {
+        window.update(|view, _, cx| {
+            view.ui.set_language(language);
+            view.ui.visual.dev_mode = false;
+            cx.notify();
+        });
+        window.draw();
+    }
+    window.update(|view, _, cx| {
+        view.ui.visual.dev_mode = true;
+        cx.notify();
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        view.ui.visual.dev_mode = false;
+        cx.notify();
+    });
+    window.draw();
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
 fn adaptive_layout_wires_into_render_and_compact_window_smoke() {
     let (mut app, mut window) = open_desktop_with_session_path(None);
     window.update(|view, window, _cx| {

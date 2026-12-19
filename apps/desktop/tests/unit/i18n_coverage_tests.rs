@@ -103,6 +103,7 @@ fn ru_smoke_prose_and_render_labels_are_localized() {
         "settings.dev_mode_help",
         "palette.action.toggle_dev_mode",
         "statusbar.right_game",
+        "timeline.summary_game",
         "viewport.title_game",
         "inspector.summary.game_hidden",
         "onboarding.game.control.body",
@@ -196,6 +197,43 @@ fn ru_smoke_prose_and_render_labels_are_localized() {
     assert!(add.detail.contains("ADD Rd, Ra, Rb"));
     assert!(add.detail.contains(&tr(Language::Ru, "help.isa.desc.add")));
     assert!(!add.detail.contains("⟦missing:"));
+}
+
+#[test]
+fn canonical_telemetry_copy_is_owned_by_status_bar_only() {
+    for language in Language::ALL {
+        let status = tr(language, "statusbar.right_game");
+        let upper_status = status.to_uppercase();
+        assert!(status.contains("TICK"));
+        assert!(upper_status.contains("CELLS") || upper_status.contains("КЛЕТКИ"));
+        assert!(!upper_status.contains("STATE"));
+        assert!(!upper_status.contains("POPULATION"));
+        assert!(!upper_status.contains("VISIBLE"));
+
+        let summary = tr(language, "timeline.summary_game");
+        assert!(!summary.contains("{}"), "{summary}");
+        let upper_summary = summary.to_uppercase();
+        for duplicate in ["TICK", "CELLS", "STATE", "SIMFRAMEV1", "FRAME SUMMARY"] {
+            assert!(
+                !upper_summary.contains(duplicate),
+                "timeline summary duplicates {duplicate}: {summary}"
+            );
+        }
+        let title = tr(language, "panel.timeline");
+        assert_eq!(
+            title,
+            if language == Language::En {
+                "Population"
+            } else {
+                "Популяция"
+            }
+        );
+    }
+    // Dev Mode technical telemetry remains available in the status bar key.
+    assert!(tr(Language::En, "statusbar.right").contains("LOD"));
+    assert!(tr(Language::En, "statusbar.right").contains("CPU"));
+    assert!(!tr(Language::En, "statusbar.right").contains("STATE"));
+    assert!(!tr(Language::En, "statusbar.right").contains("SPEED"));
 }
 
 #[test]

@@ -571,11 +571,11 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ("statusbar.source_game", "{} {}"),
     (
         "statusbar.right_game",
-        "{} · TICK {} · НАСЕЛЕНИЕ {} · ВИДИМО {} · СВЯЗИ {} · {}",
+        "TICK {} · КЛЕТКИ {} · СВЯЗИ {} · {}",
     ),
     (
         "timeline.summary_game",
-        "TICK {} · НАСЕЛЕНИЕ {} · СВЯЗИ {} · СКОРОСТЬ {} · {}",
+        "История · Ctrl+Shift+T открывает Таймлайн",
     ),
     ("viewport.title_game", "МИР"),
     ("viewport.waiting_game", "ОЖИДАНИЕ ЗАПУСКА МИРА…"),

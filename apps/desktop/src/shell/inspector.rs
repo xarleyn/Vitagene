@@ -307,9 +307,6 @@ impl DesktopRuntime {
                 lang,
                 "statusbar.right",
                 &[
-                    &Self::status_state_label(lang, status),
-                    &status.speed_numerator.to_string(),
-                    &status.speed_denominator.to_string(),
                     &status.tick.to_string(),
                     &frame_id,
                     &DEFAULT_FRAME_RATE_HZ.to_string(),
@@ -332,15 +329,34 @@ impl DesktopRuntime {
                 lang,
                 "statusbar.right_game",
                 &[
-                    &Self::status_state_label(lang, status),
                     &status.tick.to_string(),
                     &fmt_count(hud.total_cells),
-                    &fmt_count(hud.visible),
                     &fmt_count(hud.total_bonds),
                     &fps_text,
                 ],
             )
         };
+        let mut telemetry = div()
+            .id("statusbar-telemetry")
+            .debug_selector(|| "statusbar-telemetry".to_string())
+            .role(gpui::Role::Group)
+            .aria_label(right_text.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(TEXT));
+        if dev_mode {
+            telemetry = telemetry
+                .min_w(px(0.0))
+                .flex_1()
+                .justify_end()
+                .overflow_hidden()
+                .child(div().truncate().child(right_text.clone()));
+        } else {
+            telemetry = telemetry.flex_none().child(right_text.clone());
+        }
+        let telemetry = attach_tooltip(telemetry, right_text.clone());
         let focus = self.focus_indicator();
         let metrics = self.metrics();
         let live_announcement = self.a11y_live_status_text(lang, status, hud.gap_banner.as_deref());
@@ -365,6 +381,7 @@ impl DesktopRuntime {
         );
         div()
             .id("status-bar")
+            .debug_selector(|| "status-bar".to_string())
             .role(gpui::Role::Region)
             .aria_label(tr(lang, "a11y.region.status_bar"))
             .h(px(metrics.status_bar_height()))
@@ -387,9 +404,24 @@ impl DesktopRuntime {
                     .flex_none()
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(state_color))
-                            .child(state_glyph),
+                            .id("statusbar-state")
+                            .role(gpui::Role::Group)
+                            .aria_label(format!("{} {}", state_glyph, state_visual.label))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(state_color))
+                                    .child(state_glyph),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(state_color))
+                                    .child(state_visual.label.clone()),
+                            ),
                     )
                     .child(
                         div()
@@ -445,7 +477,7 @@ impl DesktopRuntime {
                             )),
                     ),
             )
-            .child(div().truncate().child(right_text))
+            .child(telemetry)
             .child(live_region)
     }
 

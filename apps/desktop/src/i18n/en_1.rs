@@ -567,13 +567,10 @@ pub(super) const EN_1: &[(&str, &str)] = &[
         "⚠ NO CONNECTION · the simulation stopped responding · last valid frame stays visible",
     ),
     ("statusbar.source_game", "{} {}"),
-    (
-        "statusbar.right_game",
-        "{} · TICK {} · POPULATION {} · VISIBLE {} · BONDS {} · {}",
-    ),
+    ("statusbar.right_game", "TICK {} · CELLS {} · BONDS {} · {}"),
     (
         "timeline.summary_game",
-        "TICK {} · POPULATION {} · BONDS {} · SPEED {} · {}",
+        "History view · Ctrl+Shift+T opens Timeline",
     ),
     ("viewport.title_game", "WORLD"),
     ("viewport.waiting_game", "WAITING FOR THE WORLD TO START…"),

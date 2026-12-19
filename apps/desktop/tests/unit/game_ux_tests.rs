@@ -1398,6 +1398,66 @@ fn desktop_dev_mode_f3_settings_and_palette_toggle_without_bridge_commands() {
 }
 
 #[test]
+fn telemetry_has_one_canonical_status_bar_block_and_no_timeline_summary_duplication() {
+    for language in Language::ALL {
+        let status_right = tr(language, "statusbar.right_game");
+        let upper_status = status_right.to_uppercase();
+        assert!(status_right.contains("{}"));
+        assert!(status_right.contains("TICK"), "{status_right}");
+        assert!(
+            status_right.contains("CELLS") || status_right.contains("КЛЕТКИ"),
+            "{status_right}"
+        );
+        for duplicate in [
+            "STATE",
+            "POPULATION",
+            "НАСЕЛЕНИЕ",
+            "VISIBLE",
+            "ВИДИМО",
+            "SPEED",
+            "LOD",
+            "CPU",
+        ] {
+            assert!(
+                !upper_status.contains(duplicate),
+                "{language:?} statusbar.right_game duplicates {duplicate}: {status_right}"
+            );
+        }
+        let summary = tr(language, "timeline.summary_game");
+        let upper_summary = summary.to_uppercase();
+        assert!(!summary.contains("{}"), "self-contained hint: {summary}");
+        for duplicate in [
+            "TICK",
+            "CELLS",
+            "STATE",
+            "FRAME SUMMARY",
+            "SIMFRAMEV1",
+            "SPEED",
+            "FPS",
+        ] {
+            assert!(
+                !upper_summary.contains(duplicate),
+                "{language:?} timeline.summary_game repeats {duplicate}: {summary}"
+            );
+        }
+        let title = tr(language, "panel.timeline");
+        assert!(
+            !title.to_uppercase().contains("FRAME SUMMARY")
+                && !title.to_uppercase().contains("SIMFRAMEV1"),
+            "timeline title must stay human-readable: {title}"
+        );
+        assert_eq!(
+            title,
+            if language == Language::En {
+                "Population"
+            } else {
+                "Популяция"
+            }
+        );
+    }
+}
+
+#[test]
 fn desktop_session_wizard_intent_and_onboarding_persist_without_bridge_commands() {
     let (mut app, mut window) = open_ux_desktop();
     window.update(|view, _window, cx| {
