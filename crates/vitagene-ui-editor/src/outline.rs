@@ -67,6 +67,31 @@ impl OutlineStrings {
     }
 }
 
+/// One visible `GENE` block with parsed header metadata for navigation UIs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineGeneEntry {
+    /// Zero-based row index in the filtered gene list.
+    pub row_index: usize,
+    /// Index into [`OutlineModel::symbols`].
+    pub symbol_index: usize,
+    /// Zero-based gene index.
+    pub gene_index: Option<usize>,
+    /// Gene name.
+    pub name: String,
+    /// Parsed `PRIORITY` attribute.
+    pub priority: Option<i16>,
+    /// Raw `COST` literal text.
+    pub cost: Option<String>,
+    /// Number of source instructions in the gene.
+    pub instruction_count: usize,
+    /// Expected compiled words for the gene.
+    pub expected_words: usize,
+    /// 1-based source line of the gene block.
+    pub line: usize,
+    /// Navigation target for the gene header.
+    pub target: OutlineTarget,
+}
+
 /// Headless Outline panel state (filter + selection).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OutlinePanelModel {
@@ -179,6 +204,46 @@ impl OutlinePanelModel {
     /// Selected symbol.
     pub fn selected_symbol(&self) -> Option<&OutlineSymbol> {
         self.outline.symbols().get(self.selected_symbol?)
+    }
+
+    /// Visible `GENE` entries matching the current query, ignoring non-gene
+    /// kind filters. Each entry carries parsed `PRIORITY`/`COST` metadata and
+    /// instruction/word counts from the outline AST.
+    pub fn visible_gene_entries(&self) -> Vec<OutlineGeneEntry> {
+        let query = self.filter.query.trim().to_lowercase();
+        self.outline
+            .symbols()
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| symbol.kind == OutlineSymbolKind::Gene)
+            .filter(|(_, symbol)| {
+                query.is_empty()
+                    || symbol.name.to_lowercase().contains(&query)
+                    || symbol.detail.to_lowercase().contains(&query)
+            })
+            .enumerate()
+            .filter_map(|(row_index, (symbol_index, symbol))| {
+                Some(OutlineGeneEntry {
+                    row_index,
+                    symbol_index,
+                    gene_index: symbol.gene_index,
+                    name: symbol.name.clone(),
+                    priority: symbol.priority,
+                    cost: symbol.cost.clone(),
+                    instruction_count: symbol.instruction_count.unwrap_or(0),
+                    expected_words: symbol.expected_words.unwrap_or(0),
+                    line: symbol.line,
+                    target: self.outline.navigate(symbol_index)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Select a symbol directly by its index in [`OutlineModel::symbols`].
+    pub fn select_symbol(&mut self, symbol_index: usize) -> Option<OutlineTarget> {
+        let target = self.outline.navigate(symbol_index)?;
+        self.selected_symbol = Some(symbol_index);
+        Some(target)
     }
 
     /// Select a visible row by row index; returns its navigation target.
@@ -353,6 +418,25 @@ impl Render for OutlinePanel {
                     | OutlineSymbolKind::DirectiveMutator => strings.directive,
                     OutlineSymbolKind::Word => strings.word,
                 };
+                let metadata = if symbol.kind == OutlineSymbolKind::Gene {
+                    let mut parts = Vec::new();
+                    if let Some(priority) = symbol.priority {
+                        parts.push(format!("PRIORITY {priority}"));
+                    }
+                    if let Some(cost) = &symbol.cost {
+                        parts.push(format!("COST {cost}"));
+                    }
+                    if let Some(count) = symbol.instruction_count {
+                        parts.push(format!("{count} insn"));
+                    }
+                    if parts.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  {}", parts.join(" · "))
+                    }
+                } else {
+                    String::new()
+                };
                 list = list.child(
                     div()
                         .h(px(OUTLINE_ROW_HEIGHT_PX))
@@ -360,7 +444,12 @@ impl Render for OutlinePanel {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(format!("{marker} {indent}{}  {}", symbol.name, kind_label)),
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(format!(
+                            "{marker} {indent}{}  {kind_label}{metadata}",
+                            symbol.name
+                        )),
                 );
             }
         }

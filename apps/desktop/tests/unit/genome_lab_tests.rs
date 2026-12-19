@@ -1114,6 +1114,103 @@ fn genome_lab_i18n_parity_and_overlay_render_and_editor_keys() {
     app.update(|cx| cx.shutdown());
 }
 
+#[test]
+fn opcode_palette_filters_by_mnemonic_operands_and_category() {
+    use crate::genome_lab_ui::{OpcodePaletteModel, opcode_category_label, opcode_tooltip};
+    use vitagene_genome::{OpcodeCategory, opcode_descriptors};
+
+    let mut palette = OpcodePaletteModel::default();
+    assert_eq!(palette.filtered_descriptors(Language::En).len(), 45);
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("default selection")
+            .mnemonic,
+        "ADD"
+    );
+
+    palette.set_query("arith");
+    let arithmetic = palette.filtered_descriptors(Language::En);
+    assert_eq!(arithmetic.len(), 6);
+    assert!(
+        arithmetic
+            .iter()
+            .all(|descriptor| descriptor.category == OpcodeCategory::Arithmetic)
+    );
+    palette.move_selection(2, Language::En);
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("selected arithmetic opcode")
+            .mnemonic,
+        "MUL"
+    );
+
+    palette.set_query("00");
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("numeric opcode filter")
+            .mnemonic,
+        "ADD"
+    );
+    palette.set_query("control jmp");
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("category + mnemonic filter")
+            .mnemonic,
+        "JMP"
+    );
+    palette.set_query("ADD Rd, Ra, Rb");
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("operand schema filter")
+            .mnemonic,
+        "ADD"
+    );
+    assert_eq!(palette.filtered_descriptors(Language::En).len(), 1);
+    palette.set_query("АРИФ");
+    assert_eq!(
+        palette.filtered_descriptors(Language::Ru).len(),
+        6,
+        "RU category search must be case-insensitive"
+    );
+    palette.set_query("no-such-opcode");
+    assert!(palette.filtered_descriptors(Language::En).is_empty());
+    assert!(palette.selected_descriptor(Language::En).is_none());
+    palette.move_selection(1, Language::En);
+    assert_eq!(palette.selected_index(), 0);
+    palette.set_query("");
+    assert_eq!(palette.filtered_descriptors(Language::Ru).len(), 45);
+    palette.select_index(999, Language::En);
+    assert_eq!(
+        palette
+            .selected_descriptor(Language::En)
+            .expect("clamped selection")
+            .mnemonic,
+        "INTEGRATE"
+    );
+
+    let add = Opcode::Add.descriptor();
+    assert_eq!(opcode_category_label(Language::En, add), "arithmetic");
+    assert_eq!(opcode_category_label(Language::Ru, add), "арифметика");
+    let tooltip = opcode_tooltip(Language::En, add);
+    assert!(tooltip.contains("ADD Rd, Ra, Rb"));
+    assert!(tooltip.contains("rd, ra, rb"));
+    assert!(tooltip.contains("arithmetic"));
+    assert!(tooltip.contains("Insert at cursor"));
+
+    // Every palette descriptor maps to a descriptor-driven, expanded template.
+    for descriptor in opcode_descriptors() {
+        let template = vitagene_genome_editor::opcode_instruction_template(descriptor);
+        assert!(template.starts_with(descriptor.mnemonic));
+        assert!(!template.contains('$'));
+        assert!(!template.contains("Rd"));
+    }
+}
+
 // Ensure the public preview type is constructible in tests for future
 // transport wiring without exposing private fields.
 #[test]

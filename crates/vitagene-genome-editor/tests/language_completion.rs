@@ -526,6 +526,36 @@ fn snippet_expansion_tab_stops_and_escaping() {
 }
 
 #[test]
+fn descriptor_driven_ready_templates_cover_all_opcodes() {
+    use vitagene_genome_editor::language::completion::opcode_instruction_template;
+    let templates: Vec<_> = opcode_descriptors()
+        .iter()
+        .map(|descriptor| (descriptor, opcode_instruction_template(descriptor)))
+        .collect();
+    assert_eq!(templates.len(), OPCODE_DESCRIPTORS.len());
+    for (descriptor, template) in &templates {
+        assert!(
+            template.starts_with(descriptor.mnemonic),
+            "{} template was {template:?}",
+            descriptor.mnemonic
+        );
+        assert!(!template.contains('$'), "unexpanded snippet: {template:?}");
+        assert!(!template.contains("Rd"), "placeholder leaked: {template:?}");
+    }
+    let by_mnemonic = |mnemonic: &str| {
+        templates
+            .iter()
+            .find(|(descriptor, _)| descriptor.mnemonic == mnemonic)
+            .map(|(_, template)| template.as_str())
+            .unwrap()
+    };
+    assert_eq!(by_mnemonic("ADD"), "ADD R0, R0, R0");
+    assert_eq!(by_mnemonic("HALT"), "HALT");
+    assert_eq!(by_mnemonic("SENSE"), "SENSE NUTRIENTS -> R0");
+    assert_eq!(by_mnemonic("LOAD"), "LOAD R0, [R0 + 0]");
+}
+
+#[test]
 fn headless_session_navigation_filtering_accept_and_cancel() {
     let (source, offset) = split_cursor("GENE Main\n    ADD R0, |\nEND\n");
     let document = EditorDocument::new(source);

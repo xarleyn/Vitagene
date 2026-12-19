@@ -382,6 +382,90 @@ async fn detached_workspace_shared_three_pane_fills_height_and_collapses_narrow(
     assert!(right(&drawer) <= right(&window_root) + 0.5);
 }
 
+#[gpui::test]
+async fn nav_genes_outline_and_opcode_palette_render_filter_and_insert(cx: &mut TestAppContext) {
+    let source = "GENE Alpha PRIORITY 5 COST 0.25\n    HALT\nEND\nGENE Beta PRIORITY 1 COST 0.5\n    HALT\nEND\n";
+    let (view, window_cx) = cx.add_window_view(|window, cx| {
+        let mut runtime = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        runtime.poll_requested = false;
+        runtime
+    });
+    view.update(window_cx, |view, cx| {
+        view.genome_lab
+            .load_assembly_source(source, true)
+            .expect("test source loads");
+        view.ui.open_overlay(Overlay::GenomeLab);
+        view.sync_lab_editor(cx);
+        cx.notify();
+    });
+    window_cx.run_until_parked();
+    window_cx.simulate_resize(size(px(1400.0), px(1000.0)));
+    window_cx.run_until_parked();
+    draw_visual(window_cx);
+
+    let nav = debug_rect(window_cx, "lab-workspace-nav");
+    let genes = debug_rect(window_cx, "lab-genes-section");
+    let opcodes = debug_rect(window_cx, "lab-opcodes-section");
+    assert!(left(&genes) >= left(&nav) - 0.5);
+    assert!(right(&genes) <= right(&nav) + 0.5);
+    assert!(left(&opcodes) >= left(&nav) - 0.5);
+    assert!(right(&opcodes) <= right(&nav) + 0.5);
+    let alpha = debug_rect(window_cx, "lab-gene-row-0");
+    let beta = debug_rect(window_cx, "lab-gene-row-1");
+    assert!(height(&alpha) >= 23.5);
+    assert!(height(&beta) >= 23.5);
+
+    // Clicking a gene row navigates the editor to that GENE line.
+    window_cx.simulate_click(beta.center(), Modifiers::none());
+    draw_visual(window_cx);
+    let selection = view.update(window_cx, |view, cx| {
+        view.lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().selection().head())
+    });
+    assert_eq!(selection, source.find("GENE Beta").unwrap());
+
+    // Filter the ISA palette and activate an opcode row with the pointer.
+    view.update(window_cx, |view, cx| {
+        view.lab_editor.opcode_palette.set_query("halt");
+        cx.notify();
+    });
+    let insert_at = source.rfind("    HALT").unwrap();
+    view.update(window_cx, |view, cx| {
+        view.set_lab_selection(
+            vitagene_genome_editor::Selection::caret(insert_at),
+            None,
+            cx,
+        );
+    });
+    draw_visual(window_cx);
+    assert!(window_cx.debug_bounds("lab-opcode-row-ADD").is_none());
+    let halt_row = debug_rect(window_cx, "lab-opcode-row-HALT");
+    window_cx.simulate_click(halt_row.center(), Modifiers::none());
+    draw_visual(window_cx);
+    let expected = format!("{}HALT{}", &source[..insert_at], &source[insert_at..]);
+    view.update(window_cx, |view, cx| {
+        assert_eq!(view.genome_lab.edit_buffer(), expected);
+        let head = view
+            .lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().selection().head());
+        assert_eq!(head, insert_at + "HALT".len());
+    });
+
+    // Narrow layout keeps the same navigation sections in the nav drawer.
+    window_cx.simulate_resize(size(px(900.0), px(820.0)));
+    window_cx.run_until_parked();
+    draw_visual(window_cx);
+    assert_narrow_collapsed(window_cx);
+    let toggle = debug_rect(window_cx, "lab-workspace-toggle-nav");
+    window_cx.simulate_click(toggle.center(), Modifiers::none());
+    draw_visual(window_cx);
+    assert_drawer_within_root(window_cx, "lab-workspace-nav-drawer");
+    assert!(window_cx.debug_bounds("lab-genes-section").is_some());
+    assert!(window_cx.debug_bounds("lab-opcodes-section").is_some());
+}
+
 #[test]
 fn workspace_layout_is_shared_and_adaptive() {
     let metrics = UiMetrics::from_percent(100);

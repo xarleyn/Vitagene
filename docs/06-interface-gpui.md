@@ -771,6 +771,20 @@ Inspector, delta/streaming (отдельный ADR), масштаб/доступ
   drawers `NAV`/`INSPECTOR` (`aria_expanded`, keyboard-only), центр остаётся
   читаемым без горизонтального overflow; overlay-карточка берёт размер от
   viewport (0.9×0.94, max 1320×920).
+- **Навигация Genome Lab (VIT-175):** левая панель 240 px содержит
+  вертикальный `GENES` outline (`OutlinePanelModel::visible_gene_entries`:
+  `GENE` имя/индекс, `PRIORITY`, `COST`, число инструкций/слов; фильтр по
+  имени; клик/Enter/стрелки переводят редактор на строку гена через
+  `reveal_outline_target_in_view_model`; в Sandbox-режиме честно
+  подсвечивается ген последнего шага/трассы только для текущего sandbox),
+  фильтруемую `OPCODES` палитру из 45 `OPCODE_DESCRIPTORS` (номер: мнемоника,
+  категория, поиск по мнемонике/операндам/описанию/категории EN/RU, подсказка
+  с операндами/кодированием; клик/Enter вставляет
+  `opcode_instruction_template` в курсор как одну undo-транзакцию, disabled
+  без документа/во время apply; `aria-selected/disabled`, listbox options,
+  focus ring, hit-area ≥24 px) и компактную секцию эталонных геномов G0..G15
+  без горизонтального wrap-ряда. Существующий Outline (`Ctrl+Shift+O`)
+  сохранён; узкие drawers рендерят те же секции.
 - `WindowOptions` (GPUI 0.3.0): `TitlebarOptions.title = "VITAGENE · GENOME
   EDITOR"`, `window_bounds` из сохранённых bounds или
   `WindowBounds::centered(None, size(px(1280), px(900)), cx)`,

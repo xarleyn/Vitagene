@@ -249,6 +249,53 @@ fn outline_panel_model_filters_selects_and_reveals() {
 }
 
 #[test]
+fn outline_panel_gene_entries_expose_priority_cost_and_filtering() {
+    let source = "\
+GENE Alpha PRIORITY 7 COST 0.25
+    HALT
+    REPAIR R0
+END
+GENE Beta COST 1.5
+    .word 0x1
+END
+";
+    let mut model = OutlinePanelModel::new(source);
+    let genes = model.visible_gene_entries();
+    assert_eq!(genes.len(), 2);
+    assert_eq!(genes[0].row_index, 0);
+    assert_eq!(genes[0].gene_index, Some(0));
+    assert_eq!(genes[0].name, "Alpha");
+    assert_eq!(genes[0].priority, Some(7));
+    assert_eq!(genes[0].cost.as_deref(), Some("0.25"));
+    assert_eq!(genes[0].instruction_count, 2);
+    assert_eq!(genes[0].expected_words, 2);
+    assert_eq!(genes[0].target.offset, offset_of(source, "GENE Alpha"));
+    assert_eq!(genes[1].name, "Beta");
+    assert_eq!(genes[1].priority, None);
+    assert_eq!(genes[1].cost.as_deref(), Some("1.5"));
+    assert_eq!(genes[1].instruction_count, 1);
+
+    // Query filter applies to gene name and header metadata.
+    model.set_query("beta");
+    let filtered = model.visible_gene_entries();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].name, "Beta");
+    model.set_query("PRIORITY 7");
+    let filtered = model.visible_gene_entries();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].name, "Alpha");
+    model.set_query("no-such-gene");
+    assert!(model.visible_gene_entries().is_empty());
+
+    // Direct symbol selection works even if the generic kind filter differs.
+    model.clear_filter();
+    model.set_kind(Some(OutlineSymbolKind::Label));
+    let target = model.select_symbol(0).expect("gene symbol target");
+    assert_eq!(target.offset, offset_of(source, "GENE Alpha"));
+    assert_eq!(model.selected_symbol_index(), Some(0));
+}
+
+#[test]
 fn folding_projection_maps_visible_rows_and_scroll() {
     let mut source = String::from("GENE Alpha\n");
     for _ in 0..30 {

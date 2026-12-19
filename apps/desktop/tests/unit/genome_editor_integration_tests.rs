@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{EntityInputHandler, Keystroke, TestApp, TestAppWindow};
+use vitagene_genome::Opcode;
 use vitagene_genome_editor::Selection;
 use vitagene_genome_editor::navigation::goto;
 use vitagene_ui_editor::{
@@ -1075,6 +1076,192 @@ fn explorer_tab_views_selection_sync_unknown_opcode_patch_undo_and_guards() {
         cx.notify();
     });
 
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn genes_outline_navigates_and_opcode_palette_inserts_at_cursor_with_undo() {
+    let (mut app, mut window) = open_main();
+    let source = "GENE Alpha PRIORITY 5 COST 0.25\n    HALT\nEND\nGENE Beta PRIORITY 1 COST 0.5\n    HALT\nEND\n";
+    load_source(&mut window, source);
+
+    let beta_offset = source.find("GENE Beta").unwrap();
+    window.update(|view, _, cx| {
+        let entries = view.lab_editor.gene_outline.visible_gene_entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "Alpha");
+        assert_eq!(entries[0].gene_index, Some(0));
+        assert_eq!(entries[0].priority, Some(5));
+        assert_eq!(entries[0].cost.as_deref(), Some("0.25"));
+        assert_eq!(entries[0].instruction_count, 1);
+        assert_eq!(entries[1].name, "Beta");
+        assert_eq!(entries[1].priority, Some(1));
+        assert_eq!(entries[1].cost.as_deref(), Some("0.5"));
+        let beta_symbol = entries[1].symbol_index;
+        view.lab_editor.set_gene_filter_query("beta");
+        let filtered = view.lab_editor.gene_outline.visible_gene_entries();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "Beta");
+        view.lab_editor_navigate_gene_symbol(beta_symbol, cx);
+    });
+    window.draw();
+    assert_eq!(editor_selection(&window).head(), beta_offset);
+    window.update(|view, _, cx| {
+        assert_eq!(view.lab_editor.selected_gene_symbol, Some(1));
+        view.lab_editor.set_gene_filter_query("");
+        assert_eq!(view.lab_editor.gene_outline.visible_gene_entries().len(), 2);
+        cx.notify();
+    });
+
+    // Opcode palette filters by mnemonic and inserts the descriptor template at
+    // the caret as one undo transaction, preserving cursor/selection.
+    let first_halt = source.find("    HALT").unwrap();
+    window.update(|view, _, cx| {
+        view.lab_editor.opcode_palette.set_query("add");
+        let selected = view
+            .lab_editor
+            .opcode_palette
+            .selected_descriptor(view.ui.language)
+            .expect("ADD descriptor");
+        assert_eq!(selected.opcode, Opcode::Add);
+        view.set_lab_selection(Selection::caret(first_halt), None, cx);
+        assert!(view.lab_editor_insert_opcode(Opcode::Add, cx));
+    });
+    window.draw();
+    let expected = format!(
+        "{}ADD R0, R0, R0{}",
+        &source[..first_halt],
+        &source[first_halt..]
+    );
+    assert_eq!(editor_source(&window), expected);
+    let caret_after_add = first_halt + "ADD R0, R0, R0".len();
+    assert_eq!(editor_selection(&window).head(), caret_after_add);
+    window.update(|view, _, _| {
+        assert_eq!(view.genome_lab.edit_buffer(), expected);
+        assert_eq!(
+            view.lab_editor.notice_detail.as_deref(),
+            Some("ADD R0, R0, R0")
+        );
+    });
+
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("ctrl-z");
+    window.draw();
+    assert_eq!(editor_source(&window), source);
+    window.simulate_keystroke("ctrl-y");
+    window.draw();
+    assert_eq!(editor_source(&window), expected);
+
+    // Selection replacement: insert HALT over a selected range in one undo.
+    window.update(|view, _, cx| {
+        view.set_lab_selection(Selection::new(first_halt, first_halt + 8), None, cx);
+        assert!(view.lab_editor_insert_opcode(Opcode::Halt, cx));
+    });
+    window.draw();
+    let replaced = format!(
+        "{}HALT{}",
+        &expected[..first_halt],
+        &expected[first_halt + 8..]
+    );
+    assert_eq!(editor_source(&window), replaced);
+    window.update(|view, _, cx| {
+        view.lab_editor.viewport.update(cx, |vp, cx| {
+            assert!(vp.model_mut().undo());
+            cx.notify();
+        });
+    });
+    window.draw();
+    assert_eq!(editor_source(&window), expected);
+
+    // Keyboard activation of the filtered palette inserts the selected template.
+    let enter = KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: gpui::Modifiers::none(),
+            key: "enter".to_string(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    let keyboard_target = expected.rfind("    HALT").unwrap();
+    window.update(|view, _, cx| {
+        view.lab_editor.opcode_palette.set_query("halt");
+        view.set_lab_selection(Selection::caret(keyboard_target), None, cx);
+        view.lab_editor_opcodes_key(&enter, cx);
+    });
+    window.draw();
+    let expected_keyboard = format!(
+        "{}HALT{}",
+        &expected[..keyboard_target],
+        &expected[keyboard_target..]
+    );
+    assert_eq!(editor_source(&window), expected_keyboard);
+
+    // Honest sandbox gene highlight: only current sandbox data, never stale.
+    window.update(|view, _, cx| {
+        assert_eq!(view.lab_sandbox_active_gene(), None);
+        view.genome_lab.set_edit_buffer(source);
+        view.sync_lab_editor(cx);
+        view.genome_lab.sandbox_start().expect("sandbox start");
+        let step = view.genome_lab.sandbox_step().expect("sandbox step");
+        let expected_gene = step.outcome.executed.then_some(step.outcome.gene);
+        assert_eq!(view.lab_sandbox_active_gene(), expected_gene);
+        view.genome_lab
+            .set_edit_buffer("GENE Main\n    HALT\nEND\n");
+        assert_eq!(view.lab_sandbox_active_gene(), None);
+    });
+
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn opcode_filter_input_accepts_keyboard_typing_and_enter() {
+    let (mut app, mut window) = open_main();
+    load_source(&mut window, VALID_ASM);
+    let insert_at = VALID_ASM.find("    HALT").unwrap();
+    window.update(|view, window, cx| {
+        view.set_lab_selection(Selection::caret(insert_at), None, cx);
+        let input = view.lab_editor.opcode_filter_input.clone();
+        input.update(cx, |input, cx| input.focus_self(window, cx));
+    });
+    window.draw();
+    window.simulate_input("halt");
+    window.draw();
+    window.update(|view, _, _| {
+        assert_eq!(view.lab_editor.opcode_palette.query(), "halt");
+        assert_eq!(
+            view.lab_editor
+                .opcode_palette
+                .selected_descriptor(view.ui.language)
+                .expect("filtered HALT")
+                .mnemonic,
+            "HALT"
+        );
+    });
+    window.simulate_keystroke("enter");
+    window.draw();
+    let expected = format!("{}HALT{}", &VALID_ASM[..insert_at], &VALID_ASM[insert_at..]);
+    assert_eq!(editor_source(&window), expected);
+    window.update(|view, _, _| {
+        assert_eq!(view.genome_lab.edit_buffer(), expected);
+    });
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn opcode_palette_is_disabled_without_a_draft() {
+    let (mut app, mut window) = open_main();
+    window.update(|view, _, cx| {
+        assert!(!view.lab_editor_can_insert_opcode());
+        assert!(!view.lab_editor_insert_opcode(Opcode::Halt, cx));
+        assert_eq!(view.lab_editor.notice_key, Some("lab.opcodes.unavailable"));
+        assert!(view.genome_lab.draft().is_none());
+        assert!(!view.genome_lab.is_dirty());
+    });
+    window.draw();
     drop(window);
     app.update(|cx| cx.shutdown());
 }

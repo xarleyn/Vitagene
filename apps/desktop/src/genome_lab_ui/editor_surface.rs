@@ -38,7 +38,7 @@ use vitagene_ui_editor::{
 };
 
 /// Maximum characters accepted by an inline prompt field.
-const MAX_LAB_INPUT_CHARS: usize = 512;
+pub(super) const MAX_LAB_INPUT_CHARS: usize = 512;
 /// Minimum viewport height in logical pixels inside the Genome Lab editor
 /// center; the live height is `flex_1` and grows to fill the workspace.
 pub(crate) const LAB_EDITOR_VIEWPORT_HEIGHT_PX: f32 = 420.0;
@@ -89,6 +89,8 @@ pub(crate) enum LabInputId {
     FindQuery,
     FindReplace,
     GoToLine,
+    GeneFilter,
+    OpcodeFilter,
 }
 
 impl LabInputId {
@@ -97,6 +99,8 @@ impl LabInputId {
             LabInputId::FindQuery => 0,
             LabInputId::FindReplace => 1,
             LabInputId::GoToLine => 2,
+            LabInputId::GeneFilter => 3,
+            LabInputId::OpcodeFilter => 4,
         }
     }
 }
@@ -300,8 +304,12 @@ pub(crate) struct LabEditorState {
     pub(crate) find_query_input: Entity<LabInput>,
     pub(crate) find_replace_input: Entity<LabInput>,
     pub(crate) goto_input: Entity<LabInput>,
+    pub(crate) gene_filter_input: Entity<LabInput>,
+    pub(crate) opcode_filter_input: Entity<LabInput>,
     pub(crate) problems_focus: FocusHandle,
     pub(crate) outline_focus: FocusHandle,
+    pub(crate) gene_list_focus: FocusHandle,
+    pub(crate) opcode_list_focus: FocusHandle,
     pub(crate) explorer_panel: Entity<ExplorerPanel>,
     pub(crate) suppress_explorer_sync: bool,
     pub(crate) explorer_event_active: bool,
@@ -315,6 +323,9 @@ pub(crate) struct LabEditorState {
     pub(crate) goto_error: Option<&'static str>,
     pub(crate) outline: OutlinePanelModel,
     pub(crate) outline_open: bool,
+    pub(crate) gene_outline: OutlinePanelModel,
+    pub(crate) selected_gene_symbol: Option<usize>,
+    pub(crate) opcode_palette: OpcodePaletteModel,
     pub(crate) workspace_drawer: LabWorkspaceDrawer,
     pub(crate) folding: FoldingModel,
     pub(crate) fold_notice_key: Option<&'static str>,
@@ -354,6 +365,20 @@ impl LabEditorState {
                 cx,
             )
         });
+        let gene_filter_input = cx.new(|cx| {
+            LabInput::new(
+                LabInputId::GeneFilter,
+                tr(language, "lab.genes.filter_placeholder"),
+                cx,
+            )
+        });
+        let opcode_filter_input = cx.new(|cx| {
+            LabInput::new(
+                LabInputId::OpcodeFilter,
+                tr(language, "lab.opcodes.filter_placeholder"),
+                cx,
+            )
+        });
         let explorer_panel = cx.new(|cx| {
             let mut panel = ExplorerPanel::new(ExplorerModel::new(""), cx);
             panel.set_language(editor_language(language));
@@ -376,6 +401,8 @@ impl LabEditorState {
             find_query_input.clone(),
             find_replace_input.clone(),
             goto_input.clone(),
+            gene_filter_input.clone(),
+            opcode_filter_input.clone(),
         ] {
             subscriptions.push(cx.subscribe(
                 &input,
@@ -391,8 +418,12 @@ impl LabEditorState {
             find_query_input,
             find_replace_input,
             goto_input,
+            gene_filter_input,
+            opcode_filter_input,
             problems_focus: cx.focus_handle(),
             outline_focus: cx.focus_handle(),
+            gene_list_focus: cx.focus_handle(),
+            opcode_list_focus: cx.focus_handle(),
             explorer_panel,
             suppress_explorer_sync: false,
             explorer_event_active: false,
@@ -406,6 +437,9 @@ impl LabEditorState {
             goto_error: None,
             outline: OutlinePanelModel::new(""),
             outline_open: false,
+            gene_outline: OutlinePanelModel::new(""),
+            selected_gene_symbol: None,
+            opcode_palette: OpcodePaletteModel::new(),
             workspace_drawer: LabWorkspaceDrawer::Closed,
             folding: FoldingModel::default(),
             fold_notice_key: None,
@@ -485,12 +519,18 @@ impl DesktopRuntime {
         let query = tr(lang, "lab.find.query_placeholder");
         let replace = tr(lang, "lab.find.replace_placeholder");
         let goto = tr(lang, "lab.editor.goto_placeholder");
+        let gene_filter = tr(lang, "lab.genes.filter_placeholder");
+        let opcode_filter = tr(lang, "lab.opcodes.filter_placeholder");
         let find_query = self.lab_editor.find_query_input.clone();
         find_query.update(cx, |input, cx| input.set_placeholder(query, cx));
         let find_replace = self.lab_editor.find_replace_input.clone();
         find_replace.update(cx, |input, cx| input.set_placeholder(replace, cx));
         let goto_input = self.lab_editor.goto_input.clone();
         goto_input.update(cx, |input, cx| input.set_placeholder(goto, cx));
+        let gene_filter_input = self.lab_editor.gene_filter_input.clone();
+        gene_filter_input.update(cx, |input, cx| input.set_placeholder(gene_filter, cx));
+        let opcode_filter_input = self.lab_editor.opcode_filter_input.clone();
+        opcode_filter_input.update(cx, |input, cx| input.set_placeholder(opcode_filter, cx));
         let panel = self.lab_editor.explorer_panel.clone();
         panel.update(cx, |panel, pcx| {
             if panel.language() != editor_lang {
@@ -691,6 +731,7 @@ impl DesktopRuntime {
 
     fn refresh_lab_editor_derived(&mut self, source: &str) {
         self.lab_editor.outline.refresh(source);
+        self.lab_editor.refresh_gene_outline(source);
         if self.lab_editor.find_open {
             let query = self.lab_editor.find.query().to_string();
             let replacement = self.lab_editor.find.replace_text().to_string();
@@ -821,6 +862,7 @@ impl DesktopRuntime {
         self.lab_editor.sync_tab_id = Some(self.genome_lab.active_tab_id());
         self.lab_editor.last_synced_viewport_revision = revision;
         self.lab_editor.outline.refresh(&source);
+        self.lab_editor.refresh_gene_outline(&source);
         self.lab_editor.folding = self
             .lab_editor
             .viewport
@@ -906,7 +948,7 @@ impl DesktopRuntime {
         }
     }
 
-    fn mutate_lab_document<R>(
+    pub(super) fn mutate_lab_document<R>(
         &mut self,
         edit: impl FnOnce(&mut EditorDocument) -> R,
         cx: &mut Context<Self>,
@@ -962,6 +1004,14 @@ impl DesktopRuntime {
                 LabInputId::GoToLine => {
                     self.lab_editor.goto_error = None;
                 }
+                LabInputId::GeneFilter => {
+                    self.lab_editor.set_gene_filter_query(text.clone());
+                }
+                LabInputId::OpcodeFilter => {
+                    let lang = self.ui.language;
+                    self.lab_editor.opcode_palette.set_query(text.clone());
+                    self.lab_editor.opcode_palette.select_index(0, lang);
+                }
             },
             LabInputEvent::Submitted { id, text } => match id {
                 LabInputId::FindQuery => {
@@ -978,6 +1028,17 @@ impl DesktopRuntime {
                 LabInputId::GoToLine => {
                     self.lab_editor_apply_goto(text, cx);
                 }
+                LabInputId::GeneFilter => {
+                    if let Some(symbol_index) = self.lab_editor.selected_gene_symbol {
+                        self.lab_editor_navigate_gene_symbol(symbol_index, cx);
+                    }
+                }
+                LabInputId::OpcodeFilter => {
+                    let lang = self.ui.language;
+                    self.lab_editor.opcode_palette.set_query(text.clone());
+                    self.lab_editor.opcode_palette.select_index(0, lang);
+                    self.lab_editor_insert_selected_opcode(cx);
+                }
             },
             LabInputEvent::Cancelled { id } => match id {
                 LabInputId::FindQuery | LabInputId::FindReplace => {
@@ -985,6 +1046,18 @@ impl DesktopRuntime {
                 }
                 LabInputId::GoToLine => {
                     self.lab_editor_close_goto(cx);
+                }
+                LabInputId::GeneFilter => {
+                    self.lab_editor.set_gene_filter_query(String::new());
+                    let input = self.lab_editor.gene_filter_input.clone();
+                    input.update(cx, |input, cx| input.set_text(String::new(), cx));
+                    self.lab_editor.pending_focus = Some(LabFocusTarget::Editor);
+                }
+                LabInputId::OpcodeFilter => {
+                    self.lab_editor.opcode_palette.clear();
+                    let input = self.lab_editor.opcode_filter_input.clone();
+                    input.update(cx, |input, cx| input.set_text(String::new(), cx));
+                    self.lab_editor.pending_focus = Some(LabFocusTarget::Editor);
                 }
             },
         }

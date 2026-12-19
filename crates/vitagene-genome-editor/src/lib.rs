@@ -38,8 +38,9 @@ pub use language::{
     DiagnosticsSnapshot, FormatError, Formatter, Hover, HoverProvider, LiveDiagnostics,
     MAX_MNEMONIC_EDIT_DISTANCE, QuickFix, QuickFixConfidence, QuickFixError, QuickFixKind,
     QuickFixProvider, QuickFixSafety, QuickFixTarget, TextEdit, apply_quick_fix,
-    diagnostic_category, quick_fixes, quick_fixes_at, quick_fixes_for_diagnostic,
-    quick_fixes_for_document, quick_fixes_for_source, quick_fixes_in_range, validate_assembly,
+    diagnostic_category, opcode_instruction_template, quick_fixes, quick_fixes_at,
+    quick_fixes_for_diagnostic, quick_fixes_for_document, quick_fixes_for_source,
+    quick_fixes_in_range, validate_assembly,
 };
 pub use navigation::{
     BracketMatch, FindMatch, FindOptions, FoldId, FoldKind, FoldRange, FoldVisibleLine,

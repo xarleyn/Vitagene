@@ -1,12 +1,13 @@
 //! Shared Genome Lab 3-pane workspace (VIT-174).
 //!
 //! One layout renders in both the modal overlay and the detached editor window:
-//! a compact navigation column on the left (reference library + outline),
-//! a height-filling editor center (`flex_1` / `min_h(0)`), and a scrollable
-//! inspector on the right (phenotype, details, validation, problems). On narrow
-//! widths the side panes collapse into toggleable drawers so code stays
-//! readable with no horizontal overflow. Nothing here touches the simulation,
-//! `SimBridge`, RNG or `state_hash`.
+//! a compact navigation column on the left (GENES outline with PRIORITY/COST,
+//! filterable ISA opcode palette, compact reference library and optional
+//! outline), a height-filling editor center (`flex_1` / `min_h(0)`), and a
+//! scrollable inspector on the right (phenotype, details, validation, problems).
+//! On narrow widths the side panes collapse into toggleable drawers so code
+//! stays readable with no horizontal overflow. Nothing here touches the
+//! simulation, `SimBridge`, RNG or `state_hash`.
 
 #[allow(unused_imports)]
 use super::*;
@@ -142,6 +143,8 @@ impl DesktopRuntime {
             .gap_2()
             .w_full()
             .min_w(px(0.0))
+            .child(self.lab_workspace_genes_section(cx))
+            .child(self.lab_workspace_opcodes_section(cx))
             .child(self.reference_library(cx));
         if tab == GenomeLabTab::Editor
             && let Some(outline) = self.lab_editor_outline_panel(cx)

@@ -32,6 +32,7 @@ mod editor;
 mod editor_surface;
 mod explorer;
 mod helpers;
+mod navigation;
 mod overlay;
 mod sandbox;
 mod workspace;
@@ -59,6 +60,12 @@ use explorer::*;
 pub(crate) use helpers::apply_block_from_v2_error;
 #[allow(unused_imports)]
 use helpers::*;
+#[allow(unused_imports)]
+use navigation::*;
+#[allow(unused_imports)]
+pub(crate) use navigation::{
+    MAX_LAB_OPCODE_ROWS, OpcodePaletteModel, opcode_category_label, opcode_tooltip,
+};
 #[allow(unused_imports)]
 use overlay::*;
 #[allow(unused_imports)]

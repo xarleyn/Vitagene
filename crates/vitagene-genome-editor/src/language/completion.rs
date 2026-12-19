@@ -1705,6 +1705,16 @@ fn opcode_snippet_item(descriptor: &InstructionDescriptor) -> Option<CompletionI
     )
 }
 
+/// Expand the descriptor-driven operand template into ready-to-insert plain
+/// assembly text (for example `ADD R0, R0, R0`, `SENSE NUTRIENTS -> R0` or
+/// `HALT`). No local opcode table is involved: operands come from the shared
+/// ISA descriptor and its operand-role schema.
+pub fn opcode_instruction_template(descriptor: &InstructionDescriptor) -> String {
+    opcode_snippet_template(descriptor)
+        .map(|template| expand_snippet(&template).text)
+        .unwrap_or_else(|| descriptor.mnemonic.to_string())
+}
+
 fn statement_items() -> Vec<CompletionItem> {
     let mut items = Vec::new();
     for descriptor in opcode_descriptors() {

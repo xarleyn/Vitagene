@@ -55,7 +55,7 @@ pub use crate::model::{
 };
 pub use crate::outline::{
     MAX_OUTLINE_PANEL_ROWS, OUTLINE_HEADER_HEIGHT_PX, OUTLINE_ROW_HEIGHT_PX,
-    OUTLINE_SELECTED_MARKER, OutlinePanel, OutlinePanelModel, OutlineStrings,
+    OUTLINE_SELECTED_MARKER, OutlineGeneEntry, OutlinePanel, OutlinePanelModel, OutlineStrings,
     reveal_outline_target_in_view_model,
 };
 pub use crate::power_tools::{

@@ -7,7 +7,7 @@ pub mod formatter;
 pub mod hover;
 pub mod quick_fixes;
 
-pub use completion::{CompletionItem, CompletionProvider};
+pub use completion::{CompletionItem, CompletionProvider, opcode_instruction_template};
 pub use diagnostics::{Diagnostic, DiagnosticSeverity, validate_assembly};
 pub use formatter::{FormatError, Formatter};
 pub use hover::{Hover, HoverProvider};
