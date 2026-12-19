@@ -182,3 +182,49 @@ cargo run -q -p vitagene-headless -- --seed 42 --ticks 100 --cells 8
 cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
 cargo test -p vitagene-scheduler
 ```
+
+## Kin-aware эталоны (VIT-158)
+
+Три эталонных генома демонстрируют `KIN1`-распознавание и флаги селектора
+`DIGEST`/`PUNCTURE`/`ATTACH` (`docs/adr/0026`, `docs/isa-v1.md` §2.1, §7).
+
+| Геном | Семья `KIN1` | Аллели | Hex `KIN1` | Поведение |
+| --- | --- | --- | --- | --- |
+| `g16_family_hunter.asm` | A | `0xA101..0xA108` | `4B494E31010001A102A103A104A105A106A107A108A1` | охота на non-kin (`NonKinOnly`), своих не трогает |
+| `g17_swarm.asm` | S (swarm) | `0x5A01..0x5A08` | `4B494E310100015A025A035A045A055A065A075A085A` | кохезия/`ATTACH KinOnly`/семейный сигнал канала 0 |
+| `g18_mimic.asm` | A | `0xA101..0xA108` | `4B494E31010001A102A103A104A105A106A107A108A1` | cheater/mimic: selector `Any`, атакует даже «своих» |
+
+PHN1-кассеты (23 байта) предшествуют `KIN1` в `noncoding`:
+
+| Геном | Черты (демо) | `NONCODING PHN1 ...` | `phenotype_digest` |
+| --- | --- | --- | --- |
+| `g16_family_hunter.asm` | красный хищный `Polygon` | `WARM 0.9 COOL 0.1 DARK 0.25 SAT 0.9 WALL 0.5 WAVINESS 0.5 SHAPE Polygon PARAM 8192` | `a8f36e81bcb1020b1a88488621c98a623c27ba908da824caea2b0260176765e4` |
+| `g17_swarm.asm` | сине-бирюзовый `Wavy` | `WARM 0.15 COOL 0.8 DARK 0.2 SAT 0.85 WALL 0.375 WAVINESS 0.25 SHAPE Wavy PARAM 4096` | `5eae404585874bfd827ad41f6453cfdc69f3b3f2e3defc5a92c151b51224980f` |
+| `g18_mimic.asm` | оранжевый `Lobed` | `WARM 0.85 COOL 0.15 DARK 0.2 SAT 0.9 WALL 0.5 WAVINESS 0.5 SHAPE Lobed PARAM 6144` | `35c043808b2ef2db35b77233a79102f25d86e911d7f0bb83be29257fe5d19e2c` |
+
+### Логика
+
+- `g16_family_hunter.asm`: `SCAN KIN_MAX/KIN_NEAREST_DIST/NONKIN_NEAREST_DIST`;
+  при non-kin в пределах 2.25 wu — `PUNCTURE` и `DIGEST` с selector
+  `0.000030517578125` (raw `2 = NonKinOnly`); без non-kin клетка остаётся на
+  месте и не атакует родню. `Split` при `ENERGY >= 1300`.
+- `g17_swarm.asm`: `RECEIVE 0` + `SCAN KIN_COUNT/KIN_NEAREST_DIST/DIR`;
+  сближается с kin, в пределах 2.0 wu — `ATTACH` с selector
+  `0.0000152587890625` (raw `1 = KinOnly`) и `EMIT 0, R0` при отсутствии
+  слышимого сигнала; без kin — дисперсия по дуге; фотосинтез при
+  `LIGHT >= 0.1`, `Split` при `BIOMASS >= 16 AND ENERGY >= 1300`.
+- `g18_mimic.asm`: несёт ту же `KIN1` семью A, что и `g16`, но бьёт
+  `SCAN NEAREST_*` с selector `Any` (raw `0`: `PUNCTURE` + `DIGEST`), включая
+  родню — демонстратор green-beard-уязвимости для VIT-159.
+
+### Тестовая проверка (genome/scheduler)
+
+- `kin_reference_genomes.rs`: assemble/validate, `PHN1 || KIN1`, сходство
+  семей (`A == A = 65536`, `A vs S = 0`), точный парсинг Q16.16-селекторов,
+  VGEN и `disassemble → assemble` round-trip.
+- `kin_reference_behavior.rs`: g16 не наносит урона kin A (integrity/energy
+  как в контроле) и убивает non-kin B; в толпе с более близким kin selector
+  `NonKinOnly` выбирает non-kin; g17 сближается и образует связь только с kin,
+  игнорирует и не преследует stranger; g18 с семьёй A атакует g16, а g16 его
+  не трогает; `audit().balanced` на каждом тике, `state_hash` детерминирован,
+  `Ruleset::Legacy` не образует контактов/связей.
