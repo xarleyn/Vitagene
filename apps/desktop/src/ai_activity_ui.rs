@@ -1845,7 +1845,7 @@ impl VitageneDesktop {
         section
     }
 
-    pub(super) fn ai_activity_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn ai_activity_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let state = &self.ai_activity;
         let status = self.bridge.status();
@@ -1991,6 +1991,7 @@ impl VitageneDesktop {
             )));
         }
         Self::modal_backdrop(
+            cx,
             card.child(
                 div()
                     .flex()
@@ -2005,6 +2006,7 @@ impl VitageneDesktop {
                 tr(lang, "ai.hint")
             )))
             .child(content),
+            |this, cx| this.close_overlay(cx),
         )
     }
 }

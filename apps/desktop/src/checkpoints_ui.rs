@@ -1072,7 +1072,7 @@ impl VitageneDesktop {
                 )),
         )
     }
-    pub(super) fn checkpoints_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn checkpoints_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let availability_badge = match &self.checkpoints.availability {
             crate::sim_bridge::CheckpointSupport::Available { directory } => format!(
@@ -1256,7 +1256,7 @@ impl VitageneDesktop {
                 tr(lang, "checkpoint.hint")
             )))
             .child(body);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
 fn unexpected_error(detail: String) -> SimErrorV1 {

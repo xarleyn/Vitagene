@@ -1381,6 +1381,38 @@ impl SchedulerBackend {
         }
     }
 
+    /// Connects the real host to the desktop "living world" startup preset
+    /// (`vitagene_scheduler::desktop_living_config`): 128x128 G0 world with
+    /// periodic light and a 512-cell cap, so the desktop opens on a developing
+    /// population (minutes of blooms/divisions) rather than the short-lived
+    /// default Genesis bloom. Checkpoint repository handling mirrors
+    /// [`Self::connect_with_repository_dir`], including honest `Unavailable`
+    /// fallback when the catalog cannot be opened.
+    pub fn connect_living_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
+        match WorldRepository::open(dir) {
+            Ok(repository) => {
+                let diagnostics_repo = WorldRepository::open(dir).ok();
+                let host = vitagene_scheduler::spawn_desktop_living_with_repository(repository)?;
+                Ok(Self::from_host(host)
+                    .with_checkpoint_support(CheckpointSupport::Available {
+                        directory: dir.display().to_string(),
+                    })
+                    .with_diagnostics_repo(diagnostics_repo))
+            }
+            Err(error) => {
+                let host = vitagene_scheduler::spawn_desktop_living()?;
+                Ok(
+                    Self::from_host(host).with_checkpoint_support(CheckpointSupport::Unavailable(
+                        format!(
+                            "checkpoint repository open failed at {}: {error}",
+                            dir.display()
+                        ),
+                    )),
+                )
+            }
+        }
+    }
+
     /// Wraps an already-spawned host (tests/custom worlds). Reports
     /// checkpoint persistence as Unavailable unless overridden with
     /// [`SchedulerBackend::with_checkpoint_support`].
@@ -3759,7 +3791,9 @@ pub struct SimBridge {
 
 impl SimBridge {
     /// Spawns the bridge over the real `vitagene-scheduler` host (default
-    /// Genesis G0 phototroph world, seed 42, 8 founders).
+    /// Genesis G0 phototroph world, seed 42, 8 founders). Desktop startup uses
+    /// [`Self::spawn_living_scenario`]; this remains for explicit tools/tests.
+    #[allow(dead_code)]
     pub fn spawn_scheduler() -> Result<Self, SimErrorV1> {
         Self::spawn_scheduler_with_config(BridgeConfig::default())
     }
@@ -3775,6 +3809,24 @@ impl SimBridge {
             .clone()
             .unwrap_or_else(default_repository_dir);
         let backend = SchedulerBackend::connect_with_repository_dir(&repository_dir)?;
+        Ok(Self::spawn(Box::new(backend), config))
+    }
+
+    /// Spawns the desktop startup bridge on the real scheduler host with the
+    /// "living world" preset (periodic light, 128x128 world, max 512 cells) and
+    /// the default on-disk checkpoint repository.
+    pub fn spawn_living_scenario() -> Result<Self, SimErrorV1> {
+        Self::spawn_living_scenario_with_config(BridgeConfig::default())
+    }
+
+    /// Configuration-parameterized variant of [`Self::spawn_living_scenario`]
+    /// (tests/custom repository paths).
+    pub fn spawn_living_scenario_with_config(config: BridgeConfig) -> Result<Self, SimErrorV1> {
+        let repository_dir = config
+            .repository_path
+            .clone()
+            .unwrap_or_else(default_repository_dir);
+        let backend = SchedulerBackend::connect_living_with_repository_dir(&repository_dir)?;
         Ok(Self::spawn(Box::new(backend), config))
     }
 

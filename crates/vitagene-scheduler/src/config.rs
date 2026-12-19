@@ -506,6 +506,29 @@ impl Default for SimConfig {
     }
 }
 
+/// Desktop "living world" preset: a 128x128 G0 world with periodic light
+/// (600-tick cycle, 480 bright), default nutrients and a 512-cell population
+/// cap. Under the deterministic core this sustains alternating bloom/bust
+/// dynamics for ~18,000 ticks (~5 minutes at 60 Hz) before nutrient exhaustion,
+/// while staying light enough for the live desktop renderer. Mirrored by
+/// `scenarios/desktop_living.json`.
+pub fn desktop_living_config() -> SimConfig {
+    let mut config = SimConfig {
+        seed: 42,
+        initial_cells: 8,
+        max_cells: 512,
+        light_cycle: Some(LightCycle {
+            period_ticks: 600,
+            on_ticks: 480,
+            on_level_raw: LIGHT_FULL_RAW,
+            off_level_raw: 0,
+        }),
+        ..SimConfig::default()
+    };
+    config.world = WorldConfig::new(128, 128, Fx::ONE).with_chunk_size(16);
+    config
+}
+
 impl SimConfig {
     /// Returns the effective morphogenesis configuration with its embedded
     /// physics copy synchronized from [`SimConfig::physics`].

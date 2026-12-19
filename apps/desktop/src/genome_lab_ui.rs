@@ -410,7 +410,7 @@ impl VitageneDesktop {
     // Overlay rendering
     // ------------------------------------------------------------------
 
-    pub(super) fn genome_lab_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn genome_lab_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.genome_lab.apply_state().open {
             return self.genome_lab_apply_overlay(cx);
         }
@@ -503,7 +503,7 @@ impl VitageneDesktop {
                     .children(tabs),
             )
             .child(body);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
     fn lab_section(title: impl Into<SharedString>, color: u32) -> Div {
@@ -1636,7 +1636,7 @@ impl VitageneDesktop {
         body
     }
 
-    fn genome_lab_apply_overlay(&self, cx: &mut Context<Self>) -> Div {
+    fn genome_lab_apply_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let apply = self.genome_lab.apply_state();
         let current_tick = apply.context.as_ref().map(|c| c.current_tick).unwrap_or(0);
@@ -2133,7 +2133,10 @@ impl VitageneDesktop {
                     )),
             )
             .child(body);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| {
+            this.genome_lab.apply_close();
+            cx.notify();
+        })
     }
 }
 

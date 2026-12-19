@@ -1851,7 +1851,7 @@ impl VitageneDesktop {
         body
     }
 
-    pub(super) fn world_browser_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn world_browser_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let state = &self.world_browser;
         let status = self.bridge.status();
@@ -1993,6 +1993,6 @@ impl VitageneDesktop {
                 tr(lang, "wb.hint")
             )))
             .child(content);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }

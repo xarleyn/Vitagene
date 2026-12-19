@@ -84,7 +84,8 @@ pub use host::{
     CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,
     CAP_INTERVENTION_PROPOSE, CAP_INTERVENTION_WILDCARD, G0_PHOTOTROPH_ASM, HOST_BRANCH_ID,
     HOST_WORLD_EPOCH, HOST_WORLD_ID, QUOTA_SCOPE_ACTOR_PREFIX, QUOTA_UNIT_REQUEST_COUNT, SimHost,
-    TrustedUiContext, default_genesis_simulation,
+    TrustedUiContext, default_genesis_simulation, desktop_living_simulation, spawn_desktop_living,
+    spawn_desktop_living_with_repository,
 };
 pub use runtime::ExecutionRuntime;
 pub use sim::{

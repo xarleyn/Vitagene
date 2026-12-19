@@ -137,6 +137,41 @@ pub fn default_genesis_simulation() -> Result<Simulation, SimError> {
     Simulation::from_asm(config, G0_PHOTOTROPH_ASM)
 }
 
+/// Builds the desktop startup "living world" simulation (periodic light,
+/// 128x128 world, capped at 512 cells) so the UI opens on a developing
+/// population instead of the short-lived default Genesis bloom.
+pub fn desktop_living_simulation() -> Result<Simulation, SimError> {
+    Simulation::from_asm(crate::config::desktop_living_config(), G0_PHOTOTROPH_ASM)
+}
+
+/// Spawns the desktop living-world host without a checkpoint repository.
+pub fn spawn_desktop_living() -> Result<SimHost, SimErrorV1> {
+    let sim = desktop_living_simulation().map_err(|error| {
+        internal_error(format!(
+            "failed to build desktop living simulation: {error}"
+        ))
+    })?;
+    SimHost::spawn_with(sim, HOST_WORLD_ID, HOST_BRANCH_ID, HOST_WORLD_EPOCH)
+}
+
+/// Spawns the desktop living-world host backed by a checkpoint repository.
+pub fn spawn_desktop_living_with_repository(
+    repository: WorldRepository,
+) -> Result<SimHost, SimErrorV1> {
+    let sim = desktop_living_simulation().map_err(|error| {
+        internal_error(format!(
+            "failed to build desktop living simulation: {error}"
+        ))
+    })?;
+    SimHost::spawn_with_repository(
+        sim,
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        HOST_WORLD_EPOCH,
+        repository,
+    )
+}
+
 struct HostShared {
     latest_frame: Mutex<Option<SimFrameV1>>,
     events: Mutex<VecDeque<SimEventV1>>,

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui::{
     Keystroke, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource,
-    TestApp, TestAppWindow, TouchPhase, point,
+    TestApp, TestAppWindow, TouchPhase, point, px,
 };
 use vitagene_protocol::sim::{
     BreakpointHitEventV1, BreakpointId, BreakpointSpecKindV1, DisassemblyInstructionV1,
@@ -1801,6 +1801,61 @@ fn inspector_critical_notices_stay_visible_and_keyboard_toggles_sections() {
         });
         window.draw();
     });
+}
+
+#[test]
+fn modal_backdrop_click_outside_dismisses_and_inside_stays_open() {
+    let (mut app, mut window) = open_desktop(2);
+    let size = window.update(|_, window, _| window.viewport_size());
+    assert!(
+        size.width > px(760.0) && size.height > px(100.0),
+        "test viewport too small for centered modal test: {size:?}"
+    );
+
+    // Clicking the dimmed backdrop outside the centered card closes Settings.
+    window.update(|view, _, cx| {
+        view.ui.open_overlay(Overlay::Settings);
+        cx.notify();
+    });
+    window.draw();
+    window.simulate_click(point(px(2.0), px(2.0)), MouseButton::Left);
+    window.draw();
+    window.update(|view, _, _| {
+        assert_eq!(
+            view.ui.overlay,
+            Overlay::None,
+            "outside click must dismiss modal"
+        );
+    });
+
+    // Clicking inside the card must not dismiss it (shield stops propagation).
+    window.update(|view, _, cx| {
+        view.ui.open_overlay(Overlay::Settings);
+        cx.notify();
+    });
+    window.draw();
+    let inside = point(size.width / 2.0, size.height / 2.0);
+    window.simulate_click(inside, MouseButton::Left);
+    window.draw();
+    window.update(|view, _, _| {
+        assert_eq!(
+            view.ui.overlay,
+            Overlay::Settings,
+            "inside click must keep modal open"
+        );
+    });
+
+    // Works for other overlays too (World Wizard card).
+    window.update(|view, _, cx| {
+        view.ui.open_overlay(Overlay::WorldWizard);
+        cx.notify();
+    });
+    window.draw();
+    window.simulate_click(point(px(2.0), px(2.0)), MouseButton::Left);
+    window.draw();
+    window.update(|view, _, _| assert_eq!(view.ui.overlay, Overlay::None));
+
+    close_desktop(&mut app, window);
 }
 
 #[test]

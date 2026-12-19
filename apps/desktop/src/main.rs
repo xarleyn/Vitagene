@@ -68,10 +68,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, FontWeight, Image, ImageFormat,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent, SharedString, Stateful,
-    Window, WindowBounds, WindowOptions, div, prelude::*, px, relative, rgb, rgba, size,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, FontWeight, Image,
+    ImageFormat, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent,
+    SharedString, Stateful, Window, WindowBounds, WindowOptions, div, prelude::*, px, relative,
+    rgb, rgba, size,
 };
 use gpui_platform::application;
 use vitagene_protocol::sim::{
@@ -811,7 +812,7 @@ struct PendingLabApply {
 
 impl VitageneDesktop {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bridge = SimBridge::spawn_scheduler().unwrap_or_else(|error| {
+        let bridge = SimBridge::spawn_living_scenario().unwrap_or_else(|error| {
             eprintln!(
                 "[vitagene-desktop] failed to start scheduler host: {} ({}) — using explicit synthetic demo fallback",
                 error.code.name(),
@@ -6197,8 +6198,17 @@ impl VitageneDesktop {
         self.ui.focus.indicator()
     }
 
-    fn modal_backdrop(content: impl IntoElement) -> Div {
+    /// Full-screen modal backdrop. Clicking the dimmed area outside the card
+    /// dismisses the modal via `on_dismiss`; clicks inside the card are
+    /// shielded (propagation stops at the card boundary) so controls keep
+    /// working and never accidentally close the dialog.
+    fn modal_backdrop(
+        cx: &mut Context<Self>,
+        content: impl IntoElement,
+        on_dismiss: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
         div()
+            .id("modal-backdrop")
             .absolute()
             .top_0()
             .left_0()
@@ -6207,10 +6217,30 @@ impl VitageneDesktop {
             .justify_center()
             .items_center()
             .bg(rgba(0x03070DE6))
-            .child(content)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_dismiss(this, cx);
+            }))
+            .child(
+                div()
+                    .id("modal-card-shield")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseUpEvent, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(content),
+            )
+            .into_any_element()
     }
 
-    fn command_palette_overlay(&self, cx: &mut Context<Self>) -> Div {
+    fn command_palette_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let entries = self.filtered_palette_entries();
         let count = entries.len();
@@ -6391,10 +6421,10 @@ impl VitageneDesktop {
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "palette.hint")),
             );
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
-    fn settings_overlay(&self, cx: &mut Context<Self>) -> Div {
+    fn settings_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let language_buttons = Language::ALL
             .into_iter()
@@ -6692,10 +6722,10 @@ impl VitageneDesktop {
                     )))
                     .child(div().flex().flex_wrap().gap_1().children(status_legend)),
             );
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
-    fn world_wizard_overlay(&self, cx: &mut Context<Self>) -> Div {
+    fn world_wizard_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let wizard = self.ui.wizard.clone();
         let steps = WizardStep::ALL
@@ -7302,10 +7332,10 @@ impl VitageneDesktop {
             .child(div().flex().flex_wrap().gap_1().children(steps))
             .child(body)
             .child(nav);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
-    fn overlay_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn overlay_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match self.ui.overlay {
             Overlay::None => None,
             Overlay::CommandPalette => Some(self.command_palette_overlay(cx)),

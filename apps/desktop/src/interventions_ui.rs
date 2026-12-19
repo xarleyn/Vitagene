@@ -802,7 +802,7 @@ impl VitageneDesktop {
             )
     }
 
-    pub(super) fn interventions_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn interventions_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let state = &self.interventions;
         let status = self.bridge.status();
@@ -2058,7 +2058,7 @@ impl VitageneDesktop {
                     )),
             )
             .child(body);
-        Self::modal_backdrop(card)
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
 

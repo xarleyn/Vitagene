@@ -1992,3 +1992,28 @@ fn host_running_breakpoint_pauses_at_boundary_and_trace_preserves_determinism() 
             .all(|w| w[0].sequence < w[1].sequence)
     );
 }
+
+#[test]
+fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
+    let config = crate::config::desktop_living_config();
+    config.validate().expect("desktop living config validates");
+    assert_eq!(config.world.width_cells, 128);
+    assert_eq!(config.world.height_cells, 128);
+    assert_eq!(config.initial_cells, 8);
+    assert_eq!(config.max_cells, 512);
+    assert!(config.light_cycle.is_some());
+
+    let mut sim = crate::desktop_living_simulation().expect("living simulation builds");
+    // 700 base ticks at 60 Hz == 11.67 s: the startup must still have a live,
+    // actively developing population past the user's 10-second observation bar.
+    sim.run_ticks(700).expect("700 ticks run");
+    let summary = sim.summary();
+    assert!(
+        summary.live_cells > 0,
+        "living world died within 10s: {summary:?}"
+    );
+    assert!(
+        summary.births > 0,
+        "living world never divided: {summary:?}"
+    );
+}
