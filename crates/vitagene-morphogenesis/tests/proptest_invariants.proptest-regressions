@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 7efee7ba568a643163d2c75b6a5ee86ad7504a11ce48f8aa5ebca57f609b8dcf # shrinks to n = 3, ops = [(0, 2, 3), (1, 3, 2)]
+cc 99fb57a34b2c59bb9838fcfe994549df2f4596aa5b6558ade34bddb5c3343deb # shrinks to n = 3, ops = [(0, 2, 3), (1, 3, 2), (0, 2, 3)]
