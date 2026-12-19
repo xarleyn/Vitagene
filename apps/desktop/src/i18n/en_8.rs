@@ -49,6 +49,18 @@ pub(super) const EN_8: &[(&str, &str)] = &[
         "S8 short ecology fixture: closed G0+G2+G8 community with light/temperature cycles and abiotic decomposition.",
     ),
     (
+        "scenario.s9_family_predation.desc",
+        "S9 · Family hunters spare cells with the same marker and hunt unrelated neighbours.",
+    ),
+    (
+        "scenario.s10_swarm_cohesion.desc",
+        "S10 · Swarm cells seek and attach to relatives among unrelated neighbours.",
+    ),
+    (
+        "scenario.s11_green_beard.desc",
+        "S11 · A mimic exploits a shared family marker to get close to other hunters.",
+    ),
+    (
         "scenario.desktop_living.desc",
         "Desktop living-world preset: lagoon roster, periodic light and mutations; mirrors desktop_living_config.",
     ),

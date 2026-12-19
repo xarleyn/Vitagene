@@ -334,11 +334,14 @@ pub enum ScenarioId {
     S6MutualismCrossfeeding,
     S7ToxinInhibition,
     S8SeasonalClosedCycle,
+    S9FamilyPredation,
+    S10SwarmCohesion,
+    S11GreenBeard,
     DesktopLiving,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 13] = [
+    pub const ALL: [ScenarioId; 16] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -351,6 +354,9 @@ impl ScenarioId {
         ScenarioId::S6MutualismCrossfeeding,
         ScenarioId::S7ToxinInhibition,
         ScenarioId::S8SeasonalClosedCycle,
+        ScenarioId::S9FamilyPredation,
+        ScenarioId::S10SwarmCohesion,
+        ScenarioId::S11GreenBeard,
         ScenarioId::DesktopLiving,
     ];
 
@@ -369,6 +375,9 @@ impl ScenarioId {
             ScenarioId::S6MutualismCrossfeeding => "s6_mutualism_crossfeeding",
             ScenarioId::S7ToxinInhibition => "s7_toxin_inhibition",
             ScenarioId::S8SeasonalClosedCycle => "s8_seasonal_closed_cycle",
+            ScenarioId::S9FamilyPredation => "s9_family_predation",
+            ScenarioId::S10SwarmCohesion => "s10_swarm_cohesion",
+            ScenarioId::S11GreenBeard => "s11_green_beard",
             ScenarioId::DesktopLiving => "desktop_living",
         }
     }
@@ -388,6 +397,9 @@ impl ScenarioId {
             ScenarioId::S6MutualismCrossfeeding => "scenarios/s6_mutualism_crossfeeding.json",
             ScenarioId::S7ToxinInhibition => "scenarios/s7_toxin_inhibition.json",
             ScenarioId::S8SeasonalClosedCycle => "scenarios/s8_seasonal_closed_cycle.json",
+            ScenarioId::S9FamilyPredation => "scenarios/s9_family_predation.json",
+            ScenarioId::S10SwarmCohesion => "scenarios/s10_swarm_cohesion.json",
+            ScenarioId::S11GreenBeard => "scenarios/s11_green_beard.json",
             ScenarioId::DesktopLiving => "scenarios/desktop_living.json",
         }
     }
@@ -410,6 +422,9 @@ impl ScenarioId {
             ScenarioId::S6MutualismCrossfeeding => "scenario.s6_mutualism_crossfeeding.desc",
             ScenarioId::S7ToxinInhibition => "scenario.s7_toxin_inhibition.desc",
             ScenarioId::S8SeasonalClosedCycle => "scenario.s8_seasonal_closed_cycle.desc",
+            ScenarioId::S9FamilyPredation => "scenario.s9_family_predation.desc",
+            ScenarioId::S10SwarmCohesion => "scenario.s10_swarm_cohesion.desc",
+            ScenarioId::S11GreenBeard => "scenario.s11_green_beard.desc",
             ScenarioId::DesktopLiving => "scenario.desktop_living.desc",
         }
     }

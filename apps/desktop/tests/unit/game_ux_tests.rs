@@ -240,7 +240,10 @@ fn nine_mode_wizard_distinguishes_concepts_validates_and_never_fakes_launch() {
         assert!(!tr(Language::Ru, field.label_key()).contains("⟦missing:"));
     }
 
-    assert_eq!(ScenarioId::ALL.len(), 13);
+    assert_eq!(
+        ScenarioId::ALL.len(),
+        crate::assets::EMBEDDED_SCENARIOS.len()
+    );
     for scenario in ScenarioId::ALL {
         assert!(
             scenario.fixture().is_valid(),

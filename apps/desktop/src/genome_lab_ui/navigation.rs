@@ -41,7 +41,7 @@ impl OpcodePaletteModel {
     /// Replace the search/filter query and reset selection to the first match.
     pub(crate) fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
-        self.query.truncate(MAX_LAB_INPUT_CHARS);
+        limit_lab_input(&mut self.query);
         self.selected = 0;
     }
 

@@ -181,6 +181,9 @@ impl DesktopRuntime {
                             ScenarioId::S6MutualismCrossfeeding => "wizard-scenario-s6",
                             ScenarioId::S7ToxinInhibition => "wizard-scenario-s7",
                             ScenarioId::S8SeasonalClosedCycle => "wizard-scenario-s8",
+                            ScenarioId::S9FamilyPredation => "wizard-scenario-s9",
+                            ScenarioId::S10SwarmCohesion => "wizard-scenario-s10",
+                            ScenarioId::S11GreenBeard => "wizard-scenario-s11",
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {

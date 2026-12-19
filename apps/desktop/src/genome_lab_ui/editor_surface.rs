@@ -39,6 +39,14 @@ use vitagene_ui_editor::{
 
 /// Maximum characters accepted by an inline prompt field.
 pub(super) const MAX_LAB_INPUT_CHARS: usize = 512;
+
+/// Match keyboard input and paste limits without splitting a UTF-8 scalar.
+pub(super) fn limit_lab_input(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(MAX_LAB_INPUT_CHARS) {
+        text.truncate(end);
+    }
+}
+
 /// Minimum viewport height in logical pixels inside the Genome Lab editor
 /// center; the live height is `flex_1` and grows to fill the workspace.
 pub(crate) const LAB_EDITOR_VIEWPORT_HEIGHT_PX: f32 = 420.0;
@@ -140,7 +148,7 @@ impl LabInput {
 
     pub(crate) fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.text = text.into();
-        self.text.truncate(MAX_LAB_INPUT_CHARS);
+        limit_lab_input(&mut self.text);
         cx.notify();
     }
 

@@ -1115,6 +1115,16 @@ fn genome_lab_i18n_parity_and_overlay_render_and_editor_keys() {
 }
 
 #[test]
+fn opcode_filter_limits_characters_without_splitting_utf8() {
+    let mut palette = crate::genome_lab_ui::OpcodePaletteModel::new();
+    let mixed = format!("a{}", "я".repeat(256));
+    palette.set_query(mixed.clone());
+    assert_eq!(palette.query(), mixed);
+    palette.set_query("🧬".repeat(513));
+    assert_eq!(palette.query(), "🧬".repeat(512));
+}
+
+#[test]
 fn opcode_palette_filters_by_mnemonic_operands_and_category() {
     use crate::genome_lab_ui::{OpcodePaletteModel, opcode_category_label, opcode_tooltip};
     use vitagene_genome::{OpcodeCategory, opcode_descriptors};
