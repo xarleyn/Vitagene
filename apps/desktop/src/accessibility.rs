@@ -12,6 +12,16 @@
 //! certification.
 
 use vitagene_protocol::sim::SimState;
+use vitagene_ui_kit::theme::{FOCUS_RING_OFFSET_PX, FOCUS_RING_WIDTH_PX};
+
+/// Design tokens v0 come from the shared UI-kit crate (`docs/06` §6.6); they
+/// are re-exported here to keep the existing accessibility API and tests.
+pub use vitagene_ui_kit::theme::MIN_HIT_AREA_PX;
+#[allow(unused_imports)]
+pub use vitagene_ui_kit::theme::{
+    TOKEN_AMBER, TOKEN_BG, TOKEN_CYAN, TOKEN_LINE, TOKEN_MAGENTA, TOKEN_MUTED, TOKEN_PANEL,
+    TOKEN_PANEL_ALT, TOKEN_TEAL, TOKEN_TEXT, TOKEN_VIEWPORT_BG,
+};
 
 /// Focus ring: 2 px cyan `#4DE8FF`, offset 2 px, always visible.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,27 +33,11 @@ pub struct FocusRingSpec {
 }
 
 pub const FOCUS_RING: FocusRingSpec = FocusRingSpec {
-    color: 0x4DE8FF,
-    width_px: 2.0,
-    offset_px: 2.0,
+    color: TOKEN_CYAN,
+    width_px: FOCUS_RING_WIDTH_PX,
+    offset_px: FOCUS_RING_OFFSET_PX,
     always_visible: true,
 };
-
-/// Minimum pointer hit area from design tokens v0.
-pub const MIN_HIT_AREA_PX: f32 = 24.0;
-
-/// Design tokens used by contrast checks (`docs/06` §6.6).
-pub const TOKEN_BG: u32 = 0x05090F;
-pub const TOKEN_PANEL: u32 = 0x060C14;
-pub const TOKEN_PANEL_ALT: u32 = 0x070E17;
-pub const TOKEN_VIEWPORT_BG: u32 = 0x03070D;
-pub const TOKEN_TEXT: u32 = 0xD7F3FF;
-pub const TOKEN_MUTED: u32 = 0x6C8CA3;
-pub const TOKEN_CYAN: u32 = 0x4DE8FF;
-pub const TOKEN_TEAL: u32 = 0x2AE6B4;
-pub const TOKEN_AMBER: u32 = 0xFFC857;
-pub const TOKEN_MAGENTA: u32 = 0xFF5CD6;
-pub const TOKEN_LINE: u32 = 0x183042;
 
 /// WCAG contrast thresholds from `docs/06` §6.6: normal text ≥ 4.5:1,
 /// large text / borders / icons / focus-ring ≥ 3:1.
@@ -152,7 +146,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.running",
         glyph: "▶",
         pattern: "solid",
-        color: 0x2AE6B4,
+        color: TOKEN_TEAL,
         dashed: false,
     },
     StatusCue {
@@ -160,7 +154,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.paused",
         glyph: "‖",
         pattern: "solid",
-        color: 0x6C8CA3,
+        color: TOKEN_MUTED,
         dashed: false,
     },
     StatusCue {
@@ -168,7 +162,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.stepping",
         glyph: "»",
         pattern: "solid",
-        color: 0x4DE8FF,
+        color: TOKEN_CYAN,
         dashed: false,
     },
     StatusCue {
@@ -176,7 +170,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.restoring",
         glyph: "↻",
         pattern: "dashed",
-        color: 0xFFC857,
+        color: TOKEN_AMBER,
         dashed: true,
     },
     StatusCue {
@@ -184,7 +178,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.error",
         glyph: "⚠",
         pattern: "dashed",
-        color: 0xFFC857,
+        color: TOKEN_AMBER,
         dashed: true,
     },
     StatusCue {
@@ -192,7 +186,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.intervention",
         glyph: "✎",
         pattern: "double",
-        color: 0xFFC857,
+        color: TOKEN_AMBER,
         dashed: false,
     },
     StatusCue {
@@ -200,7 +194,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.replay",
         glyph: "↺",
         pattern: "dotted",
-        color: 0xFF5CD6,
+        color: TOKEN_MAGENTA,
         dashed: true,
     },
     StatusCue {
@@ -208,7 +202,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.breakpoint",
         glyph: "⏸",
         pattern: "double",
-        color: 0x4DE8FF,
+        color: TOKEN_CYAN,
         dashed: false,
     },
     StatusCue {
@@ -216,7 +210,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.unavailable",
         glyph: "◇",
         pattern: "dashed",
-        color: 0xFFC857,
+        color: TOKEN_AMBER,
         dashed: true,
     },
     StatusCue {
@@ -224,7 +218,7 @@ pub const STATUS_CUES: &[StatusCue] = &[
         label_key: "a11y.status.dead",
         glyph: "✖",
         pattern: "dashed",
-        color: 0xFFC857,
+        color: TOKEN_AMBER,
         dashed: true,
     },
 ];

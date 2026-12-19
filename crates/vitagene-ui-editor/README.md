@@ -15,10 +15,13 @@ quick-fix guard) берёт из headless-ядра
 ## Границы
 
 - Префикс `vitagene-ui-*` разрешает `gpui`/`gpui_platform` по `AGENTS.md`;
-  это единственный библиотечный крейт с GPUI помимо `apps/desktop`.
-- Зависит от `vitagene-genome-editor` (семантика) и `vitagene-genome`
-  (`OpcodeCategory`, `InstructionDescriptor`, `Opcode`); не знает о мире,
-  `SimBridge`, протоколе, apply, sandbox и compare.
+  общие design tokens v0 и примитивы приходят из `vitagene-ui-kit`
+  ([ADR-0027](../../docs/adr/0027-shared-gpui-ui-kit.md)), а синтаксическая
+  палитра редактора остаётся здесь производной от базовых токенов.
+- Зависит от `vitagene-genome-editor` (семантика), `vitagene-genome`
+  (`OpcodeCategory`, `InstructionDescriptor`, `Opcode`) и `vitagene-ui-kit`
+  (токены/GPUI-примитивы); не знает о мире, `SimBridge`, протоколе, apply,
+  sandbox и compare.
 - UI-локальными остаются геометрия, скролл, раскладка, blink и
   позиционирование; семантикой владеет editor core.
 - Крейт не читает и не мутирует мир, RNG, `state_hash`, очереди и

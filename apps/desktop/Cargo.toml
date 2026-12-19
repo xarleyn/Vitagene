@@ -15,6 +15,7 @@ vitagene-genome-editor = { path = "../../crates/vitagene-genome-editor" }
 vitagene-genome-lab = { path = "../../crates/vitagene-genome-lab" }
 vitagene-genevm = { path = "../../crates/vitagene-genevm" }
 vitagene-ui-editor = { path = "../../crates/vitagene-ui-editor" }
+vitagene-ui-kit.workspace = true
 vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true

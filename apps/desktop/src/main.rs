@@ -212,17 +212,13 @@ use ui_session::{
 use world_browser::WorldBrowserState;
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
-// Design tokens (docs/06-interface-gpui.md, section 6.6).
-const BG: u32 = 0x05090F;
-const PANEL: u32 = 0x060C14;
-const PANEL_ALT: u32 = 0x070E17;
-const LINE: u32 = 0x183042;
-const CYAN: u32 = 0x4DE8FF;
-const TEAL: u32 = 0x2AE6B4;
-const AMBER: u32 = 0xFFC857;
-const TEXT: u32 = 0xD7F3FF;
-const MUTED: u32 = 0x6C8CA3;
-const VIEWPORT_BG: u32 = 0x03070D;
+// Design tokens v0 (docs/06-interface-gpui.md, section 6.6) come from the
+// shared UI-kit crate; keep the historical short names used by desktop views.
+pub(crate) use vitagene_ui_kit::theme::{
+    TOKEN_AMBER as AMBER, TOKEN_BG as BG, TOKEN_CYAN as CYAN, TOKEN_LINE as LINE,
+    TOKEN_MUTED as MUTED, TOKEN_PANEL as PANEL, TOKEN_PANEL_ALT as PANEL_ALT, TOKEN_TEAL as TEAL,
+    TOKEN_TEXT as TEXT, TOKEN_VIEWPORT_BG as VIEWPORT_BG,
+};
 
 /// Converts a 100%-scale pixel metric into rem units. The window rem size is
 /// set from [`UiMetrics::rem_size_px`] in `render`, so GPUI rem helpers and
@@ -1144,6 +1140,7 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
+            vitagene_ui_kit::init(cx);
             let options = DesktopRuntime::main_window_options(cx);
             cx.open_window(options, |window, cx| {
                 cx.new(|cx| DesktopRuntime::new(window, cx))

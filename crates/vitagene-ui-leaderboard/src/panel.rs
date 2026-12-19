@@ -11,14 +11,14 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, SharedString, Toggled, Window, div, img, px, rgb,
-    uniform_list,
+    IntoElement, KeyDownEvent, Render, SharedString, Toggled, Window, div, img, px, uniform_list,
 };
 use vitagene_protocol::sim::SnapshotRefV1;
 use vitagene_protocol::sim_v2_queries::{
     LeaderboardPageV1, LifeFilter, RankingGroup, RankingMetric, SimV2QueryResultV1,
 };
 use vitagene_render::{PhenotypeVisual, PreviewTheme};
+use vitagene_ui_kit::theme::Theme as UiTheme;
 use vitagene_ui_phenotype::PhenotypePreviewModel;
 
 use crate::command::LeaderboardAction;
@@ -48,23 +48,6 @@ pub const LEADERBOARD_DETAIL_PREVIEW_PX: u16 = 64;
 pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
 const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
 const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
-
-const TOKEN_BG: u32 = 0x05_09_0F;
-const TOKEN_PANEL: u32 = 0x06_0C_14;
-const TOKEN_PANEL_ALT: u32 = 0x07_0E_17;
-const TOKEN_VIEWPORT_BG: u32 = 0x03_07_0D;
-const TOKEN_LINE: u32 = 0x18_30_42;
-const TOKEN_CYAN: u32 = 0x4D_E8_FF;
-const TOKEN_TEAL: u32 = 0x2A_E6_B4;
-const TOKEN_AMBER: u32 = 0xFF_C8_57;
-const TOKEN_MAGENTA: u32 = 0xFF_5C_D6;
-const TOKEN_TEXT: u32 = 0xD7_F3_FF;
-const TOKEN_MUTED: u32 = 0x6C_8C_A3;
-const TOKEN_SELECTION: u32 = 0x1D_3D_52;
-
-fn color(hex: u32) -> Hsla {
-    rgb(hex).into()
-}
 
 /// Visual theme of the leaderboard panel using design tokens v0 (docs/06 §6.6).
 #[derive(Debug, Clone, PartialEq)]
@@ -101,20 +84,21 @@ pub struct LeaderboardTheme {
 
 impl Default for LeaderboardTheme {
     fn default() -> Self {
+        let colors = UiTheme::dark().colors;
         Self {
-            background: color(TOKEN_BG),
-            panel: color(TOKEN_PANEL),
-            panel_alt: color(TOKEN_PANEL_ALT),
-            viewport_background: color(TOKEN_VIEWPORT_BG),
-            line: color(TOKEN_LINE),
-            text: color(TOKEN_TEXT),
-            muted: color(TOKEN_MUTED),
-            cyan: color(TOKEN_CYAN),
-            teal: color(TOKEN_TEAL),
-            amber: color(TOKEN_AMBER),
-            magenta: color(TOKEN_MAGENTA),
-            selection: color(TOKEN_SELECTION),
-            focus_ring: color(TOKEN_CYAN),
+            background: colors.bg,
+            panel: colors.panel,
+            panel_alt: colors.panel_alt,
+            viewport_background: colors.viewport_bg,
+            line: colors.line,
+            text: colors.text,
+            muted: colors.muted,
+            cyan: colors.cyan,
+            teal: colors.teal,
+            amber: colors.amber,
+            magenta: colors.magenta,
+            selection: colors.selection,
+            focus_ring: colors.cyan,
             preview_theme: PreviewTheme::Dark,
         }
     }

@@ -79,6 +79,12 @@ wire-поле. Одна панель/инспектор читает данны�
 | `WorldBrowserView` | `Entity` | Миры, checkpoints, ветки, save/restore/fork, экспорт/импорт `.vgs`, verify/GC |
 | `SimBridge` | сервис (не View) | Каналы к sim-потоку, latest-frame slot, подписки, состояние команд, ответы/события |
 
+Общие design tokens v0 и базовые GPUI-примитивы (кнопки, modal, popover,
+таблицы и т. п.) поставляет библиотечный крейт `crates/vitagene-ui-kit`
+(`vitagene-ui-kit`, см. [ADR-0027](adr/0027-shared-gpui-ui-kit.md)).
+`apps/desktop` и UI-крейты `vitagene-ui-*` потребляют его; доменные экраны,
+состояние мира/сессии и интеграция с `SimBridge` остаются в потребителях.
+
 Механики GPUI: `cx.new(...)` и `Context::notify()`; `actions!` + `KeyBinding`;
 `FocusHandle` для вьюпорта и полей ввода; `background_spawn` для фоновой работы;
 `window.on_next_frame`/`request_animation_frame` для коалесценции; `gpui::canvas`
@@ -180,6 +186,15 @@ pending-флаги `Pausing…`/`Starting…` (ожидание ответа/`St
 Стиль — научная лаборатория/микроскоп, а не стратегия. **Свечение и размытие
 допустимы только во вьюпорте мира; элементы UI плоские, контрастные, читаемые.**
 Единая система — текущие токены v0 (второй дизайн-системы/палитры нет).
+Единственный источник истины для design tokens v0 и базовых GPUI-примитивов —
+`crates/vitagene-ui-kit` (`vitagene-ui-kit`, [ADR-0027](adr/0027-shared-gpui-ui-kit.md));
+`apps/desktop` и `vitagene-ui-*` потребляют его, создавать вторую палитру
+запрещено. `Theme` инициализируется через `vitagene_ui_kit::init(cx)`;
+семантические токены/поверхности документируются и проходят contrast-check до
+добавления. `PreviewTheme` и портреты фенотипа остаются в
+`vitagene-render`/`vitagene-ui-phenotype`, синтаксическая палитра редактора —
+в `vitagene-ui-editor` (производная от базовых токенов), desktop
+AccessKit/CVD/contrast-тесты — в `apps/desktop`.
 
 | Токен | Значение | Назначение |
 | --- | --- | --- |

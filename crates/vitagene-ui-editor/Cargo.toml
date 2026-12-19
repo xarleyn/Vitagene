@@ -12,6 +12,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 vitagene-genome.workspace = true
 vitagene-genome-editor = { path = "../vitagene-genome-editor" }
+vitagene-ui-kit.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

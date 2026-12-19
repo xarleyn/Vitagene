@@ -89,6 +89,7 @@
 | [0024](adr/0024-mcp-autonomous-lab-control.md) | Автономный локальный MCP-контур лаборатории (control mode), auto-approve для MCP-миров, durable provenance/checkpoints | Accepted |
 | [0025](adr/0025-event-driven-cell-vfx.md) | Событийные анимации клеточных взаимодействий (VFX v1): эфемерный поток событий, attack/damage/death/transfer/signal, reduced motion и лимиты | Accepted |
 | [0026](adr/0026-kin-recognition-and-surface-identity-v2.md) | Kin recognition и surface identity v2: кассета `KIN1`, метрика родства, `SCAN`-слоты 8..15, selector flags, мутации/HGT, совместимость | Accepted |
+| [0027](adr/0027-shared-gpui-ui-kit.md) | Общий GPUI UI kit `vitagene-ui-kit`: границы зависимостей, владение design tokens v0, примитивы и поэтапная миграция UI-крейтов (VIT-180) | Accepted |
 
 ## Соглашения
 

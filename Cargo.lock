@@ -5593,6 +5593,7 @@ dependencies = [
  "vitagene-render",
  "vitagene-scheduler",
  "vitagene-ui-editor",
+ "vitagene-ui-kit",
  "vitagene-ui-leaderboard",
 ]
 
@@ -5812,6 +5813,14 @@ dependencies = [
  "gpui_platform",
  "vitagene-genome",
  "vitagene-genome-editor",
+ "vitagene-ui-kit",
+]
+
+[[package]]
+name = "vitagene-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "gpui",
 ]
 
 [[package]]
@@ -5822,6 +5831,7 @@ dependencies = [
  "vitagene-analytics",
  "vitagene-protocol",
  "vitagene-render",
+ "vitagene-ui-kit",
  "vitagene-ui-phenotype",
 ]
 

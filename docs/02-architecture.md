@@ -164,6 +164,19 @@ flowchart LR
 в `vitagene-genome`. Миграция `GenomeLabState`/редактора desktop — в
 последующих карточках (VIT-124/125/126+), не в VIT-123.
 
+### 2.5.2. Общий UI kit (VIT-180, ADR-0027)
+
+Презентационный слой `apps/desktop` и UI-крейтов `vitagene-ui-*` разделён с
+общей библиотекой `vitagene-ui-kit` (см. [ADR-0027](adr/0027-shared-gpui-ui-kit.md)):
+
+| Слой | Крейт / приложение | Ответственность |
+| --- | --- | --- |
+| UI kit | `vitagene-ui-kit` | Единый источник design tokens v0 (`docs/06` §6.6, `Theme` через `gpui::Global`, инициализация `vitagene_ui_kit::init(cx)`) и общих GPUI-примитивов/виджетов; зависит только от `gpui` 0.3.0; `#![forbid(unsafe_code)]`; не зависит от ядра симуляции, `vitagene-protocol`, `vitagene-render`, мира, `SimBridge`, desktop i18n и AccessKit FSM |
+| UI / App | `apps/desktop`, `vitagene-ui-*` | Потребители `vitagene-ui-kit`; сохраняют доменные экраны, локальную раскладку и адаптеры. `PreviewTheme` остаётся в `vitagene-render`/`vitagene-ui-phenotype`, синтаксическая палитра редактора — в `vitagene-ui-editor` как производная от базовых токенов, desktop AccessKit/CVD/contrast-тесты — в `apps/desktop` |
+
+Публичные API существующих UI-крейтов при миграции сохраняются через
+адаптеры/re-export; вторая палитра не создаётся.
+
 ## 2.6. Цикл симуляции
 
 Симуляция идёт с фиксированным базовым шагом **60 Гц** независимо от FPS.

@@ -13,6 +13,7 @@ vitagene-protocol = { path = "../vitagene-protocol" }
 vitagene-analytics = { path = "../vitagene-analytics" }
 vitagene-render = { path = "../vitagene-render" }
 vitagene-ui-phenotype = { path = "../vitagene-ui-phenotype" }
+vitagene-ui-kit.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

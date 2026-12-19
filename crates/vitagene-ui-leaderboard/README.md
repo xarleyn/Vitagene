@@ -112,8 +112,9 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   и keywords), `matches_shortcut("h", ctrl, shift, alt, platform)`,
   `LeaderboardAction::{OpenGenomeLab, ShowOnTimeline, ShowInLineage,
   FollowCell, Close}` с `GenomeRefV1`/`cell_id`/`lineage_id`.
-- **Тема/токены** (`LeaderboardTheme`): цвета design tokens v0 (BG/PANEL/
-  PANEL_ALT/LINE/CYAN/TEAL/AMBER/MAGENTA/TEXT/MUTED, selection, focus ring) и
+- **Тема/токены** (`LeaderboardTheme`): базовая палитра v0 приходит из
+  `vitagene_ui_kit::theme::Theme::dark()` (`vitagene-ui-kit`, ADR-0027), а
+  публичная структура `LeaderboardTheme` сохраняет прежний API и добавляет
   `PreviewTheme`; константы размеров `LEADERBOARD_ROW_HEIGHT_PX = 30`,
   `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 40`,
   `..._DETAIL_PREVIEW_PX = 64`, `..._TABLE_HEIGHT_PX = 300`.

@@ -6,30 +6,13 @@ use vitagene_genome_editor::DiagnosticSeverity;
 
 use crate::highlight::HighlightKind;
 
-// Design tokens v0 (docs/06-interface-gpui.md §6.6). No second palette is
-// introduced; syntax category colors are derived from these tokens.
-/// Window background token `bg`.
-pub const TOKEN_BG: u32 = 0x05_09_0F;
-/// Panel background token `panel`.
-pub const TOKEN_PANEL: u32 = 0x06_0C_14;
-/// Alternate panel background token `panel_alt`.
-pub const TOKEN_PANEL_ALT: u32 = 0x07_0E_17;
-/// Viewport background token (slightly darker than `bg`).
-pub const TOKEN_VIEWPORT_BG: u32 = 0x03_07_0D;
-/// Border/divider token `line`.
-pub const TOKEN_LINE: u32 = 0x18_30_42;
-/// Primary accent token `cyan`.
-pub const TOKEN_CYAN: u32 = 0x4D_E8_FF;
-/// Positive/status token `teal`.
-pub const TOKEN_TEAL: u32 = 0x2A_E6_B4;
-/// Warning/energy token `amber`.
-pub const TOKEN_AMBER: u32 = 0xFF_C8_57;
-/// Selection/mutation/replay token `magenta`.
-pub const TOKEN_MAGENTA: u32 = 0xFF_5C_D6;
-/// Primary text token `text`.
-pub const TOKEN_TEXT: u32 = 0xD7_F3_FF;
-/// Secondary text token `muted`.
-pub const TOKEN_MUTED: u32 = 0x6C_8C_A3;
+// Design tokens v0 (docs/06-interface-gpui.md §6.6) are owned by
+// `vitagene-ui-kit`. No second palette is introduced; syntax category colors
+// are derived from these tokens.
+pub use vitagene_ui_kit::theme::{
+    TOKEN_AMBER, TOKEN_BG, TOKEN_CYAN, TOKEN_LINE, TOKEN_MAGENTA, TOKEN_MUTED, TOKEN_PANEL,
+    TOKEN_PANEL_ALT, TOKEN_TEAL, TOKEN_TEXT, TOKEN_VIEWPORT_BG,
+};
 
 /// Default base font size in logical pixels (mono 12 px per design tokens).
 pub const DEFAULT_FONT_SIZE_PX: f32 = 12.0;
@@ -82,13 +65,7 @@ pub const GLYPH_WARNING: &str = "⚠";
 pub const GLYPH_QUICK_FIX: &str = "✎";
 
 fn system_mono_font() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "Consolas"
-    } else if cfg!(target_os = "macos") {
-        "Menlo"
-    } else {
-        "monospace"
-    }
+    vitagene_ui_kit::theme::system_mono_family()
 }
 
 fn color(hex: u32) -> Hsla {

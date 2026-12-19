@@ -44,3 +44,4 @@ vitagene-replay = { path = "crates/vitagene-replay" }
 vitagene-analytics = { path = "crates/vitagene-analytics" }
 vitagene-protocol = { path = "crates/vitagene-protocol" }
 vitagene-render = { path = "crates/vitagene-render" }
+vitagene-ui-kit = { path = "crates/vitagene-ui-kit" }
