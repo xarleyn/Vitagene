@@ -292,6 +292,25 @@ fn cli_checkpoint_artifacts_verify_success_and_tamper_fail_nonzero() {
     assert_eq!(report["failures"].as_array().unwrap().len(), 0);
     assert!(report["verified_files"].as_u64().unwrap() >= 4);
 
+    // A mismatched run binding must fail even if all content hashes still match.
+    let mut wrong_run = artifacts_value.clone();
+    wrong_run["run"]["genesis_binding_v1"] = Value::String("00".repeat(32));
+    let wrong_path = root.join("wrong-run.json");
+    fs::write(&wrong_path, serde_json::to_vec(&wrong_run).unwrap()).unwrap();
+    let (_, stdout, _) = run_fail(&["--verify-artifacts", wrong_path.to_str().unwrap()]);
+    let wrong_report: Value = serde_json::from_str(&stdout).unwrap();
+    let failures = wrong_report["failures"].as_array().unwrap();
+    for code in [
+        "manifest_invalid",
+        "replay_roundtrip_failed",
+        "genesis_mismatch",
+    ] {
+        assert!(
+            failures.iter().any(|failure| failure == code),
+            "{wrong_report}"
+        );
+    }
+
     // Tamper a referenced file: verify fails nonzero and writes machine report.
     let original_metrics = fs::read(&metrics).unwrap();
     let mut tampered = original_metrics.clone();

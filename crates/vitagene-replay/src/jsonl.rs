@@ -51,6 +51,8 @@ struct JsonlHeader {
     total_records: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compatibility: Option<JsonlCompatibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    genesis_binding_v1: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -215,6 +217,7 @@ pub fn export_replay_jsonl(log: &ReplayLog) -> Result<String, ReplayJsonlError> 
         compatibility: log
             .compatibility()
             .map(JsonlCompatibility::from_compatibility),
+        genesis_binding_v1: log.genesis_binding_v1_hex(),
     };
     out.push_str(&serde_json::to_string(&header)?);
     out.push('\n');
@@ -383,6 +386,12 @@ pub fn import_replay_jsonl(text: &str) -> Result<ReplayLog, ReplayJsonlError> {
         .map(JsonlCompatibility::to_compatibility)
         .transpose()?;
     log.set_compatibility(compatibility);
+    if let Some(binding) = header.genesis_binding_v1 {
+        let digest = parse_hash_hex(&binding).map_err(|reason| {
+            ReplayJsonlError::Invalid(format!("invalid genesis_binding_v1: {reason}"))
+        })?;
+        log.set_genesis_binding_v1(Some(digest));
+    }
     Ok(log)
 }
 

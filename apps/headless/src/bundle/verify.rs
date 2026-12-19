@@ -233,6 +233,7 @@ pub fn verify_experiment_bundle(
         &mut report,
         "manifest:embedded_semantics",
     );
+    let expected_genesis = bundle.manifest.embedded["genesis_binding_v1"].as_str();
     match &bundle.manifest.file {
         Some(file) => {
             if let Some(bytes) = verify_file_ref_semantic(
@@ -251,6 +252,15 @@ pub fn verify_experiment_bundle(
                     bundle.run.ticks,
                     &mut report,
                     "manifest:file_semantics",
+                );
+                report.push(
+                    "manifest:genesis_binding_v1",
+                    "genesis_mismatch",
+                    if value["genesis_binding_v1"].as_str() == expected_genesis {
+                        Ok(())
+                    } else {
+                        Err("manifest genesis_binding_v1 differs from embedded manifest".to_owned())
+                    },
                 );
             }
         }
@@ -375,6 +385,11 @@ pub fn verify_experiment_bundle(
                         .map_err(|_| "replay JSONL is not UTF-8".to_owned())?;
                     let log = import_replay_jsonl(text)
                         .map_err(|error| format!("replay import failed: {error}"))?;
+                    if log.genesis_binding_v1_hex().as_deref() != expected_genesis {
+                        return Err(
+                            "replay genesis_binding_v1 differs from embedded manifest".to_owned()
+                        );
+                    }
                     if log.total_records() != bundle.journal.summary.total_records {
                         return Err(format!(
                             "replay records {} differ from journal summary {}",
@@ -583,6 +598,7 @@ pub fn verify_experiment_bundle(
                 verify_checkpoint_ref(
                     checkpoint,
                     &bundle.run.state_hash,
+                    expected_genesis,
                     Some(bundle.run.ticks),
                     base_dir,
                     "checkpoint",

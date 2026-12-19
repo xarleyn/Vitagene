@@ -68,6 +68,8 @@ pub struct ArtifactsRun {
     pub seed: u64,
     pub ticks: u64,
     pub state_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genesis_binding_v1: Option<String>,
     pub state_hash_algorithm: String,
     pub replay_total_records: u64,
     pub replay_cursor: u64,
@@ -321,6 +323,11 @@ fn verify_file_ref(
                     return Err("manifest schema/version mismatch".to_owned());
                 }
                 if let Some(run) = expected_run {
+                    if value["genesis_binding_v1"].as_str() != run.genesis_binding_v1.as_deref() {
+                        return Err(
+                            "manifest genesis_binding_v1 differs from artifacts run".to_owned()
+                        );
+                    }
                     if value["state_hash"] != run.state_hash.as_str() {
                         return Err(format!(
                             "manifest state_hash {} differs from artifacts run {}",
@@ -369,6 +376,11 @@ fn verify_file_ref(
                 let log = import_replay_jsonl(text)
                     .map_err(|error| format!("replay JSONL import failed: {error}"))?;
                 if let Some(run) = expected_run {
+                    if log.genesis_binding_v1_hex() != run.genesis_binding_v1 {
+                        return Err(
+                            "replay genesis_binding_v1 differs from artifacts run".to_owned()
+                        );
+                    }
                     if log.total_records() != run.replay_total_records {
                         return Err(format!(
                             "replay record count {} differs from artifacts run {}",
@@ -418,6 +430,7 @@ fn verify_file_ref(
 pub fn verify_checkpoint_ref(
     checkpoint: &CheckpointRef,
     expected_state_hash: &str,
+    expected_genesis: Option<&str>,
     expected_ticks: Option<u64>,
     base_dir: &Path,
     prefix: &str,
@@ -527,6 +540,34 @@ pub fn verify_checkpoint_ref(
             return None;
         }
     };
+    if let Some(expected) = expected_genesis {
+        report.push(
+            format!("{prefix}:genesis_binding_v1"),
+            "genesis_mismatch",
+            if restored.replay_log().genesis_binding_v1_hex().as_deref() == Some(expected) {
+                Ok(())
+            } else {
+                Err("restored genesis_binding_v1 differs from run".to_owned())
+            },
+        );
+        let check = (|| -> Result<(), String> {
+            let saved_root = snapshot
+                .state_root_v2()
+                .map_err(|error| error.to_string())?;
+            let restored_root = restored
+                .state_root_v2(loaded.manifest.world_id)
+                .map_err(|error| error.to_string())?;
+            if saved_root.root() != restored_root.root() {
+                return Err("restored state root differs from checkpoint".to_owned());
+            }
+            Ok(())
+        })();
+        report.push(
+            format!("{prefix}:state_root_v2"),
+            "state_root_mismatch",
+            check,
+        );
+    }
     let restored_hash = restored.state_hash_hex();
     report.restored_state_hash = Some(restored_hash.clone());
     report.push(
@@ -633,6 +674,7 @@ pub fn verify_artifacts(report_text: &str, target_path: &str, base_dir: &Path) -
             verify_checkpoint_ref(
                 checkpoint,
                 &parsed.run.state_hash,
+                parsed.run.genesis_binding_v1.as_deref(),
                 Some(parsed.run.ticks),
                 base_dir,
                 "checkpoint",

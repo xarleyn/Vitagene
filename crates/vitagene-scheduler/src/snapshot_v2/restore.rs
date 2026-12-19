@@ -442,6 +442,7 @@ impl Simulation {
             careers: Default::default(),
             runtime: crate::runtime::ExecutionRuntime::default(),
         };
+        sim.bind_replay_genesis()?;
         sim.restore_careers(snapshot.scheduler.careers.as_ref())?;
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
         if let Some(surface) = &snapshot.scheduler.surface {

@@ -1620,6 +1620,7 @@ internal static class ScientificCorpusChecker
             "--summary-every",
             "0",
             "--no-timing",
+            "--export-profile", "legacy-v11",
         };
         args.AddRange(caseDef.Args);
         args.AddRange(

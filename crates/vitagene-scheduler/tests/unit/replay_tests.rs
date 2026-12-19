@@ -385,8 +385,36 @@ fn replay_diagnoses_payload_gaps_unknown_kinds_and_never_mutates_on_error() {
 }
 
 #[test]
+fn genesis_binding_detects_config_mismatch_before_the_legacy_hash_changes() {
+    let source = new_sim();
+    let journal = source.replay_log();
+    let mut config = small_config();
+    config.metabolism.max_energy_raw = config.metabolism.start_energy_raw;
+    let mut other = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    assert_eq!(source.state_hash(), other.state_hash());
+    assert_ne!(
+        journal.genesis_binding_v1(),
+        other.replay_log().genesis_binding_v1()
+    );
+    let before = other.state_root_v2(WORLD).unwrap();
+    let error = run_replay(&mut other, journal, ReplayRunOptions::default()).unwrap_err();
+    assert!(matches!(error, ReplayEngineError::GenesisMismatch));
+    assert_eq!(other.state_root_v2(WORLD).unwrap().root(), before.root());
+    other.run_ticks(12).unwrap();
+    let snapshot = other.to_snapshot_v2_complete(WORLD).unwrap();
+    let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    assert_eq!(
+        restored.replay_log().genesis_binding_v1(),
+        other.replay_log().genesis_binding_v1()
+    );
+}
+
+#[test]
 fn semantic_apply_error_rolls_back_world_to_pre_replay_state() {
-    let genesis = new_sim().replay_log().record_at(0).unwrap().clone();
+    let mut sim = new_sim();
+    sim.run_ticks(20).unwrap();
+    sim.set_workers(2).unwrap();
+    let mut journal = sim.replay_log().clone();
     let bad_edit = InterventionKindV1::EditEnvironment(EditEnvironmentProposalV1 {
         operations: vec![EnvironmentOperationV1::SetLightChunk {
             field_id: 1,
@@ -403,26 +431,24 @@ fn semantic_apply_error_rolls_back_world_to_pre_replay_state() {
     payload.extend_from_slice(&0i64.to_le_bytes());
     payload.extend_from_slice(&0i64.to_le_bytes());
     payload.extend_from_slice(&bad_edit.encode().unwrap());
-    let mut journal = ReplayLog::with_default_limits();
-    journal.append(genesis).unwrap();
     journal
         .append(InputRecord::new(
             1,
-            vitagene_core::Tick(1),
+            vitagene_core::Tick(21),
             Phase::COMMIT_BARRIER,
             ExternalInputKind::EnvironmentEdit,
             payload,
         ))
         .unwrap();
 
-    let mut sim = new_sim();
     let hash_before = sim.state_hash();
+    let root_before = sim.state_root_v2(WORLD).unwrap();
     let log_before = sim.replay_log().snapshot();
     let error = run_replay(
         &mut sim,
         &journal,
         ReplayRunOptions {
-            end_tick: Some(vitagene_core::Tick(2)),
+            end_tick: Some(vitagene_core::Tick(22)),
             ..ReplayRunOptions::default()
         },
     )
@@ -431,7 +457,9 @@ fn semantic_apply_error_rolls_back_world_to_pre_replay_state() {
         matches!(error, ReplayEngineError::InvalidPayload { seq: 1, .. }),
         "{error}"
     );
-    assert_eq!(sim.tick().get(), 0);
+    assert_eq!(sim.tick().get(), 20);
+    assert_eq!(sim.execution_runtime().workers, 2);
+    assert_eq!(sim.state_root_v2(WORLD).unwrap().root(), root_before.root());
     assert_eq!(sim.state_hash(), hash_before);
     assert_eq!(sim.replay_log().snapshot(), log_before);
 }

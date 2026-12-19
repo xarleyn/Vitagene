@@ -190,7 +190,7 @@ impl HostCore {
                 capture_tick,
             },
         ));
-        let snapshot = match self.sim.to_snapshot_v2(self.world_id) {
+        let snapshot = match self.sim.to_snapshot_v2_complete(self.world_id) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 let error = protocol_error(

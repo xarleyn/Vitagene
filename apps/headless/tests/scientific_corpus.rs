@@ -882,6 +882,8 @@ fn simulation_args(
         "--summary-every".to_owned(),
         "0".to_owned(),
         "--no-timing".to_owned(),
+        "--export-profile".to_owned(),
+        "legacy-v11".to_owned(),
     ];
     args.extend(case.args.iter().cloned());
     args.extend([

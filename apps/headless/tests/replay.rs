@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
+use vitagene_persistence::WorldRepository;
+use vitagene_protocol::WorldSnapshotV2;
 use vitagene_replay::{
     ExternalInputKind, HashCheckFile, InputRecord, Phase, ReplayLog, export_replay_jsonl,
     import_replay_jsonl,
@@ -42,6 +44,12 @@ fn run_fail(args: &[&str]) -> (String, String) {
 
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn head_snapshot(path: &Path) -> WorldSnapshotV2 {
+    let repo = WorldRepository::open(path).unwrap();
+    let id = repo.list_branches().unwrap()[0].head_checkpoint.unwrap();
+    repo.load_checkpoint_v2(id).unwrap()
 }
 
 fn original_run(dir: &Path, ticks: &str) -> (String, String, String) {
@@ -153,6 +161,134 @@ fn cli_replay_genesis_journal_matches_original_hash_checks_and_report_is_determi
 }
 
 #[test]
+fn single_founder_replay_binds_the_program_and_rejects_unverified_legacy_journals() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let scenario = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenarios/genesis_phototroph.json"
+    );
+    let g1 = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../genomes/reference/g1_dark_response.asm"
+    );
+    let current = root.join("current.jsonl");
+    let legacy = root.join("legacy.jsonl");
+    let legacy_checkpoint = root.join("legacy-checkpoint");
+    let checks = root.join("checks.json");
+    let manifest = root.join("manifest.json");
+    run_ok(&[
+        "--scenario",
+        scenario,
+        "--replay-out",
+        current.to_str().unwrap(),
+        "--report-json",
+        manifest.to_str().unwrap(),
+        "--hash-checks",
+        checks.to_str().unwrap(),
+        "--hash-every",
+        "60",
+    ]);
+    let new_manifest = read_json(&manifest);
+    let text = fs::read_to_string(&current).unwrap();
+    let binding = import_replay_jsonl(&text)
+        .unwrap()
+        .genesis_binding_v1_hex()
+        .unwrap();
+    assert_eq!(new_manifest["genesis_binding_v1"], binding);
+    let replay = [
+        "replay",
+        "--scenario",
+        scenario,
+        "--ticks",
+        "120",
+        "--journal",
+        current.to_str().unwrap(),
+    ];
+    run_ok(&replay);
+    let mut foreign = replay.to_vec();
+    foreign.extend(["--genome", g1]);
+    let failure: Value = serde_json::from_str(&run_fail(&foreign).0).unwrap();
+    assert_eq!(failure["error"]["code"], "genesis_mismatch");
+    assert_eq!(failure["compatible"], false);
+    assert_eq!(failure["replayed_ticks"], 0);
+
+    run_ok(&[
+        "--scenario",
+        scenario,
+        "--export-profile",
+        "legacy-v11",
+        "--replay-out",
+        legacy.to_str().unwrap(),
+        "--report-json",
+        manifest.to_str().unwrap(),
+        "--checkpoint-out",
+        legacy_checkpoint.to_str().unwrap(),
+    ]);
+    let old_manifest = read_json(&manifest);
+    assert!(old_manifest.get("genesis_binding_v1").is_none());
+    assert_eq!(old_manifest["state_hash"], new_manifest["state_hash"]);
+    assert!(
+        head_snapshot(&legacy_checkpoint)
+            .scheduler
+            .long_state
+            .is_none()
+    );
+    let old_text = fs::read_to_string(&legacy).unwrap();
+    assert!(
+        import_replay_jsonl(&old_text)
+            .unwrap()
+            .genesis_binding_v1()
+            .is_none()
+    );
+    assert_eq!(text.lines().nth(1), old_text.lines().nth(1));
+    let mut old = vec![
+        "replay",
+        "--scenario",
+        scenario,
+        "--ticks",
+        "120",
+        "--journal",
+        legacy.to_str().unwrap(),
+    ];
+    let failure: Value = serde_json::from_str(&run_fail(&old).0).unwrap();
+    assert_eq!(failure["status"], "error");
+    assert_eq!(failure["error"]["code"], "unverified_genesis");
+    assert_eq!(failure["compatible"], false);
+    let continued = root.join("legacy-replayed");
+    old.extend([
+        "--export-profile",
+        "legacy-v11",
+        "--checkpoint-out",
+        continued.to_str().unwrap(),
+    ]);
+    let failure: Value = serde_json::from_str(&run_fail(&old).0).unwrap();
+    assert_eq!(failure["error"]["code"], "unverified_genesis");
+    assert!(!continued.exists());
+    old.extend(["--hash-checks", checks.to_str().unwrap()]);
+    run_ok(&old);
+    assert_eq!(head_snapshot(&continued), head_snapshot(&legacy_checkpoint));
+    old.extend(["--genome", g1]);
+    let failure: Value = serde_json::from_str(&run_fail(&old).0).unwrap();
+    assert_eq!(failure["first_mismatching_check"]["tick"], 60);
+}
+
+#[test]
+fn empty_journal_cannot_establish_genesis_without_a_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty.jsonl");
+    fs::write(
+        &path,
+        export_replay_jsonl(&ReplayLog::with_default_limits()).unwrap(),
+    )
+    .unwrap();
+    let (stdout, _) = run_fail(&["replay", "--journal", path.to_str().unwrap()]);
+    let failure: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "unverified_genesis");
+    assert_eq!(failure["compatible"], false);
+}
+
+#[test]
 fn cli_replay_mid_checkpoint_matches_original_subset_and_checkpoint_continuation() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -199,6 +335,33 @@ fn cli_replay_mid_checkpoint_matches_original_subset_and_checkpoint_continuation
     ]);
     let report = read_json(&report_path);
     assert_eq!(report["status"], "compatible", "{report}");
+    let ckpt_60_direct = root.join("ckpt-60-direct");
+    run_ok(&[
+        "--seed",
+        "42",
+        "--cells",
+        "4",
+        "--ticks",
+        "60",
+        "--checkpoint-out",
+        ckpt_60_direct.to_str().unwrap(),
+    ]);
+    let mid = head_snapshot(&ckpt_30);
+    let continued = head_snapshot(&ckpt_60);
+    let direct = head_snapshot(&ckpt_60_direct);
+    assert!(
+        !mid.scheduler
+            .long_state
+            .unwrap()
+            .cell_instructions
+            .is_empty()
+    );
+    assert!(continued.scheduler.long_state.is_some());
+    assert_eq!(continued.scheduler.long_state, direct.scheduler.long_state);
+    assert_eq!(
+        continued.state_root_v2().unwrap().root(),
+        direct.state_root_v2().unwrap().root()
+    );
     assert_eq!(report["compatible"], true);
     assert_eq!(report["start_tick"], 30);
     assert_eq!(report["end_tick"], 60);

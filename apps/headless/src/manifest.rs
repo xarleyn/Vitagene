@@ -24,6 +24,8 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 
 /// Metadata supplied by the CLI runner to build a manifest.
 pub struct ManifestMeta<'a> {
+    /// Absent only for explicit legacy exports.
+    pub genesis_binding_v1: Option<String>,
     /// Scenario name (`default` when no scenario file was used).
     pub scenario_name: &'a str,
     /// Scenario file path as given on the CLI, if any.
@@ -73,9 +75,11 @@ pub struct RunManifest {
     pub replay: ReplayInfo,
     /// Canonical BLAKE3-256 state hash (hex).
     pub state_hash: String,
-    /// Canonical BLAKE3-256 genesis roster digest (hex); covers every founder
-    /// genome in order plus explicit positions/abiotic config when present.
+    /// Historical genesis record digest. Early records use local genome IDs.
     pub genesis_digest: String,
+    /// BLAKE3 of the canonical configuration, first founder and genesis record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub genesis_binding_v1: Option<String>,
     /// Non-deterministic runtime information (omitted with `--no-timing`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RuntimeInfo>,
@@ -637,6 +641,7 @@ pub fn build_run_manifest(
         },
         state_hash: sim.state_hash_hex(),
         genesis_digest: sim.genesis_digest_hex(),
+        genesis_binding_v1: meta.genesis_binding_v1.clone(),
         runtime,
     }
 }

@@ -24,8 +24,41 @@ use crate::sim::Simulation;
 
 /// Fixed world id used only for internal rollback snapshots.
 const REPLAY_BACKUP_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-rplaybk");
+/// A fixed identity makes the configuration digest independent of the host.
+const GENESIS_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-genesis");
+const GENESIS_BINDING_DOMAIN: &[u8] = b"vitagene-replay-genesis-v1";
 /// Journal payload magic for applied-intervention records.
 const REPLAY_INTERVENTION_MAGIC: &[u8; 8] = INTERVENTION_JOURNAL_MAGIC;
+
+impl Simulation {
+    /// The original single-founder record only identifies a local genome slot.
+    /// The append-only store retains the first founder even after extinction.
+    /// Later roster formats already cover all other slots and explicit positions.
+    pub(crate) fn bind_replay_genesis(&mut self) -> Result<(), SimError> {
+        let Some(record) = self.replay.record_at(0) else {
+            return Ok(());
+        };
+        if record.seq != 0 || record.kind != vitagene_replay::ExternalInputKind::ScenarioChange {
+            return Ok(());
+        }
+        let Some((first, _)) = self.genomes.iter().next() else {
+            return Ok(());
+        };
+        let founder = self
+            .genomes
+            .get_digest(first)
+            .ok_or(SimError::MissingGenome(first))?;
+        let config = ruleset_hash_for_config(&self.config, GENESIS_WORLD_ID)?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(GENESIS_BINDING_DOMAIN);
+        hasher.update(&config);
+        hasher.update(&founder);
+        hasher.update(&self.genesis_digest());
+        self.replay
+            .set_genesis_binding_v1(Some(*hasher.finalize().as_bytes()));
+        Ok(())
+    }
+}
 
 /// Deterministic ruleset/config hash matching `world_config.ruleset_hash`.
 pub fn ruleset_hash_for_config(
@@ -136,6 +169,14 @@ pub enum ReplayEngineError {
     /// Compatible metadata but snapshot-only determinism.
     #[error("replay is snapshot-only and cannot continue exactly: {0:?}")]
     SnapshotOnly(CompatibilityReport),
+    /// A legacy journal does not establish the initial world on its own.
+    #[error(
+        "journal has no genesis binding; supply reference --hash-checks covering the replay interval"
+    )]
+    UnverifiedGenesis,
+    /// Initial program or configuration differs even when the old prefix matches.
+    #[error("journal genesis binding differs from the simulation founder or configuration")]
+    GenesisMismatch,
     /// Journal/gap/hash-check sequence error.
     #[error(transparent)]
     Replay(#[from] ReplayError),
@@ -238,6 +279,8 @@ impl ReplayEngineError {
         match self {
             Self::Compatibility(_) => "incompatible",
             Self::SnapshotOnly(_) => "snapshot_only",
+            Self::UnverifiedGenesis => "unverified_genesis",
+            Self::GenesisMismatch => "genesis_mismatch",
             Self::Replay(error) => match error {
                 ReplayError::SequenceGap { .. } => "sequence_gap",
                 ReplayError::NonMonotonicSeq { .. } | ReplayError::TickRegressed { .. } => {
@@ -267,7 +310,9 @@ impl ReplayEngineError {
     /// rejection, `error` otherwise).
     pub fn report_status(&self) -> &'static str {
         match self {
-            Self::Compatibility(_) | Self::SnapshotOnly(_) => "incompatible",
+            Self::Compatibility(_) | Self::SnapshotOnly(_) | Self::GenesisMismatch => {
+                "incompatible"
+            }
             _ => "error",
         }
     }
@@ -730,6 +775,17 @@ fn preflight(
         .copied()
         .collect();
     let ignored_prefix_check_count = options.expected_checks.len() - expected_checks.len();
+    if let Some(expected) = journal.genesis_binding_v1() {
+        if sim.replay_log().genesis_binding_v1() != Some(expected) {
+            return Err(ReplayEngineError::GenesisMismatch);
+        }
+    } else if journal.record_at(0).is_some_and(|record| record.seq == 0)
+        && !expected_checks
+            .iter()
+            .any(|check| check.tick <= end_tick && cadence.is_due(check.tick))
+    {
+        return Err(ReplayEngineError::UnverifiedGenesis);
+    }
     Ok(ReplayPreflight {
         start_cursor,
         end_tick,
@@ -870,7 +926,7 @@ pub fn run_replay(
 ) -> Result<ReplayRunOutcome, ReplayEngineError> {
     let preflight = preflight(sim, journal, &options)?;
     let backup = sim
-        .to_snapshot_v2(REPLAY_BACKUP_WORLD_ID)
+        .to_snapshot_v2_complete(REPLAY_BACKUP_WORLD_ID)
         .map_err(|source| ReplayEngineError::Simulation {
             tick: sim.tick(),
             source,
@@ -878,7 +934,8 @@ pub fn run_replay(
     match run_after_backup(sim, journal, &options, preflight) {
         Ok(outcome) => Ok(outcome),
         Err(error) => match Simulation::from_snapshot_v2(&backup) {
-            Ok(restored) => {
+            Ok(mut restored) => {
+                restored.runtime = sim.execution_runtime();
                 *sim = restored;
                 Err(error)
             }

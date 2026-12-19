@@ -1591,7 +1591,16 @@ fn checkpoints_provenance_replay_and_determinism_across_hosts() {
                 .windows("determinism-agent".len())
                 .any(|window| window == b"determinism-agent")
         );
-        // Snapshot restores exactly, including external-matter ledger from replay.
+        // The explicit ledger is captured even before the first VM tick.
+        assert_eq!(
+            snapshot
+                .scheduler
+                .long_state
+                .as_ref()
+                .unwrap()
+                .external_matter_input_raw,
+            4096
+        );
         let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
         assert_eq!(restored.audit().external_matter_input_raw, 4096);
         assert!(restored.audit().balanced);

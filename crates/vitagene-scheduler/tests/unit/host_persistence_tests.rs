@@ -396,10 +396,15 @@ fn host_save_query_restore_roundtrip_is_paused_and_preserves_state_hash() {
     let hash1 = inspector.load_manifest(c1).unwrap().state_hash;
     let hash2 = inspector.load_manifest(c2).unwrap().state_hash;
     assert_eq!(hash1, hash2);
-    assert_eq!(
-        inspector.load_checkpoint_v2(c1).unwrap(),
-        inspector.load_checkpoint_v2(c2).unwrap()
-    );
+    let first = inspector.load_checkpoint_v2(c1).unwrap();
+    let counters = &first
+        .scheduler
+        .long_state
+        .as_ref()
+        .unwrap()
+        .cell_instructions;
+    assert!(counters.iter().any(|counter| counter.instructions > 0));
+    assert_eq!(first, inspector.load_checkpoint_v2(c2).unwrap());
 
     // Continue from the restored state.
     let (continued_tick, _) = step(&host, branch, 1, 21, 40, 3);

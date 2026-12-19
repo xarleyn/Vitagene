@@ -234,6 +234,7 @@ impl Simulation {
             ExternalInputKind::ScenarioChange,
             payload,
         ))?;
+        sim.bind_replay_genesis()?;
         Ok(sim)
     }
 

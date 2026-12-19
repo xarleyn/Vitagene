@@ -1,5 +1,29 @@
 use vitagene_scheduler::lod::LodLevel;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ExportProfile {
+    #[default]
+    Current,
+    LegacyV11,
+}
+
+impl ExportProfile {
+    pub(crate) fn validate(self, has_export: bool) -> Result<(), String> {
+        if self == Self::LegacyV11 {
+            if !has_export {
+                return Err(
+                    "--export-profile legacy-v11 requires a manifest, journal or checkpoint output"
+                        .to_owned(),
+                );
+            }
+            eprintln!(
+                "warning: legacy-v11 omits genesis_binding_v1 and per-cell instruction counters; checkpoint career totals exclude new pigment costs"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompareHashFormat {
     Json,
@@ -26,6 +50,7 @@ fn parse_lod_level(value: &str) -> Result<LodLevel, String> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CliArgs {
+    pub(crate) export_profile: ExportProfile,
     pub(crate) seed: Option<u64>,
     pub(crate) ticks: Option<u64>,
     pub(crate) cells: Option<u32>,
@@ -265,6 +290,17 @@ where
                 args.leaderboard_pareto_y = Some(parse_value(&mut iter, "--leaderboard-pareto-y")?);
             }
             "--leaderboard-asc" => args.leaderboard_asc = true,
+            "--export-profile" => {
+                args.export_profile = match parse_value(&mut iter, "--export-profile")?.as_str() {
+                    "current" => ExportProfile::Current,
+                    "legacy-v11" => ExportProfile::LegacyV11,
+                    value => {
+                        return Err(format!(
+                            "invalid --export-profile `{value}`: expected current or legacy-v11"
+                        ));
+                    }
+                };
+            }
             "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
             "--help" | "-h" => args.help = true,
@@ -317,6 +353,9 @@ OPTIONS:\n\
   --checkpoint-out <dir>  commit a v2 snapshot checkpoint through persistence into\n\
                           the world repository directory <dir>\n\
   --replay-out <path>     write canonical replay journal JSONL importable by ReplayLog\n\
+  --export-profile <current|legacy-v11> default current. Legacy omits the genesis\n\
+                          binding, per-cell instruction counters and pigment costs\n\
+                          in new checkpoint career totals\n\
   --artifacts-out <path>  write BLAKE3/size/schema-version artifact refs report\n\
                           (manifest/metrics/replay/hash-checks/checkpoint)\n\
   --bundle-out <path>     write canonical experiment-bundle v1 JSON\n\
@@ -363,6 +402,7 @@ USAGE:\n\
 \n\
 OPTIONS:\n\
   --journal <path>        canonical replay journal JSONL to apply/verify\n\
+                          (legacy full journals require reference --hash-checks)\n\
   --checkpoint <repo[#id]> load a v2 checkpoint from a repository (head by default)\n\
   --ticks <u64>           absolute end tick to replay to (default: last expected\n\
                           check / journal record tick)\n\
@@ -373,6 +413,8 @@ OPTIONS:\n\
                           or 1000)\n\
   --json-out <path|->     write deterministic replay report JSON to path/stdout\n\
   --checkpoint-out <dir>  commit the replayed state as a v2 checkpoint\n\
+  --export-profile <current|legacy-v11> default current. Legacy omits per-cell\n\
+                          instruction counters and new pigment costs in career totals\n\
   --seed/--cells/--width/--height/--max-cells/--genome/--scenario/--assets-dir\n\
                           genesis simulation inputs (with --journal, no checkpoint)\n\
   --help, -h              show this help\n\

@@ -16,7 +16,7 @@ use vitagene_scheduler::{
 };
 
 use crate::assets::AssetResolver;
-use crate::cli::CliArgs;
+use crate::cli::{CliArgs, ExportProfile};
 use crate::export::{commit_checkpoint, write_hash_checks};
 use crate::scenario::{
     ScenarioFile, apply_scenario, load_founders, parse_scenario_str, validate_scenario,
@@ -231,6 +231,8 @@ fn report_failure_for_engine_error(
 
 pub(crate) fn run_replay_command(args: &CliArgs) -> Result<(), String> {
     validate_cli(args)?;
+    args.export_profile
+        .validate(args.checkpoint_out.is_some())?;
 
     // Load external journal (if supplied).
     let journal = match args.replay_journal.as_deref() {
@@ -253,6 +255,15 @@ pub(crate) fn run_replay_command(args: &CliArgs) -> Result<(), String> {
         }
         None => ReplayLog::with_default_limits(),
     };
+    if args.checkpoint_in.is_none() && journal.record_at(0).is_none_or(|record| record.seq != 0) {
+        return fail_with_report(
+            args,
+            "error",
+            "unverified_genesis",
+            "replay without a checkpoint requires a full journal starting at genesis",
+            None,
+        );
+    }
 
     // Build/restore simulation.
     let (mut sim, expected_compatibility, checkpoint_world_id) =
@@ -286,6 +297,9 @@ pub(crate) fn run_replay_command(args: &CliArgs) -> Result<(), String> {
             (sim, None, None)
         };
 
+    if args.export_profile == ExportProfile::LegacyV11 {
+        sim.use_legacy_v11_career_accounting();
+    }
     let compatibility_world_id = checkpoint_world_id.unwrap_or(HEADLESS_WORLD_ID);
     let actual_compatibility =
         match runtime_replay_compatibility(engine_build_id(), sim.config(), compatibility_world_id)
@@ -422,7 +436,7 @@ pub(crate) fn run_replay_command(args: &CliArgs) -> Result<(), String> {
     if outcome.report.compatible
         && outcome.report.status == "compatible"
         && let Some(dir) = args.checkpoint_out.as_deref()
-        && let Err(error) = commit_checkpoint(&sim, dir)
+        && let Err(error) = commit_checkpoint(&sim, dir, args.export_profile)
     {
         return fail_with_report(args, "error", "checkpoint_commit_failed", error, None);
     }

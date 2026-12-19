@@ -9,7 +9,7 @@ use vitagene_scheduler::lod::{LOD_DEFAULT_CELL_LIMIT, LodLevel, LodQuery};
 use vitagene_scheduler::{SimConfig, SimSummary, Simulation};
 
 use crate::assets::AssetResolver;
-use crate::cli::{CliArgs, print_help};
+use crate::cli::{CliArgs, ExportProfile, print_help};
 use crate::export::{
     commit_checkpoint, write_artifacts_report, write_experiment_bundle, write_hash_checks,
 };
@@ -291,6 +291,9 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     }
     let mut sim = Simulation::new_with_founders_at(config, &genomes, founder_positions.as_deref())
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
+    if args.export_profile == ExportProfile::LegacyV11 && args.checkpoint_out.is_some() {
+        sim.use_legacy_v11_career_accounting();
+    }
     let initial_founder_positions: Vec<Vec2> =
         sim.cells().iter().map(|cell| cell.position).collect();
 
@@ -369,6 +372,14 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     }
     let scenario_meta = scenario.as_ref();
     let meta = ManifestMeta {
+        genesis_binding_v1: match args.export_profile {
+            ExportProfile::Current => Some(
+                sim.replay_log()
+                    .genesis_binding_v1_hex()
+                    .ok_or("missing genesis binding")?,
+            ),
+            ExportProfile::LegacyV11 => None,
+        },
         scenario_name,
         scenario_path: args.scenario.as_deref(),
         description: scenario_meta.and_then(|value| value.description.as_deref()),
@@ -461,6 +472,9 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         )
         .map_err(|error| format!("failed to derive replay compatibility: {error}"))?;
         log.set_compatibility(Some(compatibility));
+        if args.export_profile == ExportProfile::LegacyV11 {
+            log.set_genesis_binding_v1(None);
+        }
         let jsonl = export_replay_jsonl(&log)
             .map_err(|error| format!("failed to export replay JSONL: {error}"))?;
         std::fs::write(path, jsonl.as_bytes())
@@ -471,7 +485,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let checkpoint_commit = args
         .checkpoint_out
         .as_deref()
-        .map(|dir| commit_checkpoint(&sim, dir))
+        .map(|dir| commit_checkpoint(&sim, dir, args.export_profile))
         .transpose()?;
 
     // Canonical artifacts references (`vitagene.run-artifacts` v1).
@@ -525,6 +539,13 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
         println!("{}", version::version_line("vitagene-headless"));
         return Ok(());
     }
+    args.export_profile.validate(
+        args.report_json.is_some()
+            || args.artifacts_out.is_some()
+            || args.bundle_out.is_some()
+            || args.replay_out.is_some()
+            || args.checkpoint_out.is_some(),
+    )?;
     if args.verify_artifacts.is_some() || args.verify_bundle.is_some() {
         if args.verify_artifacts.is_some() && args.verify_bundle.is_some() {
             return Err("--verify-artifacts and --verify-bundle are mutually exclusive".to_owned());

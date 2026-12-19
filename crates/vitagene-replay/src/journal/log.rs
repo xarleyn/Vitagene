@@ -25,6 +25,7 @@ pub struct ReplayLog {
     last_tick: Option<Tick>,
     cursor: u64,
     compatibility: Option<ReplayCompatibility>,
+    genesis_binding_v1: Option<[u8; 32]>,
 }
 
 impl Default for ReplayLog {
@@ -46,6 +47,7 @@ impl ReplayLog {
             last_tick: None,
             cursor: 0,
             compatibility: None,
+            genesis_binding_v1: None,
         }
     }
 
@@ -135,7 +137,25 @@ impl ReplayLog {
             last_tick,
             cursor: 0,
             compatibility: None,
+            genesis_binding_v1: None,
         })
+    }
+
+    /// Optional identity of the initial configuration and founder roster.
+    /// Like compatibility metadata, this travels in JSONL, not binary segments.
+    pub fn genesis_binding_v1(&self) -> Option<[u8; 32]> {
+        self.genesis_binding_v1
+    }
+
+    /// Hex representation used by the JSONL header and run manifests.
+    pub fn genesis_binding_v1_hex(&self) -> Option<String> {
+        self.genesis_binding_v1()
+            .map(|digest| crate::hash_report::hash_hex(&digest))
+    }
+
+    /// Set by the scheduler at genesis and when restoring the genome store.
+    pub fn set_genesis_binding_v1(&mut self, value: Option<[u8; 32]>) {
+        self.genesis_binding_v1 = value;
     }
 
     /// Optional compatibility metadata carried by canonical JSONL headers.

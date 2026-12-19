@@ -52,11 +52,17 @@ fn jsonl_roundtrips_optional_compatibility_metadata() {
     let compatibility = ReplayCompatibility::reference_cpu("vitagene-test/1", [0xab; 32], 1);
     let mut log = sample_log();
     log.set_compatibility(Some(compatibility.clone()));
+    log.set_genesis_binding_v1(Some([0xcd; 32]));
     let text = export_replay_jsonl(&log).unwrap();
     assert!(text.contains("\"compatibility\":"));
     assert!(text.contains("\"engine_build_id\":\"vitagene-test/1\""));
     let restored = import_replay_jsonl(&text).unwrap();
     assert_eq!(restored.compatibility(), Some(&compatibility));
+    assert_eq!(restored.genesis_binding_v1(), Some([0xcd; 32]));
+    assert!(matches!(
+        import_replay_jsonl(&text.replacen(&"cd".repeat(32), "cd", 1)),
+        Err(ReplayJsonlError::Invalid(_))
+    ));
     assert_eq!(export_replay_jsonl(&restored).unwrap(), text);
 
     // Legacy JSONL without compatibility metadata still imports.
@@ -65,6 +71,7 @@ fn jsonl_roundtrips_optional_compatibility_metadata() {
     assert!(!legacy_text.contains("\"compatibility\""));
     let legacy_restored = import_replay_jsonl(&legacy_text).unwrap();
     assert!(legacy_restored.compatibility().is_none());
+    assert!(legacy_restored.genesis_binding_v1().is_none());
 
     let bad_profile = text.replace("reference_cpu", "mystery_profile");
     assert!(matches!(

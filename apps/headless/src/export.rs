@@ -16,7 +16,7 @@ use crate::artifacts::{
 use crate::bundle::{
     BundleGenome, BundleInputs, BundleJournalSummary, build_experiment_bundle, bundle_to_json,
 };
-use crate::cli::CliArgs;
+use crate::cli::{CliArgs, ExportProfile};
 use crate::manifest::{ManifestMeta, RunManifest};
 use crate::metrics::{METRICS_SERIES_SCHEMA, METRICS_SERIES_SCHEMA_VERSION};
 use crate::{HEADLESS_BRANCH_ID, HEADLESS_WORLD_ID};
@@ -73,12 +73,18 @@ pub(crate) fn write_hash_checks(
     Ok(())
 }
 
-pub(crate) fn commit_checkpoint(sim: &Simulation, dir: &str) -> Result<CheckpointCommit, String> {
+pub(crate) fn commit_checkpoint(
+    sim: &Simulation,
+    dir: &str,
+    profile: ExportProfile,
+) -> Result<CheckpointCommit, String> {
     let repo = WorldRepository::open(dir)
         .map_err(|error| format!("failed to open checkpoint repository `{dir}`: {error}"))?;
-    let snapshot = sim
-        .to_snapshot_v2(HEADLESS_WORLD_ID)
-        .map_err(|error| format!("failed to capture v2 snapshot: {error}"))?;
+    let snapshot = match profile {
+        ExportProfile::Current => sim.to_snapshot_v2_complete(HEADLESS_WORLD_ID),
+        ExportProfile::LegacyV11 => sim.to_snapshot_v2(HEADLESS_WORLD_ID),
+    }
+    .map_err(|error| format!("failed to capture v2 snapshot: {error}"))?;
     let expected_head = match repo.branch_head(HEADLESS_BRANCH_ID) {
         Ok(head) => head,
         Err(vitagene_persistence::PersistenceError::BranchNotFound { .. }) => None,
@@ -201,6 +207,7 @@ pub(crate) fn write_artifacts_report(
             seed: canonical_manifest.seed,
             ticks: canonical_manifest.ticks,
             state_hash: canonical_manifest.state_hash.clone(),
+            genesis_binding_v1: canonical_manifest.genesis_binding_v1.clone(),
             state_hash_algorithm: "blake3-256".to_owned(),
             replay_total_records: canonical_manifest.replay.total_records,
             replay_cursor: canonical_manifest.replay.cursor,

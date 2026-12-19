@@ -266,7 +266,7 @@ impl HostCore {
             }
         }
 
-        let pre_snapshot = match self.sim.to_snapshot_v2(self.world_id) {
+        let pre_snapshot = match self.sim.to_snapshot_v2_complete(self.world_id) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 return self.v2_error_reply(
@@ -333,6 +333,7 @@ impl HostCore {
                 );
             }
         };
+        staged.runtime = self.sim.execution_runtime();
         let applied_sim = match staged.apply_intervention(&proposal.intervention) {
             Ok(applied) => applied,
             Err(error) => {
@@ -401,7 +402,7 @@ impl HostCore {
                 audit_label: audit_label.clone(),
             },
         };
-        let post_snapshot = match staged.to_snapshot_v2(self.world_id) {
+        let post_snapshot = match staged.to_snapshot_v2_complete(self.world_id) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 return self.v2_error_reply(

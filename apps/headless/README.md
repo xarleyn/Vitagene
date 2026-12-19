@@ -41,6 +41,7 @@ vitagene-headless [OPTIONS]
                           формат отчёта сравнения (по умолчанию json)
   --metrics-out <path>    записать канонический metrics-series v1 JSON
   --checkpoint-out <dir>  commit v2 snapshot checkpoint через persistence в каталог репозитория
+  --export-profile <current|legacy-v11> профиль экспорта, по умолчанию current
   --replay-out <path>     записать канонический replay JSONL, импортируемый ReplayLog
   --artifacts-out <path>  записать BLAKE3/размеры/schema-версии и ссылки на
                           manifest/metrics/replay/hash-checks/checkpoint
@@ -339,8 +340,24 @@ json|text`, по умолчанию json) печатает отчёт
 
 ## Reproducibility pack (`--metrics-out`, `--checkpoint-out`, `--replay-out`, `--artifacts-out`, `--bundle-out`, `--verify-*`)
 
-Новые флаги не меняют существующий `vitagene.run-manifest` v1 и golden LOD
-выходы; манифест остаётся `schema_version = 1`.
+По умолчанию CLI использует `--export-profile current`. В заголовке JSONL,
+манифесте прогона и описании артефактов сохраняется `genesis_binding_v1`.
+Привязка учитывает содержимое первого генома, запись генезиса и настройки
+мира. Другой геном в том же локальном слоте приводит к ошибке
+`genesis_mismatch` до первого тика. Версия манифеста остаётся равной 1.
+
+Для старого полного журнала укажите существующий файл `--hash-checks` с
+контрольным значением в проверяемом интервале. Без него команда `replay`
+завершится с кодом ошибки `unverified_genesis`. При продолжении из одной
+контрольной точки внешний журнал не обязателен.
+
+Профиль `--export-profile legacy-v11` предназначен для обмена со старыми
+версиями и побайтовой сверки выпущенных архивов. Он опускает привязку и
+расширение v12 со счётчиками инструкций клеток. При экспорте контрольной
+точки применяется прежний способ подсчёта расходов за жизнь клетки, который
+исключает новые затраты на пигменты из `envelope_raw`. Баланс энергии мира
+одинаков в обоих режимах. Уже записанные суммы после загрузки не меняются.
+Профиль не отключает проверку входного журнала.
 
 - **`--metrics-out <path>`** — канонический JSON `vitagene.metrics-series` v1:
   `engine` (seed/ticks/state_hash), `sample_interval_ticks`, `units` (единицы
@@ -360,7 +377,7 @@ json|text`, по умолчанию json) печатает отчёт
   active-записей и курсора; `export_replay_jsonl` воспроизводит те же байты.
 - **`--checkpoint-out <dir>`** — открывает/создаёт `WorldRepository` в `<dir>`
   (детерминированные `world_id`/`branch_id` headless), снимает
-  `Simulation::to_snapshot_v2` и коммитит v2 checkpoint (`commit_snapshot_v2`,
+  `Simulation::to_snapshot_v2_complete` и коммитит v2 checkpoint (`commit_snapshot_v2`,
   pinned, branch `headless`). В отчётах фиксируются `checkpoint_id`,
   `snapshot_schema_version = 2`, `manifest_state_hash` и ожидаемый
   `state_hash` симуляции.
@@ -377,7 +394,9 @@ json|text`, по умолчанию json) печатает отчёт
   metrics-series (порядок тиков, причины null), проверяет manifest
   `state_hash`/seed/ticks, затем открывает checkpoint-репозиторий, проверяет
   `verify_checkpoint` (health), загружает v2 snapshot, восстанавливает
-  `Simulation::from_snapshot_v2` и сравнивает `state_hash_hex` и тик.
+  `Simulation::from_snapshot_v2` и сравнивает `state_hash_hex` и тик. Для
+  текущего профиля дополнительно сверяет привязку к генезису и
+  `StateRootHashV2` до восстановления и после него.
   Результат — machine-readable `vitagene.verify-report` v1 (stdout и файл
   `--verify-report` или `<target>.verify.json`); при любой ошибке — ненулевой
   код выхода и `status = "failed"` с кодами (`file_missing`,
