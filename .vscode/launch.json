@@ -1,0 +1,180 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Desktop Lab (debug)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-desktop.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: desktop"
+    },
+    {
+      "name": "Desktop Lab (release)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/release/vitagene-desktop.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: desktop (release)"
+    },
+    {
+      "name": "Headless: Genesis phototroph",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": ["--scenario", "scenarios/genesis_phototroph.json"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: Dark starvation",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": ["--scenario", "scenarios/dark_starvation.json"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: Desktop living (300 ticks)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": [
+        "--scenario",
+        "scenarios/desktop_living.json",
+        "--ticks",
+        "300",
+        "--summary-every",
+        "60"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: S1 light gradient (200 ticks)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": [
+        "--scenario",
+        "scenarios/s1_light_gradient.json",
+        "--ticks",
+        "200",
+        "--summary-every",
+        "50"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: S2 patchy nutrients (200 ticks)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": [
+        "--scenario",
+        "scenarios/s2_patchy_nutrients.json",
+        "--ticks",
+        "200",
+        "--summary-every",
+        "50"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: S3 periodic stress (200 ticks)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": [
+        "--scenario",
+        "scenarios/s3_periodic_stress.json",
+        "--ticks",
+        "200",
+        "--summary-every",
+        "50"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    },
+    {
+      "name": "Headless: Bench 1k cells (release)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/release/vitagene-headless.exe",
+      "args": ["--bench", "--cells", "1000", "--ticks", "30"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless (release)"
+    },
+    {
+      "name": "Headless: Custom (pick scenario + seed/ticks)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
+      "args": [
+        "--scenario",
+        "${input:headlessScenario}",
+        "--seed",
+        "${input:headlessSeed}",
+        "--ticks",
+        "${input:headlessTicks}"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"],
+      "env": { "RUST_BACKTRACE": "1" },
+      "preLaunchTask": "cargo build: headless"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "headlessScenario",
+      "type": "pickString",
+      "description": "Scenario JSON для headless-прогона",
+      "options": [
+        "scenarios/genesis_phototroph.json",
+        "scenarios/dark_starvation.json",
+        "scenarios/desktop_living.json",
+        "scenarios/s1_light_gradient.json",
+        "scenarios/s1_light_gradient_g1.json",
+        "scenarios/s2_patchy_nutrients.json",
+        "scenarios/s2_uniform_control.json",
+        "scenarios/s3_periodic_stress.json"
+      ],
+      "default": "scenarios/genesis_phototroph.json"
+    },
+    {
+      "id": "headlessSeed",
+      "type": "promptString",
+      "description": "Seed (u64)",
+      "default": "42"
+    },
+    {
+      "id": "headlessTicks",
+      "type": "promptString",
+      "description": "Ticks (u64)",
+      "default": "120"
+    }
+  ]
+}
