@@ -635,8 +635,10 @@ limit }`; никакие длинные поля не читаются/не ал
 
 - desktop `SimBridge` v2 query transport и UI Timeline/Analytics/Milestones/
   Event Log реализованы (VIT-69, Overlay::Timeline); World Browser/Lineage
-  Explorer/Species UI — VIT-71; Inspector/Debugger/Field панели используют
-  доступные v1/v2 данные с честными `Unavailable` там, где DTO/полей нет;
+  Explorer/Species UI реализованы (VIT-71, Overlay::WorldBrowser: GetBranches/
+  GetLineage/GetOrganism + read-only catalog diagnostics, staged `.vgs`
+  preview); Inspector/Debugger/Field панели используют доступные v1/v2
+  данные с честными `Unavailable` там, где DTO/полей нет;
 - отдельные запросы `Sensors` (Observer/Cell Perspective) и
   `ActionResolution` (успех/причина/резервы намерений), tidy/внутренние
   resource-запросы клетки;

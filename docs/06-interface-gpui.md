@@ -467,9 +467,13 @@ GetOrganism/GetLineage/GetAnalytics/GetMilestones/GetBranches/GetTraceV2`,
 VIT-54/81). Подключён Timeline overlay (VIT-69: Analytics с Raw/Displayed и
 units/window/source/aggregation/gaps, Milestones/DetectorState с честными
 Unavailable для provenance, Event Log с identity/gap notices, checkpoint
-preview/restore/fork; replay Unavailable); World Browser/Lineage Explorer UI —
-VIT-71. Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO,
-durable полная история Division/Death и MCP/remote транспорт.
+preview/restore/fork; replay Unavailable). Подключён World Browser (VIT-71:
+каталог branches/checkpoints/tags/pins, usage/dedup/physical bytes, verify,
+staged `.vgs` import/export preview без мутации, Lineage DAG с различением
+vertical/HGT, species heuristic и extinct archive с честными caveats;
+`.vgs` apply и replay — Unavailable). Ещё не подключены: отдельные
+`Sensors`/`ActionResolution` DTO, durable полная история Division/Death и
+MCP/remote транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
