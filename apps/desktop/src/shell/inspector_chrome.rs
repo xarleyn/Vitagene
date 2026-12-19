@@ -8,6 +8,9 @@ impl DesktopRuntime {
     // ----------------------------------------------------------------------
 
     pub(crate) fn show_unavailable_inspector_section(&self) -> bool {
+        if !self.ui.visual.dev_mode {
+            return false;
+        }
         self.selected_cell_id().is_none() || !self.ui.layout.is_collapsed(PanelId::LiveDebugger)
     }
 
@@ -26,6 +29,16 @@ impl DesktopRuntime {
     /// used for keyboard focus movement so hidden sections are skipped.
     pub(crate) fn visible_inspector_sections(&self) -> Vec<InspectorSection> {
         let mut sections = Vec::new();
+        if !self.ui.visual.dev_mode {
+            if self.selected_cell_id().is_some() {
+                sections.push(InspectorSection::Selection);
+            }
+            sections.push(InspectorSection::Camera);
+            if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
+                sections.push(InspectorSection::VisualEncoding);
+            }
+            return sections;
+        }
         if self.selected_cell_id().is_some() {
             sections.push(InspectorSection::Selection);
             sections.push(InspectorSection::GetCell);
@@ -84,8 +97,62 @@ impl DesktopRuntime {
 
     /// Compact, data-derived summary shown in a collapsed section header.
     /// Never invents placeholder values when data is unavailable.
+    pub(crate) fn inspector_section_title(&self, section: InspectorSection) -> String {
+        let lang = self.ui.language;
+        if self.ui.visual.dev_mode {
+            return tr(lang, section.label_key());
+        }
+        match section {
+            InspectorSection::Selection => tr(lang, "inspector.section.selection_game"),
+            InspectorSection::Camera => tr(lang, "inspector.section.camera_game"),
+            InspectorSection::VisualEncoding => tr(lang, "inspector.section.visual_encoding_game"),
+            _ => tr(lang, section.label_key()),
+        }
+    }
+
     pub(crate) fn inspector_section_summary(&self, hud: &Hud, section: InspectorSection) -> String {
         let lang = self.ui.language;
+        if !self.ui.visual.dev_mode {
+            return match section {
+                InspectorSection::Selection => {
+                    if let Some(view) = &hud.selected {
+                        let energy_raw = view
+                            .details
+                            .as_ref()
+                            .map(|details| details.details.energy_q16_16)
+                            .unwrap_or(view.cell.energy_q16_16);
+                        let energy = format!("{:.3}", energy_raw as f32 / 65_536.0);
+                        tr_fmt(
+                            lang,
+                            "inspector.summary.selection",
+                            &[&SELECTION_METRIC_ROWS.to_string(), &energy],
+                        )
+                    } else {
+                        tr(lang, "inspector.no_selection_title")
+                    }
+                }
+                InspectorSection::Camera => tr_fmt(
+                    lang,
+                    "inspector.summary.camera",
+                    &[
+                        &format!("{:.2}", hud.zoom),
+                        &format!("{:+.1}", hud.center.x),
+                        &format!("{:+.1}", hud.center.y),
+                    ],
+                ),
+                InspectorSection::VisualEncoding => {
+                    let mode = hud.color_mode;
+                    let mode_text =
+                        format!("{} {}", mode.glyph(), tr(lang, visual_mode_game_key(mode)));
+                    tr_fmt(
+                        lang,
+                        "inspector.summary.visual_encoding_game",
+                        &[&mode_text],
+                    )
+                }
+                _ => tr(lang, "inspector.summary.game_hidden"),
+            };
+        }
         match section {
             InspectorSection::Selection => {
                 if let Some(view) = &hud.selected {
@@ -271,28 +338,31 @@ impl DesktopRuntime {
     /// collapsing (or collapsing all) can never hide an active error.
     pub(crate) fn inspector_critical_notices(&self, hud: &Hud) -> Vec<String> {
         let lang = self.ui.language;
+        let dev_mode = self.ui.visual.dev_mode;
         let mut notices = Vec::new();
-        if let Some(notice) = Self::bridge_error_notice_for(lang, &hud.status) {
+        if let Some(notice) = Self::bridge_error_notice_for_mode(lang, dev_mode, &hud.status) {
             notices.push(notice);
         }
-        if let Some(view) = &hud.selected
-            && let Some(error) = &view.query_error
-        {
-            notices.push(error.clone());
-        }
-        for error in [
-            self.genome_view.last_error.as_deref(),
-            self.live_debugger.last_error.as_deref(),
-            self.debugger_v2.vm_last_error.as_deref(),
-            self.debugger_v2.trace_v2_last_error.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if error.starts_with('⚠') {
-                notices.push(error.to_string());
-            } else {
-                notices.push(format!("⚠ {error}"));
+        if dev_mode {
+            if let Some(view) = &hud.selected
+                && let Some(error) = &view.query_error
+            {
+                notices.push(error.clone());
+            }
+            for error in [
+                self.genome_view.last_error.as_deref(),
+                self.live_debugger.last_error.as_deref(),
+                self.debugger_v2.vm_last_error.as_deref(),
+                self.debugger_v2.trace_v2_last_error.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if error.starts_with('⚠') {
+                    notices.push(error.to_string());
+                } else {
+                    notices.push(format!("⚠ {error}"));
+                }
             }
         }
         notices
@@ -312,22 +382,26 @@ impl DesktopRuntime {
             a11y_ui::a11y_focus_handle(cx, section.toggle_id(), a11y_ui::ControlKind::Button);
         let hint = tr(lang, "inspector.section.keyboard_hint");
         let entity = cx.entity();
-        KitInspectorSection::new(section.toggle_id(), tr(lang, section.label_key()), expanded)
-            .summary(summary)
-            .state_labels(
-                tr(lang, "inspector.section.expanded"),
-                tr(lang, "inspector.section.collapsed"),
-            )
-            .compact(true)
-            .selected(focused)
-            .tooltip(hint.clone())
-            .aria_description(hint)
-            .focus_handle(section_handle)
-            .on_toggle(move |_next, _window, app| {
-                entity.update(app, |this, cx| {
-                    this.toggle_inspector_section(section, cx);
-                });
-            })
+        KitInspectorSection::new(
+            section.toggle_id(),
+            self.inspector_section_title(section),
+            expanded,
+        )
+        .summary(summary)
+        .state_labels(
+            tr(lang, "inspector.section.expanded"),
+            tr(lang, "inspector.section.collapsed"),
+        )
+        .compact(true)
+        .selected(focused)
+        .tooltip(hint.clone())
+        .aria_description(hint)
+        .focus_handle(section_handle)
+        .on_toggle(move |_next, _window, app| {
+            entity.update(app, |this, cx| {
+                this.toggle_inspector_section(section, cx);
+            });
+        })
     }
 
     pub(crate) fn inspector_section_with_body(

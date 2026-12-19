@@ -409,12 +409,18 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "help.section.isa",
         "ISA v1 OPCODES · FROM OPCODE_DESCRIPTORS",
     ),
+    ("help.section.about", "ABOUT"),
+    ("help.about.gpui", "Built with GPUI 0.3"),
     ("help.open_genome_viewer", "OPEN GENOME VIEWER"),
     (
         "help.shortcut.play_pause",
         "Play / pause the simulation (Space)",
     ),
     ("help.shortcut.help", "Open or close this Help overlay"),
+    (
+        "help.shortcut.dev_mode",
+        "Toggle Dev Mode (technical labels and diagnostics) [F3]",
+    ),
     ("help.shortcut.palette", "Open the command palette"),
     ("help.shortcut.settings", "Open settings"),
     ("help.shortcut.language", "Toggle EN / RU language"),

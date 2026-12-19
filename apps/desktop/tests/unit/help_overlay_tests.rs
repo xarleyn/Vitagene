@@ -46,6 +46,58 @@ fn send_help_key(
 }
 
 #[test]
+fn help_overlay_documents_f3_dev_mode_and_about_gpui_version() {
+    let (mut app, mut window) = open_help_desktop();
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        let before = view.bridge.status();
+        assert!(!view.ui.visual.dev_mode);
+        send_help_key(view, window, cx, "f1");
+        assert_eq!(view.ui.overlay, Overlay::Help);
+        send_help_key(view, window, cx, "f3");
+        assert!(view.ui.visual.dev_mode);
+        assert_eq!(
+            view.ui.overlay,
+            Overlay::Help,
+            "F3 toggles mode without closing Help"
+        );
+        send_help_key(view, window, cx, "f3");
+        assert!(!view.ui.visual.dev_mode);
+        assert_eq!(view.ui.overlay, Overlay::Help);
+        assert_eq!(view.bridge.status(), before);
+        for language in Language::ALL {
+            for key in [
+                "help.shortcut.dev_mode",
+                "help.section.about",
+                "help.about.gpui",
+            ] {
+                let text = tr(language, key);
+                assert!(!text.contains("⟦missing:"), "{key} missing in {language:?}");
+                assert!(
+                    !text.contains("⟦EN fallback:"),
+                    "{key} untranslated in {language:?}"
+                );
+            }
+            assert!(tr(language, "help.about.gpui").contains("GPUI 0.3"));
+        }
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        view.ui.close_overlay();
+        view.ui.language = Language::Ru;
+        view.ui.visual.dev_mode = true;
+        view.invoke_palette_action(PaletteAction::OpenHelp, cx);
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        view.ui.close_overlay();
+        cx.notify();
+    });
+    window.draw();
+    close_help_desktop(&mut app, window);
+}
+
+#[test]
 fn help_overlay_f1_keyboard_focus_genome_viewer_jump_and_palette_are_ui_only() {
     let (mut app, mut window) = open_help_desktop();
     window.update(|view, window, cx| {

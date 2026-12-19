@@ -230,6 +230,11 @@ pub(super) const EN_2: &[(&str, &str)] = &[
         "settings.reduced_motion_help",
         "Forces alpha = 1 and disables optional interpolation animation; static markers stay visible.",
     ),
+    ("settings.dev_mode", "Dev mode"),
+    (
+        "settings.dev_mode_help",
+        "F3 toggles Dev Mode: shows protocol labels, versions, level-of-detail counts, CPU timings and diagnostic sections. Off by default (Game View).",
+    ),
     ("settings.scale", "UI scale %"),
     (
         "settings.scale_help",
@@ -310,6 +315,10 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     (
         "palette.action.toggle_reduced_motion",
         "Toggle reduced motion",
+    ),
+    (
+        "palette.action.toggle_dev_mode",
+        "Toggle Dev Mode (technical details)",
     ),
     ("palette.action.language_en", "Language: English"),
     ("palette.action.language_ru", "Язык: Русский"),

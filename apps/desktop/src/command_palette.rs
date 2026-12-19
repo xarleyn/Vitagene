@@ -93,6 +93,7 @@ pub enum PaletteAction {
     TimelineShorter,
     TimelineTaller,
     ToggleReducedMotion,
+    ToggleDevMode,
     EditorFind,
     EditorReplace,
     EditorFindNext,
@@ -584,6 +585,12 @@ pub fn build_palette_entries(
             PaletteAction::ToggleReducedMotion,
         ),
         (
+            "settings.toggle_dev_mode",
+            "palette.action.toggle_dev_mode",
+            Some("F3"),
+            PaletteAction::ToggleDevMode,
+        ),
+        (
             "settings.language_en",
             "palette.action.language_en",
             None,
@@ -891,6 +898,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.timeline_shorter" => &["palette.action.timeline_shorter"],
         "settings.timeline_taller" => &["palette.action.timeline_taller"],
         "settings.toggle_reduced_motion" => &["palette.action.toggle_reduced_motion"],
+        "settings.toggle_dev_mode" => &["palette.action.toggle_dev_mode"],
         "settings.language_en" => &["palette.action.language_en"],
         "settings.language_ru" => &["palette.action.language_ru"],
         _ => &[],
@@ -914,6 +922,17 @@ pub const fn visual_mode_id(mode: CellColorMode) -> &'static str {
         CellColorMode::EnergyRawEmax => "energy_raw_emax",
         CellColorMode::DamageVsMutation => "damage_vs_mutation",
         CellColorMode::ObservedBehavior => "observed_behavior",
+    }
+}
+
+/// Human-readable Game View label for a cell color mode (no protocol jargon).
+pub const fn visual_mode_game_key(mode: CellColorMode) -> &'static str {
+    match mode {
+        CellColorMode::GenomeHash => "visual.mode.genome_hash_game",
+        CellColorMode::PhenotypeNatural => "visual.mode.phenotype_natural_game",
+        CellColorMode::EnergyRawEmax => "visual.mode.energy_raw_emax_game",
+        CellColorMode::DamageVsMutation => "visual.mode.damage_vs_mutation_game",
+        CellColorMode::ObservedBehavior => "visual.mode.observed_behavior_game",
     }
 }
 

@@ -555,4 +555,122 @@ pub(super) const RU_1: &[(&str, &str)] = &[
         "mode.evolution_lab.status",
         "Доступно: Genome Viewer/трасса/breakpoints только для чтения, редактирование/валидация/сравнение/VM-only песочница Genome Lab и v2 apply (InjectGenome / ReplaceGenomeResetVm) с политикой/одобрением/провенансом (VIT-56/65/70).",
     ),
+    // Game View / Dev Mode (VIT-192): человекочитаемые подписи по умолчанию.
+    ("dev_mode.badge", "DEV"),
+    ("dev_mode.badge_aria", "Режим разработчика"),
+    (
+        "a11y.platform_tree_game",
+        "Встроенное дерево доступности (проверено headless; не сертификат экранного диктора)",
+    ),
+    ("status.source.live_game", "В эфире"),
+    ("status.source.synthetic_game", "Демо-режим"),
+    (
+        "status.bridge.no_connection_game",
+        "⚠ НЕТ СВЯЗИ · симуляция перестала отвечать · последний валидный кадр остаётся видимым",
+    ),
+    ("statusbar.source_game", "{} {}"),
+    (
+        "statusbar.right_game",
+        "{} · TICK {} · НАСЕЛЕНИЕ {} · ВИДИМО {} · СВЯЗИ {} · {}",
+    ),
+    (
+        "timeline.summary_game",
+        "TICK {} · НАСЕЛЕНИЕ {} · СВЯЗИ {} · СКОРОСТЬ {} · {}",
+    ),
+    ("viewport.title_game", "МИР"),
+    ("viewport.waiting_game", "ОЖИДАНИЕ ЗАПУСКА МИРА…"),
+    ("viewport.target_game", "{} Гц"),
+    ("viewport.visible_game", "Видимо: {}"),
+    ("viewport.visual_game", "Внешний вид · {} {}"),
+    (
+        "viewport.empty_notice_game",
+        "◇ ПУСТОЙ МИР · клеток пока нет · нечего выбрать или изучить",
+    ),
+    (
+        "viewport.pick_ready_game",
+        "НАЖМИТЕ НА КЛЕТКУ, ЧТОБЫ ВЫБРАТЬ",
+    ),
+    ("viewport.no_frame_game", "МИРА ЕЩЁ НЕТ"),
+    (
+        "viewport.empty_frame_game",
+        "ПУСТОЙ МИР · 0 КЛЕТОК · НЕЧЕГО ВЫБРАТЬ",
+    ),
+    ("viewport.field_available_game", "Слои полей готовы"),
+    ("viewport.field_unavailable_game", "Слои полей недоступны"),
+    ("visual.mode.genome_hash_game", "Цвета генома"),
+    ("visual.mode.phenotype_natural_game", "Естественный вид"),
+    ("visual.mode.energy_raw_emax_game", "Энергия"),
+    (
+        "visual.mode.damage_vs_mutation_game",
+        "Повреждение и мутации",
+    ),
+    ("visual.mode.observed_behavior_game", "Активность"),
+    (
+        "visual.description_game",
+        "Выберите, как клетки окрашиваются в мире.",
+    ),
+    (
+        "visual.mode.phenotype_natural.desc_game",
+        "Естественный вид по унаследованным пигментам и форме мембраны клетки.",
+    ),
+    ("inspector.no_frame_title_game", "МИРА ЕЩЁ НЕТ"),
+    (
+        "inspector.no_frame_body_game",
+        "Ожидание первого обновления мира — клеток для осмотра пока нет.",
+    ),
+    ("inspector.empty_world_title_game", "ПУСТОЙ МИР"),
+    (
+        "inspector.empty_world_body_game",
+        "В мире пока нет клеток; выбрать нечего.",
+    ),
+    (
+        "inspector.no_selection_body_game",
+        "Нажмите на клетку в мире, чтобы увидеть её детали.",
+    ),
+    ("inspector.selected_heading_game", "Выбранная клетка #{}"),
+    (
+        "inspector.snapshot_bound_game",
+        "Живой вид выбранной клетки",
+    ),
+    ("inspector.section.selection_game", "ВЫБРАННАЯ КЛЕТКА"),
+    ("inspector.section.camera_game", "ОБЗОР"),
+    ("inspector.section.visual_encoding_game", "ВНЕШНИЙ ВИД"),
+    ("inspector.summary.visual_encoding_game", "{}"),
+    (
+        "inspector.summary.game_hidden",
+        "Детали доступны в режиме разработчика",
+    ),
+    ("onboarding.game.observe.title", "1 · Запуск и наблюдение"),
+    (
+        "onboarding.game.observe.body",
+        "Наблюдайте за миром. Запуск, пауза и шаг управляют временем; наблюдение не меняет мир.",
+    ),
+    ("onboarding.game.control.title", "2 · Выберите клетку"),
+    (
+        "onboarding.game.control.body",
+        "Нажмите на клетку в мире, чтобы открыть её детали в инспекторе.",
+    ),
+    ("onboarding.game.trace.title", "3 · Трасса и точки останова"),
+    (
+        "onboarding.game.trace.body",
+        "В режиме разработчика включите трассу выбранной клетки и добавьте точки останова на границе тика.",
+    ),
+    ("onboarding.game.checkpoint.title", "4 · Checkpoint и ветка"),
+    (
+        "onboarding.game.checkpoint.body",
+        "Откройте Checkpoint, чтобы сохранить мир и создать ветку.",
+    ),
+    ("onboarding.game.genome_lab.title", "5 · Лаборатория генома"),
+    (
+        "onboarding.game.genome_lab.body",
+        "Откройте Genome Lab, чтобы изменить локальный черновик, проверить его и запустить изолированную песочницу.",
+    ),
+    (
+        "onboarding.game.environment.title",
+        "6 · Среда и интервенции",
+    ),
+    (
+        "onboarding.game.environment.body",
+        "Настройте слои полей или откройте Interventions, чтобы просмотреть предложенные изменения.",
+    ),
 ];

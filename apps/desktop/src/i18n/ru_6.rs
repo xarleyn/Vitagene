@@ -473,12 +473,18 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "UNAVAILABLE · ИНТЕРВЕНЦИЯ · REPLAY",
     ),
     ("help.section.isa", "ОПКОДЫ ISA v1 · ИЗ OPCODE_DESCRIPTORS"),
+    ("help.section.about", "О ПРОГРАММЕ"),
+    ("help.about.gpui", "Собрано на GPUI 0.3"),
     ("help.open_genome_viewer", "ОТКРЫТЬ GENOME VIEWER"),
     (
         "help.shortcut.play_pause",
         "Запуск / пауза симуляции (Space)",
     ),
     ("help.shortcut.help", "Открыть или закрыть эту справку"),
+    (
+        "help.shortcut.dev_mode",
+        "Переключить режим разработчика (технические метки и диагностика) [F3]",
+    ),
     ("help.shortcut.palette", "Открыть палитру команд"),
     ("help.shortcut.settings", "Открыть настройки"),
     ("help.shortcut.language", "Переключить язык EN / RU"),

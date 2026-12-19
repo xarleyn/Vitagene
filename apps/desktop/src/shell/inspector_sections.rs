@@ -9,6 +9,48 @@ impl DesktopRuntime {
     ) -> Div {
         let lang = self.ui.language;
         let mode = hud.color_mode;
+        if !self.ui.visual.dev_mode {
+            let mut body = div().flex().flex_col().gap_2().child(
+                div()
+                    .text_xs()
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
+                    .text_color(rgb(MUTED))
+                    .child(tr(
+                        lang,
+                        if mode == CellColorMode::PhenotypeNatural {
+                            "visual.mode.phenotype_natural.desc_game"
+                        } else {
+                            "visual.description_game"
+                        },
+                    )),
+            );
+            let mut mode_row = div().flex().flex_wrap().items_center().gap_2();
+            for candidate in CellColorMode::ALL {
+                let active = candidate == mode;
+                let marker = if active { "●" } else { "○" };
+                let label = format!(
+                    "{marker} {} {}",
+                    candidate.glyph(),
+                    tr(lang, visual_mode_game_key(candidate))
+                );
+                mode_row = mode_row.child(Self::compact_button(
+                    Self::color_mode_button_id(candidate),
+                    label,
+                    active,
+                    CYAN,
+                    cx,
+                    move |this, _window, cx| this.set_color_mode(candidate, cx),
+                ));
+            }
+            body = body.child(mode_row);
+            let summary = self.inspector_section_summary(hud, InspectorSection::VisualEncoding);
+            return self.inspector_section_with_body(
+                InspectorSection::VisualEncoding,
+                summary,
+                body,
+                cx,
+            );
+        }
         let mut body = div().flex().flex_col().gap_2().child(
             div()
                 .text_xs()

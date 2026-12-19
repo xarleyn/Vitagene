@@ -185,7 +185,7 @@ use ai_activity::AiActivityState;
 use checkpoints::CheckpointsState;
 use command_palette::{
     PaletteAction, PaletteContext, PaletteEntry, build_palette_entries, filter_entries,
-    visual_mode_key,
+    visual_mode_game_key, visual_mode_key,
 };
 use debugger_v2::DebuggerV2State;
 use demo_world::WORLD_BOUNDS;

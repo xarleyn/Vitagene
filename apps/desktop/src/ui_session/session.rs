@@ -506,6 +506,7 @@ impl UiSession {
             self.inspector_section_focus.id()
         ));
         out.push_str(&format!("reduced_motion={}\n", self.visual.reduced_motion));
+        out.push_str(&format!("dev_mode={}\n", self.visual.dev_mode));
         out.push_str(&format!("minimap_visible={}\n", self.minimap_visible));
         out.push_str(&format!("follow_selection={}\n", self.follow_selection));
         out.push_str(&format!("ui_scale={}\n", self.visual.ui_scale_percent));
@@ -746,6 +747,10 @@ impl UiSession {
                 self.visual.reduced_motion =
                     parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
             }
+            "dev_mode" => {
+                self.visual.dev_mode =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
             "minimap_visible" => {
                 self.minimap_visible =
                     parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
@@ -925,6 +930,15 @@ impl UiSession {
     pub fn toggle_reduced_motion(&mut self) -> bool {
         self.visual.reduced_motion = !self.visual.reduced_motion;
         self.visual.reduced_motion
+    }
+
+    pub fn set_dev_mode(&mut self, enabled: bool) {
+        self.visual.dev_mode = enabled;
+    }
+
+    pub fn toggle_dev_mode(&mut self) -> bool {
+        self.visual.dev_mode = !self.visual.dev_mode;
+        self.visual.dev_mode
     }
 
     pub fn toggle_minimap_visible(&mut self) -> bool {

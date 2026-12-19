@@ -374,6 +374,7 @@ fn debugger_v2_inspector_vm_regulation_energy_render_and_gaps() {
         };
         let vm = test_vm(snapshot.clone(), cell_id);
         assert!(vm.stop_reason.is_none(), "DTO gap stays honest");
+        view.ui.visual.dev_mode = true;
         view.debugger_v2.vm_view = Some(vm);
         view.debugger_v2.vm_last_error = None;
         view.debugger_v2.vm_pending = None;

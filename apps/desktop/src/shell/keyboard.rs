@@ -181,6 +181,11 @@ impl DesktopRuntime {
             cx.stop_propagation();
             return;
         }
+        if key == "f3" {
+            self.toggle_dev_mode(cx);
+            cx.stop_propagation();
+            return;
+        }
         if key == "tab" {
             self.a11y_tab_navigation(window, cx, modifiers.shift);
             cx.stop_propagation();

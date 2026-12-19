@@ -224,6 +224,11 @@ pub(super) const RU_2: &[(&str, &str)] = &[
         "settings.reduced_motion_help",
         "Принудительно ставит alpha = 1 и отключает необязательную интерполяционную анимацию; статические маркеры остаются.",
     ),
+    ("settings.dev_mode", "Режим разработчика"),
+    (
+        "settings.dev_mode_help",
+        "F3 переключает режим разработчика: показывает метки протокола, версии, уровни детализации, время CPU и диагностические секции. По умолчанию выключен (игровой вид).",
+    ),
     ("settings.scale", "Масштаб UI %"),
     (
         "settings.scale_help",
@@ -306,6 +311,10 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     (
         "palette.action.toggle_reduced_motion",
         "Переключить меньше движения",
+    ),
+    (
+        "palette.action.toggle_dev_mode",
+        "Переключить режим разработчика (технические детали)",
     ),
     ("palette.action.language_en", "Language: English"),
     ("palette.action.language_ru", "Язык: Русский"),

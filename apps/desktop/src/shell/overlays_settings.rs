@@ -276,6 +276,22 @@ impl DesktopRuntime {
                                 |this, _w, cx| this.toggle_reduced_motion(cx),
                             ))
                             .child(Self::compact_button(
+                                "settings-dev-mode",
+                                format!(
+                                    "{} {}",
+                                    if self.ui.visual.dev_mode {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    },
+                                    tr(lang, "settings.dev_mode")
+                                ),
+                                self.ui.visual.dev_mode,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| this.toggle_dev_mode(cx),
+                            ))
+                            .child(Self::compact_button(
                                 "settings-scale-down",
                                 "− 25%",
                                 false,
@@ -302,6 +318,12 @@ impl DesktopRuntime {
                             .text_xs()
                             .text_color(rgb(MUTED))
                             .child(tr(lang, "settings.reduced_motion_help")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.dev_mode_help")),
                     )
                     .child(
                         div()
@@ -353,17 +375,24 @@ impl DesktopRuntime {
                             .text_color(rgb(MUTED))
                             .child(tr(lang, "settings.a11y_help")),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(AMBER))
-                            .child(tr(lang, ACCESSIBILITY_SPIKE.note_key)),
-                    )
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "{} · {}",
-                        tr(lang, "a11y.focus_ring"),
-                        tr(lang, "a11y.accesskit.platform_tree")
-                    )))
+                    .child(div().text_xs().text_color(rgb(AMBER)).child(
+                        if self.ui.visual.dev_mode {
+                            tr(lang, ACCESSIBILITY_SPIKE.note_key)
+                        } else {
+                            tr(lang, "a11y.platform_tree_game")
+                        },
+                    ))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(
+                        if self.ui.visual.dev_mode {
+                            format!(
+                                "{} · {}",
+                                tr(lang, "a11y.focus_ring"),
+                                tr(lang, "a11y.accesskit.platform_tree")
+                            )
+                        } else {
+                            tr(lang, "a11y.focus_ring")
+                        },
+                    ))
                     .child(div().flex().flex_wrap().gap_1().children(status_legend)),
             );
         self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))

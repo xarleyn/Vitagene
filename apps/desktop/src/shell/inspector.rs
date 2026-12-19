@@ -9,6 +9,7 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.ui.language;
+        let dev_mode = self.ui.visual.dev_mode;
         let focus_ring_visible = self.ui.focus.focused() == FocusRegion::Inspector;
         let mut panel = div()
             .id("inspector-panel")
@@ -29,13 +30,32 @@ impl DesktopRuntime {
             panel = panel.child(self.inspector_selected(hud, view, cx));
         } else {
             let (empty_title_key, empty_detail_key) = if !hud.has_frame {
-                ("inspector.no_frame_title", "inspector.no_frame_body")
+                if dev_mode {
+                    ("inspector.no_frame_title", "inspector.no_frame_body")
+                } else {
+                    (
+                        "inspector.no_frame_title_game",
+                        "inspector.no_frame_body_game",
+                    )
+                }
             } else if hud.total_cells == 0 {
-                ("inspector.empty_world_title", "inspector.empty_world_body")
-            } else {
+                if dev_mode {
+                    ("inspector.empty_world_title", "inspector.empty_world_body")
+                } else {
+                    (
+                        "inspector.empty_world_title_game",
+                        "inspector.empty_world_body_game",
+                    )
+                }
+            } else if dev_mode {
                 (
                     "inspector.no_selection_title",
                     "inspector.no_selection_body",
+                )
+            } else {
+                (
+                    "inspector.no_selection_title",
+                    "inspector.no_selection_body_game",
                 )
             };
             panel = panel.child(
@@ -96,10 +116,16 @@ impl DesktopRuntime {
                         tr(lang, "inspector.viewport"),
                         format!("{:.0} × {:.0} px", hud.view_w, hud.view_h),
                     ))
-                    .child(Self::metric_row(
-                        tr(lang, "inspector.alpha"),
-                        format!("{:.2}", hud.alpha),
-                    )),
+                    .child(if dev_mode {
+                        let alpha_row = Self::metric_row(
+                            tr(lang, "inspector.alpha"),
+                            format!("{:.2}", hud.alpha),
+                        )
+                        .into_any_element();
+                        alpha_row
+                    } else {
+                        div().into_any_element()
+                    }),
             )
             .child(
                 div()
@@ -225,28 +251,34 @@ impl DesktopRuntime {
                     .text_color(rgb(MUTED))
                     .child(source_description),
             );
-        let frame_source_summary =
-            self.inspector_section_summary(hud, InspectorSection::FrameSource);
-        panel = panel.child(self.inspector_section_with_body(
-            InspectorSection::FrameSource,
-            frame_source_summary,
-            frame_source_body,
-            cx,
-        ));
+        if dev_mode {
+            let frame_source_summary =
+                self.inspector_section_summary(hud, InspectorSection::FrameSource);
+            panel = panel.child(self.inspector_section_with_body(
+                InspectorSection::FrameSource,
+                frame_source_summary,
+                frame_source_body,
+                cx,
+            ));
+        }
 
         if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
             panel = panel.child(self.inspector_visual_encoding_section(hud, cx));
-            panel = panel.child(self.inspector_field_overlays_section(hud, cx));
-            panel = panel.child(self.inspector_bonds_section(hud, cx));
+            if dev_mode {
+                panel = panel.child(self.inspector_field_overlays_section(hud, cx));
+                panel = panel.child(self.inspector_bonds_section(hud, cx));
+            }
         }
-        if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
-            panel = panel.child(self.inspector_genome_viewer_section(hud, cx));
-        }
-        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
-            panel = panel.child(self.inspector_live_debugger_section(hud, cx));
-        }
-        if self.show_unavailable_inspector_section() {
-            panel = panel.child(self.inspector_unavailable_section(hud, cx));
+        if dev_mode {
+            if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
+                panel = panel.child(self.inspector_genome_viewer_section(hud, cx));
+            }
+            if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+                panel = panel.child(self.inspector_live_debugger_section(hud, cx));
+            }
+            if self.show_unavailable_inspector_section() {
+                panel = panel.child(self.inspector_unavailable_section(hud, cx));
+            }
         }
 
         panel
@@ -255,11 +287,12 @@ impl DesktopRuntime {
     pub(crate) fn status_bar(&self, hud: &Hud) -> impl IntoElement {
         let lang = self.ui.language;
         let status = &hud.status;
+        let dev_mode = self.ui.visual.dev_mode;
         let running = status.state == SimState::Running;
         let state_visual = Self::state_visual_for(lang, status);
         let state_color = state_visual.color;
         let state_glyph = state_visual.glyph;
-        let source_visual = Self::source_visual_for(lang, status);
+        let source_visual = Self::source_visual_for_mode(lang, dev_mode, status);
         let fps_text = if running && self.stats.fps > 0.0 {
             tr_fmt(lang, "statusbar.fps", &[&format!("{:.1}", self.stats.fps)])
         } else {
@@ -269,30 +302,45 @@ impl DesktopRuntime {
             .last_frame_id
             .map(|id| format!("#{id}"))
             .unwrap_or_else(|| "—".to_string());
-        let right_text = tr_fmt(
-            lang,
-            "statusbar.right",
-            &[
-                &Self::status_state_label(lang, status),
-                &status.speed_numerator.to_string(),
-                &status.speed_denominator.to_string(),
-                &status.tick.to_string(),
-                &frame_id,
-                &DEFAULT_FRAME_RATE_HZ.to_string(),
-                &fps_text,
-                &status.frame_gap_count.to_string(),
-                &status.coalesced_frames.to_string(),
-                &status.stale_frames.to_string(),
-                &status.frames_delivered.to_string(),
-                &fmt_count(hud.total_cells),
-                &fmt_count(hud.visible),
-                &fmt_count(hud.total_bonds),
-                &fmt_count(hud.near),
-                &fmt_count(hud.mid),
-                &fmt_count(hud.far),
-                &format!("{:.2}", self.stats.viewport_cpu_ms),
-            ],
-        );
+        let right_text = if dev_mode {
+            tr_fmt(
+                lang,
+                "statusbar.right",
+                &[
+                    &Self::status_state_label(lang, status),
+                    &status.speed_numerator.to_string(),
+                    &status.speed_denominator.to_string(),
+                    &status.tick.to_string(),
+                    &frame_id,
+                    &DEFAULT_FRAME_RATE_HZ.to_string(),
+                    &fps_text,
+                    &status.frame_gap_count.to_string(),
+                    &status.coalesced_frames.to_string(),
+                    &status.stale_frames.to_string(),
+                    &status.frames_delivered.to_string(),
+                    &fmt_count(hud.total_cells),
+                    &fmt_count(hud.visible),
+                    &fmt_count(hud.total_bonds),
+                    &fmt_count(hud.near),
+                    &fmt_count(hud.mid),
+                    &fmt_count(hud.far),
+                    &format!("{:.2}", self.stats.viewport_cpu_ms),
+                ],
+            )
+        } else {
+            tr_fmt(
+                lang,
+                "statusbar.right_game",
+                &[
+                    &Self::status_state_label(lang, status),
+                    &status.tick.to_string(),
+                    &fmt_count(hud.total_cells),
+                    &fmt_count(hud.visible),
+                    &fmt_count(hud.total_bonds),
+                    &fps_text,
+                ],
+            )
+        };
         let focus = self.focus_indicator();
         let metrics = self.metrics();
         let live_announcement = self.a11y_live_status_text(lang, status, hud.gap_banner.as_deref());
@@ -343,19 +391,31 @@ impl DesktopRuntime {
                             .text_color(rgb(state_color))
                             .child(state_glyph),
                     )
-                    .child(div().text_color(rgb(source_visual.color)).child(tr_fmt(
-                        lang,
-                        "statusbar.source",
-                        &[
-                            source_visual.glyph,
-                            &source_visual.text,
-                            &if Self::is_synthetic_source(status) {
-                                tr(lang, "statusbar.fallback")
+                    .child(
+                        div()
+                            .text_color(rgb(source_visual.color))
+                            .child(if dev_mode {
+                                tr_fmt(
+                                    lang,
+                                    "statusbar.source",
+                                    &[
+                                        source_visual.glyph,
+                                        &source_visual.text,
+                                        &if Self::is_synthetic_source(status) {
+                                            tr(lang, "statusbar.fallback")
+                                        } else {
+                                            String::new()
+                                        },
+                                    ],
+                                )
                             } else {
-                                String::new()
-                            },
-                        ],
-                    )))
+                                tr_fmt(
+                                    lang,
+                                    "statusbar.source_game",
+                                    &[source_visual.glyph, &source_visual.text],
+                                )
+                            }),
+                    )
                     .child(
                         div()
                             .px_2()

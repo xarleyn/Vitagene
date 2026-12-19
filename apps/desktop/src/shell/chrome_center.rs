@@ -21,21 +21,36 @@ impl DesktopRuntime {
         let summary = self.summary_history.back();
         let lang = self.ui.language;
         let state_label = Self::status_state_label(lang, status);
+        let dev_mode = self.ui.visual.dev_mode;
         let summary_text = summary
             .map(|sample| {
-                tr_fmt(
-                    lang,
-                    "timeline.summary",
-                    &[
-                        &sample.tick.to_string(),
-                        &fmt_count(sample.cell_count as usize),
-                        &fmt_count(sample.bond_count as usize),
-                        &sample.field_tile_count.to_string(),
-                        &format!("{:.2}", hud.alpha),
-                        &speed_label,
-                        &state_label,
-                    ],
-                )
+                if dev_mode {
+                    tr_fmt(
+                        lang,
+                        "timeline.summary",
+                        &[
+                            &sample.tick.to_string(),
+                            &fmt_count(sample.cell_count as usize),
+                            &fmt_count(sample.bond_count as usize),
+                            &sample.field_tile_count.to_string(),
+                            &format!("{:.2}", hud.alpha),
+                            &speed_label,
+                            &state_label,
+                        ],
+                    )
+                } else {
+                    tr_fmt(
+                        lang,
+                        "timeline.summary_game",
+                        &[
+                            &sample.tick.to_string(),
+                            &fmt_count(sample.cell_count as usize),
+                            &fmt_count(sample.bond_count as usize),
+                            &speed_label,
+                            &state_label,
+                        ],
+                    )
+                }
             })
             .unwrap_or_else(|| {
                 tr_fmt(
@@ -116,13 +131,15 @@ impl DesktopRuntime {
                                             .text_color(rgb(CYAN))
                                             .child(tr(lang, "panel.timeline")),
                                     )
-                                    .child(
+                                    .child(if dev_mode {
                                         div()
                                             .flex_none()
                                             .text_xs()
                                             .text_color(rgb(AMBER))
-                                            .child(tr(lang, "timeline.no_analytics")),
-                                    ),
+                                            .child(tr(lang, "timeline.no_analytics"))
+                                    } else {
+                                        div()
+                                    }),
                             )
                             .child(
                                 div()
@@ -284,14 +301,28 @@ impl DesktopRuntime {
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(TEXT))
-                    .child(tr(lang, step.title_key())),
+                    .child(tr(
+                        lang,
+                        if self.ui.visual.dev_mode {
+                            step.title_key()
+                        } else {
+                            step.game_title_key()
+                        },
+                    )),
             )
             .child(
                 div()
                     .text_xs()
                     .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(TEXT))
-                    .child(tr(lang, step.body_key())),
+                    .child(tr(
+                        lang,
+                        if self.ui.visual.dev_mode {
+                            step.body_key()
+                        } else {
+                            step.game_body_key()
+                        },
+                    )),
             );
         let (status_glyph, status_text, status_color) = if state.is_completed(step) {
             ("✓", tr(lang, "onboarding.status.completed"), TEAL)

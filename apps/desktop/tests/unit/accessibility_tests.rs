@@ -181,6 +181,12 @@ fn hover_tree_dump(tree: &Value) -> String {
 #[test]
 fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
     with_a11y_desktop(|view, cx| {
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.visual.dev_mode = true;
+                cx.notify();
+            });
+        });
         let tree = draw_tree(&view, cx);
 
         // Named regions for every main surface.
@@ -488,6 +494,20 @@ fn accessibility_keyboard_only_settings_palette_and_focus_restore() {
         let _ = draw_tree(&view, cx);
         assert!(cx.update(|_, app| view.read(app).ui.visual.reduced_motion));
 
+        // Tab/Space toggles Dev Mode and keeps an accessible label.
+        let tree = tab_to(&view, cx, "settings-dev-mode");
+        let dev_toggle = find_by_element_id(&tree, "settings-dev-mode").expect("dev toggle");
+        assert_eq!(
+            node_label(dev_toggle),
+            tr(Language::Ru, "settings.dev_mode")
+        );
+        tap_key(cx, "space");
+        let _ = draw_tree(&view, cx);
+        assert!(cx.update(|_, app| view.read(app).ui.visual.dev_mode));
+        tap_key(cx, "space");
+        let _ = draw_tree(&view, cx);
+        assert!(!cx.update(|_, app| view.read(app).ui.visual.dev_mode));
+
         // Tab/Enter resets layout.
         tab_to(&view, cx, "settings-layout-reset");
         tap_key(cx, "enter");
@@ -736,6 +756,115 @@ fn accessibility_inspector_section_toggle_expanded_state_and_keyboard_activation
                 .is_collapsed(InspectorSection::Camera)
         });
         assert_eq!(back, before);
+    });
+}
+
+const GAME_VIEW_FORBIDDEN: &[&str] = &[
+    "SimFrameV1",
+    "SimBridge",
+    "GetCell",
+    "GetCellVm",
+    "GenomeRefV1",
+    "PHN1",
+    "palette v1",
+    "NO ANALYTICS QUERY IN V1",
+    "UNAVAILABLE IN V1",
+    "GPUI 0.3",
+    "LOD",
+    "α",
+    "CPU ms",
+    "SYNTHETIC DEMO",
+    "HEADLESS CORE",
+];
+
+fn assert_game_view_tree_clean(tree: &Value, language: Language) {
+    let dump = serde_json::to_string(tree).expect("serialize a11y tree");
+    for token in GAME_VIEW_FORBIDDEN {
+        assert!(
+            !dump.contains(token),
+            "{language:?} Game View a11y tree leaked {token:?}: {dump}"
+        );
+    }
+}
+
+#[test]
+fn accessibility_game_view_hides_protocol_jargon_and_dev_mode_restores_details() {
+    with_a11y_desktop(|view, cx| {
+        for language in Language::ALL {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(language);
+                    runtime.ui.set_dev_mode(false);
+                    cx.notify();
+                });
+            });
+            let tree = draw_tree(&view, cx);
+            assert_game_view_tree_clean(&tree, language);
+            assert!(
+                find_by_element_id(&tree, "dev-mode-badge").is_none(),
+                "Game View has no DEV badge"
+            );
+            assert!(find_by_element_id(&tree, "inspector-toggle-camera").is_some());
+            assert!(find_by_element_id(&tree, "inspector-toggle-visual-encoding").is_some());
+            for hidden in [
+                "inspector-toggle-getcell",
+                "inspector-toggle-simframe",
+                "inspector-toggle-frame-source",
+                "inspector-toggle-unavailable",
+            ] {
+                assert!(
+                    find_by_element_id(&tree, hidden).is_none(),
+                    "Game View hides technical section {hidden}"
+                );
+            }
+        }
+
+        // English Settings toggle exposes the exact accessible name "Dev mode".
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.set_language(Language::En);
+                runtime.ui.open_overlay(Overlay::Settings);
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        assert_game_view_tree_clean(&tree, Language::En);
+        let dev_toggle =
+            find_by_element_id(&tree, "settings-dev-mode").expect("settings Dev mode toggle");
+        assert_eq!(node_label(dev_toggle), "Dev mode");
+
+        // F3 (even from Settings) closes/keeps UI state and switches to Dev Mode,
+        // where the DEV badge and technical sections/details appear.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.close_overlay();
+                runtime.ui.set_dev_mode(false);
+                cx.notify();
+            });
+        });
+        tap_key(cx, "f3");
+        let tree = draw_tree(&view, cx);
+        assert!(cx.update(|_, app| view.read(app).ui.visual.dev_mode));
+        let badge = find_by_element_id(&tree, "dev-mode-badge").expect("DEV badge");
+        assert_eq!(node_role(badge), "Status");
+        assert!(
+            node_label(badge).contains("DEV"),
+            "DEV badge label: {}",
+            node_label(badge)
+        );
+        let dump = serde_json::to_string(&tree).expect("serialize dev tree");
+        assert!(
+            dump.contains("UNAVAILABLE IN V1"),
+            "Dev Mode restores technical sections"
+        );
+        assert!(find_by_element_id(&tree, "inspector-toggle-frame-source").is_some());
+
+        // F3 toggles back to Game View.
+        tap_key(cx, "f3");
+        let tree = draw_tree(&view, cx);
+        assert!(!cx.update(|_, app| view.read(app).ui.visual.dev_mode));
+        assert!(find_by_element_id(&tree, "dev-mode-badge").is_none());
+        assert_game_view_tree_clean(&tree, Language::En);
     });
 }
 

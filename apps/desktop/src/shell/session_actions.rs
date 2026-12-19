@@ -319,6 +319,12 @@ impl DesktopRuntime {
                 self.sync_ui_session_file();
                 cx.notify();
             }
+            PaletteAction::ToggleDevMode => {
+                self.ui.toggle_dev_mode();
+                self.ui.close_overlay();
+                self.sync_ui_session_file();
+                cx.notify();
+            }
             PaletteAction::EditorFind
             | PaletteAction::EditorReplace
             | PaletteAction::EditorFindNext
@@ -428,6 +434,12 @@ impl DesktopRuntime {
 
     pub(crate) fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
         self.ui.toggle_reduced_motion();
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_dev_mode(&mut self, cx: &mut Context<Self>) {
+        self.ui.toggle_dev_mode();
         self.sync_ui_session_file();
         cx.notify();
     }

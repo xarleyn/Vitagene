@@ -9,6 +9,7 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
     ) -> Div {
         let lang = self.ui.language;
+        let dev_mode = self.ui.visual.dev_mode;
         let selection_summary = self.inspector_section_summary(hud, InspectorSection::Selection);
         let getcell_summary = self.inspector_section_summary(hud, InspectorSection::GetCell);
         let simframe_summary = self.inspector_section_summary(hud, InspectorSection::SimFrame);
@@ -58,15 +59,17 @@ impl DesktopRuntime {
         let reference = &view.state.reference;
 
         let mut metrics = div().flex().flex_col().flex_none();
-        metrics = metrics.child(Self::energy_row(lang, energy_raw));
+        metrics = metrics.child(Self::energy_row(lang, energy_raw, dev_mode));
         metrics = metrics.child(Self::metric_row(
             tr(lang, "inspector.position"),
             format!("x {x:+.3} · y {y:+.3} u"),
         ));
-        metrics = metrics.child(Self::metric_row(
-            tr(lang, "inspector.position_raw"),
-            format!("x {x_raw} · y {y_raw}"),
-        ));
+        if dev_mode {
+            metrics = metrics.child(Self::metric_row(
+                tr(lang, "inspector.position_raw"),
+                format!("x {x_raw} · y {y_raw}"),
+            ));
+        }
         metrics = metrics.child(Self::metric_row(
             tr(lang, "inspector.radius"),
             format!("{radius:.3} u · raw {radius_raw}"),
@@ -75,10 +78,12 @@ impl DesktopRuntime {
             tr(lang, "inspector.velocity"),
             format!("vx {vx:+.3} · vy {vy:+.3}"),
         ));
-        metrics = metrics.child(Self::metric_row(
-            tr(lang, "inspector.velocity_raw"),
-            format!("vx {vx_raw} · vy {vy_raw}"),
-        ));
+        if dev_mode {
+            metrics = metrics.child(Self::metric_row(
+                tr(lang, "inspector.velocity_raw"),
+                format!("vx {vx_raw} · vy {vy_raw}"),
+            ));
+        }
 
         let genome_text = details
             .map(|d| {
@@ -304,20 +309,26 @@ impl DesktopRuntime {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(TEXT))
-                            .child(format!(
-                                "{} #{}",
-                                tr(lang, "inspector.cell"),
-                                reference.cell_id
-                            )),
+                            .child(if dev_mode {
+                                format!("{} #{}", tr(lang, "inspector.cell"), reference.cell_id)
+                            } else {
+                                tr_fmt(
+                                    lang,
+                                    "inspector.selected_heading_game",
+                                    &[&reference.cell_id.to_string()],
+                                )
+                            }),
                     ),
             )
             .child(status_chip)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(tr(lang, "inspector.snapshot_bound")),
-            );
+            .child(div().text_xs().text_color(rgb(MUTED)).child(tr(
+                lang,
+                if dev_mode {
+                    "inspector.snapshot_bound"
+                } else {
+                    "inspector.snapshot_bound_game"
+                },
+            )));
         let selection_section = self.inspector_section_with_body(
             InspectorSection::Selection,
             selection_summary,
@@ -388,20 +399,22 @@ impl DesktopRuntime {
                 |this, _window, cx| this.clear_selection_inner(cx),
             ));
 
-        let phenotype_block = self.phenotype_block(lang, hud.selected_phenotype.as_ref());
-        div()
+        let mut selected = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(selection_header)
-            .child(selection_section)
-            .child(phenotype_block)
-            .child(getcell_section)
-            .child(simframe_section)
-            .child(vm_section)
-            .child(regulation_section)
-            .child(energy_section)
-            .child(selection_actions)
+            .child(selection_section);
+        if dev_mode {
+            selected = selected
+                .child(self.phenotype_block(lang, hud.selected_phenotype.as_ref()))
+                .child(getcell_section)
+                .child(simframe_section)
+                .child(vm_section)
+                .child(regulation_section)
+                .child(energy_section);
+        }
+        selected.child(selection_actions)
     }
 
     pub(crate) fn inspector_unavailable(lang: Language) -> Div {

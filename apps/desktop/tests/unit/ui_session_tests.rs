@@ -273,6 +273,7 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
     session.visual.set_scale_percent(150);
     session.visual.color_mode = CellColorMode::EnergyRawEmax;
     session.set_reduced_motion(true);
+    session.set_dev_mode(true);
     session.checkpoint_reason = CheckpointReason::Autosave;
     session.checkpoint_pin = false;
     session.timeline_tab = crate::timeline::TimelineTab::EventLog;
@@ -303,6 +304,7 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
     assert!(text.contains("color_mode=energy_raw_emax\n"));
     assert!(text.contains("inspector_section_focus=camera\n"));
     assert!(text.contains("ui_scale=150\n"));
+    assert!(text.contains("dev_mode=true\n"));
     // Only UI-local keys; no world/simulation identity or checkpoint data.
     for line in text.lines().filter(|line| !line.is_empty()) {
         let key = line.split_once('=').map(|(key, _)| key).unwrap_or("");
@@ -316,6 +318,7 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
                 "inspector_sections",
                 "inspector_section_focus",
                 "reduced_motion",
+                "dev_mode",
                 "minimap_visible",
                 "follow_selection",
                 "ui_scale",
@@ -423,6 +426,47 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
 }
 
 #[test]
+fn dev_mode_defaults_false_persists_roundtrips_and_accepts_legacy_sessions() {
+    let temp = TempSessionDir::new("dev-mode");
+    let path = temp.session_path();
+
+    let mut defaults = UiSession::new(Language::En);
+    assert!(!defaults.visual.dev_mode, "Game View is the default");
+    assert!(!UiSession::default().visual.dev_mode);
+
+    // Legacy files without a dev_mode key load as Game View.
+    defaults
+        .restore_local("version=1\nlanguage=en\nreduced_motion=false\n")
+        .expect("legacy session");
+    assert!(!defaults.visual.dev_mode);
+
+    assert!(defaults.toggle_dev_mode());
+    assert!(defaults.visual.dev_mode);
+    defaults.save_to_path(&path).expect("save dev mode");
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("dev_mode=true\n")
+    );
+    let loaded = load_session_file(&path).expect("load dev mode");
+    assert!(loaded.visual.dev_mode);
+    assert!(loaded.persist_local().contains("dev_mode=true\n"));
+
+    let mut restored = UiSession::new(Language::Ru);
+    restored.set_dev_mode(true);
+    assert!(restored.visual.dev_mode);
+    restored.set_dev_mode(false);
+    assert!(!restored.visual.dev_mode);
+    restored.toggle_dev_mode();
+    assert!(restored.visual.dev_mode);
+    restored.visual.reset();
+    assert!(
+        !restored.visual.dev_mode,
+        "VisualPrefs::reset clears dev_mode"
+    );
+}
+
+#[test]
 fn tolerant_load_ignores_corruption_unknown_and_truncated_input() {
     let temp = TempSessionDir::new("corrupt");
     let path = temp.session_path();
@@ -436,6 +480,7 @@ collapsed=10
 collapsed=001000
 reduced_motion=maybe
 reduced_motion=true
+dev_mode=maybe
 ui_scale=150
 color_mode=bogus
 inspector_sections=bad
@@ -457,6 +502,10 @@ timeline_height=220.0
     assert!(session.layout.is_collapsed(PanelId::GenomeViewer));
     assert!(!session.layout.is_collapsed(PanelId::Inspector));
     assert!(session.visual.reduced_motion);
+    assert!(
+        !session.visual.dev_mode,
+        "malformed dev_mode keeps default false"
+    );
     assert_eq!(session.visual.ui_scale_percent, 150);
     assert_eq!(session.visual.color_mode, CellColorMode::GenomeHash);
     assert_eq!(session.inspector_sections, InspectorSectionState::new());
@@ -477,6 +526,10 @@ timeline_height=220.0
     assert_eq!(truncated.language, Language::Ru);
     assert_eq!(truncated.layout.inspector_width, 300.0);
     assert_eq!(truncated.visual.ui_scale_percent, 100);
+    assert!(
+        !truncated.visual.dev_mode,
+        "legacy session without dev_mode defaults false"
+    );
 
     // Unsafe non-finite values are rejected by strict and tolerant parsers.
     let mut strict = UiSession::new(Language::En);
@@ -873,6 +926,7 @@ fn desktop_reset_ui_session_restores_defaults_and_persists() {
         view.ui.layout.resize_timeline(60.0);
         view.ui.visual.set_scale_percent(175);
         view.ui.visual.reduced_motion = true;
+        view.ui.visual.dev_mode = true;
         view.ui.visual.color_mode = CellColorMode::EnergyRawEmax;
         view.ui.onboarding.dismiss();
         view.ui
@@ -892,6 +946,7 @@ fn desktop_reset_ui_session_restores_defaults_and_persists() {
         assert_close(view.ui.layout.inspector_width, DEFAULT_INSPECTOR_WIDTH);
         assert_close(view.ui.layout.timeline_height, DEFAULT_TIMELINE_HEIGHT);
         assert_eq!(view.ui.visual.ui_scale_percent, 100);
+        assert!(!view.ui.visual.dev_mode, "reset restores Game View default");
         assert_eq!(view.color_mode, CellColorMode::GenomeHash);
         assert_eq!(view.shared.borrow().color_mode, CellColorMode::GenomeHash);
         let saved = load_session_file(&path).expect("reset persisted");
@@ -930,6 +985,7 @@ fn palette_lists_session_reset_and_resize_commands_in_both_languages() {
             ("settings.inspector_wider", PaletteAction::InspectorWider),
             ("settings.timeline_shorter", PaletteAction::TimelineShorter),
             ("settings.timeline_taller", PaletteAction::TimelineTaller),
+            ("settings.toggle_dev_mode", PaletteAction::ToggleDevMode),
         ] {
             let entry = entries
                 .iter()
@@ -957,6 +1013,9 @@ fn palette_lists_session_reset_and_resize_commands_in_both_languages() {
         "palette.action.inspector_wider",
         "palette.action.timeline_shorter",
         "palette.action.timeline_taller",
+        "palette.action.toggle_dev_mode",
+        "settings.dev_mode",
+        "settings.dev_mode_help",
     ] {
         for language in Language::ALL {
             let text = tr(language, key);

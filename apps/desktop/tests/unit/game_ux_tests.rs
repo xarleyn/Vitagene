@@ -1224,6 +1224,179 @@ fn desktop_keyboard_palette_settings_wizard_onboarding_and_layout_wiring() {
     close_ux_desktop(&mut app, window);
 }
 
+const GAME_VIEW_FORBIDDEN_COPY: &[&str] = &[
+    "SimFrameV1",
+    "SimBridge",
+    "GetCell",
+    "GetCellVm",
+    "GenomeRefV1",
+    "PHN1",
+    "palette v",
+    "NO ANALYTICS QUERY IN V1",
+    "UNAVAILABLE IN V1",
+    "GPUI 0.3",
+    "LOD",
+    "α",
+    "CPU ms",
+    "SYNTHETIC DEMO",
+    "HEADLESS CORE",
+];
+
+#[test]
+fn game_view_copy_and_source_badges_hide_protocol_jargon_in_both_languages() {
+    let game_keys = [
+        "status.source.live_game",
+        "status.source.synthetic_game",
+        "status.bridge.no_connection_game",
+        "statusbar.source_game",
+        "statusbar.right_game",
+        "timeline.summary_game",
+        "viewport.title_game",
+        "viewport.waiting_game",
+        "viewport.target_game",
+        "viewport.visible_game",
+        "viewport.visual_game",
+        "viewport.empty_notice_game",
+        "viewport.pick_ready_game",
+        "viewport.no_frame_game",
+        "viewport.empty_frame_game",
+        "viewport.field_available_game",
+        "viewport.field_unavailable_game",
+        "visual.mode.genome_hash_game",
+        "visual.mode.phenotype_natural_game",
+        "visual.mode.energy_raw_emax_game",
+        "visual.mode.damage_vs_mutation_game",
+        "visual.mode.observed_behavior_game",
+        "visual.description_game",
+        "visual.mode.phenotype_natural.desc_game",
+        "inspector.no_frame_title_game",
+        "inspector.no_frame_body_game",
+        "inspector.empty_world_title_game",
+        "inspector.empty_world_body_game",
+        "inspector.no_selection_body_game",
+        "inspector.selected_heading_game",
+        "inspector.snapshot_bound_game",
+        "inspector.section.selection_game",
+        "inspector.section.camera_game",
+        "inspector.section.visual_encoding_game",
+        "inspector.summary.visual_encoding_game",
+        "inspector.summary.game_hidden",
+        "onboarding.game.observe.title",
+        "onboarding.game.observe.body",
+        "onboarding.game.control.title",
+        "onboarding.game.control.body",
+        "onboarding.game.trace.title",
+        "onboarding.game.trace.body",
+        "onboarding.game.checkpoint.title",
+        "onboarding.game.checkpoint.body",
+        "onboarding.game.genome_lab.title",
+        "onboarding.game.genome_lab.body",
+        "onboarding.game.environment.title",
+        "onboarding.game.environment.body",
+        "dev_mode.badge_aria",
+        "a11y.platform_tree_game",
+    ];
+    for language in Language::ALL {
+        for key in game_keys {
+            let text = tr(language, key);
+            assert!(!text.contains("⟦missing:"), "{key} missing in {language:?}");
+            assert!(
+                !text.contains("⟦EN fallback:"),
+                "{key} untranslated in {language:?}"
+            );
+            let lower = text.to_lowercase();
+            for token in GAME_VIEW_FORBIDDEN_COPY {
+                let token_lower = token.to_lowercase();
+                assert!(
+                    !lower.contains(&token_lower),
+                    "{language:?} game key {key} leaked {token:?}: {text}"
+                );
+            }
+        }
+        // The technical catalog keys still exist for Dev Mode.
+        assert!(tr(language, "statusbar.source").contains("SimFrameV1"));
+        assert!(tr(language, "debugger.v2.query").contains("GetCell"));
+        assert!(tr(language, "inspector.unavailable_title").contains("V1"));
+    }
+
+    let (mut app, mut window) = open_ux_desktop();
+    window.update(|view, _window, _cx| {
+        let mut status = view.bridge.status();
+        for language in Language::ALL {
+            let synthetic_game = VitageneDesktop::source_visual_for_mode(language, false, &status);
+            let synthetic_dev = VitageneDesktop::source_visual_for_mode(language, true, &status);
+            assert_eq!(
+                synthetic_game.text,
+                tr(language, "status.source.synthetic_game")
+            );
+            assert_eq!(synthetic_dev.text, tr(language, "status.source.synthetic"));
+        }
+        let synthetic_dev = VitageneDesktop::source_visual_for_mode(Language::En, true, &status);
+        assert!(synthetic_dev.text.contains("SYNTHETIC DEMO"));
+
+        status.source_label = "VITAGENE SCHEDULER · HEADLESS CORE";
+        let live_game = VitageneDesktop::source_visual_for_mode(Language::En, false, &status);
+        assert_eq!(live_game.text, "Live");
+        assert!(!live_game.text.contains("HEADLESS CORE"));
+        let live_dev = VitageneDesktop::source_visual_for_mode(Language::En, true, &status);
+        assert!(live_dev.text.contains("HEADLESS CORE"));
+        let live_game_ru = VitageneDesktop::source_visual_for_mode(Language::Ru, false, &status);
+        assert_eq!(
+            live_game_ru.text,
+            tr(Language::Ru, "status.source.live_game")
+        );
+    });
+    window.draw();
+    close_ux_desktop(&mut app, window);
+}
+
+#[test]
+fn desktop_dev_mode_f3_settings_and_palette_toggle_without_bridge_commands() {
+    let (mut app, mut window) = open_ux_desktop();
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        assert!(!view.ui.visual.dev_mode, "Game View is default");
+        let before = view.bridge.status();
+
+        send_key(view, window, cx, "f3", Modifiers::none());
+        assert!(view.ui.visual.dev_mode);
+        assert!(view.ui.persist_local().contains("dev_mode=true\n"));
+        assert_eq!(view.bridge.status(), before);
+
+        // F3 toggles back to Game View without simulation commands.
+        send_key(view, window, cx, "f3", Modifiers::none());
+        assert!(!view.ui.visual.dev_mode);
+        assert!(view.ui.persist_local().contains("dev_mode=false\n"));
+        assert_eq!(view.bridge.status(), before);
+
+        // Command Palette action toggles and persists too.
+        view.invoke_palette_action(PaletteAction::ToggleDevMode, cx);
+        assert!(view.ui.visual.dev_mode);
+        assert_eq!(view.bridge.status(), before);
+        view.toggle_dev_mode(cx);
+        assert!(!view.ui.visual.dev_mode);
+
+        // Settings toggle callback shares the same session-only path.
+        view.open_settings(cx);
+        view.toggle_dev_mode(cx);
+        assert!(view.ui.visual.dev_mode);
+        let saved = view.ui.persist_local();
+        let mut restored = UiSession::new(Language::En);
+        restored.restore_local(&saved).expect("dev mode roundtrip");
+        assert!(restored.visual.dev_mode);
+        view.toggle_dev_mode(cx);
+        assert_eq!(view.bridge.status(), before);
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        view.ui.language = Language::Ru;
+        view.ui.visual.dev_mode = false;
+        cx.notify();
+    });
+    window.draw();
+    close_ux_desktop(&mut app, window);
+}
+
 #[test]
 fn desktop_session_wizard_intent_and_onboarding_persist_without_bridge_commands() {
     let (mut app, mut window) = open_ux_desktop();

@@ -553,4 +553,122 @@ pub(super) const EN_1: &[(&str, &str)] = &[
         "mode.god_mode.desc",
         "Freely control environmental conditions.",
     ),
+    // Game View / Dev Mode (VIT-192): human-readable defaults.
+    ("dev_mode.badge", "DEV"),
+    ("dev_mode.badge_aria", "Dev mode"),
+    (
+        "a11y.platform_tree_game",
+        "Built-in accessibility tree (verified headlessly; not a screen-reader certificate)",
+    ),
+    ("status.source.live_game", "Live"),
+    ("status.source.synthetic_game", "Demo mode"),
+    (
+        "status.bridge.no_connection_game",
+        "⚠ NO CONNECTION · the simulation stopped responding · last valid frame stays visible",
+    ),
+    ("statusbar.source_game", "{} {}"),
+    (
+        "statusbar.right_game",
+        "{} · TICK {} · POPULATION {} · VISIBLE {} · BONDS {} · {}",
+    ),
+    (
+        "timeline.summary_game",
+        "TICK {} · POPULATION {} · BONDS {} · SPEED {} · {}",
+    ),
+    ("viewport.title_game", "WORLD"),
+    ("viewport.waiting_game", "WAITING FOR THE WORLD TO START…"),
+    ("viewport.target_game", "{} Hz"),
+    ("viewport.visible_game", "Visible: {}"),
+    ("viewport.visual_game", "Appearance · {} {}"),
+    (
+        "viewport.empty_notice_game",
+        "◇ EMPTY WORLD · no cells yet · nothing to pick or inspect",
+    ),
+    ("viewport.pick_ready_game", "CLICK A CELL TO SELECT"),
+    ("viewport.no_frame_game", "NO WORLD YET"),
+    (
+        "viewport.empty_frame_game",
+        "EMPTY WORLD · 0 CELLS · NOTHING TO SELECT",
+    ),
+    ("viewport.field_available_game", "Field overlays ready"),
+    (
+        "viewport.field_unavailable_game",
+        "Field overlays not available",
+    ),
+    ("visual.mode.genome_hash_game", "Genome colors"),
+    ("visual.mode.phenotype_natural_game", "Natural appearance"),
+    ("visual.mode.energy_raw_emax_game", "Energy"),
+    ("visual.mode.damage_vs_mutation_game", "Damage & mutation"),
+    ("visual.mode.observed_behavior_game", "Activity"),
+    (
+        "visual.description_game",
+        "Choose how cells are colored in the world.",
+    ),
+    (
+        "visual.mode.phenotype_natural.desc_game",
+        "Natural appearance based on each cell's inherited pigments and membrane shape.",
+    ),
+    ("inspector.no_frame_title_game", "NO WORLD YET"),
+    (
+        "inspector.no_frame_body_game",
+        "Waiting for the first world update — there are no cells to inspect.",
+    ),
+    ("inspector.empty_world_title_game", "EMPTY WORLD"),
+    (
+        "inspector.empty_world_body_game",
+        "The world has no cells yet; nothing can be selected.",
+    ),
+    (
+        "inspector.no_selection_body_game",
+        "Click a cell in the world to see its details.",
+    ),
+    ("inspector.selected_heading_game", "Selected cell #{}"),
+    (
+        "inspector.snapshot_bound_game",
+        "Live view of the selected cell",
+    ),
+    ("inspector.section.selection_game", "SELECTED CELL"),
+    ("inspector.section.camera_game", "VIEW"),
+    ("inspector.section.visual_encoding_game", "APPEARANCE"),
+    ("inspector.summary.visual_encoding_game", "{}"),
+    (
+        "inspector.summary.game_hidden",
+        "Details available in Dev Mode",
+    ),
+    ("onboarding.game.observe.title", "1 · Launch & observe"),
+    (
+        "onboarding.game.observe.body",
+        "Watch the world run. Play, pause and step control time; observation never changes the world.",
+    ),
+    ("onboarding.game.control.title", "2 · Select a cell"),
+    (
+        "onboarding.game.control.body",
+        "Click a cell in the world to open its details in the inspector.",
+    ),
+    ("onboarding.game.trace.title", "3 · Trace & breakpoints"),
+    (
+        "onboarding.game.trace.body",
+        "In Dev Mode, enable a trace for the selected cell and add breakpoints to pause at completed ticks.",
+    ),
+    (
+        "onboarding.game.checkpoint.title",
+        "4 · Checkpoint & branch",
+    ),
+    (
+        "onboarding.game.checkpoint.body",
+        "Open Checkpoints to save the world and fork a branch.",
+    ),
+    ("onboarding.game.genome_lab.title", "5 · Genome Lab"),
+    (
+        "onboarding.game.genome_lab.body",
+        "Open Genome Lab to edit a local draft, validate it and try the isolated sandbox.",
+    ),
+    (
+        "onboarding.game.environment.title",
+        "6 · Environment & interventions",
+    ),
+    (
+        "onboarding.game.environment.body",
+        "Adjust field layers or open Interventions to review proposed changes.",
+    ),
 ];

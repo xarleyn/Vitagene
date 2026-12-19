@@ -59,6 +59,30 @@ impl OnboardingStep {
             OnboardingStep::EnvironmentExperiment => "onboarding.step.environment.body",
         }
     }
+
+    /// Game View title without protocol/developer jargon (VIT-192).
+    pub const fn game_title_key(self) -> &'static str {
+        match self {
+            OnboardingStep::LaunchObserve => "onboarding.game.observe.title",
+            OnboardingStep::ControlExperiment => "onboarding.game.control.title",
+            OnboardingStep::TraceDebug => "onboarding.game.trace.title",
+            OnboardingStep::CheckpointBranch => "onboarding.game.checkpoint.title",
+            OnboardingStep::GenomeLab => "onboarding.game.genome_lab.title",
+            OnboardingStep::EnvironmentExperiment => "onboarding.game.environment.title",
+        }
+    }
+
+    /// Game View body without protocol/developer jargon (VIT-192).
+    pub const fn game_body_key(self) -> &'static str {
+        match self {
+            OnboardingStep::LaunchObserve => "onboarding.game.observe.body",
+            OnboardingStep::ControlExperiment => "onboarding.game.control.body",
+            OnboardingStep::TraceDebug => "onboarding.game.trace.body",
+            OnboardingStep::CheckpointBranch => "onboarding.game.checkpoint.body",
+            OnboardingStep::GenomeLab => "onboarding.game.genome_lab.body",
+            OnboardingStep::EnvironmentExperiment => "onboarding.game.environment.body",
+        }
+    }
 }
 
 /// Real UI events that complete onboarding steps. They are recorded only

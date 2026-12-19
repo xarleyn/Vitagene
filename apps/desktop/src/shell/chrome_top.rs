@@ -10,7 +10,8 @@ impl DesktopRuntime {
         let lang = self.ui.language;
         let status = &hud.status;
         let state_visual = Self::state_visual_for(lang, status);
-        let source_visual = Self::source_visual_for(lang, status);
+        let dev_mode = self.ui.visual.dev_mode;
+        let source_visual = Self::source_visual_for_mode(lang, dev_mode, status);
         let mode = self.active_mode();
         let mut state_chip = div()
             .flex()
@@ -172,17 +173,33 @@ impl DesktopRuntime {
                     ))
                     .child(state_chip)
                     .child(source_chip)
-                    .child(
+                    .child(if dev_mode {
+                        div().child(
+                            div()
+                                .id("dev-mode-badge")
+                                .role(gpui::Role::Status)
+                                .aria_label(format!(
+                                    "{} · {}",
+                                    tr(lang, "dev_mode.badge"),
+                                    tr(lang, "dev_mode.badge_aria")
+                                ))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(AMBER))
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(AMBER))
+                                .child("◆")
+                                .child(tr(lang, "dev_mode.badge")),
+                        )
+                    } else {
                         div()
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(LINE))
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child("GPUI 0.3"),
-                    ),
+                    }),
             )
     }
 
@@ -352,20 +369,19 @@ impl DesktopRuntime {
         let far = fmt_count(hud.far);
 
         let synthetic = Self::is_synthetic_source(&hud.status);
-        let source_visual = Self::source_visual_for(lang, &hud.status);
+        let dev_mode = self.ui.visual.dev_mode;
+        let source_visual = Self::source_visual_for_mode(lang, dev_mode, &hud.status);
         let source_line = if synthetic {
-            format!(
-                "{} {}",
-                source_visual.glyph,
-                tr(lang, "viewport.source_synthetic")
-            )
-        } else {
+            source_visual.text.clone()
+        } else if dev_mode {
             format!(
                 "{} · {} · {}",
                 source_visual.glyph,
                 tr(lang, "viewport.source_live"),
                 hud.status.source_label
             )
+        } else {
+            source_visual.text.clone()
         };
         let mut top_left = Self::overlay_chip()
             .absolute()
@@ -374,25 +390,38 @@ impl DesktopRuntime {
             .flex()
             .flex_col()
             .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(CYAN))
-                    .child(tr(lang, "viewport.title")),
-            )
+            .child(div().text_xs().text_color(rgb(CYAN)).child(tr(
+                lang,
+                if dev_mode {
+                    "viewport.title"
+                } else {
+                    "viewport.title_game"
+                },
+            )))
             .child(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(source_visual.color))
-                    .child(source_line),
+                    .child(if synthetic || !dev_mode {
+                        format!("{} {}", source_visual.glyph, source_line)
+                    } else {
+                        source_line
+                    }),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .child(if !hud.has_frame {
-                        tr(lang, "viewport.waiting")
+                        tr(
+                            lang,
+                            if dev_mode {
+                                "viewport.waiting"
+                            } else {
+                                "viewport.waiting_game"
+                            },
+                        )
                     } else {
                         format!(
                             "{} {} · {} {} · {}",
@@ -400,9 +429,17 @@ impl DesktopRuntime {
                             tr(lang, "unit.cells"),
                             bond_count,
                             tr(lang, "unit.bonds"),
-                            tr(lang, "viewport.target")
-                                .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
-                                .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
+                            if dev_mode {
+                                tr(lang, "viewport.target")
+                                    .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
+                                    .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
+                            } else {
+                                tr_fmt(
+                                    lang,
+                                    "viewport.target_game",
+                                    &[&DEFAULT_FRAME_RATE_HZ.to_string()],
+                                )
+                            }
                         )
                     }),
             );
@@ -413,16 +450,18 @@ impl DesktopRuntime {
         {
             top_left = top_left.child(self.ecology_panel(cx));
         }
-        if let Some(error) = Self::bridge_error_notice_for(lang, &hud.status) {
+        if let Some(error) = Self::bridge_error_notice_for_mode(lang, dev_mode, &hud.status) {
             top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
         }
         if hud.has_frame && hud.total_cells == 0 {
-            top_left = top_left.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(AMBER))
-                    .child(tr(lang, "viewport.empty_notice")),
-            );
+            top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(tr(
+                lang,
+                if dev_mode {
+                    "viewport.empty_notice"
+                } else {
+                    "viewport.empty_notice_game"
+                },
+            )));
         }
         if let Some(notice) = &self.navigation.notice {
             top_left = top_left.child(
@@ -434,10 +473,16 @@ impl DesktopRuntime {
             );
         }
 
-        let field_status_short = if hud.field_overlay.available {
-            format!("✓ {}", hud.field_overlay.status)
+        let field_status_short = if dev_mode {
+            if hud.field_overlay.available {
+                format!("✓ {}", hud.field_overlay.status)
+            } else {
+                tr(lang, "viewport.field_unavailable")
+            }
+        } else if hud.field_overlay.available {
+            format!("✓ {}", tr(lang, "viewport.field_available_game"))
         } else {
-            tr(lang, "viewport.field_unavailable")
+            tr(lang, "viewport.field_unavailable_game")
         };
         let mut top_right = Self::overlay_chip()
             .absolute()
@@ -452,31 +497,46 @@ impl DesktopRuntime {
                 tr(lang, "viewport.zoom"),
                 hud.zoom
             )))
-            .child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
-                lang,
-                "viewport.visible_lod",
-                &[
-                    &tr(lang, "viewport.visible"),
-                    &visible.to_string(),
-                    &near.to_string(),
-                    &mid.to_string(),
-                    &far.to_string(),
-                ],
-            )))
-            .child(div().text_xs().text_color(rgb(CYAN)).child(tr_fmt(
-                lang,
-                "viewport.visual_palette",
-                &[
-                    &tr(lang, "viewport.visual"),
-                    hud.color_mode.glyph(),
-                    &tr(lang, visual_mode_key(hud.color_mode)),
-                    &if hud.color_mode == CellColorMode::PhenotypeNatural {
-                        PHENOTYPE_PALETTE_VERSION.to_string()
-                    } else {
-                        CELL_PALETTE_VERSION.to_string()
-                    },
-                ],
-            )))
+            .child(div().text_xs().text_color(rgb(MUTED)).child(if dev_mode {
+                tr_fmt(
+                    lang,
+                    "viewport.visible_lod",
+                    &[
+                        &tr(lang, "viewport.visible"),
+                        &visible.to_string(),
+                        &near.to_string(),
+                        &mid.to_string(),
+                        &far.to_string(),
+                    ],
+                )
+            } else {
+                tr_fmt(lang, "viewport.visible_game", &[&visible.to_string()])
+            }))
+            .child(div().text_xs().text_color(rgb(CYAN)).child(if dev_mode {
+                tr_fmt(
+                    lang,
+                    "viewport.visual_palette",
+                    &[
+                        &tr(lang, "viewport.visual"),
+                        hud.color_mode.glyph(),
+                        &tr(lang, visual_mode_key(hud.color_mode)),
+                        &if hud.color_mode == CellColorMode::PhenotypeNatural {
+                            PHENOTYPE_PALETTE_VERSION.to_string()
+                        } else {
+                            CELL_PALETTE_VERSION.to_string()
+                        },
+                    ],
+                )
+            } else {
+                tr_fmt(
+                    lang,
+                    "viewport.visual_game",
+                    &[
+                        hud.color_mode.glyph(),
+                        &tr(lang, visual_mode_game_key(hud.color_mode)),
+                    ],
+                )
+            }))
             .child(
                 div()
                     .text_xs()
@@ -487,7 +547,7 @@ impl DesktopRuntime {
                     }))
                     .child(field_status_short),
             );
-        if hud.color_mode == CellColorMode::PhenotypeNatural {
+        if dev_mode && hud.color_mode == CellColorMode::PhenotypeNatural {
             top_right = top_right.child(
                 div()
                     .text_xs()
@@ -536,9 +596,23 @@ impl DesktopRuntime {
             .child(tr(lang, "viewport.controls_keys"));
 
         let hover_text = if !hud.has_frame {
-            tr(lang, "viewport.no_frame")
+            tr(
+                lang,
+                if dev_mode {
+                    "viewport.no_frame"
+                } else {
+                    "viewport.no_frame_game"
+                },
+            )
         } else if hud.total_cells == 0 {
-            tr(lang, "viewport.empty_frame")
+            tr(
+                lang,
+                if dev_mode {
+                    "viewport.empty_frame"
+                } else {
+                    "viewport.empty_frame_game"
+                },
+            )
         } else if let Some(id) = hud.hover {
             format!(
                 "{} #{id} · {}",
@@ -546,7 +620,14 @@ impl DesktopRuntime {
                 tr(lang, "viewport.click_select")
             )
         } else {
-            tr(lang, "viewport.pick_ready")
+            tr(
+                lang,
+                if dev_mode {
+                    "viewport.pick_ready"
+                } else {
+                    "viewport.pick_ready_game"
+                },
+            )
         };
         let hover_border = if hud.hover.is_some() {
             rgb(CYAN)

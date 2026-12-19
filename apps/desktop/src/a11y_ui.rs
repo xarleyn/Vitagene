@@ -637,11 +637,16 @@ impl crate::DesktopRuntime {
         gap_banner: Option<&str>,
     ) -> String {
         let visual = Self::state_visual_for(lang, status);
-        let error = Self::bridge_error_notice_for(lang, status).or_else(|| {
-            self.live_debugger
-                .last_error
-                .clone()
-                .map(|e| crate::i18n::sanitize_display(&e))
+        let dev_mode = self.ui.visual.dev_mode;
+        let error = Self::bridge_error_notice_for_mode(lang, dev_mode, status).or_else(|| {
+            if dev_mode {
+                self.live_debugger
+                    .last_error
+                    .clone()
+                    .map(|e| crate::i18n::sanitize_display(&e))
+            } else {
+                None
+            }
         });
         let trace_dropped = self
             .live_debugger

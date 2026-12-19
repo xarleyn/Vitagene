@@ -196,6 +196,10 @@ pub const HELP_SHORTCUTS: &[HelpShortcut] = &[
         description_key: "help.shortcut.help",
     },
     HelpShortcut {
+        keys: "F3",
+        description_key: "help.shortcut.dev_mode",
+    },
+    HelpShortcut {
         keys: "Ctrl+Shift+P",
         description_key: "help.shortcut.palette",
     },

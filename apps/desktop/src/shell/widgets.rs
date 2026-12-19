@@ -170,11 +170,16 @@ impl DesktopRuntime {
 
     /// Energy row with explicit raw / `u` / `E` units (`1u = 256 raw`,
     /// `1E = 65536 raw`). The bar is the normalized `E` value for display only.
-    pub(crate) fn energy_row(lang: Language, raw: i32) -> impl IntoElement {
+    pub(crate) fn energy_row(lang: Language, raw: i32, dev_mode: bool) -> impl IntoElement {
         let e_value = raw as f32 / 65536.0;
         let u_value = raw as f32 / 256.0;
         let bar_fraction = e_value.clamp(0.0, 1.0);
         let energy_label = tr(lang, "inspector.energy");
+        let energy_value = if dev_mode {
+            format!("E {e_value:.4} · u {u_value:.2} · raw {raw}")
+        } else {
+            format!("E {e_value:.4}")
+        };
         div()
             .flex()
             .flex_col()
@@ -182,10 +187,7 @@ impl DesktopRuntime {
             .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
             .border_b_1()
             .border_color(rgb(LINE))
-            .child(KeyValueRow::new(
-                energy_label.clone(),
-                format!("E {e_value:.4} · u {u_value:.2} · raw {raw}"),
-            ))
+            .child(KeyValueRow::new(energy_label.clone(), energy_value))
             .child(
                 ProgressBar::new("inspector-energy-bar", bar_fraction)
                     .aria_label(energy_label)
@@ -257,10 +259,27 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn source_visual_for(lang: Language, status: &BridgeStatus) -> SourceVisual {
+        Self::source_visual_for_mode(lang, true, status)
+    }
+
+    /// Source badge for the active presentation mode: Game View shows only
+    /// Live / Demo mode; Dev Mode keeps the technical source/protocol label.
+    pub(crate) fn source_visual_for_mode(
+        lang: Language,
+        dev_mode: bool,
+        status: &BridgeStatus,
+    ) -> SourceVisual {
         if Self::is_synthetic_source(status) {
             SourceVisual {
                 glyph: "◇",
-                text: tr(lang, "status.source.synthetic"),
+                text: tr(
+                    lang,
+                    if dev_mode {
+                        "status.source.synthetic"
+                    } else {
+                        "status.source.synthetic_game"
+                    },
+                ),
                 color: AMBER,
                 border: 0x4A3A1A,
                 bg: 0x1A1408,
@@ -269,7 +288,11 @@ impl DesktopRuntime {
         } else {
             SourceVisual {
                 glyph: "◆",
-                text: tr_fmt(lang, "status.source.live", &[status.source_label]),
+                text: if dev_mode {
+                    tr_fmt(lang, "status.source.live", &[status.source_label])
+                } else {
+                    tr(lang, "status.source.live_game")
+                },
                 color: TEAL,
                 border: 0x1C4A3A,
                 bg: 0x0A1A16,
@@ -318,6 +341,14 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn bridge_error_notice_for(lang: Language, status: &BridgeStatus) -> Option<String> {
+        Self::bridge_error_notice_for_mode(lang, true, status)
+    }
+
+    pub(crate) fn bridge_error_notice_for_mode(
+        lang: Language,
+        dev_mode: bool,
+        status: &BridgeStatus,
+    ) -> Option<String> {
         if let Some(error) = &status.last_error {
             let retry = if error.retryable {
                 tr(lang, "status.error.retryable")
@@ -335,7 +366,14 @@ impl DesktopRuntime {
             ));
         }
         if status.worker_stopped {
-            return Some(tr(lang, "status.bridge.no_connection"));
+            return Some(tr(
+                lang,
+                if dev_mode {
+                    "status.bridge.no_connection"
+                } else {
+                    "status.bridge.no_connection_game"
+                },
+            ));
         }
         if status.state == SimState::Error {
             return Some(tr(lang, "status.bridge.error_state"));

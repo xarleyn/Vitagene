@@ -346,11 +346,24 @@ impl DesktopRuntime {
                     .child(selected_detail),
             );
 
+        let about_section = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(Self::help_section_header(lang, "help.section.about"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .child(tr(lang, "help.about.gpui")),
+            );
+
         body = body
             .child(shortcuts_section)
             .child(units_section)
             .child(semantics_section)
-            .child(isa_section);
+            .child(isa_section)
+            .child(about_section);
 
         let card = div()
             .id("help-overlay")

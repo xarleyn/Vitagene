@@ -1634,6 +1634,7 @@ fn inspector_section_summaries_are_data_derived_and_defaults_collapse_verbose_bl
     let world = DemoWorld::new(8);
     with_desktop(8, |window| {
         window.update(|view, _window, _cx| {
+            view.ui.visual.dev_mode = true;
             let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
             set_test_bounds(view);
             let cell = frame.cells[0];
@@ -1745,6 +1746,7 @@ fn inspector_critical_notices_stay_visible_and_keyboard_toggles_sections() {
     let world = DemoWorld::new(8);
     with_desktop(8, |window| {
         window.update(|view, window, cx| {
+            view.ui.visual.dev_mode = true;
             let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
             set_test_bounds(view);
             window.focus(&view.focus_handle, cx);

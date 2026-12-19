@@ -98,6 +98,16 @@ fn ru_smoke_prose_and_render_labels_are_localized() {
         "lab.sandbox.config",
         "checkpoint.save.empty_reply",
         "interventions.keyboard_hint",
+        "dev_mode.badge_aria",
+        "settings.dev_mode",
+        "settings.dev_mode_help",
+        "palette.action.toggle_dev_mode",
+        "statusbar.right_game",
+        "viewport.title_game",
+        "inspector.summary.game_hidden",
+        "onboarding.game.control.body",
+        "help.shortcut.dev_mode",
+        "help.about.gpui",
     ];
     for key in prose_keys {
         let en = tr(Language::En, key);
@@ -186,6 +196,55 @@ fn ru_smoke_prose_and_render_labels_are_localized() {
     assert!(add.detail.contains("ADD Rd, Ra, Rb"));
     assert!(add.detail.contains(&tr(Language::Ru, "help.isa.desc.add")));
     assert!(!add.detail.contains("⟦missing:"));
+}
+
+#[test]
+fn game_view_catalog_copy_has_no_protocol_jargon_in_both_languages() {
+    let forbidden = [
+        "SimFrameV1",
+        "SimBridge",
+        "GetCell",
+        "GetCellVm",
+        "GenomeRefV1",
+        "PHN1",
+        "palette v",
+        "NO ANALYTICS QUERY IN V1",
+        "UNAVAILABLE IN V1",
+        "GPUI 0.3",
+        "LOD",
+        "α",
+        "CPU ms",
+        "SYNTHETIC DEMO",
+        "HEADLESS CORE",
+    ];
+    let mut checked = 0usize;
+    for (key, en_value) in CATALOG_EN {
+        let is_game_copy = key.ends_with("_game")
+            || key.starts_with("onboarding.game.")
+            || key.starts_with("dev_mode.")
+            || key == &"inspector.summary.game_hidden";
+        if !is_game_copy {
+            continue;
+        }
+        checked += 1;
+        let ru_value = tr(Language::Ru, key);
+        for value in [*en_value, ru_value.as_str()] {
+            let lower = value.to_lowercase();
+            for token in forbidden {
+                assert!(
+                    !lower.contains(&token.to_lowercase()),
+                    "game copy {key} leaked {token:?}: {value}"
+                );
+            }
+        }
+    }
+    assert!(checked >= 40, "expected game copy keys, checked {checked}");
+    // GPUI version lives in Help/About (and Dev Mode/Settings), not main chrome.
+    for language in Language::ALL {
+        assert!(tr(language, "help.about.gpui").contains("GPUI 0.3"));
+        assert!(tr(language, "help.shortcut.dev_mode").contains("F3"));
+        assert!(tr(language, "help.section.about").len() > 1);
+    }
 }
 
 fn meta_en_fallback(language: Language, legend: &vitagene_render::FieldLegend) -> String {

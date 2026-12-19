@@ -167,6 +167,9 @@ impl Default for EffectiveLayout {
 pub struct VisualPrefs {
     pub color_mode: CellColorMode,
     pub reduced_motion: bool,
+    /// Game View (`false`, default) hides protocol/developer jargon; Dev Mode
+    /// (`true`, F3) restores technical identifiers and diagnostics.
+    pub dev_mode: bool,
     pub ui_scale_percent: u16,
 }
 
@@ -179,6 +182,7 @@ impl Default for VisualPrefs {
         Self {
             color_mode: CellColorMode::GenomeHash,
             reduced_motion: false,
+            dev_mode: false,
             ui_scale_percent: 100,
         }
     }
