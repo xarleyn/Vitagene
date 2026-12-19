@@ -11,5 +11,5 @@ mod report;
 mod system;
 
 pub use config::{ChemistryConfig, ChemistryError};
-pub use report::{ChannelAudit, StepReport};
+pub use report::{ChannelAudit, MAX_EXTRA_SIGNAL_CHANNELS, SignalChannelAudit, StepReport};
 pub use system::{Chemistry, update_fields, update_fields_checked};

@@ -340,8 +340,10 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
 /// same local observations. Nearest distance and direction use the local index. Every `RECEIVE` slot
-/// (`0..16`) carries the local bilinear `Signal` field sample (v1 has a single
-/// physical signal channel).
+/// (`0..16`) is resolved through `world.signaling().receive_target(slot)` to a
+/// configured receptor's signal species and carries that species' local
+/// bilinear sample (unmapped slots read zero; the default legacy configuration
+/// maps every slot to species `0`, the existing `Signal` field channel).
 pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
     sense_inputs_for(world, cell, tick, crate::Ruleset::Ecology)
 }
@@ -454,11 +456,27 @@ pub(crate) fn sense_inputs_for(
     inputs.set_scan(ScanChannel::Food, local_n.raw());
     inputs.set_scan(ScanChannel::Danger, local_tox.raw());
     inputs.set_scan(ScanChannel::Signal, local_signal.raw());
-    // v1 exposes one physical diffusible Signal field; every 4-bit RECEIVE
-    // slot windows the same local bilinear sample.
-    let signal_raw = local_signal.raw();
+    // Each RECEIVE slot is routed through configured receptors. Species `0`
+    // reuses the already sampled legacy Signal value; extra species are
+    // sampled lazily once per input build.
+    let signaling = world.signaling();
+    let mut sampled_signal = [0i32; vitagene_signaling::MAX_SIGNAL_CHANNELS];
+    let mut sampled_signal_ready = [false; vitagene_signaling::MAX_SIGNAL_CHANNELS];
+    sampled_signal[0] = local_signal.raw();
+    sampled_signal_ready[0] = true;
     for slot in 0..16 {
-        inputs.set_received_signal(slot, signal_raw);
+        let value = match signaling.receive_target(slot as u8) {
+            Some(species) => {
+                let index = species as usize;
+                if !sampled_signal_ready[index] {
+                    sampled_signal[index] = world.sample_signal_field(species, pos).raw();
+                    sampled_signal_ready[index] = true;
+                }
+                sampled_signal[index]
+            }
+            None => 0,
+        };
+        inputs.set_received_signal(slot, value);
     }
     inputs
 }
@@ -595,7 +613,7 @@ impl Simulation {
             ));
         }
         config.validate()?;
-        let world = World::new(config.world)?;
+        let world = World::with_signaling(config.world, config.signaling)?;
         let chemistry = Chemistry::new(config.chemistry)?;
         let catalog = ReactionCatalog::default_v1();
         catalog.validate(&config.metabolism)?;
@@ -1438,8 +1456,13 @@ impl Simulation {
                 // Already applied inside the VM tick (epigenome update);
                 // scheduler accepts as no-op.
             }
-            ActionIntent::Receive { .. } => {
-                // Already read inside the VM tick from the local Signal field.
+            ActionIntent::Receive { slot } => {
+                if usize::from(slot) >= vitagene_signaling::SIGNAL_ID_COUNT {
+                    self.reject_mechanical_action();
+                    return Ok(());
+                }
+                // The slot-specific receptor value was already read inside the
+                // VM tick from `build_sense_inputs`; resolution accounts it.
                 self.counters.receives = self.counters.receives.saturating_add(1);
             }
             ActionIntent::Move { heading, distance } => {
@@ -1865,6 +1888,14 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
+        let Some(species) = self.world.signaling().emit_target(channel) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        if usize::from(species) >= self.world.signal_channel_count() {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
         let mech = self.config.mechanics;
         let max_strength = mech.emit_max_strength.raw().max(0);
         let clamped = strength.min(max_strength);
@@ -1886,12 +1917,12 @@ impl Simulation {
             return Ok(());
         }
         let (fx, fy, _) = field_cell_coords(&self.world, pos);
-        let current = i64::from(self.world.get_field(FieldChannel::Signal, fx, fy).raw());
+        let current = i64::from(self.world.get_signal_field(species, fx, fy).raw());
         let updated = current
             .saturating_add(i64::from(clamped))
             .clamp(0, i64::from(i32::MAX)) as i32;
         self.world
-            .set_field(FieldChannel::Signal, fx, fy, Fx::from_raw(updated));
+            .set_signal_field(species, fx, fy, Fx::from_raw(updated));
         self.counters.emits = self.counters.emits.saturating_add(1);
         self.counters.emit_energy_spent_raw =
             self.counters.emit_energy_spent_raw.saturating_add(cost_raw);

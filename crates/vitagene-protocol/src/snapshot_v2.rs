@@ -46,8 +46,17 @@ pub const V2_VM_REGISTER_COUNT: usize = 16;
 pub const V2_VM_MEMORY_BYTES: usize = 64;
 /// Number of opcode cost slots in `VmConfig`.
 pub const V2_VM_COST_COUNT: usize = 64;
-/// Number of scalar field channels.
+/// Number of legacy/base scalar field channels.
 pub const V2_FIELD_CHANNEL_COUNT: usize = 7;
+/// Maximum number of chemical signal species/layers (legacy `Signal` plus up
+/// to 15 extra configured layers), matching the 4-bit EMIT/RECEIVE id space.
+pub const V2_MAX_SIGNAL_CHANNELS: usize = 16;
+/// Maximum encoded field channel buffers: 7 base + 15 extra signal layers.
+pub const V2_MAX_FIELD_CHANNELS: usize = V2_FIELD_CHANNEL_COUNT + (V2_MAX_SIGNAL_CHANNELS - 1);
+/// Number of 4-bit EMIT channels / RECEIVE slots in signaling config DTOs.
+pub const V2_SIGNAL_ID_COUNT: usize = 16;
+/// Marker for an unmapped EMIT channel or RECEIVE slot in v2 signaling DTOs.
+pub const V2_UNMAPPED_SIGNAL_ID: u8 = u8::MAX;
 
 /// Maximum cells in a v2 snapshot page.
 pub const V2_MAX_CELLS: usize = 1_048_576;
@@ -425,6 +434,145 @@ pub struct OffspringConfigV2 {
     pub mutation_rate_ppm: u32,
 }
 
+/// Explicit diffusion/decay override for one chemical signal species.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalChannelRateV2 {
+    pub diffusion_rate_raw: i32,
+    pub decay_rate_raw: i32,
+}
+
+/// Additive v2 signaling configuration extension (encoded only when the
+/// signaling configuration is non-legacy, so legacy snapshots keep their exact
+/// canonical bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalingConfigV2 {
+    /// Number of signal species `1..=16`.
+    pub channel_count: u8,
+    /// Per-species rate overrides in `0..channel_count` order.
+    pub channel_rates: Vec<Option<SignalChannelRateV2>>,
+    /// `EMIT` channel `0..16` -> species index or `V2_UNMAPPED_SIGNAL_ID`.
+    pub emit_routes: Vec<u8>,
+    /// `RECEIVE` slot `0..16` -> species index or `V2_UNMAPPED_SIGNAL_ID`.
+    pub receive_slots: Vec<u8>,
+}
+
+impl SignalingConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.channel_count == 0 || usize::from(self.channel_count) > V2_MAX_SIGNAL_CHANNELS {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel count must be in 1..=16".to_owned(),
+            ));
+        }
+        if self.channel_rates.len() != usize::from(self.channel_count) {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel rate count mismatch".to_owned(),
+            ));
+        }
+        for (index, rate) in self.channel_rates.iter().enumerate() {
+            if let Some(rate) = rate {
+                for (name, raw) in [
+                    ("diffusion", rate.diffusion_rate_raw),
+                    ("decay", rate.decay_rate_raw),
+                ] {
+                    if !(0..=65_536).contains(&raw) {
+                        return Err(ProtocolError::InvalidPayload(format!(
+                            "v2 signaling channel {index} {name} rate {raw} out of Q16.16 [0,1]"
+                        )));
+                    }
+                }
+            }
+        }
+        if self.emit_routes.len() != V2_SIGNAL_ID_COUNT
+            || self.receive_slots.len() != V2_SIGNAL_ID_COUNT
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling route table length mismatch".to_owned(),
+            ));
+        }
+        for (channel, &target) in self.emit_routes.iter().enumerate() {
+            if target != V2_UNMAPPED_SIGNAL_ID && target >= self.channel_count {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 signaling emit route {channel} target {target} out of range"
+                )));
+            }
+        }
+        for (slot, &target) in self.receive_slots.iter().enumerate() {
+            if target != V2_UNMAPPED_SIGNAL_ID && target >= self.channel_count {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 signaling receive slot {slot} target {target} out of range"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u8(self.channel_count);
+        for rate in &self.channel_rates {
+            match rate {
+                Some(rate) => {
+                    enc.write_option_tag(true);
+                    enc.write_i32(rate.diffusion_rate_raw);
+                    enc.write_i32(rate.decay_rate_raw);
+                }
+                None => enc.write_option_tag(false),
+            }
+        }
+        enc.write_count_u32(self.emit_routes.len(), V2_SIGNAL_ID_COUNT, "signaling.emit")?;
+        for &route in &self.emit_routes {
+            enc.write_u8(route);
+        }
+        enc.write_count_u32(
+            self.receive_slots.len(),
+            V2_SIGNAL_ID_COUNT,
+            "signaling.receive",
+        )?;
+        for &slot in &self.receive_slots {
+            enc.write_u8(slot);
+        }
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let channel_count = dec.read_u8()?;
+        if channel_count == 0 || usize::from(channel_count) > V2_MAX_SIGNAL_CHANNELS {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel count must be in 1..=16".to_owned(),
+            ));
+        }
+        let mut channel_rates = Vec::with_capacity(usize::from(channel_count));
+        for _ in 0..channel_count {
+            if dec.read_option_tag()? {
+                channel_rates.push(Some(SignalChannelRateV2 {
+                    diffusion_rate_raw: dec.read_i32()?,
+                    decay_rate_raw: dec.read_i32()?,
+                }));
+            } else {
+                channel_rates.push(None);
+            }
+        }
+        let emit_count = dec.read_count_u32(V2_SIGNAL_ID_COUNT, "signaling.emit")?;
+        let mut emit_routes = Vec::with_capacity(emit_count);
+        for _ in 0..emit_count {
+            emit_routes.push(dec.read_u8()?);
+        }
+        let receive_count = dec.read_count_u32(V2_SIGNAL_ID_COUNT, "signaling.receive")?;
+        let mut receive_slots = Vec::with_capacity(receive_count);
+        for _ in 0..receive_count {
+            receive_slots.push(dec.read_u8()?);
+        }
+        let value = Self {
+            channel_count,
+            channel_rates,
+            emit_routes,
+            receive_slots,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldConfigV2 {
@@ -458,6 +606,9 @@ pub struct WorldConfigV2 {
     pub mechanics: MechanicsConfigV2,
     pub offspring: OffspringConfigV2,
     pub metrics_max_rows: Option<u64>,
+    /// Optional additive signaling extension; `None` is the legacy
+    /// single-channel configuration and omits the trailing extension bytes.
+    pub signaling: Option<SignalingConfigV2>,
 }
 
 impl WorldConfigV2 {
@@ -504,6 +655,9 @@ impl WorldConfigV2 {
             return Err(ProtocolError::InvalidPayload(
                 "v2 light gradient axis must be 0 or 1".to_owned(),
             ));
+        }
+        if let Some(signaling) = &self.signaling {
+            signaling.validate()?;
         }
         Ok(())
     }
@@ -659,6 +813,12 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
+        if let Some(signaling) = &self.signaling {
+            // Additive extension: one version byte followed by the signaling
+            // config. Legacy (`None`) payloads remain byte-identical to v2.
+            enc.write_u8(1);
+            signaling.encode_into(&mut enc)?;
+        }
         Ok(enc.into_bytes())
     }
 
@@ -823,6 +983,22 @@ impl WorldConfigV2 {
             mutation_rate_ppm: dec.read_u32()?,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
+        let signaling = if dec.remaining() > 0 {
+            let extension_version = dec.read_u8()?;
+            if extension_version == 0 {
+                // Preserve strict trailing-byte rejection for legacy/unknown
+                // payload padding (zero is never a valid extension marker).
+                return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
+            }
+            if extension_version != 1 {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "unsupported v2 world config extension version {extension_version}"
+                )));
+            }
+            Some(SignalingConfigV2::decode_from(&mut dec)?)
+        } else {
+            None
+        };
         dec.finish()?;
         let value = Self {
             world_id,
@@ -855,6 +1031,7 @@ impl WorldConfigV2 {
             mechanics,
             offspring,
             metrics_max_rows,
+            signaling,
         };
         value.validate()?;
         Ok(value)
@@ -2278,7 +2455,9 @@ impl FieldStateV2 {
             });
         }
         let cells = cells as usize;
-        if self.channels.len() != V2_FIELD_CHANNEL_COUNT {
+        if self.channels.len() < V2_FIELD_CHANNEL_COUNT
+            || self.channels.len() > V2_MAX_FIELD_CHANNELS
+        {
             return Err(ProtocolError::InvalidPayload(
                 "v2 field channel count mismatch".to_owned(),
             ));
@@ -2301,7 +2480,7 @@ impl FieldStateV2 {
                 "v2 field flow/organic grid length mismatch".to_owned(),
             ));
         }
-        if self.chemistry_cumulative_sinks_raw.len() != V2_FIELD_CHANNEL_COUNT {
+        if self.chemistry_cumulative_sinks_raw.len() != self.channels.len() {
             return Err(ProtocolError::InvalidPayload(
                 "v2 chemistry sink count mismatch".to_owned(),
             ));
@@ -2353,7 +2532,7 @@ impl FieldStateV2 {
         }
         let cells = cell_count as usize;
         let channel_count = usize::from(dec.read_u8()?);
-        if channel_count != V2_FIELD_CHANNEL_COUNT {
+        if !(V2_FIELD_CHANNEL_COUNT..=V2_MAX_FIELD_CHANNELS).contains(&channel_count) {
             return Err(ProtocolError::InvalidPayload(
                 "v2 field channel count mismatch".to_owned(),
             ));
@@ -2391,7 +2570,7 @@ impl FieldStateV2 {
         let organic_fuel = read_i64_vec(&mut dec, V2_MAX_CELLS, "organic_fuel")?;
         let organic_detritus = read_i64_vec(&mut dec, V2_MAX_CELLS, "organic_detritus")?;
         let chemistry_cumulative_sinks_raw =
-            read_i64_vec(&mut dec, V2_FIELD_CHANNEL_COUNT, "chemistry_sinks")?;
+            read_i64_vec(&mut dec, V2_MAX_FIELD_CHANNELS, "chemistry_sinks")?;
         dec.finish()?;
         let value = Self {
             width,
@@ -3532,6 +3711,7 @@ impl WorldSnapshotV2 {
                 mutation_rate_ppm: 0,
             },
             metrics_max_rows: Some(4096),
+            signaling: None,
         };
         let cells = 4usize;
         let field_channels = (0..V2_FIELD_CHANNEL_COUNT as u8)
@@ -3803,6 +3983,74 @@ mod tests {
             .unwrap();
         let m2 = base.build_manifest(&sections, params).unwrap();
         assert_eq!(m1, m2);
+    }
+
+    #[test]
+    fn signaling_extension_and_extra_field_layers_roundtrip_canonically() {
+        let mut snapshot = WorldSnapshotV2::fixture_v2();
+        // Default fixture omits the additive signaling extension.
+        assert!(snapshot.world_config.signaling.is_none());
+        let mut emit_routes = vec![V2_UNMAPPED_SIGNAL_ID; V2_SIGNAL_ID_COUNT];
+        emit_routes[0] = 0;
+        emit_routes[1] = 1;
+        let mut receive_slots = vec![V2_UNMAPPED_SIGNAL_ID; V2_SIGNAL_ID_COUNT];
+        receive_slots[0] = 1;
+        receive_slots[1] = 0;
+        snapshot.world_config.signaling = Some(SignalingConfigV2 {
+            channel_count: 2,
+            channel_rates: vec![
+                None,
+                Some(SignalChannelRateV2 {
+                    diffusion_rate_raw: 16_384,
+                    decay_rate_raw: 32_768,
+                }),
+            ],
+            emit_routes,
+            receive_slots,
+        });
+        snapshot.fields.channels.push(FieldChannelBufferV2 {
+            channel_index: V2_FIELD_CHANNEL_COUNT as u8,
+            current_raw: vec![1, 2, 3, 4],
+            next_raw: vec![5, 6, 7, 8],
+        });
+        snapshot.fields.chemistry_cumulative_sinks_raw.push(99);
+
+        let sections = snapshot.encode_sections().unwrap();
+        assert_eq!(sections.len(), 12);
+        let manifest = snapshot
+            .build_manifest(
+                &sections,
+                fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+            )
+            .unwrap();
+        let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+            .iter()
+            .map(|s| {
+                (
+                    (s.kind.as_u16(), s.logical_key.clone()),
+                    s.canonical_payload.clone(),
+                )
+            })
+            .collect();
+        let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(restored.state_hash().unwrap(), manifest.state_hash);
+        // Unknown extension version is rejected explicitly; legacy encoding is
+        // exactly the prefix of the extended encoding plus the marker byte.
+        let mut payload = snapshot.world_config.encode_payload().unwrap();
+        let mut legacy = snapshot.world_config.clone();
+        legacy.signaling = None;
+        let legacy_payload = legacy.encode_payload().unwrap();
+        let marker_offset = legacy_payload.len();
+        assert_eq!(payload[marker_offset], 1);
+        payload[marker_offset] = 9;
+        assert!(WorldConfigV2::decode_payload(&payload).is_err());
+        assert!(
+            WorldConfigV2::decode_payload(&legacy.encode_payload().unwrap())
+                .unwrap()
+                .signaling
+                .is_none()
+        );
     }
 
     #[test]

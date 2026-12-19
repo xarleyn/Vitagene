@@ -300,6 +300,35 @@ fn build_field_catalog(sim: &crate::sim::Simulation) -> Vec<FieldCatalogEntryV1>
         .into_iter()
         .map(|channel| field_catalog_entry(sim, channel))
         .collect();
+    // Extra chemical signal species are exposed as additional layers of the
+    // `Signal` field (field_id 6, layer = species index). Legacy single-channel
+    // worlds add no entries and keep the 7-entry catalog unchanged.
+    let signal_field_id = FieldChannel::Signal.index() as u16;
+    for species in 1..sim.world().signal_channel_count() {
+        let values = sim.world().fields().current_signal(species as u8);
+        let mut min_raw = i32::MAX;
+        let mut max_raw = i32::MIN;
+        for value in values {
+            let raw = value.raw();
+            min_raw = min_raw.min(raw);
+            max_raw = max_raw.max(raw);
+        }
+        if values.is_empty() {
+            min_raw = 0;
+            max_raw = 0;
+        }
+        catalog.push(FieldCatalogEntryV1 {
+            field_id: signal_field_id,
+            layer: species as u16,
+            channel: SimV2FieldChannel::Signal,
+            units: Some(field_units(FieldChannel::Signal).to_owned()),
+            scale: SimV2FieldScale::Absolute,
+            derived: false,
+            opacity_q16_16: HOST_FIELD_OPACITY_Q16_16,
+            range_min_q16_16: min_raw,
+            range_max_q16_16: max_raw,
+        });
+    }
     catalog.sort_by_key(|entry| (entry.field_id, entry.layer));
     catalog
 }
@@ -1052,22 +1081,29 @@ impl HostCore {
     /// `(y, x)` order. Tiles outside the configured field grid are skipped
     /// (non-existent), and cells outside the grid inside a partial edge tile
     /// are encoded as zero padding. `field_id` is the stable `FieldChannel`
-    /// index (`0..=6`) and `layer` is `0`; the full 7-layer catalog is always
+    /// index (`0..=6`); `layer` is `0` for base channels and `0..signal_channel_count`
+    /// for the `Signal` channel (extra signal species). The full catalog is
     /// attached.
     fn query_field(&self, query: &GetFieldQueryV1) -> Result<FieldTilesResultV1, SimV2ErrorV1> {
         let field_id = query.range.field_id;
         let layer = query.range.layer;
-        let channel = FieldChannel::ALL
-            .into_iter()
-            .find(|channel| channel.index() as u16 == field_id)
-            .filter(|_| layer == 0)
-            .ok_or_else(|| {
-                qerr(
-                    SimErrorCode::NotFound,
-                    false,
-                    format!("field_id {field_id} layer {layer} not found"),
-                )
-            })?;
+        let is_signal = field_id == FieldChannel::Signal.index() as u16
+            && usize::from(layer) < self.sim.world().signal_channel_count();
+        let channel = if is_signal {
+            FieldChannel::Signal
+        } else {
+            FieldChannel::ALL
+                .into_iter()
+                .find(|channel| channel.index() as u16 == field_id)
+                .filter(|_| layer == 0)
+                .ok_or_else(|| {
+                    qerr(
+                        SimErrorCode::NotFound,
+                        false,
+                        format!("field_id {field_id} layer {layer} not found"),
+                    )
+                })?
+        };
         let catalog = build_field_catalog(&self.sim);
         let selected = catalog
             .iter()
@@ -1140,7 +1176,11 @@ impl HostCore {
         if has_more {
             keys.truncate(limit);
         }
-        let field_values = self.sim.world().fields().current(channel);
+        let field_values = if channel == FieldChannel::Signal && layer > 0 {
+            self.sim.world().fields().current_signal(layer as u8)
+        } else {
+            self.sim.world().fields().current(channel)
+        };
         let width_usize = width as usize;
         let mut tiles = Vec::with_capacity(keys.len());
         for &(chunk_x, chunk_y) in &keys {

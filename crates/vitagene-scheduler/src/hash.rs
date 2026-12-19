@@ -301,6 +301,28 @@ impl Simulation {
             put_fx(&mut h, rate);
         }
         put_fx(&mut h, cfg.chemistry.advection_strength);
+        // Legacy signaling configuration leaves the hash byte stream
+        // unchanged; non-legacy multichannel configuration is appended.
+        if !cfg.signaling.is_legacy() {
+            put_u8(&mut h, 0x53);
+            put_u8(&mut h, cfg.signaling.channel_count());
+            for species in 0..cfg.signaling.channel_count() {
+                match cfg.signaling.rate_overrides()[species as usize] {
+                    Some(rate) => {
+                        put_u8(&mut h, 1);
+                        put_fx(&mut h, rate.diffusion_rate);
+                        put_fx(&mut h, rate.decay_rate);
+                    }
+                    None => put_u8(&mut h, 0),
+                }
+            }
+            for route in cfg.signaling.emit_routes() {
+                put_u8(&mut h, *route);
+            }
+            for slot in cfg.signaling.receive_slots() {
+                put_u8(&mut h, *slot);
+            }
+        }
         put_u32(&mut h, cfg.cadence.base_hz);
         put_u32(&mut h, cfg.cadence.environment_hz);
         put_u32(&mut h, cfg.cadence.perception_hz);
@@ -375,6 +397,15 @@ impl Simulation {
                 put_i32(&mut h, value.raw());
             }
         }
+        if !cfg.signaling.is_legacy() {
+            for species in 1..self.world.signal_channel_count() {
+                let values = self.world.fields().current_signal(species as u8);
+                put_u64(&mut h, values.len() as u64);
+                for value in values {
+                    put_i32(&mut h, value.raw());
+                }
+            }
+        }
         let flow = self.world.flow().data();
         put_u64(&mut h, flow.len() as u64);
         for value in flow {
@@ -382,6 +413,14 @@ impl Simulation {
         }
         for sink in self.chemistry.cumulative_sinks_raw() {
             put_i64(&mut h, *sink);
+        }
+        if !cfg.signaling.is_legacy() {
+            for species in 1..self.world.signal_channel_count() {
+                put_i64(
+                    &mut h,
+                    self.chemistry.cumulative_signal_sink_raw(species as u8),
+                );
+            }
         }
         put_u64(&mut h, self.organic_fuel.len() as u64);
         for value in &self.organic_fuel {

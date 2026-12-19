@@ -14,6 +14,7 @@ use vitagene_genevm::VmConfig;
 use vitagene_metabolism::{MetabolismConfig, MetabolismConfigError};
 use vitagene_morphogenesis::{MorphogenesisConfig, MorphogenesisConfigError};
 use vitagene_physics::{PhysicsConfig, PhysicsConfigError};
+use vitagene_signaling::{SignalingConfig, SignalingError};
 use vitagene_world::{FieldChannel, WorldConfig, WorldConfigError};
 
 /// Default evolution cadence in Hz (every second base tick at 60 Hz).
@@ -468,6 +469,9 @@ pub struct SimConfig {
     pub initial_detritus_raw_per_cell: i64,
     /// Field chemistry diffusion/decay configuration.
     pub chemistry: ChemistryConfig,
+    /// Configurable chemical signal species, diffusion/decay overrides and
+    /// EMIT/RECEIVE channel/receptor routing.
+    pub signaling: SignalingConfig,
     /// Subsystem cadence configuration.
     pub cadence: CadenceConfig,
     /// Cell lifecycle, physical costs, and initial cell state.
@@ -525,6 +529,7 @@ impl Default for SimConfig {
             initial_fuel_raw_per_cell: 0,
             initial_detritus_raw_per_cell: 0,
             chemistry,
+            signaling: SignalingConfig::default(),
             cadence: CadenceConfig::default(),
             cell: CellConfig::default(),
             metabolism: MetabolismConfig::default(),
@@ -645,7 +650,9 @@ impl SimConfig {
                 "initial_detritus_raw_per_cell",
             ));
         }
-        self.chemistry.validate()?;
+        self.signaling.validate()?;
+        self.chemistry
+            .validate_with_flow_and_signaling(Fx::ZERO, &self.signaling)?;
         if self.chemistry.decay_rate(FieldChannel::Nutrients) > Fx::ZERO
             || self.chemistry.decay_rate(FieldChannel::Toxins) > Fx::ZERO
         {
@@ -681,6 +688,9 @@ pub enum SimConfigError {
     /// Invalid chemistry configuration.
     #[error("invalid chemistry config: {0}")]
     Chemistry(#[from] ChemistryError),
+    /// Invalid signaling configuration.
+    #[error("invalid signaling config: {0}")]
+    Signaling(#[from] SignalingError),
     /// Invalid physics configuration.
     #[error("invalid physics config: {0}")]
     Physics(#[from] PhysicsConfigError),

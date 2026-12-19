@@ -1,6 +1,7 @@
 //! Tunable fixed-point configuration for field chemistry updates.
 
 use vitagene_core::Fx;
+use vitagene_signaling::{SignalChannelRate, SignalingConfig, SignalingError};
 use vitagene_world::FieldChannel;
 
 /// Configuration of the deterministic field update step.
@@ -95,6 +96,15 @@ impl ChemistryConfig {
         self.decay_rates[channel.index()]
     }
 
+    /// Legacy `Signal` (`FieldChannel::Signal`, species `0`) rate pair used as
+    /// the fallback for `SignalingConfig` species `0` when it has no override.
+    pub const fn legacy_signal_rate(&self) -> SignalChannelRate {
+        SignalChannelRate::new(
+            self.diffusion_rates[FieldChannel::Signal.index()],
+            self.decay_rates[FieldChannel::Signal.index()],
+        )
+    }
+
     /// Validates that all rates and the advection strength lie in `[0, 1]`.
     ///
     /// This checks coefficient ranges only. To verify the combined
@@ -167,6 +177,56 @@ impl ChemistryConfig {
         }
         Ok(())
     }
+
+    /// Validates coefficient ranges and the combined explicit-update CFL bound
+    /// for all base channels and all configured chemical signal species.
+    ///
+    /// Signal species `0` uses `signaling`'s explicit override when present,
+    /// otherwise the legacy `FieldChannel::Signal` rate pair; extra species use
+    /// their signaling rates (zero when unset).
+    pub fn validate_with_flow_and_signaling(
+        &self,
+        max_abs_flow_component: Fx,
+        signaling: &SignalingConfig,
+    ) -> Result<(), ChemistryError> {
+        signaling.validate()?;
+        self.validate()?;
+        if max_abs_flow_component.is_negative() {
+            return Err(ChemistryError::InvalidFlowMagnitude {
+                value: max_abs_flow_component,
+            });
+        }
+        let legacy_signal = self.legacy_signal_rate();
+        let one = Fx::ONE_RAW as i128;
+        let flow_term =
+            4i128 * self.advection_strength.raw() as i128 * max_abs_flow_component.raw() as i128;
+        let limit = one * one;
+        for channel in FieldChannel::ALL {
+            let diffusion = if channel == FieldChannel::Signal {
+                signaling
+                    .effective_channel_rate(0, legacy_signal)
+                    .map(|rate| rate.diffusion_rate)
+                    .unwrap_or(legacy_signal.diffusion_rate)
+            } else {
+                self.diffusion_rates[channel.index()]
+            };
+            let lhs = diffusion.raw() as i128 * one + flow_term;
+            if lhs > limit {
+                return Err(ChemistryError::CflViolation {
+                    channel,
+                    diffusion_rate: diffusion,
+                    advection_strength: self.advection_strength,
+                    max_abs_flow_component,
+                });
+            }
+        }
+        signaling.validate_with_flow(
+            self.advection_strength,
+            max_abs_flow_component,
+            legacy_signal,
+        )?;
+        Ok(())
+    }
 }
 
 /// Errors from chemistry configuration validation.
@@ -189,6 +249,12 @@ pub enum ChemistryError {
         advection_strength: Fx,
         max_abs_flow_component: Fx,
     },
+    /// Invalid signaling configuration or signal-channel CFL violation.
+    #[error(transparent)]
+    Signaling(#[from] SignalingError),
+    /// Invalid cumulative sink state supplied to [`crate::Chemistry::restore_sinks`].
+    #[error("invalid chemistry sink state: {0}")]
+    InvalidSinkState(&'static str),
 }
 
 #[cfg(test)]

@@ -17,10 +17,11 @@
 //! buffer before the buffers are swapped.
 
 use vitagene_core::{Fx, Vec2};
+use vitagene_signaling::SignalChannelRate;
 use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
 use crate::config::{ChemistryConfig, ChemistryError};
-use crate::report::{ChannelAudit, StepReport};
+use crate::report::{ChannelAudit, MAX_EXTRA_SIGNAL_CHANNELS, SignalChannelAudit, StepReport};
 
 const ONE_RAW: i64 = 1 << 16;
 
@@ -33,6 +34,9 @@ const ONE_RAW: i64 = 1 << 16;
 pub struct Chemistry {
     config: ChemistryConfig,
     cumulative_sinks_raw: [i64; FieldChannel::COUNT],
+    /// Cumulative decay sinks for extra chemical signal species `1..`
+    /// (index `species - 1`); species `0` is the legacy `Signal` sink above.
+    extra_signal_sinks_raw: [i64; MAX_EXTRA_SIGNAL_CHANNELS],
 }
 
 impl Default for Chemistry {
@@ -48,6 +52,43 @@ impl Chemistry {
         Ok(Self {
             config,
             cumulative_sinks_raw: [0; FieldChannel::COUNT],
+            extra_signal_sinks_raw: [0; MAX_EXTRA_SIGNAL_CHANNELS],
+        })
+    }
+
+    /// Reconstructs a chemistry driver with exact cumulative sinks (used by
+    /// checkpoint restore). Rejects negative sinks or over-long extra arrays.
+    pub fn restore_sinks(
+        config: ChemistryConfig,
+        cumulative_sinks_raw: &[i64],
+        extra_signal_sinks_raw: &[i64],
+    ) -> Result<Self, ChemistryError> {
+        config.validate()?;
+        if cumulative_sinks_raw.len() != FieldChannel::COUNT {
+            return Err(ChemistryError::InvalidSinkState(
+                "base cumulative sink count must be 7",
+            ));
+        }
+        if extra_signal_sinks_raw.len() > MAX_EXTRA_SIGNAL_CHANNELS {
+            return Err(ChemistryError::InvalidSinkState(
+                "extra signal sink count exceeds maximum",
+            ));
+        }
+        if cumulative_sinks_raw.iter().any(|v| *v < 0)
+            || extra_signal_sinks_raw.iter().any(|v| *v < 0)
+        {
+            return Err(ChemistryError::InvalidSinkState(
+                "cumulative sinks must be non-negative",
+            ));
+        }
+        let mut base = [0i64; FieldChannel::COUNT];
+        base.copy_from_slice(cumulative_sinks_raw);
+        let mut extra = [0i64; MAX_EXTRA_SIGNAL_CHANNELS];
+        extra[..extra_signal_sinks_raw.len()].copy_from_slice(extra_signal_sinks_raw);
+        Ok(Self {
+            config,
+            cumulative_sinks_raw: base,
+            extra_signal_sinks_raw: extra,
         })
     }
 
@@ -63,16 +104,17 @@ impl Chemistry {
         Ok(())
     }
 
-    /// Validates the configuration against `world`'s current flow field,
-    /// including the combined diffusion + advection CFL bound.
+    /// Validates the configuration against `world`'s current flow field and
+    /// signaling configuration, including the combined diffusion + advection
+    /// CFL bound for base and extra signal channels.
     ///
     /// Callers should run this after setting or changing flow fields or the
-    /// chemistry configuration. [`Chemistry::new`] and
+    /// chemistry/signaling configuration. [`Chemistry::new`] and
     /// [`Chemistry::set_config`] only validate coefficient ranges because no
     /// world is available there.
     pub fn validate_for_world(&self, world: &World) -> Result<(), ChemistryError> {
         self.config
-            .validate_with_flow(world.max_abs_flow_component())
+            .validate_with_flow_and_signaling(world.max_abs_flow_component(), world.signaling())
     }
 
     /// Cumulative decay sink per channel in raw Q16.16 units since the last reset.
@@ -85,9 +127,28 @@ impl Chemistry {
         self.cumulative_sinks_raw[channel.index()]
     }
 
+    /// Cumulative decay sink for one chemical signal species (`0` is legacy
+    /// `Signal`, extra species `1..` are stored separately).
+    pub fn cumulative_signal_sink_raw(&self, species: u8) -> i64 {
+        if species == 0 {
+            self.cumulative_sinks_raw[FieldChannel::Signal.index()]
+        } else {
+            self.extra_signal_sinks_raw
+                .get(species as usize - 1)
+                .copied()
+                .unwrap_or(0)
+        }
+    }
+
+    /// Cumulative decay sinks for extra signal species `1..` in order.
+    pub fn extra_signal_sinks_raw(&self) -> &[i64; MAX_EXTRA_SIGNAL_CHANNELS] {
+        &self.extra_signal_sinks_raw
+    }
+
     /// Resets all cumulative sink counters to zero.
     pub fn reset_sinks(&mut self) {
         self.cumulative_sinks_raw = [0; FieldChannel::COUNT];
+        self.extra_signal_sinks_raw = [0; MAX_EXTRA_SIGNAL_CHANNELS];
     }
 
     /// Applies one deterministic field update to the world.
@@ -97,10 +158,15 @@ impl Chemistry {
     /// use [`Chemistry::validate_for_world`] or [`Chemistry::step_checked`]
     /// when non-negativity under strong flow must be enforced.
     pub fn step(&mut self, world: &mut World) -> Result<StepReport, ChemistryError> {
+        world.signaling().validate()?;
         let report = update_world(world, &self.config);
         for channel in FieldChannel::ALL {
             let index = channel.index();
             self.cumulative_sinks_raw[index] += report.audits[index].sink_raw;
+        }
+        for audit in report.signal_audits() {
+            let index = audit.signal_channel as usize - 1;
+            self.extra_signal_sinks_raw[index] += audit.sink_raw;
         }
         Ok(report)
     }
@@ -129,6 +195,7 @@ pub fn update_fields(
     config: &ChemistryConfig,
 ) -> Result<StepReport, ChemistryError> {
     config.validate()?;
+    world.signaling().validate()?;
     Ok(update_world(world, config))
 }
 
@@ -141,25 +208,60 @@ pub fn update_fields_checked(
     world: &mut World,
     config: &ChemistryConfig,
 ) -> Result<StepReport, ChemistryError> {
-    config.validate_with_flow(world.max_abs_flow_component())?;
+    config.validate_with_flow_and_signaling(world.max_abs_flow_component(), world.signaling())?;
     Ok(update_world(world, config))
 }
 
 fn update_world(world: &mut World, config: &ChemistryConfig) -> StepReport {
     let world_config = *world.config();
+    let signaling = *world.signaling();
+    let legacy_signal = config.legacy_signal_rate();
+    let signal_species0_rate = signaling
+        .effective_channel_rate(0, legacy_signal)
+        .unwrap_or(legacy_signal);
+    let extra_species = world.signal_channel_count().saturating_sub(1);
+    let extra_rates: [SignalChannelRate; MAX_EXTRA_SIGNAL_CHANNELS] =
+        std::array::from_fn(|index| {
+            let species = (index + 1) as u8;
+            signaling
+                .effective_channel_rate(species, legacy_signal)
+                .unwrap_or(SignalChannelRate::ZERO)
+        });
+    let base_diffusion: [Fx; FieldChannel::COUNT] = std::array::from_fn(|index| {
+        if index == FieldChannel::Signal.index() {
+            signal_species0_rate.diffusion_rate
+        } else {
+            config.diffusion_rates[index]
+        }
+    });
+    let base_decay: [Fx; FieldChannel::COUNT] = std::array::from_fn(|index| {
+        if index == FieldChannel::Signal.index() {
+            signal_species0_rate.decay_rate
+        } else {
+            config.decay_rates[index]
+        }
+    });
     let before = world.field_totals_raw();
-    let diffusion_applied = config.diffusion_rates.iter().any(|rate| rate.is_positive());
-    let decay_applied = config.decay_rates.iter().any(|rate| rate.is_positive());
+    let extra_before = world.extra_signal_totals_raw();
+    let diffusion_applied = base_diffusion.iter().any(|rate| rate.is_positive())
+        || extra_rates[..extra_species]
+            .iter()
+            .any(|rate| rate.diffusion_rate.is_positive());
+    let decay_applied = base_decay.iter().any(|rate| rate.is_positive())
+        || extra_rates[..extra_species]
+            .iter()
+            .any(|rate| rate.decay_rate.is_positive());
     let advection_applied = config.advection_strength.is_positive();
     let mut sinks = [0i64; FieldChannel::COUNT];
+    let mut extra_sinks = [0i64; MAX_EXTRA_SIGNAL_CHANNELS];
 
     {
         let (fields, flow) = world.fields_and_flow_mut();
         let flow_data = flow.data();
         for channel in FieldChannel::ALL {
             let index = channel.index();
-            let alpha = config.diffusion_rates[index];
-            let decay = config.decay_rates[index];
+            let alpha = base_diffusion[index];
+            let decay = base_decay[index];
             let (current, next) = fields.current_and_next_mut(channel);
             next.copy_from_slice(current);
             if alpha.is_positive() {
@@ -178,10 +280,32 @@ fn update_world(world: &mut World, config: &ChemistryConfig) -> StepReport {
                 sinks[index] = decay_channel(next, &world_config, decay);
             }
         }
+        for index in 0..extra_species {
+            let species = (index + 1) as u8;
+            let rate = extra_rates[index];
+            let (current, next) = fields.current_and_next_signal_mut(species);
+            next.copy_from_slice(current);
+            if rate.diffusion_rate.is_positive() {
+                diffuse_channel(current, next, &world_config, rate.diffusion_rate);
+            }
+            if advection_applied {
+                advect_channel(
+                    current,
+                    next,
+                    flow_data,
+                    &world_config,
+                    config.advection_strength,
+                );
+            }
+            if rate.decay_rate.is_positive() {
+                extra_sinks[index] = decay_channel(next, &world_config, rate.decay_rate);
+            }
+        }
         fields.swap_buffers();
     }
 
     let after = world.field_totals_raw();
+    let extra_after = world.extra_signal_totals_raw();
     let audits: [ChannelAudit; FieldChannel::COUNT] = std::array::from_fn(|index| {
         let channel = FieldChannel::ALL[index];
         let imbalance = before[index] - after[index] - sinks[index];
@@ -193,8 +317,27 @@ fn update_world(world: &mut World, config: &ChemistryConfig) -> StepReport {
             imbalance_raw: imbalance,
         }
     });
+    let signal_audits: [SignalChannelAudit; MAX_EXTRA_SIGNAL_CHANNELS] =
+        std::array::from_fn(|index| {
+            if index < extra_species {
+                let before_raw = extra_before[index];
+                let after_raw = extra_after[index];
+                let sink_raw = extra_sinks[index];
+                SignalChannelAudit {
+                    signal_channel: (index + 1) as u8,
+                    before_raw,
+                    after_raw,
+                    sink_raw,
+                    imbalance_raw: before_raw - after_raw - sink_raw,
+                }
+            } else {
+                SignalChannelAudit::default()
+            }
+        });
     StepReport {
         audits,
+        signal_audits,
+        signal_audit_count: extra_species as u8,
         diffusion_applied,
         advection_applied,
         decay_applied,
@@ -370,6 +513,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use vitagene_core::Pcg32;
+    use vitagene_signaling::{SignalChannelRate, SignalingConfig, SignalingError};
     use vitagene_world::WorldConfig;
 
     const S: i64 = 65536;
@@ -792,6 +936,8 @@ mod tests {
         });
         StepReport {
             audits,
+            signal_audits: [SignalChannelAudit::default(); MAX_EXTRA_SIGNAL_CHANNELS],
+            signal_audit_count: 0,
             diffusion_applied: true,
             advection_applied: true,
             decay_applied: true,
@@ -1097,6 +1243,119 @@ mod tests {
         for (index, channel) in FieldChannel::ALL.into_iter().enumerate() {
             assert_eq!(world.fields().current(channel), before[index].as_slice());
         }
+    }
+
+    #[test]
+    fn extra_signal_channels_diffuse_and_decay_independently_with_exact_audit() {
+        let signaling = SignalingConfig::new(2)
+            .with_channel_rate(1, SignalChannelRate::new(Fx::HALF, Fx::from_ratio(1, 2)));
+        let world_config = WorldConfig::new(5, 1, Fx::ONE).with_boundary(Boundary::Walled);
+        let mut world = World::with_signaling(world_config, signaling).unwrap();
+        // Species 0 (legacy Signal) stays fixed: its legacy chemistry rate is zero.
+        let species0_before = Fx::from_int(3);
+        world.set_signal_field(0, 0, 0, species0_before);
+        world.set_signal_field(0, 4, 0, species0_before);
+        // Species 1 starts concentrated in one cell and diffuses/decays.
+        world.set_signal_field(1, 2, 0, Fx::ONE);
+        let before1 = world.signal_total_raw(1);
+        let config = ChemistryConfig::default();
+        let report = update_fields(&mut world, &config).unwrap();
+        assert!(report.is_conserved());
+        assert!(report.diffusion_applied);
+        assert!(report.decay_applied);
+        assert_eq!(report.signal_audit_count, 1);
+        let audit = report.signal_audit(1).expect("species 1 audit");
+        assert_eq!(audit.signal_channel, 1);
+        assert_eq!(audit.before_raw, before1);
+        assert!(audit.sink_raw > 0);
+        assert_eq!(audit.before_raw - audit.after_raw, audit.sink_raw);
+        assert_eq!(audit.imbalance_raw, 0);
+        assert_eq!(world.signal_total_raw(1), audit.after_raw);
+        // Species 0 is untouched by species 1 chemistry.
+        assert_eq!(world.get_signal_field(0, 0, 0), species0_before);
+        assert_eq!(world.get_signal_field(0, 4, 0), species0_before);
+        assert_eq!(
+            world.signal_total_raw(0),
+            2 * i64::from(species0_before.raw())
+        );
+        // Diffusion spread species 1 to its direct neighbours before decay.
+        assert!(world.get_signal_field(1, 1, 0) > Fx::ZERO);
+        assert!(world.get_signal_field(1, 3, 0) > Fx::ZERO);
+        assert_eq!(world.get_signal_field(1, 0, 0), Fx::ZERO);
+
+        // Chemistry driver accumulates the extra species sink exactly.
+        let mut chemistry = Chemistry::new(config).unwrap();
+        let mut world2 = World::with_signaling(world_config, signaling).unwrap();
+        world2.set_signal_field(1, 0, 0, Fx::from_int(2));
+        chemistry.step(&mut world2).unwrap();
+        let first_sink = chemistry.cumulative_signal_sink_raw(1);
+        assert!(first_sink > 0);
+        let second = chemistry.step(&mut world2).unwrap();
+        let second_sink = second
+            .signal_audit(1)
+            .expect("second species audit")
+            .sink_raw;
+        assert_eq!(
+            chemistry.cumulative_signal_sink_raw(1),
+            first_sink + second_sink
+        );
+    }
+
+    #[test]
+    fn signaling_cfl_violation_is_rejected_without_mutating_world() {
+        let signaling = SignalingConfig::new(2)
+            .with_channel_rate(1, SignalChannelRate::new(Fx::from_ratio(9, 10), Fx::ZERO));
+        let world_config = WorldConfig::new(3, 3, Fx::ONE).with_boundary(Boundary::Walled);
+        let mut world = World::with_signaling(world_config, signaling).unwrap();
+        world.fill_flow(Vec2::new(Fx::from_ratio(1, 4), Fx::ZERO));
+        world.set_signal_field(1, 1, 1, Fx::ONE);
+        let config = ChemistryConfig::default().with_advection_strength(Fx::from_ratio(1, 4));
+        // Species 0 legacy diffusion 0 passes (4*0.25*0.25 = 0.25); species 1
+        // 0.9 + 0.25 = 1.15 violates the bound.
+        let mut chemistry = Chemistry::new(config).unwrap();
+        assert_eq!(
+            chemistry.validate_for_world(&world),
+            Err(ChemistryError::Signaling(SignalingError::CflViolation {
+                channel: 1,
+                diffusion_rate: Fx::from_ratio(9, 10),
+                advection_strength: Fx::from_ratio(1, 4),
+                max_abs_flow_component: Fx::from_ratio(1, 4),
+            }))
+        );
+        let before = world.fields().clone();
+        assert_eq!(
+            update_fields_checked(&mut world, &config),
+            Err(ChemistryError::Signaling(SignalingError::CflViolation {
+                channel: 1,
+                diffusion_rate: Fx::from_ratio(9, 10),
+                advection_strength: Fx::from_ratio(1, 4),
+                max_abs_flow_component: Fx::from_ratio(1, 4),
+            }))
+        );
+        assert_eq!(world.fields(), &before);
+        assert_eq!(
+            chemistry.step_checked(&mut world),
+            Err(ChemistryError::Signaling(SignalingError::CflViolation {
+                channel: 1,
+                diffusion_rate: Fx::from_ratio(9, 10),
+                advection_strength: Fx::from_ratio(1, 4),
+                max_abs_flow_component: Fx::from_ratio(1, 4),
+            }))
+        );
+        assert_eq!(world.fields(), &before);
+    }
+
+    #[test]
+    fn legacy_default_signaling_has_no_extra_signal_audits() {
+        let mut world = make_world(3, 3, Boundary::Walled);
+        world.set_field(FieldChannel::Signal, 1, 1, Fx::ONE);
+        let config =
+            ChemistryConfig::default().with_decay_rate(FieldChannel::Signal, Fx::from_ratio(1, 4));
+        let report = update_fields(&mut world, &config).unwrap();
+        assert!(report.is_conserved());
+        assert_eq!(report.signal_audit_count, 0);
+        assert!(report.signal_audits().is_empty());
+        assert_eq!(report.audit(FieldChannel::Signal).sink_raw, 65_536 / 4);
     }
 
     proptest! {

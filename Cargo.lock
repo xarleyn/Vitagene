@@ -5562,6 +5562,7 @@ dependencies = [
  "proptest",
  "thiserror 2.0.21",
  "vitagene-core",
+ "vitagene-signaling",
  "vitagene-world",
 ]
 
@@ -5646,6 +5647,7 @@ dependencies = [
  "vitagene-cell",
  "vitagene-core",
  "vitagene-genome",
+ "vitagene-persistence",
  "vitagene-protocol",
  "vitagene-replay",
  "vitagene-scheduler",
@@ -5765,12 +5767,17 @@ dependencies = [
  "vitagene-physics",
  "vitagene-protocol",
  "vitagene-replay",
+ "vitagene-signaling",
  "vitagene-world",
 ]
 
 [[package]]
 name = "vitagene-signaling"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "vitagene-core",
+]
 
 [[package]]
 name = "vitagene-world"
@@ -5779,6 +5786,7 @@ dependencies = [
  "proptest",
  "thiserror 2.0.21",
  "vitagene-core",
+ "vitagene-signaling",
 ]
 
 [[package]]

@@ -44,8 +44,9 @@ use vitagene_protocol::snapshot_v2::{
     MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2,
     OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2, PhysicsBodyV2,
     PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReplayInputRecordV2, ReplaySegmentV2,
-    ReplayStateV2, RngStateV2, RngStreamStateV2, SchedulerStateV2, SimCountersV2,
-    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_VM_COST_COUNT,
+    ReplayStateV2, RngStateV2, RngStreamStateV2, SchedulerStateV2, SignalChannelRateV2,
+    SignalingConfigV2, SimCountersV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
+    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
     V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
     WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
@@ -54,6 +55,7 @@ use vitagene_replay::{
     ExternalInputKind, InputRecord, JournalSegment, Phase, ReplayLog, ReplayLogSnapshot,
     SegmentLimits,
 };
+use vitagene_signaling::{MAX_SIGNAL_CHANNELS, SignalChannelRate, SignalingConfig};
 use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
 use crate::capture::{TickCapture, TickCapturePlan};
@@ -82,6 +84,54 @@ fn u64_from_usize(value: usize) -> u64 {
 
 fn digest_from_array(bytes: [u8; 32]) -> Digest {
     Digest::from_bytes(bytes)
+}
+
+fn signaling_to_v2(config: &SignalingConfig) -> Option<SignalingConfigV2> {
+    if config.is_legacy() {
+        return None;
+    }
+    let channel_rates = (0..config.channel_count())
+        .map(|species| {
+            config.rate_overrides()[species as usize].map(|rate| SignalChannelRateV2 {
+                diffusion_rate_raw: rate.diffusion_rate.raw(),
+                decay_rate_raw: rate.decay_rate.raw(),
+            })
+        })
+        .collect();
+    Some(SignalingConfigV2 {
+        channel_count: config.channel_count(),
+        channel_rates,
+        emit_routes: config.emit_routes().to_vec(),
+        receive_slots: config.receive_slots().to_vec(),
+    })
+}
+
+fn signaling_from_v2(dto: Option<&SignalingConfigV2>) -> Result<SignalingConfig, SimError> {
+    let Some(dto) = dto else {
+        return Ok(SignalingConfig::default());
+    };
+    let mut rates = [None; MAX_SIGNAL_CHANNELS];
+    if dto.channel_rates.len() > rates.len() {
+        return Err(snap_err("snapshot signaling channel rate count overflow"));
+    }
+    for (index, rate) in dto.channel_rates.iter().enumerate() {
+        rates[index] = rate.map(|rate| {
+            SignalChannelRate::new(
+                Fx::from_raw(rate.diffusion_rate_raw),
+                Fx::from_raw(rate.decay_rate_raw),
+            )
+        });
+    }
+    let mut emit_routes = [V2_UNMAPPED_SIGNAL_ID; V2_SIGNAL_ID_COUNT];
+    let mut receive_slots = [V2_UNMAPPED_SIGNAL_ID; V2_SIGNAL_ID_COUNT];
+    if dto.emit_routes.len() != V2_SIGNAL_ID_COUNT || dto.receive_slots.len() != V2_SIGNAL_ID_COUNT
+    {
+        return Err(snap_err("snapshot signaling route table length mismatch"));
+    }
+    emit_routes.copy_from_slice(&dto.emit_routes);
+    receive_slots.copy_from_slice(&dto.receive_slots);
+    SignalingConfig::from_parts(dto.channel_count, &rates, &emit_routes, &receive_slots)
+        .map_err(|error| snap_err(format!("invalid snapshot signaling config: {error}")))
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +362,7 @@ pub(crate) fn world_config_to_v2(
             mutation_rate_ppm: offspring.mutation_rate_ppm,
         },
         metrics_max_rows: config.metrics_max_rows.map(u64_from_usize),
+        signaling: signaling_to_v2(&config.signaling),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -403,6 +454,7 @@ fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimError> {
             decay_rates,
             advection_strength: Fx::from_raw(dto.chemistry.advection_strength_raw),
         },
+        signaling: signaling_from_v2(dto.signaling.as_ref())?,
         cadence: CadenceConfig {
             base_hz: dto.cadence.base_hz,
             environment_hz: dto.cadence.environment_hz,
@@ -1133,40 +1185,18 @@ fn replay_record_from_v2(record: &ReplayInputRecordV2) -> Result<InputRecord, Si
 }
 
 fn restore_chemistry(config: &ChemistryConfig, sinks: &[i64]) -> Result<Chemistry, SimError> {
-    if sinks.len() != V2_FIELD_CHANNEL_COUNT {
+    if sinks.len() < V2_FIELD_CHANNEL_COUNT {
         return Err(snap_err("chemistry sink count mismatch"));
     }
     if sinks.iter().any(|value| *value < 0) {
         return Err(snap_err("chemistry cumulative sinks must be non-negative"));
     }
-    // `vitagene-chemistry` exposes `Chemistry::step`/`set_config` but no direct
-    // sink setter. Reconstruct exact cumulative sinks on a private 1x1 scratch
-    // world with decay=1.0 and decay=0 diffusion: each step removes exactly
-    // the positive raw value placed in the cell and adds it to that channel's
-    // cumulative sink. The real configuration is restored afterwards.
-    let mut chemistry = Chemistry::new(ChemistryConfig::uniform(Fx::ZERO, Fx::ONE))?;
-    let mut scratch = World::new(WorldConfig::new(1, 1, Fx::ONE))?;
-    for (index, &sink) in sinks.iter().enumerate() {
-        let channel = FieldChannel::ALL[index];
-        let mut remaining = sink;
-        while remaining > 0 {
-            let take = remaining.min(i64::from(i32::MAX));
-            scratch.fill_field(channel, Fx::ZERO);
-            scratch.set_field(channel, 0, 0, Fx::from_raw(take as i32));
-            chemistry.step(&mut scratch)?;
-            remaining -= take;
-        }
-    }
-    chemistry.set_config(*config)?;
-    if chemistry
-        .cumulative_sinks_raw()
-        .iter()
-        .zip(sinks)
-        .any(|(actual, expected)| actual != expected)
-    {
-        return Err(snap_err("failed to reconstruct chemistry cumulative sinks"));
-    }
-    Ok(chemistry)
+    Chemistry::restore_sinks(
+        *config,
+        &sinks[..V2_FIELD_CHANNEL_COUNT],
+        &sinks[V2_FIELD_CHANNEL_COUNT..],
+    )
+    .map_err(|error| snap_err(format!("invalid chemistry sink state: {error}")))
 }
 
 fn sim_time_q32_32(tick: u64, base_hz: u32) -> i64 {
@@ -1236,7 +1266,7 @@ impl Simulation {
         };
         let width = self.world.width_cells();
         let height = self.world.height_cells();
-        let channels = FieldChannel::ALL
+        let mut channels: Vec<FieldChannelBufferV2> = FieldChannel::ALL
             .into_iter()
             .map(|channel| FieldChannelBufferV2 {
                 channel_index: channel.index() as u8,
@@ -1256,6 +1286,32 @@ impl Simulation {
                     .collect(),
             })
             .collect();
+        // Extra signal species are stored as additional channel buffers with
+        // stable indices V2_FIELD_CHANNEL_COUNT.. (legacy leaves this empty).
+        for species in 1..self.world.signal_channel_count() {
+            let channel_index = (V2_FIELD_CHANNEL_COUNT + species - 1) as u8;
+            channels.push(FieldChannelBufferV2 {
+                channel_index,
+                current_raw: self
+                    .world
+                    .fields()
+                    .current_signal(species as u8)
+                    .iter()
+                    .map(|value| value.raw())
+                    .collect(),
+                next_raw: self
+                    .world
+                    .fields()
+                    .next_signal(species as u8)
+                    .iter()
+                    .map(|value| value.raw())
+                    .collect(),
+            });
+        }
+        let mut chemistry_sinks = self.chemistry.cumulative_sinks_raw().to_vec();
+        for species in 1..self.world.signal_channel_count() {
+            chemistry_sinks.push(self.chemistry.cumulative_signal_sink_raw(species as u8));
+        }
         let fields = FieldStateV2 {
             width,
             height,
@@ -1272,7 +1328,7 @@ impl Simulation {
                 .collect(),
             organic_fuel: self.organic_fuel.clone(),
             organic_detritus: self.organic_detritus.clone(),
-            chemistry_cumulative_sinks_raw: self.chemistry.cumulative_sinks_raw().to_vec(),
+            chemistry_cumulative_sinks_raw: chemistry_sinks,
         };
         let genome_snapshot = self.genomes.export_snapshot();
         let genomes = GenomeStoreV2 {
@@ -1445,7 +1501,7 @@ impl Simulation {
         catalog.validate(&config.metabolism)?;
 
         let tick = Tick(snapshot.scheduler.tick);
-        let world = World::new(config.world)?;
+        let world = World::with_signaling(config.world, config.signaling)?;
         if snapshot.fields.width != world.width_cells()
             || snapshot.fields.height != world.height_cells()
         {
@@ -1461,7 +1517,8 @@ impl Simulation {
                     .and_then(|h| w.checked_mul(h))
             })
             .ok_or_else(|| snap_err("field cell count overflow"))?;
-        if snapshot.fields.channels.len() != V2_FIELD_CHANNEL_COUNT {
+        let expected_channels = V2_FIELD_CHANNEL_COUNT + (world.signal_channel_count() - 1);
+        if snapshot.fields.channels.len() != expected_channels {
             return Err(snap_err("snapshot field channel count mismatch"));
         }
         let mut world = world;
@@ -1469,19 +1526,31 @@ impl Simulation {
             if channel_dto.channel_index as usize != index {
                 return Err(snap_err("snapshot field channel order mismatch"));
             }
-            let channel = FieldChannel::ALL[index];
             if channel_dto.current_raw.len() != cell_count
                 || channel_dto.next_raw.len() != cell_count
             {
                 return Err(snap_err("snapshot field channel length mismatch"));
             }
-            let current = world.fields_mut().current_mut(channel);
-            for (dst, raw) in current.iter_mut().zip(&channel_dto.current_raw) {
-                *dst = Fx::from_raw(*raw);
-            }
-            let next = world.fields_mut().next_mut(channel);
-            for (dst, raw) in next.iter_mut().zip(&channel_dto.next_raw) {
-                *dst = Fx::from_raw(*raw);
+            if index < V2_FIELD_CHANNEL_COUNT {
+                let channel = FieldChannel::ALL[index];
+                let current = world.fields_mut().current_mut(channel);
+                for (dst, raw) in current.iter_mut().zip(&channel_dto.current_raw) {
+                    *dst = Fx::from_raw(*raw);
+                }
+                let next = world.fields_mut().next_mut(channel);
+                for (dst, raw) in next.iter_mut().zip(&channel_dto.next_raw) {
+                    *dst = Fx::from_raw(*raw);
+                }
+            } else {
+                let species = (index - V2_FIELD_CHANNEL_COUNT + 1) as u8;
+                let current = world.fields_mut().current_signal_mut(species);
+                for (dst, raw) in current.iter_mut().zip(&channel_dto.current_raw) {
+                    *dst = Fx::from_raw(*raw);
+                }
+                let next = world.fields_mut().next_signal_mut(species);
+                for (dst, raw) in next.iter_mut().zip(&channel_dto.next_raw) {
+                    *dst = Fx::from_raw(*raw);
+                }
             }
         }
         if snapshot.fields.flow.len() != cell_count {
@@ -1497,6 +1566,9 @@ impl Simulation {
             || snapshot.fields.organic_detritus.len() != cell_count
         {
             return Err(snap_err("snapshot organic grid length mismatch"));
+        }
+        if snapshot.fields.chemistry_cumulative_sinks_raw.len() != expected_channels {
+            return Err(snap_err("snapshot chemistry sink count mismatch"));
         }
         let chemistry = restore_chemistry(
             &config.chemistry,

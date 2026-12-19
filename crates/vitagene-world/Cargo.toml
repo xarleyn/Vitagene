@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 vitagene-core.workspace = true
+vitagene-signaling.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

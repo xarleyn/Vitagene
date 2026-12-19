@@ -8,6 +8,7 @@ use std::array;
 use std::fmt;
 
 use vitagene_core::{Fx, Vec2};
+use vitagene_signaling::MAX_SIGNAL_CHANNELS;
 
 /// Number of matter channels audited for conservation in v1.
 pub const MATTER_CHANNEL_COUNT: usize = 4;
@@ -163,6 +164,10 @@ pub enum FieldError {
     GridTooLarge,
     #[error("cell ({x}, {y}) is outside the field grid")]
     OutOfBounds { x: u32, y: u32 },
+    #[error("signal channel count {0} must be in 1..={max}", max = MAX_SIGNAL_CHANNELS)]
+    InvalidSignalChannelCount(u8),
+    #[error("signal channel {channel} is out of range")]
+    SignalChannelOutOfRange { channel: u8 },
 }
 
 fn validate_dims(width: u32, height: u32) -> Result<usize, FieldError> {
@@ -190,20 +195,52 @@ pub struct FieldStorage {
     height: u32,
     current: [Vec<Fx>; FieldChannel::COUNT],
     next: [Vec<Fx>; FieldChannel::COUNT],
+    /// Extra chemical signal layers for species `1..signal_channel_count`.
+    /// Species `0` is the legacy [`FieldChannel::Signal`] buffer above, so the
+    /// legacy single-channel configuration allocates no extra grids.
+    extra_signal_current: Vec<Vec<Fx>>,
+    extra_signal_next: Vec<Vec<Fx>>,
 }
 
 impl FieldStorage {
     /// Allocates zero-filled current and next buffers for a `width x height` grid.
     pub fn new(width: u32, height: u32) -> Result<Self, FieldError> {
+        Self::new_with_signal_channels(width, height, 1)
+    }
+
+    /// Allocates scalar field buffers with `signal_channel_count` chemical
+    /// signal species (`1..=MAX_SIGNAL_CHANNELS`). Species `0` reuses the
+    /// legacy `Signal` channel; only extra species allocate additional grids.
+    pub fn new_with_signal_channels(
+        width: u32,
+        height: u32,
+        signal_channel_count: usize,
+    ) -> Result<Self, FieldError> {
+        if signal_channel_count == 0 || signal_channel_count > MAX_SIGNAL_CHANNELS {
+            return Err(FieldError::InvalidSignalChannelCount(
+                signal_channel_count.min(u8::MAX as usize) as u8,
+            ));
+        }
         let count = validate_dims(width, height)?;
         let current = array::from_fn(|_| vec![Fx::ZERO; count]);
         let next = array::from_fn(|_| vec![Fx::ZERO; count]);
+        let extra = signal_channel_count - 1;
+        let extra_signal_current = (0..extra).map(|_| vec![Fx::ZERO; count]).collect();
+        let extra_signal_next = (0..extra).map(|_| vec![Fx::ZERO; count]).collect();
         Ok(Self {
             width,
             height,
             current,
             next,
+            extra_signal_current,
+            extra_signal_next,
         })
+    }
+
+    /// Number of chemical signal species stored (at least one: legacy
+    /// `Signal` is species `0`).
+    pub fn signal_channel_count(&self) -> usize {
+        1 + self.extra_signal_current.len()
     }
 
     /// Grid width in cells.
@@ -317,6 +354,255 @@ impl FieldStorage {
         self.next[channel.index()][index] = value;
     }
 
+    // ----- Configurable chemical signal layers -----
+
+    fn signal_layer_index(&self, channel: u8) -> Result<Option<usize>, FieldError> {
+        if channel == 0 {
+            return Ok(None);
+        }
+        let extra = channel as usize - 1;
+        if extra < self.extra_signal_current.len() {
+            Ok(Some(extra))
+        } else {
+            Err(FieldError::SignalChannelOutOfRange { channel })
+        }
+    }
+
+    /// Current-buffer slice for a chemical signal species (`0` is the legacy
+    /// `Signal` channel; higher species are extra configured layers).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `channel >= signal_channel_count()`.
+    pub fn current_signal(&self, channel: u8) -> &[Fx] {
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.current[FieldChannel::Signal.index()].as_slice(),
+            Ok(Some(extra)) => self.extra_signal_current[extra].as_slice(),
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Mutable current-buffer slice for a chemical signal species.
+    pub fn current_signal_mut(&mut self, channel: u8) -> &mut [Fx] {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.current[FieldChannel::Signal.index()].as_mut_slice(),
+            Ok(Some(extra)) => self.extra_signal_current[extra].as_mut_slice(),
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
+    /// Next-buffer slice for a chemical signal species.
+    pub fn next_signal(&self, channel: u8) -> &[Fx] {
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.next[FieldChannel::Signal.index()].as_slice(),
+            Ok(Some(extra)) => self.extra_signal_next[extra].as_slice(),
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Mutable next-buffer slice for a chemical signal species.
+    pub fn next_signal_mut(&mut self, channel: u8) -> &mut [Fx] {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.next[FieldChannel::Signal.index()].as_mut_slice(),
+            Ok(Some(extra)) => self.extra_signal_next[extra].as_mut_slice(),
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
+    /// Current and next buffers for one signal species simultaneously.
+    pub fn current_and_next_signal_mut(&mut self, channel: u8) -> (&[Fx], &mut [Fx]) {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => {
+                let index = FieldChannel::Signal.index();
+                let Self { current, next, .. } = self;
+                (&current[index], &mut next[index])
+            }
+            Ok(Some(extra)) => (
+                self.extra_signal_current[extra].as_slice(),
+                self.extra_signal_next[extra].as_mut_slice(),
+            ),
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
+    /// Reads a signal field cell, returning `None` for out-of-range channels
+    /// or cells.
+    pub fn try_get_signal(&self, channel: u8, x: u32, y: u32) -> Option<Fx> {
+        let index = self.linear_checked(x, y).ok()?;
+        match self.signal_layer_index(channel).ok()? {
+            None => Some(self.current[FieldChannel::Signal.index()][index]),
+            Some(extra) => Some(self.extra_signal_current[extra][index]),
+        }
+    }
+
+    /// Reads a signal field cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the channel or cell is out of range.
+    pub fn get_signal(&self, channel: u8, x: u32, y: u32) -> Fx {
+        let index = self.linear(x, y);
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.current[FieldChannel::Signal.index()][index],
+            Ok(Some(extra)) => self.extra_signal_current[extra][index],
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Reads a next-buffer signal field cell.
+    pub fn get_signal_next(&self, channel: u8, x: u32, y: u32) -> Fx {
+        let index = self.linear(x, y);
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.next[FieldChannel::Signal.index()][index],
+            Ok(Some(extra)) => self.extra_signal_next[extra][index],
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Writes a signal field current-buffer cell if in bounds.
+    pub fn try_set_signal(
+        &mut self,
+        channel: u8,
+        x: u32,
+        y: u32,
+        value: Fx,
+    ) -> Result<(), FieldError> {
+        let index = self.linear_checked(x, y)?;
+        match self.signal_layer_index(channel)? {
+            None => {
+                self.current[FieldChannel::Signal.index()][index] = value;
+            }
+            Some(extra) => {
+                self.extra_signal_current[extra][index] = value;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a signal field current-buffer cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the channel or cell is out of range.
+    pub fn set_signal(&mut self, channel: u8, x: u32, y: u32, value: Fx) {
+        let index = self.linear(x, y);
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.current[FieldChannel::Signal.index()][index] = value,
+            Ok(Some(extra)) => self.extra_signal_current[extra][index] = value,
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Writes a signal field next-buffer cell if in bounds.
+    pub fn try_set_signal_next(
+        &mut self,
+        channel: u8,
+        x: u32,
+        y: u32,
+        value: Fx,
+    ) -> Result<(), FieldError> {
+        let index = self.linear_checked(x, y)?;
+        match self.signal_layer_index(channel)? {
+            None => {
+                self.next[FieldChannel::Signal.index()][index] = value;
+            }
+            Some(extra) => {
+                self.extra_signal_next[extra][index] = value;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a signal field next-buffer cell.
+    pub fn set_signal_next(&mut self, channel: u8, x: u32, y: u32, value: Fx) {
+        let index = self.linear(x, y);
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.next[FieldChannel::Signal.index()][index] = value,
+            Ok(Some(extra)) => self.extra_signal_next[extra][index] = value,
+            Err(_) => panic!(
+                "signal channel {channel} is out of bounds (count {})",
+                self.signal_channel_count()
+            ),
+        }
+    }
+
+    /// Exact sum of one signal species' current buffer in raw Q16.16 units.
+    pub fn total_signal_raw(&self, channel: u8) -> i64 {
+        self.current_signal(channel)
+            .iter()
+            .map(|value| value.raw() as i64)
+            .sum()
+    }
+
+    /// Exact sums of extra signal species `1..signal_channel_count()` in raw
+    /// units, indexed by `species - 1`; unused slots are zero.
+    pub fn extra_signal_totals_raw(&self) -> [i64; MAX_SIGNAL_CHANNELS - 1] {
+        array::from_fn(|index| {
+            self.extra_signal_current
+                .get(index)
+                .map(|values| values.iter().map(|value| value.raw() as i64).sum())
+                .unwrap_or(0)
+        })
+    }
+
+    /// Fills both buffers of one signal species with `value`.
+    pub fn fill_signal(&mut self, channel: u8, value: Fx) {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.fill(FieldChannel::Signal, value),
+            Ok(Some(extra)) => {
+                self.extra_signal_current[extra].fill(value);
+                self.extra_signal_next[extra].fill(value);
+            }
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
+    /// Swaps current and next buffers for one signal species.
+    pub fn swap_signal_channel(&mut self, channel: u8) {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.swap_channel(FieldChannel::Signal),
+            Ok(Some(extra)) => {
+                std::mem::swap(
+                    &mut self.extra_signal_current[extra],
+                    &mut self.extra_signal_next[extra],
+                );
+            }
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
+    /// Copies current to next buffers for one signal species.
+    pub fn copy_current_to_next_signal(&mut self, channel: u8) {
+        let count = self.signal_channel_count();
+        match self.signal_layer_index(channel) {
+            Ok(None) => self.copy_current_to_next_channel(FieldChannel::Signal),
+            Ok(Some(extra)) => {
+                self.extra_signal_next[extra].copy_from_slice(&self.extra_signal_current[extra]);
+            }
+            Err(_) => panic!("signal channel {channel} is out of bounds (count {count})"),
+        }
+    }
+
     /// Current-buffer slice for a channel in row-major order.
     pub fn current(&self, channel: FieldChannel) -> &[Fx] {
         &self.current[channel.index()]
@@ -351,10 +637,15 @@ impl FieldStorage {
         self.next[index].fill(value);
     }
 
-    /// Fills both buffers of every channel with `value`.
+    /// Fills both buffers of every channel (including extra signal species)
+    /// with `value`.
     pub fn fill_all(&mut self, value: Fx) {
         for channel in FieldChannel::ALL {
             self.fill(channel, value);
+        }
+        for extra in 0..self.extra_signal_current.len() {
+            self.extra_signal_current[extra].fill(value);
+            self.extra_signal_next[extra].fill(value);
         }
     }
 
@@ -369,10 +660,14 @@ impl FieldStorage {
         self.next[index].copy_from_slice(&self.current[index]);
     }
 
-    /// Copies the current buffer into the next buffer for all channels.
+    /// Copies the current buffer into the next buffer for all channels
+    /// (including extra signal species).
     pub fn copy_current_to_next(&mut self) {
         for channel in FieldChannel::ALL {
             self.copy_current_to_next_channel(channel);
+        }
+        for extra in 0..self.extra_signal_current.len() {
+            self.extra_signal_next[extra].copy_from_slice(&self.extra_signal_current[extra]);
         }
     }
 
@@ -382,10 +677,17 @@ impl FieldStorage {
         std::mem::swap(&mut self.current[index], &mut self.next[index]);
     }
 
-    /// Swaps current and next buffers for all channels.
+    /// Swaps current and next buffers for all channels (including extra
+    /// signal species).
     pub fn swap_buffers(&mut self) {
         for channel in FieldChannel::ALL {
             self.swap_channel(channel);
+        }
+        for extra in 0..self.extra_signal_current.len() {
+            std::mem::swap(
+                &mut self.extra_signal_current[extra],
+                &mut self.extra_signal_next[extra],
+            );
         }
     }
 
@@ -464,6 +766,21 @@ impl FieldStorage {
             let new_next = new_current.clone();
             self.current[index] = new_current;
             self.next[index] = new_next;
+        }
+        for extra in 0..self.extra_signal_current.len() {
+            let mut new_current = vec![Fx::ZERO; count];
+            if copy_width > 0 && copy_height > 0 {
+                for y in 0..copy_height {
+                    let old_start = y * old_width;
+                    let new_start = y * new_width;
+                    new_current[new_start..new_start + copy_width].copy_from_slice(
+                        &self.extra_signal_current[extra][old_start..old_start + copy_width],
+                    );
+                }
+            }
+            let new_next = new_current.clone();
+            self.extra_signal_current[extra] = new_current;
+            self.extra_signal_next[extra] = new_next;
         }
         self.width = width;
         self.height = height;
@@ -841,6 +1158,63 @@ mod tests {
         );
         assert_eq!(storage.get_next(FieldChannel::Temperature, 2, 0), Fx::ZERO);
         assert_eq!(storage.resize(0, 1), Err(FieldError::ZeroDimensions));
+    }
+
+    #[test]
+    fn signal_layers_are_independent_and_default_allocates_single_legacy_layer() {
+        let legacy = FieldStorage::new(2, 2).unwrap();
+        assert_eq!(legacy.signal_channel_count(), 1);
+        assert_eq!(
+            FieldStorage::new_with_signal_channels(2, 2, 0).unwrap_err(),
+            FieldError::InvalidSignalChannelCount(0)
+        );
+        assert_eq!(
+            FieldStorage::new_with_signal_channels(2, 2, 17).unwrap_err(),
+            FieldError::InvalidSignalChannelCount(17)
+        );
+
+        let mut storage = FieldStorage::new_with_signal_channels(3, 2, 3).unwrap();
+        assert_eq!(storage.signal_channel_count(), 3);
+        storage.set_signal(0, 0, 0, Fx::ONE);
+        storage.set_signal(1, 0, 0, Fx::from_int(2));
+        storage.set_signal(2, 1, 1, Fx::from_int(3));
+        assert_eq!(storage.get(FieldChannel::Signal, 0, 0), Fx::ONE);
+        assert_eq!(storage.get_signal(0, 0, 0), Fx::ONE);
+        assert_eq!(storage.get_signal(1, 0, 0), Fx::from_int(2));
+        assert_eq!(storage.get_signal(2, 1, 1), Fx::from_int(3));
+        // Independent channels.
+        assert_eq!(storage.get_signal(1, 0, 1), Fx::ZERO);
+        assert_eq!(storage.get_signal(2, 0, 0), Fx::ZERO);
+        assert_eq!(storage.total_signal_raw(1), 2 * 65_536);
+        assert_eq!(
+            storage.extra_signal_totals_raw()[0],
+            storage.total_signal_raw(1)
+        );
+        assert_eq!(
+            storage.extra_signal_totals_raw()[1],
+            storage.total_signal_raw(2)
+        );
+
+        // Double-buffer operations cover extra signal layers.
+        storage.copy_current_to_next();
+        assert_eq!(storage.get_signal_next(1, 0, 0), Fx::from_int(2));
+        storage.set_signal_next(1, 1, 0, Fx::from_int(5));
+        storage.swap_signal_channel(1);
+        assert_eq!(storage.get_signal(1, 1, 0), Fx::from_int(5));
+        assert_eq!(storage.get_signal(2, 1, 1), Fx::from_int(3));
+        storage.set_signal_next(2, 1, 1, Fx::from_int(4));
+        storage.swap_buffers();
+        assert_eq!(storage.get_signal(2, 1, 1), Fx::from_int(4));
+        assert_eq!(storage.get_signal_next(2, 1, 1), Fx::from_int(3));
+
+        // fill_all and resize include extra signal layers.
+        storage.fill_all(Fx::ZERO);
+        assert_eq!(storage.get_signal(1, 0, 0), Fx::ZERO);
+        storage.set_signal(2, 1, 1, Fx::from_int(7));
+        storage.resize(2, 2).unwrap();
+        assert_eq!(storage.get_signal(2, 1, 1), Fx::from_int(7));
+        assert_eq!(storage.get_signal(2, 0, 0), Fx::ZERO);
+        assert_eq!(storage.signal_channel_count(), 3);
     }
 
     #[test]

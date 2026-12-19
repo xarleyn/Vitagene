@@ -1,6 +1,7 @@
 //! World state tying configuration, field buffers, flow field, and spatial index.
 
 use vitagene_core::{CellId, ChunkPos, Fx, Vec2};
+use vitagene_signaling::{SignalingConfig, SignalingError};
 
 use crate::config::{
     Boundary, ChunkIter, ChunkRect, WorldConfig, WorldConfigError, min_image_delta,
@@ -17,6 +18,8 @@ pub enum WorldError {
     Field(#[from] FieldError),
     #[error(transparent)]
     Spatial(#[from] SpatialError),
+    #[error(transparent)]
+    Signaling(#[from] SignalingError),
 }
 
 /// Complete deterministic world state.
@@ -27,16 +30,33 @@ pub enum WorldError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
     config: WorldConfig,
+    signaling: SignalingConfig,
     fields: FieldStorage,
     flow: FlowField,
     spatial: SpatialIndex,
 }
 
 impl World {
-    /// Creates a world from a validated configuration.
+    /// Creates a world from a validated configuration with the legacy
+    /// single-channel signaling configuration.
     pub fn new(config: WorldConfig) -> Result<Self, WorldError> {
+        Self::with_signaling(config, SignalingConfig::default())
+    }
+
+    /// Creates a world with an explicit signaling configuration. The number
+    /// of configured signal species determines how many extra signal layers
+    /// are allocated (species `0` reuses the legacy `Signal` field channel).
+    pub fn with_signaling(
+        config: WorldConfig,
+        signaling: SignalingConfig,
+    ) -> Result<Self, WorldError> {
         config.validate()?;
-        let fields = FieldStorage::new(config.width_cells, config.height_cells)?;
+        signaling.validate()?;
+        let fields = FieldStorage::new_with_signal_channels(
+            config.width_cells,
+            config.height_cells,
+            signaling.channel_count() as usize,
+        )?;
         let flow = FlowField::new(config.width_cells, config.height_cells)?;
         let spatial = SpatialIndex::new(
             config.world_size(),
@@ -45,10 +65,21 @@ impl World {
         )?;
         Ok(Self {
             config,
+            signaling,
             fields,
             flow,
             spatial,
         })
+    }
+
+    /// Signaling configuration (species count, per-species rates and routes).
+    pub fn signaling(&self) -> &SignalingConfig {
+        &self.signaling
+    }
+
+    /// Number of configured chemical signal species (at least one).
+    pub fn signal_channel_count(&self) -> usize {
+        self.fields.signal_channel_count()
     }
 
     /// World configuration.
@@ -219,6 +250,63 @@ impl World {
     /// Copies current buffers into next buffers for all channels.
     pub fn copy_current_fields_to_next(&mut self) {
         self.fields.copy_current_to_next();
+    }
+
+    // ----- Configurable chemical signal layers -----
+
+    /// Reads a chemical signal species cell (`0` is legacy `Signal`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the species or `(x, y)` is out of range.
+    pub fn get_signal_field(&self, species: u8, x: u32, y: u32) -> Fx {
+        self.fields.get_signal(species, x, y)
+    }
+
+    /// Reads a chemical signal species cell if in bounds.
+    pub fn try_get_signal_field(&self, species: u8, x: u32, y: u32) -> Option<Fx> {
+        self.fields.try_get_signal(species, x, y)
+    }
+
+    /// Writes a chemical signal species cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the species or `(x, y)` is out of range.
+    pub fn set_signal_field(&mut self, species: u8, x: u32, y: u32, value: Fx) {
+        self.fields.set_signal(species, x, y, value);
+    }
+
+    /// Writes a chemical signal species cell if in bounds.
+    pub fn try_set_signal_field(
+        &mut self,
+        species: u8,
+        x: u32,
+        y: u32,
+        value: Fx,
+    ) -> Result<(), FieldError> {
+        self.fields.try_set_signal(species, x, y, value)
+    }
+
+    /// Reads a next-buffer chemical signal species cell.
+    pub fn get_signal_field_next(&self, species: u8, x: u32, y: u32) -> Fx {
+        self.fields.get_signal_next(species, x, y)
+    }
+
+    /// Writes a next-buffer chemical signal species cell.
+    pub fn set_signal_field_next(&mut self, species: u8, x: u32, y: u32, value: Fx) {
+        self.fields.set_signal_next(species, x, y, value);
+    }
+
+    /// Exact sum of one signal species' current buffer in raw Q16.16 units.
+    pub fn signal_total_raw(&self, species: u8) -> i64 {
+        self.fields.total_signal_raw(species)
+    }
+
+    /// Exact sums of extra signal species `1..signal_channel_count()` in raw
+    /// Q16.16 units, indexed by `species - 1`.
+    pub fn extra_signal_totals_raw(&self) -> [i64; vitagene_signaling::MAX_SIGNAL_CHANNELS - 1] {
+        self.fields.extra_signal_totals_raw()
     }
 
     // ----- Coordinate helpers and sampling -----
@@ -392,6 +480,26 @@ impl World {
         F: FnMut(CellId, i128) -> bool,
     {
         self.spatial.any_radius(center, radius, exclude, predicate)
+    }
+
+    /// Samples a chemical signal species at a continuous world position using
+    /// the same deterministic bilinear interpolation as [`World::sample_field`].
+    /// Species `0` is identical to `sample_field(FieldChannel::Signal, pos)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `species >= signal_channel_count()`.
+    pub fn sample_signal_field(&self, species: u8, pos: Vec2) -> Fx {
+        let c = self.sample_coords(pos);
+        let width = self.config.width_cells as usize;
+        let grid = self.fields.current_signal(species);
+        let v00 = grid[c.y0 as usize * width + c.x0 as usize];
+        let v10 = grid[c.y0 as usize * width + c.x1 as usize];
+        let v01 = grid[c.y1 as usize * width + c.x0 as usize];
+        let v11 = grid[c.y1 as usize * width + c.x1 as usize];
+        let top = Fx::lerp(v00, v10, c.tx);
+        let bottom = Fx::lerp(v01, v11, c.tx);
+        Fx::lerp(top, bottom, c.ty)
     }
 
     /// Samples a scalar field at the nearest cell center.
