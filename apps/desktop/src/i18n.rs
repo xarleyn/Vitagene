@@ -876,7 +876,21 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
         "Panels collapse/resize independently; layout is UI-local and never stored in the world, checkpoint or state_hash.",
     ),
     ("settings.layout_reset", "RESET LAYOUT"),
+    ("settings.layout_state", "Effective layout"),
+    ("settings.effective_inspector", "inspector"),
+    ("settings.effective_timeline", "timeline"),
+    ("settings.panel_hidden", "hidden"),
+    ("settings.panel_auto_hidden", "auto-hidden (compact)"),
+    (
+        "settings.layout_hint",
+        "Drag the inspector/timeline handles or focus Inspector (Left/Right) and Timeline (Up/Down) to resize. Compact windows auto-hide panels without overwriting your saved layout.",
+    ),
     ("settings.onboarding_reset", "RESET TOUR"),
+    ("settings.reset_session", "RESET UI SESSION"),
+    (
+        "settings.session_untouched",
+        "Reset clears language, layout, visual prefs, UI scale, onboarding, inspector sections and wizard intent. It never touches world state, checkpoints or history.",
+    ),
     ("settings.visual", "Visual preferences"),
     ("settings.reduced_motion", "Reduced motion"),
     (
@@ -886,7 +900,18 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ("settings.scale", "UI scale %"),
     (
         "settings.scale_help",
-        "Allowed range 75–200%; stored in the UI session only.",
+        "Allowed range 75–200%; scales tokens, fonts, rows, panels and adaptive layout, and is stored in the UI session file only.",
+    ),
+    ("layout.mode.label", "LAYOUT"),
+    ("layout.mode.compact", "COMPACT"),
+    ("layout.mode.standard", "STANDARD"),
+    (
+        "layout.resize.inspector",
+        "Resize inspector (drag, or Left/Right while Inspector is focused)",
+    ),
+    (
+        "layout.resize.timeline",
+        "Resize timeline (drag, or Up/Down while Timeline is focused)",
     ),
     ("settings.a11y", "Accessibility"),
     (
@@ -928,6 +953,11 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
         "palette.action.reset_onboarding",
         "Reset onboarding progress",
     ),
+    ("palette.action.reset_session", "Reset UI session"),
+    ("palette.action.inspector_narrower", "Inspector narrower"),
+    ("palette.action.inspector_wider", "Inspector wider"),
+    ("palette.action.timeline_shorter", "Timeline shorter"),
+    ("palette.action.timeline_taller", "Timeline taller"),
     (
         "palette.action.toggle_reduced_motion",
         "Toggle reduced motion",
@@ -3904,7 +3934,24 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
         "Панели сворачиваются и меняют размер независимо; раскладка локальна для UI и не сохраняется в мире, checkpoint или state_hash.",
     ),
     ("settings.layout_reset", "СБРОСИТЬ РАСКЛАДКУ"),
+    ("settings.layout_state", "Эффективная раскладка"),
+    ("settings.effective_inspector", "инспектор"),
+    ("settings.effective_timeline", "таймлайн"),
+    ("settings.panel_hidden", "скрыт"),
+    (
+        "settings.panel_auto_hidden",
+        "скрыт автоматически (компактно)",
+    ),
+    (
+        "settings.layout_hint",
+        "Тяните разделители инспектора/таймлайна или фокусируйте Инспектор (←/→) и Таймлайн (↑/↓). В компактных окнах панели скрываются автоматически без перезаписи сохранённой раскладки.",
+    ),
     ("settings.onboarding_reset", "СБРОСИТЬ ОБУЧЕНИЕ"),
+    ("settings.reset_session", "СБРОСИТЬ UI-СЕССИЮ"),
+    (
+        "settings.session_untouched",
+        "Сброс очищает язык, раскладку, визуальные предпочтения, масштаб UI, обучение, секции инспектора и намерение мастера. Мир, чекпоинты и история не затрагиваются.",
+    ),
     ("settings.visual", "Визуальные предпочтения"),
     ("settings.reduced_motion", "Меньше движения"),
     (
@@ -3914,7 +3961,18 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ("settings.scale", "Масштаб UI %"),
     (
         "settings.scale_help",
-        "Допустимый диапазон 75–200%; хранится только в UI-сессии.",
+        "Допустимый диапазон 75–200%; масштабирует токены, шрифты, строки, панели и адаптивную раскладку; хранится только в файле UI-сессии.",
+    ),
+    ("layout.mode.label", "РАСКЛАДКА"),
+    ("layout.mode.compact", "КОМПАКТНО"),
+    ("layout.mode.standard", "СТАНДАРТ"),
+    (
+        "layout.resize.inspector",
+        "Изменить ширину инспектора (перетаскивание или ←/→ при фокусе на инспекторе)",
+    ),
+    (
+        "layout.resize.timeline",
+        "Изменить высоту таймлайна (перетаскивание или ↑/↓ при фокусе на таймлайне)",
     ),
     ("settings.a11y", "Доступность"),
     (
@@ -3958,6 +4016,11 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
         "palette.action.reset_onboarding",
         "Сбросить прогресс обучения",
     ),
+    ("palette.action.reset_session", "Сбросить UI-сессию"),
+    ("palette.action.inspector_narrower", "Инспектор уже"),
+    ("palette.action.inspector_wider", "Инспектор шире"),
+    ("palette.action.timeline_shorter", "Таймлайн ниже"),
+    ("palette.action.timeline_taller", "Таймлайн выше"),
     (
         "palette.action.toggle_reduced_motion",
         "Переключить меньше движения",

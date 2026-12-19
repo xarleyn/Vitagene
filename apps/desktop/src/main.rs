@@ -63,6 +63,8 @@ mod timeline_tests;
 mod timeline_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ui_session;
+#[cfg(test)]
+mod ui_session_tests;
 mod world_browser;
 #[cfg(test)]
 mod world_browser_tests;
@@ -71,6 +73,7 @@ mod world_viewport;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -80,7 +83,7 @@ use gpui::{
     ImageFormat, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PinchEvent, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent,
     SharedString, Stateful, Window, WindowBounds, WindowOptions, div, prelude::*, px, relative,
-    rgb, rgba, size,
+    rems, rgb, rgba, size,
 };
 use gpui_platform::application;
 use vitagene_protocol::sim::{
@@ -105,9 +108,7 @@ use field_layers::{
     field_tile_range_for_world, render_field_layer_from_tiles,
 };
 
-use accessibility::{
-    ACCESSIBILITY_SPIKE, FOCUS_RING, MIN_HIT_AREA_PX, STATUS_CUES, cue_for_sim_state,
-};
+use accessibility::{ACCESSIBILITY_SPIKE, FOCUS_RING, STATUS_CUES, cue_for_sim_state};
 use ai_activity::AiActivityState;
 use checkpoints::CheckpointsState;
 use command_palette::{
@@ -125,7 +126,11 @@ use sim_bridge::{
     QueryReply, SPEED_PRESETS, SimBridge, V2BridgeResult, V2Reply, format_speed,
 };
 use timeline::TimelineState;
-use ui_session::{FocusIndicator, FocusRegion, InspectorSection, Overlay, PanelId, UiSession};
+use ui_session::{
+    BASE_ENERGY_BAR_PX, BASE_LINE_HEIGHT_XS_PX, BASE_METRIC_ROW_PADDING_Y_PX, BASE_STATE_DOT_PX,
+    EffectiveLayout, FocusIndicator, FocusRegion, InspectorSection, MAX_UI_SCALE_PERCENT,
+    MIN_UI_SCALE_PERCENT, Overlay, PanelId, UiMetrics, UiSession,
+};
 use world_browser::WorldBrowserState;
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
@@ -140,6 +145,13 @@ const AMBER: u32 = 0xFFC857;
 const TEXT: u32 = 0xD7F3FF;
 const MUTED: u32 = 0x6C8CA3;
 const VIEWPORT_BG: u32 = 0x03070D;
+
+/// Converts a 100%-scale pixel metric into rem units. The window rem size is
+/// set from [`UiMetrics::rem_size_px`] in `render`, so GPUI rem helpers and
+/// this converter share one scale factor.
+fn scaled_rem(base_px: f32) -> gpui::Rems {
+    rems(UiMetrics::rem_units(base_px))
+}
 
 /// Log a one-line bridge/viewport performance summary to stderr every N frames.
 const LOG_EVERY_FRAMES: u64 = 90;
@@ -767,6 +779,21 @@ struct DragState {
     space_pan: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelDragKind {
+    Inspector,
+    Timeline,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PanelDragState {
+    kind: PanelDragKind,
+    start_x: f32,
+    start_y: f32,
+    start_inspector_width: f32,
+    start_timeline_height: f32,
+}
+
 #[derive(Default)]
 struct PerfStats {
     frame_ema_ms: f32,
@@ -817,6 +844,15 @@ struct VitageneDesktop {
     /// UI-local session state: language, layout, onboarding, wizard, palette,
     /// focus model and visual preferences (never sent to the world).
     ui: UiSession,
+    /// Local UI-session file destination (`None` in tests / unsupported OS).
+    session_path: Option<PathBuf>,
+    /// Last canonical snapshot written to `session_path`, used to avoid
+    /// redundant writes while the UI is unchanged.
+    last_persisted_ui: String,
+    /// Effective adaptive layout computed for the last rendered workspace.
+    last_effective: EffectiveLayout,
+    /// Active drag on an inspector/timeline resize handle.
+    panel_drag: Option<PanelDragState>,
     /// Checkpoints / Timeline panel state (VIT-80).
     checkpoints: CheckpointsState,
     /// Timeline / Analytics / Milestones / Event Log state (VIT-69).
@@ -858,22 +894,52 @@ impl VitageneDesktop {
         // Auto-play the real headless core on launch; the protocol state still
         // starts Paused and transitions through a normal Play command.
         let _ = bridge.play();
-        let mut view = Self::from_bridge(window, cx, bridge);
-        view.set_color_mode(CellColorMode::ObservedBehavior, cx);
+        let session_path = ui_session::default_session_path();
+        let (ui, loaded) = match session_path.as_deref() {
+            Some(path) => match ui_session::load_session_file(path) {
+                Ok(session) => (session, true),
+                Err(error) if error.is_not_found() => (UiSession::default(), false),
+                Err(error) => {
+                    eprintln!(
+                        "[vitagene-desktop] ignoring UI session {}: {error}",
+                        path.display()
+                    );
+                    (UiSession::default(), false)
+                }
+            },
+            None => (UiSession::default(), false),
+        };
+        let mut view = Self::from_bridge_with_session(window, cx, bridge, ui, session_path);
+        if !loaded {
+            view.set_color_mode(CellColorMode::ObservedBehavior, cx);
+        }
+        view.sync_ui_session_file();
         view
     }
 
     /// Builds the desktop view over an already-spawned bridge without sending
     /// an initial Play command. Test seam for deterministic GPUI window tests.
+    #[cfg(test)]
     fn from_bridge(window: &mut Window, cx: &mut Context<Self>, bridge: SimBridge) -> Self {
+        Self::from_bridge_with_session(window, cx, bridge, UiSession::default(), None)
+    }
+
+    fn from_bridge_with_session(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        bridge: SimBridge,
+        ui: UiSession,
+        session_path: Option<PathBuf>,
+    ) -> Self {
         let atlas_spec = GlowAtlasSpec::default();
         let atlas_png = glow_atlas_png(&atlas_spec, &GLOW_PALETTE);
         let atlas_image = Arc::new(Image::from_bytes(ImageFormat::Png, atlas_png));
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let ui = UiSession::default();
         let color_mode = ui.visual.color_mode;
+        let last_persisted_ui = ui.persist_local();
+        let last_effective = ui.effective_layout(1680.0, 1000.0);
         let mut checkpoints = CheckpointsState::new(bridge.status().checkpoint_support);
         checkpoints.save_draft.reason = ui.checkpoint_reason;
         checkpoints.save_draft.pin = ui.checkpoint_pin;
@@ -912,6 +978,10 @@ impl VitageneDesktop {
             library: Default::default(),
             color_mode,
             ui,
+            session_path,
+            last_persisted_ui,
+            last_effective,
+            panel_drag: None,
             checkpoints,
             timeline: TimelineState::new(),
             world_browser: WorldBrowserState::new(),
@@ -924,6 +994,27 @@ impl VitageneDesktop {
     #[cfg(test)]
     fn new_for_test(window: &mut Window, cx: &mut Context<Self>, bridge: SimBridge) -> Self {
         Self::from_bridge(window, cx, bridge)
+    }
+
+    #[cfg(test)]
+    fn new_for_test_with_session_path(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        bridge: SimBridge,
+        path: PathBuf,
+    ) -> Self {
+        let ui = match ui_session::load_session_file(&path) {
+            Ok(session) => session,
+            Err(error) if error.is_not_found() => UiSession::default(),
+            Err(error) => {
+                eprintln!(
+                    "[vitagene-desktop] ignoring UI session {}: {error}",
+                    path.display()
+                );
+                UiSession::default()
+            }
+        };
+        Self::from_bridge_with_session(window, cx, bridge, ui, Some(path))
     }
 
     // ----------------------------------------------------------------------
@@ -949,6 +1040,8 @@ impl VitageneDesktop {
             })
             .unwrap_or((0, 0, 0, 0));
         let current = self.frames.current_frame.as_ref();
+        let running = current.is_some_and(|frame| frame.summary.state == SimState::Running)
+            || status.state == SimState::Running;
         let total_cells = current
             .map(|frame| frame.summary.cell_count as usize)
             .or_else(|| view_frame.map(|frame| frame.total_cells))
@@ -999,12 +1092,20 @@ impl VitageneDesktop {
             let query_note = if let Some(details) = &details {
                 if details.matches_current {
                     "GetCell · live committed snapshot (CellDetailsV1)".to_string()
+                } else if running {
+                    format!(
+                        "GetCell · snapshot tick {} rev {} (periodic refresh pauses while running; frame data only)",
+                        details.snapshot.tick, details.snapshot.revision
+                    )
                 } else {
                     format!(
                         "GetCell · snapshot tick {} rev {} (periodic refresh)",
                         details.snapshot.tick, details.snapshot.revision
                     )
                 }
+            } else if running {
+                "GetCell · paused while running · pause or step to fetch details (frame data only)"
+                    .to_string()
             } else if let Some(pending) = &self.pending_cell_query {
                 format!(
                     "GetCell · query in flight (attempt {}/{})…",
@@ -1033,8 +1134,16 @@ impl VitageneDesktop {
             } else {
                 "GetCell · not available · frame data only".to_string()
             };
-            let query_error = self.last_cell_query_error.as_ref().map(|error| {
-                if let Some(retry) = &self.pending_cell_query_retry {
+            let query_error = self.last_cell_query_error.as_ref().and_then(|error| {
+                if running
+                    && (error.code == SimErrorCode::StaleSnapshot || error.retryable)
+                {
+                    // A running world advances between the delivered frame and
+                    // the host query; never flash a transient stale-retry
+                    // banner (it jitters the inspector while playing).
+                    return None;
+                }
+                Some(if let Some(retry) = &self.pending_cell_query_retry {
                     format!(
                         "⚠ GETCELL RETRY · {} · attempt {}/{} in {} ms · {}",
                         error.code.name(),
@@ -1059,7 +1168,7 @@ impl VitageneDesktop {
                         error.code.name(),
                         error.detail
                     )
-                }
+                })
             });
             SelectedView {
                 state: state.clone(),
@@ -1229,6 +1338,7 @@ impl VitageneDesktop {
         self.color_mode = mode;
         self.ui.visual.color_mode = mode;
         self.shared.borrow_mut().color_mode = mode;
+        self.sync_ui_session_file();
         cx.notify();
     }
 
@@ -1236,8 +1346,65 @@ impl VitageneDesktop {
     // UI session: localization, overlays, palette, onboarding, wizard
     // ----------------------------------------------------------------------
 
+    fn metrics(&self) -> UiMetrics {
+        self.ui.metrics()
+    }
+
+    /// Writes UI-local state to the configured session file only when the
+    /// canonical snapshot changed. Never called from tests without a temp path.
+    fn sync_ui_session_file(&mut self) {
+        let Some(path) = self.session_path.as_deref() else {
+            return;
+        };
+        let snapshot = self.ui.persist_local();
+        if snapshot == self.last_persisted_ui {
+            return;
+        }
+        match ui_session::save_session_file(path, &snapshot) {
+            Ok(()) => self.last_persisted_ui = snapshot,
+            Err(error) => eprintln!(
+                "[vitagene-desktop] failed to save UI session {}: {error}",
+                path.display()
+            ),
+        }
+    }
+
+    fn adjust_ui_scale(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let current = i32::from(self.ui.visual.ui_scale_percent);
+        let next = (current + delta).clamp(
+            i32::from(MIN_UI_SCALE_PERCENT),
+            i32::from(MAX_UI_SCALE_PERCENT),
+        ) as u16;
+        self.ui.visual.set_scale_percent(next);
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    fn resize_inspector_by(&mut self, logical_delta: f32, cx: &mut Context<Self>) {
+        self.ui.layout.resize_inspector(logical_delta);
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    fn resize_timeline_by(&mut self, logical_delta: f32, cx: &mut Context<Self>) {
+        self.ui.layout.resize_timeline(logical_delta);
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    fn reset_ui_session(&mut self, cx: &mut Context<Self>) {
+        self.ui = UiSession::default();
+        self.color_mode = self.ui.visual.color_mode;
+        self.shared.borrow_mut().color_mode = self.color_mode;
+        self.drag = None;
+        self.panel_drag = None;
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
     fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
         self.ui.set_language(language);
+        self.sync_ui_session_file();
         cx.notify();
     }
 
@@ -1360,19 +1527,46 @@ impl VitageneDesktop {
             PaletteAction::ResetLayout => {
                 self.ui.reset_layout();
                 self.ui.close_overlay();
+                self.sync_ui_session_file();
                 cx.notify();
             }
             PaletteAction::ResetOnboarding => {
                 self.ui.reset_onboarding();
                 self.ui.close_overlay();
+                self.sync_ui_session_file();
                 cx.notify();
+            }
+            PaletteAction::ResetSession => {
+                self.reset_ui_session(cx);
+            }
+            PaletteAction::InspectorNarrower => {
+                self.ui.close_overlay();
+                let step = self.metrics().resize_step_logical();
+                self.resize_inspector_by(-step, cx);
+            }
+            PaletteAction::InspectorWider => {
+                self.ui.close_overlay();
+                let step = self.metrics().resize_step_logical();
+                self.resize_inspector_by(step, cx);
+            }
+            PaletteAction::TimelineShorter => {
+                self.ui.close_overlay();
+                let step = self.metrics().resize_step_logical();
+                self.resize_timeline_by(-step, cx);
+            }
+            PaletteAction::TimelineTaller => {
+                self.ui.close_overlay();
+                let step = self.metrics().resize_step_logical();
+                self.resize_timeline_by(step, cx);
             }
             PaletteAction::ToggleReducedMotion => {
                 self.ui.toggle_reduced_motion();
                 self.ui.close_overlay();
+                self.sync_ui_session_file();
                 cx.notify();
             }
         }
+        self.sync_ui_session_file();
     }
 
     fn invoke_palette_selected(&mut self, cx: &mut Context<Self>) {
@@ -1408,16 +1602,19 @@ impl VitageneDesktop {
 
     fn reset_onboarding(&mut self, cx: &mut Context<Self>) {
         self.ui.reset_onboarding();
+        self.sync_ui_session_file();
         cx.notify();
     }
 
     fn reset_layout(&mut self, cx: &mut Context<Self>) {
         self.ui.reset_layout();
+        self.sync_ui_session_file();
         cx.notify();
     }
 
     fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
         self.ui.toggle_reduced_motion();
+        self.sync_ui_session_file();
         cx.notify();
     }
 
@@ -1474,6 +1671,7 @@ impl VitageneDesktop {
     fn toggle_inspector_section(&mut self, section: InspectorSection, cx: &mut Context<Self>) {
         self.ui.inspector_section_focus = section;
         self.ui.toggle_inspector_section(section);
+        self.sync_ui_session_file();
         cx.notify();
     }
 
@@ -1737,7 +1935,7 @@ impl VitageneDesktop {
             .flex()
             .flex_col()
             .gap_1()
-            .min_h(px(MIN_HIT_AREA_PX))
+            .min_h(px(self.metrics().min_hit_area()))
             .px_2()
             .py_1()
             .rounded_sm()
@@ -1845,6 +2043,7 @@ impl VitageneDesktop {
                         cx,
                         |this, _window, cx| {
                             this.ui.expand_all_inspector_sections();
+                            this.sync_ui_session_file();
                             cx.notify();
                         },
                     ))
@@ -1856,6 +2055,7 @@ impl VitageneDesktop {
                         cx,
                         |this, _window, cx| {
                             this.ui.collapse_all_inspector_sections();
+                            this.sync_ui_session_file();
                             cx.notify();
                         },
                     )),
@@ -1863,7 +2063,7 @@ impl VitageneDesktop {
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(16.0))
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "inspector.section.keyboard_hint")),
             )
@@ -2047,11 +2247,32 @@ impl VitageneDesktop {
             }
             Ok(_) => {}
             Err(error) => {
-                self.last_cell_query_error = Some(error.clone());
-                if error.retryable {
-                    self.schedule_cell_query_retry(key, pending.attempt, now);
-                } else {
+                let running_now = self.bridge.status().state == SimState::Running
+                    || self
+                        .frames
+                        .current_frame
+                        .as_ref()
+                        .is_some_and(|frame| frame.summary.state == SimState::Running);
+                if running_now
+                    && (error.code == SimErrorCode::StaleSnapshot
+                        || error.code == SimErrorCode::Busy)
+                {
+                    // Expected race while the wall-clock host is running: the
+                    // committed tick moved past the frame snapshot before the
+                    // worker handled GetCell. Stay quiet, drop any retry state
+                    // and let the next paused/step frame fetch authoritative
+                    // details instead of flashing a retry banner.
+                    self.last_cell_query_error = None;
                     self.pending_cell_query_retry = None;
+                    self.cell_query_attempt = 0;
+                    self.last_cell_query_snapshot = None;
+                } else {
+                    self.last_cell_query_error = Some(error.clone());
+                    if error.retryable {
+                        self.schedule_cell_query_retry(key, pending.attempt, now);
+                    } else {
+                        self.pending_cell_query_retry = None;
+                    }
                 }
             }
         }
@@ -2075,6 +2296,24 @@ impl VitageneDesktop {
             return;
         };
         if !reference.matches_context(&frame) || find_cell(&frame, cell_id).is_none() {
+            return;
+        }
+        if frame.summary.state == SimState::Running {
+            // SimHost validates SnapshotRefV1 strictly against the committed
+            // tick/revision. A frame delivered while the wall-clock host is
+            // running is already one or more ticks behind when GetCell reaches
+            // the worker, so periodic running refreshes would deterministically
+            // fail with StaleSnapshot and flash the retry banner. Keep the live
+            // frame data flowing and fetch exact GetCell details immediately
+            // on pause/step/keyframe instead.
+            self.pending_cell_query_retry = None;
+            if self
+                .last_cell_query_error
+                .as_ref()
+                .is_some_and(|error| error.code == SimErrorCode::StaleSnapshot || error.retryable)
+            {
+                self.last_cell_query_error = None;
+            }
             return;
         }
         // Throttle background `GetCell` refreshes while the world is running:
@@ -3482,6 +3721,35 @@ impl VitageneDesktop {
                     cx.stop_propagation();
                     return;
                 }
+                "left" => {
+                    let step = self.metrics().resize_step_logical();
+                    self.resize_inspector_by(step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "right" => {
+                    let step = self.metrics().resize_step_logical();
+                    self.resize_inspector_by(-step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.ui.focus.focused() == FocusRegion::Timeline {
+            match key {
+                "up" => {
+                    let step = self.metrics().resize_step_logical();
+                    self.resize_timeline_by(step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" => {
+                    let step = self.metrics().resize_step_logical();
+                    self.resize_timeline_by(-step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 _ => {}
             }
         }
@@ -3544,6 +3812,167 @@ impl VitageneDesktop {
     }
 
     // ----------------------------------------------------------------------
+    // Panel resize handles (drag + keyboard alternatives)
+    // ----------------------------------------------------------------------
+
+    fn start_panel_drag(
+        &mut self,
+        kind: PanelDragKind,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
+        self.ui.focus.set(match kind {
+            PanelDragKind::Inspector => FocusRegion::Inspector,
+            PanelDragKind::Timeline => FocusRegion::Timeline,
+        });
+        self.drag = None;
+        self.panel_drag = Some(PanelDragState {
+            kind,
+            start_x: event.position.x.as_f32(),
+            start_y: event.position.y.as_f32(),
+            start_inspector_width: self.ui.layout.inspector_width,
+            start_timeline_height: self.ui.layout.timeline_height,
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn on_inspector_resize_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_panel_drag(PanelDragKind::Inspector, event, window, cx);
+    }
+
+    fn on_timeline_resize_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_panel_drag(PanelDragKind::Timeline, event, window, cx);
+    }
+
+    fn on_root_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.panel_drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.panel_drag = None;
+            self.sync_ui_session_file();
+            cx.notify();
+            return;
+        }
+        let scale = self.metrics().factor().max(0.01);
+        match drag.kind {
+            PanelDragKind::Inspector => {
+                // Inspector sits on the right: dragging left widens it.
+                let delta = (event.position.x.as_f32() - drag.start_x) / scale;
+                self.ui
+                    .layout
+                    .set_inspector_width(drag.start_inspector_width - delta);
+            }
+            PanelDragKind::Timeline => {
+                // Timeline sits at the bottom: dragging up makes it taller.
+                let delta = (event.position.y.as_f32() - drag.start_y) / scale;
+                self.ui
+                    .layout
+                    .set_timeline_height(drag.start_timeline_height - delta);
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn finish_panel_drag(&mut self, cx: &mut Context<Self>) {
+        if self.panel_drag.take().is_some() {
+            self.sync_ui_session_file();
+            cx.notify();
+        }
+    }
+
+    fn on_root_mouse_up(
+        &mut self,
+        event: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button == MouseButton::Left && self.panel_drag.is_some() {
+            self.panel_drag = None;
+            self.sync_ui_session_file();
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    fn on_root_mouse_up_out(
+        &mut self,
+        event: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button == MouseButton::Left {
+            self.finish_panel_drag(cx);
+        }
+    }
+
+    /// Visible right-panel drag strip; also reachable via Inspector focus
+    /// with Left/Right arrow keys.
+    fn inspector_resize_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
+        let active = self
+            .panel_drag
+            .is_some_and(|drag| drag.kind == PanelDragKind::Inspector);
+        div()
+            .id("inspector-resize-handle")
+            .w(px(self.metrics().drag_handle_thickness()))
+            .h_full()
+            .flex_none()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .bg(rgb(if active { CYAN } else { LINE }))
+            .hover(|style| style.bg(rgb(CYAN)))
+            .aria_label(tr(lang, "layout.resize.inspector"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(Self::on_inspector_resize_mouse_down),
+            )
+    }
+
+    /// Visible timeline drag strip; also reachable via Timeline focus with
+    /// Up/Down arrow keys.
+    fn timeline_resize_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
+        let active = self
+            .panel_drag
+            .is_some_and(|drag| drag.kind == PanelDragKind::Timeline);
+        div()
+            .id("timeline-resize-handle")
+            .h(px(self.metrics().drag_handle_thickness()))
+            .w_full()
+            .flex_none()
+            .cursor(CursorStyle::ResizeUpDown)
+            .bg(rgb(if active { CYAN } else { LINE }))
+            .hover(|style| style.bg(rgb(CYAN)))
+            .aria_label(tr(lang, "layout.resize.timeline"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(Self::on_timeline_resize_mouse_down),
+            )
+    }
+
+    // ----------------------------------------------------------------------
     // Viewport input handlers (local coordinates, screen-space picking)
     // ----------------------------------------------------------------------
 
@@ -3602,6 +4031,9 @@ impl VitageneDesktop {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.panel_drag.is_some() {
+            return;
+        }
         let Some(local) = self.local_point(event.position) else {
             return;
         };
@@ -3915,7 +4347,7 @@ impl VitageneDesktop {
             .items_center()
             .justify_between()
             .gap_2()
-            .py(px(5.0))
+            .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
@@ -3948,7 +4380,7 @@ impl VitageneDesktop {
             .flex()
             .flex_col()
             .gap_1()
-            .py(px(5.0))
+            .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
@@ -3978,13 +4410,13 @@ impl VitageneDesktop {
             )
             .child(
                 div()
-                    .h(px(5.0))
+                    .h(scaled_rem(BASE_ENERGY_BAR_PX))
                     .w_full()
                     .rounded_full()
                     .bg(rgb(0x0E1F2C))
                     .child(
                         div()
-                            .h(px(5.0))
+                            .h(scaled_rem(BASE_ENERGY_BAR_PX))
                             .w(relative(bar_fraction.max(0.02)))
                             .rounded_full()
                             .bg(rgb(AMBER)),
@@ -4220,7 +4652,7 @@ impl VitageneDesktop {
             .map(|id| short_hex(&id.to_hex(), 8))
             .unwrap_or_else(|| "—".to_string());
         div()
-            .h(px(46.0))
+            .h(px(self.metrics().top_bar_height()))
             .flex_none()
             .flex()
             .items_center()
@@ -4316,7 +4748,7 @@ impl VitageneDesktop {
             )
     }
 
-    fn rail_button(label: &'static str, active: bool) -> impl IntoElement {
+    fn rail_button(label: &'static str, active: bool, metrics: UiMetrics) -> impl IntoElement {
         let (bg, border, fg) = if active {
             (rgb(0x0E2635), rgb(CYAN), rgb(CYAN))
         } else {
@@ -4324,7 +4756,7 @@ impl VitageneDesktop {
         };
 
         div()
-            .size(px(30.0))
+            .size(px(metrics.rail_button_size()))
             .flex()
             .justify_center()
             .items_center()
@@ -4338,10 +4770,11 @@ impl VitageneDesktop {
     }
 
     fn left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let button_size = self.metrics().rail_button_size();
         let genome_active = self.ui.overlay == Overlay::GenomeLab;
         let genome_button = div()
             .id("rail-genome-lab")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4364,7 +4797,7 @@ impl VitageneDesktop {
         let interventions_active = self.ui.overlay == Overlay::Interventions;
         let interventions_button = div()
             .id("rail-interventions")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4395,7 +4828,7 @@ impl VitageneDesktop {
         let checkpoints_active = self.ui.overlay == Overlay::Checkpoints;
         let checkpoints_button = div()
             .id("rail-checkpoints")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4426,7 +4859,7 @@ impl VitageneDesktop {
         let timeline_active = self.ui.overlay == Overlay::Timeline;
         let timeline_button = div()
             .id("rail-timeline")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4457,7 +4890,7 @@ impl VitageneDesktop {
         let world_browser_active = self.ui.overlay == Overlay::WorldBrowser;
         let world_browser_button = div()
             .id("rail-world-browser")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4488,7 +4921,7 @@ impl VitageneDesktop {
         let ai_activity_active = self.ui.overlay == Overlay::AiActivity;
         let ai_activity_button = div()
             .id("rail-ai-activity")
-            .size(px(30.0))
+            .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
@@ -4517,7 +4950,7 @@ impl VitageneDesktop {
             }))
             .child(tr(self.ui.language, "ai.rail"));
         div()
-            .w(px(52.0))
+            .w(px(self.metrics().left_rail_width()))
             .flex_none()
             .flex()
             .flex_col()
@@ -4527,19 +4960,21 @@ impl VitageneDesktop {
             .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(LINE))
-            .child(Self::rail_button("W", true))
+            .child(Self::rail_button("W", true, self.metrics()))
             .child(genome_button)
             .child(checkpoints_button)
             .child(timeline_button)
             .child(world_browser_button)
             .child(interventions_button)
             .child(ai_activity_button)
-            .child(Self::rail_button("L", false))
-            .child(Self::rail_button("S", false))
+            .child(Self::rail_button("L", false, self.metrics()))
+            .child(Self::rail_button("S", false, self.metrics()))
     }
 
     fn viewport_area(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.ui.language;
+        let metrics = self.metrics();
+        let inset = metrics.viewport_inset();
         let element = WorldViewport::new(
             Rc::clone(&self.shared),
             Arc::clone(&self.frames.previous_snapshot),
@@ -4574,8 +5009,8 @@ impl VitageneDesktop {
         };
         let mut top_left = Self::overlay_chip()
             .absolute()
-            .top(px(12.0))
-            .left(px(12.0))
+            .top(px(inset))
+            .left(px(inset))
             .flex()
             .flex_col()
             .gap_1()
@@ -4637,8 +5072,8 @@ impl VitageneDesktop {
         };
         let top_right = Self::overlay_chip()
             .absolute()
-            .top(px(12.0))
-            .right(px(12.0))
+            .top(px(inset))
+            .right(px(inset))
             .flex()
             .flex_col()
             .items_end()
@@ -4672,9 +5107,9 @@ impl VitageneDesktop {
 
         let bottom_left = Self::overlay_chip()
             .absolute()
-            .left(px(12.0))
-            .bottom(px(12.0))
-            .max_w(px(820.0))
+            .left(px(inset))
+            .bottom(px(inset))
+            .max_w(px(metrics.scaled(820.0)))
             .flex()
             .flex_col()
             .gap_1()
@@ -4704,8 +5139,8 @@ impl VitageneDesktop {
         let picking_unavailable = !hud.has_frame || hud.total_cells == 0;
         let mut bottom_right = Self::overlay_chip()
             .absolute()
-            .right(px(12.0))
-            .bottom(px(12.0))
+            .right(px(inset))
+            .bottom(px(inset))
             .border_color(hover_border)
             .text_xs()
             .text_color(if hud.hover.is_some() {
@@ -4721,9 +5156,9 @@ impl VitageneDesktop {
         let banner = hud.gap_banner.as_ref().map(|gap_text| {
             div()
                 .absolute()
-                .top(px(84.0))
-                .left(px(12.0))
-                .right(px(12.0))
+                .top(px(metrics.scaled(84.0)))
+                .left(px(inset))
+                .right(px(inset))
                 .flex()
                 .justify_center()
                 .child(
@@ -4798,7 +5233,14 @@ impl VitageneDesktop {
             .children(banner)
     }
 
-    fn timeline(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+    fn timeline(
+        &self,
+        hud: &Hud,
+        effective: EffectiveLayout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let metrics = self.metrics();
+        let timeline_height = effective.timeline_height.unwrap_or_default();
         let samples: Vec<&SummarySample> = self.summary_history.iter().collect();
         let peak = samples
             .iter()
@@ -4813,7 +5255,7 @@ impl VitageneDesktop {
             .w_full()
             .flex()
             .items_end()
-            .gap(px(2.0));
+            .gap(scaled_rem(2.0));
         if samples.is_empty() {
             chart = chart
                 .items_center()
@@ -4823,7 +5265,8 @@ impl VitageneDesktop {
         } else {
             for (index, sample) in samples.iter().enumerate() {
                 let ratio = (sample.cell_count as f32 / peak).clamp(0.0, 1.0);
-                let height = 6.0 + ratio * 62.0;
+                let height = metrics.timeline_chart_min_height()
+                    + ratio * metrics.timeline_chart_range_height();
                 let color = if index + 1 == bar_count {
                     rgb(CYAN)
                 } else if index % 2 == 0 {
@@ -4891,100 +5334,111 @@ impl VitageneDesktop {
 
         let lang = self.ui.language;
         div()
-            .h(px(self.ui.layout.timeline_height))
+            .h(px(timeline_height))
             .flex_none()
             .flex()
             .flex_col()
-            .gap_1()
-            .p_3()
-            .bg(rgb(PANEL))
-            .border_t_1()
-            .border_color(rgb(LINE))
+            .child(self.timeline_resize_handle(cx))
             .child(
                 div()
+                    .flex_1()
+                    .min_h(px(0.0))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_none()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .bg(rgb(PANEL))
+                    .border_t_1()
+                    .border_color(rgb(if self.ui.focus.focused() == FocusRegion::Timeline {
+                        CYAN
+                    } else {
+                        LINE
+                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_3()
+                            .justify_between()
+                            .flex_none()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(CYAN))
-                                    .child(tr(lang, "panel.timeline")),
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(CYAN))
+                                            .child(tr(lang, "panel.timeline")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(AMBER))
+                                            .child(tr(lang, "timeline.no_analytics")),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(AMBER))
-                                    .child(tr(lang, "timeline.no_analytics")),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Self::pill_button(
+                                            "play-toggle",
+                                            play_label,
+                                            running,
+                                            if running { TEAL } else { AMBER },
+                                            cx,
+                                            |this, _window, cx| this.toggle_play_inner(cx),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(metrics.state_dot_size()))
+                                                .rounded_full()
+                                                .bg(rgb(if running { TEAL } else { AMBER })),
+                                        ),
+                                    )
+                                    .child(Self::compact_button(
+                                        "step-one",
+                                        tr(lang, "timeline.step"),
+                                        false,
+                                        CYAN,
+                                        cx,
+                                        |this, _window, cx| this.step_ticks(1, cx),
+                                    )),
                             ),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap_2()
-                            .child(
-                                Self::pill_button(
-                                    "play-toggle",
-                                    play_label,
-                                    running,
-                                    if running { TEAL } else { AMBER },
-                                    cx,
-                                    |this, _window, cx| this.toggle_play_inner(cx),
-                                )
-                                .child(
-                                    div().size(px(6.0)).rounded_full().bg(rgb(if running {
-                                        TEAL
-                                    } else {
-                                        AMBER
-                                    })),
-                                ),
-                            )
-                            .child(Self::compact_button(
-                                "step-one",
-                                tr(lang, "timeline.step"),
-                                false,
-                                CYAN,
-                                cx,
-                                |this, _window, cx| this.step_ticks(1, cx),
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .flex_none()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
+                            .flex_none()
                             .child(
                                 div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .child(tr(lang, "timeline.speed")),
+                                    )
+                                    .children(speed_buttons),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
                                     .text_xs()
                                     .text_color(rgb(MUTED))
-                                    .child(tr(lang, "timeline.speed")),
-                            )
-                            .children(speed_buttons),
+                                    .child(summary_text),
+                            ),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(summary_text),
-                    ),
+                    .child(chart),
             )
-            .child(chart)
     }
 
     fn onboarding_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -5075,7 +5529,7 @@ impl VitageneDesktop {
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(16.0))
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(TEXT))
                     .child(tr(lang, step.body_key())),
             )
@@ -5096,7 +5550,12 @@ impl VitageneDesktop {
         Some(panel)
     }
 
-    fn center_column(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+    fn center_column(
+        &self,
+        hud: &Hud,
+        effective: EffectiveLayout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut column = div()
             .flex_1()
             .min_w(px(0.0))
@@ -5108,8 +5567,8 @@ impl VitageneDesktop {
         if let Some(banner) = self.onboarding_banner(cx) {
             column = column.child(banner);
         }
-        if !self.ui.layout.is_collapsed(PanelId::Timeline) {
-            column = column.child(self.timeline(hud, cx));
+        if effective.timeline_height.is_some() {
+            column = column.child(self.timeline(hud, effective, cx));
         }
         column
     }
@@ -5376,7 +5835,12 @@ impl VitageneDesktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().size(px(10.0)).rounded_sm().bg(palette_color))
+                    .child(
+                        div()
+                            .size(px(self.metrics().swatch_size()))
+                            .rounded_sm()
+                            .bg(palette_color),
+                    )
                     .child(
                         div()
                             .text_lg()
@@ -5516,7 +5980,7 @@ impl VitageneDesktop {
         let mut body = div().flex().flex_col().gap_2().child(
             div()
                 .text_xs()
-                .line_height(px(16.0))
+                .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                 .text_color(rgb(MUTED))
                 .child(mode.description()),
         );
@@ -5576,7 +6040,7 @@ impl VitageneDesktop {
                         .gap_2()
                         .child(
                             div()
-                                .size(px(10.0))
+                                .size(px(self.metrics().swatch_size()))
                                 .rounded_sm()
                                 .bg(rgb(style.color.to_rgb_hex())),
                         )
@@ -5750,7 +6214,7 @@ impl VitageneDesktop {
         if !hud.field_overlay.legends.is_empty() {
             let mut ramp = div()
                 .flex()
-                .h(px(6.0))
+                .h(scaled_rem(BASE_STATE_DOT_PX))
                 .w_full()
                 .rounded_full()
                 .overflow_hidden();
@@ -5779,7 +6243,7 @@ impl VitageneDesktop {
                         .child(
                             div()
                                 .text_xs()
-                                .line_height(px(16.0))
+                                .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                                 .text_color(rgb(MUTED))
                                 .child(legend.format_metadata()),
                         ),
@@ -5811,7 +6275,7 @@ impl VitageneDesktop {
         let mut body = div().flex().flex_col().gap_2().child(
             div()
                 .text_xs()
-                .line_height(px(16.0))
+                .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                 .text_color(rgb(MUTED))
                 .child(hud.bond_overlay.strain_note),
         );
@@ -5820,7 +6284,7 @@ impl VitageneDesktop {
             body = body.child(
                 div()
                     .text_xs()
-                    .line_height(px(16.0))
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(if available { TEAL } else { MUTED }))
                     .child(format!("{} {line}", if available { "✓" } else { "◇" })),
             );
@@ -6223,12 +6687,17 @@ impl VitageneDesktop {
         self.inspector_section_with_body(InspectorSection::Unavailable, summary, body, cx)
     }
 
-    fn inspector(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
+    fn inspector(
+        &self,
+        hud: &Hud,
+        effective: EffectiveLayout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let lang = self.ui.language;
         let focus_ring_visible = self.ui.focus.focused() == FocusRegion::Inspector;
         let mut panel = div()
             .id("inspector-panel")
-            .w(px(self.ui.layout.inspector_width))
+            .w(px(effective.inspector_width.unwrap_or_default()))
             .flex_none()
             .flex()
             .flex_col()
@@ -6403,7 +6872,7 @@ impl VitageneDesktop {
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(16.0))
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(MUTED))
                     .child(source_description),
             );
@@ -6472,8 +6941,18 @@ impl VitageneDesktop {
             self.stats.viewport_cpu_ms,
         );
         let focus = self.focus_indicator();
+        let metrics = self.metrics();
+        let lang = self.ui.language;
+        let layout_mode = tr(
+            lang,
+            if self.last_effective.compact {
+                "layout.mode.compact"
+            } else {
+                "layout.mode.standard"
+            },
+        );
         div()
-            .h(px(26.0))
+            .h(px(metrics.status_bar_height()))
             .flex_none()
             .flex()
             .items_center()
@@ -6518,6 +6997,21 @@ impl VitageneDesktop {
                                 "◎ {} {}",
                                 tr(self.ui.language, focus.region.label_key()),
                                 self.ui.language.code().to_ascii_uppercase()
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .text_color(rgb(TEXT))
+                            .child(format!(
+                                "{} {}% · {} {}",
+                                tr(lang, "settings.scale"),
+                                metrics.percent(),
+                                tr(lang, "layout.mode.label"),
+                                layout_mode
                             )),
                     ),
             )
@@ -6712,8 +7206,8 @@ impl VitageneDesktop {
         };
         let card = div()
             .w(relative(0.72))
-            .max_w(px(980.0))
-            .max_h(px(860.0))
+            .max_w(px(self.metrics().scaled(980.0)))
+            .max_h(px(self.metrics().scaled(860.0)))
             .flex()
             .flex_col()
             .gap_2()
@@ -6818,11 +7312,34 @@ impl VitageneDesktop {
             tr(lang, "onboarding.dismiss")
         };
         let scale = self.ui.visual.ui_scale_percent;
+        let effective = self.last_effective;
+        let inspector_text = match effective.inspector_width {
+            Some(width) => format!("{width:.0}px"),
+            None if self.ui.layout.is_collapsed(PanelId::Inspector) => {
+                tr(lang, "settings.panel_hidden").to_string()
+            }
+            None => tr(lang, "settings.panel_auto_hidden").to_string(),
+        };
+        let timeline_text = match effective.timeline_height {
+            Some(height) => format!("{height:.0}px"),
+            None if self.ui.layout.is_collapsed(PanelId::Timeline) => {
+                tr(lang, "settings.panel_hidden").to_string()
+            }
+            None => tr(lang, "settings.panel_auto_hidden").to_string(),
+        };
+        let layout_mode = tr(
+            lang,
+            if effective.compact {
+                "layout.mode.compact"
+            } else {
+                "layout.mode.standard"
+            },
+        );
         let card = div()
             .id("settings-overlay")
             .w(relative(0.76))
-            .max_w(px(1040.0))
-            .max_h(px(880.0))
+            .max_w(px(self.metrics().scaled(1040.0)))
+            .max_h(px(self.metrics().scaled(880.0)))
             .flex()
             .flex_col()
             .gap_3()
@@ -6914,6 +7431,7 @@ impl VitageneDesktop {
                                 cx,
                                 |this, _w, cx| {
                                     this.ui.onboarding.toggle();
+                                    this.sync_ui_session_file();
                                     cx.notify();
                                 },
                             ))
@@ -6958,9 +7476,20 @@ impl VitageneDesktop {
                                 |this, _w, cx| this.reset_layout(cx),
                             ))
                             .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                                "inspector {:.0}px · timeline {:.0}px",
-                                self.ui.layout.inspector_width, self.ui.layout.timeline_height
+                                "{}: {} · {} {} · {} {}",
+                                tr(lang, "layout.mode.label"),
+                                layout_mode,
+                                tr(lang, "settings.effective_inspector"),
+                                inspector_text,
+                                tr(lang, "settings.effective_timeline"),
+                                timeline_text,
                             ))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.layout_hint")),
                     ),
             )
             .child(
@@ -7001,11 +7530,7 @@ impl VitageneDesktop {
                                 false,
                                 CYAN,
                                 cx,
-                                |this, _w, cx| {
-                                    let next = this.ui.visual.ui_scale_percent.saturating_sub(25);
-                                    this.ui.visual.set_scale_percent(next);
-                                    cx.notify();
-                                },
+                                |this, _w, cx| this.adjust_ui_scale(-25, cx),
                             ))
                             .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
                                 "{} {}%",
@@ -7018,11 +7543,7 @@ impl VitageneDesktop {
                                 false,
                                 CYAN,
                                 cx,
-                                |this, _w, cx| {
-                                    let next = this.ui.visual.ui_scale_percent.saturating_add(25);
-                                    this.ui.visual.set_scale_percent(next);
-                                    cx.notify();
-                                },
+                                |this, _w, cx| this.adjust_ui_scale(25, cx),
                             )),
                     )
                     .child(
@@ -7037,6 +7558,32 @@ impl VitageneDesktop {
                             .text_color(rgb(MUTED))
                             .child(tr(lang, "settings.scale_help")),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(tr(lang, "settings.reset_session")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "settings.session_untouched")),
+                    )
+                    .child(Self::compact_button(
+                        "settings-session-reset",
+                        tr(lang, "settings.reset_session"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _w, cx| this.reset_ui_session(cx),
+                    )),
             )
             .child(
                 div()
@@ -7358,7 +7905,7 @@ impl VitageneDesktop {
                         .justify_between()
                         .gap_2()
                         .px_2()
-                        .py(px(3.0))
+                        .py(scaled_rem(3.0))
                         .rounded_sm()
                         .border_1()
                         .border_color(rgb(if active {
@@ -7389,7 +7936,7 @@ impl VitageneDesktop {
                                 .child(
                                     div()
                                         .px_2()
-                                        .py(px(2.0))
+                                        .py(scaled_rem(2.0))
                                         .rounded_sm()
                                         .border_1()
                                         .border_color(rgb(if error.is_some() {
@@ -7644,8 +8191,8 @@ impl VitageneDesktop {
         let card = div()
             .id("wizard-overlay")
             .w(relative(0.82))
-            .max_w(px(1120.0))
-            .max_h(px(880.0))
+            .max_w(px(self.metrics().scaled(1120.0)))
+            .max_h(px(self.metrics().scaled(880.0)))
             .flex()
             .flex_col()
             .gap_3()
@@ -7728,9 +8275,19 @@ impl Render for VitageneDesktop {
             });
         }
 
+        let metrics = self.metrics();
+        window.set_rem_size(px(metrics.rem_size_px()));
+        let viewport = window.viewport_size();
+        let effective = self
+            .ui
+            .effective_layout(viewport.width.as_f32(), viewport.height.as_f32());
+        self.last_effective = effective;
+        if self.panel_drag.is_none() {
+            self.sync_ui_session_file();
+        }
         let hud = self.hud();
         let overlay = self.overlay_view(cx);
-        let show_inspector = !self.ui.layout.is_collapsed(PanelId::Inspector);
+        let show_inspector = effective.inspector_width.is_some();
 
         let mut workspace = div()
             .flex_1()
@@ -7738,9 +8295,11 @@ impl Render for VitageneDesktop {
             .flex()
             .overflow_hidden()
             .child(self.left_rail(cx))
-            .child(self.center_column(&hud, cx));
+            .child(self.center_column(&hud, effective, cx));
         if show_inspector {
-            workspace = workspace.child(self.inspector(&hud, cx));
+            workspace = workspace
+                .child(self.inspector_resize_handle(cx))
+                .child(self.inspector(&hud, effective, cx));
         }
 
         let mut root = div()
@@ -7749,6 +8308,9 @@ impl Render for VitageneDesktop {
             .key_context("VitageneLab")
             .on_key_down(cx.listener(Self::on_root_key_down))
             .on_key_up(cx.listener(Self::on_root_key_up))
+            .on_mouse_move(cx.listener(Self::on_root_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up_out))
             .relative()
             .size_full()
             .flex()

@@ -585,7 +585,7 @@ impl VitageneDesktop {
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(16.0))
+                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "debugger.v2.energy_ledger_unavailable")),
             );

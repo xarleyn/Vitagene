@@ -1498,7 +1498,7 @@ fn hud_uses_live_energy_and_cached_genome_with_periodic_refresh_label() {
 }
 
 #[test]
-fn getcell_refresh_is_throttled_while_running_and_immediate_on_pause_step() {
+fn getcell_refresh_skips_while_running_and_is_immediate_on_pause_step() {
     let world = DemoWorld::new(8);
     with_desktop(8, |window| {
         window.update(|view, _, _| {
@@ -1520,41 +1520,65 @@ fn getcell_refresh_is_throttled_while_running_and_immediate_on_pause_step() {
             );
 
             for tick in 1..=90u64 {
-                let frame = inject_frame(view, &world, tick + 1, tick, tick, SimState::Running);
+                inject_frame(view, &world, tick + 1, tick, tick, SimState::Running);
                 view.maybe_query_cell_details(Instant::now());
-                if let Some(pending) = view.pending_cell_query.clone() {
-                    queried_ticks.push(pending.snapshot.tick);
-                    let cell = frame
-                        .cells
-                        .iter()
-                        .find(|cell| cell.cell_id == cell_id)
-                        .expect("cell present");
-                    let details = valid_cell_details(pending.snapshot.clone(), cell);
-                    view.handle_query_reply(
-                        QueryReply {
-                            request_id: pending.request_id,
-                            result: Ok(SimReplyResultV1::Cell(details)),
-                        },
-                        Instant::now(),
-                    );
-                }
+                assert!(
+                    view.pending_cell_query.is_none(),
+                    "running frames must not issue GetCell (it would race the host snapshot)"
+                );
+                assert!(view.pending_cell_query_retry.is_none());
+                assert!(view.last_cell_query_error.is_none());
             }
-            // 30 Hz running frames must not issue GetCell every tick: only the
-            // initial select (0) plus one refresh per 30-tick window.
-            assert_eq!(queried_ticks, vec![0, 30, 60, 90]);
-            for pair in queried_ticks.windows(2) {
-                assert!(pair[1] - pair[0] >= CELL_DETAILS_REFRESH_TICKS);
-            }
+            assert_eq!(queried_ticks, vec![0]);
 
-            // Paused and stepping frames fetch the exact snapshot immediately,
-            // even inside the running throttle window.
-            let paused = inject_frame(view, &world, 95, 91, 91, SimState::Paused);
+            // A racing GetCell reply from before Play that returns StaleSnapshot
+            // while the world is running is dropped silently (no retry banner,
+            // no inspector jitter).
+            let running_frame = inject_frame(view, &world, 95, 91, 91, SimState::Running);
+            view.pending_cell_query = Some(PendingCellQuery {
+                request_id: 777,
+                cell_id,
+                snapshot: SnapshotRefV1 {
+                    world_epoch: running_frame.world_epoch,
+                    branch_id: running_frame.branch_id,
+                    tick: 90,
+                    revision: 90,
+                    snapshot_token: None,
+                },
+                attempt: 1,
+            });
+            view.handle_query_reply(
+                QueryReply {
+                    request_id: 777,
+                    result: Err(SimErrorV1 {
+                        code: SimErrorCode::StaleSnapshot,
+                        retryable: true,
+                        detail: "snapshot does not match committed state".to_owned(),
+                    }),
+                },
+                Instant::now(),
+            );
+            assert!(view.pending_cell_query.is_none());
+            assert!(view.pending_cell_query_retry.is_none());
+            assert!(view.last_cell_query_error.is_none());
+            let hud = view.hud();
+            let selected = hud.selected.as_ref().expect("selection retained");
+            assert!(selected.query_error.is_none());
+            assert!(
+                selected
+                    .query_note
+                    .contains("periodic refresh pauses while running")
+            );
+            assert!(!selected.query_note.contains("GETCELL RETRY"));
+
+            // Paused and stepping frames fetch the exact snapshot immediately.
+            let paused = inject_frame(view, &world, 96, 92, 92, SimState::Paused);
             view.maybe_query_cell_details(Instant::now());
             let pending = view
                 .pending_cell_query
                 .clone()
                 .expect("paused frame queries immediately");
-            assert_eq!(pending.snapshot.tick, 91);
+            assert_eq!(pending.snapshot.tick, 92);
             let cell = paused
                 .cells
                 .iter()
@@ -1569,13 +1593,13 @@ fn getcell_refresh_is_throttled_while_running_and_immediate_on_pause_step() {
                 Instant::now(),
             );
 
-            let stepping = inject_frame(view, &world, 96, 92, 92, SimState::Stepping);
+            let stepping = inject_frame(view, &world, 97, 93, 93, SimState::Stepping);
             view.maybe_query_cell_details(Instant::now());
             let pending = view
                 .pending_cell_query
                 .clone()
                 .expect("step frame queries immediately");
-            assert_eq!(pending.snapshot.tick, 92);
+            assert_eq!(pending.snapshot.tick, 93);
             let cell = stepping
                 .cells
                 .iter()

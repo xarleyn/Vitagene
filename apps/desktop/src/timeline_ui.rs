@@ -463,7 +463,7 @@ impl VitageneDesktop {
             .items_center()
             .justify_between()
             .gap_2()
-            .py(px(2.0))
+            .py(scaled_rem(2.0))
             .child(
                 div()
                     .flex_none()
@@ -1599,7 +1599,7 @@ impl VitageneDesktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .max_h(px(180.0))
+                    .max_h(scaled_rem(180.0))
                     .overflow_y_scroll()
                     .children(cp_rows),
             );
@@ -1853,8 +1853,8 @@ impl VitageneDesktop {
         let card = div()
             .id("timeline-overlay")
             .w(relative(0.92))
-            .max_w(px(1420.0))
-            .max_h(px(920.0))
+            .max_w(scaled_rem(1420.0))
+            .max_h(scaled_rem(920.0))
             .flex()
             .flex_col()
             .gap_2()
