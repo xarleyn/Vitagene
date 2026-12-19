@@ -7,7 +7,7 @@
   "seed": 7,
   "ticks": 140,
   "hash_every": 20,
-  "state_hash": "1af0e1a47ea72fe6ea29ee80435326f33c8bb6302d3e8c84b60e077402b20217",
+  "state_hash": "ce3ab5383fc3f1fdc64f03c13a375bcadbc71d87aca4514858233997f360ef73",
   "genesis_digest": "9b67c9fc80844243a79c2aa7f895a4be42a264922414504ed942ef48ec2e870b",
   "final_summary": {
     "tick": 140,
@@ -65,12 +65,12 @@
     "division_attempts": 0,
     "division_rejections": 0,
     "mutation_events": 0,
-    "vm_ticks": 432,
-    "vm_instructions": 1288,
+    "vm_ticks": 408,
+    "vm_instructions": 1240,
     "vm_faults": 0,
     "metabolic_applied": 0,
-    "metabolic_rejected": 432,
-    "metabolic_deduplicated": 840,
+    "metabolic_rejected": 408,
+    "metabolic_deduplicated": 816,
     "unsupported_actions": 0,
     "chemistry_steps": 46,
     "metabolism_steps": 23,
@@ -102,6 +102,6 @@
     "interval_ticks": 20,
     "count": 7,
     "last_tick": 140,
-    "last_hash": "1af0e1a47ea72fe6ea29ee80435326f33c8bb6302d3e8c84b60e077402b20217"
+    "last_hash": "ce3ab5383fc3f1fdc64f03c13a375bcadbc71d87aca4514858233997f360ef73"
   }
 }

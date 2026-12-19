@@ -4,7 +4,7 @@
   "case": "g0_genesis_division",
   "seed": 42,
   "ticks": 120,
-  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
+  "state_hash": "841de8c922473cbd6fc4b84c609cacc55b59b65e4e4bbb969276efea4aaaf525",
   "genesis_digest": "6878a0ca571d609746f73fb3f8157f9a2db664942410ecdf855beb6697a946de",
   "genomes": [
     {
@@ -38,5 +38,5 @@
     100,
     120
   ],
-  "milestone_digest": "51c60ace94a1607cd504c5487be69d392301a40e507d21234546741e39930218"
+  "milestone_digest": "7ba5976ef71a4fd3ea524aa167a31fec0a82ffadecf4e42bf2bc43ef24e3ba4c"
 }

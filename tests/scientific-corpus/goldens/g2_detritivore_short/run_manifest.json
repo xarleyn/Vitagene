@@ -145,9 +145,9 @@
     "genomes": 1,
     "lineage_nodes": 1,
     "bonds": 0,
-    "free_energy_raw": 230736,
+    "free_energy_raw": 179536,
     "matter_total_raw": 73400320,
-    "heat_raw": 916144,
+    "heat_raw": 967344,
     "external_energy_input_raw": 0,
     "matter_residual_raw": 0,
     "energy_residual_raw": 0,
@@ -182,12 +182,12 @@
     "matter_initial_raw": 73400320,
     "matter_decay_sink_raw": 0,
     "matter_residual_raw": 0,
-    "cell_free_energy_raw": 230736,
+    "cell_free_energy_raw": 179536,
     "potential_raw": 13664256,
-    "energy_pool_raw": 13894992,
+    "energy_pool_raw": 13843792,
     "initial_energy_pool_raw": 14811136,
     "external_energy_input_raw": 0,
-    "heat_raw": 916144,
+    "heat_raw": 967344,
     "energy_residual_raw": 0,
     "balanced": true
   },
@@ -235,6 +235,6 @@
     "first_tick": 0,
     "last_tick": 0
   },
-  "state_hash": "2c73e75b2c08f0ae76970268a05a83a6235b6c999fdce594fb55a2422b721b4a",
+  "state_hash": "d5d4d2d5d372cff23e69435d4f26c370280ef67aac9e9f0c7f8440d1e39d3ff7",
   "genesis_digest": "363f18ca65ead7fa4641fd48d4971ffb814336b96a213b2ad141bedd83d24306"
 }

@@ -15,7 +15,7 @@
     "last_tick": 0
   },
   "hash_checks": {
-    "blake3": "0012dae3464d6fec287f4e42d72f6b8a5e50dfec3b3df323680699504a4287f8",
+    "blake3": "4f6d9d2e55ed5648fdc9f37cecd310f65f202d6626351f81a758af4782367556",
     "size_bytes": 3490,
     "interval_ticks": 20,
     "count": 30,
@@ -52,7 +52,7 @@
       600
     ],
     "last_tick": 600,
-    "last_hash": "64d835a3973893736f2b8cdf9a8e6bf89970c24a9df868c510de38bc5cdb04a6",
+    "last_hash": "f361d9342616afd35131c245cbb5a065254cddb1aa33d37ea99c23b1614edd77",
     "matches_manifest_state_hash": true
   }
 }

@@ -4,7 +4,7 @@
   "case": "g2_detritivore_short",
   "seed": 200,
   "ticks": 120,
-  "state_hash": "2c73e75b2c08f0ae76970268a05a83a6235b6c999fdce594fb55a2422b721b4a",
+  "state_hash": "d5d4d2d5d372cff23e69435d4f26c370280ef67aac9e9f0c7f8440d1e39d3ff7",
   "genesis_digest": "363f18ca65ead7fa4641fd48d4971ffb814336b96a213b2ad141bedd83d24306",
   "genomes": [
     {
@@ -38,5 +38,5 @@
     100,
     120
   ],
-  "milestone_digest": "9eef0a8eccf73e1ec606be125c5adc69e2b0579402e94f61d6b9fba6c37dd878"
+  "milestone_digest": "13394e9dfd81cdcf4735ba41724b1c3febacd58896ca7fb641b6a44e11980775"
 }

@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
+  "state_hash": "841de8c922473cbd6fc4b84c609cacc55b59b65e4e4bbb969276efea4aaaf525",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,
@@ -29,15 +29,15 @@
           "y_raw": 34551
         },
         "radius_raw": 78003,
-        "energy_raw": 245030,
+        "energy_raw": 242630,
         "energy_u": {
           "status": "available",
-          "value": 957,
+          "value": 947,
           "derived": true
         },
         "energy_e_q16": {
           "status": "available",
-          "value": 245030,
+          "value": 242630,
           "derived": true
         },
         "age_ticks": 120,

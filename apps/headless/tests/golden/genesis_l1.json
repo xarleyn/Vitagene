@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
+  "state_hash": "841de8c922473cbd6fc4b84c609cacc55b59b65e4e4bbb969276efea4aaaf525",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,
@@ -26,9 +26,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 243127,
-            "u": 949,
-            "e_q16": 243127
+            "raw": 240727,
+            "u": 940,
+            "e_q16": 240727
           },
           "derived": true
         },
@@ -56,9 +56,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 243507,
-            "u": 951,
-            "e_q16": 243507
+            "raw": 241107,
+            "u": 941,
+            "e_q16": 241107
           },
           "derived": true
         },
@@ -86,9 +86,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 242175,
-            "u": 945,
-            "e_q16": 242175
+            "raw": 239775,
+            "u": 936,
+            "e_q16": 239775
           },
           "derived": true
         },
@@ -116,9 +116,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 243761,
-            "u": 952,
-            "e_q16": 243761
+            "raw": 241361,
+            "u": 942,
+            "e_q16": 241361
           },
           "derived": true
         },

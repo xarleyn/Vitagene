@@ -4,7 +4,7 @@
   "case": "dark_starvation_extinction",
   "seed": 7,
   "ticks": 140,
-  "state_hash": "1af0e1a47ea72fe6ea29ee80435326f33c8bb6302d3e8c84b60e077402b20217",
+  "state_hash": "ce3ab5383fc3f1fdc64f03c13a375bcadbc71d87aca4514858233997f360ef73",
   "genesis_digest": "9b67c9fc80844243a79c2aa7f895a4be42a264922414504ed942ef48ec2e870b",
   "genomes": [
     {
@@ -39,5 +39,5 @@
     120,
     140
   ],
-  "milestone_digest": "89ae844a6b919dface1d3be097384453a3c68b860578cd8d458e5cb5a2b0e5d4"
+  "milestone_digest": "28f48e4d528ec313d11af19575515a09bcf60778ba3de520e02d7c6a3a785458"
 }

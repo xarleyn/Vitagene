@@ -7,7 +7,7 @@
     "seed": 200,
     "ticks": 120,
     "state_hash_algorithm": "blake3-256",
-    "state_hash": "2c73e75b2c08f0ae76970268a05a83a6235b6c999fdce594fb55a2422b721b4a"
+    "state_hash": "d5d4d2d5d372cff23e69435d4f26c370280ef67aac9e9f0c7f8440d1e39d3ff7"
   },
   "sample_interval_ticks": 60,
   "units": {
@@ -39,8 +39,8 @@
       "median_birth_depth_x2": 0,
       "p95_birth_depth_raw": 0,
       "max_birth_depth": 0,
-      "mean_energy_raw": 83482,
-      "median_energy_raw": 83482,
+      "mean_energy_raw": 80282,
+      "median_energy_raw": 80282,
       "mean_age_ticks": 60,
       "diversity_raw": 8192,
       "gini_simpson_raw": 0,
@@ -59,8 +59,8 @@
       "median_birth_depth_x2": 0,
       "p95_birth_depth_raw": 0,
       "max_birth_depth": 0,
-      "mean_energy_raw": 28842,
-      "median_energy_raw": 28842,
+      "mean_energy_raw": 22442,
+      "median_energy_raw": 22442,
       "mean_age_ticks": 120,
       "diversity_raw": 8192,
       "gini_simpson_raw": 0,

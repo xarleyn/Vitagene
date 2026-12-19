@@ -4,7 +4,7 @@
   "case": "s3_periodic_stress_audit_edge",
   "seed": 3000,
   "ticks": 600,
-  "state_hash": "64d835a3973893736f2b8cdf9a8e6bf89970c24a9df868c510de38bc5cdb04a6",
+  "state_hash": "f361d9342616afd35131c245cbb5a065254cddb1aa33d37ea99c23b1614edd77",
   "genesis_digest": "f74582b4aa4b17d3298d7154c8c77788cbe51d6d2d701061fc7db7727c606d72",
   "genomes": [
     {
@@ -19,16 +19,16 @@
   "lineage": {
     "lineage_nodes": 1,
     "genomes": 1,
-    "births": 79,
+    "births": 84,
     "deaths": 0,
-    "last_birth_tick": 424,
+    "last_birth_tick": 430,
     "max_birth_depth": 5,
-    "median_birth_depth_raw": 131072,
+    "median_birth_depth_raw": 196608,
     "mutation_events": 0,
-    "replication_starts": 124,
-    "division_attempts": 3950
+    "replication_starts": 126,
+    "division_attempts": 3402
   },
-  "lineage_digest": "23d3d10b0c4b5c46b5129925d1e4bd0f1db8404d7273a3f45aa3be11913dafb8",
+  "lineage_digest": "002c979f833fa55d8ae856b0ef619231aa740aa34c111545b074a8dce3b9ae16",
   "milestone_count": 30,
   "milestone_ticks": [
     20,
@@ -62,5 +62,5 @@
     580,
     600
   ],
-  "milestone_digest": "4973426091a81fe0ef4b98b7de866773ea45ed1ac3899b842f851cb1617b24d8"
+  "milestone_digest": "f941ea838a3c13b00072fe242916a07a69b9ec3bf97e3514a8f5c2919e7801f9"
 }
