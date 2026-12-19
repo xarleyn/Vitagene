@@ -837,3 +837,15 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   `dotnet run --file scripts/check-doc-links.cs`; подробности и ограничения — в
   [`crates/vitagene-ui-leaderboard/README.md`](../crates/vitagene-ui-leaderboard/README.md)
   и [`apps/desktop/README.md`](../apps/desktop/README.md).
+
+## 6.12. Событийные VFX-анимации (ADR-0025)
+
+Нормативная спецификация — [18-cell-vfx-animations.md](18-cell-vfx-animations.md),
+решение — [ADR-0025](adr/0025-event-driven-cell-vfx.md). Анимации строятся
+только по эфемерным событиям ядра (контактная атака `PUNCTURE`/`DIGEST`, урон,
+смерть, `CellTransfer` по bond, нейронные импульсы/порог/пластичность и
+broadcast-`EMIT`) и не влияют на `state_hash`, RNG, checkpoint и replay.
+`FrameCellV1.visual_flags` остаётся fallback; `TRANSFER` показывает только
+`N/F/B/M/D/X` (сырой `energy_raw` по связи не передаётся). Обязательны
+не-цветовые глифы/подписи, LOD/бюджет активных эффектов, статичные маркеры в
+reduced motion и сброс незавершённых эффектов на паузе/разрыве/restore/fork.
