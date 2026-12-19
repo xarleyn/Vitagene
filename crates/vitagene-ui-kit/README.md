@@ -101,6 +101,25 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
   (10 000 строк — bounded число строк за кадр). Таблице нужна ограниченная
   высота (например `.h(px(320.0))` или `.flex_1().min_h_0()`).
 
+## Правила UI (VIT-200)
+
+1. **Truncate + Tooltip.** Любой текст в списке, таблице, строке или бейдже
+   фиксированной/адаптивной ширины должен иметь `min_w(0)` +
+   `overflow_hidden` + `text_ellipsis()`/`truncate` и полный текст в
+   тултипе/`aria_description`. Используйте `TruncatedText`, `KeyValueRow`,
+   `Tooltip` и `DataTable`; не допускайте вылезания текста за карточку,
+   строку или панель (актуально для Command Palette VIT-195, Inspector
+   VIT-196…199, шапки/рейла VIT-193/194, Leaderboard VIT-168…172, Genome Lab
+   VIT-174…179).
+2. **Primary vs Meta/Debug.** В Game View (VIT-192) на экране только Primary:
+   контрастный основной текст (`theme.colors.text`) и главные действия.
+   Вторичные подписи — `Meta` (`theme.colors.muted`) либо под
+   hover/focus-тултипом/Details. Технические детали — `Debug` (source/protocol
+   labels, LOD/α/CPU ms, GetCell/GetCellVm, gaps/unavailable, внутренние имена
+   операций) — показываются только в Dev Mode (F3) или в раскрываемых
+   технических Details; они не смешиваются с Primary без иерархии. Полный
+   текст остаётся доступным через a11y и tooltip.
+
 ## Пример
 
 ```rust
