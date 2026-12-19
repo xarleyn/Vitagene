@@ -1,0 +1,43 @@
+{
+  "schema": "vitagene.scientific-corpus.lineage-digest",
+  "schema_version": 1,
+  "case": "dark_starvation_extinction",
+  "seed": 7,
+  "ticks": 140,
+  "state_hash": "628ba9e39a3e43a5596d1b39612bf2934afdf4159fd99efec80f62a7671df798",
+  "genesis_digest": "9b67c9fc80844243a79c2aa7f895a4be42a264922414504ed942ef48ec2e870b",
+  "genomes": [
+    {
+      "role": "founder",
+      "path": "genomes/reference/g0_phototroph.asm",
+      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
+      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "instructions": 7,
+      "genes": 3
+    }
+  ],
+  "lineage": {
+    "lineage_nodes": 1,
+    "genomes": 1,
+    "births": 0,
+    "deaths": 8,
+    "last_birth_tick": null,
+    "max_birth_depth": null,
+    "median_birth_depth_raw": null,
+    "mutation_events": 0,
+    "replication_starts": 0,
+    "division_attempts": 0
+  },
+  "lineage_digest": "be0f2f175c87912046d4e1544232d14c6e150bdc228aba90d5db6370141b212c",
+  "milestone_count": 7,
+  "milestone_ticks": [
+    20,
+    40,
+    60,
+    80,
+    100,
+    120,
+    140
+  ],
+  "milestone_digest": "0f485a5915d5e13e0af015d18906ad0f080f83a055602a8c10cab98070cc88b2"
+}

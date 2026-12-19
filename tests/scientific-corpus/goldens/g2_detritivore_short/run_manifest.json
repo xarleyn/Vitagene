@@ -1,0 +1,240 @@
+{
+  "schema": "vitagene.run-manifest",
+  "schema_version": 1,
+  "engine": {
+    "name": "vitagene-headless",
+    "version": "0.1.0",
+    "isa_version": 1,
+    "genome_format_version": 1,
+    "ruleset_version": 1,
+    "protocol_schema_version": 1,
+    "sim_protocol": "sim-protocol-v1",
+    "state_hash_algorithm": "blake3-256",
+    "rng_algorithm": "pcg32-xsh-rr-64-32",
+    "rng_version": 1
+  },
+  "scenario": {
+    "name": "g2_detritivore_short",
+    "schema_version": 1,
+    "path": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
+    "description": "Short G2 detritivore run on uniform detritus with no light or mineral nutrients; exercises ABSORB/DIGEST and basal decay.",
+    "seeds_planned": [],
+    "summary_every": 0
+  },
+  "seed": 200,
+  "ticks": 120,
+  "world": {
+    "width_cells": 32,
+    "height_cells": 32,
+    "cell_size_q16": 65536,
+    "chunk_size": 16,
+    "spatial_cell_size_q16": 65536,
+    "boundary": "toroidal",
+    "initial_cells": 8,
+    "max_cells": 128,
+    "initial_spacing_q16": 262144,
+    "light": {
+      "uniform_q16": 0,
+      "gradient_per_cell_q16": 0
+    },
+    "nutrients": {
+      "uniform_q16": 0
+    },
+    "toxins_q16": 0,
+    "temperature_q16": 0,
+    "initial_fuel_raw_per_cell": 0,
+    "initial_detritus_raw_per_cell": 65536,
+    "founder_positions_q16": [
+      {
+        "x_q16": 786432,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1310720
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1310720
+      }
+    ],
+    "abiotic": {
+      "decomposition_rate_q16": 0,
+      "oxygen_q16": 0,
+      "carbon_dioxide_q16": 0,
+      "temperature": {
+        "reference_q16": 0,
+        "safe_min_q16": -65536,
+        "safe_max_q16": 65536,
+        "reaction_min_factor_q16": 32768,
+        "maintenance_slope_q16": 32768,
+        "thermal_damage_per_span_raw": 512
+      }
+    },
+    "chemistry": {
+      "diffusion_rates_q16": [
+        4096,
+        8192,
+        0,
+        4096,
+        0,
+        0,
+        16384
+      ],
+      "decay_rates_q16": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16384
+      ],
+      "advection_strength_q16": 0
+    },
+    "cadence": {
+      "base_hz": 60,
+      "environment_hz": 20,
+      "perception_hz": 30,
+      "genevm_hz": 30,
+      "metabolism_hz": 10,
+      "physics_hz": 60,
+      "evolution_hz": 30,
+      "statistics_hz": 1
+    },
+    "mutation": {
+      "enabled": false,
+      "rate_ppm": 0
+    }
+  },
+  "genomes": [
+    {
+      "role": "founder",
+      "path": "genomes/reference/g2_detritivore.asm",
+      "source_blake3": "c5ad00a2975fb44b6335ae4810616bb5b10ccb2fe31caae50b60ee3239b53059",
+      "canonical_blake3": "00f6c215a86c142ed522c552e7e2904bd57610cfaa75227943187a1a9c3fef48",
+      "instructions": 4,
+      "genes": 2
+    }
+  ],
+  "final_summary": {
+    "tick": 120,
+    "live_cells": 8,
+    "births": 0,
+    "deaths": 0,
+    "genomes": 1,
+    "lineage_nodes": 1,
+    "bonds": 0,
+    "free_energy_raw": 260096,
+    "matter_total_raw": 73400320,
+    "heat_raw": 886784,
+    "external_energy_input_raw": 0,
+    "matter_residual_raw": 0,
+    "energy_residual_raw": 0,
+    "balanced": true,
+    "last_birth_tick": null,
+    "median_birth_depth_raw": 0,
+    "max_birth_depth": 0,
+    "bounds": {
+      "min_x_raw": 720896,
+      "min_y_raw": 720896,
+      "max_x_raw": 1376256,
+      "max_y_raw": 1376256,
+      "max_radius_raw": 65536
+    }
+  },
+  "audit": {
+    "tick": 120,
+    "live_cells": 8,
+    "matter_by_resource": [
+      524288,
+      0,
+      4194304,
+      2097152,
+      66584576,
+      0
+    ],
+    "matter_cells_raw": 6291456,
+    "matter_fields_raw": 524288,
+    "matter_organic_raw": 66584576,
+    "matter_detritus_pool_raw": 66584576,
+    "matter_total_raw": 73400320,
+    "matter_initial_raw": 73400320,
+    "matter_decay_sink_raw": 0,
+    "matter_residual_raw": 0,
+    "cell_free_energy_raw": 260096,
+    "potential_raw": 13664256,
+    "energy_pool_raw": 13924352,
+    "initial_energy_pool_raw": 14811136,
+    "external_energy_input_raw": 0,
+    "heat_raw": 886784,
+    "energy_residual_raw": 0,
+    "balanced": true
+  },
+  "counters": {
+    "ticks_stepped": 120,
+    "births": 0,
+    "deaths": 0,
+    "replication_starts": 0,
+    "replication_rejections": 0,
+    "division_attempts": 0,
+    "division_rejections": 0,
+    "mutation_events": 0,
+    "last_birth_tick": null,
+    "last_death_tick": null,
+    "vm_ticks": 480,
+    "vm_instructions": 976,
+    "vm_faults": 0,
+    "vm_energy_spent_raw": 624640,
+    "action_envelopes": 968,
+    "action_rejected": 0,
+    "replication_energy_spent_raw": 0,
+    "division_energy_spent_raw": 0,
+    "maintenance_paid_raw": 245760,
+    "metabolic_applied": 16,
+    "metabolic_rejected": 304,
+    "metabolic_deduplicated": 640,
+    "unsupported_actions": 0,
+    "chemistry_steps": 40,
+    "metabolism_steps": 20,
+    "evolution_steps": 60,
+    "physics_steps": 120,
+    "stats_samples": 2,
+    "physics_heat_raw": 0
+  },
+  "replay": {
+    "total_records": 1,
+    "sealed_segments": 0,
+    "active_records": 1,
+    "sealed_bytes": 0,
+    "active_bytes": 64,
+    "cursor": 0,
+    "next_seq": 1,
+    "first_seq": 0,
+    "last_seq": 0,
+    "first_tick": 0,
+    "last_tick": 0
+  },
+  "state_hash": "bf7dd9050551c6451d6429d955f191932a8efc685dc39a75b602d5c9cf30494f",
+  "genesis_digest": "363f18ca65ead7fa4641fd48d4971ffb814336b96a213b2ad141bedd83d24306"
+}

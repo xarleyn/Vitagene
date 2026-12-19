@@ -1,0 +1,45 @@
+{
+  "schema": "vitagene.scientific-corpus.lineage-digest",
+  "schema_version": 1,
+  "case": "s2_patchy_audit_edge",
+  "seed": 2000,
+  "ticks": 180,
+  "state_hash": "93ea5aa5968d61f9a5c4f8212396a75f96105f88c4de3c145f7dadcef0720603",
+  "genesis_digest": "afaf4cd2a9a7dbb6e49bb32f1d46ea8efa74afa0fe3bc28b6b6c4af53e282d0f",
+  "genomes": [
+    {
+      "role": "founder",
+      "path": "genomes/reference/g0_phototroph.asm",
+      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
+      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "instructions": 7,
+      "genes": 3
+    }
+  ],
+  "lineage": {
+    "lineage_nodes": 1,
+    "genomes": 1,
+    "births": 10,
+    "deaths": 0,
+    "last_birth_tick": 176,
+    "max_birth_depth": 2,
+    "median_birth_depth_raw": 65536,
+    "mutation_events": 0,
+    "replication_starts": 11,
+    "division_attempts": 13
+  },
+  "lineage_digest": "d22a9e1fc22542c66575593519c3d2aded9490d734cc43ddfd83fee9d28c755b",
+  "milestone_count": 9,
+  "milestone_ticks": [
+    20,
+    40,
+    60,
+    80,
+    100,
+    120,
+    140,
+    160,
+    180
+  ],
+  "milestone_digest": "390abf4e8b0c05c133c5c47639f3bd66852623f69f2c39443fd182f2439315f8"
+}

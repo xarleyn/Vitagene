@@ -1,0 +1,246 @@
+{
+  "schema": "vitagene.run-manifest",
+  "schema_version": 1,
+  "engine": {
+    "name": "vitagene-headless",
+    "version": "0.1.0",
+    "isa_version": 1,
+    "genome_format_version": 1,
+    "ruleset_version": 2,
+    "protocol_schema_version": 1,
+    "sim_protocol": "sim-protocol-v1",
+    "state_hash_algorithm": "blake3-256",
+    "rng_algorithm": "pcg32-xsh-rr-64-32",
+    "rng_version": 1
+  },
+  "scenario": {
+    "name": "s3_periodic_audit_edge",
+    "schema_version": 1,
+    "path": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
+    "description": "VIT-100 S3 periodic-light-stress audit-edge regression: 600-tick cycle, 480 bright / 120 dark, 32x32 world, 8 founders, cap 128, seed 3000.",
+    "seeds_planned": [],
+    "summary_every": 0
+  },
+  "seed": 3000,
+  "ticks": 600,
+  "world": {
+    "width_cells": 32,
+    "height_cells": 32,
+    "cell_size_q16": 65536,
+    "chunk_size": 16,
+    "spatial_cell_size_q16": 65536,
+    "boundary": "toroidal",
+    "initial_cells": 8,
+    "max_cells": 128,
+    "initial_spacing_q16": 262144,
+    "light": {
+      "uniform_q16": 0,
+      "gradient_per_cell_q16": 0,
+      "cycle": {
+        "period_ticks": 600,
+        "on_ticks": 480,
+        "on_level_q16": 65536,
+        "off_level_q16": 0
+      }
+    },
+    "nutrients": {
+      "uniform_q16": 1572864
+    },
+    "toxins_q16": 0,
+    "temperature_q16": 0,
+    "initial_fuel_raw_per_cell": 0,
+    "initial_detritus_raw_per_cell": 0,
+    "founder_positions_q16": [
+      {
+        "x_q16": 786432,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1310720
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1310720
+      }
+    ],
+    "abiotic": {
+      "decomposition_rate_q16": 0,
+      "oxygen_q16": 0,
+      "carbon_dioxide_q16": 0,
+      "temperature": {
+        "reference_q16": 0,
+        "safe_min_q16": -65536,
+        "safe_max_q16": 65536,
+        "reaction_min_factor_q16": 32768,
+        "maintenance_slope_q16": 32768,
+        "thermal_damage_per_span_raw": 512
+      }
+    },
+    "chemistry": {
+      "diffusion_rates_q16": [
+        4096,
+        8192,
+        0,
+        4096,
+        0,
+        0,
+        16384
+      ],
+      "decay_rates_q16": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16384
+      ],
+      "advection_strength_q16": 0
+    },
+    "cadence": {
+      "base_hz": 60,
+      "environment_hz": 20,
+      "perception_hz": 30,
+      "genevm_hz": 30,
+      "metabolism_hz": 10,
+      "physics_hz": 60,
+      "evolution_hz": 30,
+      "statistics_hz": 1
+    },
+    "mutation": {
+      "enabled": false,
+      "rate_ppm": 0
+    }
+  },
+  "genomes": [
+    {
+      "role": "founder",
+      "path": "genomes/reference/g0_phototroph.asm",
+      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
+      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "instructions": 7,
+      "genes": 3
+    }
+  ],
+  "final_summary": {
+    "tick": 600,
+    "live_cells": 90,
+    "births": 82,
+    "deaths": 0,
+    "genomes": 1,
+    "lineage_nodes": 1,
+    "bonds": 0,
+    "free_energy_raw": 24772096,
+    "matter_total_raw": 1616904192,
+    "heat_raw": 63349248,
+    "external_energy_input_raw": 123543552,
+    "matter_residual_raw": 0,
+    "energy_residual_raw": 0,
+    "balanced": true,
+    "last_birth_tick": 412,
+    "median_birth_depth_raw": 196608,
+    "max_birth_depth": 5,
+    "bounds": {
+      "min_x_raw": -14160,
+      "min_y_raw": -61764,
+      "max_x_raw": 2128649,
+      "max_y_raw": 2022126,
+      "max_radius_raw": 92681
+    }
+  },
+  "audit": {
+    "tick": 600,
+    "live_cells": 90,
+    "matter_by_resource": [
+      1430913024,
+      44433408,
+      94371840,
+      47185920,
+      0,
+      0
+    ],
+    "matter_cells_raw": 185991168,
+    "matter_fields_raw": 1430913024,
+    "matter_organic_raw": 0,
+    "matter_detritus_pool_raw": 0,
+    "matter_total_raw": 1616904192,
+    "matter_initial_raw": 1616904192,
+    "matter_decay_sink_raw": 0,
+    "matter_residual_raw": 0,
+    "cell_free_energy_raw": 24772096,
+    "potential_raw": 37650432,
+    "energy_pool_raw": 62422528,
+    "initial_energy_pool_raw": 2228224,
+    "external_energy_input_raw": 123543552,
+    "heat_raw": 63349248,
+    "energy_residual_raw": 0,
+    "balanced": true
+  },
+  "counters": {
+    "ticks_stepped": 600,
+    "births": 82,
+    "deaths": 0,
+    "replication_starts": 124,
+    "replication_rejections": 3989,
+    "division_attempts": 3823,
+    "division_rejections": 3741,
+    "mutation_events": 0,
+    "last_birth_tick": 412,
+    "last_death_tick": null,
+    "vm_ticks": 15055,
+    "vm_instructions": 53571,
+    "vm_faults": 0,
+    "vm_energy_spent_raw": 32358400,
+    "action_envelopes": 53481,
+    "action_rejected": 290,
+    "replication_energy_spent_raw": 2253824,
+    "division_energy_spent_raw": 1343488,
+    "maintenance_paid_raw": 7708160,
+    "metabolic_applied": 4806,
+    "metabolic_rejected": 10341,
+    "metabolic_deduplicated": 30018,
+    "unsupported_actions": 0,
+    "chemistry_steps": 200,
+    "metabolism_steps": 100,
+    "evolution_steps": 300,
+    "physics_steps": 600,
+    "stats_samples": 10,
+    "physics_heat_raw": 44517222
+  },
+  "replay": {
+    "total_records": 1,
+    "sealed_segments": 0,
+    "active_records": 1,
+    "sealed_bytes": 0,
+    "active_bytes": 64,
+    "cursor": 0,
+    "next_seq": 1,
+    "first_seq": 0,
+    "last_seq": 0,
+    "first_tick": 0,
+    "last_tick": 0
+  },
+  "state_hash": "9cdc2d2fe4a06da33b3adc6aea93673a97faf1c11ed3f3644c964415dbac0f97",
+  "genesis_digest": "9102cb455db8cbc26cb2ec4d9d138539fe78742c58f9a26cb596661e1e8e9a91"
+}

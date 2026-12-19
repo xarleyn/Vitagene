@@ -1,0 +1,29 @@
+{
+  "name": "s3_periodic_audit_edge",
+  "description": "VIT-100 S3 periodic-light-stress audit-edge regression: 600-tick cycle, 480 bright / 120 dark, 32x32 world, 8 founders, cap 128, seed 3000.",
+  "seed": 3000,
+  "ticks": 600,
+  "initial_cells": 8,
+  "max_cells": 128,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 262144,
+  "light_q16": 0,
+  "light_gradient_q16": 0,
+  "light_cycle": {
+    "period_ticks": 600,
+    "on_ticks": 480,
+    "on_level_q16": 65536,
+    "off_level_q16": 0
+  },
+  "nutrients_q16": 1572864,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 0
+}

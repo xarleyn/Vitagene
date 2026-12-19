@@ -1,0 +1,31 @@
+{
+  "schema": "vitagene.scientific-corpus.replay-hash-digest",
+  "schema_version": 1,
+  "case": "s1_light_gradient_short",
+  "seed": 1000,
+  "ticks": 60,
+  "replay": {
+    "blake3": "662e683893961a455036f8c61c484b24c9e7e3776c023458f706a11dd2ef196e",
+    "size_bytes": 564,
+    "total_records": 1,
+    "sealed_segments": 0,
+    "cursor": 0,
+    "next_seq": 1,
+    "first_tick": 0,
+    "last_tick": 0
+  },
+  "hash_checks": {
+    "blake3": "2a15d130901dcbca58baa2db181e982a7694aa842e323559440654625fea09a0",
+    "size_bytes": 440,
+    "interval_ticks": 20,
+    "count": 3,
+    "ticks": [
+      20,
+      40,
+      60
+    ],
+    "last_tick": 60,
+    "last_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac",
+    "matches_manifest_state_hash": true
+  }
+}

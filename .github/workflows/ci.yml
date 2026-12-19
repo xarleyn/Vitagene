@@ -123,6 +123,23 @@ jobs:
           diff -ru "$linux_dir" "$windows_dir"
           echo "Determinism reports are byte-identical on Windows and Linux."
 
+  scientific-corpus:
+    name: Scientific corpus goldens (bounded)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build headless CLI
+        run: cargo build --locked -p vitagene-headless
+      - name: Corpus checker self-test
+        run: dotnet run --file scripts/check-scientific-corpus.cs -- --self-test
+      - name: Check scientific corpus goldens
+        run: dotnet run --file scripts/check-scientific-corpus.cs -- --binary target/debug/vitagene-headless
+
   docs-links:
     name: Documentation links
     runs-on: ubuntu-latest

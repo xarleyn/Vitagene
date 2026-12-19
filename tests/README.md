@@ -61,6 +61,78 @@ dotnet run --file scripts/check-determinism.cs -- --repeats 3 --out-dir determin
 `determinism-compare` сравнивает их побайтово (`diff -ru`). Локально скрипт
 поддерживает `--self-test`, `--binary <path>`, `--root <path>` и `--help`.
 
+### Научный корпус (scientific corpus, VIT-99)
+
+Каталог [`tests/scientific-corpus/`](scientific-corpus/) фиксирует
+компактные golden-кейсы для `vitagene-headless`: `corpus.json` (схема, версии
+engine/ISA/протокола/манифеста/metrics/replay/hash-checks, seeds, входные
+сценарии/геномы с BLAKE3 и список кейсов), `hashes.blake3` (BLAKE3-индекс всех
+golden-файлов) и `goldens/<case-id>/`.
+
+```sh
+cargo build --locked -p vitagene-headless
+dotnet run --file scripts/check-scientific-corpus.cs -- --self-test
+dotnet run --file scripts/check-scientific-corpus.cs
+# Windows, явный бинарник:
+dotnet run --file scripts/check-scientific-corpus.cs -- --binary target/debug/vitagene-headless.exe
+# Явное локальное обновление golden (запрещено в CI):
+dotnet run --file scripts/check-scientific-corpus.cs -- --update
+```
+
+Проверка по умолчанию запускает каждый кейс в чистом временном каталоге из
+корня репозитория с repo-relative входами (`--scenario`, `--genome`,
+`--seed`, `--ticks`, `--no-timing`, `--hash-every 20`), сверяет артефакты
+побайтово с golden без допусков и печатает первое расхождение
+(файл/поле/тик/expected/actual), а затем удаляет временные файлы. Бюджет:
+9 кейсов, измерено ~4–7 с debug single-thread (включая запуск `dotnet run`)
+на текущем ПК (лимит корпуса ≤60 с; долгие 36k-прогоны и бенчмарки не входят).
+Скрипт также проверяет версии
+индекса, BLAKE3 входов и golden-артефактов, отсутствие unindexed
+сценариев/seeds/файлов и сверяет собственную реализацию BLAKE3 с
+`--artifacts-out` headless.
+
+| Кейс | Что покрывает | Входы (seed, ticks) |
+| --- | --- | --- |
+| `g0_genesis_division` | G0 genesis/division: 8 → 16 клеток, 8 рождений | `scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
+| `dark_starvation_extinction` | тьма/голодание → вымирание 8 клеток, аудит закрыт | `scenarios/dark_starvation.json`, G0, seed 7, 140 |
+| `g1_dark_response_s1_short` | G1 dark-response на коротком S1-градиенте 32×32 | `scenarios/s1_light_gradient_g1.json`, G1, seed 1000, 60 |
+| `g2_detritivore_short` | G2 детритофаг на равномерном детрите | `inputs/g2_detritivore_short.json`, G2, seed 200, 120 |
+| `s1_light_gradient_short` | короткий S1-градиент света G0, 32×32 | `scenarios/s1_light_gradient.json`, G0, seed 1000, 60 |
+| `s2_patchy_audit_edge` | S2 audit-edge: пятнистые нутриенты, cap 128 | `inputs/s2_patchy_audit_edge.json`, G0, seed 2000, 180 |
+| `s3_periodic_stress_audit_edge` | S3 audit-edge: цикл света 600/480, cap 128 | `inputs/s3_periodic_stress_audit_edge.json`, G0, seed 3000, 600 |
+| `prom512_audit_edge` | VIT-76/100 prom512: порог промотора 512u, тик 2143+ | `inputs/prom512_audit_edge.json`, `inputs/g0_prom512.asm`, seed 42, 2200 |
+| `g0_checkpoint_restore_continuation` | checkpoint на тике 60 → restore/verify → replay до тика 120 | `scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
+
+На кейс пишутся `run_manifest.json` (канонический `vitagene.run-manifest` v1 с
+`--no-timing`), `metrics.json` (сырой канонический `vitagene.metrics-series` v1
+из `--metrics-out`, без конвертации fixed-point), `summary.json` (сводка
+финального состояния/аудита/счётчиков/метрик), `lineage_digest.json`
+(genome/lineage поля и digest милестоунов по hash-check тикам),
+`replay_hash_digest.json` (BLAKE3/размеры/счётчики replay JSONL и hash-checks);
+для checkpoint-кейса дополнительно `checkpoint_roundtrip.json` (детерминированные
+`checkpoint_id`, `manifest_state_hash`, `state_hash` до/после restore и
+continuation, статус `--verify-artifacts` и replay-совместимость; сам бинарный
+checkpoint-репозиторий не коммитится).
+
+Нормализация манифеста (единственное вмешательство в данные headless):
+`scenario.path` и `genomes[*].path` лексически приводятся к repo-relative
+forward-slash пути (`\` → `/`, удаление `.` и свёртка `..` от корня репозитория;
+абсолютные пути и выход за корень отклоняются). Остальные поля не меняются;
+JSON переписывается канонически (2 пробела, LF, порядок ключей сохраняется,
+завершающий перевод строки). Блок `runtime` не допускается: `--no-timing`
+обязателен, а его появление — ошибка, а не молчаливое удаление. Timing-поля,
+абсолютные workspace/temp-пути и tolerances в golden не попадают.
+
+Политика обновления: `--update` — только явное локальное действие для
+осознанного изменения поведения/формата; в CI (`CI`, `GITHUB_ACTIONS`,
+`GITLAB_CI`, `TF_BUILD`) скрипт отказывает с кодом 2. Обновление сначала
+полностью прогоняет все кейсы во временном каталоге, затем атомарно заменяет
+`goldens/`, `hashes.blake3` и `corpus.json` и печатает сводку изменений.
+Авто-bless в проверке/CI отсутствует; после `--update` нужно просмотреть diff
+golden-файлов и объяснить изменение в PR. Новый сценарий/геном/seed обязан быть
+добавлен в `inputs[]`/`seeds[]`/`cases[]` `corpus.json` (иначе проверка падает
+как на unindexed), после чего выполняется явный `--update`.
+
 ### Проверка ссылок в документации
 
 Скрипт `scripts/check-doc-links.cs` проверяет относительные ссылки в

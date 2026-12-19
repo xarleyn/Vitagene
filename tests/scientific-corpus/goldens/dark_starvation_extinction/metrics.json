@@ -1,0 +1,102 @@
+{
+  "schema": "vitagene.metrics-series",
+  "schema_version": 1,
+  "engine": {
+    "name": "vitagene-headless",
+    "version": "0.1.0",
+    "seed": 7,
+    "ticks": 140,
+    "state_hash_algorithm": "blake3-256",
+    "state_hash": "628ba9e39a3e43a5596d1b39612bf2934afdf4159fd99efec80f62a7671df798"
+  },
+  "sample_interval_ticks": 60,
+  "units": {
+    "cell_count": "cells",
+    "diversity_raw": "Q16.16 raw (ratio)",
+    "effective_genomes_raw": "Q16.16 raw (genome count)",
+    "gini_simpson_raw": "Q16.16 raw (dimensionless)",
+    "largest_organism_size": "cells",
+    "max_birth_depth": "birth depth (integer)",
+    "mean_age_ticks": "ticks",
+    "mean_energy_raw": "Q16.16 raw (energy units)",
+    "mean_organism_size_raw": "Q16.16 raw (cells)",
+    "median_birth_depth_raw": "Q16.16 raw (birth depth)",
+    "median_birth_depth_x2": "2x birth depth (integer)",
+    "median_energy_raw": "Q16.16 raw (energy units)",
+    "organism_count": "organisms",
+    "p95_birth_depth_raw": "Q16.16 raw (birth depth)",
+    "shannon_entropy_bits_raw": "Q16.16 raw (bits)",
+    "tick": "ticks",
+    "unique_genomes": "genomes"
+  },
+  "samples": [
+    {
+      "tick": 60,
+      "cell_count": 8,
+      "organism_count": 8,
+      "unique_genomes": 1,
+      "median_birth_depth_raw": 0,
+      "median_birth_depth_x2": 0,
+      "p95_birth_depth_raw": 0,
+      "max_birth_depth": 0,
+      "mean_energy_raw": 60672,
+      "median_energy_raw": 60672,
+      "mean_age_ticks": 60,
+      "diversity_raw": 8192,
+      "gini_simpson_raw": 0,
+      "shannon_entropy_bits_raw": 0,
+      "effective_genomes_raw": 65536,
+      "largest_organism_size": 1,
+      "mean_organism_size_raw": 65536,
+      "unavailable": {}
+    },
+    {
+      "tick": 120,
+      "cell_count": 0,
+      "organism_count": 0,
+      "unique_genomes": 0,
+      "median_birth_depth_raw": null,
+      "median_birth_depth_x2": null,
+      "p95_birth_depth_raw": null,
+      "max_birth_depth": null,
+      "mean_energy_raw": null,
+      "median_energy_raw": null,
+      "mean_age_ticks": null,
+      "diversity_raw": null,
+      "gini_simpson_raw": null,
+      "shannon_entropy_bits_raw": null,
+      "effective_genomes_raw": null,
+      "largest_organism_size": null,
+      "mean_organism_size_raw": null,
+      "unavailable": {
+        "diversity_raw": "Unavailable: no living cells at sample tick (field `diversity_raw` is undefined/empty)",
+        "effective_genomes_raw": "Unavailable: no living cells at sample tick (field `effective_genomes_raw` is undefined/empty)",
+        "gini_simpson_raw": "Unavailable: no living cells at sample tick (field `gini_simpson_raw` is undefined/empty)",
+        "largest_organism_size": "Unavailable: no living cells at sample tick (field `largest_organism_size` is undefined/empty)",
+        "max_birth_depth": "Unavailable: no living cells at sample tick (field `max_birth_depth` is undefined/empty)",
+        "mean_age_ticks": "Unavailable: no living cells at sample tick (field `mean_age_ticks` is undefined/empty)",
+        "mean_energy_raw": "Unavailable: no living cells at sample tick (field `mean_energy_raw` is undefined/empty)",
+        "mean_organism_size_raw": "Unavailable: no living cells at sample tick (field `mean_organism_size_raw` is undefined/empty)",
+        "median_birth_depth_raw": "Unavailable: no living cells at sample tick (field `median_birth_depth_raw` is undefined/empty)",
+        "median_birth_depth_x2": "Unavailable: no living cells at sample tick (field `median_birth_depth_x2` is undefined/empty)",
+        "median_energy_raw": "Unavailable: no living cells at sample tick (field `median_energy_raw` is undefined/empty)",
+        "p95_birth_depth_raw": "Unavailable: no living cells at sample tick (field `p95_birth_depth_raw` is undefined/empty)",
+        "shannon_entropy_bits_raw": "Unavailable: no living cells at sample tick (field `shannon_entropy_bits_raw` is undefined/empty)"
+      }
+    }
+  ],
+  "unavailable_metrics": [
+    {
+      "metric": "chemical_potential_eta",
+      "reason": "Unavailable: scheduler metrics-series does not expose a chemical-potential efficiency metric"
+    },
+    {
+      "metric": "chemotactic_index_ci",
+      "reason": "Unavailable: chemotactic index is an experimental endpoint requiring sensor/action probes not exposed by headless"
+    },
+    {
+      "metric": "aggregate_confidence_intervals",
+      "reason": "Unavailable: headless exports a single-run series; multi-seed aggregates/CI are outside this artifact"
+    }
+  ]
+}

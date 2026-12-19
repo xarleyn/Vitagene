@@ -1,0 +1,35 @@
+{
+  "schema": "vitagene.scientific-corpus.replay-hash-digest",
+  "schema_version": 1,
+  "case": "dark_starvation_extinction",
+  "seed": 7,
+  "ticks": 140,
+  "replay": {
+    "blake3": "2efe65b3b502a5638db14cfbf7a9322274492a55a7f72b43808d3b96d7c0b743",
+    "size_bytes": 564,
+    "total_records": 1,
+    "sealed_segments": 0,
+    "cursor": 0,
+    "next_seq": 1,
+    "first_tick": 0,
+    "last_tick": 0
+  },
+  "hash_checks": {
+    "blake3": "978e58e8caa40a6101adde5b67633c620017b9582c15c220dbee0ea8c71ef201",
+    "size_bytes": 891,
+    "interval_ticks": 20,
+    "count": 7,
+    "ticks": [
+      20,
+      40,
+      60,
+      80,
+      100,
+      120,
+      140
+    ],
+    "last_tick": 140,
+    "last_hash": "628ba9e39a3e43a5596d1b39612bf2934afdf4159fd99efec80f62a7671df798",
+    "matches_manifest_state_hash": true
+  }
+}

@@ -1,0 +1,278 @@
+{
+  "schema": "vitagene.run-manifest",
+  "schema_version": 1,
+  "engine": {
+    "name": "vitagene-headless",
+    "version": "0.1.0",
+    "isa_version": 1,
+    "genome_format_version": 1,
+    "ruleset_version": 2,
+    "protocol_schema_version": 1,
+    "sim_protocol": "sim-protocol-v1",
+    "state_hash_algorithm": "blake3-256",
+    "rng_algorithm": "pcg32-xsh-rr-64-32",
+    "rng_version": 1
+  },
+  "scenario": {
+    "name": "s1_light_gradient",
+    "schema_version": 1,
+    "path": "scenarios/s1_light_gradient.json",
+    "description": "S1 light gradient 0.1..1.0 across X; G0 control group (single-genome run).",
+    "seeds_planned": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004,
+      1005,
+      1006,
+      1007,
+      1008,
+      1009,
+      1010,
+      1011,
+      1012,
+      1013,
+      1014,
+      1015,
+      1016,
+      1017,
+      1018,
+      1019,
+      1020,
+      1021,
+      1022,
+      1023,
+      1024,
+      1025,
+      1026,
+      1027,
+      1028,
+      1029,
+      1030,
+      1031
+    ],
+    "summary_every": 0
+  },
+  "seed": 1000,
+  "ticks": 60,
+  "world": {
+    "width_cells": 32,
+    "height_cells": 32,
+    "cell_size_q16": 65536,
+    "chunk_size": 16,
+    "spatial_cell_size_q16": 65536,
+    "boundary": "toroidal",
+    "initial_cells": 8,
+    "max_cells": 128,
+    "initial_spacing_q16": 262144,
+    "light": {
+      "uniform_q16": 6554,
+      "gradient_per_cell_q16": 0,
+      "gradient": {
+        "min_q16": 6554,
+        "max_q16": 65536,
+        "axis": "x"
+      }
+    },
+    "nutrients": {
+      "uniform_q16": 1572864
+    },
+    "toxins_q16": 0,
+    "temperature_q16": 0,
+    "initial_fuel_raw_per_cell": 0,
+    "initial_detritus_raw_per_cell": 0,
+    "founder_positions_q16": [
+      {
+        "x_q16": 786432,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 786432
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 1310720,
+        "y_q16": 1048576
+      },
+      {
+        "x_q16": 786432,
+        "y_q16": 1310720
+      },
+      {
+        "x_q16": 1048576,
+        "y_q16": 1310720
+      }
+    ],
+    "abiotic": {
+      "decomposition_rate_q16": 0,
+      "oxygen_q16": 0,
+      "carbon_dioxide_q16": 0,
+      "temperature": {
+        "reference_q16": 0,
+        "safe_min_q16": -65536,
+        "safe_max_q16": 65536,
+        "reaction_min_factor_q16": 32768,
+        "maintenance_slope_q16": 32768,
+        "thermal_damage_per_span_raw": 512
+      }
+    },
+    "chemistry": {
+      "diffusion_rates_q16": [
+        4096,
+        8192,
+        0,
+        4096,
+        0,
+        0,
+        16384
+      ],
+      "decay_rates_q16": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16384
+      ],
+      "advection_strength_q16": 0
+    },
+    "cadence": {
+      "base_hz": 60,
+      "environment_hz": 20,
+      "perception_hz": 30,
+      "genevm_hz": 30,
+      "metabolism_hz": 10,
+      "physics_hz": 60,
+      "evolution_hz": 30,
+      "statistics_hz": 1
+    },
+    "mutation": {
+      "enabled": false,
+      "rate_ppm": 0
+    }
+  },
+  "genomes": [
+    {
+      "role": "founder",
+      "path": "genomes/reference/g0_phototroph.asm",
+      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
+      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "instructions": 7,
+      "genes": 3
+    }
+  ],
+  "final_summary": {
+    "tick": 60,
+    "live_cells": 8,
+    "births": 0,
+    "deaths": 0,
+    "genomes": 1,
+    "lineage_nodes": 1,
+    "bonds": 0,
+    "free_energy_raw": 1320960,
+    "matter_total_raw": 1616904192,
+    "heat_raw": 841728,
+    "external_energy_input_raw": 1531904,
+    "matter_residual_raw": 0,
+    "energy_residual_raw": 0,
+    "balanced": true,
+    "last_birth_tick": null,
+    "median_birth_depth_raw": 0,
+    "max_birth_depth": 0,
+    "bounds": {
+      "min_x_raw": 713161,
+      "min_y_raw": 708429,
+      "max_x_raw": 1388723,
+      "max_y_raw": 1388723,
+      "max_radius_raw": 78003
+    }
+  },
+  "audit": {
+    "tick": 60,
+    "live_cells": 8,
+    "matter_by_resource": [
+      1608384512,
+      0,
+      6422528,
+      2097152,
+      0,
+      0
+    ],
+    "matter_cells_raw": 8519680,
+    "matter_fields_raw": 1608384512,
+    "matter_organic_raw": 0,
+    "matter_detritus_pool_raw": 0,
+    "matter_total_raw": 1616904192,
+    "matter_initial_raw": 1616904192,
+    "matter_decay_sink_raw": 0,
+    "matter_residual_raw": 0,
+    "cell_free_energy_raw": 1320960,
+    "potential_raw": 1597440,
+    "energy_pool_raw": 2918400,
+    "initial_energy_pool_raw": 2228224,
+    "external_energy_input_raw": 1531904,
+    "heat_raw": 841728,
+    "energy_residual_raw": 0,
+    "balanced": true
+  },
+  "counters": {
+    "ticks_stepped": 60,
+    "births": 0,
+    "deaths": 0,
+    "replication_starts": 0,
+    "replication_rejections": 0,
+    "division_attempts": 0,
+    "division_rejections": 0,
+    "mutation_events": 0,
+    "last_birth_tick": null,
+    "last_death_tick": null,
+    "vm_ticks": 240,
+    "vm_instructions": 736,
+    "vm_faults": 0,
+    "vm_energy_spent_raw": 440320,
+    "action_envelopes": 728,
+    "action_rejected": 0,
+    "replication_energy_spent_raw": 0,
+    "division_energy_spent_raw": 0,
+    "maintenance_paid_raw": 122880,
+    "metabolic_applied": 68,
+    "metabolic_rejected": 172,
+    "metabolic_deduplicated": 480,
+    "unsupported_actions": 0,
+    "chemistry_steps": 20,
+    "metabolism_steps": 10,
+    "evolution_steps": 30,
+    "physics_steps": 60,
+    "stats_samples": 1,
+    "physics_heat_raw": 0
+  },
+  "replay": {
+    "total_records": 1,
+    "sealed_segments": 0,
+    "active_records": 1,
+    "sealed_bytes": 0,
+    "active_bytes": 64,
+    "cursor": 0,
+    "next_seq": 1,
+    "first_seq": 0,
+    "last_seq": 0,
+    "first_tick": 0,
+    "last_tick": 0
+  },
+  "state_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac",
+  "genesis_digest": "04eb7baa3996f4bc21309593475d48dbb15f7ca30518a6e6773e47c3d2dac435"
+}
