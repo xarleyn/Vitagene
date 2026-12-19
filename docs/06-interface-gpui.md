@@ -785,7 +785,16 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   игнорируются и считаются stale. Состояния: `Unavailable` (нет снимка или
   хост отметил недоступность), `Loading`, `Empty`, `Error`, `Ready`.
   Запросы read-only: RNG, мир и `state_hash` не затрагиваются.
-- **GPUI-панель `LeaderboardPanel`.** Вкладки, фильтры/поиск, подиум top-3 с
+- **GPUI-панель `LeaderboardPanel`.** Компактная однорядная шапка (VIT-168,
+  `LEADERBOARD_HEADER_HEIGHT_PX = 40`, высота до фильтров `<= 48 px` на ширине
+  900–1440 px): локализованный заголовок `Hall of Fame` с inline-подзаголовком
+  на широких окнах, вкладки `Cells`/`Genomes`/`Lineages` в той же строке
+  (`TabList`/`Tab` с `aria_selected`), компактный статус-чип (`Role::Status`,
+  без рамки/фона поля ввода: анимированный спиннер при `Loading`, глиф +
+  короткий текст в остальных состояниях), live/frozen toggle, refresh и close;
+  snapshot (epoch/tick/revision) показывается в hover-тултипе (`Role::Tooltip`)
+  и `aria_description` статуса, отдельного loading-блока в теле нет. Под
+  шапкой — фильтры/поиск, подиум top-3 с
   реальными портретами из `vitagene-ui-phenotype` (`PhenotypePreviewModel`,
   40 px; ID генома `g<isa>:<hex>`, ключевые метрики, score badge = значение
   активной метрики сортировки, без composite score), виртуализированная
@@ -850,7 +859,7 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   линии показывает `leaderboard.notice.lineage_missing`; `FollowCell` для живой
   клетки включает follow (или центрирует, если follow уже активен), иначе —
   `leaderboard.notice.follow_unavailable`.
-- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (17 headless + 6 GPUI
+- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (17 headless + 7 GPUI
   `test-support`), `cargo test -p vitagene-desktop` (199 тестов, включая 4
   `leaderboard_tests`: палитра/хоткей/help/i18n, overlay+a11y-фокус+trap+EN/RU,
   реальный `SimBridge`/`SimHost` с frozen/live, пагинацией, сортировкой,

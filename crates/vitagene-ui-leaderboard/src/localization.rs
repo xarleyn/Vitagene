@@ -81,6 +81,7 @@ macro_rules! leaderboard_texts {
 leaderboard_texts! {
     // Panel chrome and states.
     Title => ("Leaderboard · Hall of Fame", "Рейтинг · Зал славы"),
+    HeaderTitle => ("Hall of Fame", "Зал славы"),
     Subtitle => ("Snapshot-bound read-only ranking of cell careers", "Рейтинг карьер клеток только для чтения, привязанный к снимку"),
     ShortcutHint => ("Open: Ctrl+Shift+H", "Открыть: Ctrl+Shift+H"),
     CloseButton => ("Close", "Закрыть"),
@@ -93,13 +94,17 @@ leaderboard_texts! {
     Cancel => ("Cancel", "Отмена"),
     Loading => ("Loading leaderboard…", "Загрузка рейтинга…"),
     LoadingMore => ("Loading next page…", "Загрузка следующей страницы…"),
+    LoadingCompact => ("Loading…", "Загрузка…"),
+    LoadingMoreCompact => ("Loading more…", "Загрузка ещё…"),
     Empty => ("No ranked records for this snapshot and filters.", "Нет записей рейтинга для этого снимка и фильтров."),
+    EmptyCompact => ("No records", "Нет записей"),
     EmptyWorld => ("Empty world: no cells, genomes or lineages recorded yet.", "Пустой мир: клетки, геномы и линии ещё не записаны."),
     NoSearchMatches => ("No loaded rows match the search.", "Среди загруженных строк ничего не найдено."),
     Unavailable => ("Unavailable", "Недоступно"),
     UnavailableStatus => ("Leaderboard is unavailable", "Рейтинг недоступен"),
     UnavailableNoSnapshot => ("No committed snapshot is bound yet.", "Снимок мира ещё не привязан."),
     ErrorStatus => ("Failed to load leaderboard", "Не удалось загрузить рейтинг"),
+    ErrorCompact => ("Error", "Ошибка"),
     ErrorInvalidQuery => ("Invalid leaderboard query: ", "Некорректный запрос рейтинга: "),
     ErrorInvalidPage => ("Invalid leaderboard page: ", "Некорректная страница рейтинга: "),
     ErrorUnexpectedResult => ("Unexpected leaderboard result type", "Неожиданный тип ответа рейтинга"),
@@ -125,6 +130,8 @@ leaderboard_texts! {
     FrozenHint => ("Frozen mode keeps queries bound to the frozen snapshot and ignores live updates.", "Замороженный режим удерживает запросы на замороженном снимке и игнорирует живые обновления."),
     DataSnapshotPrefix => ("Data snapshot tick ", "Снимок данных, тик "),
     StatusPrefix => ("Status: ", "Статус: "),
+    SnapshotTooltipTitle => ("Snapshot details", "Детали снимка"),
+    StatusTooltipAria => ("Status and snapshot details", "Статус и детали снимка"),
 
     // Tabs.
     TabCells => ("Cells", "Клетки"),

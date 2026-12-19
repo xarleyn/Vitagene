@@ -5,8 +5,9 @@ mod support;
 use gpui::private::serde_json::{self, Value};
 use gpui::{
     Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
-    VisualTestContext,
+    VisualTestContext, point, px, size,
 };
+use std::time::Duration;
 use support::*;
 use vitagene_protocol::sim_v2_queries::LeaderboardPageV1;
 use vitagene_render::{PreviewKey, PreviewTheme, render_preview};
@@ -563,12 +564,18 @@ fn gpui_states_transition_unavailable_loading_empty_and_error() {
             });
         });
         let tree = draw_tree(&view, cx);
+        let status = find_by_id(&tree, "leaderboard-status").expect("status chip");
+        assert_eq!(node_role(status), "Status");
+        assert!(node_label(status).contains("Loading leaderboard"));
+        assert!(node_description(status).contains("tick 100"));
         assert!(
-            nodes_with_role(&tree, "Status")
-                .iter()
-                .any(|node| node_label(node).contains("Loading leaderboard"))
+            find_by_id(&tree, "leaderboard-state-loading").is_none(),
+            "loading must not render a separate body block"
         );
-        assert!(find_by_id(&tree, "leaderboard-state-loading").is_some());
+        assert!(
+            cx.debug_bounds("leaderboard-status-spinner").is_some(),
+            "loading status chip renders the animated spinner"
+        );
 
         let requests = panel_requests(&view, cx);
         let request = requests.last().expect("request").clone();
@@ -596,7 +603,10 @@ fn gpui_states_transition_unavailable_loading_empty_and_error() {
             });
         });
         let tree = draw_tree(&view, cx);
-        assert!(find_by_id(&tree, "leaderboard-state-loading").is_some());
+        assert!(find_by_id(&tree, "leaderboard-state-loading").is_none());
+        let status = find_by_id(&tree, "leaderboard-status").expect("status chip");
+        assert!(node_label(status).contains("Loading leaderboard"));
+        assert!(cx.debug_bounds("leaderboard-status-spinner").is_some());
         let request = panel_requests(&view, cx)
             .last()
             .expect("retry request")
@@ -619,6 +629,166 @@ fn gpui_states_transition_unavailable_loading_empty_and_error() {
         let retry = find_by_id(&tree, "leaderboard-state-retry").expect("retry button");
         assert_eq!(node_role(retry), "Button");
         assert!(node_label(retry).contains("Retry"));
+        let status = find_by_id(&tree, "leaderboard-status").expect("status chip");
+        assert!(node_label(status).contains("Failed to load leaderboard"));
+        assert!(node_description(status).contains("tick 100"));
+    });
+}
+
+#[test]
+fn gpui_header_is_compact_single_row_with_inline_tabs_and_status_tooltip() {
+    let model = model_with_page(LeaderboardLanguage::En, phn1_page);
+    with_panel(model, |view, cx| {
+        for language in LeaderboardLanguage::ALL {
+            cx.update(|_, app| {
+                view.update(app, |panel, cx| panel.set_language(language, cx));
+            });
+            for (width, height) in [(900.0, 600.0), (1024.0, 576.0), (1440.0, 900.0)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                cx.update(|window, app| window.bounds_changed(app));
+                let tree = draw_tree(&view, cx);
+
+                let header = cx
+                    .debug_bounds("leaderboard-header")
+                    .expect("header bounds");
+                assert!(
+                    header.size.height > px(0.0) && header.size.height <= px(48.0),
+                    "{language:?} {width}x{height}: header height {:?}",
+                    header.size.height
+                );
+                assert!(
+                    header.size.height == px(LEADERBOARD_HEADER_HEIGHT_PX),
+                    "header height {:?}",
+                    header.size.height
+                );
+                assert!(
+                    header.origin.x >= px(0.0) && header.size.width <= px(width),
+                    "{language:?} {width}x{height}: header bounds {header:?}"
+                );
+                let header_bottom = header.origin.y + header.size.height;
+
+                // Title, tabs and status chip all live inside the same header row.
+                for selector in [
+                    "leaderboard-title",
+                    "leaderboard-tabs",
+                    "leaderboard-status",
+                ] {
+                    let bounds = cx
+                        .debug_bounds(selector)
+                        .unwrap_or_else(|| panic!("{selector} bounds at {width}x{height}"));
+                    assert!(
+                        bounds.origin.y >= header.origin.y
+                            && bounds.origin.y + bounds.size.height <= header_bottom,
+                        "{language:?} {width}x{height}: {selector} {bounds:?} outside header {header:?}"
+                    );
+                }
+                let tabs = cx.debug_bounds("leaderboard-tabs").expect("tabs bounds");
+                let status = cx
+                    .debug_bounds("leaderboard-status")
+                    .expect("status bounds");
+                let title = cx.debug_bounds("leaderboard-title").expect("title bounds");
+                assert!(title.origin.x < tabs.origin.x, "title before tabs");
+                assert!(tabs.origin.x < status.origin.x, "tabs before status");
+
+                // Filters follow the single header row directly (no second tab row).
+                let filters = cx
+                    .debug_bounds("leaderboard-filters")
+                    .expect("filters bounds");
+                assert!(
+                    filters.origin.y >= header_bottom - px(1.0),
+                    "{language:?} {width}x{height}: filters {filters:?} overlap header {header:?}"
+                );
+                assert!(
+                    filters.origin.y <= header_bottom + px(1.0),
+                    "{language:?} {width}x{height}: gap between header {header:?} and filters {filters:?}"
+                );
+
+                let tab_list = find_by_id(&tree, "leaderboard-tabs").expect("tab list node");
+                assert_eq!(node_role(tab_list), "TabList");
+                let tabs_nodes = nodes_with_role(&tree, "Tab");
+                assert_eq!(tabs_nodes.len(), 3);
+                assert_eq!(
+                    tabs_nodes
+                        .iter()
+                        .filter(|node| node["aria"]["selected"].as_bool() == Some(true))
+                        .count(),
+                    1,
+                    "exactly one selected tab"
+                );
+
+                let status_node = find_by_id(&tree, "leaderboard-status").expect("status node");
+                assert_eq!(node_role(status_node), "Status");
+                match language {
+                    LeaderboardLanguage::En => {
+                        assert!(node_label(status_node).contains("Loaded 3 of 3"));
+                        assert!(node_description(status_node).contains("tick 100"));
+                        assert!(
+                            nodes_with_role(&tree, "Tab")
+                                .iter()
+                                .any(|node| node_label(node).contains("Cells"))
+                        );
+                    }
+                    LeaderboardLanguage::Ru => {
+                        assert!(node_label(status_node).contains("Загружено 3 из 3"));
+                        assert!(node_description(status_node).contains("тик 100"));
+                        assert!(
+                            nodes_with_role(&tree, "Tab")
+                                .iter()
+                                .any(|node| node_label(node).contains("Клетки"))
+                        );
+                        let root =
+                            find_by_id(&tree, "vitagene-leaderboard-panel").expect("root node");
+                        assert!(node_label(root).contains("Рейтинг"));
+                        assert!(node_label(root).contains("Зал славы"));
+                    }
+                }
+                assert!(find_by_id(&tree, "leaderboard-state-loading").is_none());
+                let status_buttons = [
+                    "leaderboard-snapshot-mode",
+                    "leaderboard-refresh",
+                    "leaderboard-close",
+                ];
+                for id in status_buttons {
+                    let button = find_by_id(&tree, id).unwrap_or_else(|| panic!("{id} node"));
+                    assert_eq!(node_role(button), "Button");
+                }
+            }
+        }
+
+        // Hovering the compact status chip reveals the snapshot details in a
+        // tooltip instead of a permanent second line in the header.
+        cx.update(|_, app| {
+            view.update(app, |panel, cx| {
+                panel.set_language(LeaderboardLanguage::En, cx);
+            });
+        });
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.update(|window, app| window.bounds_changed(app));
+        let _ = draw_tree(&view, cx);
+        let status_bounds = cx
+            .debug_bounds("leaderboard-status")
+            .expect("status bounds");
+        cx.simulate_mouse_move(
+            point(
+                status_bounds.origin.x + status_bounds.size.width / 2.0,
+                status_bounds.origin.y + status_bounds.size.height / 2.0,
+            ),
+            None,
+            Modifiers::none(),
+        );
+        let _ = draw_tree(&view, cx);
+        cx.dispatcher.advance_clock(Duration::from_millis(700));
+        cx.run_until_parked();
+        let tree = draw_tree(&view, cx);
+        let tooltip = nodes_with_role(&tree, "Tooltip")
+            .into_iter()
+            .find(|node| node_label(node).contains("tick 100"))
+            .expect("status chip hover tooltip shows snapshot details");
+        assert_eq!(node_role(tooltip), "Tooltip");
+        assert!(node_label(tooltip).contains("Status and snapshot details"));
+        assert!(node_label(tooltip).contains("Snapshot details"));
+        assert!(node_label(tooltip).contains("epoch 7"));
+        assert!(node_label(tooltip).contains("revision 101"));
     });
 }
 

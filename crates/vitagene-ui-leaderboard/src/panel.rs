@@ -7,11 +7,13 @@
 //! [`LeaderboardRequest`] values.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, SharedString, Toggled, Window, div, img, px, uniform_list,
+    Animation, AnimationExt, AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, Render, SharedString, Toggled, Window, div, img,
+    px, uniform_list,
 };
 use vitagene_protocol::sim::SnapshotRefV1;
 use vitagene_protocol::sim_v2_queries::{
@@ -46,8 +48,13 @@ pub const LEADERBOARD_PODIUM_PREVIEW_PX: u16 = 40;
 pub const LEADERBOARD_DETAIL_PREVIEW_PX: u16 = 64;
 /// Fixed virtualized table body height (logical px).
 pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
+/// Compact single-row header height (logical px, VIT-168).
+pub const LEADERBOARD_HEADER_HEIGHT_PX: f32 = 40.0;
 const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
 const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
+const HEADER_SUBTITLE_MIN_VIEWPORT_WIDTH_PX: f32 = 1360.0;
+const STATUS_SPINNER_FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
+const STATUS_SPINNER_FRAME_MS: u64 = 180;
 
 /// Visual theme of the leaderboard panel using design tokens v0 (docs/06 §6.6).
 #[derive(Debug, Clone, PartialEq)]
@@ -439,11 +446,15 @@ impl LeaderboardPanel {
         &self,
         language: LeaderboardLanguage,
         theme: &LeaderboardTheme,
+        tabs_focused: bool,
+        show_subtitle: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let status = self.model.status();
-        let status_text = status_text(&self.model, language);
-        let snapshot_text = snapshot_text(&self.model, language);
+        let status_aria = status_text(&self.model, language);
+        let status_compact = status_chip_text(&self.model, language);
+        let snapshot_details = snapshot_text(&self.model, language);
+        let status_tone = status_color(status, theme);
         let mode = self.model.snapshot_mode();
         let mode_label = match mode {
             LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::SnapshotModeLive),
@@ -459,51 +470,100 @@ impl LeaderboardPanel {
             LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::LiveHint),
             LeaderboardSnapshotMode::Frozen => text(language, LeaderboardTextKey::FrozenHint),
         };
-        let status_glyph = status_glyph(status);
 
-        let title_block = div()
-            .flex()
-            .flex_col()
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.cyan)
-                    .child(text(language, LeaderboardTextKey::Title)),
-            )
-            .child(
+        let tabs = self.render_tabs(language, theme, tabs_focused, cx);
+
+        let mut title_block = div().flex().flex_row().items_center().gap_2().flex_none();
+        title_block = title_block.child(
+            div()
+                .id("leaderboard-title")
+                .debug_selector(|| "leaderboard-title".to_string())
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.cyan)
+                .whitespace_nowrap()
+                .child(text(language, LeaderboardTextKey::HeaderTitle)),
+        );
+        if show_subtitle {
+            title_block = title_block.child(
                 div()
                     .text_size(px(10.0))
                     .text_color(theme.muted)
-                    .child(format!(
-                        "{} · {}",
-                        text(language, LeaderboardTextKey::Subtitle),
-                        text(language, LeaderboardTextKey::ShortcutHint)
-                    )),
+                    .max_w(px(380.0))
+                    .truncate()
+                    .child(text(language, LeaderboardTextKey::Subtitle)),
             );
+        }
 
+        let status_indicator: AnyElement = if status == LeaderboardStatus::Loading {
+            let spinner_duration =
+                Duration::from_millis(STATUS_SPINNER_FRAME_MS * STATUS_SPINNER_FRAMES.len() as u64);
+            div()
+                .id("leaderboard-status-spinner")
+                .debug_selector(|| "leaderboard-status-spinner".to_string())
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(12.0))
+                .h(px(12.0))
+                .text_size(px(12.0))
+                .text_color(status_tone)
+                .with_animation(
+                    "leaderboard-status-spinner-anim",
+                    Animation::new(spinner_duration)
+                        .repeat_synced()
+                        .with_steps(STATUS_SPINNER_FRAMES.len()),
+                    |this, delta| {
+                        let index = ((delta * STATUS_SPINNER_FRAMES.len() as f32).floor() as usize)
+                            % STATUS_SPINNER_FRAMES.len();
+                        this.child(STATUS_SPINNER_FRAMES[index])
+                    },
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(12.0))
+                .text_size(px(11.0))
+                .text_color(status_tone)
+                .child(status_glyph(status))
+                .into_any_element()
+        };
+
+        let tooltip_title = text(language, LeaderboardTextKey::SnapshotTooltipTitle).to_string();
+        let tooltip_aria = text(language, LeaderboardTextKey::StatusTooltipAria).to_string();
+        let tooltip_status = status_aria.clone();
+        let tooltip_snapshot = snapshot_details.clone();
+        let tooltip_theme = theme.clone();
         let status_node = div()
             .id("leaderboard-status")
+            .debug_selector(|| "leaderboard-status".to_string())
             .accessibility_id("leaderboard-status")
             .role(gpui::Role::Status)
-            .aria_label(SharedString::from(status_text.clone()))
-            .aria_description(SharedString::from(snapshot_text.clone()))
-            .px_2()
-            .py_1()
+            .aria_label(SharedString::from(status_aria))
+            .aria_description(SharedString::from(snapshot_details))
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(24.0))
+            .px_1()
             .rounded_sm()
-            .border_1()
-            .border_color(theme.line)
-            .bg(theme.panel_alt)
             .text_size(px(11.0))
             .text_color(theme.text)
-            .child(format!("{status_glyph} {status_text}"))
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(theme.muted)
-                    .child(snapshot_text),
-            );
+            .tooltip(move |_window, cx| {
+                cx.new(|_| LeaderboardStatusTooltip {
+                    title: tooltip_title.clone(),
+                    aria_prefix: tooltip_aria.clone(),
+                    status: tooltip_status.clone(),
+                    snapshot: tooltip_snapshot.clone(),
+                    theme: tooltip_theme.clone(),
+                })
+                .into()
+            })
+            .child(status_indicator)
+            .child(div().whitespace_nowrap().child(status_compact));
 
         let mode_button = div()
             .id("leaderboard-snapshot-mode")
@@ -514,13 +574,16 @@ impl LeaderboardPanel {
                 text(language, LeaderboardTextKey::Snapshot)
             )))
             .aria_description(mode_hint)
+            .flex()
+            .items_center()
+            .h(px(24.0))
             .px_2()
-            .py_1()
             .rounded_sm()
             .border_1()
             .border_color(theme.line)
-            .bg(theme.panel_alt)
+            .bg(theme.panel)
             .cursor_pointer()
+            .text_size(px(11.0))
             .text_color(theme.cyan)
             .child(format!("{} {mode_label}", mode_glyph(mode)))
             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -532,13 +595,16 @@ impl LeaderboardPanel {
             .accessibility_id("leaderboard-refresh")
             .role(gpui::Role::Button)
             .aria_label(text(language, LeaderboardTextKey::Refresh))
+            .flex()
+            .items_center()
+            .h(px(24.0))
             .px_2()
-            .py_1()
             .rounded_sm()
             .border_1()
             .border_color(theme.line)
-            .bg(theme.panel_alt)
+            .bg(theme.panel)
             .cursor_pointer()
+            .text_size(px(11.0))
             .text_color(theme.teal)
             .child(format!("↻ {}", text(language, LeaderboardTextKey::Refresh)))
             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -550,13 +616,16 @@ impl LeaderboardPanel {
             .accessibility_id("leaderboard-close")
             .role(gpui::Role::Button)
             .aria_label(text(language, LeaderboardTextKey::CloseHint))
+            .flex()
+            .items_center()
+            .h(px(24.0))
             .px_2()
-            .py_1()
             .rounded_sm()
             .border_1()
             .border_color(theme.line)
-            .bg(theme.panel_alt)
+            .bg(theme.panel)
             .cursor_pointer()
+            .text_size(px(11.0))
             .text_color(theme.amber)
             .child(format!(
                 "✕ {}",
@@ -567,22 +636,27 @@ impl LeaderboardPanel {
             }));
 
         div()
+            .id("leaderboard-header")
+            .debug_selector(|| "leaderboard-header".to_string())
             .w_full()
+            .h(px(LEADERBOARD_HEADER_HEIGHT_PX))
             .px_3()
-            .py_2()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
+            .overflow_hidden()
             .border_b_1()
             .border_color(theme.line)
             .bg(theme.panel_alt)
             .child(title_block)
-            .child(div().flex_1())
+            .child(tabs)
+            .child(div().flex_1().min_w(px(0.0)))
             .child(status_node)
             .child(mode_button)
             .child(refresh_button)
             .child(close_button)
+            .into_any_element()
     }
 
     fn render_tabs(
@@ -594,18 +668,24 @@ impl LeaderboardPanel {
     ) -> AnyElement {
         let mut tabs = div()
             .id("leaderboard-tabs")
+            .debug_selector(|| "leaderboard-tabs".to_string())
             .accessibility_id("leaderboard-tabs")
             .role(gpui::Role::TabList)
             .aria_label(text(language, LeaderboardTextKey::TabsAria))
             .flex()
+            .flex_none()
             .flex_row()
             .items_center()
             .gap_1()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.line)
-            .bg(theme.panel);
+            .px_1()
+            .py(px(2.0))
+            .rounded_sm()
+            .border_1()
+            .border_color(if focused {
+                focus_ring_color(theme)
+            } else {
+                theme.line.opacity(0.0)
+            });
 
         for group in [
             RankingGroup::Cells,
@@ -624,17 +704,16 @@ impl LeaderboardPanel {
                 )))
                 .aria_selected(active)
                 .aria_description(text(language, LeaderboardTextKey::TabsAria))
+                .flex()
+                .items_center()
+                .h(px(24.0))
                 .px_2()
-                .py_1()
                 .rounded_sm()
                 .border_1()
                 .border_color(if active { theme.cyan } else { theme.line })
-                .bg(if active {
-                    theme.selection
-                } else {
-                    theme.panel_alt
-                })
+                .bg(if active { theme.selection } else { theme.panel })
                 .cursor_pointer()
+                .text_size(px(11.0))
                 .text_color(if active { theme.cyan } else { theme.text })
                 .child(format!("{} {label}", if active { "●" } else { "○" }))
                 .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -642,10 +721,7 @@ impl LeaderboardPanel {
                 }));
             tabs = tabs.child(tab);
         }
-        tabs.when(focused, |tabs| {
-            tabs.border_1().border_color(focus_ring_color(theme))
-        })
-        .into_any_element()
+        tabs.into_any_element()
     }
 
     fn render_search_control(
@@ -882,6 +958,7 @@ impl LeaderboardPanel {
 
         div()
             .id("leaderboard-filters")
+            .debug_selector(|| "leaderboard-filters".to_string())
             .accessibility_id("leaderboard-filters")
             .role(gpui::Role::Region)
             .aria_label(text(language, LeaderboardTextKey::FiltersAria))
@@ -2570,22 +2647,7 @@ impl LeaderboardPanel {
                             })),
                     )
             }
-            LeaderboardStatus::Loading => div()
-                .id("leaderboard-state-loading")
-                .accessibility_id("leaderboard-state-loading")
-                .role(gpui::Role::Status)
-                .aria_label(text(language, LeaderboardTextKey::Loading))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .text_color(theme.cyan)
-                .child(format!("… {}", text(language, LeaderboardTextKey::Loading)))
-                .child(
-                    div()
-                        .text_color(theme.muted)
-                        .child(snapshot_text(&self.model, language)),
-                ),
+            LeaderboardStatus::Loading => return None,
             LeaderboardStatus::Empty => div()
                 .id("leaderboard-state-empty")
                 .accessibility_id("leaderboard-state-empty")
@@ -2635,12 +2697,10 @@ impl LeaderboardPanel {
         let has_rows = !self.model.rows().is_empty();
         if status != LeaderboardStatus::Ready && !(status == LeaderboardStatus::Loading && has_rows)
         {
-            return body.child(
-                div().flex_1().min_w(px(0.0)).flex().flex_col().child(
-                    self.render_state(language, theme, cx)
-                        .unwrap_or_else(|| div().into_any_element()),
-                ),
-            );
+            if let Some(state) = self.render_state(language, theme, cx) {
+                return body.child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(state));
+            }
+            return body;
         }
 
         let mut left = div()
@@ -2712,11 +2772,13 @@ impl Render for LeaderboardPanel {
         let focused = self.focus_handle.is_focused(window);
         let focus_area = self.model.focus_area();
 
-        let header = self.render_header(language, &theme, cx);
-        let tabs = self.render_tabs(
+        let show_subtitle =
+            window.viewport_size().width >= px(HEADER_SUBTITLE_MIN_VIEWPORT_WIDTH_PX);
+        let header = self.render_header(
             language,
             &theme,
             focused && focus_area == LeaderboardFocusArea::Tabs,
+            show_subtitle,
             cx,
         );
         let filters = self.render_filters(
@@ -2750,7 +2812,6 @@ impl Render for LeaderboardPanel {
                 root.border_1().border_color(focus_ring_color(&theme))
             })
             .child(header)
-            .child(tabs)
             .child(filters)
             .child(body);
 
@@ -2778,6 +2839,53 @@ struct RowRenderArgs<'a> {
     row: &'a LeaderboardRow,
     selected: bool,
     compared: bool,
+}
+
+/// Hover tooltip for the compact header status chip: shows the snapshot
+/// details (tick/epoch/revision/mode) that used to occupy a second row.
+struct LeaderboardStatusTooltip {
+    title: String,
+    aria_prefix: String,
+    status: String,
+    snapshot: String,
+    theme: LeaderboardTheme,
+}
+
+impl Render for LeaderboardStatusTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("leaderboard-status-tooltip")
+            .role(gpui::Role::Tooltip)
+            .aria_label(SharedString::from(format!(
+                "{} — {}: {} — {}",
+                self.aria_prefix, self.title, self.status, self.snapshot
+            )))
+            .max_w(px(360.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(self.theme.line)
+            .bg(self.theme.panel_alt)
+            .text_size(px(11.0))
+            .text_color(self.theme.text)
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(self.theme.cyan)
+                    .child(self.title.clone()),
+            )
+            .child(div().child(self.status.clone()))
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(self.theme.muted)
+                    .child(self.snapshot.clone()),
+            )
+    }
 }
 
 fn map_key_event(event: &KeyDownEvent) -> Option<LeaderboardKey> {
@@ -2828,6 +2936,39 @@ fn status_glyph(status: LeaderboardStatus) -> &'static str {
         LeaderboardStatus::Empty => "○",
         LeaderboardStatus::Error => "⚠",
         LeaderboardStatus::Ready => "●",
+    }
+}
+
+fn status_color(status: LeaderboardStatus, theme: &LeaderboardTheme) -> Hsla {
+    match status {
+        LeaderboardStatus::Unavailable | LeaderboardStatus::Error => theme.amber,
+        LeaderboardStatus::Loading => theme.cyan,
+        LeaderboardStatus::Empty => theme.muted,
+        LeaderboardStatus::Ready => theme.teal,
+    }
+}
+
+fn status_chip_text(model: &LeaderboardModel, language: LeaderboardLanguage) -> String {
+    match model.status() {
+        LeaderboardStatus::Unavailable => {
+            text(language, LeaderboardTextKey::Unavailable).to_string()
+        }
+        LeaderboardStatus::Loading => {
+            if model.is_loading_more() {
+                text(language, LeaderboardTextKey::LoadingMoreCompact).to_string()
+            } else {
+                text(language, LeaderboardTextKey::LoadingCompact).to_string()
+            }
+        }
+        LeaderboardStatus::Empty => text(language, LeaderboardTextKey::EmptyCompact).to_string(),
+        LeaderboardStatus::Error => text(language, LeaderboardTextKey::ErrorCompact).to_string(),
+        LeaderboardStatus::Ready => format!(
+            "{} {} {} {}",
+            text(language, LeaderboardTextKey::LoadedLabel),
+            model.rows().len(),
+            text(language, LeaderboardTextKey::OfLabel),
+            model.total()
+        ),
     }
 }
 

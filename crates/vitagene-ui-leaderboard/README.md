@@ -68,8 +68,17 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     цифр и `isa:hex` для фильтров.
 - **`LeaderboardPanel`** — GPUI-сущность (`Render`, `Focusable`,
   `EventEmitter<LeaderboardAction>`, `EventEmitter<LeaderboardRequestsQueued>`):
-  - header: статус (`Role::Status`), live/frozen toggle, refresh, close;
-  - вкладки (`TabList`/`Tab` с `aria_selected`), фильтры и поиск;
+  - компактная однорядная шапка (VIT-168, `LEADERBOARD_HEADER_HEIGHT_PX = 40`,
+    высота до фильтров <= 48 px на ширине 900–1440 px): локализованный
+    заголовок `Hall of Fame` (`HeaderTitle`) с inline-подзаголовком на широких
+    окнах, вкладки `Cells`/`Genomes`/`Lineages` (`TabList`/`Tab` с
+    `aria_selected`) в той же строке, компактный статус-чип (`Role::Status`,
+    без рамки/фона поля ввода; при `Loading` — анимированный спиннер, иначе
+    глиф + короткий текст), затем live/frozen toggle, refresh и close;
+    snapshot (epoch/tick/revision) вынесен в hover-тултип (`Role::Tooltip`) и
+    `aria_description` статуса — отдельного блока `Loading leaderboard…` в теле
+    нет;
+  - фильтры и поиск (отдельная зона под шапкой);
   - подиум top-3 с реальными превью из `PhenotypePreviewModel`
     (`vitagene-ui-phenotype`, 40 px; строка 24 px; detail 64 px), ID генома
     (`g<isa>:<short hex>`), ключевыми метриками и score badge = значением
@@ -117,7 +126,8 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   публичная структура `LeaderboardTheme` сохраняет прежний API и добавляет
   `PreviewTheme`; константы размеров `LEADERBOARD_ROW_HEIGHT_PX = 30`,
   `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 40`,
-  `..._DETAIL_PREVIEW_PX = 64`, `..._TABLE_HEIGHT_PX = 300`.
+  `..._DETAIL_PREVIEW_PX = 64`, `..._TABLE_HEIGHT_PX = 300`,
+  `..._HEADER_HEIGHT_PX = 40`.
 
 ## Интеграция в desktop (VIT-142)
 
@@ -204,13 +214,15 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 17 headless-тестов, `tests/gpui_tests.rs` — 6
+Тесты (`tests/model_tests.rs` — 17 headless-тестов, `tests/gpui_tests.rs` — 7
 GPUI `test-support` тестов): состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
 detail/raw/Q16.16/units/efficiency/death cause/действия, compare-лимит и
 caveats без вердикта, клавиатурная навигация и редактирование фильтров, EN/RU
-parity, реальные превью (байты PNG совпадают с `render_preview`), PHN1-подиум,
+parity, компактная однорядная шапка (`<= 48 px` на 900/1024/1440 px, общие
+границы заголовка/вкладок/статуса, тултип snapshot, отсутствие loading-блока),
+реальные превью (байты PNG совпадают с `render_preview`), PHN1-подиум,
 a11y-дерево AccessKit и виртуализация 10 000 строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
