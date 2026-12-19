@@ -21,7 +21,10 @@ use crate::limits::{
     CLASS_STATIC_METADATA, CLASS_UNTRUSTED_WORLD, DEFAULT_DISASM_LIMIT, MAX_DISASM_LIMIT,
     UNTRUSTED_NOTICE,
 };
-use crate::tools::{EXCLUDED_MUTATING_COMMANDS, tool_definitions, unavailable_views_json};
+use crate::tools::{
+    EXCLUDED_MUTATING_COMMANDS, TRACE_V2_UNAVAILABLE_REASON, tool_definitions,
+    unavailable_views_json, unsupported_queries_json,
+};
 
 pub const URI_ISA_V1: &str = "vitagene://isa/v1";
 pub const URI_WORLD_SUMMARY: &str = "vitagene://world/summary";
@@ -57,7 +60,7 @@ pub fn resource_definitions() -> Vec<Resource> {
         Resource::new(URI_WORLD_SUMMARY, "world-summary")
             .with_title("World summary")
             .with_description(
-                "Committed world summary and deterministic launch configuration bound to the current snapshot, read through Simulation Gateway v1 GetWorldSummary.",
+                "Committed world summary and deterministic launch configuration bound to the current snapshot, read through Simulation Gateway v1 GetWorldSummary; world ruleset/seed metadata is available via the get_branches tool (v2.1 GetBranches).",
             )
             .with_mime_type("application/json"),
         Resource::new(URI_SCHEMAS_TOOLS, "tool-schemas")
@@ -240,7 +243,7 @@ fn schema_resources_json() -> Result<Value, AdapterError> {
     }))
 }
 
-fn limitations_json() -> Value {
+fn limitations_json(adapter: &Adapter) -> Value {
     json!({
         "data_classification": CLASS_STATIC_METADATA,
         "notice": UNTRUSTED_NOTICE,
@@ -252,6 +255,8 @@ fn limitations_json() -> Value {
         "world_lifecycle": "A deterministic world (default seed 42; optional CLI --seed and offline --ticks) is created at startup, spawned as an in-process SimHost in Paused state, and never advanced through MCP because no mutating or control tools exist.",
         "excluded_mutating_commands": EXCLUDED_MUTATING_COMMANDS,
         "unavailable_views": unavailable_views_json(),
+        "unsupported_queries": unsupported_queries_json(),
+        "governance": adapter.governance_status_json(),
         "gateway_limitations": [
             {
                 "capability": "state_hash",
@@ -259,9 +264,19 @@ fn limitations_json() -> Value {
                 "reason": STATE_HASH_UNAVAILABLE_REASON,
             },
             {
-                "capability": "analytics_lineage_milestones_field_cell_vm_organism_branches",
+                "capability": "v2_1_queries_cell_vm_field_organism_lineage_analytics_milestones_branches",
+                "status": "Available",
+                "reason": "SimHost executes all seven read-only v2.1 queries via SimHost::request_v2_query using committed state; each tool binds a SnapshotRefV1 and maps v2 errors to stable adapter codes.",
+            },
+            {
+                "capability": "v2_1_trace_v2",
                 "status": "Unavailable",
-                "reason": "v2.1 DTOs/codecs exist in vitagene-protocol::sim_v2_queries, but host execution in vitagene-scheduler/SimHost is deferred (docs/protocol/sim-protocol-v2-queries.md section 10).",
+                "reason": TRACE_V2_UNAVAILABLE_REASON,
+            },
+            {
+                "capability": "sensors_action_resolution",
+                "status": "Unavailable",
+                "reason": "No Sensors or ActionResolution query/DTO is defined in protocol v2.1; they are not exposed and values are never fabricated.",
             },
             {
                 "capability": "checkpoints_jobs",
@@ -269,24 +284,24 @@ fn limitations_json() -> Value {
                 "reason": "The stage-3 SimHost rejects GetCheckpoints/GetCheckpoint/GetJob and Save/Restore/Fork; the adapter exposes no persistence tools.",
             },
             {
-                "capability": "trace",
+                "capability": "trace_v1",
                 "status": "Unavailable",
                 "reason": "GetTrace requires a trace subscription created by the SubscribeTrace command; the read-only adapter does not expose SubscribeTrace or breakpoint commands.",
             },
             {
                 "capability": "frames",
                 "status": "Unavailable",
-                "reason": "SubscribeFrames/RequestKeyframe are not exposed; frames are derived UI data (up to 32 MiB) and not part of the read-only v1 tool set.",
+                "reason": "SubscribeFrames/RequestKeyframe are not exposed; frames are derived UI data (up to 32 MiB) and not part of the read-only tool set.",
             },
             {
                 "capability": "world_config_seed_rules",
-                "status": "PartiallyAvailable",
-                "reason": "GetWorldSummary has no config/seed/rules DTO fields; the adapter reports only its own deterministic launch configuration summary and never fabricates gateway values.",
+                "status": "Available",
+                "reason": "v2.1 GetBranches returns host world metadata (seed, cadence, geometry, topology, ruleset, determinism profile); v1 GetWorldSummary still has no such fields and the adapter's launch summary remains captured at startup.",
             },
             {
                 "capability": "stale_snapshot",
                 "status": "FailClosed",
-                "reason": "Snapshot-bound tools accept optional snapshot_tick/snapshot_revision; mismatches and gateway StaleSnapshot/StaleEpoch/RevisionConflict errors are returned as code StaleSnapshot with a hint to re-read current snapshot.",
+                "reason": "Snapshot-bound tools accept optional snapshot_tick/snapshot_revision; mismatches and gateway StaleSnapshot/StaleEpoch/RevisionConflict errors are returned as code StaleSnapshot with a hint to re-read current snapshot and discard stale cursors.",
             },
         ],
         "limits": crate::limits::limits_json(),
@@ -401,7 +416,7 @@ pub fn read_resource(adapter: &Adapter, uri: &str) -> Result<Value, AdapterError
         GenomeUri::Exact(URI_WORLD_SUMMARY) => adapter.invoke_tool("get_world_summary", None),
         GenomeUri::Exact(URI_SCHEMAS_TOOLS) => schema_tools_json(),
         GenomeUri::Exact(URI_SCHEMAS_RESOURCES) => schema_resources_json(),
-        GenomeUri::Exact(URI_SCHEMAS_LIMITATIONS) => Ok(limitations_json()),
+        GenomeUri::Exact(URI_SCHEMAS_LIMITATIONS) => Ok(limitations_json(adapter)),
         GenomeUri::Exact(_) => Err(AdapterError::not_found(format!(
             "unknown resource URI: {uri}"
         ))),

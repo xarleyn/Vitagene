@@ -1,0 +1,2743 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read adapter/gateway capabilities, MCP versions, limits, launch configuration summary, v2.1 query availability (honest Unavailable views), governance/sidecar status and the current snapshot binding. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_capabilities",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "adapter": {
+              "type": "object"
+            },
+            "config_source": {
+              "type": "string"
+            },
+            "gateway": {
+              "type": "object"
+            },
+            "state_hash": {
+              "additionalProperties": false,
+              "properties": {
+                "available": {
+                  "const": false,
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "available",
+                "reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "adapter",
+            "gateway",
+            "state_hash",
+            "config_source"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the committed world summary (tick, state, live cell/bond/genome counts, birth depth) and deterministic launch configuration summary via Gateway v1 GetWorldSummary. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_world_summary",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "bond_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cell_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "config_source": {
+              "type": "string"
+            },
+            "genome_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "launch": {
+              "type": "object"
+            },
+            "max_birth_depth": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "median_birth_depth_q16_16": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "state_hash": {
+              "type": "object"
+            },
+            "state_id": {
+              "type": "integer"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "world_id",
+            "tick",
+            "state",
+            "state_id",
+            "cell_count",
+            "bond_count",
+            "genome_count",
+            "median_birth_depth_q16_16",
+            "max_birth_depth",
+            "launch",
+            "state_hash",
+            "config_source"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read committed details of one live cell (Q16.16 position/velocity/energy fields, genome reference, bonds) by cell_id via GetCell. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cell_id": {
+          "description": "Stable cell identifier.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cell_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_cell",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "age_ticks": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "birth_depth": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bond_ids": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "cell_id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "energy_q16_16": {
+              "type": "integer"
+            },
+            "genome": {
+              "additionalProperties": false,
+              "properties": {
+                "digest": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "isa_version": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "isa_version",
+                "digest"
+              ],
+              "type": "object"
+            },
+            "integrity_q16_16": {
+              "type": "integer"
+            },
+            "orientation_q16_16": {
+              "type": "integer"
+            },
+            "phenotype_q16_16": {
+              "type": "integer"
+            },
+            "radius_q16_16": {
+              "type": "integer"
+            },
+            "vx_q16_16": {
+              "type": "integer"
+            },
+            "vy_q16_16": {
+              "type": "integer"
+            },
+            "x_q16_16": {
+              "type": "integer"
+            },
+            "y_q16_16": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell_id",
+            "genome",
+            "x_q16_16",
+            "y_q16_16",
+            "vx_q16_16",
+            "vy_q16_16",
+            "orientation_q16_16",
+            "radius_q16_16",
+            "energy_q16_16",
+            "integrity_q16_16",
+            "phenotype_q16_16",
+            "age_ticks",
+            "birth_depth",
+            "bond_ids"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read one page of live cell summaries, optionally filtered by inclusive Q16.16 world bounds. Uses opaque hex cursors; adapter cap is 256 cells per page. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "additionalProperties": false,
+          "properties": {
+            "max_x_q16_16": {
+              "type": "integer"
+            },
+            "max_y_q16_16": {
+              "type": "integer"
+            },
+            "min_x_q16_16": {
+              "type": "integer"
+            },
+            "min_y_q16_16": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "min_x_q16_16",
+            "min_y_q16_16",
+            "max_x_q16_16",
+            "max_y_q16_16"
+          ],
+          "type": "object"
+        },
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_cells",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "cell_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cells": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "birth_depth": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "cell_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "energy_q16_16": {
+                    "type": "integer"
+                  },
+                  "genome": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "digest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      "isa_version": {
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "isa_version",
+                      "digest"
+                    ],
+                    "type": "object"
+                  },
+                  "kind": {
+                    "type": "integer"
+                  },
+                  "radius_q16_16": {
+                    "type": "integer"
+                  },
+                  "visual_flags": {
+                    "type": "integer"
+                  },
+                  "x_q16_16": {
+                    "type": "integer"
+                  },
+                  "y_q16_16": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "cell_id",
+                  "genome",
+                  "x_q16_16",
+                  "y_q16_16",
+                  "radius_q16_16",
+                  "energy_q16_16",
+                  "kind",
+                  "visual_flags",
+                  "birth_depth"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cell_count",
+            "cells",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read an interned genome by content-addressed digest via GetGenome, with canonical validation stats and (when within limits) disassembly text. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "genome_digest": {
+          "description": "Content-addressed genome digest (BLAKE3 domain VGEG1, 32 bytes) as 64 hexadecimal characters.",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        },
+        "isa_version": {
+          "default": 1,
+          "description": "ISA version of the genome; defaults to the ISA v1 version.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "genome_digest"
+      ],
+      "type": "object"
+    },
+    "name": "get_genome",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "assembly": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "assembly_available": {
+              "type": "boolean"
+            },
+            "assembly_omitted_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "byte_length": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "genome": {
+              "additionalProperties": false,
+              "properties": {
+                "digest": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "isa_version": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "isa_version",
+                "digest"
+              ],
+              "type": "object"
+            },
+            "validation": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "genome",
+            "byte_length",
+            "validation",
+            "assembly_available",
+            "assembly",
+            "assembly_omitted_reason"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Disassemble an interned genome via DisassembleGenome with offset/limit pagination (max 512 instructions per page). Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "genome_digest": {
+          "description": "Content-addressed genome digest (BLAKE3 domain VGEG1, 32 bytes) as 64 hexadecimal characters.",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        },
+        "isa_version": {
+          "default": 1,
+          "description": "ISA version of the genome; defaults to the ISA v1 version.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 256,
+          "description": "Number of instructions per page.",
+          "maximum": 512,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based instruction offset.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "genome_digest"
+      ],
+      "type": "object"
+    },
+    "name": "disassemble_genome",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "genome": {
+              "additionalProperties": false,
+              "properties": {
+                "digest": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "isa_version": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "isa_version",
+                "digest"
+              ],
+              "type": "object"
+            },
+            "instructions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "mnemonic": {
+                    "type": "string"
+                  },
+                  "operands": {
+                    "type": "string"
+                  },
+                  "raw_word": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "address",
+                  "raw_word",
+                  "mnemonic",
+                  "operands"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "limit": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "next_offset": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "offset": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "returned": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total_instructions": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "genome",
+            "total_instructions",
+            "offset",
+            "limit",
+            "returned",
+            "next_offset",
+            "instructions"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read derived GeneVM state for one live cell via v2.1 GetCellVm (registers, hex memory/epigenome, IP, fuel, faults, gene states, promoter reasons). Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cell_id": {
+          "description": "Stable cell identifier.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cell_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_cell_vm",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "active_gene": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "cell_id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "epigenome_hex": {
+              "pattern": "^([0-9a-f]{2})*$",
+              "type": "string"
+            },
+            "faults": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "flags": {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fuel_q16_16": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "gene_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "gene_states": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "halted": {
+              "type": "boolean"
+            },
+            "ip": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_fault": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "memory_hex": {
+              "pattern": "^[0-9a-f]{128}$",
+              "type": "string"
+            },
+            "promoter_reasons": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "registers": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 16,
+              "minItems": 16,
+              "type": "array"
+            },
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "vm_tick": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell_id",
+            "vm_tick",
+            "ip",
+            "active_gene",
+            "halted",
+            "stop_reason",
+            "flags",
+            "registers",
+            "memory_hex",
+            "fuel_q16_16",
+            "faults",
+            "last_fault",
+            "gene_count",
+            "gene_states",
+            "promoter_reasons",
+            "epigenome_hex"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read one page of scalar field tiles for a field/layer chunk range via v2.1 GetField (Q16.16 values, metadata and full field catalog). Adapter page cap is 4 tiles (default 1) to bound response bytes; use the opaque hex cursor to paginate. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "field_id": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "layer": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 1,
+          "description": "Field tiles per page accepted by the adapter (each tile carries 4096 Q16.16 values).",
+          "maximum": 4,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_chunk_x": {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "max_chunk_y": {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "min_chunk_x": {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "min_chunk_y": {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "field_id",
+        "layer",
+        "min_chunk_x",
+        "min_chunk_y",
+        "max_chunk_x",
+        "max_chunk_y"
+      ],
+      "type": "object"
+    },
+    "name": "get_field",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "catalog": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "channel": {
+                    "type": "string"
+                  },
+                  "derived": {
+                    "type": "boolean"
+                  },
+                  "field_id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "layer": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "opacity_q16_16": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "range_max_q16_16": {
+                    "type": "integer"
+                  },
+                  "range_min_q16_16": {
+                    "type": "integer"
+                  },
+                  "scale": {
+                    "type": "string"
+                  },
+                  "units": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "field_id",
+                  "layer",
+                  "channel",
+                  "units",
+                  "scale",
+                  "derived",
+                  "opacity_q16_16",
+                  "range_min_q16_16",
+                  "range_max_q16_16"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "derived": {
+              "type": "boolean"
+            },
+            "field_id": {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "layer": {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "opacity_q16_16": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "range_max_q16_16": {
+              "type": "integer"
+            },
+            "range_min_q16_16": {
+              "type": "integer"
+            },
+            "scale": {
+              "type": "string"
+            },
+            "tile_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tile_height": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "tile_width": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "tiles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "chunk_x": {
+                    "type": "integer"
+                  },
+                  "chunk_y": {
+                    "type": "integer"
+                  },
+                  "values_q16_16": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 4096,
+                    "minItems": 4096,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "chunk_x",
+                  "chunk_y",
+                  "values_q16_16"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "units": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "field_id",
+            "layer",
+            "channel",
+            "units",
+            "scale",
+            "derived",
+            "opacity_q16_16",
+            "range_min_q16_16",
+            "range_max_q16_16",
+            "tile_width",
+            "tile_height",
+            "tile_count",
+            "tiles",
+            "catalog",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the derived connected-component organism containing anchor_cell_id via v2.1 GetOrganism, paginated by sorted cell ids with opaque hex cursors. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "anchor_cell_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "anchor_cell_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_organism",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "anchor_cell_id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cell_count": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "cell_ids": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "component_cell_count": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "organism_id": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "anchor_cell_id",
+            "organism_id",
+            "component_cell_count",
+            "cell_count",
+            "cell_ids",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read a lineage DAG page (nodes) and optional typed events (birth/division/death/mutation/horizontal transfer) via v2.1 GetLineage with opaque hex cursors. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "include_events": {
+          "default": false,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_lineage_id": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_lineage",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "event_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "events": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "payload": {
+                    "type": "object"
+                  },
+                  "sequence": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tick": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "sequence",
+                  "tick",
+                  "kind",
+                  "payload"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "node_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "nodes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "birth_depth": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "birth_tick": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "genome_digest": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "lineage_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "mutation_count": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "parent_lineage_id": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "lineage_id",
+                  "parent_lineage_id",
+                  "birth_tick",
+                  "birth_depth",
+                  "genome_digest",
+                  "mutation_count"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "start_lineage_id": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "start_lineage_id",
+            "node_count",
+            "nodes",
+            "event_count",
+            "events",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read derived population analytics samples for a committed tick window via v2.1 GetAnalytics (from_tick <= to_tick, max_samples 1..=1024; response size is capped so narrow the window if needed). Windowed queries have no cursor; truncated reports the sample cap. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from_tick": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_samples": {
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_tick": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_tick",
+        "to_tick",
+        "max_samples"
+      ],
+      "type": "object"
+    },
+    "name": "get_analytics",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "from_tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sample_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "samples": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cell_count": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "diversity_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "effective_genomes_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "field_totals": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "field_id": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "total_q16_16": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "field_id",
+                        "total_q16_16"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "gini_simpson_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "largest_organism_size": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "max_birth_depth": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "mean_age_ticks": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "mean_energy_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "mean_organism_size_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "median_birth_depth_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "median_birth_depth_x2": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "median_energy_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "organism_count": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "p95_birth_depth_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "shannon_entropy_q16_16": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "tick": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unique_genomes": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "tick",
+                  "cell_count",
+                  "organism_count",
+                  "unique_genomes",
+                  "median_birth_depth_q16_16",
+                  "median_birth_depth_x2",
+                  "p95_birth_depth_q16_16",
+                  "max_birth_depth",
+                  "mean_energy_q16_16",
+                  "median_energy_q16_16",
+                  "mean_age_ticks",
+                  "diversity_q16_16",
+                  "gini_simpson_q16_16",
+                  "shannon_entropy_q16_16",
+                  "effective_genomes_q16_16",
+                  "largest_organism_size",
+                  "mean_organism_size_q16_16",
+                  "field_totals"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "to_tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "from_tick",
+            "to_tick",
+            "sample_count",
+            "truncated",
+            "samples"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read milestone events and (when include_detector_state is true) the canonical typed DetectorState via v2.1 GetMilestones with opaque hex cursors. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "include_detector_state": {
+          "default": false,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_milestones",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "detector_state": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "event_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "events": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "metrics": {
+                    "type": "object"
+                  },
+                  "reasons": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "sequence": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tick": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "sequence",
+                  "tick",
+                  "reasons",
+                  "metrics"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "event_count",
+            "events",
+            "detector_state",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read world metadata (seed, cadence, geometry, ruleset, topology) and repository/current branch summaries via v2.1 GetBranches with opaque hex cursors. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_branches",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "branches": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "branch_id": {
+                    "pattern": "^[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "branch_name": {
+                    "type": "string"
+                  },
+                  "fork_checkpoint_id": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "head_checkpoint_id": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "is_current": {
+                    "type": "boolean"
+                  },
+                  "parent_branch_id": {
+                    "pattern": "^[0-9a-f]{32}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "branch_id",
+                  "branch_name",
+                  "parent_branch_id",
+                  "fork_checkpoint_id",
+                  "head_checkpoint_id",
+                  "is_current"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "current_branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "world": {
+              "additionalProperties": false,
+              "properties": {
+                "chunk_size": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "determinism_profile": {
+                  "type": "string"
+                },
+                "height_chunks": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "isa_version": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "ruleset_hash": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "ruleset_version": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "scenario_id": {
+                  "type": "string"
+                },
+                "seed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tick_rate_hz": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "topology": {
+                  "type": "string"
+                },
+                "width_chunks": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "world_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "world_id",
+                "seed",
+                "tick_rate_hz",
+                "chunk_size",
+                "width_chunks",
+                "height_chunks",
+                "topology",
+                "scenario_id",
+                "isa_version",
+                "ruleset_version",
+                "ruleset_hash",
+                "determinism_profile"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "world",
+            "current_branch_id",
+            "branch_count",
+            "branches",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Honest unavailable view: GetTraceV2 (protocol v2.1 DTO/host query exists, but requires an existing trace subscription created by the excluded SubscribeTrace command). Arguments are validated against the v2.1 query DTO and then an Unavailable error is returned; no subscription is ever mutated. Read-only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque gateway cursor encoded as lowercase hexadecimal; pass next_cursor from the previous page.",
+          "maxLength": 1024,
+          "pattern": "^([0-9a-f]{2})+$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 64,
+          "description": "Page size accepted by the adapter.",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshot_revision": {
+          "description": "Optional expected committed revision. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_tick": {
+          "description": "Optional expected committed tick. If it differs from the current snapshot, the call fails with code StaleSnapshot.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscription_id": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscription_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_trace_v2",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "capacity": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "dropped_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "entries": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "entry_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next_cursor": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subscription_id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "subscription_id",
+            "world_epoch",
+            "branch_id",
+            "capacity",
+            "dropped_count",
+            "entry_count",
+            "entries",
+            "next_cursor"
+          ],
+          "type": "object"
+        },
+        "data_classification": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "snapshot": {
+          "additionalProperties": false,
+          "properties": {
+            "branch_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_token_hex": {
+              "pattern": "^([0-9a-f]{2})+$",
+              "type": "string"
+            },
+            "tick": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "world_epoch": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "world_epoch",
+            "branch_id",
+            "tick",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "world_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "data_classification",
+        "notice",
+        "world_id",
+        "snapshot",
+        "data"
+      ],
+      "type": "object"
+    }
+  }
+]

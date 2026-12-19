@@ -2,14 +2,23 @@
 //! 2026-07-28), tools/resources over JSON-RPC, clean stdout and error
 //! resilience of the real `vitagene-mcp` binary.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use vitagene_persistence::catalog::Catalog;
+use vitagene_persistence::{PolicyGrant, SidecarContext};
+use vitagene_protocol::sim_v2::ActorId;
+use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID};
+
+static CLI_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -212,7 +221,7 @@ fn legacy_initialize_stdio_surface_is_clean_and_resilient() {
 
     let tools = client.request(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}));
     let listed = tools["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(listed.len(), 10);
+    assert_eq!(listed.len(), 14);
     let names: Vec<&str> = listed
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -226,10 +235,14 @@ fn legacy_initialize_stdio_surface_is_clean_and_resilient() {
             "get_cells",
             "get_genome",
             "disassemble_genome",
-            "get_analytics",
-            "get_lineage",
-            "get_milestones",
+            "get_cell_vm",
             "get_field",
+            "get_organism",
+            "get_lineage",
+            "get_analytics",
+            "get_milestones",
+            "get_branches",
+            "get_trace_v2",
         ]
     );
     for tool in listed {
@@ -399,7 +412,7 @@ fn modern_discover_and_inline_meta_requests_work_over_stdio() {
         "params": {"_meta": meta}
     }));
     assert_eq!(tools["result"]["resultType"], "complete");
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 14);
 
     let summary = client.request(json!({
         "jsonrpc": "2.0",
@@ -422,14 +435,9 @@ fn modern_discover_and_inline_meta_requests_work_over_stdio() {
         "method": "tools/call",
         "params": {
             "_meta": meta,
-            "name": "get_field",
+            "name": "get_trace_v2",
             "arguments": {
-                "field_id": 0,
-                "layer": 0,
-                "min_chunk_x": 0,
-                "min_chunk_y": 0,
-                "max_chunk_x": 0,
-                "max_chunk_y": 0
+                "subscription_id": 1
             }
         }
     }));
@@ -441,6 +449,105 @@ fn modern_discover_and_inline_meta_requests_work_over_stdio() {
 
     let status = client.close_and_wait();
     assert!(status.success(), "server exit status: {status}");
+}
+
+#[test]
+fn opt_in_sidecar_cli_enforces_policy_and_quota_end_to_end() {
+    let id = CLI_TEMP_COUNTER.fetch_add(1, Ordering::AcqRel);
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("vitagene-mcp-cli-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let catalog_path = dir.join("catalog.sqlite");
+    let catalog = Arc::new(Catalog::open(&catalog_path).expect("open sidecar catalog"));
+    let actor = ActorId::new("agent-alpha").expect("actor");
+    let context = SidecarContext::new(HOST_WORLD_ID, HOST_BRANCH_ID, 0, "mcp.test", 1).unwrap();
+    catalog
+        .grant_policy(&PolicyGrant {
+            grant_id: "cli-grant".to_owned(),
+            actor_id: actor.clone(),
+            capability: "mcp.read".to_owned(),
+            context,
+            expires_at_tick: 10_000,
+            max_uses: None,
+        })
+        .expect("grant");
+    catalog
+        .set_quota_limits("actor:agent-alpha", "request_count", None, Some(1))
+        .expect("quota limit");
+
+    let path_text = catalog_path.to_string_lossy().into_owned();
+    let args = [
+        "--sidecar".to_owned(),
+        path_text,
+        "--principal".to_owned(),
+        "agent-alpha".to_owned(),
+        "--session".to_owned(),
+        "9".to_owned(),
+    ];
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut client = StdioClient::spawn(&arg_refs);
+    let init = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "vitagene-mcp-test", "version": "0.1.0"}
+        }
+    }));
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    client.send_value(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }));
+
+    let capabilities = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "get_capabilities", "arguments": {}}
+    }));
+    let payload = tool_result_payload(&capabilities);
+    let governance = &payload["data"]["adapter"]["governance"];
+    assert_eq!(governance["mode"], "sidecar_v2");
+    assert_eq!(governance["principal"], "agent-alpha");
+    assert_eq!(governance["session_id"], 9);
+    assert_eq!(governance["policy_sidecar_enabled"], true);
+
+    let denied = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "get_world_summary", "arguments": {}}
+    }));
+    assert_eq!(denied["result"]["isError"], true);
+    assert_eq!(
+        denied["result"]["structuredContent"]["error"]["code"],
+        "QuotaExceeded"
+    );
+    assert_eq!(
+        denied["result"]["structuredContent"]["error"]["unit"],
+        "request_count"
+    );
+
+    let status = client.close_and_wait();
+    assert!(status.success(), "server exit status: {status}");
+    drop(catalog);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sidecar_flag_requires_explicit_principal() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+        .args(["--sidecar", "some-catalog.sqlite"])
+        .output()
+        .expect("run binary");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--principal"), "stderr: {stderr}");
+    assert!(output.stdout.is_empty());
 }
 
 #[test]

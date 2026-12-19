@@ -440,25 +440,15 @@ fn genome_read_disassembly_and_pagination() {
 fn unavailable_views_are_honest_and_validate_v2_arguments() {
     let adapter = adapter();
 
-    let analytics = call_err(
+    let analytics = call_ok(
         &adapter,
         "get_analytics",
         json!({"from_tick": 0, "to_tick": 0, "max_samples": 1}),
     );
-    assert_eq!(analytics["error"]["code"], "Unavailable");
-    assert_eq!(analytics["error"]["view"], "analytics");
-    assert_eq!(analytics["error"]["query_id"], "0x4005");
-    assert!(
-        analytics["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("deferred")
-    );
-    assert_eq!(
-        analytics["error"]["docs"],
-        "docs/protocol/sim-protocol-v2-queries.md#10"
-    );
-    assert!(analytics["snapshot"].is_object());
+    assert_eq!(analytics["ok"], true);
+    assert_eq!(analytics["data"]["from_tick"], 0);
+    assert_eq!(analytics["data"]["to_tick"], 0);
+    assert!(analytics["data"]["samples"].is_array());
 
     let analytics_invalid = call_err(
         &adapter,
@@ -467,15 +457,16 @@ fn unavailable_views_are_honest_and_validate_v2_arguments() {
     );
     assert_eq!(analytics_invalid["error"]["code"], "InvalidArgument");
 
-    let lineage = call_err(&adapter, "get_lineage", json!({}));
-    assert_eq!(lineage["error"]["code"], "Unavailable");
-    assert_eq!(lineage["error"]["query_id"], "0x4004");
+    let lineage = call_ok(&adapter, "get_lineage", json!({}));
+    assert_eq!(lineage["ok"], true);
+    assert!(lineage["data"]["nodes"].is_array());
 
-    let milestones = call_err(&adapter, "get_milestones", json!({}));
-    assert_eq!(milestones["error"]["code"], "Unavailable");
-    assert_eq!(milestones["error"]["query_id"], "0x4006");
+    let milestones = call_ok(&adapter, "get_milestones", json!({}));
+    assert_eq!(milestones["ok"], true);
+    assert!(milestones["data"]["events"].is_array());
+    assert!(milestones["data"]["detector_state"].is_null());
 
-    let field = call_err(
+    let field = call_ok(
         &adapter,
         "get_field",
         json!({
@@ -487,8 +478,8 @@ fn unavailable_views_are_honest_and_validate_v2_arguments() {
             "max_chunk_y": 0
         }),
     );
-    assert_eq!(field["error"]["code"], "Unavailable");
-    assert_eq!(field["error"]["query_id"], "0x4002");
+    assert_eq!(field["ok"], true);
+    assert_eq!(field["data"]["tile_count"], 1);
 
     let field_invalid = call_err(
         &adapter,
@@ -503,6 +494,18 @@ fn unavailable_views_are_honest_and_validate_v2_arguments() {
         }),
     );
     assert_eq!(field_invalid["error"]["code"], "InvalidArgument");
+
+    let trace = call_err(&adapter, "get_trace_v2", json!({"subscription_id": 1}));
+    assert_eq!(trace["error"]["code"], "Unavailable");
+    assert_eq!(trace["error"]["view"], "trace_v2");
+    assert_eq!(trace["error"]["query_id"], "0x4008");
+    assert_eq!(
+        trace["error"]["docs"],
+        "docs/protocol/sim-protocol-v2-queries.md#10"
+    );
+    assert!(trace["snapshot"].is_object());
+    let trace_invalid = call_err(&adapter, "get_trace_v2", json!({}));
+    assert_eq!(trace_invalid["error"]["code"], "InvalidArgument");
 }
 
 #[test]
@@ -566,7 +569,9 @@ fn resources_list_read_and_reject_bad_uris() {
     let limits = resource_ok(&adapter, URI_SCHEMAS_LIMITATIONS);
     assert_eq!(limits["read_only"], true);
     assert_eq!(limits["network_listener"], false);
-    assert_eq!(limits["unavailable_views"].as_array().unwrap().len(), 4);
+    assert_eq!(limits["unavailable_views"].as_array().unwrap().len(), 3);
+    assert_eq!(limits["governance"]["mode"], "in_memory_ingress_only");
+    assert_eq!(limits["governance"]["policy_sidecar_enabled"], false);
     let excluded: Vec<&str> = limits["excluded_mutating_commands"]
         .as_array()
         .unwrap()
@@ -629,14 +634,41 @@ fn repeated_reads_do_not_change_snapshot_or_consume_world_state() {
         "disassemble_genome",
         json!({"genome_digest": digest}),
     );
-    let _ = call_err(
+    let _ = call_ok(&adapter, "get_cell_vm", json!({"cell_id": first_cell_id}));
+    let _ = call_ok(
+        &adapter,
+        "get_field",
+        json!({
+            "field_id": 0,
+            "layer": 0,
+            "min_chunk_x": 0,
+            "min_chunk_y": 0,
+            "max_chunk_x": 0,
+            "max_chunk_y": 0
+        }),
+    );
+    let _ = call_ok(
+        &adapter,
+        "get_organism",
+        json!({"anchor_cell_id": first_cell_id}),
+    );
+    let _ = call_ok(&adapter, "get_lineage", json!({}));
+    let _ = call_ok(
         &adapter,
         "get_analytics",
         json!({"from_tick": 0, "to_tick": 3, "max_samples": 4}),
     );
+    let _ = call_ok(
+        &adapter,
+        "get_milestones",
+        json!({"include_detector_state": true}),
+    );
+    let _ = call_ok(&adapter, "get_branches", json!({}));
+    let _ = call_err(&adapter, "get_trace_v2", json!({"subscription_id": 1}));
     let _ = resource_ok(&adapter, URI_ISA_V1);
     let _ = resource_ok(&adapter, URI_WORLD_SUMMARY);
     let _ = resource_ok(&adapter, URI_SCHEMAS_TOOLS);
+    let _ = resource_ok(&adapter, URI_SCHEMAS_LIMITATIONS);
 
     let after = call_ok(&adapter, "get_world_summary", Value::Null);
     let capabilities_after = call_ok(&adapter, "get_capabilities", Value::Null);

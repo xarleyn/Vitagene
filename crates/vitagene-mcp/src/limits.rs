@@ -34,6 +34,23 @@ pub const MAX_PAGE_LIMIT: u32 = 256;
 pub const DEFAULT_DISASM_LIMIT: u32 = 256;
 /// Maximum number of disassembly instructions per page.
 pub const MAX_DISASM_LIMIT: u32 = 512;
+/// Default number of field tiles per page (each tile carries 4096 Q16.16 values).
+pub const DEFAULT_FIELD_PAGE_LIMIT: u32 = 1;
+/// Maximum number of field tiles per page accepted by the adapter (keeps the
+/// serialized response under `MAX_RESPONSE_BYTES`).
+pub const MAX_FIELD_PAGE_LIMIT: u32 = 4;
+/// Maximum concurrent gateway requests accepted by the adapter's bounded
+/// worker executor. Timed-out requests keep their slot until the host replies,
+/// so detached worker threads can never grow past this bound.
+pub const MAX_GATEWAY_IN_FLIGHT: usize = 4;
+/// Default in-memory request rate limit (requests per window) enforced before
+/// any gateway call.
+pub const DEFAULT_RATE_LIMIT_REQUESTS: u32 = 600;
+/// Default in-memory rate limit window in milliseconds.
+pub const DEFAULT_RATE_LIMIT_WINDOW_MS: u64 = 60_000;
+/// Maximum byte length of a principal/actor identifier accepted by opt-in
+/// sidecar governance.
+pub const MAX_PRINCIPAL_BYTES: usize = 128;
 /// Maximum cursor size accepted from a client.
 pub const MAX_CURSOR_BYTES: usize = SIM_MAX_CURSOR_BYTES;
 /// Maximum hex string length for an opaque gateway cursor.
@@ -121,8 +138,13 @@ pub fn limits_json() -> Value {
         "protocol_max_page_limit": SIM_MAX_PAGE_LIMIT,
         "default_disasm_limit": DEFAULT_DISASM_LIMIT,
         "max_disasm_limit": MAX_DISASM_LIMIT,
+        "default_field_page_limit": DEFAULT_FIELD_PAGE_LIMIT,
+        "max_field_page_limit": MAX_FIELD_PAGE_LIMIT,
         "max_cursor_bytes": MAX_CURSOR_BYTES,
         "max_cursor_hex_chars": MAX_CURSOR_HEX_CHARS,
         "pre_run_ticks_max": MAX_PRE_RUN_TICKS,
+        "max_gateway_in_flight": MAX_GATEWAY_IN_FLIGHT,
+        "default_rate_limit_requests": DEFAULT_RATE_LIMIT_REQUESTS,
+        "default_rate_limit_window_ms": DEFAULT_RATE_LIMIT_WINDOW_MS,
     })
 }
