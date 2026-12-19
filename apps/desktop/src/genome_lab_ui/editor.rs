@@ -47,6 +47,13 @@ impl DesktopRuntime {
             return body;
         }
 
+        let phenotype_model = self
+            .genome_lab
+            .compiled()
+            .map(|assembled| PhenotypeBlockModel::from_genome(&assembled.genome))
+            .unwrap_or_else(PhenotypeBlockModel::unavailable);
+        body = body.child(self.phenotype_block(lang, Some(&phenotype_model)));
+
         // Header metrics and action bar.
         let draft_id = self
             .genome_lab

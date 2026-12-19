@@ -88,6 +88,11 @@ mod localize;
 mod navigation_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
+mod phenotype_ui;
+mod phenotype_view;
+#[cfg(test)]
+#[path = "../tests/unit/phenotype_visual_tests.rs"]
+mod phenotype_visual_tests;
 #[cfg(test)]
 #[path = "../tests/unit/release_env_tests.rs"]
 mod release_env_tests;
@@ -135,11 +140,11 @@ use vitagene_protocol::sim::{
 };
 use vitagene_render::{
     BondOverlayAvailability, CELL_PALETTE_VERSION, CellColorMode, CellLifecycleStatus,
-    CellVisualInput, CellVisualStyle, FIELD_PALETTE_VERSION, FieldLegend, GLOW_PALETTE,
-    GlowAtlasSpec, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, RenderBond, RenderCell,
-    RenderFieldLayer, Vec2, WorldRect, WorldSnapshot, bond_overlay_availability,
-    build_field_overlays_from_render_layers, compute_cell_visual, fixed_to_f32,
-    genome_palette_slot, glow_atlas_png,
+    CellVisualInput, CellVisualStyle, CellWallShape, FIELD_PALETTE_VERSION, FieldLegend,
+    GLOW_PALETTE, GlowAtlasSpec, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS,
+    PHENOTYPE_PALETTE_VERSION, RenderBond, RenderCell, RenderFieldLayer, Vec2, WorldRect,
+    WorldSnapshot, bond_overlay_availability, build_field_overlays_from_render_layers,
+    compute_cell_visual, fixed_from_f32, fixed_to_f32, genome_palette_slot, glow_atlas_png,
 };
 use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
 
@@ -165,6 +170,7 @@ use genome_lab::{
 use i18n::{Language, tr};
 use interventions::InterventionsState;
 use onboarding::{OnboardingBlock, OnboardingEvent, OnboardingStep};
+use phenotype_view::{PhenotypeBlockModel, PhenotypeUiState};
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, V2BridgeResult, V2Reply, format_speed,
@@ -366,6 +372,11 @@ fn snapshot_from_sim_frame(frame: &SimFrameV1) -> WorldSnapshot {
     let mut snapshot = WorldSnapshot::new(frame.tick);
     snapshot.cells.reserve_exact(frame.cells.len());
     for cell in &frame.cells {
+        let orientation = if cell.vx_q16_16 == 0 && cell.vy_q16_16 == 0 {
+            0.0
+        } else {
+            fixed_to_f32(cell.vy_q16_16).atan2(fixed_to_f32(cell.vx_q16_16))
+        };
         snapshot.cells.push(RenderCell {
             id: cell.cell_id,
             x: cell.x_q16_16,
@@ -373,6 +384,8 @@ fn snapshot_from_sim_frame(frame: &SimFrameV1) -> WorldSnapshot {
             radius: cell.radius_q16_16,
             kind: cell.kind,
             energy: cell.energy_q16_16,
+            orientation_q16_16: fixed_from_f32(orientation),
+            phenotype: None,
         });
     }
     snapshot.bonds.reserve_exact(frame.bonds.len());
@@ -453,6 +466,9 @@ struct Hud {
     gap_banner: Option<String>,
     color_mode: CellColorMode,
     selected_visual: Option<CellVisualStyle>,
+    selected_phenotype: Option<PhenotypeBlockModel>,
+    phenotype_table_mapped: usize,
+    phenotype_table_error: Option<String>,
     field_overlay: FieldOverlayHud,
     bond_overlay: BondOverlayHud,
 }
@@ -990,6 +1006,8 @@ struct DesktopRuntime {
     lab_editor: genome_lab_ui::LabEditorState,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
+    /// Derived visual phenotype table/selected DTO state (VIT-84, UI-local).
+    phenotype_ui: PhenotypeUiState,
     /// UI-local session state: language, layout, onboarding, wizard, palette,
     /// focus model and visual preferences (never sent to the world).
     ui: UiSession,

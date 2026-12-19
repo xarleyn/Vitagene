@@ -193,9 +193,24 @@ impl DesktopRuntime {
                 query_error,
             }
         });
-        let selected_visual = selected
+        let selected_phenotype = selected.as_ref().map(|view| {
+            self.selected_phenotype_block(view.cell.cell_id)
+                .unwrap_or_else(PhenotypeBlockModel::unavailable)
+        });
+        let selected_visual = selected.as_ref().map(|view| {
+            let mut input = Self::selected_visual_input(view);
+            if let Some(phenotype) = selected_phenotype.as_ref() {
+                input.phenotype = Some(phenotype.visual);
+            }
+            compute_cell_visual(self.color_mode, input)
+        });
+        let phenotype_table_mapped = self
+            .phenotype_ui
+            .table
             .as_ref()
-            .map(|view| Self::selected_cell_visual(view, self.color_mode));
+            .map(|table| table.cells.len())
+            .unwrap_or(0);
+        let phenotype_table_error = self.phenotype_ui.table_error.clone();
         let field_overlay = Self::field_overlay_hud_for(
             lang,
             current.map(|frame| frame.as_ref()),
@@ -225,6 +240,9 @@ impl DesktopRuntime {
             gap_banner: self.gap_banner.clone(),
             color_mode: self.color_mode,
             selected_visual,
+            selected_phenotype,
+            phenotype_table_mapped,
+            phenotype_table_error,
             field_overlay,
             bond_overlay,
         }
@@ -248,6 +266,7 @@ impl DesktopRuntime {
         input
     }
 
+    #[allow(dead_code)]
     pub(crate) fn selected_cell_visual(
         view: &SelectedView,
         mode: CellColorMode,
@@ -361,6 +380,7 @@ impl DesktopRuntime {
     pub(crate) fn color_mode_button_id(mode: CellColorMode) -> &'static str {
         match mode {
             CellColorMode::GenomeHash => "color-mode-genome",
+            CellColorMode::PhenotypeNatural => "color-mode-phenotype",
             CellColorMode::EnergyRawEmax => "color-mode-energy",
             CellColorMode::DamageVsMutation => "color-mode-damage",
             CellColorMode::ObservedBehavior => "color-mode-behavior",
@@ -371,6 +391,10 @@ impl DesktopRuntime {
         self.color_mode = mode;
         self.ui.visual.color_mode = mode;
         self.shared.borrow_mut().color_mode = mode;
+        if mode == CellColorMode::PhenotypeNatural {
+            self.phenotype_ui.table_last_key = None;
+            self.poll_requested = true;
+        }
         self.sync_ui_session_file();
         cx.notify();
     }

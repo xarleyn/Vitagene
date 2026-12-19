@@ -506,7 +506,7 @@ fn observed_behaviour_labels_are_observable_and_never_roles() {
 
 #[test]
 fn lifecycle_and_modes_are_non_color_only_and_never_role_classes() {
-    assert_eq!(CellColorMode::ALL.len(), 4);
+    assert_eq!(CellColorMode::ALL.len(), 5);
     let mut mode = CellColorMode::GenomeHash;
     for _ in 0..CellColorMode::ALL.len() {
         assert!(!mode.label().is_empty());

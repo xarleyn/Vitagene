@@ -258,6 +258,7 @@ impl DesktopRuntime {
             || self.timeline_has_pending_work()
             || self.world_browser_has_pending_work()
             || self.ai_activity_has_pending_work()
+            || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
             || self.gap_banner.is_some()
             || self.navigation.notice.is_some()

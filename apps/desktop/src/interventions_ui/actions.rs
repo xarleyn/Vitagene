@@ -415,6 +415,16 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.phenotype_ui.table_request == Some(reply.request_id) {
+            self.handle_phenotype_table_reply(reply);
+            self.poll_requested = true;
+            return;
+        }
+        if self.phenotype_ui.selected_request == Some(reply.request_id) {
+            self.handle_selected_phenotype_reply(reply);
+            self.poll_requested = true;
+            return;
+        }
         if self.field_layers.has_pending(reply.request_id) {
             self.handle_field_layer_reply(reply);
             self.poll_requested = true;

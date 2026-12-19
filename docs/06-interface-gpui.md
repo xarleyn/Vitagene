@@ -258,6 +258,19 @@ pending-флаги `Pausing…`/`Starting…` (ожидание ответа/`St
   скрытой нормализации; отсутствующие метрики скрыты/`Unavailable`; damage ≠
   mutation; никаких ролей `Worker`/`Soldier`/`Queen`/`Predator` — только
   наблюдаемые описания поведения.
+- **Естественный фенотип (VIT-84):** режим `CellColorMode::PhenotypeNatural`
+  берёт цвет из микса пигментов `PHN1` (`warm/cool/dark/sat`, палитра
+  `PHENOTYPE_PALETTE_VERSION = 1`), `GenomeHash` остаётся диагностическим.
+  В `Near`/`Mid` LOD мембрана рисуется ломаной (`PathBuilder::fill`) по
+  форме `Round/Wavy/Lobed/Rod/Polygon` и внутренней обводкой стенки
+  (`PathBuilder::stroke`); толщина и форма скрываются ниже
+  `LOD_MIN_SHAPE_PX = 4 px`, в `Far` — плоский цвет. В desktop
+  `GetPhenotypeTable` запрашивается только в этом режиме; `GetPhenotype`
+  питает блок `PHENOTYPE · PHN1` в Inspector/Genome Lab (swatch, пигменты,
+  толщина, форма, волнистость, cassette hex, digest, честный default при
+  отсутствии кассеты). В HUD показываются palette version и легенда; форма и
+  толщина в v1 косметические и не меняют радиуса коллизии. `Damage`/selection/
+  hover-паттерны рисуются поверх и сохраняют приоритет.
 - Метаданные слоя поля: `field_id`, `layer`, channel/units, raw range, scale
   (`Absolute` по умолчанию; `Relative`/`Log` — будущее), derived flag, tick.
   Этап A может рисовать 1–2 низкоразрешённых слоя через CPU `RenderImage` с

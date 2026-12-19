@@ -23,6 +23,7 @@ pub mod camera;
 pub mod field_overlay;
 pub mod frame;
 pub mod math;
+pub mod phenotype_visual;
 pub mod picking;
 pub mod snapshot;
 pub mod visual_modes;
@@ -52,6 +53,11 @@ pub use frame::{
 pub use math::{
     FIXED_FRAC_BITS, FIXED_ONE, ScreenRect, Vec2, ViewSize, WorldRect, fixed_from_f32,
     fixed_to_f32, lerp_f32,
+};
+pub use phenotype_visual::{
+    CellPhenotypeInstance, CellWallShape, LOD_MIN_SHAPE_PX, PHENOTYPE_PALETTE_VERSION,
+    PhenotypeLoci, PhenotypeShapeDetail, PhenotypeVisual, WALL_THICKNESS_MAX_RATIO,
+    WALL_THICKNESS_MIN_RATIO, phenotype_boundary, phenotype_rgb8, q0_16_to_q16,
 };
 pub use picking::{PickHit, PickingIndex};
 pub use snapshot::{

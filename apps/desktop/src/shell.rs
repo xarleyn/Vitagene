@@ -18,6 +18,7 @@ mod onboarding;
 mod overlays_palette;
 mod overlays_settings;
 mod overlays_wizard;
+mod phenotype_bridge;
 mod playback;
 mod render;
 mod selection;
@@ -63,6 +64,8 @@ use overlays_palette::*;
 use overlays_settings::*;
 #[allow(unused_imports)]
 use overlays_wizard::*;
+#[allow(unused_imports)]
+use phenotype_bridge::*;
 #[allow(unused_imports)]
 use playback::*;
 #[allow(unused_imports)]

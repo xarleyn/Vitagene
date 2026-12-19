@@ -7,10 +7,10 @@
 
 use vitagene_render::{
     BondOverlayAvailability, CELL_PALETTE_VERSION, CellColorMode, CellLifecycleStatus,
-    CellVisualInput, CellVisualStyle, DamageSeverity, FieldLegend, FieldOverlayPlan, FieldRange,
-    FieldScale, FieldUnavailable, FieldUnavailableReason, MAX_FIELD_HEATMAP_PIXELS,
-    ObservedBehavior, PALETTE_SLOTS, VisualPattern, damage_fraction_from_integrity,
-    digest_short_hex, energy_fraction, genome_palette_slot,
+    CellVisualInput, CellVisualStyle, CellWallShape, DamageSeverity, FieldLegend, FieldOverlayPlan,
+    FieldRange, FieldScale, FieldUnavailable, FieldUnavailableReason, MAX_FIELD_HEATMAP_PIXELS,
+    ObservedBehavior, PALETTE_SLOTS, PhenotypeVisual, VisualPattern,
+    damage_fraction_from_integrity, digest_short_hex, energy_fraction, genome_palette_slot,
 };
 
 use crate::i18n::{Language, tr, tr_fmt};
@@ -18,10 +18,43 @@ use crate::i18n::{Language, tr, tr_fmt};
 pub const fn cell_color_mode_description_key(mode: CellColorMode) -> &'static str {
     match mode {
         CellColorMode::GenomeHash => "visual.mode.genome_hash.desc",
+        CellColorMode::PhenotypeNatural => "visual.mode.phenotype_natural.desc",
         CellColorMode::EnergyRawEmax => "visual.mode.energy_raw_emax.desc",
         CellColorMode::DamageVsMutation => "visual.mode.damage_vs_mutation.desc",
         CellColorMode::ObservedBehavior => "visual.mode.observed_behavior.desc",
     }
+}
+
+pub const fn cell_wall_shape_label_key(shape: CellWallShape) -> &'static str {
+    match shape {
+        CellWallShape::Round => "visual.shape.round",
+        CellWallShape::Wavy => "visual.shape.wavy",
+        CellWallShape::Lobed => "visual.shape.lobed",
+        CellWallShape::Rod => "visual.shape.rod",
+        CellWallShape::Polygon => "visual.shape.polygon",
+    }
+}
+
+pub fn cell_wall_shape_label(lang: Language, shape: CellWallShape) -> String {
+    tr(lang, cell_wall_shape_label_key(shape))
+}
+
+/// Formats the localized phenotype pigment/shape summary used by Inspector
+/// and Genome Lab blocks.
+pub fn phenotype_summary_label(lang: Language, visual: &PhenotypeVisual) -> String {
+    tr_fmt(
+        lang,
+        "phenotype.summary",
+        &[
+            &visual.color().r.to_string(),
+            &visual.color().g.to_string(),
+            &visual.color().b.to_string(),
+            &cell_wall_shape_label(lang, visual.shape()),
+            &format!("{:.0}", visual.wall_thickness_ratio() * 100.0),
+            &format!("{:.0}", visual.wall_waviness_norm() * 100.0),
+            &visual.palette_version.to_string(),
+        ],
+    )
 }
 
 pub fn cell_color_mode_description(lang: Language, mode: CellColorMode) -> String {
@@ -117,6 +150,26 @@ pub fn cell_visual_label(
                 &[&CELL_PALETTE_VERSION.to_string()],
             ),
         },
+        CellColorMode::PhenotypeNatural => match input.phenotype.or(style.phenotype) {
+            Some(phenotype) => tr_fmt(
+                lang,
+                "visual.label.phenotype",
+                &[
+                    &phenotype.color().r.to_string(),
+                    &phenotype.color().g.to_string(),
+                    &phenotype.color().b.to_string(),
+                    &cell_wall_shape_label(lang, phenotype.shape()),
+                    &format!("{:.0}", phenotype.wall_thickness_ratio() * 100.0),
+                    &format!("{:.0}", phenotype.wall_waviness_norm() * 100.0),
+                    &phenotype.palette_version.to_string(),
+                ],
+            ),
+            None => tr_fmt(
+                lang,
+                "visual.label.phenotype_unavailable",
+                &[&style.palette_version.to_string()],
+            ),
+        },
         CellColorMode::EnergyRawEmax => match (input.energy_q16_16, input.energy_capacity_q16_16) {
             (Some(energy), Some(capacity)) if capacity > 0 => {
                 let fraction = energy_fraction(energy, capacity).unwrap_or(0.0);
@@ -193,6 +246,7 @@ pub fn cell_visual_unavailable_reason(
 ) -> Option<String> {
     let key = match style.mode {
         CellColorMode::GenomeHash => "visual.reason.genome_digest_unavailable",
+        CellColorMode::PhenotypeNatural => "visual.reason.phenotype_unavailable",
         CellColorMode::EnergyRawEmax => match (input.energy_q16_16, input.energy_capacity_q16_16) {
             (Some(_), Some(capacity)) if capacity <= 0 => "visual.reason.energy_capacity_invalid",
             (Some(_), None) => "visual.reason.energy_capacity_unavailable",

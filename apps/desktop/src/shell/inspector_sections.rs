@@ -37,6 +37,31 @@ impl DesktopRuntime {
         }
         body = body.child(mode_row);
 
+        if mode == CellColorMode::PhenotypeNatural {
+            body = body
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
+                        .text_color(rgb(MUTED))
+                        .child(tr(lang, "phenotype.legend")),
+                )
+                .child(Self::metric_row(
+                    tr(lang, "phenotype.shape"),
+                    CellWallShape::ALL
+                        .iter()
+                        .map(|shape| {
+                            format!(
+                                "{} {}",
+                                shape.glyph(),
+                                localize::cell_wall_shape_label(lang, *shape)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ));
+        }
+
         if let Some(style) = &hud.selected_visual {
             let visual_input = hud
                 .selected

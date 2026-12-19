@@ -554,7 +554,11 @@ impl DesktopRuntime {
                     &tr(lang, "viewport.visual"),
                     hud.color_mode.glyph(),
                     &tr(lang, visual_mode_key(hud.color_mode)),
-                    &CELL_PALETTE_VERSION.to_string(),
+                    &if hud.color_mode == CellColorMode::PhenotypeNatural {
+                        PHENOTYPE_PALETTE_VERSION.to_string()
+                    } else {
+                        CELL_PALETTE_VERSION.to_string()
+                    },
                 ],
             )))
             .child(
@@ -567,6 +571,28 @@ impl DesktopRuntime {
                     }))
                     .child(field_status_short),
             );
+        if hud.color_mode == CellColorMode::PhenotypeNatural {
+            top_right = top_right.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(
+                        if hud.phenotype_table_mapped > 0 && hud.phenotype_table_error.is_none() {
+                            TEAL
+                        } else {
+                            AMBER
+                        },
+                    ))
+                    .child(self.phenotype_legend_line(lang)),
+            );
+            if let Some(error) = &hud.phenotype_table_error {
+                top_right = top_right.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(AMBER))
+                        .child(format!("◇ {error}")),
+                );
+            }
+        }
         if self.ui.follow_selection
             && let Some(target) = &self.navigation.follow_target
         {

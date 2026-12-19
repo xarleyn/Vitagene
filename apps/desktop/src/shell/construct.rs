@@ -123,6 +123,7 @@ impl DesktopRuntime {
             lab_pending_close_after_save: None,
             lab_editor,
             color_mode,
+            phenotype_ui: PhenotypeUiState::default(),
             ui,
             session_path,
             last_persisted_ui,

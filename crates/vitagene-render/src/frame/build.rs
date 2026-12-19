@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::camera::Camera;
 use crate::math::{ScreenRect, Vec2, ViewSize, fixed_to_f32, lerp_f32};
+use crate::phenotype_visual::CellPhenotypeInstance;
 use crate::picking::PickingIndex;
 use crate::snapshot::{RenderBond, RenderCell, RenderFieldLayer, WorldSnapshotLike};
 
@@ -216,6 +217,9 @@ fn build_internal(
         } else {
             raw_radius
         };
+        let phenotype = cell.phenotype.as_ref().map(|visual| {
+            CellPhenotypeInstance::from_visual(visual, screen_radius, tier, cell.orientation_rad())
+        });
 
         cells.push(CellInstance {
             id: cell.id,
@@ -232,6 +236,7 @@ fn build_internal(
             alpha: alpha_cell.clamp(0.0, 1.0),
             tier,
             lod_level,
+            phenotype,
         });
     }
 
@@ -254,6 +259,11 @@ fn build_internal(
         }
     }
 
+    let phenotype_palette_version = cells.iter().find_map(|cell| {
+        cell.phenotype
+            .as_ref()
+            .map(|phenotype| phenotype.palette_version)
+    });
     let bonds = build_bonds(current.bonds(), &cells, viewport_rect, config);
     let field_layers = build_field_layers(current.field_layers(), camera, viewport, viewport_rect);
     let picking = PickingIndex::build(&cells, viewport, config.pick_grid_px, config.pick_slop_px);
@@ -271,6 +281,7 @@ fn build_internal(
         total_bonds: current.bonds().len(),
         interpolated: previous.is_some() && alpha > 0.0 && alpha < 1.0,
         alpha,
+        phenotype_palette_version,
     }
 }
 

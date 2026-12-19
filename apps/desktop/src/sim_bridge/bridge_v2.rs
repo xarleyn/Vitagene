@@ -267,6 +267,35 @@ impl SimBridge {
         )))
     }
 
+    /// `GetPhenotype` (0x4009): derived visual phenotype (colour, wall
+    /// thickness, membrane shape, digest) for one genome/cell.
+    pub fn v2_query_phenotype(
+        &self,
+        snapshot: SnapshotRefV1,
+        target: PhenotypeTargetV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetPhenotype(Box::new(
+            GetPhenotypeQueryV1 { snapshot, target },
+        )))
+    }
+
+    /// `GetPhenotype` bound to a live cell id in `snapshot`.
+    pub fn v2_query_cell_phenotype(
+        &self,
+        snapshot: SnapshotRefV1,
+        cell_id: u64,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query_phenotype(snapshot, PhenotypeTargetV1::Cell { cell_id })
+    }
+
+    /// `GetPhenotypeTable` (0x400A): compact per-cell phenotype slots for the
+    /// whole viewport (VIT-84 natural phenotype colour mode).
+    pub fn v2_query_phenotype_table(&self, snapshot: SnapshotRefV1) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(
+            GetPhenotypeTableQueryV1 { snapshot },
+        )))
+    }
+
     /// `GetField` (0x4002) over an explicit validated `FieldTileRangeV1`.
     pub fn v2_query_field_range(
         &self,

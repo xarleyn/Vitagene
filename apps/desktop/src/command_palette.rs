@@ -818,6 +818,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
 pub const fn visual_mode_key(mode: CellColorMode) -> &'static str {
     match mode {
         CellColorMode::GenomeHash => "visual.mode.genome_hash",
+        CellColorMode::PhenotypeNatural => "visual.mode.phenotype_natural",
         CellColorMode::EnergyRawEmax => "visual.mode.energy_raw_emax",
         CellColorMode::DamageVsMutation => "visual.mode.damage_vs_mutation",
         CellColorMode::ObservedBehavior => "visual.mode.observed_behavior",
@@ -827,6 +828,7 @@ pub const fn visual_mode_key(mode: CellColorMode) -> &'static str {
 pub const fn visual_mode_id(mode: CellColorMode) -> &'static str {
     match mode {
         CellColorMode::GenomeHash => "genome_hash",
+        CellColorMode::PhenotypeNatural => "phenotype_natural",
         CellColorMode::EnergyRawEmax => "energy_raw_emax",
         CellColorMode::DamageVsMutation => "damage_vs_mutation",
         CellColorMode::ObservedBehavior => "observed_behavior",

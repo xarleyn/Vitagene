@@ -41,8 +41,9 @@ use gpui::{
 use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::{
-    Camera, CellColorMode, CellInstance, FieldLegend, FieldRange, GLOW_PALETTE, LodConfig, LodTier,
-    MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
+    Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, FieldRange,
+    GLOW_PALETTE, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS,
+    PhenotypeShapeDetail, Rgb8, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
     build_field_overlays_from_render_layers, build_view_frame_interpolated,
 };
 
@@ -489,7 +490,7 @@ impl Element for WorldViewport {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        let (selection, hover, field_images, palette_overrides, ecology) = {
+        let (color_mode, selection, hover, field_images, palette_overrides, ecology) = {
             let shared = self.shared.borrow();
             let mut overrides = HashMap::new();
             if shared.color_mode == CellColorMode::GenomeHash
@@ -498,6 +499,7 @@ impl Element for WorldViewport {
                 overrides.insert(cell_id, slot);
             }
             (
+                shared.color_mode,
                 shared.selection.as_ref().map(SelectionState::cell_id),
                 shared.hover,
                 shared.field_images.clone(),
@@ -517,6 +519,7 @@ impl Element for WorldViewport {
                 &frame,
                 atlas.as_ref(),
                 &palette,
+                color_mode,
                 selection,
                 hover,
                 &field_images,
@@ -549,6 +552,7 @@ fn paint_scene(
     frame: &ViewFrame,
     atlas: Option<&Arc<RenderImage>>,
     palette: &[Rgba; PALETTE_SLOTS as usize],
+    color_mode: CellColorMode,
     selection: Option<u64>,
     hover: Option<u64>,
     field_images: &HashMap<(u16, u16), CachedFieldImage>,
@@ -571,7 +575,15 @@ fn paint_scene(
     let bonds_ms = bonds_started.elapsed().as_secs_f32() * 1000.0;
 
     let cells_started = Instant::now();
-    paint_cells(window, bounds, frame, palette, atlas, palette_overrides);
+    paint_cells(
+        window,
+        bounds,
+        frame,
+        palette,
+        atlas,
+        palette_overrides,
+        color_mode,
+    );
     for &(id, flags) in marks {
         let Some(cell) = frame.cell(id) else { continue };
         if flags & FrameCellV1::STRIKE != 0 {
@@ -779,6 +791,7 @@ fn glow_sprite_mask(frame: &ViewFrame) -> Vec<bool> {
 }
 
 /// Paints cells back-to-front by LOD tier (Far, Mid, Near).
+#[allow(clippy::too_many_arguments)]
 fn paint_cells(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -786,6 +799,7 @@ fn paint_cells(
     palette: &[Rgba; PALETTE_SLOTS as usize],
     atlas: Option<&Arc<RenderImage>>,
     palette_overrides: &HashMap<u64, u8>,
+    color_mode: CellColorMode,
 ) {
     if frame.cells.is_empty() {
         return;
@@ -819,7 +833,14 @@ fn paint_cells(
                 .get(&cell.id)
                 .copied()
                 .unwrap_or(cell.palette);
-            let color = palette[(palette_index as usize) % palette.len()];
+            let color = if color_mode == CellColorMode::PhenotypeNatural {
+                cell.phenotype
+                    .as_ref()
+                    .map(|phenotype| rgb(phenotype.color.to_rgb_hex()))
+                    .unwrap_or_else(|| rgb(0x6C8CA3))
+            } else {
+                palette[(palette_index as usize) % palette.len()]
+            };
             let center_x = origin_x + cell.screen_x;
             let center_y = origin_y + cell.screen_y;
 
@@ -836,11 +857,14 @@ fn paint_cells(
                 continue;
             }
 
-            let use_sprite = atlas.is_some() && sprite_mask[index];
-            if use_sprite {
-                let Some(atlas) = atlas else {
-                    continue;
-                };
+            // The fixed glow atlas carries palette-slot colours; natural
+            // phenotype mode uses per-genome pigment colours and shape fills,
+            // so an unrelated palette halo is never drawn there.
+            let use_sprite = atlas.is_some()
+                && sprite_mask[index]
+                && color_mode != CellColorMode::PhenotypeNatural;
+            let mut sprite_drawn = false;
+            if use_sprite && let Some(atlas) = atlas {
                 // `glow` modulates the sprite footprint (GPUI 0.3 has no
                 // per-sprite tint/opacity for images).
                 let fade = 0.65 + 0.35 * cell.alpha.clamp(0.0, 1.0);
@@ -850,7 +874,7 @@ fn paint_cells(
                     size: size(px(radius * 2.0), px(radius * 2.0)),
                 };
                 let source = sprite_source(palette_index, dest);
-                if window
+                sprite_drawn = window
                     .paint_image(
                         dest,
                         source,
@@ -859,15 +883,82 @@ fn paint_cells(
                         0,
                         false,
                     )
-                    .is_err()
-                {
-                    paint_fallback_body(window, center_x, center_y, cell, color);
+                    .is_ok();
+            }
+
+            if color_mode == CellColorMode::PhenotypeNatural
+                && let Some(phenotype) = cell.phenotype.as_ref()
+            {
+                match phenotype.detail {
+                    PhenotypeShapeDetail::Flat => {
+                        paint_fallback_body(window, center_x, center_y, cell, color);
+                    }
+                    PhenotypeShapeDetail::Simplified | PhenotypeShapeDetail::Full => {
+                        paint_phenotype_body(window, center_x, center_y, cell, phenotype, color);
+                    }
                 }
-            } else {
+                continue;
+            }
+            if !sprite_drawn {
                 paint_fallback_body(window, center_x, center_y, cell, color);
             }
         }
     }
+}
+
+/// Paints a phenotype membrane shape with GPUI `PathBuilder::fill` plus an
+/// inner wall stroke (`PathBuilder::stroke`). The outer boundary comes from
+/// the LOD-aware render-crate geometry (`Near` full, `Mid` simplified).
+fn paint_phenotype_body(
+    window: &mut Window,
+    center_x: f32,
+    center_y: f32,
+    cell: &CellInstance,
+    phenotype: &CellPhenotypeInstance,
+    color: Rgba,
+) {
+    let boundary = phenotype.boundary(cell.screen_radius);
+    if boundary.len() < 3 {
+        paint_fallback_body(window, center_x, center_y, cell, color);
+        return;
+    }
+    let mut fill_builder = PathBuilder::fill();
+    trace_boundary(&mut fill_builder, &boundary, center_x, center_y);
+    if let Ok(path) = fill_builder.build() {
+        window.paint_path(path, color.alpha(0.92 * cell.alpha));
+    }
+    if let Some(stroke_px) = phenotype.wall_stroke_px() {
+        let inner = phenotype.inner_boundary(cell.screen_radius);
+        let stroke_points = if inner.len() >= 3 { &inner } else { &boundary };
+        let mut stroke_builder = PathBuilder::stroke(px(stroke_px));
+        trace_boundary(&mut stroke_builder, stroke_points, center_x, center_y);
+        if let Ok(path) = stroke_builder.build() {
+            let wall = lighten_rgb8(phenotype.color, 0.35);
+            window.paint_path(path, rgb(wall).alpha(0.95 * cell.alpha));
+        }
+    }
+}
+
+fn trace_boundary(builder: &mut PathBuilder, points: &[Vec2], center_x: f32, center_y: f32) {
+    for (index, p) in points.iter().enumerate() {
+        let vertex = point(px(center_x + p.x), px(center_y + p.y));
+        if index == 0 {
+            builder.move_to(vertex);
+        } else {
+            builder.line_to(vertex);
+        }
+    }
+    builder.close();
+}
+
+fn lighten_rgb8(color: Rgb8, amount: f32) -> u32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let mix = |channel: u8| -> u32 {
+        (f32::from(channel) + (255.0 - f32::from(channel)) * amount)
+            .round()
+            .clamp(0.0, 255.0) as u32
+    };
+    (mix(color.r) << 16) | (mix(color.g) << 8) | mix(color.b)
 }
 
 /// Flat quad used while the glow atlas is still loading (or for zero-glow cells).

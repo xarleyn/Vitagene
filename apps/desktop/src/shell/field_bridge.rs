@@ -88,6 +88,7 @@ impl DesktopRuntime {
         self.maybe_query_cell_details(now);
         self.maybe_query_cell_vm();
         self.maybe_query_field_layers();
+        self.maybe_query_phenotype_table();
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
             self.frames.snap();
@@ -315,10 +316,12 @@ impl DesktopRuntime {
             self.sync_trace_for_selection_change(None);
             self.field_layers.reset_context();
             self.frames.set_field_layers(Vec::new());
+            self.phenotype_ui.reset_table();
         }
         let has_gap = gap.is_some();
         self.frames
             .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
+        self.apply_phenotype_table_to_frames();
         // Keep a live selection bound to the current committed frame so the
         // selection ring and inspector follow the cell smoothly instead of
         // flipping between the click-time snapshot and the live frame every
@@ -401,6 +404,7 @@ impl DesktopRuntime {
             || self.timeline_has_pending_work()
             || self.world_browser_has_pending_work()
             || self.ai_activity_has_pending_work()
+            || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
         {
             self.poll_requested = true;

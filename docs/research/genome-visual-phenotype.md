@@ -1,9 +1,10 @@
 # Геномные визуальные признаки: цвет, толщина и форма стенки клетки
 
-- **Статус:** ядро `PHN1`/`PhenotypeV1`, протокольный слой `GetPhenotype` и
-  эталонные кассеты реализованы (VIT-82, VIT-83, VIT-85); рендер/UI — VIT-84,
+- **Статус:** ядро `PHN1`/`PhenotypeV1`, протокольный слой `GetPhenotype`,
+  эталонные кассеты и рендер/UI реализованы (VIT-82, VIT-83, VIT-84, VIT-85);
   функциональная механика — ADR-0013 (VIT-86…90). Дизайн-часть ниже сохранена
-  как исходная спецификация.
+  как исходная спецификация; реализация VIT-84 описана в §9 и
+  [06-interface-gpui.md](../06-interface-gpui.md).
 - **Связанные документы:**
   [04-cell-and-genevm.md](../04-cell-and-genevm.md),
   [06-interface-gpui.md](../06-interface-gpui.md),
@@ -320,6 +321,28 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
 `g1_dark_response.asm` и `g2_detritivore.asm` содержат канонические
 `NONCODING PHN1 ...` кассеты, ассемблер/дизассемблер поддерживают читаемую
 директиву и байт-идентичный roundtrip (см. `crates/vitagene-genome/tests/phn1_asm.rs`).
+
+Этап 3 (VIT-84) выполнен в объёме рендера/desktop:
+- `vitagene-render`: `CellColorMode::PhenotypeNatural`, `PhenotypeLoci` /
+  `PhenotypeVisual`, целочисленная палитра v1 (`PHENOTYPE_PALETTE_VERSION = 1`,
+  совпадающая с хостом), `CellPhenotypeInstance` в `ViewFrame`/`CellInstance`,
+  `ViewFrame::phenotype_palette_version`, LOD-фоллбэки (`Near` full 48 точек,
+  `Mid` simplified 16, `Far` flat), внутренняя стенка скрыта ниже
+  `LOD_MIN_SHAPE_PX = 4 px`; 5 форм (`Round/Wavy/Lobed/Rod/Polygon`) строятся
+  детерминированно (`phenotype_boundary`) и рисуются в desktop через
+  `PathBuilder::fill` + `PathBuilder::stroke`.
+- `apps/desktop`: `GetPhenotypeTable` (0x400A) запрашивается только в режиме
+  `PhenotypeNatural` (кэш по снимку, throttle 30 тиков while running) и
+  накладывается на render-снимки; `GetPhenotype` (0x4009) запрашивается для
+  выбранной клетки; Inspector и Genome Lab показывают блок `PHENOTYPE · PHN1`
+  (swatch, пигменты, толщина, форма, волнистость, palette version, cassette
+  hex, digest) и честный `default phenotype (no PHN1 cassette)`; в HUD есть
+  легенда и palette version, EN/RU каталоги синхронизированы.
+- Ограничения: форма/толщина в v1 косметические (коллизия остаётся кругом);
+  palette version зафиксирован протоколом/ядром (`1`), кнопка «пересчитать
+  палитру» не добавлялась; в `Far` LOD стенка/форма не рисуются.
+  Golden-тесты: `crates/vitagene-render/tests/phenotype_visual.rs`,
+  `apps/desktop/tests/unit/phenotype_visual_tests.rs`.
 
 ## 10. Альтернативы и открытые вопросы
 

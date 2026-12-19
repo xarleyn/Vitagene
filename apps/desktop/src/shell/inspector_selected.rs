@@ -388,12 +388,14 @@ impl DesktopRuntime {
                 |this, _window, cx| this.clear_selection_inner(cx),
             ));
 
+        let phenotype_block = self.phenotype_block(lang, hud.selected_phenotype.as_ref());
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(selection_header)
             .child(selection_section)
+            .child(phenotype_block)
             .child(getcell_section)
             .child(simframe_section)
             .child(vm_section)

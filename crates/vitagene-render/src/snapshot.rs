@@ -13,6 +13,7 @@
 //! constructors on the types) to convert at the boundary.
 
 use crate::math::{Vec2, WorldRect, fixed_from_f32, fixed_to_f32};
+use crate::phenotype_visual::PhenotypeVisual;
 
 /// A cell as seen by the renderer.
 ///
@@ -26,6 +27,11 @@ pub struct RenderCell {
     pub radius: i32,
     pub kind: u16,
     pub energy: i32,
+    /// Cell heading in Q16.16 radians (world y-up); `0` when unknown. Used by
+    /// the Rod membrane shape.
+    pub orientation_q16_16: i32,
+    /// Derived visual phenotype (`PHN1`/`VisualPhenotypeV1`) when available.
+    pub phenotype: Option<PhenotypeVisual>,
 }
 
 impl RenderCell {
@@ -38,7 +44,30 @@ impl RenderCell {
             radius: crate::math::fixed_from_f32(radius),
             kind,
             energy: crate::math::fixed_from_f32(energy.clamp(0.0, 1.0)),
+            orientation_q16_16: 0,
+            phenotype: None,
         }
+    }
+
+    /// Attaches a cell heading in radians (Q16.16 encoded).
+    #[must_use]
+    pub fn with_orientation_rad(mut self, orientation_rad: f32) -> Self {
+        self.orientation_q16_16 = crate::math::fixed_from_f32(orientation_rad);
+        self
+    }
+
+    /// Attaches derived visual phenotype data.
+    #[must_use]
+    pub fn with_phenotype(mut self, phenotype: Option<PhenotypeVisual>) -> Self {
+        self.phenotype = phenotype;
+        self
+    }
+
+    /// Cell heading in radians (world y-up).
+    #[inline]
+    pub fn orientation_rad(&self) -> f32 {
+        let value = crate::math::fixed_to_f32(self.orientation_q16_16);
+        if value.is_finite() { value } else { 0.0 }
     }
 
     /// Interpolated world position in `f32` world units.

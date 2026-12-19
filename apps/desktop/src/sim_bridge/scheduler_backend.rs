@@ -422,6 +422,12 @@ impl SchedulerBackend {
                     SimV2QueryResultV1::TraceV2(view) => {
                         Ok(V2BridgeResult::TraceV2(Box::new((**view).clone())))
                     }
+                    SimV2QueryResultV1::Phenotype(view) => {
+                        Ok(V2BridgeResult::Phenotype(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::PhenotypeTable(view) => {
+                        Ok(V2BridgeResult::PhenotypeTable(Box::new((**view).clone())))
+                    }
                     other => Err(V2BridgeError::Sim(sim_error(
                         SimErrorCode::Internal,
                         false,

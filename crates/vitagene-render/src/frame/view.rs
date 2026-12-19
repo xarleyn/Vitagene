@@ -1,5 +1,6 @@
 use crate::camera::Camera;
 use crate::math::{ScreenRect, Vec2, ViewSize, WorldRect};
+use crate::phenotype_visual::CellPhenotypeInstance;
 use crate::picking::{PickHit, PickingIndex};
 use crate::snapshot::{FieldRange, FieldScale};
 
@@ -36,6 +37,28 @@ pub struct CellInstance {
     /// Target five-level LOD bucket (nominal thresholds, or hysteresis state
     /// when rendered with [`LodState`]).
     pub lod_level: LodLevel,
+    /// LOD-aware phenotype colour/wall/shape metadata when the source cell
+    /// carried a `VisualPhenotypeV1`/`PHN1` phenotype.
+    pub phenotype: Option<CellPhenotypeInstance>,
+}
+
+impl CellInstance {
+    /// Outer membrane boundary in screen-local pixel offsets (relative to the
+    /// cell centre, y down). `None` when the cell has no phenotype data.
+    pub fn phenotype_boundary(&self) -> Option<Vec<Vec2>> {
+        self.phenotype
+            .as_ref()
+            .map(|phenotype| phenotype.boundary(self.screen_radius))
+    }
+
+    /// Inner wall stroke boundary in screen-local pixel offsets; `None` when
+    /// the phenotype wall stroke is hidden at this LOD.
+    pub fn phenotype_inner_boundary(&self) -> Option<Vec<Vec2>> {
+        self.phenotype.as_ref().and_then(|phenotype| {
+            let boundary = phenotype.inner_boundary(self.screen_radius);
+            (!boundary.is_empty()).then_some(boundary)
+        })
+    }
 }
 
 /// One visible bond, already projected to screen space.
@@ -116,6 +139,9 @@ pub struct ViewFrame {
     pub interpolated: bool,
     /// Interpolation weight clamped to `0.0..=1.0`.
     pub alpha: f32,
+    /// Palette version of the phenotype colour mapping present in this frame
+    /// (`Some` when at least one visible cell carries phenotype metadata).
+    pub phenotype_palette_version: Option<u16>,
 }
 
 impl ViewFrame {
@@ -166,6 +192,7 @@ impl ViewFrame {
             total_bonds,
             interpolated: false,
             alpha: 1.0,
+            phenotype_palette_version: None,
         }
     }
 }

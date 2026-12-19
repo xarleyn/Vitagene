@@ -16,6 +16,7 @@
 
 use crate::GLOW_PALETTE;
 use crate::atlas::Rgb8;
+use crate::phenotype_visual::{PHENOTYPE_PALETTE_VERSION, PhenotypeVisual};
 
 /// Version of the cell colour function and categorical palette mapping.
 pub const CELL_PALETTE_VERSION: u16 = 1;
@@ -25,6 +26,7 @@ pub const CELL_PALETTE_VERSION: u16 = 1;
 pub enum CellColorMode {
     #[default]
     GenomeHash,
+    PhenotypeNatural,
     EnergyRawEmax,
     DamageVsMutation,
     ObservedBehavior,
@@ -32,8 +34,9 @@ pub enum CellColorMode {
 
 impl CellColorMode {
     /// All selectable modes in UI order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::GenomeHash,
+        Self::PhenotypeNatural,
         Self::EnergyRawEmax,
         Self::DamageVsMutation,
         Self::ObservedBehavior,
@@ -43,6 +46,7 @@ impl CellColorMode {
     pub const fn label(self) -> &'static str {
         match self {
             CellColorMode::GenomeHash => "GENOME HASH",
+            CellColorMode::PhenotypeNatural => "PHENOTYPE NATURAL",
             CellColorMode::EnergyRawEmax => "ENERGY raw / E_max",
             CellColorMode::DamageVsMutation => "DAMAGE vs MUTATION",
             CellColorMode::ObservedBehavior => "OBSERVED BEHAVIOR",
@@ -53,6 +57,7 @@ impl CellColorMode {
     pub const fn glyph(self) -> &'static str {
         match self {
             CellColorMode::GenomeHash => "◈",
+            CellColorMode::PhenotypeNatural => "❖",
             CellColorMode::EnergyRawEmax => "E",
             CellColorMode::DamageVsMutation => "△",
             CellColorMode::ObservedBehavior => "◎",
@@ -64,6 +69,9 @@ impl CellColorMode {
         match self {
             CellColorMode::GenomeHash => {
                 "Deterministic digest hash + palette_version; frame cells without a digest stay unresolved (GetCell carries digest for the selected cell only)."
+            }
+            CellColorMode::PhenotypeNatural => {
+                "Pigment mix from the PHN1 phenotype cassette (warm/cool/dark/sat) with wall thickness and membrane shapes; GenomeHash stays diagnostic. Shape/wall are cosmetic in v1 and never change collision radius."
             }
             CellColorMode::EnergyRawEmax => {
                 "Raw energy and raw/Emax fraction when capacity is supplied; Emax is absent from SimFrameV1/CellDetailsV1 so normalization is Unavailable."
@@ -80,7 +88,8 @@ impl CellColorMode {
     /// Next mode in UI cycling order.
     pub const fn next(self) -> Self {
         match self {
-            CellColorMode::GenomeHash => CellColorMode::EnergyRawEmax,
+            CellColorMode::GenomeHash => CellColorMode::PhenotypeNatural,
+            CellColorMode::PhenotypeNatural => CellColorMode::EnergyRawEmax,
             CellColorMode::EnergyRawEmax => CellColorMode::DamageVsMutation,
             CellColorMode::DamageVsMutation => CellColorMode::ObservedBehavior,
             CellColorMode::ObservedBehavior => CellColorMode::GenomeHash,
@@ -277,6 +286,8 @@ pub struct CellVisualInput {
     /// Explicit mutation marker/event; `false` means "known false".
     pub mutation_marker: Option<bool>,
     pub observed_behavior: Option<ObservedBehavior>,
+    /// Derived visual phenotype (`VisualPhenotypeV1`/PHN1) when available.
+    pub phenotype: Option<PhenotypeVisual>,
 }
 
 /// Complete non-colour + colour description of one cell in a colour mode.
@@ -296,6 +307,8 @@ pub struct CellVisualStyle {
     pub secondary_color: Option<Rgb8>,
     pub secondary_label: Option<String>,
     pub unavailable_reason: Option<&'static str>,
+    /// Phenotype fields attached when `PhenotypeNatural` has data.
+    pub phenotype: Option<PhenotypeVisual>,
 }
 
 /// Deterministic 64-bit visual hash (FNV-1a + splitmix64 finalizer).
@@ -453,6 +466,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: true,
                     color,
                     intensity: 1.0,
@@ -474,6 +488,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: false,
                     color: MUTED_CELL,
                     intensity: 0.4,
@@ -490,6 +505,54 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 }
             }
         }
+        CellColorMode::PhenotypeNatural => match input.phenotype {
+            Some(phenotype) => {
+                let color = phenotype.color();
+                let thickness_pct = phenotype.wall_thickness_ratio() * 100.0;
+                let waviness_pct = phenotype.wall_waviness_norm() * 100.0;
+                CellVisualStyle {
+                    mode,
+                    palette_version: phenotype.palette_version,
+                    phenotype: Some(phenotype),
+                    available: true,
+                    color,
+                    intensity: 0.9,
+                    label: format!(
+                        "PHENOTYPE RGB({},{},{}) · shape {} · wall {:.0}% · waviness {:.0}% · palette v{}",
+                        color.r,
+                        color.g,
+                        color.b,
+                        phenotype.shape().label(),
+                        thickness_pct,
+                        waviness_pct,
+                        phenotype.palette_version
+                    ),
+                    glyph: phenotype.shape().glyph(),
+                    pattern: VisualPattern::Solid,
+                    secondary_glyph: None,
+                    secondary_color: None,
+                    secondary_label: None,
+                    unavailable_reason: None,
+                }
+            }
+            None => CellVisualStyle {
+                mode,
+                palette_version: PHENOTYPE_PALETTE_VERSION,
+                phenotype: None,
+                available: false,
+                color: MUTED_CELL,
+                intensity: 0.35,
+                label: format!(
+                    "PHENOTYPE Unavailable — no PHN1/VisualPhenotype in snapshot · palette v{PHENOTYPE_PALETTE_VERSION}"
+                ),
+                glyph: "◌",
+                pattern: VisualPattern::DashedRing,
+                secondary_glyph: None,
+                secondary_color: None,
+                secondary_label: None,
+                unavailable_reason: Some("Visual phenotype unavailable (no PHN1/GetPhenotype)"),
+            },
+        },
         CellColorMode::EnergyRawEmax => match (
             input.energy_q16_16,
             input.energy_capacity_q16_16,
@@ -500,6 +563,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: true,
                     color,
                     intensity: 0.35 + 0.65 * fraction,
@@ -518,6 +582,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
             (Some(energy), Some(capacity)) => CellVisualStyle {
                 mode,
                 palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                 available: false,
                 color: mix_rgb(ENERGY_RAMP_DARK, ENERGY_RAMP_BRIGHT, 0.35),
                 intensity: 0.4,
@@ -534,6 +599,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
             (Some(energy), None) => CellVisualStyle {
                 mode,
                 palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                 available: false,
                 color: mix_rgb(ENERGY_RAMP_DARK, ENERGY_RAMP_BRIGHT, 0.35),
                 intensity: 0.4,
@@ -550,6 +616,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
             (None, _) => CellVisualStyle {
                 mode,
                 palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                 available: false,
                 color: MUTED_CELL,
                 intensity: 0.35,
@@ -571,6 +638,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 Some((integrity, fraction, severity)) => CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: true,
                     color: mix_rgb(
                         DAMAGE_RAMP_DARK,
@@ -593,6 +661,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 None => CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: false,
                     color: MUTED_CELL,
                     intensity: 0.35,
@@ -646,6 +715,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
                 CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                     available: true,
                     color: GLOW_PALETTE[slot],
                     intensity: 0.85,
@@ -661,6 +731,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
             None => CellVisualStyle {
                 mode,
                 palette_version: CELL_PALETTE_VERSION,
+                    phenotype: None,
                 available: false,
                 color: MUTED_CELL,
                 intensity: 0.35,

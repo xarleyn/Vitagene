@@ -3,6 +3,7 @@ use crate::*;
 
 impl DesktopRuntime {
     pub(crate) fn reset_cell_query_state(&mut self) {
+        self.phenotype_ui.reset_selected();
         self.cell_details = None;
         self.pending_cell_query = None;
         self.pending_cell_query_retry = None;
@@ -85,12 +86,15 @@ impl DesktopRuntime {
                     && details.snapshot.revision == pending.snapshot.revision
                 {
                     let genome = details.genome.clone();
+                    let snapshot_ref = details.snapshot.clone();
+                    let cell_id = details.cell_id;
                     self.cell_details = Some(CachedCellDetails {
                         snapshot: details.snapshot.clone(),
                         details,
                     });
                     self.refresh_selected_genome_slot();
                     self.request_genome_view(&genome);
+                    self.request_selected_phenotype(snapshot_ref, cell_id);
                     self.last_cell_query_error = None;
                     self.pending_cell_query_retry = None;
                     self.cell_query_attempt = 0;
