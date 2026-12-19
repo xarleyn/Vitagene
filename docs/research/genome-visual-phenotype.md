@@ -13,8 +13,8 @@
   [ADR-0003](../adr/0003-content-addressed-genomes-and-genevm.md),
   [ADR-0004](../adr/0004-viewport-rendering-strategy.md),
   [ADR-0009](../adr/0009-economy-v1.md)
-- **Связанные карточки:** VIT-80 (ядро/геном), VIT-81 (протокол/хост),
-  VIT-82 (рендер/UI), VIT-83 (референсные геномы/доки); контекст — VIT-58
+- **Связанные карточки:** VIT-82 (ядро/геном), VIT-83 (протокол/хост),
+  VIT-84 (рендер/UI), VIT-85 (референсные геномы/доки); контекст — VIT-58
   (visual encoding), VIT-74 (cell color modes), VIT-75 (bench harness)
 
 ## 1. Идея
@@ -301,10 +301,10 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
 
 | Этап | Зона | Содержание | Карточка |
 | --- | --- | --- | --- |
-| 1 | `vitagene-genome` | `PhenotypeV1`, декодер `PHN1`, `default`, `phenotype_digest`, мутации кассеты, тесты | VIT-80 |
-| 2 | `vitagene-protocol` + scheduler/host | `VisualPhenotypeV1`, `GetPhenotype` (или поля в CellDetails v2), кэш `GenomeId → PhenotypeV1`, индекс для фрейма v2 | VIT-81 |
-| 3 | `vitagene-render` + `apps/desktop` | режим Natural, форма/толщина/LOD, легенда, Inspector/Genome Lab, палитра | VIT-82 |
-| 4 | `genomes/reference`, docs | кассеты G0/G1/G2, описание `NONCODING PHN1` в docs/04/isa-v1, README | VIT-83 |
+| 1 | `vitagene-genome` | `PhenotypeV1`, декодер `PHN1`, `default`, `phenotype_digest`, мутации кассеты, тесты | VIT-82 |
+| 2 | `vitagene-protocol` + scheduler/host | `VisualPhenotypeV1`, `GetPhenotype` (или поля в CellDetails v2), кэш `GenomeId → PhenotypeV1`, индекс для фрейма v2 | VIT-83 |
+| 3 | `vitagene-render` + `apps/desktop` | режим Natural, форма/толщина/LOD, легенда, Inspector/Genome Lab, палитра | VIT-84 |
+| 4 | `genomes/reference`, docs | кассеты G0/G1/G2, описание `NONCODING PHN1` в docs/04/isa-v1, README | VIT-85 |
 | 5 (позже) | ADR + ISA v2 | экспрессируемые гены пигментов/стенки с ценой и влиянием среды | отдельный ADR |
 
 ## 10. Альтернативы и открытые вопросы
