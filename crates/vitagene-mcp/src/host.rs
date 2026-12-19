@@ -14,8 +14,17 @@ use std::time::Duration;
 use vitagene_protocol::sim::{
     CapabilitiesV1, CellBoundsV1, CellDetailsV1, CellPageResultV1, DisassembleGenomeQueryV1,
     DisassemblyResultV1, GenomeRefV1, GenomeResultV1, GetCellQueryV1, GetCellsQueryV1,
-    GetGenomeQueryV1, GetWorldSummaryQueryV1, PageRequestV1, SimErrorV1, SimQueryV1,
+    GetGenomeQueryV1, GetWorldSummaryQueryV1, PageRequestV1, SimErrorV1, SimEventV1, SimQueryV1,
     SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SnapshotRefV1, WorldSummaryV1,
+};
+use vitagene_protocol::sim::{
+    CheckpointListV1, CheckpointSummaryV1, ControlStateV1, ForkCommandV1, ForkResultV1,
+    GetCheckpointQueryV1, GetCheckpointsQueryV1, GetJobQueryV1, JobId, JobStatusV1,
+    RestoreCommandV1, RestoreResultV1, SaveCommandV1, SetSpeedCommandV1, SimCommandV1,
+    SpeedResultV1, StepCommandV1, StepResultV1,
+};
+use vitagene_protocol::sim_v2::{
+    ActorId, SimV2Reply, SimV2ReplyBodyV1, SimV2ReplyResultV1, SimV2Request, SimV2RequestPayloadV1,
 };
 use vitagene_protocol::sim_v2_queries::{
     AnalyticsViewV1, BranchesViewV1, CellVmViewV1, FieldTilesResultV1, GetAnalyticsQueryV1,
@@ -24,7 +33,7 @@ use vitagene_protocol::sim_v2_queries::{
     SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryPayloadV1, SimV2QueryReply,
     SimV2QueryReplyBodyV1, SimV2QueryRequest, SimV2QueryResultV1, TracePageV2,
 };
-use vitagene_protocol::{BranchId, WorldId};
+use vitagene_protocol::{BranchId, CheckpointId, CheckpointReason, Digest, WorldId};
 use vitagene_scheduler::{CancelToken, SimHost};
 
 use crate::error::AdapterError;
@@ -635,6 +644,299 @@ impl WorldGateway {
             SimV2QueryResultV1::TraceV2(view) => Ok(*view),
             _ => Err(Self::unexpected_v2_result("GetTraceV2")),
         }
+    }
+}
+
+impl WorldGateway {
+    /// Drains buffered observational host events (session-scoped; consuming the
+    /// queue never mutates the simulation, RNG, audit or state_hash).
+    pub fn drain_events(&self) -> Vec<SimEventV1> {
+        self.host.drain_events()
+    }
+
+    /// Monotonic count of observational host events dropped since spawn
+    /// (bounded buffer overflow or capture records that could not be mapped).
+    pub fn lost_event_count(&self) -> u64 {
+        self.host.lost_event_count()
+    }
+
+    /// Committed authoritative state hash (read-only v2 admin query).
+    pub fn state_hash(&self) -> Result<Digest, AdapterError> {
+        self.host.state_hash().map_err(AdapterError::from_sim_error)
+    }
+
+    /// Grants the local autonomy policy capabilities required by v2
+    /// interventions. Called only when the operator opted into control mode.
+    pub(crate) fn grant_intervention_capabilities(
+        &self,
+        actor: &ActorId,
+        expires_at_tick: u64,
+    ) -> Result<(), AdapterError> {
+        for capability in ["intervention.propose", "intervention.execute"] {
+            self.host
+                .grant_capability_for_actor(actor.clone(), capability, expires_at_tick, None)
+                .map_err(AdapterError::from_sim_error)?;
+        }
+        Ok(())
+    }
+
+    fn send_command_result(
+        &self,
+        observed: &ObservedSnapshot,
+        command: SimCommandV1,
+    ) -> Result<SimReplyResultV1, AdapterError> {
+        let request = SimRequestV1::command(
+            self.next_request_id(),
+            GATEWAY_SESSION_ID,
+            self.host.world_id(),
+            self.host.branch_id(),
+            self.host.world_epoch(),
+            observed.snapshot.revision,
+            command,
+        );
+        let reply = self.request_with_timeout(request)?;
+        match reply.body {
+            SimReplyBodyV1::Result(result) => Ok(result),
+            SimReplyBodyV1::Error(error) => Err(AdapterError::from_sim_error(error)),
+            SimReplyBodyV1::Empty => Err(AdapterError::internal(
+                "gateway returned an empty reply for a command",
+            )),
+        }
+    }
+
+    pub fn play(&self, observed: &ObservedSnapshot) -> Result<ControlStateV1, AdapterError> {
+        match self.send_command_result(observed, SimCommandV1::Play)? {
+            SimReplyResultV1::Control(state) => {
+                self.set_tick_hint(state.tick);
+                Ok(state)
+            }
+            _ => Err(AdapterError::internal(
+                "Play reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn pause(&self, observed: &ObservedSnapshot) -> Result<ControlStateV1, AdapterError> {
+        match self.send_command_result(observed, SimCommandV1::Pause)? {
+            SimReplyResultV1::Control(state) => {
+                self.set_tick_hint(state.tick);
+                Ok(state)
+            }
+            _ => Err(AdapterError::internal(
+                "Pause reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn set_speed(
+        &self,
+        observed: &ObservedSnapshot,
+        numerator: u32,
+        denominator: u32,
+    ) -> Result<SpeedResultV1, AdapterError> {
+        let command = SimCommandV1::SetSpeed(SetSpeedCommandV1 {
+            numerator,
+            denominator,
+        });
+        match self.send_command_result(observed, command)? {
+            SimReplyResultV1::Speed(result) => Ok(result),
+            _ => Err(AdapterError::internal(
+                "SetSpeed reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn step(
+        &self,
+        observed: &ObservedSnapshot,
+        count: u32,
+    ) -> Result<StepResultV1, AdapterError> {
+        let command = SimCommandV1::Step(StepCommandV1 { count });
+        match self.send_command_result(observed, command)? {
+            SimReplyResultV1::Step(result) => {
+                self.set_tick_hint(result.tick);
+                Ok(result)
+            }
+            _ => Err(AdapterError::internal(
+                "Step reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn save_checkpoint(
+        &self,
+        observed: &ObservedSnapshot,
+        reason: CheckpointReason,
+        label: Option<String>,
+        pin: bool,
+    ) -> Result<JobStatusV1, AdapterError> {
+        let command = SimCommandV1::Save(SaveCommandV1 { reason, label, pin });
+        match self.send_command_result(observed, command)? {
+            SimReplyResultV1::Job(job) => Ok(job),
+            _ => Err(AdapterError::internal(
+                "Save reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn restore_checkpoint(
+        &self,
+        observed: &ObservedSnapshot,
+        checkpoint_id: CheckpointId,
+    ) -> Result<RestoreResultV1, AdapterError> {
+        let command = SimCommandV1::Restore(RestoreCommandV1 { checkpoint_id });
+        match self.send_command_result(observed, command)? {
+            SimReplyResultV1::Restore(result) => {
+                self.set_tick_hint(result.tick);
+                Ok(result)
+            }
+            _ => Err(AdapterError::internal(
+                "Restore reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn fork_branch(
+        &self,
+        observed: &ObservedSnapshot,
+        checkpoint_id: CheckpointId,
+        branch_name: String,
+    ) -> Result<ForkResultV1, AdapterError> {
+        let command = SimCommandV1::Fork(ForkCommandV1 {
+            checkpoint_id,
+            branch_name,
+        });
+        match self.send_command_result(observed, command)? {
+            SimReplyResultV1::Fork(result) => {
+                self.set_tick_hint(result.tick);
+                Ok(result)
+            }
+            _ => Err(AdapterError::internal(
+                "Fork reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn get_job(
+        &self,
+        observed: &ObservedSnapshot,
+        job_id: JobId,
+    ) -> Result<JobStatusV1, AdapterError> {
+        let result = self.send_query(
+            SimQueryV1::GetJob(GetJobQueryV1 { job_id }),
+            observed.snapshot.revision,
+        )?;
+        match result {
+            SimReplyResultV1::Job(job) => Ok(job),
+            _ => Err(AdapterError::internal(
+                "GetJob reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn get_checkpoints(
+        &self,
+        observed: &ObservedSnapshot,
+        page: PageRequestV1,
+    ) -> Result<CheckpointListV1, AdapterError> {
+        let result = self.send_query(
+            SimQueryV1::GetCheckpoints(GetCheckpointsQueryV1 {
+                branch_id: observed.snapshot.branch_id,
+                page,
+            }),
+            observed.snapshot.revision,
+        )?;
+        match result {
+            SimReplyResultV1::Checkpoints(list) => Ok(list),
+            _ => Err(AdapterError::internal(
+                "GetCheckpoints reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    pub fn get_checkpoint(
+        &self,
+        observed: &ObservedSnapshot,
+        checkpoint_id: CheckpointId,
+    ) -> Result<CheckpointSummaryV1, AdapterError> {
+        let result = self.send_query(
+            SimQueryV1::GetCheckpoint(GetCheckpointQueryV1 { checkpoint_id }),
+            observed.snapshot.revision,
+        )?;
+        match result {
+            SimReplyResultV1::Checkpoint(summary) => Ok(*summary),
+            _ => Err(AdapterError::internal(
+                "GetCheckpoint reply carried an unexpected result variant",
+            )),
+        }
+    }
+
+    fn build_v2_request(
+        &self,
+        observed: &ObservedSnapshot,
+        actor: &ActorId,
+        payload: SimV2RequestPayloadV1,
+    ) -> SimV2Request {
+        SimV2Request {
+            protocol_major: vitagene_protocol::sim_v2::SIM_V2_PROTOCOL_MAJOR,
+            protocol_minor: vitagene_protocol::sim_v2::SIM_V2_PROTOCOL_MINOR,
+            request_id: self.next_request_id(),
+            session_id: GATEWAY_SESSION_ID,
+            claimed_actor: actor.clone(),
+            skill: None,
+            world_id: self.host.world_id(),
+            branch_id: self.host.branch_id(),
+            world_epoch: self.host.world_epoch(),
+            revision: observed.snapshot.revision,
+            payload,
+        }
+    }
+
+    fn unwrap_v2_reply(reply: SimV2Reply) -> Result<SimV2ReplyResultV1, AdapterError> {
+        match reply.body {
+            SimV2ReplyBodyV1::Result(result) => Ok(result),
+            SimV2ReplyBodyV1::Error(error) => Err(AdapterError::from_sim_v2_error(error)),
+            SimV2ReplyBodyV1::Empty => Err(AdapterError::internal(
+                "gateway returned an empty reply for a v2 request",
+            )),
+        }
+    }
+
+    /// Sends a v2 intervention proposal/approval/execute request through the
+    /// ordinary untrusted wire path.
+    pub fn request_v2_payload(
+        &self,
+        observed: &ObservedSnapshot,
+        actor: &ActorId,
+        payload: SimV2RequestPayloadV1,
+    ) -> Result<SimV2ReplyResultV1, AdapterError> {
+        let request = self.build_v2_request(observed, actor, payload);
+        self.request_count.fetch_add(1, Ordering::AcqRel);
+        let host = Arc::clone(&self.host);
+        let outcome = self
+            .executor
+            .run_cancellable(move |cancel| host.request_v2_cancellable(request, cancel))?;
+        let reply = outcome.map_err(AdapterError::from_sim_error)?;
+        Self::unwrap_v2_reply(reply)
+    }
+
+    /// Sends an approval through the host's trusted-local-UI path. Only the
+    /// MCP server's explicit local autonomy mode calls this for its own
+    /// headless lab world.
+    pub fn request_v2_trusted(
+        &self,
+        observed: &ObservedSnapshot,
+        actor: &ActorId,
+        payload: SimV2RequestPayloadV1,
+    ) -> Result<SimV2ReplyResultV1, AdapterError> {
+        let request = self.build_v2_request(observed, actor, payload);
+        self.request_count.fetch_add(1, Ordering::AcqRel);
+        let context = self.host.trusted_ui_context();
+        let reply = self
+            .host
+            .request_v2_trusted_ui(&context, request)
+            .map_err(AdapterError::from_sim_error)?;
+        Self::unwrap_v2_reply(reply)
     }
 }
 

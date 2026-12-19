@@ -22,7 +22,7 @@ use crate::limits::{
     UNTRUSTED_NOTICE,
 };
 use crate::tools::{
-    EXCLUDED_MUTATING_COMMANDS, TRACE_V2_UNAVAILABLE_REASON, tool_definitions,
+    CONTROL_TOOL_NAMES, EXCLUDED_MUTATING_COMMANDS, TRACE_V2_UNAVAILABLE_REASON,
     unavailable_views_json, unsupported_queries_json,
 };
 
@@ -199,8 +199,9 @@ fn isa_v1_json() -> Value {
     })
 }
 
-fn schema_tools_json() -> Result<Value, AdapterError> {
-    let tools: Vec<Value> = tool_definitions()
+fn schema_tools_json(adapter: &Adapter) -> Result<Value, AdapterError> {
+    let definitions = adapter.tool_definitions();
+    let tools: Vec<Value> = definitions
         .iter()
         .map(|tool| {
             serde_json::to_value(tool).map_err(|error| {
@@ -244,24 +245,62 @@ fn schema_resources_json() -> Result<Value, AdapterError> {
 }
 
 fn limitations_json(adapter: &Adapter) -> Value {
+    let control_enabled = adapter.control_enabled();
+    let excluded: &[&str] = if control_enabled {
+        &[
+            "SubscribeFrames",
+            "RequestKeyframe",
+            "SubscribeTrace",
+            "UnsubscribeTrace",
+            "SetBreakpoint",
+            "RemoveBreakpoint",
+        ]
+    } else {
+        EXCLUDED_MUTATING_COMMANDS
+    };
+    let world_lifecycle = if control_enabled {
+        "A deterministic lab world is created at startup and replaced by reset_world; control tools can advance time (step/play/pause), inject/replace genomes, edit the environment and save/restore/fork checkpoints through SimHost v1/v2 protocols with a WorldRepository."
+    } else {
+        "A deterministic world (default seed 42; optional CLI --seed and offline --ticks) is created at startup, spawned as an in-process SimHost in Paused state, and never advanced through MCP because no mutating or control tools exist."
+    };
+    let (state_hash_status, state_hash_reason) = if control_enabled {
+        (
+            "Available",
+            "Control mode exposes committed state_hash via get_state_hash and capabilities/world_summary.",
+        )
+    } else {
+        ("Unavailable", STATE_HASH_UNAVAILABLE_REASON)
+    };
+    let (checkpoint_status, checkpoint_reason) = if control_enabled {
+        (
+            "Available",
+            "Control mode attaches a WorldRepository and exposes Save/GetCheckpoints/GetCheckpoint/GetJob/Restore/Fork tools.",
+        )
+    } else {
+        (
+            "Unavailable",
+            "Read-only mode has no repository and exposes no persistence tools.",
+        )
+    };
     json!({
         "data_classification": CLASS_STATIC_METADATA,
         "notice": UNTRUSTED_NOTICE,
-        "read_only": true,
+        "read_only": !control_enabled,
         "transport": "stdio",
         "topology": "local_headless_in_process_simhost",
         "network_listener": false,
         "stdout_policy": "protocol JSON-RPC only; diagnostics go to stderr",
-        "world_lifecycle": "A deterministic world (default seed 42; optional CLI --seed and offline --ticks) is created at startup, spawned as an in-process SimHost in Paused state, and never advanced through MCP because no mutating or control tools exist.",
-        "excluded_mutating_commands": EXCLUDED_MUTATING_COMMANDS,
+        "world_lifecycle": world_lifecycle,
+        "excluded_mutating_commands": excluded,
+        "control_tools": if control_enabled { json!(CONTROL_TOOL_NAMES) } else { json!([]) },
         "unavailable_views": unavailable_views_json(),
         "unsupported_queries": unsupported_queries_json(),
         "governance": adapter.governance_status_json(),
         "gateway_limitations": [
             {
                 "capability": "state_hash",
-                "status": "Unavailable",
-                "reason": STATE_HASH_UNAVAILABLE_REASON,
+                "status": state_hash_status,
+                "reason": state_hash_reason,
             },
             {
                 "capability": "v2_1_queries_cell_vm_field_organism_lineage_analytics_milestones_branches",
@@ -280,18 +319,18 @@ fn limitations_json(adapter: &Adapter) -> Value {
             },
             {
                 "capability": "checkpoints_jobs",
-                "status": "Unavailable",
-                "reason": "The stage-3 SimHost rejects GetCheckpoints/GetCheckpoint/GetJob and Save/Restore/Fork; the adapter exposes no persistence tools.",
+                "status": checkpoint_status,
+                "reason": checkpoint_reason,
             },
             {
                 "capability": "trace_v1",
                 "status": "Unavailable",
-                "reason": "GetTrace requires a trace subscription created by the SubscribeTrace command; the read-only adapter does not expose SubscribeTrace or breakpoint commands.",
+                "reason": "GetTrace requires a trace subscription created by the SubscribeTrace command; the adapter does not expose SubscribeTrace or breakpoint commands.",
             },
             {
                 "capability": "frames",
                 "status": "Unavailable",
-                "reason": "SubscribeFrames/RequestKeyframe are not exposed; frames are derived UI data (up to 32 MiB) and not part of the read-only tool set.",
+                "reason": "SubscribeFrames/RequestKeyframe are not exposed; frames are derived UI data (up to 32 MiB) and not part of the tool set.",
             },
             {
                 "capability": "world_config_seed_rules",
@@ -414,7 +453,7 @@ pub fn read_resource(adapter: &Adapter, uri: &str) -> Result<Value, AdapterError
     match parse_uri(uri)? {
         GenomeUri::Exact(URI_ISA_V1) => Ok(isa_v1_json()),
         GenomeUri::Exact(URI_WORLD_SUMMARY) => adapter.invoke_tool("get_world_summary", None),
-        GenomeUri::Exact(URI_SCHEMAS_TOOLS) => schema_tools_json(),
+        GenomeUri::Exact(URI_SCHEMAS_TOOLS) => schema_tools_json(adapter),
         GenomeUri::Exact(URI_SCHEMAS_RESOURCES) => schema_resources_json(),
         GenomeUri::Exact(URI_SCHEMAS_LIMITATIONS) => Ok(limitations_json(adapter)),
         GenomeUri::Exact(_) => Err(AdapterError::not_found(format!(

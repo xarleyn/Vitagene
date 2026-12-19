@@ -24,11 +24,29 @@ north-star для внешнего AI-доступа, а не текущая п�
   меняет `state_hash` и не потребляет RNG; `request_id` идемпотентен только в
   сессии; `TraceDropped`/`FrameGap` честны; относительные ссылки skills валидны.
 
-> **Актуализация (VIT-41/104):** локальный read-only MCP адаптер реализован в
+> **Актуализация (VIT-41/104/153):** локальный read-only MCP адаптер реализован в
 > `crates/vitagene-mcp` и расширен на v2.1 запросы (14 read-only tools;
 > capability filtering, ingress limits, opt-in sidecar policy/quota).
 > `GetTraceV2` честно `Unavailable` без read-only подписки; mutation/network
-> tools по-прежнему не входят.
+> tools по-прежнему не входят в режим по умолчанию. Отдельный явный локальный
+> лабораторный режим `--control` (+ operator opt-in `--auto-approve`) с
+> управлением временем, сценариями, v2-интервенциями и checkpoints зафиксирован
+> в [ADR-0024](adr/0024-mcp-autonomous-lab-control.md); сетевой listener,
+> удалённый доступ и управление живым desktop-миром не добавлены.
+>
+> **Актуализация (VIT-173):** в том же явном `--control` режиме добавлены
+> session-scoped event subscriptions/watchers (`subscribe_events`,
+> `list_event_subscriptions`, `unsubscribe_events`, `poll_events`,
+> `wait_events`) с событиями `SimHost::drain_events()`/`lost_event_count()`
+> (мутации, рождения/деления, смерти, `StateChanged`, VFX/checkpoint-события),
+> синтетическими `extinction`/`world_change`/`event_gap` и порогами
+> популяции (edge-triggered, `cooldown_ticks`, per-tick реконструкция `cells`).
+> Очереди подписок — только in-memory, bounded и session-scoped: durable
+> истории событий нет; `event_query` как durable-история по-прежнему
+> отклонён. Проактивные push идут кастомным MCP-уведомлением
+> `notifications/vitagene/event` (best-effort; `poll_events`/`wait_events`
+> авторитетны). Подписки наблюдательны и не меняют мир, RNG или
+> `state_hash`.
 
 ## 15.2. Карта SYN-0…SYN-7 → существующие этапы и бэклог
 

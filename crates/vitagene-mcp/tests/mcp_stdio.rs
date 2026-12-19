@@ -28,6 +28,7 @@ struct StdioClient {
     lines: Receiver<String>,
     reader_handle: Option<thread::JoinHandle<()>>,
     stderr: Arc<Mutex<String>>,
+    notifications: Mutex<Vec<Value>>,
 }
 
 impl StdioClient {
@@ -69,6 +70,7 @@ impl StdioClient {
             lines: rx,
             reader_handle: Some(reader_handle),
             stderr: stderr_buf,
+            notifications: Mutex::new(Vec::new()),
         }
     }
 
@@ -129,6 +131,10 @@ impl StdioClient {
                         value.get("method").is_some(),
                         "response without id: {value}"
                     );
+                    self.notifications
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push(value);
                 }
             }
         }
@@ -141,6 +147,35 @@ impl StdioClient {
             .expect("request must carry numeric id");
         self.send_value(&message);
         self.read_response(id)
+    }
+
+    fn wait_for_notification(&mut self, method: &str, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let buffered = {
+                let mut guard = self
+                    .notifications
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard
+                    .iter()
+                    .position(|value| value.get("method").and_then(Value::as_str) == Some(method))
+                    .map(|index| guard.remove(index))
+            };
+            if let Some(value) = buffered {
+                return value;
+            }
+            let value = self.read_json_line(deadline);
+            match value.get("method").and_then(Value::as_str) {
+                Some(found) if found == method => return value,
+                Some(_) => self
+                    .notifications
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(value),
+                None => panic!("unexpected non-notification line: {value}"),
+            }
+        }
     }
 
     fn close_and_wait(mut self) -> std::process::ExitStatus {
@@ -548,6 +583,176 @@ fn sidecar_flag_requires_explicit_principal() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("--principal"), "stderr: {stderr}");
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn control_mode_stdio_exposes_and_runs_autonomous_lab_tools() {
+    let id = CLI_TEMP_COUNTER.fetch_add(1, Ordering::AcqRel);
+    let dir: PathBuf = std::env::temp_dir().join(format!(
+        "vitagene-mcp-control-cli-{}-{id}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let args = [
+        "--control",
+        "--auto-approve",
+        "--data-dir",
+        &data_dir,
+        "--principal",
+        "agent-lab",
+        "--seed",
+        "42",
+        "--ticks",
+        "0",
+    ];
+    let mut client = StdioClient::spawn(&args);
+    let init = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "vitagene-mcp-test", "version": "0.1.0"}
+        }
+    }));
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("control tools")
+    );
+    client.send_value(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }));
+
+    let listed = client.request(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 35);
+    for expected in [
+        "reset_world",
+        "step_world",
+        "inject_genome",
+        "save_checkpoint",
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == expected)
+            .unwrap_or_else(|| panic!("missing control tool {expected}"));
+        assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+
+    let capabilities = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "get_capabilities", "arguments": {}}
+    }));
+    let caps = tool_result_payload(&capabilities);
+    assert_eq!(caps["data"]["adapter"]["read_only"], false);
+    assert_eq!(caps["data"]["adapter"]["control"]["enabled"], true);
+    assert_eq!(caps["data"]["adapter"]["control"]["auto_approve"], true);
+    assert_eq!(caps["data"]["state_hash"]["available"], true);
+
+    let g0 = include_str!("../../../genomes/reference/g0_phototroph.asm");
+    let reset = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {"name": "reset_world", "arguments": {"genome_asm": g0, "initial_cells": 2, "seed": 1}}
+    }));
+    let reset_payload = tool_result_payload(&reset);
+    assert_eq!(reset_payload["data"]["summary"]["cell_count"], 2);
+
+    let stepped = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {"name": "step_world", "arguments": {"ticks": 3}}
+    }));
+    let stepped_payload = tool_result_payload(&stepped);
+    assert_eq!(stepped_payload["data"]["summary"]["tick"], 3);
+
+    let injected = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "tools/call",
+        "params": {"name": "inject_genome", "arguments": {
+            "assembly": g0,
+            "x_q16_16": 5 * 65536,
+            "y_q16_16": 5 * 65536
+        }}
+    }));
+    let injected_payload = tool_result_payload(&injected);
+    assert_eq!(
+        injected_payload["data"]["outcome"]["kind"],
+        "injected_genome"
+    );
+
+    let saved = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": "save_checkpoint", "arguments": {"label": "stdio"}}
+    }));
+    let saved_payload = tool_result_payload(&saved);
+    assert_eq!(saved_payload["data"]["job"]["state"], "Committed");
+    assert!(saved_payload["data"]["checkpoint"]["checkpoint_id"].is_string());
+
+    // Event subscriptions: subscribe, step and receive the custom push
+    // notification notifications/vitagene/event on stdio.
+    let event_caps = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "tools/call",
+        "params": {"name": "get_capabilities", "arguments": {}}
+    }));
+    let event_caps_payload = tool_result_payload(&event_caps);
+    assert_eq!(
+        event_caps_payload["data"]["adapter"]["events"]["notifications"]["method"],
+        "notifications/vitagene/event"
+    );
+    let subscribed = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": {"name": "subscribe_events", "arguments": {
+            "name": "stdio-events",
+            "events": ["state_changed"],
+            "max_queue": 64
+        }}
+    }));
+    let subscribed_payload = tool_result_payload(&subscribed);
+    let subscription_id = subscribed_payload["data"]["subscription_id"]
+        .as_u64()
+        .expect("subscription id");
+    let event_step = client.request(json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {"name": "step_world", "arguments": {"ticks": 1}}
+    }));
+    let event_step_payload = tool_result_payload(&event_step);
+    assert_eq!(event_step_payload["data"]["step"]["completed_count"], 1);
+    let notification =
+        client.wait_for_notification("notifications/vitagene/event", Duration::from_secs(5));
+    let params = &notification["params"];
+    assert_eq!(params["data_classification"], "untrusted_world_data");
+    assert!(params["notice"].as_str().unwrap().contains("untrusted"));
+    let event = &params["event"];
+    assert_eq!(event["subscription_id"], subscription_id);
+    assert_eq!(event["kind"], "state_changed");
+    assert_eq!(event["source"], "host");
+    assert!(event["payload"]["state"].is_string());
+    assert!(event["sequence"].as_u64().unwrap() >= 1);
+
+    let status = client.close_and_wait();
+    assert!(status.success(), "server exit status: {status}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

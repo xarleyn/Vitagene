@@ -6,7 +6,10 @@ use std::time::Duration;
 use rmcp::ServiceExt;
 use vitagene_mcp::governance::GovernanceConfig;
 use vitagene_mcp::limits::{DEFAULT_PRE_RUN_TICKS, DEFAULT_SEED};
-use vitagene_mcp::{Adapter, VitageneMcpServer, build_gateway_with_progress};
+use vitagene_mcp::{
+    Adapter, ControlOptions, VitageneMcpServer, WorldSpec, build_gateway_with_progress,
+    spawn_built_world,
+};
 use vitagene_persistence::catalog::Catalog;
 use vitagene_protocol::sim_v2::ActorId;
 
@@ -20,6 +23,9 @@ struct Cli {
     rate_limit: Option<u32>,
     rate_window_ms: Option<u64>,
     max_in_flight: Option<usize>,
+    control: bool,
+    auto_approve: bool,
+    data_dir: Option<String>,
     help: bool,
     version: bool,
 }
@@ -35,20 +41,30 @@ impl Default for Cli {
             rate_limit: None,
             rate_window_ms: None,
             max_in_flight: None,
+            control: false,
+            auto_approve: false,
+            data_dir: None,
             help: false,
             version: false,
         }
     }
 }
 
-const USAGE: &str = "vitagene-mcp — read-only local headless stdio MCP server over Simulation Gateway v1 + v2.1 read-only queries
+const USAGE: &str = "vitagene-mcp — local headless stdio MCP server over Simulation Gateway v1 + v2.1 (read-only by default; optional --control lab mode)
 USAGE:
     vitagene-mcp [--seed <u64>] [--ticks <u64>] [--sidecar <path> --principal <actor>]
                  [--session <u64>] [--rate-limit <u32>] [--rate-window-ms <u64>]
-                 [--max-in-flight <usize>] [--help] [--version]
+                 [--max-in-flight <usize>] [--control [--auto-approve] [--data-dir <path>]]
+                 [--help] [--version]
 OPTIONS:
     --seed <u64>            Deterministic world seed (default: 42)
     --ticks <u64>           Offline deterministic ticks simulated before serving (default: 0, max: 100000)
+    --control               Enable control-mode tools: reset_world, step/play/pause/set_speed, get_state_hash,
+                            assemble_genome, inject_genome, replace_genome_reset_vm, edit_environment,
+                            save/list/get/restore checkpoints, fork_branch and get_job
+    --auto-approve          With --control: operator opt-in for local-headless automatic approval of v2
+                            interventions on MCP-owned lab worlds (durable checkpoints/provenance kept)
+    --data-dir <path>       With --control: persistent repository/data root (default: per-process temp dir)
     --sidecar <path>        Opt-in sidecar v2 SQLite catalog path; enforces capability grants and sidecar quotas before gateway calls
     --principal <actor>     Principal/actor id bound to the session (required with --sidecar; default: anonymous)
     --session <u64>         Session id bound to policy/quota scopes (default: 1)
@@ -61,10 +77,13 @@ MCP CLIENT (stdio) EXAMPLE:
     command: vitagene-mcp
     args: []
     transport: stdio (newline-delimited JSON-RPC 2.0; stdout carries protocol only, logs go to stderr)
-The world is spawned paused and never advances through MCP: the adapter exposes
-only read-only tools/resources and no mutating or control commands. Sidecar
-policy/quota integration is opt-in and local-only; no prompts or secrets are
-stored and no network listener or online service is created.";
+Without --control the world is spawned paused and never advances through MCP:
+only read-only tools/resources are exposed. With --control the adapter owns a
+local headless lab world that agents can reset, step/play, intervene in and
+checkpoint; --auto-approve additionally authorizes the local MCP authority to
+approve those v2 interventions automatically (still recorded as external
+provenance, never natural mutations). Sidecar policy/quota integration remains
+opt-in and local-only; no network listener is created.";
 
 fn parse_u64(value: &str, flag: &str) -> Result<u64, String> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -151,11 +170,28 @@ where
                     .ok_or_else(|| "missing value for --max-in-flight".to_owned())?;
                 cli.max_in_flight = Some(parse_usize(&value, "--max-in-flight")?);
             }
+            "--control" => cli.control = true,
+            "--auto-approve" => cli.auto_approve = true,
+            "--data-dir" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "missing value for --data-dir".to_owned())?;
+                if value.is_empty() {
+                    return Err("--data-dir path must not be empty".to_owned());
+                }
+                cli.data_dir = Some(value);
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
     if cli.sidecar.is_some() && cli.principal.is_none() {
         return Err("--sidecar requires an explicit --principal".to_owned());
+    }
+    if cli.auto_approve && !cli.control {
+        return Err("--auto-approve requires --control".to_owned());
+    }
+    if cli.data_dir.is_some() && !cli.control {
+        return Err("--data-dir requires --control".to_owned());
     }
     Ok(cli)
 }
@@ -188,14 +224,39 @@ fn build_governance(cli: &Cli) -> Result<GovernanceConfig, String> {
 
 async fn serve(cli: Cli) -> Result<(), String> {
     let governance = build_governance(&cli)?;
-    let gateway = build_gateway_with_progress(cli.seed, cli.pre_run_ticks, |completed, total| {
-        if total > 0
-            && (completed == 0 || completed == total || completed % (total / 10).max(1) == 0)
-        {
-            eprintln!("vitagene-mcp: pre-run {completed}/{total} ticks");
-        }
-    })?;
-    let adapter = Adapter::with_config(gateway, governance)?;
+    let adapter = if cli.control {
+        let options = ControlOptions {
+            enabled: true,
+            auto_approve: cli.auto_approve,
+            data_dir: cli.data_dir.as_ref().map(std::path::PathBuf::from),
+            seed: cli.seed,
+            pre_run_ticks: cli.pre_run_ticks,
+        };
+        let data_root = options.data_dir.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("vitagene-mcp-lab-{}", std::process::id()))
+        });
+        std::fs::create_dir_all(&data_root)
+            .map_err(|error| format!("failed to create control data root: {error}"))?;
+        let initial_repo = data_root.join(format!("world-{}-initial", std::process::id()));
+        let spec = WorldSpec {
+            pre_run_ticks: Some(cli.pre_run_ticks),
+            ..WorldSpec::default()
+        };
+        let built = spawn_built_world(&spec, cli.seed, 0, initial_repo, true)?;
+        Adapter::with_control_config(built.gateway, built.meta, governance, options)?
+    } else {
+        let gateway =
+            build_gateway_with_progress(cli.seed, cli.pre_run_ticks, |completed, total| {
+                if total > 0
+                    && (completed == 0
+                        || completed == total
+                        || completed % (total / 10).max(1) == 0)
+                {
+                    eprintln!("vitagene-mcp: pre-run {completed}/{total} ticks");
+                }
+            })?;
+        Adapter::with_config(gateway, governance)?
+    };
     let server = VitageneMcpServer::new(adapter);
     let running = server
         .serve(rmcp::transport::stdio())
