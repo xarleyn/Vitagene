@@ -247,6 +247,13 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         envelope_maint_unpaid_ticks: 0,
         envelope_thickness_degraded_q16: 0,
         envelope_repair_energy_spent_raw: 0,
+        pigment_maint_paid_raw: 0,
+        pigment_maint_unpaid_ticks: 0,
+        photodamage_applied_raw: 0,
+        toxin_damage_applied_raw: 0,
+        puncture_attempts: 0,
+        puncture_damage_applied_raw: 0,
+        digest_damage_applied_raw: 0,
     }
 }
 
@@ -356,6 +363,13 @@ fn scheduler_phenotype_to_v2(sim: &Simulation) -> Option<SchedulerPhenotypeV2> {
         envelope_thickness_degraded_q16: c.envelope_thickness_degraded_q16,
         envelope_repair_energy_spent_raw: c.envelope_repair_energy_spent_raw,
         cells,
+        pigment_maint_paid_raw: c.pigment_maint_paid_raw,
+        pigment_maint_unpaid_ticks: c.pigment_maint_unpaid_ticks,
+        photodamage_applied_raw: c.photodamage_applied_raw,
+        toxin_damage_applied_raw: c.toxin_damage_applied_raw,
+        puncture_attempts: c.puncture_attempts,
+        puncture_damage_applied_raw: c.puncture_damage_applied_raw,
+        digest_damage_applied_raw: c.digest_damage_applied_raw,
     })
 }
 
@@ -371,6 +385,13 @@ fn apply_phenotype_to_counters(
     counters.envelope_maint_unpaid_ticks = p.envelope_maint_unpaid_ticks;
     counters.envelope_thickness_degraded_q16 = p.envelope_thickness_degraded_q16;
     counters.envelope_repair_energy_spent_raw = p.envelope_repair_energy_spent_raw;
+    counters.pigment_maint_paid_raw = p.pigment_maint_paid_raw;
+    counters.pigment_maint_unpaid_ticks = p.pigment_maint_unpaid_ticks;
+    counters.photodamage_applied_raw = p.photodamage_applied_raw;
+    counters.toxin_damage_applied_raw = p.toxin_damage_applied_raw;
+    counters.puncture_attempts = p.puncture_attempts;
+    counters.puncture_damage_applied_raw = p.puncture_damage_applied_raw;
+    counters.digest_damage_applied_raw = p.digest_damage_applied_raw;
 }
 
 fn apply_phenotype_to_cells(

@@ -95,6 +95,9 @@ mod transmission_tests;
 #[path = "../tests/unit/viewport_capture_tests.rs"]
 mod viewport_capture_tests;
 #[cfg(test)]
+#[path = "../tests/unit/vit89_tests.rs"]
+mod vit89_tests;
+#[cfg(test)]
 #[path = "../tests/unit/vit_110_tests.rs"]
 mod vit_110_tests;
 #[cfg(test)]

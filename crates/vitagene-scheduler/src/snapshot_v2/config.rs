@@ -225,6 +225,15 @@ pub(super) fn phenotype_config_to_v2(config: &SimConfig) -> Option<PhenotypeMech
         envelope_decay_rate_q16: phenotype.envelope_decay_rate_q16,
         envelope_protect_k_q16: phenotype.envelope_protect_k_q16,
         envelope_diffusion_penalty_k_q16: phenotype.envelope_diffusion_penalty_k_q16,
+        pigment_warm_maint_raw: phenotype.pigment_warm_maint_raw,
+        pigment_cool_maint_raw: phenotype.pigment_cool_maint_raw,
+        pigment_dark_maint_raw: phenotype.pigment_dark_maint_raw,
+        pigment_warm_antenna_gain_q16: phenotype.pigment_warm_antenna_gain_q16,
+        pigment_dark_shade_q16: phenotype.pigment_dark_shade_q16,
+        pigment_dark_protect_k_q16: phenotype.pigment_dark_protect_k_q16,
+        pigment_cool_protect_k_q16: phenotype.pigment_cool_protect_k_q16,
+        photo_safe_threshold_q16: phenotype.photo_safe_threshold_q16,
+        photo_damage_per_excess_raw: phenotype.photo_damage_per_excess_raw,
     })
 }
 
@@ -242,6 +251,15 @@ pub(super) fn phenotype_from_v2(
             envelope_decay_rate_q16: dto.envelope_decay_rate_q16,
             envelope_protect_k_q16: dto.envelope_protect_k_q16,
             envelope_diffusion_penalty_k_q16: dto.envelope_diffusion_penalty_k_q16,
+            pigment_warm_maint_raw: dto.pigment_warm_maint_raw,
+            pigment_cool_maint_raw: dto.pigment_cool_maint_raw,
+            pigment_dark_maint_raw: dto.pigment_dark_maint_raw,
+            pigment_warm_antenna_gain_q16: dto.pigment_warm_antenna_gain_q16,
+            pigment_dark_shade_q16: dto.pigment_dark_shade_q16,
+            pigment_dark_protect_k_q16: dto.pigment_dark_protect_k_q16,
+            pigment_cool_protect_k_q16: dto.pigment_cool_protect_k_q16,
+            photo_safe_threshold_q16: dto.photo_safe_threshold_q16,
+            photo_damage_per_excess_raw: dto.photo_damage_per_excess_raw,
         },
         None => PhenotypeMechanicsConfig::default(),
     }

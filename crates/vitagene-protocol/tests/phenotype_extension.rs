@@ -20,6 +20,15 @@ fn phenotype_config() -> PhenotypeMechanicsConfigV2 {
         envelope_decay_rate_q16: 1_024,
         envelope_protect_k_q16: 22_938,
         envelope_diffusion_penalty_k_q16: 26_214,
+        pigment_warm_maint_raw: 256,
+        pigment_cool_maint_raw: 256,
+        pigment_dark_maint_raw: 256,
+        pigment_warm_antenna_gain_q16: 32_768,
+        pigment_dark_shade_q16: 9_830,
+        pigment_dark_protect_k_q16: 16_384,
+        pigment_cool_protect_k_q16: 16_384,
+        photo_safe_threshold_q16: 65_536,
+        photo_damage_per_excess_raw: 16_384,
     }
 }
 
@@ -30,6 +39,13 @@ fn scheduler_phenotype() -> SchedulerPhenotypeV2 {
         envelope_maint_unpaid_ticks: 2,
         envelope_thickness_degraded_q16: 2_048,
         envelope_repair_energy_spent_raw: 38,
+        pigment_maint_paid_raw: 0,
+        pigment_maint_unpaid_ticks: 0,
+        photodamage_applied_raw: 0,
+        toxin_damage_applied_raw: 0,
+        puncture_attempts: 0,
+        puncture_damage_applied_raw: 0,
+        digest_damage_applied_raw: 0,
         cells: vec![
             CellEnvelopeStateV2 {
                 cell_id: 1,
@@ -83,6 +99,33 @@ fn phenotype_config_extension_v9_is_additive_and_roundtrips() {
 }
 
 #[test]
+fn phenotype_config_extension_v10_pigment_fields_roundtrip_and_validate() {
+    let fixture = WorldSnapshotV2::fixture_v2();
+    let base_payload = fixture.world_config.encode_payload().unwrap();
+    let mut config = fixture.world_config.clone();
+    let mut phenotype = phenotype_config();
+    phenotype.photo_safe_threshold_q16 = 49_152;
+    phenotype.pigment_dark_protect_k_q16 = 20_000;
+    config.phenotype = Some(phenotype);
+    let payload = config.encode_payload().unwrap();
+    assert_eq!(&payload[..base_payload.len()], &base_payload[..]);
+    assert_eq!(payload[base_payload.len()], 10);
+    assert_eq!(WorldConfigV2::decode_payload(&payload).unwrap(), config);
+
+    for mutate in [
+        |p: &mut PhenotypeMechanicsConfigV2| p.pigment_warm_maint_raw = -1,
+        |p: &mut PhenotypeMechanicsConfigV2| p.pigment_dark_protect_k_q16 = 0,
+        |p: &mut PhenotypeMechanicsConfigV2| p.pigment_cool_protect_k_q16 = 0,
+        |p: &mut PhenotypeMechanicsConfigV2| p.photo_safe_threshold_q16 = 65_537,
+        |p: &mut PhenotypeMechanicsConfigV2| p.photo_damage_per_excess_raw = -1,
+    ] {
+        let mut bad = config.clone();
+        mutate(bad.phenotype.as_mut().unwrap());
+        assert!(bad.encode_payload().is_err());
+    }
+}
+
+#[test]
 fn scheduler_phenotype_extension_v9_is_additive_and_roundtrips() {
     let fixture = WorldSnapshotV2::fixture_v2();
     let base_scheduler = fixture.scheduler.clone();
@@ -118,6 +161,32 @@ fn scheduler_phenotype_extension_v9_is_additive_and_roundtrips() {
     let mut bad = scheduler;
     bad.phenotype.as_mut().unwrap().cells[0].envelope_integrity_q16 = -1;
     assert!(bad.encode_payload().is_err());
+}
+
+#[test]
+fn phenotype_extension_v11_extended_counters_roundtrips() {
+    let fixture = WorldSnapshotV2::fixture_v2();
+    let mut scheduler = fixture.scheduler.clone();
+    let mut phenotype = scheduler_phenotype();
+    phenotype.pigment_maint_paid_raw = 320;
+    phenotype.toxin_damage_applied_raw = 4096;
+    phenotype.puncture_attempts = 1;
+    scheduler.phenotype = Some(phenotype);
+    scheduler.careers = Some(vitagene_protocol::career::CareerSnapshotV1 {
+        capacity: 4,
+        evicted: 0,
+        live: Vec::new(),
+        archived: Vec::new(),
+    });
+    let payload = scheduler.encode_payload().unwrap();
+    assert_eq!(
+        payload[fixture.scheduler.encode_payload().unwrap().len()],
+        11
+    );
+    assert_eq!(
+        SchedulerStateV2::decode_payload(&payload).unwrap(),
+        scheduler
+    );
 }
 
 #[test]

@@ -390,29 +390,45 @@ END
   токсинов; фотоповреждение при избытке света выше порога. При неоплате
   поддержания польза не начисляется, пигменты неактивны, стенка деградирует с
   возвратом материи.
-- **`REPAIR`:** восстанавливает `envelope_integrity_q16` и `damage_raw` по
-  существующей ставке `12u`/единицу (сначала стенка, затем клетка), энергия
-  уходит в `heat_raw`; толщина достраивается обычной постройкой.
+- **Взаимодействия VIT-89:** входящий урон проходит цепочку
+  `wall protect(x_eff) → dark → cool → envelope_integrity → cell` (для
+  фотоповреждения без стенки, только `dark → cool`). `PUNCTURE`
+  (контакт, spatial selector, без пигментных множителей), `DIGEST`
+  (стенка + `cool`, перенос `B/M/E` по прежним правилам) и токсин поля
+  `Toxins` (билинейный локальный сэмпл, ruleset 2) уменьшаются толстой/
+  целой стенкой и пигментами; `REINFORCE` гасит остаток после них. Ставки
+  урона/цен остаются в `CombatConfig` (VIT-107); пигментные/световые
+  коэффициенты — в `PhenotypeMechanicsConfig`. `REPAIR` восстанавливает
+  `envelope_integrity_q16` и `damage_raw` по существующей ставке `12u`/единицу
+  (сначала стенка, затем клетка), энергия уходит в `heat_raw`; толщина
+  достраивается обычной постройкой.
 - **Наследование:** дочь получает геном (и локусы/цель), но не построенную
   стенку, не её целостность и не повреждения; `envelope_q16 = 0`,
   `envelope_integrity_q16 = 1.0`, `phenotype_maintained = false`.
-- **Совместимость, `state_hash` и snapshot v2 (VIT-87):**
+- **Совместимость, `state_hash` и snapshot v2 (VIT-87/VIT-88/VIT-89):**
   `PhenotypeMechanicsConfig` входит в `SimConfig` и канонический
-  `WorldConfigV2` (аддитивное расширение конфига v9; при default не
-  кодируется, поэтому `ruleset_hash` старых миров не меняется). Доменный блок
-  `state_hash` `0x50` (`vitagene-phenotype-v1`: конфиг, счётчики стенки и
+  `WorldConfigV2` (аддитивное расширение конфига v9 для полей стенки; v10
+  добавляет пигментные/фото-поля; при полном default не кодируется, поэтому
+  `ruleset_hash` neutral-миров не меняется). Доменный блок `state_hash`
+  `0x50` (`vitagene-phenotype-v1`: конфиг, счётчики стенки и
   `(cell_id, envelope_q16, envelope_integrity_q16, phenotype_maintained)` всех
   клеток) добавляется только при не-default конфиге, непустом состоянии
-  стенки или ненулевых счётчиках стенки; миры без `PHN1` с default-конфигом
-  сохраняют точный legacy `vitagene-sim-state-v2`. Snapshot v2 расширен
-  аддитивно: `WorldConfigV2.phenotype` (extension v9) и
-  `SchedulerStateV2.phenotype` (extension v9: счётчики стенки и
-  `CellEnvelopeStateV2` для клеток с отличием от neutral `(0, Q, false)`);
-  старые v1/v2 golden-байты и default-снимки не меняются. Будущий
-  `StateRootHash v2` обязан включить конфиг фенотипа, поля стенки клеток и
-  счётчики стенки в логические коллекции/листья; производные
-  `PhenotypeV1`/`VisualPhenotypeV1` и производная масса `M_env(e)` в корень не
-  входят.
+  стенки или ненулевых счётчиках стенки; блок `0x51`
+  (`vitagene-phenotype-v2`: пигментные/фото-коэффициенты и счётчики
+  `pigment_maint_*`, `photodamage_applied_raw`, `toxin_damage_applied_raw`,
+  `puncture_attempts`, `puncture_damage_applied_raw`,
+  `digest_damage_applied_raw`) добавляется только при не-default
+  пигментном конфиге или новых ненулевых счётчиках. Миры без `PHN1` с
+  default-конфигом сохраняют точный legacy `vitagene-sim-state-v2`. Snapshot v2
+  расширен аддитивно: `WorldConfigV2.phenotype` (extension v9/v10),
+  `SchedulerStateV2.phenotype` (extension v9/v10 для стенки; v11 при ненулевых
+  VIT-89 счётчиках) и `CellEnvelopeStateV2`; старые v1/v2 golden-байты и
+  default-снимки не меняются. Функциональные пигменты эталонных PHN1-геномов
+  (G0/G1/G2) меняют их динамику: обновлены ecology golden hash и prom512
+  population counts (аудит остаётся точным). Будущий `StateRootHash v2` обязан
+  включить конфиг фенотипа, поля стенки клеток и счётчики в логические
+  коллекции/листья; производные `PhenotypeV1`/`VisualPhenotypeV1` и производная
+  масса `M_env(e)` в корень не входят.
 
 ### Эпигеном, дифференцировка и полярность (ADR-0019, VIT-110)
 

@@ -216,6 +216,20 @@ pub struct SimCounters {
     pub envelope_thickness_degraded_q16: u64,
     /// Raw energy charged by `REPAIR` for wall integrity restoration (VIT-87).
     pub envelope_repair_energy_spent_raw: i64,
+    /// Raw energy paid for pigment maintenance (VIT-89, recorded as heat).
+    pub pigment_maint_paid_raw: i64,
+    /// Metabolic ticks where pigment maintenance was unpaid (VIT-89).
+    pub pigment_maint_unpaid_ticks: u64,
+    /// Total photodamage applied to cells (Q16.16 damage units, VIT-89).
+    pub photodamage_applied_raw: i64,
+    /// Total toxin damage applied to cells (Q16.16 damage units, VIT-89).
+    pub toxin_damage_applied_raw: i64,
+    /// Successful/accepted `PUNCTURE` attempts (ruleset 2, VIT-89).
+    pub puncture_attempts: u64,
+    /// Total `PUNCTURE` damage applied to target cells (Q16.16, VIT-89).
+    pub puncture_damage_applied_raw: i64,
+    /// Total `DIGEST` damage applied to target cells (Q16.16, VIT-89).
+    pub digest_damage_applied_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

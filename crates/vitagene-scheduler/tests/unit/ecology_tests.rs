@@ -172,9 +172,11 @@ fn living_world_reports_successes_and_survives_exact_restore() {
         step(&mut restored);
     }
     assert_eq!(sim.state_hash(), restored.state_hash());
+    // VIT-89: reference genomes carry PHN1 cassettes, so functional pigment
+    // maintenance/antenna/protection updates this ecology golden hash.
     assert_eq!(
         sim.state_hash_hex(),
-        "104017c6e1b5c4abd2073e210cc702e3f434bf5ed32a4b8d357f4b4d3490ee97"
+        "3ef8b1d1bee92a0a25ae7e6ff5592f5727d20c52848465389329345599dca0e6"
     );
 }
 

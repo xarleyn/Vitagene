@@ -759,9 +759,22 @@ impl DifferentiationConfigV2 {
     }
 }
 
-/// Additive v2 functional phenotype/wall mechanics configuration (VIT-87,
-/// ADR-0013). Encoded only when non-default (extension version 9) so legacy
-/// payloads stay byte-identical.
+/// ADR-0013 defaults for the VIT-89 pigment/photodamage fields used when
+/// decoding legacy extension v9 payloads.
+const V2_DEFAULT_PIGMENT_WARM_MAINT_RAW: i64 = 256;
+const V2_DEFAULT_PIGMENT_COOL_MAINT_RAW: i64 = 256;
+const V2_DEFAULT_PIGMENT_DARK_MAINT_RAW: i64 = 256;
+const V2_DEFAULT_PIGMENT_WARM_ANTENNA_GAIN_Q16: i32 = 32_768;
+const V2_DEFAULT_PIGMENT_DARK_SHADE_Q16: i32 = 9_830;
+const V2_DEFAULT_PIGMENT_DARK_PROTECT_K_Q16: i32 = 16_384;
+const V2_DEFAULT_PIGMENT_COOL_PROTECT_K_Q16: i32 = 16_384;
+const V2_DEFAULT_PHOTO_SAFE_THRESHOLD_Q16: i32 = V2_Q16_ONE_RAW;
+const V2_DEFAULT_PHOTO_DAMAGE_PER_EXCESS_RAW: i64 = V2_Q16_ONE_RAW as i64 / 4;
+
+/// Additive v2 functional phenotype/wall/pigment mechanics configuration
+/// (VIT-87/VIT-89, ADR-0013). Encoded as extension version 9 when only wall
+/// fields differ from defaults, version 10 when any pigment/photodamage field
+/// differs, so legacy payloads stay byte-identical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhenotypeMechanicsConfigV2 {
     pub version: u16,
@@ -773,9 +786,54 @@ pub struct PhenotypeMechanicsConfigV2 {
     pub envelope_decay_rate_q16: i32,
     pub envelope_protect_k_q16: i32,
     pub envelope_diffusion_penalty_k_q16: i32,
+    pub pigment_warm_maint_raw: i64,
+    pub pigment_cool_maint_raw: i64,
+    pub pigment_dark_maint_raw: i64,
+    pub pigment_warm_antenna_gain_q16: i32,
+    pub pigment_dark_shade_q16: i32,
+    pub pigment_dark_protect_k_q16: i32,
+    pub pigment_cool_protect_k_q16: i32,
+    pub photo_safe_threshold_q16: i32,
+    pub photo_damage_per_excess_raw: i64,
 }
 
 impl PhenotypeMechanicsConfigV2 {
+    /// True when any VIT-89 pigment/photodamage field differs from defaults.
+    pub fn has_pigment_extension(&self) -> bool {
+        self.pigment_warm_maint_raw != V2_DEFAULT_PIGMENT_WARM_MAINT_RAW
+            || self.pigment_cool_maint_raw != V2_DEFAULT_PIGMENT_COOL_MAINT_RAW
+            || self.pigment_dark_maint_raw != V2_DEFAULT_PIGMENT_DARK_MAINT_RAW
+            || self.pigment_warm_antenna_gain_q16 != V2_DEFAULT_PIGMENT_WARM_ANTENNA_GAIN_Q16
+            || self.pigment_dark_shade_q16 != V2_DEFAULT_PIGMENT_DARK_SHADE_Q16
+            || self.pigment_dark_protect_k_q16 != V2_DEFAULT_PIGMENT_DARK_PROTECT_K_Q16
+            || self.pigment_cool_protect_k_q16 != V2_DEFAULT_PIGMENT_COOL_PROTECT_K_Q16
+            || self.photo_safe_threshold_q16 != V2_DEFAULT_PHOTO_SAFE_THRESHOLD_Q16
+            || self.photo_damage_per_excess_raw != V2_DEFAULT_PHOTO_DAMAGE_PER_EXCESS_RAW
+    }
+
+    fn legacy_defaults() -> Self {
+        Self {
+            version: 1,
+            envelope_full_mass_q_raw: 0,
+            envelope_build_rate_q16: 0,
+            envelope_build_energy_per_full_raw: 0,
+            envelope_maint_linear_raw: 0,
+            envelope_maint_quadratic_raw: 0,
+            envelope_decay_rate_q16: 0,
+            envelope_protect_k_q16: 1,
+            envelope_diffusion_penalty_k_q16: 0,
+            pigment_warm_maint_raw: V2_DEFAULT_PIGMENT_WARM_MAINT_RAW,
+            pigment_cool_maint_raw: V2_DEFAULT_PIGMENT_COOL_MAINT_RAW,
+            pigment_dark_maint_raw: V2_DEFAULT_PIGMENT_DARK_MAINT_RAW,
+            pigment_warm_antenna_gain_q16: V2_DEFAULT_PIGMENT_WARM_ANTENNA_GAIN_Q16,
+            pigment_dark_shade_q16: V2_DEFAULT_PIGMENT_DARK_SHADE_Q16,
+            pigment_dark_protect_k_q16: V2_DEFAULT_PIGMENT_DARK_PROTECT_K_Q16,
+            pigment_cool_protect_k_q16: V2_DEFAULT_PIGMENT_COOL_PROTECT_K_Q16,
+            photo_safe_threshold_q16: V2_DEFAULT_PHOTO_SAFE_THRESHOLD_Q16,
+            photo_damage_per_excess_raw: V2_DEFAULT_PHOTO_DAMAGE_PER_EXCESS_RAW,
+        }
+    }
+
     fn validate(&self) -> Result<(), ProtocolError> {
         if self.version != 1 {
             return Err(ProtocolError::InvalidPayload(format!(
@@ -809,9 +867,38 @@ impl PhenotypeMechanicsConfigV2 {
                 "v2 phenotype diffusion penalty must be within Q16.16 [0, 1)".to_owned(),
             ));
         }
+        if self.pigment_warm_maint_raw < 0
+            || self.pigment_cool_maint_raw < 0
+            || self.pigment_dark_maint_raw < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 pigment maintenance costs must be non-negative".to_owned(),
+            ));
+        }
+        if self.pigment_warm_antenna_gain_q16 < 0 || self.pigment_dark_shade_q16 < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 pigment antenna gain and shading must be non-negative".to_owned(),
+            ));
+        }
+        if self.pigment_dark_protect_k_q16 <= 0 || self.pigment_cool_protect_k_q16 <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 pigment protection K values must be positive".to_owned(),
+            ));
+        }
+        if !(0..=V2_Q16_ONE_RAW).contains(&self.photo_safe_threshold_q16) {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 photo safe threshold must be within Q16.16 [0, 1]".to_owned(),
+            ));
+        }
+        if self.photo_damage_per_excess_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 photo damage per excess must be non-negative".to_owned(),
+            ));
+        }
         Ok(())
     }
 
+    /// Legacy v9 layout (wall fields only).
     pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
         self.validate()?;
         enc.write_u16(self.version);
@@ -826,6 +913,21 @@ impl PhenotypeMechanicsConfigV2 {
         Ok(())
     }
 
+    /// Extended v10 layout (wall + VIT-89 pigment/photodamage fields).
+    pub(crate) fn encode_into_extended(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.encode_into(enc)?;
+        enc.write_i64(self.pigment_warm_maint_raw);
+        enc.write_i64(self.pigment_cool_maint_raw);
+        enc.write_i64(self.pigment_dark_maint_raw);
+        enc.write_i32(self.pigment_warm_antenna_gain_q16);
+        enc.write_i32(self.pigment_dark_shade_q16);
+        enc.write_i32(self.pigment_dark_protect_k_q16);
+        enc.write_i32(self.pigment_cool_protect_k_q16);
+        enc.write_i32(self.photo_safe_threshold_q16);
+        enc.write_i64(self.photo_damage_per_excess_raw);
+        Ok(())
+    }
+
     pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
         let value = Self {
             version: dec.read_u16()?,
@@ -837,7 +939,23 @@ impl PhenotypeMechanicsConfigV2 {
             envelope_decay_rate_q16: dec.read_i32()?,
             envelope_protect_k_q16: dec.read_i32()?,
             envelope_diffusion_penalty_k_q16: dec.read_i32()?,
+            ..Self::legacy_defaults()
         };
+        value.validate()?;
+        Ok(value)
+    }
+
+    pub(crate) fn decode_from_extended(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let mut value = Self::decode_from(dec)?;
+        value.pigment_warm_maint_raw = dec.read_i64()?;
+        value.pigment_cool_maint_raw = dec.read_i64()?;
+        value.pigment_dark_maint_raw = dec.read_i64()?;
+        value.pigment_warm_antenna_gain_q16 = dec.read_i32()?;
+        value.pigment_dark_shade_q16 = dec.read_i32()?;
+        value.pigment_dark_protect_k_q16 = dec.read_i32()?;
+        value.pigment_cool_protect_k_q16 = dec.read_i32()?;
+        value.photo_safe_threshold_q16 = dec.read_i32()?;
+        value.photo_damage_per_excess_raw = dec.read_i64()?;
         value.validate()?;
         Ok(value)
     }
@@ -1134,10 +1252,12 @@ impl WorldConfigV2 {
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
         if let Some(phenotype) = &self.phenotype {
-            // Additive extension v9: all existing optional sections + VIT-111
-            // offspring fidelity cost + VIT-112 conjugation + VIT-110
-            // differentiation configuration + VIT-87 phenotype mechanics.
-            enc.write_u8(9);
+            // Additive extension v9/v10: all existing optional sections +
+            // VIT-111 offspring fidelity cost + VIT-112 conjugation + VIT-110
+            // differentiation configuration + VIT-87 phenotype mechanics;
+            // v10 appends the VIT-89 pigment/photodamage coefficients.
+            let extended = phenotype.has_pigment_extension();
+            enc.write_u8(if extended { 10 } else { 9 });
             for option in [
                 self.signaling.is_some(),
                 self.combat.is_some(),
@@ -1183,7 +1303,11 @@ impl WorldConfigV2 {
                 }
                 None => enc.write_u8(0),
             }
-            phenotype.encode_into(&mut enc)?;
+            if extended {
+                phenotype.encode_into_extended(&mut enc)?;
+            } else {
+                phenotype.encode_into(&mut enc)?;
+            }
         } else if let Some(differentiation) = &self.differentiation {
             // Additive extension v8: all existing optional sections + VIT-111
             // offspring fidelity cost + VIT-112 conjugation + VIT-110
@@ -1835,38 +1959,44 @@ impl WorldConfigV2 {
                     differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
-                9 => {
-                    let read_flag =
-                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
-                            match dec.read_u8()? {
-                                0 => Ok(false),
-                                1 => Ok(true),
-                                _ => Err(ProtocolError::InvalidPayload(format!(
-                                    "v2 world config extension 9 {label} flag must be 0 or 1"
-                                ))),
-                            }
-                        };
-                    let signaling = if read_flag(&mut dec, "signaling")? {
+                version @ (9 | 10) => {
+                    let read_flag = |dec: &mut Decoder<'_>,
+                                     label: &str|
+                     -> Result<bool, ProtocolError> {
+                        match dec.read_u8()? {
+                            0 => Ok(false),
+                            1 => Ok(true),
+                            _ => Err(ProtocolError::InvalidPayload(format!(
+                                "v2 world config extension {version} {label} flag must be 0 or 1"
+                            ))),
+                        }
+                    };
+                    let has_signaling = read_flag(&mut dec, "signaling")?;
+                    let has_combat = read_flag(&mut dec, "combat")?;
+                    let has_surface = read_flag(&mut dec, "surface")?;
+                    let has_transmission = read_flag(&mut dec, "transmission")?;
+                    let has_abiotic = read_flag(&mut dec, "abiotic")?;
+                    let signaling = if has_signaling {
                         Some(SignalingConfigV2::decode_from(&mut dec)?)
                     } else {
                         None
                     };
-                    let combat = if read_flag(&mut dec, "combat")? {
+                    let combat = if has_combat {
                         Some(CombatConfigV2::decode_from(&mut dec)?)
                     } else {
                         None
                     };
-                    let surface = if read_flag(&mut dec, "surface")? {
+                    let surface = if has_surface {
                         Some(SurfaceConfigV2::decode_from(&mut dec)?)
                     } else {
                         None
                     };
-                    let transmission = if read_flag(&mut dec, "transmission")? {
+                    let transmission = if has_transmission {
                         Some(TransmissionConfigV2::decode_from(&mut dec)?)
                     } else {
                         None
                     };
-                    if read_flag(&mut dec, "abiotic")? {
+                    if has_abiotic {
                         abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
                     }
                     if read_flag(&mut dec, "offspring_fidelity")? {
@@ -1878,7 +2008,11 @@ impl WorldConfigV2 {
                     if read_flag(&mut dec, "differentiation")? {
                         differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
                     }
-                    phenotype = Some(PhenotypeMechanicsConfigV2::decode_from(&mut dec)?);
+                    phenotype = Some(if version == 10 {
+                        PhenotypeMechanicsConfigV2::decode_from_extended(&mut dec)?
+                    } else {
+                        PhenotypeMechanicsConfigV2::decode_from(&mut dec)?
+                    });
                     (signaling, combat, surface, transmission)
                 }
                 other => {

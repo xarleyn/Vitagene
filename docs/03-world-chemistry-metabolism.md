@@ -243,17 +243,41 @@
 - **Косметика.** `pigment_sat`, `shape_class`, `shape_param`, `wall_waviness` не
   входят в механику v1; свет/тепло/токсины/атаки идут через локальные
   поля/сенсоры и пространственный индекс, без `O(N²)`.
-- **Реализация VIT-87.** В `PhenotypeMechanicsConfig` сейчас входят поля
-  стенки (`version`, `envelope_full_mass_q_raw`, `envelope_build_rate_q16`,
+- **Реализация VIT-87/VIT-88/VIT-89.** В `PhenotypeMechanicsConfig` входят
+  поля стенки (`version`, `envelope_full_mass_q_raw`, `envelope_build_rate_q16`,
   `envelope_build_energy_per_full_raw`, `envelope_maint_linear_raw`,
   `envelope_maint_quadratic_raw`, `envelope_decay_rate_q16`,
-  `envelope_protect_k_q16`, `envelope_diffusion_penalty_k_q16`); пигментные
-  коэффициенты/фотоповреждение добавляются VIT-88, токсин/`PUNCTURE`/`DIGEST`
-  сценарии — VIT-89. Защита стенки уже подключена к общему входящему урону
-  (токсины/тепло/контакт), диффузионный множитель масштабирует все
-  материальные `ABSORB` (`N/F/D/X`). При `e = 0`, в том числе у геномов без
-  валидной `PHN1`, механика вырождается в тождество, а `state_hash` и
-  snapshot v2 байты legacy-миров не меняются.
+  `envelope_protect_k_q16`, `envelope_diffusion_penalty_k_q16`) и минимально
+  необходимые для VIT-89 пигментные/световые коэффициенты
+  (`pigment_{warm,cool,dark}_maint_raw`, `pigment_warm_antenna_gain_q16`,
+  `pigment_dark_shade_q16`, `pigment_{dark,cool}_protect_k_q16`,
+  `photo_safe_threshold_q16`, `photo_damage_per_excess_raw`) с дефолтами
+  ADR-0013 и валидацией. Базовые ставки урона/цен VIT-107 остаются в
+  `CombatConfig` (`toxin_damage_per_q_tick_raw`, `puncture_damage_raw`,
+  `digest_damage_raw`, `puncture_cost_raw`, `digest_cost_raw`,
+  `reinforce_*`) как единственный источник истины, чтобы не дублировать поля.
+  - Защита стенки подключена к общему входящему урону; цепочка урона:
+    `D_in → wall protect(x_eff) → dark → cool → envelope_integrity → cell`,
+    `PUNCTURE` идёт только через стенку (без пигментов), `DIGEST` — через
+    стенку и `cool`, токсин (поле `Toxins`, локальный билинейный сэмпл,
+    ruleset 2) — через стенку, `dark` и `cool`. `REINFORCE` по-прежнему
+    гасит остаток после защиты стенки/пигментов. Фотоповреждение (тик 10 Гц,
+    excess выше `photo_safe_threshold_q16`, дефолт `1.0` — нейтрально)
+    проходит `dark → cool` и бьёт клетку без `envelope_integrity`.
+  - Поддержание пигментов оплачивается вместе со стенкой
+    (`c_pig = ceil((w_w·w + w_c·c + w_d·d)/Q)`), при неоплате флаг
+    `phenotype_maintained = false`, пигменты неактивны, стенка деградирует, а
+    счётчики `pigment_maint_paid_raw`/`pigment_maint_unpaid_ticks`
+    обновляются. `pigment_warm`/`pigment_dark` влияют на захват света по
+    формулам ADR-0013 §4.2.
+  - Диффузионный множитель масштабирует все материальные `ABSORB`
+    (`N/F/D/X`), включая вход токсина; CFL по диффузии/адвекции проверяется
+    `ChemistryConfig::validate_with_flow*`. При `e = 0` и нулевых пигментах
+    (в том числе у геномов без валидной `PHN1`) механика вырождается в
+    тождество, а `state_hash` и snapshot v2 байты neutral/legacy-миров не
+    меняются. Для PHN1-геномов (включая эталонные G0/G1/G2) функциональные
+    пигменты меняют динамику и, соответственно, обновлённые golden/prom512
+    ожидания (см. docs/04-cell-and-genevm.md §4.10).
 
 ## 3.10. Абиотическая экология v1 (VIT-113, ruleset 2)
 

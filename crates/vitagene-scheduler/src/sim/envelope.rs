@@ -16,8 +16,61 @@ use super::*;
 use vitagene_cell::envelope::Q16_ONE_RAW;
 use vitagene_genome::q0_16_to_q16;
 
+/// Active (paid) pigment loci for one cell in Q16.16.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ActivePigments {
+    pub warm_q16: i32,
+    pub cool_q16: i32,
+    pub dark_q16: i32,
+}
+
+impl ActivePigments {
+    pub const ZERO: Self = Self {
+        warm_q16: 0,
+        cool_q16: 0,
+        dark_q16: 0,
+    };
+}
+
 impl Simulation {
-    /// Charges wall maintenance for every live cell and degrades unpaid walls.
+    /// Resolves a genome's pigment loci in Q16.16, zeroed when phenotype
+    /// maintenance was not paid on the last metabolic tick (ADR-0013 §4/§6).
+    pub(super) fn active_pigments_for_genome(
+        &self,
+        genome: GenomeId,
+        maintained: bool,
+    ) -> Result<ActivePigments, SimError> {
+        if !maintained {
+            return Ok(ActivePigments::ZERO);
+        }
+        let entry = self
+            .cached_phenotype(genome)
+            .ok_or(SimError::MissingGenome(genome))?;
+        let phenotype = entry.phenotype.clamped();
+        Ok(ActivePigments {
+            warm_q16: q0_16_to_q16(phenotype.pigment_warm),
+            cool_q16: q0_16_to_q16(phenotype.pigment_cool),
+            dark_q16: q0_16_to_q16(phenotype.pigment_dark),
+        })
+    }
+
+    /// Active pigments for a live cell id, or zeros when the cell is absent,
+    /// dead, or failed to pay phenotype maintenance this metabolic tick.
+    pub(super) fn active_pigments_for_cell(
+        &self,
+        cell_id: CellId,
+    ) -> Result<ActivePigments, SimError> {
+        let Some(cell) = self.cells.get(cell_id) else {
+            return Ok(ActivePigments::ZERO);
+        };
+        if !cell.is_alive() {
+            return Ok(ActivePigments::ZERO);
+        }
+        self.active_pigments_for_genome(cell.genome, cell.phenotype_maintained)
+    }
+
+    /// Charges wall + pigment maintenance for every live cell and degrades
+    /// unpaid walls (ADR-0013 §3.3, §4.1).
     pub(super) fn phenotype_maintenance_phase(&mut self) -> Result<(), SimError> {
         let phenotype = self.config.phenotype;
         let detritus_capacity = self.config.metabolism.max_detritus_raw;
@@ -32,10 +85,24 @@ impl Simulation {
             let energy_before = i64::from(cell.energy_raw);
             let envelope = cell.envelope_q16.clamp(0, Q16_ONE_RAW);
             let integrity = cell.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
-            let cost = phenotype.envelope_maintenance_cost_raw(envelope);
+            let genome = cell.genome;
+            let position = cell.position;
+            let loci = self
+                .cached_phenotype(genome)
+                .ok_or(SimError::MissingGenome(genome))?
+                .phenotype
+                .clamped();
+            let warm = q0_16_to_q16(loci.pigment_warm);
+            let cool = q0_16_to_q16(loci.pigment_cool);
+            let dark = q0_16_to_q16(loci.pigment_dark);
+            let envelope_cost = phenotype.envelope_maintenance_cost_raw(envelope);
+            let pigment_cost = phenotype.pigment_maintenance_cost_raw(warm, cool, dark);
+            let cost = envelope_cost.saturating_add(pigment_cost);
             let payable = cost <= i128::from(i32::MAX) && i128::from(energy_before) >= cost;
             if payable {
                 let paid_raw = i64::try_from(cost).unwrap_or(i64::from(i32::MAX));
+                let paid_env_raw = i64::try_from(envelope_cost).unwrap_or(0);
+                let paid_pig_raw = i64::try_from(pigment_cost).unwrap_or(0);
                 let paid_i32 = paid_raw as i32;
                 {
                     let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
@@ -43,19 +110,27 @@ impl Simulation {
                     cell.phenotype_maintained = true;
                 }
                 if paid_raw > 0 {
-                    self.careers
-                        .record(id, |c| credit(&mut c.envelope_raw, paid_raw));
+                    if paid_env_raw > 0 {
+                        self.careers
+                            .record(id, |c| credit(&mut c.envelope_raw, paid_env_raw));
+                        self.counters.envelope_maint_paid_raw = self
+                            .counters
+                            .envelope_maint_paid_raw
+                            .saturating_add(paid_env_raw);
+                    }
+                    if paid_pig_raw > 0 {
+                        self.counters.pigment_maint_paid_raw = self
+                            .counters
+                            .pigment_maint_paid_raw
+                            .saturating_add(paid_pig_raw);
+                    }
                     self.heat_raw = self
                         .heat_raw
                         .checked_add(paid_raw)
                         .ok_or(SimError::Overflow("heat"))?;
-                    self.counters.envelope_maint_paid_raw = self
-                        .counters
-                        .envelope_maint_paid_raw
-                        .saturating_add(paid_raw);
                 }
             } else {
-                let pos = cell.position;
+                let pos = position;
                 let decay = phenotype.envelope_decay_rate_q16.max(0);
                 let degraded = envelope.min(decay);
                 let integrity_degraded = integrity.min(decay);
@@ -77,6 +152,10 @@ impl Simulation {
                 }
                 self.counters.envelope_maint_unpaid_ticks =
                     self.counters.envelope_maint_unpaid_ticks.saturating_add(1);
+                if pigment_cost > 0 {
+                    self.counters.pigment_maint_unpaid_ticks =
+                        self.counters.pigment_maint_unpaid_ticks.saturating_add(1);
+                }
                 self.counters.envelope_thickness_degraded_q16 = self
                     .counters
                     .envelope_thickness_degraded_q16
@@ -92,6 +171,38 @@ impl Simulation {
                         .checked_add(excess)
                         .ok_or(SimError::Overflow("organic detritus"))?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies photodamage for each live cell at the current local light
+    /// sample (ADR-0013 §4.3). Runs on each metabolic tick; default threshold
+    /// `1.0` yields zero damage for normal light ranges.
+    pub(super) fn photodamage_phase(&mut self) -> Result<(), SimError> {
+        let phenotype = self.config.phenotype;
+        let ids: Vec<CellId> = self.cells.ids().collect();
+        for id in ids {
+            let Some((position, genome, maintained)) = self.cells.get(id).and_then(|cell| {
+                cell.is_alive()
+                    .then_some((cell.position, cell.genome, cell.phenotype_maintained))
+            }) else {
+                continue;
+            };
+            let light_raw = sample_local_light_raw(&self.world, position);
+            let base = phenotype.photo_base_damage_raw(light_raw);
+            if base <= 0 {
+                continue;
+            }
+            let base = base.clamp(0, i64::from(i32::MAX)) as i32;
+            let active = self.active_pigments_for_genome(genome, maintained)?;
+            let (applied, _mitigated) =
+                self.apply_damage_chain(id, base, false, active.dark_q16, active.cool_q16)?;
+            if applied > 0 {
+                self.counters.photodamage_applied_raw = self
+                    .counters
+                    .photodamage_applied_raw
+                    .saturating_add(i64::from(applied));
             }
         }
         Ok(())
@@ -178,6 +289,20 @@ impl Simulation {
         Ok(())
     }
 
+    /// True when VIT-89 pigment/photodamage/combat phenotype config or
+    /// counters differ from the neutral legacy baseline. Kept separate from
+    /// the VIT-87 extension so wall-only worlds keep their canonical bytes.
+    pub(crate) fn phenotype_v2_extension_active(&self) -> bool {
+        !self.config.phenotype.pigment_controls_are_default()
+            || self.counters.pigment_maint_paid_raw != 0
+            || self.counters.pigment_maint_unpaid_ticks != 0
+            || self.counters.photodamage_applied_raw != 0
+            || self.counters.toxin_damage_applied_raw != 0
+            || self.counters.puncture_attempts != 0
+            || self.counters.puncture_damage_applied_raw != 0
+            || self.counters.digest_damage_applied_raw != 0
+    }
+
     /// True when phenotype config, wall state, or wall counters differ from
     /// the neutral legacy baseline. Used to omit additive hash/snapshot
     /// extensions for default worlds so old canonical bytes/hashes stay exact.
@@ -188,6 +313,7 @@ impl Simulation {
             || self.counters.envelope_maint_unpaid_ticks != 0
             || self.counters.envelope_thickness_degraded_q16 != 0
             || self.counters.envelope_repair_energy_spent_raw != 0
+            || self.phenotype_v2_extension_active()
             || self
                 .cells
                 .iter()

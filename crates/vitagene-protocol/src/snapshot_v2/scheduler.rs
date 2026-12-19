@@ -1031,9 +1031,11 @@ pub struct CellEnvelopeStateV2 {
     pub phenotype_maintained: bool,
 }
 
-/// Additive scheduler phenotype/envelope extension (VIT-87, ADR-0013):
-/// wall maintenance/build/degradation/repair counters and per-cell envelope
-/// state. Encoded only when non-default (extension version 9).
+/// Additive scheduler phenotype/envelope extension (VIT-87/VIT-89,
+/// ADR-0013): wall maintenance/build/degradation/repair counters, VIT-89
+/// pigment/photo/combat counters and per-cell envelope state. Encoded as
+/// extension version 9/10 when the VIT-89 counters are zero, version 11 when
+/// any of them is active, so legacy payloads stay byte-identical.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulerPhenotypeV2 {
     pub envelope_build_energy_spent_raw: i64,
@@ -1042,9 +1044,27 @@ pub struct SchedulerPhenotypeV2 {
     pub envelope_thickness_degraded_q16: u64,
     pub envelope_repair_energy_spent_raw: i64,
     pub cells: Vec<CellEnvelopeStateV2>,
+    pub pigment_maint_paid_raw: i64,
+    pub pigment_maint_unpaid_ticks: u64,
+    pub photodamage_applied_raw: i64,
+    pub toxin_damage_applied_raw: i64,
+    pub puncture_attempts: u64,
+    pub puncture_damage_applied_raw: i64,
+    pub digest_damage_applied_raw: i64,
 }
 
 impl SchedulerPhenotypeV2 {
+    /// True when any VIT-89 phenotype counter is non-zero.
+    pub fn has_extended_counters(&self) -> bool {
+        self.pigment_maint_paid_raw != 0
+            || self.pigment_maint_unpaid_ticks != 0
+            || self.photodamage_applied_raw != 0
+            || self.toxin_damage_applied_raw != 0
+            || self.puncture_attempts != 0
+            || self.puncture_damage_applied_raw != 0
+            || self.digest_damage_applied_raw != 0
+    }
+
     fn validate(&self) -> Result<(), ProtocolError> {
         if self.envelope_build_energy_spent_raw < 0
             || self.envelope_maint_paid_raw < 0
@@ -1052,6 +1072,16 @@ impl SchedulerPhenotypeV2 {
         {
             return Err(ProtocolError::InvalidPayload(
                 "v2 phenotype energy ledgers must be non-negative".to_owned(),
+            ));
+        }
+        if self.pigment_maint_paid_raw < 0
+            || self.photodamage_applied_raw < 0
+            || self.toxin_damage_applied_raw < 0
+            || self.puncture_damage_applied_raw < 0
+            || self.digest_damage_applied_raw < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype VIT-89 counters must be non-negative".to_owned(),
             ));
         }
         ensure_strictly_sorted_by(&self.cells, |cell| cell.cell_id, "phenotype.cells")?;
@@ -1074,6 +1104,7 @@ impl SchedulerPhenotypeV2 {
         Ok(())
     }
 
+    /// Legacy VIT-87 layout (wall counters + per-cell envelope state).
     pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
         self.validate()?;
         enc.write_i64(self.envelope_build_energy_spent_raw);
@@ -1088,6 +1119,19 @@ impl SchedulerPhenotypeV2 {
             enc.write_i32(cell.envelope_integrity_q16);
             enc.write_bool(cell.phenotype_maintained);
         }
+        Ok(())
+    }
+
+    /// Extended VIT-89 layout (legacy layout + pigment/photo/combat counters).
+    pub(crate) fn encode_into_extended(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.encode_into(enc)?;
+        enc.write_i64(self.pigment_maint_paid_raw);
+        enc.write_u64(self.pigment_maint_unpaid_ticks);
+        enc.write_i64(self.photodamage_applied_raw);
+        enc.write_i64(self.toxin_damage_applied_raw);
+        enc.write_u64(self.puncture_attempts);
+        enc.write_i64(self.puncture_damage_applied_raw);
+        enc.write_i64(self.digest_damage_applied_raw);
         Ok(())
     }
 
@@ -1115,7 +1159,27 @@ impl SchedulerPhenotypeV2 {
             envelope_thickness_degraded_q16,
             envelope_repair_energy_spent_raw,
             cells,
+            pigment_maint_paid_raw: 0,
+            pigment_maint_unpaid_ticks: 0,
+            photodamage_applied_raw: 0,
+            toxin_damage_applied_raw: 0,
+            puncture_attempts: 0,
+            puncture_damage_applied_raw: 0,
+            digest_damage_applied_raw: 0,
         };
+        value.validate()?;
+        Ok(value)
+    }
+
+    pub(crate) fn decode_from_extended(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let mut value = Self::decode_from(dec)?;
+        value.pigment_maint_paid_raw = dec.read_i64()?;
+        value.pigment_maint_unpaid_ticks = dec.read_u64()?;
+        value.photodamage_applied_raw = dec.read_i64()?;
+        value.toxin_damage_applied_raw = dec.read_i64()?;
+        value.puncture_attempts = dec.read_u64()?;
+        value.puncture_damage_applied_raw = dec.read_i64()?;
+        value.digest_damage_applied_raw = dec.read_i64()?;
         value.validate()?;
         Ok(value)
     }
@@ -1276,7 +1340,55 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if let Some(careers) = &self.careers {
+        if self
+            .phenotype
+            .as_ref()
+            .is_some_and(SchedulerPhenotypeV2::has_extended_counters)
+        {
+            // Additive extension v11: VIT-89 phenotype counters + optional
+            // careers; flags and sections are interleaved exactly like v10.
+            enc.write_u8(11);
+            enc.write_bool(self.combat.is_some());
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.surface.is_some());
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.transmission.is_some());
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.abiotic.is_some());
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.mutation.is_some());
+            if let Some(mutation) = &self.mutation {
+                mutation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.conjugation.is_some());
+            if let Some(conjugation) = &self.conjugation {
+                conjugation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.differentiation.is_some());
+            if let Some(differentiation) = &self.differentiation {
+                differentiation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.action_state.is_some());
+            if let Some(action_state) = &self.action_state {
+                action_state.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.phenotype.is_some());
+            if let Some(phenotype) = &self.phenotype {
+                phenotype.encode_into_extended(&mut enc)?;
+            }
+            enc.write_bool(self.careers.is_some());
+            if let Some(careers) = &self.careers {
+                careers.encode_into(&mut enc)?;
+            }
+        } else if let Some(careers) = &self.careers {
             enc.write_u8(10);
             macro_rules! optional {
                 ($($section:ident),+) => {$(
@@ -1799,6 +1911,48 @@ impl SchedulerStateV2 {
                         differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
                     }
                     action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
+                }
+                11 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 11 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "mutation")? {
+                        mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(SchedulerConjugationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "action_state")? {
+                        action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "phenotype")? {
+                        phenotype = Some(SchedulerPhenotypeV2::decode_from_extended(&mut dec)?);
+                    }
+                    if dec.read_bool()? {
+                        careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
+                    }
                 }
                 version @ (9 | 10) => {
                     let read_flag =

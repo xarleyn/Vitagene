@@ -179,6 +179,13 @@ fn career_extension_v10_composes_with_phenotype_extension_v9() {
         envelope_thickness_degraded_q16: 0,
         envelope_repair_energy_spent_raw: 0,
         cells: Vec::new(),
+        pigment_maint_paid_raw: 0,
+        pigment_maint_unpaid_ticks: 0,
+        photodamage_applied_raw: 0,
+        toxin_damage_applied_raw: 0,
+        puncture_attempts: 0,
+        puncture_damage_applied_raw: 0,
+        digest_damage_applied_raw: 0,
     };
 
     let mut phenotype_only = fixture.scheduler.clone();

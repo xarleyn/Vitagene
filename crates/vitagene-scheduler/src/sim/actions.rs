@@ -225,6 +225,7 @@ impl Simulation {
                 self.handle_contact(cell_id, target, Some(amount), action_ordinal)?;
             }
             ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
+                self.counters.puncture_attempts = self.counters.puncture_attempts.saturating_add(1);
                 self.handle_contact(cell_id, target, None, action_ordinal)?;
             }
             ActionIntent::Reinforce { amount }
@@ -962,15 +963,38 @@ impl Simulation {
     }
 
     /// Applies incoming damage through wall protection/absorption and active
-    /// `REINFORCE` protection (ADR-0013 §3.4). Returns
-    /// `(applied_raw, mitigated_raw)`, where `applied_raw` is cell damage
-    /// bounded by the remaining membrane integrity (matching
+    /// `REINFORCE` protection (ADR-0013 §3.4) without pigment multipliers.
+    /// Returns `(applied_raw, mitigated_raw)`, where `applied_raw` is cell
+    /// damage bounded by the remaining membrane integrity (matching
     /// `Cell::apply_damage`) and `mitigated_raw` is damage absorbed by
     /// `REINFORCE`.
     pub(super) fn apply_mitigated_damage(
         &mut self,
         cell_id: CellId,
         requested_raw: i32,
+    ) -> Result<(i32, i32), SimError> {
+        self.apply_damage_chain(cell_id, requested_raw, true, 0, 0)
+    }
+
+    /// Shared incoming-damage chain:
+    ///
+    /// 1. saturating wall protection `D_after_wall` (when `wall_protection`),
+    /// 2. `dark` pigment protection residual,
+    /// 3. `cool` pigment protection residual,
+    /// 4. wall-integrity absorption (first `envelope_integrity_q16`, then the
+    ///    cell; skipped for light-driven photodamage),
+    /// 5. active `REINFORCE` mitigation (counted in `mitigated_raw`),
+    /// 6. `Cell::apply_damage` on the remainder.
+    ///
+    /// With zero pigments and `wall_protection = true` this is byte-for-byte
+    /// the VIT-87/VIT-107 damage path. Returns `(applied_raw, mitigated_raw)`.
+    pub(super) fn apply_damage_chain(
+        &mut self,
+        cell_id: CellId,
+        requested_raw: i32,
+        wall_protection: bool,
+        dark_q16: i32,
+        cool_q16: i32,
     ) -> Result<(i32, i32), SimError> {
         if requested_raw <= 0 {
             return Ok((0, 0));
@@ -981,10 +1005,24 @@ impl Simulation {
         if let Some(cell) = self.cells.get_mut(cell_id)
             && cell.is_alive()
         {
-            let effective = cell.effective_envelope_q16();
-            let residual = phenotype.protection_residual_raw(i64::from(remaining), effective);
+            let mut residual = if wall_protection {
+                let effective = cell.effective_envelope_q16();
+                phenotype.protection_residual_raw(i64::from(remaining), effective)
+            } else {
+                i64::from(remaining)
+            };
+            if dark_q16 > 0 {
+                residual = phenotype.dark_protection_residual_raw(residual, dark_q16);
+            }
+            if cool_q16 > 0 {
+                residual = phenotype.cool_protection_residual_raw(residual, cool_q16);
+            }
             let residual = residual.clamp(0, i64::from(remaining)) as i32;
-            if cell.envelope_q16 > 0 && cell.envelope_integrity_q16 > 0 && residual > 0 {
+            if wall_protection
+                && cell.envelope_q16 > 0
+                && cell.envelope_integrity_q16 > 0
+                && residual > 0
+            {
                 let integrity = cell.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
                 let absorbed = residual.min(integrity);
                 cell.envelope_integrity_q16 = integrity - absorbed;
@@ -1141,6 +1179,14 @@ impl Simulation {
             return Ok(());
         }
         let digest = dose.is_some();
+        // DIGEST carries an enzymatic/oxidative component reduced by the
+        // target's active `cool` pigment; PUNCTURE is physical and ignores
+        // pigment multipliers (ADR-0013 §5).
+        let target_cool_q16 = if digest {
+            self.active_pigments_for_cell(partner)?.cool_q16
+        } else {
+            0
+        };
         let target_b_reserved = self
             .reservations
             .reserved_pool_debit(partner, ResourceKind::Biomass.channel());
@@ -1290,13 +1336,14 @@ impl Simulation {
             target.m_raw -= m;
             target.energy_raw -= energy;
         }
-        let (damage_raw, mitigated_raw) = match self.apply_mitigated_damage(partner, damage) {
-            Ok(result) => result,
-            Err(error) => {
-                self.reservations.release_batch(&ids);
-                return Err(error);
-            }
-        };
+        let (damage_raw, mitigated_raw) =
+            match self.apply_damage_chain(partner, damage, true, 0, target_cool_q16) {
+                Ok(result) => result,
+                Err(error) => {
+                    self.reservations.release_batch(&ids);
+                    return Err(error);
+                }
+            };
         let cause = match self.cells.get(partner) {
             Some(target) if target.is_alive() => {
                 if target.membrane_integrity_raw <= 0 {
@@ -1340,10 +1387,18 @@ impl Simulation {
             self.counters.digests = self.counters.digests.saturating_add(1);
             self.counters.digest_energy_spent_raw =
                 self.counters.digest_energy_spent_raw.saturating_add(cost);
+            self.counters.digest_damage_applied_raw = self
+                .counters
+                .digest_damage_applied_raw
+                .saturating_add(i64::from(damage_raw));
         } else {
             self.counters.punctures = self.counters.punctures.saturating_add(1);
             self.counters.puncture_energy_spent_raw =
                 self.counters.puncture_energy_spent_raw.saturating_add(cost);
+            self.counters.puncture_damage_applied_raw = self
+                .counters
+                .puncture_damage_applied_raw
+                .saturating_add(i64::from(damage_raw));
         }
         self.tick_capture.contacts.push(crate::CapturedContact {
             source: id,

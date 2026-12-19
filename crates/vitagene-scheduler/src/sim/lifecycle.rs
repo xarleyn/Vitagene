@@ -70,6 +70,7 @@ impl Simulation {
             self.accumulate_light_for_cells();
             self.apply_pending_metabolic()?;
             self.envelope_build_phase()?;
+            self.photodamage_phase()?;
         }
         let cell_cfg = self.config.cell.clone();
         self.maintenance_paid_part(&cell_cfg)?;
@@ -89,9 +90,10 @@ impl Simulation {
     }
 
     /// Deterministic per-base-tick dose-response damage from the local
-    /// `Toxins` field sample: `damage = floor(local_raw * rate / 1.0)`
-    /// truncated to Q16.16 damage units. Exposure duration accumulates
-    /// naturally tick by tick, and active `REINFORCE` mitigation applies.
+    /// `Toxins` field sample (bilinear), passed through the ADR-0013 incoming
+    /// damage chain: saturating wall protection, `dark` then `cool` pigment
+    /// protection, wall-integrity absorption, active `REINFORCE` mitigation
+    /// and finally cell damage.
     pub(super) fn toxin_dose_phase(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
         let rate = self.config.combat.toxin_damage_per_q_tick_raw;
         if rate <= 0 {
@@ -115,16 +117,29 @@ impl Simulation {
             if local <= 0 {
                 continue;
             }
-            let dose =
-                (i64::from(local) * i64::from(rate) / Q_RAW).clamp(0, i64::from(i32::MAX)) as i32;
+            let numerator = i128::from(local) * i128::from(rate);
+            let q = i128::from(Q_RAW);
+            let dose_i128 = if numerator <= 0 {
+                0
+            } else {
+                (numerator + q - 1) / q
+            };
+            let dose = dose_i128.clamp(0, i128::from(i32::MAX)) as i32;
             if dose <= 0 {
                 continue;
             }
-            let (applied, mitigated) = self.apply_mitigated_damage(id, dose)?;
+            let active = self.active_pigments_for_cell(id)?;
+            let (applied, mitigated) =
+                self.apply_damage_chain(id, dose, true, active.dark_q16, active.cool_q16)?;
+            // Keep the legacy counter and the ADR-0013 applied counter aligned.
             if applied > 0 {
                 self.counters.toxin_damage_raw = self
                     .counters
                     .toxin_damage_raw
+                    .saturating_add(i64::from(applied));
+                self.counters.toxin_damage_applied_raw = self
+                    .counters
+                    .toxin_damage_applied_raw
                     .saturating_add(i64::from(applied));
             }
             if applied > 0 || mitigated > 0 {
@@ -212,14 +227,28 @@ impl Simulation {
     }
 
     pub(super) fn accumulate_light_for_cells(&mut self) {
-        let world = &self.world;
-        for cell in self.cells.iter_mut() {
-            if !cell.is_alive() {
+        let phenotype = self.config.phenotype;
+        let ids: Vec<CellId> = self.cells.ids().collect();
+        for id in ids {
+            let Some((position, genome, maintained)) = self
+                .cells
+                .get(id)
+                .filter(|cell| cell.is_alive())
+                .map(|cell| (cell.position, cell.genome, cell.phenotype_maintained))
+            else {
                 continue;
+            };
+            let light_raw = sample_local_light_raw(&self.world, position);
+            let adjusted = match self.active_pigments_for_genome(genome, maintained) {
+                Ok(active) => {
+                    phenotype.adjusted_light_q16(light_raw, active.warm_q16, active.dark_q16)
+                }
+                Err(_) => light_raw,
+            };
+            let env = TestEnvironment::new().with_light_raw(adjusted);
+            if let Some(cell) = self.cells.get_mut(id) {
+                let _ = accumulate_light(cell, &env);
             }
-            let light_raw = sample_local_light_raw(world, cell.position);
-            let env = TestEnvironment::new().with_light_raw(light_raw);
-            let _ = accumulate_light(cell, &env);
         }
     }
 

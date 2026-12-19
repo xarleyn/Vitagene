@@ -299,6 +299,43 @@ Payload манифеста содержит как минимум:
   схема `CellPageV2`/`VmPageV2` не меняется. `schema_version = 2` и golden
   фикстуры без новых полей читаются без изменений.
 
+### Аддитивные расширения v2 (VIT-87 / VIT-88-VIT-89)
+
+- `WorldConfigV2.phenotype: Option<PhenotypeMechanicsConfigV2>` (`None` —
+  legacy default): хранит поля стенки (`version`, `envelope_full_mass_q_raw`,
+  `envelope_build_rate_q16`, `envelope_build_energy_per_full_raw`,
+  `envelope_maint_linear_raw`, `envelope_maint_quadratic_raw`,
+  `envelope_decay_rate_q16`, `envelope_protect_k_q16`,
+  `envelope_diffusion_penalty_k_q16`) и VIT-89 пигментные/фото-коэффициенты
+  (`pigment_{warm,cool,dark}_maint_raw`, `pigment_warm_antenna_gain_q16`,
+  `pigment_dark_shade_q16`, `pigment_{dark,cool}_protect_k_q16`,
+  `photo_safe_threshold_q16`, `photo_damage_per_excess_raw`). Только поля
+  стенки отличаются от defaults → extension v9 (байты прежних v1–v8 не
+  меняются); любой пигментный/фото-коэффициент отличается → extension v10 с
+  теми же флагами/секциями и дописывает новые поля после старых. Отрицательные
+  стоимости/урон, `K <= 0`, порог вне `[0, 1]` отвергаются.
+- `SchedulerStateV2.phenotype: Option<SchedulerPhenotypeV2>` (`None` — байты не
+  меняются): счётчики стенки (`envelope_*`), VIT-89 счётчики
+  (`pigment_maint_paid_raw`, `pigment_maint_unpaid_ticks`,
+  `photodamage_applied_raw`, `toxin_damage_applied_raw`, `puncture_attempts`,
+  `puncture_damage_applied_raw`, `digest_damage_applied_raw`) и отсортированный
+  `cells: Vec<CellEnvelopeStateV2>` (`cell_id`, `envelope_q16`,
+  `envelope_integrity_q16`, `phenotype_maintained`; Q16.16 в `[0, 1]`). Без
+  VIT-89 счётчиков используется прежний layout v9/v10; при любом ненулевом
+  VIT-89 счётчике — extension v11 (флаги и секции interleaved как в v10,
+  расширенный phenotype и опциональный careers). Старые v9/v10 payload-ы
+  декодируются с нулевыми VIT-89 счётчиками.
+- `state_hash`: блок `0x50` (`vitagene-phenotype-v1`) для стенки и
+  дополнительный `0x51` (`vitagene-phenotype-v2`) для VIT-89 коэффициентов и
+  счётчиков; `0x51` добавляется только при не-default пигментном конфиге или
+  новых ненулевых счётчиках, поэтому neutral/legacy потоки не меняются.
+  `PhenotypeMechanicsConfig` входит в `ruleset_hash` через канонический
+  `WorldConfigV2`. Ставки урона/цен VIT-107 остаются в `CombatConfig` и уже
+  покрыты его extension/`ruleset_hash`.
+- `schema_version = 2`, `.vgo`/`.vgs` конверты и v1/v2 golden-фикстуры не
+  меняются; миграция v1→v2 оставляет `phenotype: None` и получает нейтральные
+  дефолты при чтении.
+
 ### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
 
 - `WorldRepository::load_checkpoint_unified` выбирает схему строго по

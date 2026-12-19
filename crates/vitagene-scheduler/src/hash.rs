@@ -883,6 +883,29 @@ impl Simulation {
                 put_i32(&mut h, cell.envelope_integrity_q16);
                 put_bool(&mut h, cell.phenotype_maintained);
             }
+            // Additive VIT-89 pigment/photodamage/combat phenotype extension:
+            // only emitted when its config or counters are non-default, so
+            // VIT-87 wall-only canonical hashes stay byte-identical.
+            if self.phenotype_v2_extension_active() {
+                put_u8(&mut h, 0x51);
+                put_bytes(&mut h, b"vitagene-phenotype-v2");
+                put_i64(&mut h, phenotype.pigment_warm_maint_raw);
+                put_i64(&mut h, phenotype.pigment_cool_maint_raw);
+                put_i64(&mut h, phenotype.pigment_dark_maint_raw);
+                put_i32(&mut h, phenotype.pigment_warm_antenna_gain_q16);
+                put_i32(&mut h, phenotype.pigment_dark_shade_q16);
+                put_i32(&mut h, phenotype.pigment_dark_protect_k_q16);
+                put_i32(&mut h, phenotype.pigment_cool_protect_k_q16);
+                put_i32(&mut h, phenotype.photo_safe_threshold_q16);
+                put_i64(&mut h, phenotype.photo_damage_per_excess_raw);
+                put_i64(&mut h, counters.pigment_maint_paid_raw);
+                put_u64(&mut h, counters.pigment_maint_unpaid_ticks);
+                put_i64(&mut h, counters.photodamage_applied_raw);
+                put_i64(&mut h, counters.toxin_damage_applied_raw);
+                put_u64(&mut h, counters.puncture_attempts);
+                put_i64(&mut h, counters.puncture_damage_applied_raw);
+                put_i64(&mut h, counters.digest_damage_applied_raw);
+            }
         }
 
         // Phase tag sanity: pending envelopes always use Phase::TICK; include
