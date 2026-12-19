@@ -87,6 +87,7 @@
 | [0023](adr/0023-protocol-vm-v2-candidates-disposition.md) | Диспозиция кандидатов Protocol/VM v2: schema-v2 Mutation event, Energy ledger query v2.3, memory watchpoints; ISA v2/VGEN v3/continuation отложены (VIT-29) | Accepted |
 | [0024](adr/0024-mcp-autonomous-lab-control.md) | Автономный локальный MCP-контур лаборатории (control mode), auto-approve для MCP-миров, durable provenance/checkpoints | Accepted |
 | [0025](adr/0025-event-driven-cell-vfx.md) | Событийные анимации клеточных взаимодействий (VFX v1): эфемерный поток событий, attack/damage/death/transfer/signal, reduced motion и лимиты | Accepted |
+| [0026](adr/0026-kin-recognition-and-surface-identity-v2.md) | Kin recognition и surface identity v2: кассета `KIN1`, метрика родства, `SCAN`-слоты 8..15, selector flags, мутации/HGT, совместимость | Accepted |
 
 ## Соглашения
 
