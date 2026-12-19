@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    name: Rustfmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev libfreetype-dev
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev libfreetype-dev
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --locked
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Desktop smoke (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test -p vitagene-desktop --locked
+
+  determinism:
+    name: Determinism (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build headless CLI
+        run: cargo build --locked -p vitagene-headless
+      - name: Repeat deterministic scenarios
+        shell: bash
+        run: dotnet run --file scripts/check-determinism.cs -- --repeats 3 --out-dir determinism-reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: determinism-reports-${{ matrix.os }}
+          path: determinism-reports/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  determinism-compare:
+    name: Determinism compare (Windows vs Linux)
+    needs: determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: determinism-reports-*
+          path: reports
+      - name: Compare reports byte-for-byte
+        shell: bash
+        run: |
+          linux_dir="reports/determinism-reports-ubuntu-latest"
+          windows_dir="reports/determinism-reports-windows-latest"
+          test -d "$linux_dir"
+          test -d "$windows_dir"
+          diff -ru "$linux_dir" "$windows_dir"
+          echo "Determinism reports are byte-identical on Windows and Linux."
+
+  docs-links:
+    name: Documentation links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Link checker self-test
+        run: dotnet run --file scripts/check-doc-links.cs -- --self-test
+      - name: Check relative links
+        run: dotnet run --file scripts/check-doc-links.cs
+
+  supply-chain:
+    name: Supply chain (cargo-deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  bench-smoke:
+    name: Bench smoke (bounded P1K)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Build benchmark runner
+        run: cargo build --locked -p vitagene-bench
+      - name: Bounded P1K run with deterministic projection check
+        shell: bash
+        run: |
+          ./target/debug/vitagene-bench run \
+            --benchmark-id P1K --seed 42 --warmup-ticks 1 --ticks 5 --workers 1 \
+            --out bench-smoke-1.json --deterministic-out bench-smoke-det-1.json
+          ./target/debug/vitagene-bench run \
+            --benchmark-id P1K --seed 42 --warmup-ticks 1 --ticks 5 --workers 1 \
+            --out bench-smoke-2.json --deterministic-out bench-smoke-det-2.json
+          test -s bench-smoke-1.json
+          test -s bench-smoke-det-1.json
+          cmp bench-smoke-det-1.json bench-smoke-det-2.json
+          echo "Bounded bench smoke passed."
+
+  coverage:
+    name: Coverage baseline (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: llvm-tools-preview
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev libfreetype-dev
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Collect LCOV baseline
+        run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          if-no-files-found: warn
+          retention-days: 7
