@@ -1,0 +1,2 @@
+{"type":"header","schema":"vitagene.replay-journal","schema_version":1,"target_bytes":2097152,"max_bytes":4194304,"cursor":0,"sealed_segments":0,"active_records":1,"total_records":1}
+{"type":"record","segment":null,"seq":0,"tick":0,"phase":0,"kind":"scenario_change","other_tag":null,"payload_hex":"00010203"}

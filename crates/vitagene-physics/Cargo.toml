@@ -9,3 +9,6 @@ publish.workspace = true
 vitagene-core.workspace = true
 vitagene-world.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

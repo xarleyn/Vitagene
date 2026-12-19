@@ -1,0 +1,102 @@
+name: Fuzz
+
+# Nightly fuzzing smoke + crash-corpus regression + bounded Miri smoke.
+# Deliberately NOT part of the PR gate (ci.yml); see VIT-100 and docs/08.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: fuzz-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  corpus-regression:
+    name: Crash corpus regression (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Check fuzz targets compile (stable)
+        run: cargo check --manifest-path fuzz/Cargo.toml --locked
+      - name: Run checked-in seed and crash corpus (stable, no libFuzzer)
+        run: cargo test --manifest-path fuzz/Cargo.toml --no-default-features --locked
+
+  fuzz-smoke:
+    name: Fuzz smoke (${{ matrix.os }})
+    needs: corpus-regression
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz each target for 60 seconds
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets=(
+            genevm_decode
+            genevm_mutate
+            genome_assemble
+            vgen_decode
+            genome_mutate
+            protocol_v1
+            protocol_v2
+            protocol_v2_queries
+            snapshot_v2
+            persistence_vgo
+            persistence_vgs_read
+            persistence_cas_envelope
+            replay_decoders
+          )
+          for target in "${targets[@]}"; do
+            echo "::group::cargo fuzz run ${target} (60s)"
+            cargo +nightly fuzz run "${target}" "fuzz/corpus/${target}" -- \
+              -max_total_time=60 \
+              -max_len=4096 \
+              -timeout=10 \
+              -rss_limit_mb=2048 \
+              -print_final_stats=1
+            echo "::endgroup::"
+          done
+      - name: Upload fuzz artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.os }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  miri-smoke:
+    name: Bounded Miri smoke (vitagene-core)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - name: Miri unit smoke for vitagene-core
+        env:
+          # Keep property tests bounded under Miri interpretation.
+          PROPTEST_CASES: "4"
+        run: cargo +nightly miri test -p vitagene-core --lib -- --test-threads=1

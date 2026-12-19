@@ -10,3 +10,6 @@ vitagene-core.workspace = true
 vitagene-cell.workspace = true
 vitagene-genevm.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

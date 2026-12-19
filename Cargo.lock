@@ -5525,6 +5525,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vitagene-analytics"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "vitagene-core",
 ]
 
@@ -5551,6 +5552,7 @@ dependencies = [
 name = "vitagene-cell"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "vitagene-core",
 ]
@@ -5658,6 +5660,7 @@ dependencies = [
 name = "vitagene-lineage"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "vitagene-core",
 ]
@@ -5681,6 +5684,7 @@ dependencies = [
 name = "vitagene-metabolism"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "vitagene-cell",
  "vitagene-core",
@@ -5691,6 +5695,7 @@ dependencies = [
 name = "vitagene-morphogenesis"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "vitagene-analytics",
  "vitagene-core",
@@ -5716,6 +5721,7 @@ dependencies = [
 name = "vitagene-physics"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "vitagene-core",
  "vitagene-world",
@@ -5738,6 +5744,7 @@ version = "0.1.0"
 name = "vitagene-replay"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5749,6 +5756,7 @@ name = "vitagene-scheduler"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",

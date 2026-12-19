@@ -1,0 +1,130 @@
+[package]
+name = "vitagene-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[features]
+# `cargo fuzz` builds with default features, which links `libfuzzer-sys`.
+# Stable-toolchain corpus regression tests use `--no-default-features` so they
+# do not require the nightly libFuzzer runtime.
+default = ["fuzzing"]
+fuzzing = ["dep:libfuzzer-sys"]
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", optional = true }
+vitagene-genome = { path = "../crates/vitagene-genome" }
+vitagene-genevm = { path = "../crates/vitagene-genevm" }
+vitagene-persistence = { path = "../crates/vitagene-persistence" }
+vitagene-protocol = { path = "../crates/vitagene-protocol" }
+vitagene-replay = { path = "../crates/vitagene-replay" }
+
+[[bin]]
+name = "genevm_decode"
+path = "fuzz_targets/genevm_decode.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "genevm_mutate"
+path = "fuzz_targets/genevm_mutate.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "genome_assemble"
+path = "fuzz_targets/genome_assemble.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "vgen_decode"
+path = "fuzz_targets/vgen_decode.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "genome_mutate"
+path = "fuzz_targets/genome_mutate.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "protocol_v1"
+path = "fuzz_targets/protocol_v1.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "protocol_v2"
+path = "fuzz_targets/protocol_v2.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "protocol_v2_queries"
+path = "fuzz_targets/protocol_v2_queries.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "snapshot_v2"
+path = "fuzz_targets/snapshot_v2.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "persistence_vgo"
+path = "fuzz_targets/persistence_vgo.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "persistence_vgs_read"
+path = "fuzz_targets/persistence_vgs_read.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "persistence_cas_envelope"
+path = "fuzz_targets/persistence_cas_envelope.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+[[bin]]
+name = "replay_decoders"
+path = "fuzz_targets/replay_decoders.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzzing"]
+
+# Keep this crate outside the root Cargo workspace (cargo-fuzz convention).
+[workspace]

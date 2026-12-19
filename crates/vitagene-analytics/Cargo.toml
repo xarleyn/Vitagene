@@ -7,3 +7,6 @@ publish.workspace = true
 
 [dependencies]
 vitagene-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

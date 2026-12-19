@@ -11,3 +11,6 @@ vitagene-world.workspace = true
 vitagene-physics.workspace = true
 vitagene-analytics.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

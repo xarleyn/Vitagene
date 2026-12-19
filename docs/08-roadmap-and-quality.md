@@ -204,6 +204,37 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo bench --workspace
 ```
 
+Stateful property/fuzz-контур VIT-100 (вне PR-гейта; nightly workflow —
+`.github/workflows/fuzz.yml`, Windows + Linux):
+
+- `crates/vitagene-scheduler/tests/proptest_invariants.rs` — модельный
+  stateful-harness планировщика: валидные малые конфиги/сценарии (мир/chunk,
+  основатели, свет/градиент/цикл, нутриенты, мутации, G0/G1/G2, seed, ticks),
+  64 кейса на свойство; проверяет отсутствие паник, `live_cells <= max_cells`,
+  монотонность счётчиков, точный `audit.balanced`, детерминизм `state_hash`,
+  snapshot v2 roundtrip на случайном тике с продолжением, монотонность replay
+  journal и cursor, необратимость вымирания без вмешательства. При падении
+  печатается минимальный `seed/config/scenario/tick` и команда
+  воспроизведения. Зафиксированы regression-seed кейсы prom512 (seed 42),
+  S2 (seed 2000) и S3 (seed 3000). Property-тесты с `proptest` также добавлены
+  в `replay`, `analytics`, `lineage`, `cell`, `metabolism`, `physics`,
+  `morphogenesis`.
+- `fuzz/` — отдельный crate вне workspace (`[workspace]`), cargo-fuzz targets:
+  `genevm_decode`, `genevm_mutate` (ограниченные fuel/instruction caps),
+  `genome_assemble`, `vgen_decode`, `genome_mutate`, `protocol_v1`,
+  `protocol_v2`, `protocol_v2_queries`, `snapshot_v2`, `persistence_vgo`,
+  `persistence_vgs_read`, `persistence_cas_envelope`, `replay_decoders`.
+  Seed corpus лежит в `fuzz/corpus/`, проверенный crash corpus — в
+  `fuzz/crash_corpus/`; все декодеры возвращают типизированные ошибки без
+  паник/OOM/hang.
+
+```sh
+cargo check --manifest-path fuzz/Cargo.toml
+cargo test --manifest-path fuzz/Cargo.toml --no-default-features
+cargo fuzz run <target> fuzz/corpus/<target> -- -max_total_time=60 -max_len=4096
+cargo +nightly miri test -p vitagene-core --lib
+```
+
 ## 8.4. Производительность: правила измерения
 
 - Никаких обещаний «миллион клеток» без бенчмарка в `benchmarks/` с описанием

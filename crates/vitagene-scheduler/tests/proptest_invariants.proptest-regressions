@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 066ba93d7ac2a093eaaf1302352ecbda306dc578ed47ecbfbdfaca61aa4a6ec6 # shrinks to input = CaseInput { seed: 4448171278405866778, initial_cells: 1, extra_max_cells: 0, width: 8, height: 8, chunk_size: 4, genome_choice: 3, light_mode: 0, light_a: 0, light_b: 0, nutrient_patches: false, nutrient_extra: 0, mutation_enabled: false, mutation_choice: 0, ticks: 4 }
