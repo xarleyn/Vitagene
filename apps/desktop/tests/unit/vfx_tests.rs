@@ -12,9 +12,9 @@ use vitagene_protocol::sim::{
 };
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::fx::{
-    FxAttackKind, FxClock, FxConfig, FxDamageKind, FxDeathCause, FxDescriptor, FxEventKind,
-    FxFrameOutput, FxIngestStatus, FxLodTier, FxSceneMap, FxUnavailableReason, FxUpdateOptions,
-    FxWorldSize,
+    FxAttackKind, FxBondAnchor, FxClock, FxConfig, FxDamageKind, FxDeathCause, FxDescriptor,
+    FxEventKind, FxFrameOutput, FxIngestStatus, FxLodTier, FxSceneMap, FxSignalPolarity,
+    FxSubstance, FxUnavailableReason, FxUpdateOptions, FxWorldSize,
 };
 use vitagene_render::{
     Camera, LodConfig, RenderCell, ScreenRect, Vec2, ViewSize, WorldSnapshot, build_view_frame,
@@ -111,6 +111,115 @@ fn death_event(tick: u64, sequence: u64, cell_id: u64, cause_code: u16) -> SimEv
     )
 }
 
+fn transfer_event(
+    tick: u64,
+    sequence: u64,
+    source: u64,
+    target: u64,
+    bond_id: Option<u64>,
+    substance: u8,
+    amount_raw: u64,
+) -> SimEventV1 {
+    event_with(
+        tick,
+        sequence,
+        SimEventPayloadV1::CellTransfer(CellTransferEventV1 {
+            source_cell: source,
+            target_cell: target,
+            bond_id,
+            substance,
+            amount_raw,
+        }),
+    )
+}
+
+fn impulse_event(
+    tick: u64,
+    sequence: u64,
+    source: u64,
+    target: u64,
+    bond_id: u64,
+    due_tick: u64,
+    amplitude_raw: i64,
+) -> SimEventV1 {
+    event_with(
+        tick,
+        sequence,
+        SimEventPayloadV1::TransmissionImpulse(TransmissionImpulseEventV1 {
+            source_cell: source,
+            target_cell: target,
+            bond_id,
+            due_tick,
+            amplitude_raw,
+        }),
+    )
+}
+
+fn fire_event(
+    tick: u64,
+    sequence: u64,
+    cell_id: u64,
+    bond_id: u64,
+    potential_before_raw: i32,
+    threshold_raw: i32,
+    potential_after_raw: i32,
+) -> SimEventV1 {
+    event_with(
+        tick,
+        sequence,
+        SimEventPayloadV1::TransmissionFire(TransmissionFireEventV1 {
+            cell_id,
+            bond_id,
+            potential_before_raw,
+            threshold_raw,
+            potential_after_raw,
+        }),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plasticity_event(
+    tick: u64,
+    sequence: u64,
+    cell_id: u64,
+    bond_id: u64,
+    old_weight_raw: i32,
+    new_weight_raw: i32,
+    strengthened: bool,
+    energy_spent_raw: i64,
+) -> SimEventV1 {
+    event_with(
+        tick,
+        sequence,
+        SimEventPayloadV1::TransmissionPlasticity(TransmissionPlasticityEventV1 {
+            cell_id,
+            bond_id,
+            old_weight_raw,
+            new_weight_raw,
+            strengthened,
+            energy_spent_raw,
+        }),
+    )
+}
+
+fn signal_event(
+    tick: u64,
+    sequence: u64,
+    cell_id: u64,
+    channel: u8,
+    strength_raw: i32,
+) -> SimEventV1 {
+    event_with(
+        tick,
+        sequence,
+        SimEventPayloadV1::SignalEmit(SignalEmitEventV1 {
+            cell_id,
+            channel,
+            strength_raw,
+        }),
+    )
+}
+
 fn clock(now_ms: u64, tick: u64, paused: bool) -> FxClock {
     FxClock {
         now_ms,
@@ -140,6 +249,27 @@ fn scene(tier: FxLodTier) -> FxSceneMap {
         Vec2::new(300.0, 100.0),
         Vec2::new(300.0, 100.0),
         10.0,
+        tier,
+    ));
+    map
+}
+
+fn bond_scene(tier: FxLodTier) -> FxSceneMap {
+    let mut map = scene(tier);
+    map.add_bond(FxBondAnchor::new(
+        10,
+        1,
+        2,
+        Vec2::new(100.0, 100.0),
+        Vec2::new(200.0, 100.0),
+        tier,
+    ));
+    map.add_bond(FxBondAnchor::new(
+        11,
+        2,
+        3,
+        Vec2::new(200.0, 100.0),
+        Vec2::new(300.0, 100.0),
         tier,
     ));
     map
@@ -932,4 +1062,764 @@ fn fx_scene_from_frame(frame: &SimFrameV1) -> FxSceneMap {
         ));
     }
     map
+}
+
+#[test]
+fn transfer_six_substances_direction_intensity_and_raw_units() {
+    let map = bond_scene(FxLodTier::Near);
+    for (raw, substance) in FxSubstance::ALL.iter().enumerate() {
+        let event = transfer_event(1, raw as u64 + 1, 1, 2, Some(10), raw as u8, 20_000);
+        let fx = sim_event_to_fx(&event).expect("transfer converts");
+        let FxEventKind::Transfer(payload) = fx.kind else {
+            panic!("expected transfer payload");
+        };
+        assert_eq!(payload.bond_id, Some(10));
+        assert_eq!(payload.substance, raw as u8);
+        assert_eq!(payload.amount_raw, 20_000);
+
+        let mut player = VfxPlayer::default();
+        player.ingest_events_at(clock(0, 1, false), &[event]);
+        let out = player.update_scene(clock(50, 1, false), &map, None);
+        assert_eq!(out.instances.len(), 1, "{substance:?}");
+        let instance = &out.instances[0];
+        assert_eq!(instance.glyph, substance.glyph());
+        assert_eq!(instance.label, format!("TRANSFER {}", substance.glyph()));
+        assert!(!instance.short_description.contains("energy_raw"));
+        assert!(instance.short_description.contains("20000"));
+        assert!(instance.short_description.contains("raw"));
+        assert!(instance.aria_text.contains("raw units"));
+        assert!(instance.aria_text.contains(substance.shape().label()));
+        let FxDescriptor::Transfer(transfer) = &instance.descriptor else {
+            panic!("expected transfer descriptor");
+        };
+        assert_eq!(transfer.substance, *substance);
+        assert_eq!(transfer.shape, substance.shape());
+        assert_eq!(transfer.glyph, substance.glyph());
+        assert_eq!(transfer.amount_raw, 20_000);
+        assert_eq!(transfer.intensity, 2);
+        assert_eq!(transfer.packets.len(), 2);
+        assert_eq!(transfer.bond_id, Some(10));
+        assert_eq!(transfer.line_start, Vec2::new(100.0, 100.0));
+        assert_eq!(transfer.line_end, Vec2::new(200.0, 100.0));
+        assert!(transfer.direction.x > 0.99);
+        assert!(transfer.arrival_ring.is_none() || transfer.arrival_ring.is_some());
+        for packet in &transfer.packets {
+            assert!(!packet.extraction);
+            assert_eq!(packet.substance, *substance);
+            assert_eq!(packet.shape, substance.shape());
+            assert_eq!(packet.glyph, substance.glyph());
+            assert_eq!(packet.amount_raw, 20_000);
+            assert_eq!(packet.intensity, 2);
+            assert!(packet.direction.x > 0.99);
+            assert!(packet.position.x >= 100.0 && packet.position.x <= 200.0);
+            assert!((packet.position.y - 100.0).abs() < 1e-3);
+        }
+        if *substance == FxSubstance::F {
+            assert_eq!(substance.glyph(), "F");
+            assert_eq!(substance.label(), "F (fuel)");
+            assert!(instance.short_description.contains("F (fuel)"));
+            assert!(!instance.short_description.contains("energy_raw"));
+            assert!(!instance.aria_text.contains("energy_raw"));
+            assert!(instance.aria_text.contains("fuel"));
+            assert!(instance.aria_text.contains("zigzag"));
+        }
+    }
+
+    // 1/2/3 packet intensity steps from amount_raw.
+    for (amount, expected_intensity, expected_packets) in
+        [(100_u64, 1_u8, 1_usize), (20_000, 2, 2), (1_000_000, 3, 3)]
+    {
+        let mut player = VfxPlayer::default();
+        let event = transfer_event(1, 1, 1, 2, Some(10), 2, amount);
+        player.ingest_events_at(clock(0, 1, false), &[event]);
+        let out = player.update_scene(clock(50, 1, false), &map, None);
+        let FxDescriptor::Transfer(transfer) = &out.instances[0].descriptor else {
+            panic!("expected transfer descriptor");
+        };
+        assert_eq!(transfer.amount_raw, amount);
+        assert_eq!(transfer.intensity, expected_intensity);
+        assert_eq!(transfer.packets.len(), expected_packets);
+    }
+}
+
+#[test]
+fn transfer_coalesces_and_skips_missing_bond_or_anchors() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let first = transfer_event(1, 1, 1, 2, Some(10), 1, 1_000);
+    let second = transfer_event(1, 2, 1, 2, Some(10), 1, 20_000);
+    player.ingest_events_at(clock(0, 1, false), &[first]);
+    player.timeline_mut().set_clock(clock(50, 1, false));
+    assert_eq!(
+        player.ingest_sim_event(&second),
+        Some(FxIngestStatus::Coalesced)
+    );
+    let out = player.update_scene(clock(50, 1, false), &map, None);
+    assert_eq!(out.instances.len(), 1);
+    assert_eq!(out.stats.coalesced, 1);
+    let FxDescriptor::Transfer(transfer) = &out.instances[0].descriptor else {
+        panic!("expected transfer descriptor");
+    };
+    assert_eq!(transfer.amount_raw, 21_000);
+    assert_eq!(transfer.intensity, 2);
+    assert_eq!(transfer.packets.len(), 2);
+
+    // Different substance/direction/key is a separate flow, not a duplicate.
+    let other = transfer_event(2, 3, 1, 2, Some(10), 0, 5_000);
+    player.ingest_events_at(clock(60, 2, false), &[other]);
+    let out = player.update_scene(clock(70, 2, false), &map, None);
+    assert_eq!(out.instances.len(), 2);
+
+    // Missing bond, mismatched bond pair and missing anchors are unavailable:
+    // no invented line and no panic.
+    let mut missing = VfxPlayer::default();
+    missing.ingest_events_at(
+        clock(0, 1, false),
+        &[
+            transfer_event(1, 1, 1, 2, Some(99), 0, 100),
+            transfer_event(1, 2, 2, 3, Some(10), 0, 100),
+            transfer_event(1, 3, 1, 9, Some(10), 0, 100),
+        ],
+    );
+    let out = missing.update_scene(clock(10, 1, false), &map, None);
+    assert!(out.instances.is_empty());
+    let reasons: Vec<_> = out.unavailable.iter().map(|item| item.reason).collect();
+    assert_eq!(
+        reasons
+            .iter()
+            .filter(|reason| **reason == FxUnavailableReason::MissingBond)
+            .count(),
+        2
+    );
+    assert!(reasons.contains(&FxUnavailableReason::MissingTargetCell));
+
+    // Degraded bond_id=None is allowed only for a visible cell pair (docs/18
+    // §3.1); a missing anchor still skips the flow.
+    let mut pair = VfxPlayer::default();
+    pair.ingest_events_at(
+        clock(0, 1, false),
+        &[transfer_event(1, 1, 1, 2, None, 0, 100)],
+    );
+    let out = pair.update_scene(clock(50, 1, false), &map, None);
+    assert_eq!(out.instances.len(), 1);
+    let FxDescriptor::Transfer(transfer) = &out.instances[0].descriptor else {
+        panic!("expected pair fallback transfer");
+    };
+    assert_eq!(transfer.bond_id, None);
+    assert_eq!(transfer.line_start, Vec2::new(100.0, 100.0));
+    assert_eq!(transfer.line_end, Vec2::new(200.0, 100.0));
+
+    let mut degraded = VfxPlayer::default();
+    degraded.ingest_events_at(
+        clock(0, 1, false),
+        &[transfer_event(1, 1, 1, 9, None, 0, 100)],
+    );
+    let out = degraded.update_scene(clock(50, 1, false), &map, None);
+    assert!(out.instances.is_empty());
+    assert_eq!(
+        out.unavailable[0].reason,
+        FxUnavailableReason::MissingTargetCell
+    );
+}
+
+#[test]
+fn transfer_detail_text_exposes_exact_raw_units_and_fuel() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    player.ingest_events_at(
+        clock(0, 1, false),
+        &[transfer_event(1, 1, 1, 2, Some(10), 1, 20_000)],
+    );
+    let out = player.update_scene(clock(50, 1, false), &map, None);
+    let instance = &out.instances[0];
+
+    let compact =
+        crate::world_viewport::fx_detail_text(instance, FxLodTier::Near, None, None, true)
+            .expect("compact label in a small scene");
+    assert!(compact.contains("F (fuel)"));
+    assert!(compact.contains("20000"));
+    assert!(compact.contains("raw"));
+    assert!(!compact.contains("energy_raw"));
+
+    // Without a selected/hovered cell and with many active effects, visible
+    // traces stay glyph-only (no clutter in 10k scenes).
+    assert!(
+        crate::world_viewport::fx_detail_text(instance, FxLodTier::Near, None, None, false)
+            .is_none()
+    );
+    let selected =
+        crate::world_viewport::fx_detail_text(instance, FxLodTier::Near, Some(1), None, false)
+            .expect("selected cell exposes exact raw");
+    assert!(selected.contains("TRANSFER F (fuel)"));
+    assert!(selected.contains("20000"));
+    assert!(selected.contains("raw units"));
+    assert!(selected.contains("intensity 2"));
+    let hovered =
+        crate::world_viewport::fx_detail_text(instance, FxLodTier::Near, None, Some(2), false)
+            .expect("hovered cell exposes exact raw");
+    assert_eq!(hovered, selected);
+    assert!(
+        crate::world_viewport::fx_detail_text(instance, FxLodTier::Far, Some(1), None, true)
+            .is_none()
+    );
+}
+
+#[test]
+fn digest_reverse_flow_stays_distinct_from_transfer() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let digest = attack_event(1, 1, 1, 2, AttackKindV1::Digest);
+    let transfer = transfer_event(1, 2, 1, 2, Some(10), 2, 20_000);
+    player.ingest_events_at(clock(0, 1, false), &[digest, transfer]);
+    let out = player.update_scene(clock(100, 1, false), &map, None);
+    assert_eq!(out.instances.len(), 2, "DIGEST and TRANSFER never merge");
+
+    let transfer_instance = out
+        .instances
+        .iter()
+        .find(|instance| {
+            instance.kind == vitagene_render::fx::FxEffectKind::Transfer(FxSubstance::B)
+        })
+        .expect("transfer instance");
+    let FxDescriptor::Transfer(descriptor) = &transfer_instance.descriptor else {
+        panic!("expected transfer descriptor");
+    };
+    assert_eq!(descriptor.glyph, "B");
+    assert_eq!(descriptor.intensity, 2);
+    assert!(
+        descriptor.direction.x > 0.99,
+        "transfer is source -> target"
+    );
+    assert!(
+        descriptor
+            .packets
+            .iter()
+            .all(|packet| !packet.extraction && packet.direction.x > 0.99 && packet.glyph == "B")
+    );
+
+    let digest_instance = out
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::Attack(_)))
+        .expect("digest instance");
+    assert_eq!(digest_instance.glyph, "◈");
+    let FxDescriptor::Attack(digest_descriptor) = &digest_instance.descriptor else {
+        panic!("expected attack descriptor");
+    };
+    assert!(digest_descriptor.wedge.as_ref().unwrap().double_contour);
+    assert_eq!(digest_descriptor.packets.len(), 3);
+    let glyphs: Vec<_> = digest_descriptor
+        .packets
+        .iter()
+        .map(|packet| packet.glyph)
+        .collect();
+    assert_eq!(glyphs, vec!["B", "M", "F"]);
+    assert!(
+        digest_descriptor
+            .packets
+            .iter()
+            .all(|packet| packet.extraction
+                && packet.direction.x < -0.99
+                && packet.from == Vec2::new(200.0, 100.0)
+                && packet.to == Vec2::new(100.0, 100.0))
+    );
+    assert_ne!(digest_instance.label, transfer_instance.label);
+}
+
+#[test]
+fn impulse_due_tick_progress_pause_late_marker_and_polarity() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    player.ingest_events_at(
+        clock(0, 10, false),
+        &[impulse_event(10, 1, 1, 2, 10, 20, 5_000)],
+    );
+    let out = player.update_scene(clock(0, 10, false), &map, None);
+    let instance = &out.instances[0];
+    assert_eq!(instance.glyph, "+");
+    let FxDescriptor::TransmissionImpulse(descriptor) = &instance.descriptor else {
+        panic!("expected impulse descriptor");
+    };
+    assert_eq!(descriptor.progress, 0.0);
+    assert_eq!(descriptor.position, Vec2::new(100.0, 100.0));
+    assert_eq!(descriptor.polarity, FxSignalPolarity::Excite);
+    assert!(descriptor.filled);
+    assert!(!descriptor.arrival_only);
+    assert!(!descriptor.frozen);
+    assert!(descriptor.direction.is_some());
+
+    let out = player.update_scene(clock(50, 15, false), &map, None);
+    let FxDescriptor::TransmissionImpulse(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected impulse descriptor");
+    };
+    assert!(close(descriptor.progress, 0.5));
+    assert!(close(descriptor.position.x, 150.0));
+
+    let paused = player.update_scene(clock(100, 15, true), &map, None);
+    let paused_instances = paused.instances.clone();
+    assert!(paused_instances[0].frozen);
+    let later = player.update_scene(clock(400, 15, true), &map, None);
+    assert_eq!(paused_instances, later.instances);
+    let FxDescriptor::TransmissionImpulse(descriptor) = &later.instances[0].descriptor else {
+        panic!("expected impulse descriptor");
+    };
+    assert!(descriptor.frozen);
+    assert!(close(descriptor.progress, 0.5));
+
+    let out = player.update_scene(clock(500, 18, false), &map, None);
+    let FxDescriptor::TransmissionImpulse(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected impulse descriptor");
+    };
+    assert!(!descriptor.frozen);
+    assert!(close(descriptor.progress, 0.8));
+
+    let out = player.update_scene(clock(600, 20, false), &map, None);
+    let FxDescriptor::TransmissionImpulse(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected impulse arrival descriptor");
+    };
+    assert!(descriptor.arrival_only);
+    assert!(close(descriptor.progress, 1.0));
+    assert_eq!(descriptor.position, Vec2::new(200.0, 100.0));
+    assert!(out.instances[0].short_description.contains("5000"));
+
+    // Inhibitory impulse: hollow ring + minus glyph.
+    let mut inhibit = VfxPlayer::default();
+    inhibit.ingest_events_at(
+        clock(0, 10, false),
+        &[impulse_event(10, 2, 1, 2, 10, 20, -5_000)],
+    );
+    let out = inhibit.update_scene(clock(20, 12, false), &map, None);
+    assert_eq!(out.instances[0].glyph, "−");
+    let FxDescriptor::TransmissionImpulse(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected inhibitory impulse descriptor");
+    };
+    assert_eq!(descriptor.polarity, FxSignalPolarity::Inhibit);
+    assert!(!descriptor.filled);
+    assert!(close(descriptor.progress, 0.2));
+    assert!(out.instances[0].short_description.contains("inhibit"));
+
+    // Late delivery: only a short arrival marker at the target, no path.
+    let mut late = VfxPlayer::default();
+    late.ingest_events_at(
+        clock(0, 20, false),
+        &[impulse_event(10, 3, 1, 2, 10, 15, 4_000)],
+    );
+    let out = late.update_scene(clock(10, 20, false), &map, None);
+    let FxDescriptor::TransmissionImpulse(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected late arrival descriptor");
+    };
+    assert!(descriptor.arrival_only);
+    assert_eq!(descriptor.progress, 1.0);
+    assert_eq!(descriptor.position, Vec2::new(200.0, 100.0));
+    let out = late.update_scene(clock(190, 20, false), &map, None);
+    assert!(out.instances.is_empty());
+}
+
+#[test]
+fn fire_plasticity_and_broadcast_signal_descriptors_text() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    player.ingest_events_at(
+        clock(0, 1, false),
+        &[
+            fire_event(1, 1, 2, 10, 900, 800, 100),
+            plasticity_event(1, 2, 1, 10, 100, 200, true, 30),
+            signal_event(1, 3, 3, 7, 12_000),
+        ],
+    );
+    let out = player.update_scene(clock(90, 1, false), &map, None);
+    assert_eq!(out.instances.len(), 3);
+
+    let fire = out
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::TransmissionFire(_)))
+        .expect("fire instance");
+    assert_eq!(fire.glyph, "+");
+    let FxDescriptor::TransmissionFire(descriptor) = &fire.descriptor else {
+        panic!("expected fire descriptor");
+    };
+    assert_eq!(descriptor.potential_before_raw, 900);
+    assert_eq!(descriptor.threshold_raw, 800);
+    assert_eq!(descriptor.potential_after_raw, 100);
+    assert_eq!(descriptor.polarity, FxSignalPolarity::Excite);
+    assert!(descriptor.filled);
+    assert!(descriptor.threshold_ring.is_some());
+    assert!(close(descriptor.threshold_ratio.unwrap(), 1.125));
+    assert_eq!(descriptor.ring.center, Vec2::new(200.0, 100.0));
+    assert!(fire.short_description.contains("900"));
+    assert!(fire.short_description.contains("800"));
+    assert!(fire.short_description.contains("100"));
+    assert!(fire.short_description.contains("raw units"));
+    let fire_detail =
+        crate::world_viewport::fx_detail_text(fire, FxLodTier::Near, Some(2), None, false)
+            .expect("fire threshold text");
+    assert!(fire_detail.contains("potential 900 / threshold 800 -> 100"));
+
+    // Inhibitory threshold fire has no threshold ring when threshold <= 0.
+    let mut inhibit = VfxPlayer::default();
+    inhibit.ingest_events_at(clock(0, 1, false), &[fire_event(1, 1, 2, 10, -1_000, 0, 0)]);
+    let inhibit_out = inhibit.update_scene(clock(90, 1, false), &map, None);
+    assert_eq!(inhibit_out.instances[0].glyph, "−");
+    let FxDescriptor::TransmissionFire(descriptor) = &inhibit_out.instances[0].descriptor else {
+        panic!("expected inhibitory fire descriptor");
+    };
+    assert_eq!(descriptor.polarity, FxSignalPolarity::Inhibit);
+    assert!(!descriptor.filled);
+    assert!(descriptor.threshold_ring.is_none());
+
+    let plasticity = out
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::TransmissionPlasticity(_)))
+        .expect("plasticity instance");
+    assert_eq!(plasticity.glyph, "↑");
+    let FxDescriptor::TransmissionPlasticity(descriptor) = &plasticity.descriptor else {
+        panic!("expected plasticity descriptor");
+    };
+    assert_eq!(descriptor.midpoint, Vec2::new(150.0, 100.0));
+    assert_eq!(descriptor.old_weight_raw, 100);
+    assert_eq!(descriptor.new_weight_raw, 200);
+    assert_eq!(descriptor.delta_raw, 100);
+    assert!(descriptor.strengthened);
+    assert!(plasticity.short_description.contains("100"));
+    assert!(plasticity.short_description.contains("200"));
+    assert!(plasticity.short_description.contains("raw units"));
+    let plasticity_detail =
+        crate::world_viewport::fx_detail_text(plasticity, FxLodTier::Near, Some(1), None, false)
+            .expect("plasticity weight text");
+    assert!(plasticity_detail.contains("weight 100 -> 200"));
+
+    // Weakened plasticity is a down glyph with negative delta and one-shot fade.
+    let mut weak = VfxPlayer::default();
+    weak.ingest_events_at(
+        clock(0, 1, false),
+        &[plasticity_event(1, 1, 1, 10, 200, 150, false, 5)],
+    );
+    let earlier = weak
+        .update_scene(clock(300, 1, false), &map, None)
+        .instances[0]
+        .clone();
+    let later = weak.update_scene(clock(330, 1, false), &map, None);
+    assert_eq!(earlier.glyph, "↓");
+    assert!(earlier.short_description.contains("weakened"));
+    let FxDescriptor::TransmissionPlasticity(descriptor) = &earlier.descriptor else {
+        panic!("expected weakened plasticity descriptor");
+    };
+    assert_eq!(descriptor.delta_raw, -50);
+    assert!(!descriptor.strengthened);
+    assert!(later.instances[0].alpha < earlier.alpha);
+    assert!(later.instances[0].alpha > 0.0);
+
+    let signal = out
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::SignalEmit(_)))
+        .expect("signal instance");
+    assert_eq!(signal.glyph, "((•))");
+    let FxDescriptor::SignalEmit(descriptor) = &signal.descriptor else {
+        panic!("expected signal descriptor");
+    };
+    assert_eq!(descriptor.channel, 7);
+    assert_eq!(descriptor.strength_raw, 12_000);
+    assert_eq!(descriptor.rings.len(), 2);
+    assert_eq!(descriptor.rings[0].center, Vec2::new(300.0, 100.0));
+    assert!(signal.aria_text.contains("not a bond flow"));
+    assert!(signal.short_description.contains("strength_raw 12000"));
+    assert!(signal.short_description.contains("raw units"));
+    let signal_detail =
+        crate::world_viewport::fx_detail_text(signal, FxLodTier::Near, None, Some(3), false)
+            .expect("signal text");
+    assert!(signal_detail.contains("channel 7"));
+
+    // Broadcast works without any bond and is distinct from bond flows.
+    let bondless = scene(FxLodTier::Near);
+    let mut broadcast = VfxPlayer::default();
+    broadcast.ingest_events_at(clock(0, 1, false), &[signal_event(1, 1, 3, 7, 12_000)]);
+    let out = broadcast.update_scene(clock(100, 1, false), &bondless, None);
+    assert_eq!(out.instances.len(), 1);
+    assert!(matches!(
+        out.instances[0].descriptor,
+        FxDescriptor::SignalEmit(_)
+    ));
+}
+
+#[test]
+fn bond_vfx_lod_reduced_motion_and_pause_freeze() {
+    let map = bond_scene(FxLodTier::Near);
+    let events = [
+        transfer_event(1, 1, 1, 2, Some(10), 1, 20_000),
+        impulse_event(1, 2, 1, 2, 10, 5, 5_000),
+        fire_event(1, 3, 1, 10, 900, 800, 100),
+        plasticity_event(1, 4, 1, 10, 100, 200, true, 30),
+        signal_event(1, 5, 3, 7, 12_000),
+    ];
+
+    // Reduced motion: descriptors stay static across time, with geometric
+    // direction still present for static arrows/chevrons.
+    let mut reduced = VfxPlayer::new(FxConfig {
+        reduced_motion: true,
+        ..FxConfig::default()
+    });
+    reduced.ingest_events_at(clock(0, 1, false), &events);
+    let first = reduced
+        .update_scene(clock(10, 1, false), &map, None)
+        .instances
+        .clone();
+    let second = reduced.update_scene(clock(100, 1, false), &map, None);
+    assert_eq!(first, second.instances);
+    assert_eq!(second.instances.len(), 5);
+    for instance in &second.instances {
+        assert!(instance.reduced_motion);
+        assert_eq!(instance.alpha, 1.0);
+        match &instance.descriptor {
+            FxDescriptor::Transfer(transfer) => {
+                assert!(!transfer.packets.is_empty());
+                assert!(transfer.direction.x > 0.99);
+                assert!(
+                    transfer
+                        .packets
+                        .iter()
+                        .all(|packet| packet.direction.x > 0.99)
+                );
+            }
+            FxDescriptor::TransmissionImpulse(impulse) => {
+                assert_eq!(impulse.progress, 0.0);
+                assert!(!impulse.arrival_only);
+                assert!(impulse.direction.is_some());
+                assert_eq!(impulse.position, Vec2::new(100.0, 100.0));
+            }
+            _ => {}
+        }
+    }
+
+    // Mid LOD: one transfer packet, one broadcast ring.
+    let mid = bond_scene(FxLodTier::Mid);
+    let mut mid_player = VfxPlayer::default();
+    mid_player.ingest_events_at(
+        clock(0, 1, false),
+        &[
+            transfer_event(1, 1, 1, 2, Some(10), 2, 100_000),
+            signal_event(1, 2, 3, 7, 12_000),
+        ],
+    );
+    let out = mid_player.update_scene(clock(50, 1, false), &mid, None);
+    assert_eq!(out.instances.len(), 2);
+    for instance in &out.instances {
+        match &instance.descriptor {
+            FxDescriptor::Transfer(transfer) => {
+                assert_eq!(transfer.intensity, 3);
+                assert_eq!(transfer.packets.len(), 1);
+            }
+            FxDescriptor::SignalEmit(signal) => assert_eq!(signal.rings.len(), 1),
+            _ => {}
+        }
+    }
+
+    // Far LOD suppresses flows, impulses, fire, plasticity and broadcast rings.
+    let far = bond_scene(FxLodTier::Far);
+    let mut far_player = VfxPlayer::default();
+    far_player.ingest_events_at(clock(0, 1, false), &events);
+    let out = far_player.update_scene(clock(50, 1, false), &far, None);
+    assert!(out.instances.is_empty());
+    assert_eq!(out.stats.suppressed_lod, 5);
+
+    // Pause freezes transient transfer and broadcast afterglow time.
+    let mut paused_player = VfxPlayer::default();
+    paused_player.ingest_events_at(
+        clock(0, 1, false),
+        &[
+            transfer_event(1, 1, 1, 2, Some(10), 1, 20_000),
+            signal_event(1, 2, 3, 7, 12_000),
+        ],
+    );
+    let live = paused_player.update_scene(clock(60, 1, false), &map, None);
+    assert_eq!(live.instances.len(), 2);
+    let paused = paused_player.update_scene(clock(100, 1, true), &map, None);
+    let paused_instances = paused.instances.clone();
+    let later = paused_player.update_scene(clock(500, 1, true), &map, None);
+    assert_eq!(paused_instances, later.instances);
+    assert!(later.instances.iter().all(|instance| instance.frozen));
+}
+
+#[test]
+fn transfer_and_signal_clear_on_gap_loss_and_reset() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let transfer = transfer_event(1, 1, 1, 2, Some(10), 1, 20_000);
+    let signal = signal_event(1, 2, 3, 7, 12_000);
+    player.ingest_events_at(clock(0, 1, false), &[transfer.clone(), signal.clone()]);
+    let out = player.update_scene(clock(50, 1, false), &map, None);
+    assert_eq!(out.instances.len(), 2);
+
+    // FrameGap/restore generation clears active flows/signals, keeps dedup.
+    player.ingest_batch(
+        VfxEventBatch {
+            events: Vec::new(),
+            lost_events: 0,
+            reset_generation: 1,
+        },
+        clock(60, 1, false),
+    );
+    assert!(player.is_empty());
+    assert_eq!(
+        player
+            .timeline_mut()
+            .ingest(sim_event_to_fx(&transfer).unwrap()),
+        FxIngestStatus::Duplicate
+    );
+    assert_eq!(
+        player
+            .timeline_mut()
+            .ingest(sim_event_to_fx(&signal).unwrap()),
+        FxIngestStatus::Duplicate
+    );
+    let out = player.update_scene(clock(70, 1, false), &map, None);
+    assert!(out.instances.is_empty());
+
+    // New events after the gap are accepted; queue loss clears them too.
+    let transfer2 = transfer_event(2, 3, 1, 2, Some(10), 1, 5_000);
+    let signal2 = signal_event(2, 4, 3, 7, 5_000);
+    player.ingest_events_at(clock(70, 2, false), &[transfer2, signal2]);
+    let out = player.update_scene(clock(80, 2, false), &map, None);
+    assert_eq!(out.instances.len(), 2);
+    player.ingest_batch(
+        VfxEventBatch {
+            events: Vec::new(),
+            lost_events: 2,
+            reset_generation: 1,
+        },
+        clock(90, 2, false),
+    );
+    assert!(player.is_empty());
+
+    // Full reset forgets event identity so a replayed/restored stream starts fresh.
+    player.reset();
+    assert_eq!(
+        player
+            .timeline_mut()
+            .ingest(sim_event_to_fx(&transfer).unwrap()),
+        FxIngestStatus::Accepted
+    );
+    assert_eq!(
+        player
+            .timeline_mut()
+            .ingest(sim_event_to_fx(&signal).unwrap()),
+        FxIngestStatus::Accepted
+    );
+}
+
+#[test]
+fn desktop_viewport_draws_transfer_and_signal_vfx() {
+    let (mut app, mut window) = open_desktop();
+    let world = crate::demo_world::DemoWorld::new(8);
+    let frame = Arc::new(world.build_frame(1, 1, 1, SimState::Paused, 1, 1));
+    let bond = *frame.bonds.first().expect("demo frame has a bond");
+    let bond_id = bond.bond_id;
+    let source = bond.cell_a_id;
+    let target = bond.cell_b_id;
+    let tick = frame.tick;
+    let selected_cell = frame
+        .cells
+        .iter()
+        .find(|cell| cell.cell_id == source)
+        .copied()
+        .expect("bond source cell is in frame");
+
+    window.update(|view, _window, _cx| {
+        view.accept_delivery(
+            FrameDelivery {
+                frame: Arc::clone(&frame),
+                gap: None,
+            },
+            false,
+            Instant::now(),
+        );
+        let mut shared = view.shared.borrow_mut();
+        shared.selection = Some(crate::world_viewport::SelectionState {
+            reference: crate::world_viewport::SelectionRef::from_frame(&frame, source),
+            cell: selected_cell,
+            bond_count: 1,
+            frame_id: frame.frame_id,
+            frame_state: frame.summary.state,
+        });
+        let events = [
+            transfer_event(tick, 1, source, target, Some(bond_id), 1, 20_000),
+            impulse_event(tick, 2, source, target, bond_id, tick + 10, 5_000),
+            fire_event(tick, 3, source, bond_id, 900, 800, 100),
+            plasticity_event(tick, 4, source, bond_id, 100, 200, true, 30),
+            signal_event(tick, 5, target, 7, 12_000),
+        ];
+        let clock = shared.vfx.clock_at(Instant::now());
+        shared.vfx.ingest_events_at(clock, &events);
+        shared.vfx.set_playback(false, tick);
+    });
+
+    // Two draws exercise prepaint (FX descriptors + shaped text) and paint for
+    // transfer, neural impulse/fire/plasticity and broadcast signal.
+    window.draw();
+    window.draw();
+    window.update(|view, _window, _cx| {
+        let shared = view.shared.borrow();
+        let output: &FxFrameOutput = shared.vfx.output().expect("vfx output updated");
+        let has = |matches: fn(&FxDescriptor) -> bool| {
+            output
+                .instances
+                .iter()
+                .any(|instance| matches(&instance.descriptor))
+        };
+        assert!(has(|descriptor| matches!(
+            descriptor,
+            FxDescriptor::Transfer(_)
+        )));
+        assert!(has(|descriptor| matches!(
+            descriptor,
+            FxDescriptor::TransmissionImpulse(_)
+        )));
+        assert!(has(|descriptor| matches!(
+            descriptor,
+            FxDescriptor::TransmissionFire(_)
+        )));
+        assert!(has(|descriptor| matches!(
+            descriptor,
+            FxDescriptor::TransmissionPlasticity(_)
+        )));
+        assert!(has(|descriptor| matches!(
+            descriptor,
+            FxDescriptor::SignalEmit(_)
+        )));
+
+        let transfer = output
+            .instances
+            .iter()
+            .find(|instance| matches!(instance.descriptor, FxDescriptor::Transfer(_)))
+            .expect("transfer descriptor");
+        let detail = crate::world_viewport::fx_detail_text(
+            transfer,
+            FxLodTier::Near,
+            Some(source),
+            None,
+            false,
+        )
+        .expect("selected transfer detail text");
+        assert!(detail.contains("F (fuel)"));
+        assert!(detail.contains("20000"));
+        assert!(detail.contains("raw units"));
+        assert!(!detail.contains("energy_raw"));
+        let fire = output
+            .instances
+            .iter()
+            .find(|instance| matches!(instance.descriptor, FxDescriptor::TransmissionFire(_)))
+            .expect("fire descriptor");
+        assert!(fire.short_description.contains("900"));
+        assert!(fire.short_description.contains("800"));
+        let signal = output
+            .instances
+            .iter()
+            .find(|instance| matches!(instance.descriptor, FxDescriptor::SignalEmit(_)))
+            .expect("signal descriptor");
+        assert!(signal.aria_text.contains("not a bond flow"));
+        assert!(signal.short_description.contains("channel 7"));
+    });
+    close_desktop(&mut app, window);
 }

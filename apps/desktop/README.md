@@ -156,7 +156,7 @@ Full-кадры с протокольным конвертом, явно пом�
 cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В консоль каждые
 90 кадров пишется строка `[vitagene-desktop] simbridge ...` с метриками.
 
-## Событийные VFX клеток (VIT-164, ADR-0025, docs/18)
+## Событийные VFX клеток (VIT-164, VIT-165, ADR-0025, docs/18)
 
 - **Доставка событий.** `SimBridge` держит отдельную ограниченную очередь
   наблюдательных VFX-событий (`MAX_VFX_EVENTS = 1024`) независимо от
@@ -170,9 +170,9 @@ cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В к�
   также сбрасывает её при обнаружении gap в `take_latest`.
 - **`VfxPlayer` (`src/vfx_ui.rs`).** Конвертирует `SimEventV1` в
   `vitagene_render::fx::FxEvent` (attack PUNCTURE/DIGEST, damage
-  Contact/Toxin/Photo/Thermal/Other, death с 1-based `cause_code` → 
-  `FxDeathCause`; transfer/transmission/signal уже конвертируются, painter для
-  них — VIT-165), ведёт `FxTimeline`/`FxClock`, дедупликацию по `FxEventId`,
+  Contact/Toxin/Photo/Thermal/Other, death с 1-based `cause_code` →
+  `FxDeathCause`; transfer/transmission/signal конвертируются и рисуются,
+  VIT-165), ведёт `FxTimeline`/`FxClock`, дедупликацию по `FxEventId`,
   коалесценцию и кэш последних `FrameCellV1` (текущий + предыдущий кадр) для
   ghost-позы смерти. Нет позы — `CellDied` попадает в `Unavailable`/лог без
   burst. `reduced_motion`, `paused`/tick и `selected_cell` передаются в
@@ -180,17 +180,57 @@ cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В к�
   статичные дескрипторы. Сброс на gap/потерях — с сохранением dedup-памяти,
   полный reset на restore/fork/epoch/новом мире.
 - **Отрисовка (`world_viewport.rs`).** Слой VFX рисуется после клеток (и
-  fallback-колец `visual_flags`) до selection/hover: клинья PUNCTURE/DIGEST,
-  ударные кольца/насечки, обратные пакеты `B/M/F` DIGEST, двухслойный урон
-  (внешняя mitigated-дуга + внутренняя applied-дуга/лучи/капли/волна/крест),
-  осколки/сжатие/крест/`×` четырёх групп смерти, ghost-силуэт и подписи
-  `DEAD / NOT IN CURRENT FRAME` + причина. Toroidal wrap контакта учитывается
-  через `FxWorldSize` (256×256 для живого desktop-мира); LOD берётся из
-  `ViewFrame`/`FxLodTier` (Far отсекает transient-эффекты), бюджет и early
-  cull — в `FxTimeline`. Ghost выбранной умершей клетки остаётся статичным
-  dashed-кольцом + `×` до смены selection и не участвует в picking/follow
-  (`ViewFrame`/`picking` не меняются). Активные событийные эффекты подавляют
-  дублирующие статичные кольца `STRIKE`/`DAMAGED` только для своих клеток.
+  fallback-колец `visual_flags`) до selection/hover:
+  - attack/damage/death (VIT-164): клинья PUNCTURE/DIGEST, ударные
+    кольца/насечки, обратные пакеты `B/M/F` DIGEST, двухслойный урон
+    (внешняя mitigated-дуга + внутренняя applied-дуга/лучи/капли/волна/крест),
+    осколки/сжатие/крест/`×` четырёх групп смерти, ghost-силуэт и подписи
+    `DEAD / NOT IN CURRENT FRAME` + причина;
+  - `TRANSFER` по bond (VIT-165): только при наличии `FxDescriptor::Transfer`,
+    тихая базовая линия, до 3 пакетов формы `FxSubstanceShape`
+    (`N` ромб, `F` зигзаг, `B` квадрат, `M` дуга, `D` гранула, `X` крест) с
+    буквенным глифом и геометрическим шевроном по `source -> target`, короткое
+    кольцо прибытия у ресивера. Коалесценция `(bond, substance, direction)`
+    выполняется в `FxTimeline`, painter рисует один поток; при
+    `bond_id=Some` с отсутствующей/чужой связью или без якоря клетки эффект
+    `Unavailable` без выдуманной линии (`bond_id=None` — только документированный
+    fallback по видимой паре клеток из docs/18 §3.1);
+  - нейронные сигналы (VIT-165): `TransmissionImpulse` — один дискретный
+    заполненный маркер+`+` (возбуждение) или полый+`−` (торможение),
+    движущийся по `due_tick`-прогрессу через `FxClock`/tick (пауза
+    замораживает); при late arrival/`due_tick` в прошлом — только короткое
+    кольцо у цели без пути. `TransmissionFire` — кольцо + пунктирное
+    threshold-кольцо + `+`/`−`. `TransmissionPlasticity` — `↑`/`↓` и короткий
+    штрих веса у середины bond (однократное затухание, без пульсации).
+    `SignalEmit` — расходящиеся кольца в поле от эмиттера, не по bond и не
+    смешиваются с потоками массы;
+  - DIGEST остаётся отдельным обратным потоком `цель -> атакующий` с
+    `extraction=true`, `B/M/F` и собственным двойным контуром; TRANSFER и
+    DIGEST не коалесцируются и визуально не совпадают.
+  - **Точные raw/units и вещества.** Глифы пакетов/маркеров видны всегда;
+    в малой сцене (≤24 активных эффектов, Near) дополнительно выводится
+    компактная строка вида `F (fuel) 20000 raw`; у выбранной/наведённой
+    клетки (`fx_detail_text`) — полный `short_description` с точным
+    `amount_raw`/`raw units`, интенсивностью, `amplitude`, порогом/потенциалом
+    fire или весами пластичности. `F` подписывается как `F (fuel)` и нигде не
+    называется `energy_raw`. В больших 10k-сценах видимые подписи остаются
+    компактными (глифы + detail только для selected/hover), чтобы не
+    перегружать кадр.
+  - Toroidal wrap контакта учитывается через `FxWorldSize` (256×256 для
+    живого desktop-мира); LOD берётся из `ViewFrame`/`FxLodTier` (Far отсекает
+    transient-эффекты и потоки, Mid оставляет один пакет/кольцо), бюджет и
+    early cull — в `FxTimeline`. Reduced motion даёт статичные шевроны/глифы
+    без fade/движения; pause замораживает; `FrameGap`/потеря/restore/fork
+    очищают активные потоки и сигналы. Ghost выбранной умершей клетки остаётся
+    статичным dashed-кольцом + `×` до смены selection и не участвует в
+    picking/follow (`ViewFrame`/`picking` не меняются). Активные событийные
+    эффекты подавляют дублирующие статичные кольца `STRIKE`/`DAMAGED` только
+    для своих клеток.
+  - **Ограничения этапа:** толщина/вес bond в `ViewFrame` по-прежнему
+    авторитетно приходит из снапшота; VFX пластичности показывает лишь
+    одноразовый штрих и текстовый вес, не переписывая `BondInstance`.
+    Полный текст эффекта в 10k-сцене доступен через selected/hover, а не для
+    каждого видимого потока одновременно.
 
 ## Тесты и проверка
 

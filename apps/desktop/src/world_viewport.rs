@@ -43,7 +43,9 @@ use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::fx::{
     FxArc, FxAttackDescriptor, FxCross, FxDamageDescriptor, FxDeathDescriptor, FxDescriptor,
-    FxFrameOutput, FxLodTier, FxPacket, FxRing, FxSegment, FxShard, FxSubstanceShape, FxWedge,
+    FxFireDescriptor, FxFrameOutput, FxImpulseDescriptor, FxInstance, FxLodTier, FxPacket,
+    FxPlasticityDescriptor, FxRing, FxSegment, FxShard, FxSignalDescriptor, FxSignalPolarity,
+    FxSubstanceShape, FxTransferDescriptor, FxWedge,
 };
 use vitagene_render::{
     Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, FieldRange,
@@ -494,10 +496,11 @@ impl Element for WorldViewport {
                     )
                 });
             shared.vfx.set_selection(selection_cell, selection_pose);
+            let hover_cell = shared.hover;
             let output = shared
                 .vfx
                 .update_frame(Instant::now(), frame.as_ref(), selection_cell);
-            let fx_text = prepare_fx_text(window, Some(output));
+            let fx_text = prepare_fx_text(window, Some(output), selection_cell, hover_cell);
             shared.frame = Some(Rc::clone(&frame));
             (shared.atlas.clone(), fx_text)
         };
@@ -1138,12 +1141,96 @@ fn push_fx_text(
     }
 }
 
-fn prepare_fx_text(window: &Window, output: Option<&FxFrameOutput>) -> Vec<PreparedFxText> {
+fn fx_cell_selected_or_hovered(
+    selected_cell: Option<u64>,
+    hover_cell: Option<u64>,
+    cell_id: u64,
+) -> bool {
+    selected_cell == Some(cell_id) || hover_cell == Some(cell_id)
+}
+
+/// Exact-value detail line for bond/mass/signal VFX. Visible compact labels are
+/// limited to small scenes so a 10k-cell viewport stays readable; selected or
+/// hovered cells always expose exact raw values and units. Exposed to tests so
+/// the raw/units contract is verified without shaping text.
+pub(crate) fn fx_detail_text(
+    instance: &FxInstance,
+    lod: FxLodTier,
+    selected_cell: Option<u64>,
+    hover_cell: Option<u64>,
+    compact_allowed: bool,
+) -> Option<String> {
+    if lod == FxLodTier::Far {
+        return None;
+    }
+    let show_compact = compact_allowed && lod == FxLodTier::Near;
+    match &instance.descriptor {
+        FxDescriptor::Transfer(transfer) => {
+            let involved =
+                fx_cell_selected_or_hovered(selected_cell, hover_cell, transfer.source.cell_id)
+                    || fx_cell_selected_or_hovered(
+                        selected_cell,
+                        hover_cell,
+                        transfer.target.cell_id,
+                    );
+            if involved {
+                Some(instance.short_description.clone())
+            } else if show_compact {
+                Some(format!(
+                    "{} {} raw",
+                    transfer.substance.label(),
+                    transfer.amount_raw
+                ))
+            } else {
+                None
+            }
+        }
+        FxDescriptor::TransmissionImpulse(impulse) => {
+            let involved =
+                fx_cell_selected_or_hovered(selected_cell, hover_cell, impulse.target.cell_id)
+                    || impulse.source.is_some_and(|source| {
+                        fx_cell_selected_or_hovered(selected_cell, hover_cell, source.cell_id)
+                    });
+            (involved || show_compact).then(|| instance.short_description.clone())
+        }
+        FxDescriptor::TransmissionFire(fire) => {
+            let involved =
+                fx_cell_selected_or_hovered(selected_cell, hover_cell, fire.cell.cell_id);
+            (involved || show_compact).then(|| instance.short_description.clone())
+        }
+        FxDescriptor::TransmissionPlasticity(plasticity) => {
+            let involved =
+                fx_cell_selected_or_hovered(selected_cell, hover_cell, plasticity.cell_id);
+            (involved || show_compact).then(|| instance.short_description.clone())
+        }
+        FxDescriptor::SignalEmit(signal) => {
+            let involved =
+                fx_cell_selected_or_hovered(selected_cell, hover_cell, signal.emitter.cell_id);
+            (involved || show_compact).then(|| instance.short_description.clone())
+        }
+        _ => None,
+    }
+}
+
+fn prepare_fx_text(
+    window: &Window,
+    output: Option<&FxFrameOutput>,
+    selected_cell: Option<u64>,
+    hover_cell: Option<u64>,
+) -> Vec<PreparedFxText> {
     let Some(output) = output else {
         return Vec::new();
     };
     let mut texts = Vec::new();
+    let compact_allowed = output.instances.len() <= 24;
     for instance in &output.instances {
+        let detail = fx_detail_text(
+            instance,
+            instance.lod,
+            selected_cell,
+            hover_cell,
+            compact_allowed,
+        );
         match &instance.descriptor {
             FxDescriptor::Attack(attack) => {
                 if instance.lod == FxLodTier::Far {
@@ -1235,7 +1322,152 @@ fn prepare_fx_text(window: &Window, output: Option<&FxFrameOutput>) -> Vec<Prepa
                     );
                 }
             }
-            _ => {}
+            FxDescriptor::Transfer(transfer) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                for packet in &transfer.packets {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        packet.glyph,
+                        packet.position,
+                        9.0,
+                        fx_rgba(packet.color, packet.alpha),
+                    );
+                }
+                if let Some(detail) = detail {
+                    let midpoint = Vec2::new(
+                        (transfer.line_start.x + transfer.line_end.x) * 0.5,
+                        (transfer.line_start.y + transfer.line_end.y) * 0.5,
+                    );
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        &detail,
+                        Vec2::new(midpoint.x, midpoint.y - 12.0),
+                        10.0,
+                        fx_rgba(instance.color, instance.alpha * 0.95),
+                    );
+                }
+            }
+            FxDescriptor::TransmissionImpulse(impulse) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                let glyph_pos = if impulse.arrival_only {
+                    Vec2::new(
+                        impulse.target.screen.x,
+                        impulse.target.screen.y - impulse.target.radius_px - 10.0,
+                    )
+                } else {
+                    Vec2::new(
+                        impulse.position.x,
+                        impulse.position.y - impulse.radius_px - 9.0,
+                    )
+                };
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    glyph_pos,
+                    13.0,
+                    fx_rgba(instance.color, instance.alpha),
+                );
+                if let Some(detail) = detail {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        &detail,
+                        Vec2::new(
+                            impulse.position.x,
+                            impulse.position.y + impulse.radius_px + 12.0,
+                        ),
+                        10.0,
+                        fx_rgba(instance.color, instance.alpha * 0.9),
+                    );
+                }
+            }
+            FxDescriptor::TransmissionFire(fire) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                let top = Vec2::new(
+                    fire.cell.screen.x,
+                    fire.cell.screen.y - fire.cell.radius_px - 10.0,
+                );
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    top,
+                    13.0,
+                    fx_rgba(instance.color, instance.alpha),
+                );
+                if let Some(detail) = detail {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        &detail,
+                        Vec2::new(top.x, top.y - 14.0),
+                        10.0,
+                        fx_rgba(instance.color, instance.alpha * 0.9),
+                    );
+                }
+            }
+            FxDescriptor::TransmissionPlasticity(plasticity) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    plasticity.midpoint,
+                    plasticity.size_px,
+                    fx_rgba(plasticity.color, plasticity.alpha),
+                );
+                if let Some(detail) = detail {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        &detail,
+                        Vec2::new(
+                            plasticity.midpoint.x,
+                            plasticity.midpoint.y + plasticity.size_px + 10.0,
+                        ),
+                        10.0,
+                        fx_rgba(plasticity.color, plasticity.alpha * 0.9),
+                    );
+                }
+            }
+            FxDescriptor::SignalEmit(signal) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                let top = Vec2::new(
+                    signal.emitter.screen.x,
+                    signal.emitter.screen.y - signal.emitter.radius_px - 10.0,
+                );
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    top,
+                    12.0,
+                    fx_rgba(instance.color, instance.alpha),
+                );
+                if let Some(detail) = detail {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        &detail,
+                        Vec2::new(top.x, top.y - 14.0),
+                        10.0,
+                        fx_rgba(instance.color, instance.alpha * 0.9),
+                    );
+                }
+            }
         }
     }
     texts
@@ -1258,7 +1490,17 @@ fn paint_fx_layer(
             FxDescriptor::Attack(attack) => paint_fx_attack(window, origin_x, origin_y, attack),
             FxDescriptor::Damage(damage) => paint_fx_damage(window, origin_x, origin_y, damage),
             FxDescriptor::Death(death) => paint_fx_death(window, origin_x, origin_y, death),
-            _ => {}
+            FxDescriptor::Transfer(transfer) => {
+                paint_fx_transfer(window, origin_x, origin_y, transfer, instance.alpha)
+            }
+            FxDescriptor::TransmissionImpulse(impulse) => {
+                paint_fx_impulse(window, origin_x, origin_y, impulse, instance.alpha)
+            }
+            FxDescriptor::TransmissionFire(fire) => paint_fx_fire(window, origin_x, origin_y, fire),
+            FxDescriptor::TransmissionPlasticity(plasticity) => {
+                paint_fx_plasticity(window, origin_x, origin_y, plasticity)
+            }
+            FxDescriptor::SignalEmit(signal) => paint_fx_signal(window, origin_x, origin_y, signal),
         }
     }
     for text in texts {
@@ -1570,6 +1812,63 @@ fn paint_fx_packet(window: &mut Window, ox: f32, oy: f32, packet: &FxPacket) {
             );
         }
     }
+    // Geometric travel direction, not just colour or motion: every packet
+    // carries a chevron arrowhead along its `source -> target` direction.
+    paint_fx_chevron(
+        window,
+        ox,
+        oy,
+        packet.position,
+        packet.direction,
+        size * 1.05,
+        1.4,
+        color,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_fx_chevron(
+    window: &mut Window,
+    ox: f32,
+    oy: f32,
+    center: Vec2,
+    direction: Vec2,
+    size_px: f32,
+    width_px: f32,
+    color: Rgba,
+) {
+    if !fx_visible(color.a)
+        || !center.is_finite()
+        || !direction.is_finite()
+        || !size_px.is_finite()
+        || size_px <= 0.0
+    {
+        return;
+    }
+    let len = (direction.x * direction.x + direction.y * direction.y).sqrt();
+    if !len.is_finite() || len <= 1e-4 {
+        return;
+    }
+    let dir = Vec2::new(direction.x / len, direction.y / len);
+    let perp = Vec2::new(-dir.y, dir.x);
+    let tip = Vec2::new(
+        ox + center.x + dir.x * size_px,
+        oy + center.y + dir.y * size_px,
+    );
+    let base = Vec2::new(
+        ox + center.x - dir.x * size_px * 0.35,
+        oy + center.y - dir.y * size_px * 0.35,
+    );
+    let wing = size_px * 0.62;
+    let left = Vec2::new(base.x + perp.x * wing, base.y + perp.y * wing);
+    let right = Vec2::new(base.x - perp.x * wing, base.y - perp.y * wing);
+    let mut builder = PathBuilder::stroke(px(width_px.max(0.75)));
+    builder.move_to(point(px(left.x), px(left.y)));
+    builder.line_to(point(px(tip.x), px(tip.y)));
+    builder.line_to(point(px(right.x), px(right.y)));
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
 }
 
 fn paint_fx_circle_fill(window: &mut Window, cx: f32, cy: f32, radius: f32, color: Rgba) {
@@ -1695,5 +1994,141 @@ fn paint_fx_death(window: &mut Window, ox: f32, oy: f32, death: &FxDeathDescript
     }
     for segment in &death.evaporation_strokes {
         paint_fx_segment(window, ox, oy, segment);
+    }
+}
+
+fn paint_fx_transfer(
+    window: &mut Window,
+    ox: f32,
+    oy: f32,
+    transfer: &FxTransferDescriptor,
+    instance_alpha: f32,
+) {
+    if !fx_visible(instance_alpha) {
+        return;
+    }
+    let baseline = FxSegment {
+        alpha: transfer.baseline.alpha * instance_alpha.clamp(0.0, 1.0),
+        ..transfer.baseline
+    };
+    paint_fx_segment(window, ox, oy, &baseline);
+    for packet in &transfer.packets {
+        paint_fx_packet(window, ox, oy, packet);
+    }
+    if let Some(ring) = &transfer.arrival_ring {
+        paint_fx_ring(window, ox, oy, ring);
+    }
+}
+
+fn paint_fx_impulse(
+    window: &mut Window,
+    ox: f32,
+    oy: f32,
+    impulse: &FxImpulseDescriptor,
+    instance_alpha: f32,
+) {
+    if !fx_visible(instance_alpha)
+        || !impulse.position.is_finite()
+        || !impulse.target.screen.is_finite()
+    {
+        return;
+    }
+    let alpha = instance_alpha.clamp(0.0, 1.0);
+    let color = fx_rgba(impulse.color, alpha);
+    let cx = ox + impulse.position.x;
+    let cy = oy + impulse.position.y;
+    let radius = impulse.radius_px.max(2.5);
+    match impulse.polarity {
+        FxSignalPolarity::Excite => {
+            // Filled dot/chevron for excitation.
+            paint_fx_circle_fill(window, cx, cy, radius * 0.85, color);
+            paint_fx_circle_stroke(
+                window,
+                cx,
+                cy,
+                radius + 1.5,
+                1.2,
+                fx_rgba(impulse.color, alpha * 0.75),
+            );
+        }
+        FxSignalPolarity::Inhibit => {
+            // Hollow ring for inhibition; the `−` glyph is shaped separately.
+            paint_fx_circle_stroke(window, cx, cy, radius, 1.8, color);
+        }
+        FxSignalPolarity::Neutral => {
+            paint_fx_circle_fill(window, cx, cy, radius * 0.5, color);
+            paint_fx_circle_stroke(window, cx, cy, radius, 1.2, color);
+        }
+    }
+    if impulse.arrival_only {
+        // Late/due arrival: a short ring at the target only, never an invented
+        // path back to the source.
+        paint_fx_circle_stroke(
+            window,
+            ox + impulse.target.screen.x,
+            oy + impulse.target.screen.y,
+            impulse.target.radius_px.max(4.0) + 5.0,
+            1.5,
+            fx_rgba(impulse.color, alpha * 0.85),
+        );
+    } else if let Some(direction) = impulse.direction {
+        // Direction is also geometric for the discrete impulse, including the
+        // static reduced-motion marker.
+        paint_fx_chevron(
+            window,
+            ox,
+            oy,
+            impulse.position,
+            direction,
+            radius + 5.0,
+            1.6,
+            color,
+        );
+    }
+}
+
+fn paint_fx_fire(window: &mut Window, ox: f32, oy: f32, fire: &FxFireDescriptor) {
+    paint_fx_ring(window, ox, oy, &fire.ring);
+    if let Some(threshold_ring) = &fire.threshold_ring {
+        paint_fx_ring(window, ox, oy, threshold_ring);
+    }
+}
+
+fn paint_fx_plasticity(window: &mut Window, ox: f32, oy: f32, plasticity: &FxPlasticityDescriptor) {
+    if !fx_visible(plasticity.alpha)
+        || !plasticity.midpoint.is_finite()
+        || !plasticity.direction.is_finite()
+    {
+        return;
+    }
+    let len = (plasticity.direction.x * plasticity.direction.x
+        + plasticity.direction.y * plasticity.direction.y)
+        .sqrt();
+    if !len.is_finite() || len <= 1e-4 {
+        return;
+    }
+    let dir = Vec2::new(plasticity.direction.x / len, plasticity.direction.y / len);
+    let half = (plasticity.size_px * 0.85).max(4.0);
+    let segment = FxSegment {
+        a: Vec2::new(
+            plasticity.midpoint.x - dir.x * half,
+            plasticity.midpoint.y - dir.y * half,
+        ),
+        b: Vec2::new(
+            plasticity.midpoint.x + dir.x * half,
+            plasticity.midpoint.y + dir.y * half,
+        ),
+        // A one-shot thickness hint for strengthened vs weakened bond weight;
+        // no continuous pulse.
+        width_px: if plasticity.strengthened { 2.6 } else { 1.1 },
+        alpha: plasticity.alpha.clamp(0.0, 1.0) * 0.85,
+        color: plasticity.color,
+    };
+    paint_fx_segment(window, ox, oy, &segment);
+}
+
+fn paint_fx_signal(window: &mut Window, ox: f32, oy: f32, signal: &FxSignalDescriptor) {
+    for ring in &signal.rings {
+        paint_fx_ring(window, ox, oy, ring);
     }
 }

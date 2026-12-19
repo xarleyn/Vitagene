@@ -139,6 +139,9 @@ fn substance_shapes_glyphs_and_f_is_fuel_not_energy_raw() {
         assert_eq!(instance.severity, FxSeverityBucket::Pronounced);
         assert!(!instance.short_description.contains("energy_raw"));
         assert!(!instance.aria_text.contains("energy_raw"));
+        assert!(instance.short_description.contains("20000"));
+        assert!(instance.short_description.contains("raw units"));
+        assert!(instance.aria_text.contains("raw units"));
         let FxDescriptor::Transfer(transfer) = &instance.descriptor else {
             panic!("expected transfer descriptor");
         };
@@ -167,6 +170,8 @@ fn substance_shapes_glyphs_and_f_is_fuel_not_energy_raw() {
         if *substance == FxSubstance::F {
             assert_eq!(substance.glyph(), "F");
             assert_eq!(substance.label(), "F (fuel)");
+            assert!(instance.short_description.contains("F (fuel)"));
+            assert!(!instance.short_description.contains("energy_raw"));
             assert!(instance.aria_text.contains("fuel"));
             assert!(instance.aria_text.contains("zigzag"));
         }
@@ -943,6 +948,55 @@ fn transmission_impulse_due_tick_progress_freeze_and_late_arrival() {
         panic!("expected impulse descriptor");
     };
     assert_eq!(descriptor.amplitude_raw, 5_000);
+    assert!(out.instances[0].short_description.contains("5000"));
+    assert!(out.instances[0].short_description.contains("raw units"));
+}
+
+#[test]
+fn transfer_bond_pair_rules_and_missing_anchor_fallback() {
+    let map = scene(FxLodTier::Near);
+    let mut timeline = FxTimeline::new(FxConfig::default());
+    timeline.set_clock(clock(0, 1, false));
+    // Bond 10 connects cells 1-2, not 2-3: reject instead of drawing a
+    // misleading line along an unrelated existing bond.
+    timeline.ingest(FxEvent::at(
+        1,
+        1,
+        FxEventKind::Transfer(FxTransferEvent::new(2, 3, Some(10), 0, 100)),
+    ));
+    // Without bond_id, a visible cell pair is the documented degraded fallback.
+    let pair_id = event_id(1, 2);
+    timeline.ingest(FxEvent::new(
+        pair_id,
+        FxEventKind::Transfer(FxTransferEvent::new(1, 2, None, 0, 100)),
+    ));
+    let out = timeline.update(clock(50, 1, false), &map, FxUpdateOptions::default());
+    assert_eq!(out.instances.len(), 1);
+    assert_eq!(out.unavailable.len(), 1);
+    assert_eq!(out.unavailable[0].reason, FxUnavailableReason::MissingBond);
+    let FxDescriptor::Transfer(descriptor) = &out.instances[0].descriptor else {
+        panic!("expected pair fallback transfer");
+    };
+    assert_eq!(descriptor.bond_id, None);
+    assert_eq!(descriptor.line_start, Vec2::new(100.0, 100.0));
+    assert_eq!(descriptor.line_end, Vec2::new(200.0, 100.0));
+    assert!(out.instances[0].aria_text.contains("bond_id unavailable"));
+
+    // Degraded bond_id=None with a missing cell still yields Unavailable and no
+    // invented line.
+    let mut missing = FxTimeline::new(FxConfig::default());
+    missing.set_clock(clock(0, 1, false));
+    missing.ingest(FxEvent::at(
+        1,
+        1,
+        FxEventKind::Transfer(FxTransferEvent::new(1, 9, None, 0, 100)),
+    ));
+    let out = missing.update(clock(50, 1, false), &map, FxUpdateOptions::default());
+    assert!(out.instances.is_empty());
+    assert_eq!(
+        out.unavailable[0].reason,
+        FxUnavailableReason::MissingTargetCell
+    );
 }
 
 #[test]

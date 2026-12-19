@@ -4256,11 +4256,19 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
     let source = anchor_from_cell(source_raw)?;
     let target = anchor_from_cell(target_raw)?;
     let bond = match transfer.bond_id {
-        Some(bond_id) => Some(
-            ctx.scene
+        Some(bond_id) => {
+            let bond = ctx
+                .scene
                 .bond(bond_id)
-                .ok_or(BuildSkip::Unavailable(FxUnavailableReason::MissingBond))?,
-        ),
+                .ok_or(BuildSkip::Unavailable(FxUnavailableReason::MissingBond))?;
+            let matches_pair = (bond.a_cell == transfer.source_cell
+                && bond.b_cell == transfer.target_cell)
+                || (bond.b_cell == transfer.source_cell && bond.a_cell == transfer.target_cell);
+            if !matches_pair {
+                return Err(BuildSkip::Unavailable(FxUnavailableReason::MissingBond));
+            }
+            Some(bond)
+        }
         None => None,
     };
     let tier = resolve_tier(ctx, source.tier.max(target.tier));
@@ -4373,15 +4381,15 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
     let severity = severity_from_raw(amount_u64_to_i64(transfer.amount_raw));
     let label = transfer_label(substance);
     let short_description = format!(
-        "TRANSFER {} cell {} -> {}: amount_raw {} (intensity {})",
-        substance.glyph(),
+        "TRANSFER {} cell {} -> {}: amount_raw {} (raw units, intensity {})",
+        substance.label(),
         transfer.source_cell,
         transfer.target_cell,
         transfer.amount_raw,
         intensity
     );
     let aria_text = format!(
-        "TRANSFER substance {} ({}, shape {}) from cell {} to cell {} along {}, amount raw {}, intensity step {}/{}",
+        "TRANSFER substance {} ({}, shape {}) from cell {} to cell {} along {}, amount raw {} (raw units), intensity step {}/{}",
         substance.glyph(),
         substance.label(),
         substance.shape().label(),
@@ -4609,12 +4617,13 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
     };
     let label = "Impulse";
     let short_description = format!(
-        "Transmission impulse cell {} -> {}: tick {}/{} ({})",
+        "Transmission impulse cell {} -> {}: tick {}/{} ({}), amplitude {} (raw units)",
         impulse.source_cell,
         impulse.target_cell,
         ctx.tick,
         impulse.due_tick,
-        polarity.label()
+        polarity.label(),
+        impulse.amplitude_raw
     );
     let aria_text = format!(
         "{} transmission impulse from cell {} to cell {} on bond {}, emitted at tick {}, due tick {}, amplitude raw {}, progress {:.2}{}",
@@ -4725,12 +4734,13 @@ fn build_fire<S: FxSceneSource + ?Sized>(
     let glyph = polarity.glyph();
     let label = "TransmissionFire";
     let short_description = format!(
-        "Transmission fire cell {} bond {}: potential {} / threshold {} -> {}",
+        "Transmission fire cell {} bond {}: potential {} / threshold {} -> {} (raw units, {})",
         fire.cell_id,
         fire.bond_id,
         fire.potential_before_raw,
         fire.threshold_raw,
-        fire.potential_after_raw
+        fire.potential_after_raw,
+        polarity.label()
     );
     let aria_text = format!(
         "{} transmission threshold fire at cell {} on bond {}: potential before raw {}, threshold raw {}, potential after raw {}, sign {}",
@@ -4844,7 +4854,7 @@ fn build_plasticity<S: FxSceneSource + ?Sized>(
         "Plasticity ↓"
     };
     let short_description = format!(
-        "Transmission plasticity bond {}: weight {} -> {} ({})",
+        "Transmission plasticity bond {}: weight {} -> {} ({}, raw units)",
         plasticity.bond_id,
         plasticity.old_weight_raw,
         plasticity.new_weight_raw,
@@ -4988,7 +4998,7 @@ fn build_signal<S: FxSceneSource + ?Sized>(
     let glyph = "((•))";
     let label = "SignalEmit";
     let short_description = format!(
-        "SignalEmit cell {} channel {}: strength_raw {}",
+        "SignalEmit cell {} channel {}: strength_raw {} (raw units)",
         signal.cell_id, signal.channel, signal.strength_raw
     );
     let aria_text = format!(

@@ -108,7 +108,11 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
 - **Transfers/attacks/death:** `TRANSFER` uses one deterministic shape+glyph
   per `N/F/B/M/D/X` (`F` is a fuel substance labelled `F (fuel)`, not
   `energy_raw`), 1–3 intensity steps/packets from `amount_raw`, and a fixed
-  baseline + arrival ring. `PUNCTURE`/`DIGEST` render a wedge, impact ring,
+  baseline + arrival ring. `short_description`/`aria_text` include the exact
+  substance label and `amount_raw` in raw units; a `Some(bond_id)` transfer
+  rejects missing or non-matching bond pairs as `MissingBond` instead of
+  drawing an unrelated line, while `bond_id=None` uses only the visible
+  cell-pair fallback from docs/18 §3.1. `PUNCTURE`/`DIGEST` render a wedge, impact ring,
   Near-only notches and `DIGEST` reverse `B/M/F` packets only for nonzero
   resources; toroidal contact vectors use `toroidal_wrap_delta`/
   `toroidal_contact_vector` with `FxWorldSize`. Death supports the four
