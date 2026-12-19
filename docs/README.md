@@ -68,6 +68,9 @@
 | [0011](adr/0011-synapse-agent-access-and-skills.md) | Synapse: доступ агентов только через Simulation Gateway, provenance sidecar, проектные developer-skills | Accepted |
 | [0012](adr/0012-external-interventions-and-provenance.md) | Внешние вмешательства и provenance v2: InjectGenome/ReplaceGenomeResetVm/EditEnvironment, approvals, durable idempotency, sidecar audit | Accepted |
 | [0013](adr/0013-functional-phenotype-and-trait-economy.md) | Функциональная внешность и экономика признаков: стенка, пигменты, фотоповреждение, snapshot schema v3 | Accepted |
+| [0014](adr/0014-contact-feeding-and-living-genesis.md) | Контактное питание и смешанное заселение (VIT-121) | Accepted |
+| [0015](adr/0015-genome-editor-core-crates.md) | Headless-ядро редактора генома `vitagene-genome-editor` и UI-крейт `vitagene-ui-editor` | Accepted |
+| [0016](adr/0016-detachable-genome-editor-window.md) | Отсоединяемое окно Genome Editor и единый `DesktopRuntime` / владение сессией | Accepted |
 
 ## Соглашения
 
