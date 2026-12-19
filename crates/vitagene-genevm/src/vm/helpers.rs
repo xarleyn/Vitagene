@@ -19,8 +19,7 @@ pub(super) fn push_action(
     intent: ActionIntent,
     recorded: &mut Option<ActionIntent>,
 ) {
-    let _ = actions.push(intent);
-    *recorded = Some(intent);
+    *recorded = actions.push(intent).then_some(intent);
 }
 
 /// Valid memory word address (`0..16`), or `None` when out of bounds.

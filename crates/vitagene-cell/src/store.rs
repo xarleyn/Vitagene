@@ -43,6 +43,16 @@ impl Default for DivisionSplitPolicy {
 }
 
 impl DivisionSplitPolicy {
+    /// Returns (parent, child) after the common division cost, before
+    /// parent-only costs. The parent keeps the rounding remainder.
+    pub fn split_energy(&self, remaining: i64) -> (i64, i64) {
+        let child = share_of(
+            remaining,
+            self.energy_child_share_q16.clamp(0, DIVISION_SHARE_ONE_Q16),
+        );
+        (remaining - child, child)
+    }
+
     /// Returns true when both shares equal the legacy equal split.
     pub const fn is_legacy_equal(&self) -> bool {
         self.energy_child_share_q16 == DIVISION_SHARE_HALF_Q16
@@ -446,8 +456,7 @@ impl CellStore {
             });
         }
         let remaining = available - division_cost;
-        let child_energy = share_of(remaining, policy.energy_child_share_q16);
-        let parent_energy = remaining - child_energy;
+        let (parent_energy, child_energy) = policy.split_energy(remaining);
         if child_energy < min_daughter || parent_energy < min_daughter {
             return Err(CellError::DivisionEnergyTooLow {
                 required_raw: required,

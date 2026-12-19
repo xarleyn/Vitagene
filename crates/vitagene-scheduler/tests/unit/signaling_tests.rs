@@ -172,8 +172,7 @@ fn emit_channel_routes_to_matching_receptor_and_receive_slot_mapping() {
     // Put an independent value on legacy species 0 so slots 0 and 1 must
     // report different channels.
     sim.world.set_signal_field(0, 0, 0, Fx::from_int(2));
-    let cell = sim.cells().get(id).unwrap().clone();
-    let inputs = build_sense_inputs(sim.world(), &cell, sim.tick());
+    let inputs = sim.sense_inputs(id).unwrap();
     assert_eq!(inputs.received_signals[0], 65_536);
     assert_eq!(inputs.received_signals[1], 2 * 65_536);
     assert_eq!(inputs.received_signals[2], 0);

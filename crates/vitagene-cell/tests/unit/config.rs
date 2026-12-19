@@ -41,6 +41,22 @@ fn replication_cost_and_duration_formulas() {
 }
 
 #[test]
+fn standalone_copy_prices_are_nonnegative_and_thresholds_do_not_wrap() {
+    let mut config = CellConfig {
+        replication_copy_base_cost_raw: -1,
+        ..CellConfig::default()
+    };
+    assert_eq!(config.replication_copy_cost_raw(2), u_to_raw(2));
+    config.replication_copy_cost_per_instruction_raw = -1;
+    assert_eq!(config.replication_copy_cost_raw(2), 0);
+    config.replication_copy_base_cost_raw = i32::MAX;
+    config.replication_copy_cost_per_instruction_raw = i32::MAX;
+    config.division_cost_raw = i32::MAX;
+    config.min_daughter_energy_raw = i32::MAX;
+    assert_eq!(config.replication_required_energy_raw(u32::MAX), i64::MAX);
+}
+
+#[test]
 fn repair_cost_rounds_up() {
     let config = CellConfig::default();
     assert_eq!(config.repair_cost_raw(0), 0);

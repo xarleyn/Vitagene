@@ -134,25 +134,14 @@ impl Simulation {
         let extra_parent_cost = fidelity_cost
             .checked_add(inheritance_cost)
             .ok_or(SimError::Overflow("division extra cost"))?;
-        let required_energy = division_cost
-            .checked_add(
-                extra_parent_cost
-                    .checked_mul(2)
-                    .and_then(|f| min_daughter.checked_mul(2).and_then(|m| f.checked_add(m)))
-                    .ok_or(SimError::Overflow("division energy requirement"))?,
-            )
-            .ok_or(SimError::Overflow("division energy requirement"))?;
-        if i64::from(parent.energy_raw) < required_energy {
-            self.counters.division_rejections += 1;
-            return Ok(());
-        }
-        // With asymmetric shares, verify both daughters remain viable after
-        // the parent pays fidelity/inheritance costs post-split.
+        // Use the same rounded split as the store before consuming mutation
+        // randomness. Only the parent pays fidelity and inheritance.
+        let split_policy = vitagene_cell::DivisionSplitPolicy {
+            energy_child_share_q16: differentiation.division_energy_child_share_q16,
+            matter_child_share_q16: differentiation.division_matter_child_share_q16,
+        };
         let remaining_energy = i64::from(parent.energy_raw) - division_cost;
-        let child_share = differentiation.division_energy_child_share_q16;
-        let child_energy_after =
-            ((i128::from(remaining_energy) * i128::from(child_share)) / 65_536) as i64;
-        let parent_energy_after = remaining_energy - child_energy_after;
+        let (parent_energy_after, child_energy_after) = split_policy.split_energy(remaining_energy);
         if child_energy_after < min_daughter
             || parent_energy_after.saturating_sub(extra_parent_cost) < min_daughter
         {
@@ -196,10 +185,6 @@ impl Simulation {
             }
         } else {
             (None, None)
-        };
-        let split_policy = vitagene_cell::DivisionSplitPolicy {
-            energy_child_share_q16: differentiation.division_energy_child_share_q16,
-            matter_child_share_q16: differentiation.division_matter_child_share_q16,
         };
         let world_ref = &self.world;
         let bodies_ref = &self.bodies;

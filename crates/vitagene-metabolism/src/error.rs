@@ -9,7 +9,7 @@ use crate::resource::ResourceKind;
 pub enum StorageKind {
     /// Cell free energy (`energy_raw`).
     Energy,
-    /// Cell material pool of the given resource.
+    /// Material pool at the reaction's output site (cell or environment).
     Resource(ResourceKind),
 }
 

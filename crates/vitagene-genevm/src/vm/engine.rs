@@ -19,6 +19,36 @@ struct RunContext {
     report: TickReport,
 }
 
+impl RunContext {
+    // Completing the last gene on the last allowed instruction is a full
+    // completion, not a budget interruption. Both execution modes agree.
+    fn stop_reason(&self) -> Option<StopReason> {
+        if !self.gene_loaded && self.next_order_pos >= self.order.len() {
+            Some(if self.saw_eligible {
+                StopReason::AllGenesDone
+            } else {
+                StopReason::NoActiveGenes
+            })
+        } else if self.budget_remaining == 0 {
+            Some(StopReason::BudgetExhausted)
+        } else {
+            None
+        }
+    }
+}
+
+impl TickReport {
+    fn stopped(mut self, reason: StopReason, fuel: i32, actions: &CellActions) -> Self {
+        self.stop_reason = reason;
+        self.total_fuel_spent = self
+            .expression_fuel_spent
+            .saturating_add(self.instruction_fuel_spent);
+        self.fuel_remaining = fuel;
+        self.actions_emitted = actions.len() as u32;
+        self
+    }
+}
+
 enum Activation {
     Activated { gene: u16 },
     Exhausted { reason: StopReason },
@@ -192,18 +222,10 @@ impl GeneVm {
             None => self.begin_context(genome, actions, record_genes),
         };
         loop {
+            if let Some(reason) = ctx.stop_reason() {
+                return self.finish_tick(ctx, reason, actions);
+            }
             if !ctx.gene_loaded {
-                if ctx.next_order_pos >= ctx.order.len() {
-                    let reason = if ctx.saw_eligible {
-                        StopReason::AllGenesDone
-                    } else {
-                        StopReason::NoActiveGenes
-                    };
-                    return self.finish_tick(ctx, reason, actions);
-                }
-                if ctx.budget_remaining == 0 {
-                    return self.finish_tick(ctx, StopReason::BudgetExhausted, actions);
-                }
                 match self.try_activate_next(&mut ctx, genome, inputs) {
                     Activation::Activated { .. } => {}
                     Activation::Exhausted { reason } => {
@@ -225,15 +247,12 @@ impl GeneVm {
                 self.state.ip = 0;
                 continue;
             }
-            if ctx.budget_remaining == 0 {
-                return self.finish_tick(ctx, StopReason::BudgetExhausted, actions);
-            }
             let word = gene.instructions[ip].word();
             if self.breakpoint_hit(gene_idx, self.state.ip, word) {
-                let mut report = ctx.report.clone();
-                report.stop_reason = StopReason::Breakpoint;
-                report.fuel_remaining = self.state.fuel;
-                report.actions_emitted = actions.len() as u32;
+                let report =
+                    ctx.report
+                        .clone()
+                        .stopped(StopReason::Breakpoint, self.state.fuel, actions);
                 self.state.halted = false;
                 self.context = Some(ctx);
                 return report;
@@ -346,22 +365,9 @@ impl GeneVm {
                             self.state.ip = 0;
                         }
                         let tick = self.state.tick;
-                        let mut tick_finished = false;
-                        let mut stop_reason = None;
-                        if ctx.budget_remaining == 0 {
-                            let report =
-                                self.finish_tick(ctx, StopReason::BudgetExhausted, actions);
-                            tick_finished = true;
-                            stop_reason = Some(report.stop_reason);
-                        } else if !ctx.gene_loaded && ctx.next_order_pos >= ctx.order.len() {
-                            let reason = if ctx.saw_eligible {
-                                StopReason::AllGenesDone
-                            } else {
-                                StopReason::NoActiveGenes
-                            };
-                            let report = self.finish_tick(ctx, reason, actions);
-                            tick_finished = true;
-                            stop_reason = Some(report.stop_reason);
+                        let stop_reason = ctx.stop_reason();
+                        if let Some(reason) = stop_reason {
+                            self.finish_tick(ctx, reason, actions);
                         } else {
                             self.context = Some(ctx);
                         }
@@ -377,40 +383,16 @@ impl GeneVm {
                             fuel_delta: -(activation_cost.saturating_add(-exec.event.fuel_delta)),
                             fault: exec.event.fault,
                             gene_activated,
-                            tick_finished,
+                            tick_finished: stop_reason.is_some(),
                             stop_reason,
                         };
                     }
                 }
             }
 
-            if ctx.next_order_pos >= ctx.order.len() {
+            if let Some(reason) = ctx.stop_reason() {
                 let tick = self.state.tick;
-                let reason = if ctx.saw_eligible {
-                    StopReason::AllGenesDone
-                } else {
-                    StopReason::NoActiveGenes
-                };
                 let report = self.finish_tick(ctx, reason, actions);
-                return StepOutcome {
-                    tick,
-                    executed: false,
-                    gene: NO_GENE,
-                    ip: 0,
-                    word: None,
-                    opcode: None,
-                    reg_write: None,
-                    action: None,
-                    fuel_delta: -activation_cost,
-                    fault: false,
-                    gene_activated,
-                    tick_finished: true,
-                    stop_reason: Some(report.stop_reason),
-                };
-            }
-            if ctx.budget_remaining == 0 {
-                let tick = self.state.tick;
-                let report = self.finish_tick(ctx, StopReason::BudgetExhausted, actions);
                 return StepOutcome {
                     tick,
                     executed: false,
@@ -595,13 +577,7 @@ impl GeneVm {
         // a gene cut off by budget/fuel/HALT restarts from instruction 0 the
         // next time it is activated.
         self.order_buf = ctx.order;
-        let mut report = ctx.report;
-        report.stop_reason = reason;
-        report.total_fuel_spent = report
-            .expression_fuel_spent
-            .saturating_add(report.instruction_fuel_spent);
-        report.fuel_remaining = self.state.fuel;
-        report.actions_emitted = actions.len() as u32;
+        let report = ctx.report.stopped(reason, self.state.fuel, actions);
         self.state.active_gene = NO_GENE;
         self.state.ip = 0;
         self.state.halted = true;

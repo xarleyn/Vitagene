@@ -83,9 +83,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use vitagene_analytics::{
-    CellObservation, FieldTotal, MetricsTimeSeries, PopulationMetrics, PopulationSample,
-};
+use vitagene_analytics::{CellObservation, MetricsTimeSeries, PopulationMetrics};
 use vitagene_cell::envelope::Q16_ONE_RAW;
 use vitagene_cell::units::{Q_RAW, U_RAW};
 use vitagene_cell::{
@@ -257,7 +255,7 @@ fn run_vm_chunk_tasks(
                 ruleset,
                 surface.sensor_radius,
                 surface.kin_relatedness_threshold_q16,
-                Some(surface.profiles),
+                Some(batch_relatedness(surface.profiles, cell.id)),
                 transmission_receive,
             );
             let state_slot = &mut states[lane];
@@ -361,8 +359,9 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
     )
 }
 
-/// Builds the deterministic sensory input snapshot for one cell from local
-/// fields, cell state and interpolated field gradients.
+/// Samples a bare world: fields, geometry, cell state and field gradients.
+/// A bare world lacks profiles, configured sensor radius and bond inputs.
+/// For live VM observations use [`Simulation::sense_inputs`] instead.
 ///
 /// Channel mapping (Q16.16 raw values):
 /// * `NUTRIENTS` (0): local `Nutrients` field sample (Q16.16 `q`).
@@ -377,27 +376,18 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 ///   spatial index within `3 * radius`.
 /// * `DAMAGE` (13): `damage_raw`.
 /// * `WASTE` (14): cell detritus pool `d_raw`.
-/// * `KIN` (15): Q16.16 relatedness (`r`) between this cell and its nearest
-///   local live neighbor: `KIN1` locus-match similarity when both genomes
-///   carry a valid cassette, else active-marker Jaccard fallback (Ecology
-///   ruleset; `0` for Legacy or when no neighbor is within
-///   `surface_sensor_radius`).
+/// * `KIN` (15) and kin scan slots are unavailable and left at zero.
 ///
 /// Gradients for field-backed channels are the X central difference
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
-/// same local observations. `ScanChannel::Kin`, `NearestDist` and `NearestDir`
-/// and the additive kin channels (`KinMax`, `KinCount`, `KinNearestDist`,
-/// `KinNearestDir`, `NonKinNearestDist`, `NonKinNearestDir`, `KinAvg`,
-/// `KinStrangerMin`) use the spatial index within the configured surface
-/// sensor radius in one local pass; absent neighbors read zero except
-/// `KinStrangerMin` which reads `1.0` (`65_536`) when no neighbor is present.
-/// Legacy rulesets leave all surface/kin scan slots at zero. Every `RECEIVE` slot
+/// same local observations. `NearestDist` and `NearestDir` use the default
+/// surface sensor radius. Every `RECEIVE` slot
 /// (`0..16`) is resolved through `world.signaling().receive_target(slot)` to a
 /// configured receptor's signal species and carries that species' local
 /// bilinear sample (unmapped slots read zero; the default legacy configuration
 /// maps every slot to species `0`, the existing `Signal` field channel).
-pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
+pub fn build_field_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
     sense_inputs_for(world, cell, tick, crate::Ruleset::Ecology)
 }
 
@@ -414,7 +404,7 @@ pub(crate) fn sense_inputs_for(
         ruleset,
         Fx::from_raw(crate::config::DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
         crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
-        None,
+        None::<fn(CellId) -> Option<i32>>,
         None,
     )
 }
@@ -435,6 +425,14 @@ fn scan_heading_toward(world: &World, from: Vec2, to: Vec2) -> i32 {
     heading
 }
 
+fn batch_relatedness(
+    profiles: &BTreeMap<CellId, KinProfile>,
+    id: CellId,
+) -> impl Fn(CellId) -> Option<i32> + '_ {
+    let own = profiles.get(&id);
+    move |other| Some(own?.relatedness_q16(profiles.get(&other)?))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sense_inputs_for_context(
     world: &World,
@@ -443,7 +441,7 @@ pub(crate) fn sense_inputs_for_context(
     ruleset: crate::Ruleset,
     sensor_radius: Fx,
     kin_relatedness_threshold_q16: i32,
-    profiles: Option<&BTreeMap<CellId, KinProfile>>,
+    relatedness: Option<impl Fn(CellId) -> Option<i32>>,
     transmission_receive: Option<(u8, i32)>,
 ) -> SenseInputs {
     let pos = cell.position;
@@ -488,7 +486,6 @@ pub(crate) fn sense_inputs_for_context(
         let search = sensor_radius;
         let nearby_sq = i128::from(query_radius.raw()).pow(2);
         let search_sq = i128::from(search.raw()).pow(2);
-        let own_profile = profiles.and_then(|table| table.get(&cell.id));
         let mut nearest: Option<(i128, CellId, i32)> = None;
         let mut nearest_kin: Option<(i128, CellId)> = None;
         let mut nearest_nonkin: Option<(i128, CellId)> = None;
@@ -501,13 +498,14 @@ pub(crate) fn sense_inputs_for_context(
         world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
             count += usize::from(sq <= nearby_sq);
             if sq <= search_sq {
-                let related_q16 = match (own_profile, profiles.and_then(|table| table.get(&id))) {
-                    (Some(own), Some(other)) => own.relatedness_q16(other),
-                    _ => 0,
-                };
+                let related = relatedness.as_ref().and_then(|lookup| lookup(id));
                 if nearest.is_none_or(|(nsq, nid, _)| (sq, id) < (nsq, nid)) {
-                    nearest = Some((sq, id, related_q16));
+                    nearest = Some((sq, id, related.unwrap_or(0)));
                 }
+                // Geometry alone is insufficient to classify a stranger.
+                let Some(related_q16) = related else {
+                    return false;
+                };
                 kin_neighbors += 1;
                 kin_sum += i64::from(related_q16);
                 kin_max = kin_max.max(related_q16);
@@ -561,7 +559,9 @@ pub(crate) fn sense_inputs_for_context(
             (kin_sum / kin_neighbors as i64) as i32
         };
         inputs.set_scan(ScanChannel::KinAvg, kin_avg);
-        inputs.set_scan(ScanChannel::KinStrangerMin, kin_min.unwrap_or(Fx::ONE_RAW));
+        if relatedness.is_some() {
+            inputs.set_scan(ScanChannel::KinStrangerMin, kin_min.unwrap_or(Fx::ONE_RAW));
+        }
         count
     }
     .min(32_767);

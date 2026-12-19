@@ -50,10 +50,11 @@ impl Simulation {
     pub fn relatedness_q16(&self, a: CellId, b: CellId) -> Option<i32> {
         Some(self.kin_profile(a)?.relatedness_q16(&self.kin_profile(b)?))
     }
-    /// Builds the sensory inputs for one live cell including surface markers.
+    /// Complete live VM inputs, including kin, configured radii and reception
+    /// through bonds. Only profiles inside this cell's local scan are needed.
     pub fn sense_inputs(&self, id: CellId) -> Option<SenseInputs> {
         let cell = self.cells.get(id).filter(|cell| cell.is_alive())?;
-        let table = self.kin_profile_table();
+        let own = self.kin_profile(id)?;
         Some(sense_inputs_for_context(
             &self.world,
             cell,
@@ -61,7 +62,7 @@ impl Simulation {
             self.config.ruleset,
             self.config.mechanics.surface_sensor_radius,
             self.config.mechanics.kin_relatedness_threshold_q16,
-            Some(&table),
+            Some(|other| Some(own.relatedness_q16(&self.kin_profile(other)?))),
             self.transmission_receive_input(id),
         ))
     }

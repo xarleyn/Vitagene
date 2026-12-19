@@ -8,6 +8,7 @@ pub(crate) struct CareerLedger {
     dead: VecDeque<CellCareerSummary>,
     capacity: u32,
     evicted: u64,
+    legacy_v11_accounting: bool,
 }
 impl Default for CareerLedger {
     fn default() -> Self {
@@ -16,6 +17,7 @@ impl Default for CareerLedger {
             dead: VecDeque::new(),
             capacity: DEFAULT_ARCHIVE,
             evicted: 0,
+            legacy_v11_accounting: false,
         }
     }
 }
@@ -23,6 +25,18 @@ pub(super) fn credit(target: &mut u64, value: impl Into<i64>) {
     *target = target.saturating_add(value.into().max(0) as u64);
 }
 impl CareerLedger {
+    pub(super) fn phenotype_maintenance(&mut self, id: CellId, wall: i64, total: i64) {
+        // Only the historical v11 export omitted pigments from the summary.
+        let recorded = if self.legacy_v11_accounting {
+            wall
+        } else {
+            total
+        };
+        if recorded > 0 {
+            self.record(id, |c| credit(&mut c.envelope_raw, recorded));
+        }
+    }
+
     pub(super) fn intent(&mut self, id: CellId, intent: &ActionIntent) {
         self.record(id, |c| {
             credit(&mut c.actions, 1);
@@ -82,6 +96,14 @@ impl CareerLedger {
     }
 }
 impl Simulation {
+    /// Reproduces historical v11 observation bytes for explicit legacy exports.
+    /// Call before processing ticks (also after restoring a checkpoint).
+    /// Only future career observations change. Energy, counters, RNG, world
+    /// state and the default accounting of a new run are unaffected.
+    pub fn use_legacy_v11_career_accounting(&mut self) {
+        self.careers.legacy_v11_accounting = true;
+    }
+
     /// Sets the bounded dead-record archive capacity (0..=`MAX_ARCHIVE`).
     ///
     /// Lowering the capacity evicts the oldest archived records immediately and

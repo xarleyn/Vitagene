@@ -452,6 +452,29 @@ fn threshold_config_changes_state_hash_deterministically_and_default_roundtrips(
 }
 
 #[test]
+fn live_inputs_match_vm_kin_channels_for_identical_neighbors() {
+    let source = "GENE Probe\n    SCAN KIN -> R0\n    SENSE KIN -> R1\nEND\n";
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 2,
+            ..SimConfig::default()
+        },
+        source,
+    )
+    .unwrap();
+    let id = sim.cells().iter().next().unwrap().id;
+    let inputs = sim.sense_inputs(id).unwrap();
+    let expected = [
+        inputs.scan_value(ScanChannel::Kin),
+        inputs.channel_value(vitagene_genome::Channel::Kin),
+    ];
+    assert_eq!(expected, [Fx::ONE_RAW; 2]);
+    sim.run_ticks(2).unwrap();
+    assert_eq!(&sim.vm_state(id).unwrap().registers[..2], &expected);
+    assert!(sim.audit().balanced);
+}
+
+#[test]
 fn large_population_sense_smoke_is_local_and_deterministic() {
     // 50x50 = 2500 cells in one pass each exercises the local index path
     // without relying on a global scan.
@@ -466,11 +489,18 @@ fn large_population_sense_smoke_is_local_and_deterministic() {
     let sim = build(config, &[PASSIVE_AB], &positions);
     let first = sim.cells().iter().next().unwrap().id;
     let cell = sim.cells().get(first).unwrap();
-    let a = vitagene_scheduler::build_sense_inputs(sim.world(), cell, Tick::ZERO);
-    let b = vitagene_scheduler::build_sense_inputs(sim.world(), cell, Tick::ZERO);
+    let a = sim.sense_inputs(first).unwrap();
+    let b = sim.sense_inputs(first).unwrap();
     for channel in ScanChannel::ALL {
         assert_eq!(a.scan_value(channel), b.scan_value(channel));
     }
-    assert!(a.scan_value(ScanChannel::NonKinNearestDist) > 0);
-    assert_eq!(a.scan_value(ScanChannel::KinStrangerMin), 0);
+    assert!(a.scan_value(ScanChannel::KinNearestDist) > 0);
+    assert_eq!(a.scan_value(ScanChannel::NonKinNearestDist), 0);
+    assert_eq!(a.scan_value(ScanChannel::KinStrangerMin), Fx::ONE_RAW);
+    let fields = vitagene_scheduler::build_field_inputs(sim.world(), cell, Tick::ZERO);
+    assert_eq!(
+        fields.scan_value(ScanChannel::NearestDist),
+        a.scan_value(ScanChannel::NearestDist)
+    );
+    assert_eq!(fields.scan_value(ScanChannel::NonKinNearestDist), 0);
 }

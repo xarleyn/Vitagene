@@ -26,20 +26,12 @@ impl Simulation {
                 kind,
             });
         }
-        let mut field_totals: Vec<FieldTotal> = Vec::with_capacity(FieldChannel::COUNT);
-        for channel in FieldChannel::ALL {
-            let raw = self
-                .world
-                .field_total_raw(channel)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            field_totals.push(FieldTotal {
-                field_id: channel.index() as u16,
-                total: Fx::from_raw(raw),
-            });
-        }
-        let sample =
-            PopulationSample::from_cells(tick, observations).with_field_totals(&field_totals);
-        let metrics = PopulationMetrics::from_sample(&sample);
+        let field_totals = FieldChannel::ALL
+            .into_iter()
+            .map(|channel| (channel.index() as u16, self.world.field_total_raw(channel)))
+            .collect();
+        let metrics =
+            PopulationMetrics::from_cells_with_field_totals_raw(tick, &observations, field_totals);
         self.metrics.record_metrics(&metrics);
         self.last_metrics = Some(metrics);
         self.counters.stats_samples += 1;

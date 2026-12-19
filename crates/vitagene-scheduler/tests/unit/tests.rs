@@ -695,7 +695,7 @@ fn sense_channels_expose_energy_light_biomass_for_promoters() {
     // Direct unit check of channel mapping used by promoters.
     let sim = g0_sim(SimConfig::default());
     let cell = sim.cells().iter().next().unwrap();
-    let inputs = build_sense_inputs(sim.world(), cell, Tick::ZERO);
+    let inputs = sim.sense_inputs(cell.id).unwrap();
     let energy = vitagene_genome::Channel::Energy.as_u8() as usize;
     assert_eq!(
         inputs.channels[energy],
@@ -1501,7 +1501,7 @@ fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
             world.insert_cell(id, pos).unwrap();
         }
         world.insert_cell(cell.id, cell.position).unwrap();
-        let optimized = build_sense_inputs(&world, &cell, Tick(12));
+        let optimized = build_field_inputs(&world, &cell, Tick(12));
         let mut reference = reference_sense_inputs(&world, &cell, Tick(12));
         assert_eq!(
             crate::sim::sense_inputs_for(&world, &cell, Tick(12), crate::Ruleset::Legacy),
@@ -1513,13 +1513,7 @@ fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
         let distance = (i64::from(delta.x.raw()).pow(2) + i64::from(delta.y.raw()).pow(2)).isqrt();
         reference.set_scan(vitagene_genome::ScanChannel::NearestDist, distance as i32);
         reference.set_scan(vitagene_genome::ScanChannel::NearestDir, 15 * 4096);
-        // No surface marker table is supplied, so every neighbor has r = 0 and
-        // is non-kin under the default threshold (VIT-156).
-        reference.set_scan(
-            vitagene_genome::ScanChannel::NonKinNearestDist,
-            distance as i32,
-        );
-        reference.set_scan(vitagene_genome::ScanChannel::NonKinNearestDir, 15 * 4096);
+        // A bare world cannot classify a neighbor as kin or stranger.
         assert_eq!(optimized, reference, "boundary={boundary:?}");
     }
 }

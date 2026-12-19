@@ -182,9 +182,21 @@ pub use replay::{
 };
 pub use runtime::ExecutionRuntime;
 pub use sim::{
-    FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_sense_inputs, cell_mass,
+    FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_field_inputs, cell_mass,
     cell_radius, founder_positions,
 };
+
+/// Compatibility wrapper for bare-world sampling, without kin or bond inputs.
+#[deprecated(
+    note = "use Simulation::sense_inputs for live cells or build_field_inputs for a bare World"
+)]
+pub fn build_sense_inputs(
+    world: &vitagene_world::World,
+    cell: &vitagene_cell::Cell,
+    tick: vitagene_core::Tick,
+) -> vitagene_genevm::SenseInputs {
+    build_field_inputs(world, cell, tick)
+}
 pub use surface::{
     CompatibilityAction, KinProfile, SURFACE_SIMILARITY_ONE_RAW, SurfaceMarkers, marker_fingerprint,
 };

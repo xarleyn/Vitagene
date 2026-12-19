@@ -161,6 +161,38 @@ fn capped_energy_capacity(config: &MetabolismConfig) -> i64 {
     config.max_energy_raw.min(i64::from(i32::MAX))
 }
 
+// Both executors must reserve enough space for a whole quantum before
+// withdrawing any inputs. Catalog validation forbids duplicate outputs.
+fn check_output_capacity(
+    reaction: &ReactionDef,
+    cell: &Cell,
+    env: &dyn EnvironmentExchange,
+    config: &MetabolismConfig,
+) -> Result<(), MetabolicError> {
+    for term in &reaction.outputs {
+        let (current, capacity) = match term.site {
+            FlowSite::Cell => (
+                i64::from(term.resource.cell_raw(cell)),
+                capped_capacity(config, term.resource),
+            ),
+            FlowSite::Local => (
+                env.local_available(term.resource),
+                env.local_capacity_raw(term.resource),
+            ),
+            FlowSite::CellOrLocal => return Err(MetabolicError::UnsupportedReaction(reaction.id)),
+        };
+        let projected = current.checked_add(term.raw_per_quantum);
+        if projected.is_none_or(|raw| raw > capacity) {
+            return Err(MetabolicError::StorageFull {
+                storage: StorageKind::Resource(term.resource),
+                capacity_raw: capacity,
+                stored_raw: projected.unwrap_or(i64::MAX),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn plan_inputs(
     reaction: &ReactionDef,
     cell: &Cell,
@@ -299,23 +331,7 @@ pub fn execute_reaction_quantum(
     }
 
     // 4. Output capacity checks.
-    for term in &reaction.outputs {
-        if !term.site.is_valid_output() {
-            return Err(MetabolicError::UnsupportedReaction(reaction_id));
-        }
-        if term.site == FlowSite::Cell {
-            let capacity = capped_capacity(config, term.resource);
-            let current = i64::from(term.resource.cell_raw(cell));
-            let projected = current + term.raw_per_quantum;
-            if projected > capacity {
-                return Err(MetabolicError::StorageFull {
-                    storage: StorageKind::Resource(term.resource),
-                    capacity_raw: capacity,
-                    stored_raw: projected,
-                });
-            }
-        }
-    }
+    check_output_capacity(reaction, cell, env, config)?;
 
     // 5. Commit: withdraw local inputs first (with rollback if the adapter
     //    rejects a withdrawal), then mutate cell pools/energy/light, then
@@ -803,23 +819,7 @@ fn execute_reaction_compact(
     }
 
     // 4. Output capacity checks.
-    for term in &reaction.outputs {
-        if !term.site.is_valid_output() {
-            return Err(MetabolicError::UnsupportedReaction(reaction_id));
-        }
-        if term.site == FlowSite::Cell {
-            let capacity = capped_capacity(config, term.resource);
-            let current = i64::from(term.resource.cell_raw(cell));
-            let projected = current + term.raw_per_quantum;
-            if projected > capacity {
-                return Err(MetabolicError::StorageFull {
-                    storage: StorageKind::Resource(term.resource),
-                    capacity_raw: capacity,
-                    stored_raw: projected,
-                });
-            }
-        }
-    }
+    check_output_capacity(reaction, cell, env, config)?;
 
     // 5. Commit: withdraw local inputs first (with rollback if the adapter
     //    rejects a withdrawal), then mutate cell pools/energy/light, then

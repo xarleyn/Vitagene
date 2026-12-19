@@ -112,6 +112,14 @@ impl EnvironmentExchange for WorldEnv<'_> {
         }
     }
 
+    fn local_capacity_raw(&self, resource: ResourceKind) -> i64 {
+        match resource {
+            ResourceKind::Nutrients | ResourceKind::Toxin => i64::from(i32::MAX),
+            ResourceKind::Fuel | ResourceKind::Detritus => i64::MAX,
+            ResourceKind::Biomass | ResourceKind::Membrane => 0,
+        }
+    }
+
     fn withdraw_local(&mut self, resource: ResourceKind, amount_raw: i64) -> bool {
         if amount_raw < 0 {
             return false;

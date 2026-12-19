@@ -365,6 +365,39 @@ fn run_all_queries(
 }
 
 #[test]
+fn v2_analytics_omits_only_unrepresentable_field_totals() {
+    let config = SimConfig {
+        nutrients_uniform_raw: i32::MAX,
+        ..populated_config()
+    };
+    let mut harness = Harness::from_sim(Simulation::from_asm(config, DONOR_ASM).unwrap());
+    harness.step(60);
+    let result = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetAnalytics(Box::new(GetAnalyticsQueryV1 {
+            snapshot,
+            from_tick: 0,
+            to_tick: 60,
+            max_samples: 1,
+        }))
+    });
+    let SimV2QueryResultV1::Analytics(view) = result else {
+        panic!("expected Analytics result");
+    };
+    let fields = &view.samples[0].field_totals;
+    assert_eq!(fields.len(), FieldChannel::COUNT - 1);
+    assert!(
+        fields
+            .iter()
+            .all(|f| f.field_id != FieldChannel::Nutrients.index() as u16)
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.field_id == FieldChannel::Toxins.index() as u16 && f.total_q16_16 == 0)
+    );
+}
+
+#[test]
 fn v2_queries_return_canonical_deterministic_results_on_populated_host() {
     let setup = build_populated_world(populated_config());
     let control_setup = build_populated_world(populated_config());
@@ -581,10 +614,7 @@ fn v2_queries_return_canonical_deterministic_results_on_populated_host() {
     assert_eq!(sample.field_totals.len(), FieldChannel::COUNT);
     for (total, channel) in sample.field_totals.iter().zip(FieldChannel::ALL) {
         assert_eq!(total.field_id, channel.index() as u16);
-        let expected = control
-            .world()
-            .field_total_raw(channel)
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let expected = i32::try_from(control.world().field_total_raw(channel)).unwrap();
         assert_eq!(total.total_q16_16, expected);
     }
     assert!(!analytics.truncated);

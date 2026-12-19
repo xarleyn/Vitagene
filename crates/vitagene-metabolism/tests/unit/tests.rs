@@ -1400,6 +1400,39 @@ fn potential_ledger_and_energy_ledger_helpers() {
 }
 
 #[test]
+fn digestion_rejects_overflow_before_withdrawing_local_reactants() {
+    let catalog = new_catalog();
+    let config = MetabolismConfig::default();
+    let intent = ActionIntent::Convert {
+        from: ResourceKind::Detritus.channel(),
+        to: ResourceKind::Nutrients.channel(),
+        amount: raw_q(1),
+    };
+    let cell_before = new_cell();
+    let env_before = TestEnvironment::new()
+        .with_local_q(ResourceKind::Detritus, 1)
+        .with_local_raw(ResourceKind::Nutrients, i64::MAX - q_to_raw(1) + 1);
+    for compact in [false, true] {
+        let mut cell = cell_before.clone();
+        let mut env = env_before.clone();
+        let error = if compact {
+            apply_intent_compact(&mut cell, &intent, &mut env, &catalog, &config).unwrap_err()
+        } else {
+            apply_intent(&mut cell, &intent, &mut env, &catalog, &config).unwrap_err()
+        };
+        assert!(matches!(
+            error,
+            MetabolicError::StorageFull {
+                storage: StorageKind::Resource(ResourceKind::Nutrients),
+                ..
+            }
+        ));
+        assert_eq!(cell, cell_before);
+        assert_eq!(env, env_before);
+    }
+}
+
+#[test]
 fn compact_intent_matches_full_effects_and_state() {
     let catalog = new_catalog();
     let config = MetabolismConfig::default();

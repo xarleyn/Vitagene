@@ -987,6 +987,38 @@ END
 }
 
 #[test]
+fn last_instruction_on_budget_boundary_finishes_in_both_modes() {
+    let budget = VmConfig::default().instructions_per_tick;
+    for ending in ["HALT", "INC R0", "INC R0\n    HALT"] {
+        let prefix = "    LOAD R0, #1\n".repeat((budget - 1) as usize);
+        let genome = assemble(&format!("GENE Test\n{prefix}    {ending}\nEND\n")).unwrap();
+        let mut vm = GeneVm::with_fuel(VmConfig::default(), one(1));
+        let mut stepped = vm.clone();
+        let mut actions = CellActions::new();
+        let mut step_actions = CellActions::new();
+        let inputs = SenseInputs::new();
+        let report = vm.run_tick(&genome, &inputs, &mut actions);
+        let expected = if ending.contains('\n') {
+            StopReason::BudgetExhausted
+        } else {
+            StopReason::AllGenesDone
+        };
+        assert_eq!(report.stop_reason, expected);
+        let mut spent = 0;
+        for index in 1..=budget {
+            let step = stepped.step_instruction(&genome, &inputs, &mut step_actions);
+            assert_eq!(step.tick_finished, index == budget);
+            assert_eq!(step.stop_reason, (index == budget).then_some(expected));
+            spent -= step.fuel_delta;
+        }
+        assert_eq!(spent, report.total_fuel_spent);
+        assert_eq!(vm.state, stepped.state);
+        assert_eq!(vm.trace, stepped.trace);
+        assert_eq!(actions, step_actions);
+    }
+}
+
+#[test]
 fn breakpoints_pause_resume_and_do_not_change_results() {
     let genome = assemble(DOC_PROGRAM).unwrap();
     let inputs = SenseInputs::new()
@@ -1008,6 +1040,11 @@ fn breakpoints_pause_resume_and_do_not_change_results() {
     assert_eq!(partial.stop_reason, StopReason::Breakpoint);
     assert_eq!(partial.tick, 1);
     assert_eq!(partial.executed_instructions, 3);
+    assert_eq!(partial.total_fuel_spent, one(1000) - partial.fuel_remaining);
+    assert_eq!(
+        partial.total_fuel_spent,
+        partial.expression_fuel_spent + partial.instruction_fuel_spent
+    );
     assert_eq!(partial.genes_activated, vec![0]);
     assert!(vm.is_tick_in_progress());
     assert!(!vm.state.halted);
@@ -1019,6 +1056,7 @@ fn breakpoints_pause_resume_and_do_not_change_results() {
     let again = vm.run_tick(&genome, &inputs, &mut actions);
     assert_eq!(again.stop_reason, StopReason::Breakpoint);
     assert_eq!(again.executed_instructions, 3);
+    assert_eq!(again, partial);
 
     // Single-step executes exactly one instruction (the CMP at ip 3).
     let step = vm.step_instruction(&genome, &inputs, &mut actions);
@@ -1272,6 +1310,20 @@ fn action_buffer_is_bounded() {
     assert_eq!(report.actions_emitted, 2);
     assert_eq!(actions.len(), 2);
     assert_eq!(actions.limit(), 2);
+    assert_eq!(
+        vm.trace
+            .iter()
+            .filter_map(|event| event.action)
+            .collect::<Vec<_>>(),
+        actions.as_slice()
+    );
+    let mut stepped = GeneVm::with_fuel(vm.config.clone(), one(100));
+    let mut queued = CellActions::new();
+    for i in 0..4 {
+        let step = stepped.step_instruction(&genome, &SenseInputs::new(), &mut queued);
+        assert_eq!(step.action, actions.get(i).copied());
+    }
+    assert_eq!(queued, actions);
     // A third push is rejected until cleared.
     assert!(!actions.push(ActionIntent::Divide));
     assert_eq!(actions.len(), 2);

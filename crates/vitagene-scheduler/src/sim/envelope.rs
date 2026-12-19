@@ -110,9 +110,9 @@ impl Simulation {
                     cell.phenotype_maintained = true;
                 }
                 if paid_raw > 0 {
+                    self.careers
+                        .phenotype_maintenance(id, paid_env_raw, paid_raw);
                     if paid_env_raw > 0 {
-                        self.careers
-                            .record(id, |c| credit(&mut c.envelope_raw, paid_env_raw));
                         self.counters.envelope_maint_paid_raw = self
                             .counters
                             .envelope_maint_paid_raw

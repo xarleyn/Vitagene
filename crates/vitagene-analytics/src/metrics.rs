@@ -67,7 +67,9 @@ pub struct PopulationMetrics {
     pub effective_genomes: Option<Fx>,
     /// Optional per-organism size statistics, `None` when empty.
     pub organism_sizes: Option<OrganismSizeStats>,
-    /// Canonical field totals (sorted by field identifier, duplicates merged).
+    /// Exact whole-world field sums in raw units with 16 fractional bits.
+    pub field_totals_raw: BTreeMap<u16, i64>,
+    /// Legacy Q16.16 projection. Fields outside the i32 range are absent.
     pub field_totals: Vec<FieldTotal>,
 }
 
@@ -101,6 +103,29 @@ impl PopulationMetrics {
     }
 
     fn from_parts(tick: Tick, cells: &[CellObservation], field_totals: Vec<FieldTotal>) -> Self {
+        let totals = field_totals
+            .into_iter()
+            .map(|field| (field.field_id, i64::from(field.total.raw())))
+            .collect();
+        Self::from_cells_with_field_totals_raw(tick, cells, totals)
+    }
+
+    /// Computes metrics from a world whose sums may exceed one field cell's
+    /// Q16.16 range. Only representable values enter the legacy projection.
+    pub fn from_cells_with_field_totals_raw(
+        tick: Tick,
+        cells: &[CellObservation],
+        field_totals_raw: BTreeMap<u16, i64>,
+    ) -> Self {
+        let field_totals = field_totals_raw
+            .iter()
+            .filter_map(|(&field_id, &raw)| {
+                Some(FieldTotal {
+                    field_id,
+                    total: Fx::from_raw(i32::try_from(raw).ok()?),
+                })
+            })
+            .collect();
         if cells.is_empty() {
             return Self {
                 tick,
@@ -119,6 +144,7 @@ impl PopulationMetrics {
                 shannon_entropy: None,
                 effective_genomes: None,
                 organism_sizes: None,
+                field_totals_raw,
                 field_totals,
             };
         }
@@ -209,6 +235,7 @@ impl PopulationMetrics {
             shannon_entropy,
             effective_genomes,
             organism_sizes,
+            field_totals_raw,
             field_totals,
         }
     }

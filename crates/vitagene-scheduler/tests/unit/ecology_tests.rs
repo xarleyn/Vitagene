@@ -1,6 +1,6 @@
 use crate::host::{HOST_BRANCH_ID, HOST_WORLD_ID, REFERENCE_GENOMES};
 use crate::*;
-use vitagene_core::{Fx, Tick, Vec2};
+use vitagene_core::{Fx, Vec2};
 use vitagene_genome::{ScanChannel, assemble};
 use vitagene_protocol::sim::FrameCellV1;
 
@@ -112,9 +112,7 @@ fn nearest_uses_wrapped_displacement_and_id_ties() {
     let first = sim
         .spawn_cell_at(genome, Vec2::new(Fx::ONE, Fx::ONE))
         .unwrap();
-    let scan = |sim: &Simulation| {
-        build_sense_inputs(sim.world(), sim.cells().get(first).unwrap(), Tick::ZERO)
-    };
+    let scan = |sim: &Simulation| sim.sense_inputs(first).unwrap();
     assert_eq!(scan(&sim).scan_value(ScanChannel::NearestDist), 0);
     sim.spawn_cell_at(genome, Vec2::new(Fx::from_int(31), Fx::ONE))
         .unwrap();

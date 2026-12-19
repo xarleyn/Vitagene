@@ -397,8 +397,7 @@ fn emit_writes_signal_field_and_receive_populates_vm_slots() {
         sim.world().get_field(FieldChannel::Signal, fx, fy).raw(),
         65_536
     );
-    let cell = sim.cells().get(id).unwrap().clone();
-    let inputs = build_sense_inputs(sim.world(), &cell, sim.tick());
+    let inputs = sim.sense_inputs(id).unwrap();
     assert_eq!(inputs.received_signals, [65_536; 16]);
 
     // A RECEIVE genome on the next VM tick reads the local Signal sample.

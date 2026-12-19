@@ -72,7 +72,7 @@ pub struct StepOutcome {
     pub opcode: Option<Opcode>,
     /// Register write performed by the instruction, if any.
     pub reg_write: Option<(u8, i32)>,
-    /// Action intent emitted by the instruction, if any.
+    /// Intent accepted into the tick's action buffer, if any.
     pub action: Option<ActionIntent>,
     /// Total fuel spent during this step (negative or zero; includes any
     /// gene activation cost paid in this step).

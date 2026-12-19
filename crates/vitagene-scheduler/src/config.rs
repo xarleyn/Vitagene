@@ -1379,6 +1379,9 @@ impl SimConfig {
         self.combat.validate()?;
         if self.cell.initial_energy_raw < 0
             || self.cell.maintenance_cost_raw < 0
+            || self.cell.replication_copy_base_cost_raw < 0
+            || self.cell.replication_copy_cost_per_instruction_raw < 0
+            || self.cell.repair_cost_per_unit_raw < 0
             || self.cell.division_cost_raw < 0
             || self.cell.min_daughter_energy_raw < 0
             || self.cell.default_radius_raw <= 0

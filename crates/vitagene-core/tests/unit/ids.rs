@@ -56,6 +56,20 @@ fn tick_schedule_matches_default_frequencies() {
 }
 
 #[test]
+fn tick_schedule_counts_all_rates_without_accumulating_phase_error() {
+    for rate in 1..=60 {
+        let mut count = 0;
+        for tick in 1..=180 {
+            count += u64::from(Tick(tick).is_due(rate, 60));
+            assert_eq!(count, tick * u64::from(rate) / 60);
+        }
+    }
+    for tick in (u64::MAX - 60)..=u64::MAX {
+        assert_eq!(Tick(tick).is_due(29, 60), Tick(tick - 60).is_due(29, 60));
+    }
+}
+
+#[test]
 fn ids_are_ordered_and_distinct_types() {
     assert!(CellId(1) < CellId(2));
     assert_eq!(CellId::new(7).raw(), 7);

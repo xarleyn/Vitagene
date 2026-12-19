@@ -8,7 +8,8 @@ use crate::resource::ResourceKind;
 ///
 /// Implementations must treat matter withdrawals atomically: [`withdraw_local`]
 /// either removes exactly `amount_raw` or removes nothing and returns `false`.
-/// Deposits must accept any non-negative amount. `Light` is a non-material
+/// Deposits must accept the full amount within the declared capacity.
+/// `Light` is a non-material
 /// external energy source reported separately as Q16.16 `[0, 1]`.
 pub trait EnvironmentExchange {
     /// Local light intensity `I` in Q16.16 (1.0 = `65_536`).
@@ -16,6 +17,12 @@ pub trait EnvironmentExchange {
 
     /// Matter of `resource` locally available in the environment (raw Q16.16 q).
     fn local_available(&self, resource: ResourceKind) -> i64;
+
+    /// Maximum amount storable at this site. Backends with narrow field
+    /// values or unavailable pools must override the default i64 limit.
+    fn local_capacity_raw(&self, _resource: ResourceKind) -> i64 {
+        i64::MAX
+    }
 
     /// Atomically withdraws `amount_raw` of `resource`; returns `true` on
     /// success and `false` (no change) if unavailable.

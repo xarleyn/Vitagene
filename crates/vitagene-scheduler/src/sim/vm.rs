@@ -43,7 +43,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 self.config.mechanics.kin_relatedness_threshold_q16,
-                Some(&profile_table),
+                Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
@@ -413,7 +413,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 self.config.mechanics.kin_relatedness_threshold_q16,
-                Some(&profile_table),
+                Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
             );
             let mut vm = self

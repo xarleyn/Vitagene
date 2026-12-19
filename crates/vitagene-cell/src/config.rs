@@ -104,17 +104,21 @@ impl CellConfig {
     }
 
     /// Copying cost `C_rep = base + per_instruction * L` in raw energy.
+    /// The scheduler rejects negative prices. Clamp individual prices for
+    /// standalone callers so copying can never credit energy.
     pub fn replication_copy_cost_raw(&self, genome_len_instructions: u32) -> i64 {
-        self.replication_copy_base_cost_raw as i64
-            + self.replication_copy_cost_per_instruction_raw as i64 * genome_len_instructions as i64
+        i64::from(self.replication_copy_base_cost_raw.max(0))
+            + i64::from(self.replication_copy_cost_per_instruction_raw.max(0))
+                * i64::from(genome_len_instructions)
     }
 
     /// Energy required to start replication of a genome of length `L`:
     /// `max(replication_min_energy, C_rep + division_cost + 2 * min_daughter)`.
     pub fn replication_required_energy_raw(&self, genome_len_instructions: u32) -> i64 {
         let copy = self.replication_copy_cost_raw(genome_len_instructions);
-        let long_genome_min =
-            copy + self.division_cost_raw as i64 + 2 * self.min_daughter_energy_raw as i64;
+        let long_genome_min = copy
+            .saturating_add(i64::from(self.division_cost_raw.max(0)))
+            .saturating_add(2 * i64::from(self.min_daughter_energy_raw.max(0)));
         (self.replication_min_energy_raw as i64).max(long_genome_min)
     }
 

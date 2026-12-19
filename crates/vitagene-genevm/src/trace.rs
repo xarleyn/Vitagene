@@ -24,7 +24,7 @@ pub struct TraceEvent {
     pub reg_write: Option<(u8, i32)>,
     /// Fuel deducted for the instruction (negative or zero).
     pub fuel_delta: i32,
-    /// Action intent emitted by this instruction, if any.
+    /// Intent accepted into the tick's action buffer, if any.
     pub action: Option<ActionIntent>,
     /// True when the instruction caused a fault (unknown opcode/bad operand).
     pub fault: bool,
