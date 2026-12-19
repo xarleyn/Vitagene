@@ -83,6 +83,7 @@ internal static class ScientificCorpusChecker
         public string? Binary { get; private set; }
         public string? Root { get; private set; }
         public bool Update { get; private set; }
+        public bool DryRun { get; private set; }
         public bool SelfTest { get; private set; }
         public bool ShowHelp { get; private set; }
 
@@ -102,6 +103,9 @@ internal static class ScientificCorpusChecker
                     case "--update":
                         options.Update = true;
                         break;
+                    case "--dry-run":
+                        options.DryRun = true;
+                        break;
                     case "--self-test":
                         options.SelfTest = true;
                         break;
@@ -116,6 +120,10 @@ internal static class ScientificCorpusChecker
             if (options.Update && options.SelfTest)
             {
                 throw new ArgumentException("--update and --self-test cannot be combined");
+            }
+            if (options.DryRun && !options.Update)
+            {
+                throw new ArgumentException("--dry-run requires --update");
             }
             return options;
         }
@@ -267,9 +275,10 @@ internal static class ScientificCorpusChecker
             var started = Stopwatch.StartNew();
             if (options.Update)
             {
-                var result = UpdateCorpus(root, binary);
+                var result = UpdateCorpus(root, binary, options.DryRun);
+                var mode = options.DryRun ? "dry-run (no files written)" : "complete";
                 Console.WriteLine(
-                    $"scientific-corpus: update complete: {result.Cases} cases, {result.Artifacts} artifacts " +
+                    $"scientific-corpus: update {mode}: {result.Cases} cases, {result.Artifacts} artifacts " +
                     $"(added {result.Added}, changed {result.Changed}, unchanged {result.Unchanged}, removed {result.Removed}; " +
                     $"corpus.json {(result.CorpusChanged ? "updated" : "unchanged")}, " +
                     $"hashes.blake3 {(result.HashesChanged ? "updated" : "unchanged")}; {started.ElapsedMilliseconds} ms)");
@@ -332,6 +341,8 @@ internal static class ScientificCorpusChecker
               --root <path>    repository root (default: nearest parent with rust-toolchain.toml)
               --update         explicit maintainer mode: run all cases, then atomically rewrite
                                goldens, hashes.blake3 and corpus.json; refused in CI
+              --dry-run        with --update: run all cases and print the change summary without
+                               writing any files
               --self-test      run checker unit self-tests (BLAKE3 vectors, normalization, diffing)
               --help, -h       show this help
 
@@ -489,7 +500,7 @@ internal static class ScientificCorpusChecker
         }
     }
 
-    private static UpdateResult UpdateCorpus(string root, string binary)
+    private static UpdateResult UpdateCorpus(string root, string binary, bool dryRun)
     {
         var corpusRoot = Path.Combine(root, "tests", "scientific-corpus");
         var corpus = LoadCorpusDefinitions(root, corpusRoot, forUpdate: true);
@@ -568,6 +579,20 @@ internal static class ScientificCorpusChecker
             if (hashesChanged)
             {
                 changes.Add("index updated: tests/scientific-corpus/hashes.blake3");
+            }
+
+            if (dryRun)
+            {
+                return new UpdateResult(
+                    corpus.Cases.Count,
+                    newGoldenFiles.Count,
+                    added,
+                    changed,
+                    unchanged,
+                    removed,
+                    changes,
+                    corpusChanged,
+                    hashesChanged);
             }
 
             // Prepare the complete replacement tree before touching the live goldens/index.
@@ -3032,6 +3057,39 @@ internal static class ScientificCorpusChecker
             if (!rejectedArgs)
             {
                 throw new Exception("reserved arg --seed was accepted in extra args");
+            }
+            checks++;
+
+            var partialUpdateRejected = false;
+            try
+            {
+                Options.Parse(["--update", "--case", "dark_starvation_extinction"]);
+            }
+            catch (ArgumentException)
+            {
+                partialUpdateRejected = true;
+            }
+            if (!partialUpdateRejected)
+            {
+                throw new Exception("partial --update option was accepted");
+            }
+            var dryRunWithoutUpdateRejected = false;
+            try
+            {
+                Options.Parse(["--dry-run"]);
+            }
+            catch (ArgumentException)
+            {
+                dryRunWithoutUpdateRejected = true;
+            }
+            if (!dryRunWithoutUpdateRejected)
+            {
+                throw new Exception("--dry-run without --update was accepted");
+            }
+            var dryRunUpdate = Options.Parse(["--update", "--dry-run"]);
+            if (!dryRunUpdate.Update || !dryRunUpdate.DryRun)
+            {
+                throw new Exception("--update --dry-run did not parse");
             }
             checks++;
 
