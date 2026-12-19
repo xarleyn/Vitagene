@@ -17,6 +17,7 @@ fn tooltips_are_localized_non_color_and_trigger_on_hover_or_focus() {
 
     for id in [
         "open-help",
+        "viewport-controls",
         "toggle-onboarding",
         "open-command-palette",
         "open-settings",

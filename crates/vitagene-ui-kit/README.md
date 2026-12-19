@@ -88,7 +88,8 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
   (`anchored()`/`deferred()`, `on_mouse_down_out`, Esc, возврат фокуса на
   триггер, `aria_expanded`). Builder: `.content(...)`, `.open(bool)`,
   `.on_toggle(...)`, `.on_dismiss(...)`, `.trigger_content(...)`,
-  `.panel_label(...)`.
+  `.panel_label(...)`, `.focus_handle(FocusHandle)` (интеграция с
+  детерминированным tab-порядком/фокус-регистром хоста).
 - `FilterDropdown::new(id, label)` — композитный фильтр `Filters (N)` поверх
   `Popover`: `.active_count(n)`, `.content(...)`, `.on_reset(...)`,
   `.reset_label(...)`, `.open(...)`, `.on_toggle(...)`, `.on_dismiss(...)`.

@@ -7,9 +7,18 @@ impl Render for DesktopRuntime {
             Rc::clone(&self.a11y_focus),
             self.ui.overlay != Overlay::None || self.pending_close_prompt.is_some(),
         );
+        self.viewport_controls_guide_focus = Some(a11y_ui::a11y_focus_handle(
+            cx,
+            "viewport-controls-open-guide",
+            a11y_ui::ControlKind::Button,
+        ));
         self.sync_a11y_overlay_focus(window, cx);
         self.bind_main_window(window, cx);
         self.publish_runtime_global(cx);
+        if self.ui.overlay != Overlay::None && self.viewport_controls_open {
+            self.viewport_controls_open = false;
+        }
+        self.viewport_controls_dismissed_pointer = false;
         let reduced_motion = self.ui.visual.reduced_motion;
         self.shared
             .borrow_mut()

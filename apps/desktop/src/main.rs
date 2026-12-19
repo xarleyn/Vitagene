@@ -1081,6 +1081,14 @@ struct DesktopRuntime {
     /// UI-local navigation state (VIT-120): minimap density, jump/follow
     /// target and transient navigation notices.
     navigation: NavigationState,
+    /// UI-local transient viewport controls popover state (VIT-193); never
+    /// persisted to the session or world.
+    viewport_controls_open: bool,
+    /// One-shot guard so the outside click that dismisses the controls
+    /// popover returns focus to its trigger instead of the viewport canvas.
+    viewport_controls_dismissed_pointer: bool,
+    /// Focus handle of the popover's Open GUIDE button (UI-local).
+    viewport_controls_guide_focus: Option<FocusHandle>,
     /// Detached Genome Editor window slot and lifecycle state (VIT-134).
     detached: DetachedPanels,
     /// Main window handle (if open); the runtime outlives it via the global.

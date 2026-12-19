@@ -81,6 +81,7 @@ pub struct Popover {
     panel_label: Option<SharedString>,
     content: Option<AnyElement>,
     open: bool,
+    focus_handle: Option<FocusHandle>,
     on_toggle: Option<PopoverCallback>,
     on_dismiss: Option<PopoverCallback>,
 }
@@ -99,9 +100,20 @@ impl Popover {
             panel_label: None,
             content: None,
             open: false,
+            focus_handle: None,
             on_toggle: None,
             on_dismiss: None,
         }
+    }
+
+    /// Supply the focus handle tracked by the trigger button.
+    ///
+    /// Use this when integrating with a host focus registry or deterministic
+    /// tab order. Without it GPUI allocates and persists a handle derived from
+    /// the element id; a supplied handle keeps its tab-stop/tab-index state.
+    pub fn focus_handle(mut self, focus_handle: FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle);
+        self
     }
 
     /// Override the trigger's visible contents (for example label + badge).
@@ -153,6 +165,7 @@ impl RenderOnce for Popover {
             panel_label,
             content,
             open,
+            focus_handle,
             on_toggle,
             on_dismiss,
         } = self;
@@ -169,7 +182,7 @@ impl RenderOnce for Popover {
         let (trigger_focus, panel_focus) = {
             let state_ref = state.read(cx);
             (
-                state_ref.trigger_focus.clone(),
+                focus_handle.unwrap_or_else(|| state_ref.trigger_focus.clone()),
                 state_ref.panel_focus.clone(),
             )
         };

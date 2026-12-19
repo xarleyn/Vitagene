@@ -531,6 +531,12 @@ pub fn build_palette_entries(
             PaletteAction::OpenHelp,
         ),
         (
+            "settings.controls",
+            "palette.action.controls",
+            None,
+            PaletteAction::OpenHelp,
+        ),
+        (
             "settings.toggle_onboarding",
             "palette.action.toggle_onboarding",
             None,
@@ -889,6 +895,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
             "palette.action.open_leaderboard_detail",
         ],
         "settings.help" => &["palette.action.open_help"],
+        "settings.controls" => &["palette.action.controls"],
         "settings.toggle_onboarding" => &["palette.action.toggle_onboarding"],
         "settings.reset_layout" => &["palette.action.reset_layout"],
         "settings.reset_onboarding" => &["palette.action.reset_onboarding"],

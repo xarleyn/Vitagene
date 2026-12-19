@@ -109,6 +109,7 @@ impl A11yRegion {
 fn region_for_key(key: &str) -> A11yRegion {
     match key {
         "viewport" | "minimap-map" | "resync-banner" => A11yRegion::Viewport,
+        k if k.starts_with("viewport-") => A11yRegion::Viewport,
         "inspector-resize-handle" | "timeline-resize-handle" => A11yRegion::Timeline,
         k if k.starts_with("rail-") => A11yRegion::LeftRail,
         k if k.starts_with("topbar-")

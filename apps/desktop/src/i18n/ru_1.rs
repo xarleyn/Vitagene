@@ -673,4 +673,44 @@ pub(super) const RU_1: &[(&str, &str)] = &[
         "onboarding.game.environment.body",
         "Настройте слои полей или откройте Interventions, чтобы просмотреть предложенные изменения.",
     ),
+    // Кнопка и поповер «Управление» вьюпорта (VIT-193).
+    ("controls.button", "Управление"),
+    ("controls.panel_label", "Управление"),
+    ("controls.panel_title", "УПРАВЛЕНИЕ"),
+    ("controls.section.mouse", "МЫШЬ"),
+    (
+        "controls.mouse.select",
+        "Клик — выбрать клетку · Ctrl+клик — снять выбор",
+    ),
+    (
+        "controls.mouse.pan_zoom",
+        "Перетаскивание — панорама · Колесо — масштаб к курсору (Ctrl+колесо — точный)",
+    ),
+    (
+        "controls.mouse.space_pan",
+        "Space+перетаскивание / средняя кнопка — панорама",
+    ),
+    ("controls.section.keyboard", "КЛАВИАТУРА"),
+    (
+        "controls.keyboard.time",
+        "Space — пуск / пауза · Шаг в таймлайне — один тик",
+    ),
+    (
+        "controls.keyboard.view",
+        "F — фокус на выбранной · Home — вписать мир · 0 — сброс масштаба · Esc — снять выбор",
+    ),
+    (
+        "controls.keyboard.focus",
+        "Tab — следующий фокус · Стрелки — панорама · Ctrl+Shift+P — команды · F1 — ОБУЧЕНИЕ",
+    ),
+    (
+        "controls.keyboard.dev_mode",
+        "F3 — переключить режим разработчика",
+    ),
+    ("controls.open_guide", "Открыть ОБУЧЕНИЕ (F1)"),
+    (
+        "controls.open_guide_hint",
+        "Закрыть подсказки управления и открыть полное ОБУЧЕНИЕ",
+    ),
+    ("palette.action.controls", "Управление / горячие клавиши"),
 ];

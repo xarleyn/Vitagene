@@ -1,5 +1,27 @@
 #[allow(unused_imports)]
 use crate::*;
+use vitagene_ui_kit::Popover;
+
+fn controls_group(lang: Language, title_key: &str, rows: &[&str]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(MUTED))
+                .child(tr(lang, title_key)),
+        )
+        .children(rows.iter().map(|key| {
+            div()
+                .text_xs()
+                .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
+                .text_color(rgb(TEXT))
+                .child(tr(lang, key))
+        }))
+}
 
 impl DesktopRuntime {
     // ----------------------------------------------------------------------
@@ -496,18 +518,107 @@ impl DesktopRuntime {
             top_right = top_right.child(self.minimap_panel(cx));
         }
 
-        let bottom_left = Self::overlay_chip()
+        let controls_label = tr(lang, "controls.button");
+        let controls_open = self.viewport_controls_open;
+        let controls_trigger_focus = a11y_ui::a11y_focus_handle(
+            cx,
+            "viewport-controls-trigger",
+            a11y_ui::ControlKind::Button,
+        );
+        let entity_toggle = cx.entity();
+        let entity_dismiss = cx.entity();
+        let mut controls_popover = Popover::new("viewport-controls", controls_label.clone())
+            .focus_handle(controls_trigger_focus)
+            .trigger_content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child("?"),
+                    )
+                    .child(div().text_color(rgb(TEXT)).child(controls_label.clone()))
+                    .child(if controls_open { "▴" } else { "▾" }),
+            )
+            .open(controls_open)
+            .on_toggle(move |_window, app| {
+                entity_toggle.update(app, |this, cx| {
+                    this.set_viewport_controls_open(!controls_open, cx);
+                });
+            })
+            .on_dismiss(move |_window, app| {
+                entity_dismiss.update(app, |this, cx| {
+                    this.dismiss_viewport_controls_from_pointer(cx);
+                });
+            });
+        if controls_open {
+            let panel_label = tr(lang, "controls.panel_label");
+            let full_controls_hint = format!(
+                "{} {}",
+                tr(lang, "viewport.controls_mouse"),
+                tr(lang, "viewport.controls_keys")
+            );
+            let mouse_rows = [
+                "controls.mouse.select",
+                "controls.mouse.pan_zoom",
+                "controls.mouse.space_pan",
+            ];
+            let keyboard_rows = [
+                "controls.keyboard.time",
+                "controls.keyboard.view",
+                "controls.keyboard.focus",
+                "controls.keyboard.dev_mode",
+            ];
+            let controls_content = div()
+                .id("viewport-controls-content")
+                .debug_selector(|| "viewport-controls-content".into())
+                .role(gpui::Role::Group)
+                .aria_label(panel_label.clone())
+                .aria_description(full_controls_hint)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .w(px(metrics.scaled(360.0)))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(CYAN))
+                        .child(tr(lang, "controls.panel_title")),
+                )
+                .child(controls_group(lang, "controls.section.mouse", &mouse_rows))
+                .child(controls_group(
+                    lang,
+                    "controls.section.keyboard",
+                    &keyboard_rows,
+                ))
+                .child(Self::compact_button_with_hint(
+                    "viewport-controls-open-guide",
+                    tr(lang, "controls.open_guide"),
+                    tr(lang, "controls.open_guide_hint"),
+                    false,
+                    CYAN,
+                    cx,
+                    |this, _window, cx| this.open_help_from_controls(cx),
+                ));
+            controls_popover = controls_popover
+                .panel_label(panel_label)
+                .content(controls_content);
+        }
+        let controls_corner = div()
+            .id("viewport-controls-anchor")
+            .debug_selector(|| "viewport-controls-anchor".into())
             .absolute()
             .left(px(inset))
             .bottom(px(inset))
-            .max_w(px(metrics.scaled(820.0)))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .text_xs()
-            .text_color(rgb(MUTED))
-            .child(tr(lang, "viewport.controls_mouse"))
-            .child(tr(lang, "viewport.controls_keys"));
+            .child(controls_popover);
+        let controls_corner = attach_tooltip(
+            controls_corner,
+            tooltips::button_tooltip(lang, "viewport-controls"),
+        );
 
         let hover_text = if !hud.has_frame {
             tr(
@@ -610,6 +721,7 @@ impl DesktopRuntime {
             .overflow_hidden()
             .bg(rgb(VIEWPORT_BG))
             .cursor(CursorStyle::Crosshair)
+            .capture_any_mouse_down(cx.listener(Self::on_viewport_capture_mouse_down))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(Self::on_viewport_mouse_down_left),
@@ -643,7 +755,7 @@ impl DesktopRuntime {
         }
         let viewport = viewport
             .child(top_right)
-            .child(bottom_left)
+            .child(controls_corner)
             .child(bottom_right)
             .children(banner);
         a11y_ui::a11y_style_control(

@@ -5,6 +5,7 @@ use crate::*;
 use gpui::{Keystroke, Modifiers, TestApp, TestAppWindow};
 
 use crate::command_palette::PaletteAction;
+use crate::i18n::{Language, tr};
 use crate::ui_session::{FocusRegion, InspectorSection, Overlay};
 
 fn open_help_desktop() -> (TestApp, TestAppWindow<VitageneDesktop>) {
@@ -94,6 +95,47 @@ fn help_overlay_documents_f3_dev_mode_and_about_gpui_version() {
         cx.notify();
     });
     window.draw();
+    close_help_desktop(&mut app, window);
+}
+
+#[test]
+fn help_overlay_is_reachable_from_controls_and_keeps_full_shortcut_reference() {
+    let (mut app, mut window) = open_help_desktop();
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        view.set_viewport_controls_open(true, cx);
+        assert!(view.viewport_controls_open);
+        view.open_help_from_controls(cx);
+        assert!(
+            !view.viewport_controls_open,
+            "opening GUIDE closes the controls popover"
+        );
+        assert_eq!(view.ui.overlay, Overlay::Help);
+        for language in Language::ALL {
+            for key in [
+                "viewport.controls_mouse",
+                "viewport.controls_keys",
+                "controls.open_guide",
+                "controls.panel_label",
+            ] {
+                let text = tr(language, key);
+                assert!(!text.contains("⟦missing:"), "{key}");
+                assert!(!text.contains("⟦EN fallback:"), "{key}");
+            }
+        }
+        // F1 still opens HELP while the transient controls state is set.
+        send_help_key(view, window, cx, "escape");
+        assert_eq!(view.ui.overlay, Overlay::None);
+        view.set_viewport_controls_open(true, cx);
+        send_help_key(view, window, cx, "f1");
+        assert_eq!(view.ui.overlay, Overlay::Help);
+        assert!(!view.viewport_controls_open);
+    });
+    window.draw();
+    window.update(|view, window, cx| {
+        send_help_key(view, window, cx, "escape");
+        assert_eq!(view.ui.overlay, Overlay::None);
+    });
     close_help_desktop(&mut app, window);
 }
 

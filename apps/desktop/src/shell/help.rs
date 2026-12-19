@@ -3,12 +3,14 @@ use crate::*;
 
 impl DesktopRuntime {
     pub(crate) fn open_help(&mut self, cx: &mut Context<Self>) {
+        self.viewport_controls_open = false;
         self.ui.help.clear();
         self.ui.open_overlay(Overlay::Help);
         cx.notify();
     }
 
     pub(crate) fn toggle_help(&mut self, cx: &mut Context<Self>) {
+        self.viewport_controls_open = false;
         if self.ui.overlay == Overlay::Help {
             self.ui.close_overlay();
         } else {
@@ -90,6 +92,12 @@ impl DesktopRuntime {
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "viewport.controls_mouse")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "viewport.controls_keys")),
             )
             .child(div().flex().flex_col().children(shortcut_rows));
 

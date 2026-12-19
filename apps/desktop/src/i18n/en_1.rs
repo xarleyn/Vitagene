@@ -668,4 +668,38 @@ pub(super) const EN_1: &[(&str, &str)] = &[
         "onboarding.game.environment.body",
         "Adjust field layers or open Interventions to review proposed changes.",
     ),
+    // Viewport Controls button + popover (VIT-193).
+    ("controls.button", "Controls"),
+    ("controls.panel_label", "Controls"),
+    ("controls.panel_title", "CONTROLS"),
+    ("controls.section.mouse", "MOUSE"),
+    (
+        "controls.mouse.select",
+        "Click — select cell · Ctrl+click — deselect",
+    ),
+    (
+        "controls.mouse.pan_zoom",
+        "Drag — pan · Wheel — zoom to cursor (Ctrl+wheel — fine zoom)",
+    ),
+    ("controls.mouse.space_pan", "Space+drag / middle drag — pan"),
+    ("controls.section.keyboard", "KEYBOARD"),
+    (
+        "controls.keyboard.time",
+        "Space — play / pause · Step in the timeline — one tick",
+    ),
+    (
+        "controls.keyboard.view",
+        "F — focus selection · Home — fit world · 0 — reset zoom · Esc — clear selection",
+    ),
+    (
+        "controls.keyboard.focus",
+        "Tab — focus next · Arrows — pan · Ctrl+Shift+P — commands · F1 — GUIDE",
+    ),
+    ("controls.keyboard.dev_mode", "F3 — toggle Dev Mode"),
+    ("controls.open_guide", "Open GUIDE (F1)"),
+    (
+        "controls.open_guide_hint",
+        "Close controls help and open the full GUIDE overlay",
+    ),
+    ("palette.action.controls", "Controls / shortcuts"),
 ];

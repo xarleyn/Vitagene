@@ -35,6 +35,7 @@ impl TooltipSpec {
 pub fn button_tooltip(lang: Language, id: &str) -> String {
     let key = match id {
         "open-help" => "tooltip.btn.help",
+        "viewport-controls" => "tooltip.btn.controls",
         "toggle-onboarding" | "open-guide" => "tooltip.btn.guide",
         "open-command-palette" => "tooltip.btn.palette",
         "open-settings" => "tooltip.btn.settings",

@@ -109,6 +109,11 @@ fn ru_smoke_prose_and_render_labels_are_localized() {
         "onboarding.game.control.body",
         "help.shortcut.dev_mode",
         "help.about.gpui",
+        "controls.button",
+        "controls.mouse.select",
+        "controls.keyboard.view",
+        "controls.open_guide",
+        "palette.action.controls",
     ];
     for key in prose_keys {
         let en = tr(Language::En, key);

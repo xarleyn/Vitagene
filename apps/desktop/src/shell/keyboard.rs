@@ -38,6 +38,43 @@ impl DesktopRuntime {
         // focused inside Genome Lab). Only the command palette global shortcut
         // stays reachable from a focused editor text field.
         if !root_focused && focused_shell.is_none() {
+            // The viewport Controls popover owns its own focus handles (kit
+            // Popover). Keep F1/F3 and Tab usable while it is open, and do not
+            // let viewport gameplay hooks fire from that floating layer.
+            if self.viewport_controls_open && self.ui.overlay == Overlay::None {
+                if !modifiers.control && !modifiers.alt && !modifiers.platform {
+                    if key == "f1" {
+                        self.open_help_from_controls(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key == "f3" {
+                        self.toggle_dev_mode(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key == "tab" {
+                        if !modifiers.shift
+                            && let Some(handle) = self.viewport_controls_guide_focus.clone()
+                        {
+                            window.focus(&handle, cx);
+                        } else if modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key == "escape" {
+                        self.set_viewport_controls_open(false, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                return;
+            }
             if self.lab_editor_focused(window, cx)
                 && modifiers.control
                 && !modifiers.alt

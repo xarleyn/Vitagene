@@ -61,6 +61,8 @@ impl DesktopRuntime {
         self.shared.borrow_mut().color_mode = self.color_mode;
         self.drag = None;
         self.panel_drag = None;
+        self.viewport_controls_open = false;
+        self.viewport_controls_dismissed_pointer = false;
         self.sync_leaderboard_language(cx);
         self.sync_ui_session_file();
         cx.notify();
@@ -78,8 +80,26 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.viewport_controls_open = false;
         self.ui.open_overlay(Overlay::Settings);
         cx.notify();
+    }
+
+    pub(crate) fn set_viewport_controls_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.viewport_controls_open != open {
+            self.viewport_controls_open = open;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_help_from_controls(&mut self, cx: &mut Context<Self>) {
+        self.viewport_controls_open = false;
+        self.open_help(cx);
+    }
+
+    pub(crate) fn dismiss_viewport_controls_from_pointer(&mut self, cx: &mut Context<Self>) {
+        self.viewport_controls_dismissed_pointer = true;
+        self.set_viewport_controls_open(false, cx);
     }
 
     pub(crate) fn toggle_command_palette(&mut self, cx: &mut Context<Self>) {

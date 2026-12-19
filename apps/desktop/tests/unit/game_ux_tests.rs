@@ -1458,6 +1458,75 @@ fn telemetry_has_one_canonical_status_bar_block_and_no_timeline_summary_duplicat
 }
 
 #[test]
+fn viewport_controls_palette_i18n_and_transient_state() {
+    let layout = PanelLayout::default();
+    let context = PaletteContext::new(SimState::Paused, true, false, true, false);
+    for language in Language::ALL {
+        let entries = build_palette_entries(context, &layout, language);
+        let controls = entries
+            .iter()
+            .find(|entry| entry.id == "settings.controls")
+            .unwrap_or_else(|| panic!("missing settings.controls in {language:?}"));
+        assert_eq!(controls.action, Some(PaletteAction::OpenHelp));
+        assert!(controls.is_executable());
+        assert!(!controls.label.contains("⟦missing:"));
+        assert!(!controls.label.contains("⟦EN fallback:"));
+        let query = if language == Language::En {
+            "controls"
+        } else {
+            "управление"
+        };
+        assert!(
+            !filter_entries(&entries, query).is_empty(),
+            "controls command must be searchable in {language:?}"
+        );
+
+        for key in [
+            "controls.button",
+            "controls.panel_label",
+            "controls.panel_title",
+            "controls.section.mouse",
+            "controls.mouse.select",
+            "controls.mouse.pan_zoom",
+            "controls.mouse.space_pan",
+            "controls.section.keyboard",
+            "controls.keyboard.time",
+            "controls.keyboard.view",
+            "controls.keyboard.focus",
+            "controls.keyboard.dev_mode",
+            "controls.open_guide",
+            "controls.open_guide_hint",
+            "palette.action.controls",
+            "viewport.controls_mouse",
+            "viewport.controls_keys",
+        ] {
+            let en = tr(Language::En, key);
+            let ru = tr(Language::Ru, key);
+            assert!(!en.contains("⟦missing:"), "{key}");
+            assert!(!ru.contains("⟦missing:"), "{key}");
+            assert!(!ru.contains("⟦EN fallback:"), "{key}");
+            assert_ne!(en, ru, "{key} must be localized");
+        }
+    }
+
+    let (mut app, mut window) = open_ux_desktop();
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        assert!(!view.viewport_controls_open);
+        view.set_viewport_controls_open(true, cx);
+        assert!(view.viewport_controls_open);
+        assert!(
+            !view.ui.persist_local().contains("viewport_controls"),
+            "controls popover is transient and not serialized"
+        );
+        view.set_viewport_controls_open(false, cx);
+        assert!(!view.viewport_controls_open);
+    });
+    window.draw();
+    close_ux_desktop(&mut app, window);
+}
+
+#[test]
 fn desktop_session_wizard_intent_and_onboarding_persist_without_bridge_commands() {
     let (mut app, mut window) = open_ux_desktop();
     window.update(|view, _window, cx| {

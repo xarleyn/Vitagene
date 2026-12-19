@@ -15,7 +15,7 @@ use crate::ui_session::{InspectorSection, Overlay, PanelId};
 use gpui::private::serde_json::{self, Value};
 use gpui::{
     Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
-    VisualTestContext, size,
+    VisualTestContext, point, px, size,
 };
 use std::collections::BTreeSet;
 
@@ -865,6 +865,138 @@ fn accessibility_game_view_hides_protocol_jargon_and_dev_mode_restores_details()
         assert!(!cx.update(|_, app| view.read(app).ui.visual.dev_mode));
         assert!(find_by_element_id(&tree, "dev-mode-badge").is_none());
         assert_game_view_tree_clean(&tree, Language::En);
+    });
+}
+
+#[test]
+fn accessibility_viewport_controls_popover_open_close_guide_and_focus_return() {
+    with_a11y_desktop(|view, cx| {
+        let tree = draw_tree(&view, cx);
+        let trigger = find_by_element_id(&tree, "viewport-controls-trigger")
+            .expect("viewport controls trigger");
+        assert_eq!(node_role(trigger), "Button");
+        assert_eq!(node_label(trigger), "Controls");
+        assert_eq!(trigger["aria"]["expanded"].as_bool(), Some(false));
+        assert!(node_actions(trigger).contains(&"Click"));
+        assert!(
+            find_by_element_id(&tree, "viewport-controls-panel").is_none(),
+            "closed by default"
+        );
+        let trigger_bounds = cx
+            .debug_bounds("viewport-controls-trigger")
+            .expect("controls trigger bounds");
+        assert!(trigger_bounds.size.width >= px(24.0));
+        assert!(trigger_bounds.size.height >= px(24.0));
+
+        // Keyboard reaches the button, Enter opens the popover and focuses panel.
+        let tree = tab_to(&view, cx, "viewport-controls-trigger");
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("viewport-controls-trigger")
+        );
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        let trigger = find_by_element_id(&tree, "viewport-controls-trigger").unwrap();
+        assert_eq!(trigger["aria"]["expanded"].as_bool(), Some(true));
+        let panel = find_by_element_id(&tree, "viewport-controls-panel").expect("controls panel");
+        assert_eq!(node_role(panel), "Group");
+        assert_eq!(node_label(panel), "Controls");
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("viewport-controls-panel")
+        );
+        let content =
+            find_by_element_id(&tree, "viewport-controls-content").expect("controls content group");
+        let expected_description = format!(
+            "{} {}",
+            tr(Language::En, "viewport.controls_mouse"),
+            tr(Language::En, "viewport.controls_keys")
+        );
+        assert_eq!(
+            content["aria"]["description"].as_str(),
+            Some(expected_description.as_str())
+        );
+        assert!(find_by_element_id(&tree, "viewport-controls-open-guide").is_some());
+
+        // Esc closes and returns focus to the trigger.
+        tap_key(cx, "escape");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_element_id(&tree, "viewport-controls-panel").is_none());
+        assert_eq!(
+            find_by_element_id(&tree, "viewport-controls-trigger").unwrap()["aria"]["expanded"]
+                .as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("viewport-controls-trigger")
+        );
+
+        // Space reopens; outside click dismisses and returns focus to trigger.
+        tap_key(cx, "space");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_element_id(&tree, "viewport-controls-panel").is_some());
+        cx.simulate_click(point(px(460.0), px(250.0)), Modifiers::none());
+        cx.run_until_parked();
+        let tree = draw_tree(&view, cx);
+        assert!(
+            find_by_element_id(&tree, "viewport-controls-panel").is_none(),
+            "outside click closes controls popover"
+        );
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("viewport-controls-trigger")
+        );
+
+        // Keyboard: open, Tab to the GUIDE button, Enter opens Help and closes popover.
+        tap_key(cx, "enter");
+        draw_tree(&view, cx);
+        tap_key(cx, "tab");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("viewport-controls-open-guide")
+        );
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert!(!cx.update(|_, app| view.read(app).viewport_controls_open));
+        assert_eq!(read_overlay(&view, cx), Overlay::Help);
+        assert!(find_by_element_id(&tree, "help-overlay").is_some());
+        assert!(find_by_element_id(&tree, "viewport-controls-panel").is_none());
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+
+        // F1 while the popover owns panel focus still opens Help.
+        let tree = draw_tree(&view, cx);
+        let trigger = find_by_element_id(&tree, "viewport-controls-trigger").expect("trigger");
+        let bounds = cx
+            .debug_bounds("viewport-controls-trigger")
+            .expect("trigger bounds after return");
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_element_id(&tree, "viewport-controls-panel").is_some());
+        let _ = trigger;
+        tap_key(cx, "f1");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(read_overlay(&view, cx), Overlay::Help);
+        assert!(!cx.update(|_, app| view.read(app).viewport_controls_open));
+        assert!(find_by_element_id(&tree, "help-overlay").is_some());
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+
+        // RU label is localized.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.set_language(Language::Ru);
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_element_id(&tree, "viewport-controls-trigger").expect("ru controls trigger");
+        assert_eq!(node_label(trigger), tr(Language::Ru, "controls.button"));
+        assert_eq!(node_label(trigger), "Управление");
     });
 }
 

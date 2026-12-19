@@ -425,6 +425,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "Недоступно — этот хост/источник не поддерживает v2-запросы и интервенции",
     ),
     ("tooltip.btn.help", "Открыть справку / ISA v1 [F1]"),
+    ("tooltip.btn.controls", "Открыть подсказки управления"),
     ("tooltip.btn.guide", "Показать или скрыть обучение"),
     (
         "tooltip.btn.palette",

@@ -189,13 +189,30 @@ impl DesktopRuntime {
     // Viewport input handlers (local coordinates, screen-space picking)
     // ----------------------------------------------------------------------
 
+    pub(crate) fn on_viewport_capture_mouse_down(
+        &mut self,
+        _event: &MouseDownEvent,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if self.viewport_controls_open || self.viewport_controls_dismissed_pointer {
+            // Keep GPUI's automatic focus transfer on the viewport from
+            // stealing focus when the controls popover dismisses on this click.
+            window.prevent_default();
+        }
+    }
+
     pub(crate) fn on_viewport_mouse_down_left(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
+        if self.viewport_controls_dismissed_pointer {
+            self.viewport_controls_dismissed_pointer = false;
+        } else if !self.viewport_controls_open {
+            window.focus(&self.focus_handle, cx);
+        }
         let Some(local) = self.local_point(event.position) else {
             return;
         };
@@ -224,7 +241,11 @@ impl DesktopRuntime {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
+        if self.viewport_controls_dismissed_pointer {
+            self.viewport_controls_dismissed_pointer = false;
+        } else if !self.viewport_controls_open {
+            window.focus(&self.focus_handle, cx);
+        }
         let Some(local) = self.local_point(event.position) else {
             return;
         };

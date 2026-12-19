@@ -358,6 +358,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "Unavailable — this host/source has no v2 query/intervention support",
     ),
     ("tooltip.btn.help", "Open Help / ISA v1 reference [F1]"),
+    ("tooltip.btn.controls", "Open controls help"),
     ("tooltip.btn.guide", "Toggle guided tour"),
     ("tooltip.btn.palette", "Open command palette [Ctrl+Shift+P]"),
     ("tooltip.btn.settings", "Open settings [Ctrl+,]"),
