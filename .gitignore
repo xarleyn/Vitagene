@@ -31,6 +31,8 @@ dist/
 *.log
 __pycache__/
 
+.private/
+
 # Local OpenCode settings and internal integrations
 /.opencode/opencode.json
 /.opencode/skills/itsaplan/

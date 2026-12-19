@@ -3,51 +3,73 @@
   "configurations": [
     {
       "name": "Desktop Lab (debug)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-desktop.exe",
       "args": [],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: desktop"
     },
     {
       "name": "Desktop Lab (release)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/release/vitagene-desktop.exe",
       "args": [],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: desktop (release)"
     },
     {
       "name": "Headless: Genesis phototroph",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
-      "args": ["--scenario", "scenarios/genesis_phototroph.json"],
+      "args": [
+        "--scenario",
+        "scenarios/genesis_phototroph.json"
+      ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
       "name": "Headless: Dark starvation",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
-      "args": ["--scenario", "scenarios/dark_starvation.json"],
+      "args": [
+        "--scenario",
+        "scenarios/dark_starvation.json"
+      ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
       "name": "Headless: Desktop living (300 ticks)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
@@ -59,13 +81,17 @@
         "60"
       ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
       "name": "Headless: S1 light gradient (200 ticks)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
@@ -77,13 +103,17 @@
         "50"
       ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
       "name": "Headless: S2 patchy nutrients (200 ticks)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
@@ -95,13 +125,17 @@
         "50"
       ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
       "name": "Headless: S3 periodic stress (200 ticks)",
-      "type": "lldb",
+      "type": "lldb-dap",
       "request": "launch",
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
@@ -113,8 +147,12 @@
         "50"
       ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     },
     {
@@ -122,10 +160,20 @@
       "type": "lldb",
       "request": "launch",
       "program": "${workspaceFolder}/target/release/vitagene-headless.exe",
-      "args": ["--bench", "--cells", "1000", "--ticks", "30"],
+      "args": [
+        "--bench",
+        "--cells",
+        "1000",
+        "--ticks",
+        "30"
+      ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless (release)"
     },
     {
@@ -142,8 +190,12 @@
         "${input:headlessTicks}"
       ],
       "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"],
-      "env": { "RUST_BACKTRACE": "1" },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1"
+      },
       "preLaunchTask": "cargo build: headless"
     }
   ],
