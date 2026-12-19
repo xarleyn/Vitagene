@@ -546,6 +546,11 @@ pub enum ApplyBlock {
     ApprovalAlreadyUsed,
     InvalidExpiry,
     NotDispatched,
+    PolicyDenied(String),
+    Busy(String),
+    TargetBusy(String),
+    IdempotencyConflict(String),
+    HostError { code: String, detail: String },
 }
 
 impl ApplyBlock {
@@ -567,12 +572,22 @@ impl ApplyBlock {
             ApplyBlock::ApprovalAlreadyUsed => "lab.apply_block.approval_used",
             ApplyBlock::InvalidExpiry => "lab.apply_block.invalid_expiry",
             ApplyBlock::NotDispatched => "lab.apply_block.not_dispatched",
+            ApplyBlock::PolicyDenied(_) => "lab.apply_block.policy_denied",
+            ApplyBlock::Busy(_) => "lab.apply_block.host_busy",
+            ApplyBlock::TargetBusy(_) => "lab.apply_block.target_busy",
+            ApplyBlock::IdempotencyConflict(_) => "lab.apply_block.idempotency_conflict",
+            ApplyBlock::HostError { .. } => "lab.apply_block.host_error",
         }
     }
 
     pub fn detail(&self) -> String {
         match self {
-            ApplyBlock::Protocol(detail) => detail.clone(),
+            ApplyBlock::Protocol(detail)
+            | ApplyBlock::PolicyDenied(detail)
+            | ApplyBlock::Busy(detail)
+            | ApplyBlock::TargetBusy(detail)
+            | ApplyBlock::IdempotencyConflict(detail) => detail.clone(),
+            ApplyBlock::HostError { code, detail } => format!("{code}: {detail}"),
             _ => String::new(),
         }
     }
@@ -582,6 +597,11 @@ impl fmt::Display for ApplyBlock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ApplyBlock::Protocol(detail) => write!(f, "protocol error: {detail}"),
+            ApplyBlock::PolicyDenied(detail) => write!(f, "policy denied: {detail}"),
+            ApplyBlock::Busy(detail) => write!(f, "host busy: {detail}"),
+            ApplyBlock::TargetBusy(detail) => write!(f, "target busy: {detail}"),
+            ApplyBlock::IdempotencyConflict(detail) => write!(f, "idempotency conflict: {detail}"),
+            ApplyBlock::HostError { code, detail } => write!(f, "host error {code}: {detail}"),
             other => f.write_str(other.label_key()),
         }
     }
@@ -632,11 +652,13 @@ pub struct ApplyState {
     pub review_block: Option<ApplyBlock>,
     pub propose_attempted: bool,
     pub proposal: Option<InterventionProposalV1>,
+    pub proposal_expires_at_tick: Option<u64>,
     pub approve_request: Option<ApproveProposalV1>,
     pub approval: Option<ApprovalV1>,
     pub approval_consumed: bool,
     pub execute_request: Option<InterventionExecuteV1>,
     pub applied: Option<InterventionAppliedV1>,
+    pub applied_replayed: bool,
     pub error: Option<ApplyBlock>,
     pub status_note_key: Option<&'static str>,
 }
@@ -654,11 +676,13 @@ impl Default for ApplyState {
             review_block: None,
             propose_attempted: false,
             proposal: None,
+            proposal_expires_at_tick: None,
             approve_request: None,
             approval: None,
             approval_consumed: false,
             execute_request: None,
             applied: None,
+            applied_replayed: false,
             error: None,
             status_note_key: None,
         }
@@ -672,11 +696,13 @@ impl ApplyState {
         self.review_block = None;
         self.propose_attempted = false;
         self.proposal = None;
+        self.proposal_expires_at_tick = None;
         self.approve_request = None;
         self.approval = None;
         self.approval_consumed = false;
         self.execute_request = None;
         self.applied = None;
+        self.applied_replayed = false;
         self.error = None;
         self.status_note_key = None;
     }
@@ -1810,9 +1836,38 @@ impl GenomeLabState {
             return self.block_apply(ApplyBlock::ContentMismatch);
         }
         self.apply.proposal = Some(proposal);
+        self.apply.proposal_expires_at_tick = None;
         self.apply.error = None;
         self.apply.status_note_key = Some("lab.apply.proposal_verified");
         Ok(())
+    }
+
+    /// Attach host-side proposal expiry metadata after `get_proposal`.
+    pub fn apply_set_proposal_expiry(
+        &mut self,
+        proposal_id: vitagene_protocol::sim_v2::ProposalId,
+        expires_at_tick: u64,
+    ) {
+        if self
+            .apply
+            .proposal
+            .as_ref()
+            .is_some_and(|proposal| proposal.proposal_id == proposal_id)
+        {
+            self.apply.proposal_expires_at_tick = Some(expires_at_tick);
+        }
+    }
+
+    pub fn apply_propose_failed(&mut self, block: ApplyBlock) {
+        self.apply.propose_attempted = true;
+        self.apply.error = Some(block);
+        self.apply.status_note_key = Some("lab.apply.propose_failed");
+    }
+
+    pub fn apply_approve_failed(&mut self, block: ApplyBlock) {
+        self.apply.approve_request = None;
+        self.apply.error = Some(block);
+        self.apply.status_note_key = Some("lab.apply.approve_failed");
     }
 
     /// Prepare the trusted-UI `ApproveProposal` request bound to the host
@@ -1901,6 +1956,11 @@ impl GenomeLabState {
         if self.apply.approval_consumed {
             return self.block_apply(ApplyBlock::ApprovalAlreadyUsed);
         }
+        if let Some(expires) = self.apply.proposal_expires_at_tick
+            && current_tick >= expires
+        {
+            return self.block_apply(ApplyBlock::InvalidExpiry);
+        }
         let Some(proposal) = self.apply.proposal.as_ref() else {
             return self.block_apply(ApplyBlock::NotProposed);
         };
@@ -1932,7 +1992,7 @@ impl GenomeLabState {
     }
 
     /// Dispatch `ExecuteIntervention` through the transport seam. With
-    /// `transport_available = false` (current desktop) this records an explicit
+    /// `transport_available = false` this records an explicit
     /// `TransportUnavailable` error and never consumes approval or fakes apply.
     pub fn apply_execute_via_transport(
         &mut self,
@@ -1950,6 +2010,31 @@ impl GenomeLabState {
         self.apply.error = None;
         self.apply.status_note_key = Some("lab.apply.execute_dispatched");
         Ok(())
+    }
+
+    /// Begin a real transport execute: builds the request and records it for
+    /// correlation, but does not mark the approval consumed until the host
+    /// replies `InterventionApplied` (a rejected/busy execute leaves the
+    /// approval usable for retry).
+    pub fn apply_begin_execute(
+        &mut self,
+        current_tick: u64,
+    ) -> Result<InterventionExecuteV1, ApplyBlock> {
+        let request = self.apply_prepare_execute(current_tick)?;
+        self.apply.execute_request = Some(request.clone());
+        self.apply.error = None;
+        self.apply.status_note_key = Some("lab.apply.execute_dispatched");
+        Ok(request)
+    }
+
+    /// Record a typed host/transport failure for execute without faking apply
+    /// or consuming the approval (except single-use already-used).
+    pub fn apply_execute_failed(&mut self, block: ApplyBlock) {
+        if matches!(block, ApplyBlock::ApprovalAlreadyUsed) {
+            self.apply.approval_consumed = true;
+        }
+        self.apply.error = Some(block);
+        self.apply.status_note_key = Some("lab.apply.execute_failed");
     }
 
     /// Accept the host `InterventionApplied` ack (VIT-65 transport seam).
@@ -1989,7 +2074,19 @@ impl GenomeLabState {
         if !outcome_matches {
             return self.block_apply(ApplyBlock::ContentMismatch);
         }
+        if let Some(existing) = &self.apply.applied {
+            if existing == &applied {
+                self.apply.applied_replayed = true;
+                self.apply.approval_consumed = true;
+                self.apply.error = None;
+                self.apply.status_note_key = Some("lab.apply.applied_replayed");
+                return Ok(());
+            }
+            return self.block_apply(ApplyBlock::ContentMismatch);
+        }
         self.apply.applied = Some(applied);
+        self.apply.applied_replayed = false;
+        self.apply.approval_consumed = true;
         self.apply.error = None;
         self.apply.status_note_key = Some("lab.apply.applied");
         Ok(())

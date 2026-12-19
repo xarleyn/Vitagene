@@ -34,6 +34,12 @@ mod genome_lab_tests;
 mod genome_lab_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod i18n;
+#[cfg(test)]
+mod intervention_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod interventions;
+#[cfg_attr(not(test), allow(dead_code))]
+mod interventions_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
 mod sim_bridge;
@@ -81,6 +87,7 @@ use demo_world::WORLD_BOUNDS;
 use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
 use genome_lab::GenomeLabState;
 use i18n::{Language, tr};
+use interventions::InterventionsState;
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, format_speed,
@@ -759,6 +766,24 @@ struct VitageneDesktop {
     ui: UiSession,
     /// Checkpoints / Timeline panel state (VIT-80).
     checkpoints: CheckpointsState,
+    /// AI Activity / Interventions panel state (VIT-65 desktop flow).
+    interventions: InterventionsState,
+    /// Correlated in-flight Genome Lab safe-apply v2 operation.
+    genome_lab_apply_pending: Option<PendingLabApply>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabApplyOperation {
+    Propose,
+    Approve,
+    Execute,
+    ProposalMeta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingLabApply {
+    request_id: u128,
+    operation: LabApplyOperation,
 }
 
 impl VitageneDesktop {
@@ -824,6 +849,8 @@ impl VitageneDesktop {
             color_mode,
             ui,
             checkpoints,
+            interventions: InterventionsState::new(),
+            genome_lab_apply_pending: None,
         }
     }
 
@@ -1223,6 +1250,9 @@ impl VitageneDesktop {
             }
             PaletteAction::OpenCheckpoints => {
                 self.open_checkpoints(cx);
+            }
+            PaletteAction::OpenInterventions => {
+                self.open_interventions(cx);
             }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
@@ -1871,6 +1901,9 @@ impl VitageneDesktop {
         for event in self.bridge.take_debug_events() {
             self.handle_debug_event(event);
         }
+        for reply in self.bridge.take_v2_results() {
+            self.handle_v2_reply(reply, now);
+        }
     }
 
     /// Correlates one query reply with its in-flight request (`GetCell`,
@@ -2061,6 +2094,11 @@ impl VitageneDesktop {
         // review; the local draft itself stays in the lab until another
         // genome is loaded.
         self.genome_lab.apply_state_mut().reset_all();
+        if let Some(pending) = self.genome_lab_apply_pending
+            && pending.operation != LabApplyOperation::ProposalMeta
+        {
+            self.genome_lab_apply_pending = None;
+        }
     }
 
     fn request_genome_view(&mut self, genome: &GenomeRefV1) {
@@ -2111,6 +2149,28 @@ impl VitageneDesktop {
         self.genome_view.raw_bytes = Some(result.genome_bytes.clone());
         self.genome_view.genome = Some(result.genome.clone());
         self.genome_view.last_error = None;
+        // Keep a visible applied result in the safe-apply dialog while the
+        // post-apply GetCell/GetGenome refresh brings in the replacement
+        // genome; a fresh genome selection still reloads the local draft.
+        let preserve_applied =
+            self.genome_lab
+                .apply_state()
+                .applied
+                .as_ref()
+                .is_some_and(|applied| match &applied.outcome {
+                    vitagene_protocol::sim_v2::InterventionOutcomeV1::InjectedGenome {
+                        genome,
+                        ..
+                    } => *genome == result.genome,
+                    vitagene_protocol::sim_v2::InterventionOutcomeV1::ReplacedGenomeResetVm {
+                        new_genome,
+                        ..
+                    } => *new_genome == result.genome,
+                    _ => false,
+                });
+        if preserve_applied {
+            return;
+        }
         // Load the selected cell's canonical VGEN bytes into a local draft.
         // Draft loading never mutates the world or live VM registers.
         let _ = self
@@ -2621,6 +2681,7 @@ impl VitageneDesktop {
         };
         self.drain_query_results(now);
         self.checkpoints_drive(now);
+        self.interventions_sync_context();
         if delivered_frame {
             self.maybe_refresh_trace();
         }
@@ -2748,6 +2809,7 @@ impl VitageneDesktop {
             || self.pending_fit.is_some()
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
+            || self.v2_has_pending_work()
         {
             self.poll_requested = true;
         }
@@ -2991,6 +3053,11 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "i" {
+                self.open_interventions(cx);
+                cx.stop_propagation();
+                return;
+            }
             if !modifiers.shift
                 && lower == "s"
                 && self.ui.overlay == Overlay::GenomeLab
@@ -3080,6 +3147,9 @@ impl VitageneDesktop {
                 }
                 Overlay::Checkpoints => {
                     self.checkpoints_handle_key(event, cx);
+                }
+                Overlay::Interventions => {
+                    self.interventions_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }
@@ -3995,6 +4065,37 @@ impl VitageneDesktop {
                 this.open_genome_lab(cx);
             }))
             .child("G");
+        let interventions_active = self.ui.overlay == Overlay::Interventions;
+        let interventions_button = div()
+            .id("rail-interventions")
+            .size(px(30.0))
+            .flex()
+            .justify_center()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(if interventions_active {
+                rgb(CYAN)
+            } else {
+                rgb(LINE)
+            })
+            .bg(if interventions_active {
+                rgb(0x0E2635)
+            } else {
+                rgb(0x0B141F)
+            })
+            .text_xs()
+            .text_color(if interventions_active {
+                rgb(CYAN)
+            } else {
+                rgb(MUTED)
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.open_interventions(cx);
+            }))
+            .child(tr(self.ui.language, "interventions.rail"));
         let checkpoints_active = self.ui.overlay == Overlay::Checkpoints;
         let checkpoints_button = div()
             .id("rail-checkpoints")
@@ -4040,6 +4141,7 @@ impl VitageneDesktop {
             .child(Self::rail_button("W", true))
             .child(genome_button)
             .child(checkpoints_button)
+            .child(interventions_button)
             .child(Self::rail_button("L", false))
             .child(Self::rail_button("A", false))
             .child(Self::rail_button("S", false))
@@ -7048,6 +7150,7 @@ impl VitageneDesktop {
             Overlay::WorldWizard => Some(self.world_wizard_overlay(cx)),
             Overlay::GenomeLab => Some(self.genome_lab_overlay(cx)),
             Overlay::Checkpoints => Some(self.checkpoints_overlay(cx)),
+            Overlay::Interventions => Some(self.interventions_overlay(cx)),
         }
     }
 }
@@ -7068,6 +7171,7 @@ impl Render for VitageneDesktop {
             || self.pending_cell_query_retry.is_some()
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
+            || self.v2_has_pending_work()
             || self.gap_banner.is_some()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {

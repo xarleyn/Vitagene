@@ -428,6 +428,7 @@ pub enum Overlay {
     WorldWizard,
     GenomeLab,
     Checkpoints,
+    Interventions,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).

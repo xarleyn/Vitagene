@@ -30,7 +30,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use vitagene_persistence::WorldRepository;
+use vitagene_persistence::{
+    IdempotencyRecord, PolicyGrantQuery, ProvenanceFilter, ProvenanceRecordRow, QuotaAccount,
+    StoredApproval, StoredPolicyGrant, StoredProposal, WorldRepository,
+};
 use vitagene_protocol::sim::{
     BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, ForkCommandV1,
     FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, GenomeRefV1, GetCellQueryV1,
@@ -42,6 +45,11 @@ use vitagene_protocol::sim::{
     SimStatus, SnapshotRefV1, SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1,
     SubscribeFramesCommandV1, SubscribeTraceCommandV1, SubscriptionId, TraceFilterV1,
     UnsubscribeTraceCommandV1,
+};
+use vitagene_protocol::sim_v2::{
+    ActorId, ApprovalId, ApproveProposalV1, IdempotencyKey, InterventionProposalV1, ProposalId,
+    SimV2ErrorCode, SimV2ErrorV1, SimV2ExtensionCode, SimV2Reply, SimV2ReplyBodyV1, SimV2Request,
+    SimV2RequestPayloadV1, SkillRefV1,
 };
 use vitagene_protocol::{BranchId, CheckpointId, WorldId};
 use vitagene_scheduler::SimHost;
@@ -177,7 +185,151 @@ pub enum BridgeCommand {
         request_id: u128,
         command: SimCommandV1,
     },
+    /// Untrusted protocol-v2 request (`ProposeIntervention`/`ExecuteIntervention`
+    /// or an untrusted `ApproveProposal` which the host rejects). Correlated by
+    /// `request_id`.
+    V2Request {
+        request_id: u128,
+        claimed_actor: ActorId,
+        skill: Option<SkillRefV1>,
+        payload: SimV2RequestPayloadV1,
+    },
+    /// Dedicated local trusted-UI approval path. Only
+    /// [`SimBridge::v2_trusted_approve`] may enqueue this variant; the generic
+    /// [`SimBridge::command`] path rejects it.
+    V2TrustedApprove {
+        request_id: u128,
+        request: Box<ApproveProposalV1>,
+    },
+    /// Local review/admin sidecar operation (policy, proposals, approvals,
+    /// provenance, quotas, idempotency). Correlated by `request_id`.
+    V2Admin {
+        request_id: u128,
+        op: V2AdminOp,
+    },
     Shutdown,
+}
+
+/// Local-only review/admin protocol-v2 sidecar operations exposed to the
+/// desktop UI. These never mutate the simulation world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum V2AdminOp {
+    GetProposal(ProposalId),
+    GetProposalPayload(ProposalId),
+    ListProposals,
+    RevokeProposal(ProposalId),
+    GetApproval(ApprovalId),
+    RevokeApproval(ApprovalId),
+    QueryProvenance(ProvenanceFilter),
+    GetProvenance(i64),
+    ListCapabilities(PolicyGrantQuery),
+    GrantCapabilityForActor {
+        actor: ActorId,
+        capability: String,
+        expires_at_tick: u64,
+        max_uses: Option<u64>,
+    },
+    RevokeCapability(String),
+    #[allow(dead_code)]
+    SetQuotaLimits {
+        scope: String,
+        unit: String,
+        soft_limit: Option<u64>,
+        hard_limit: Option<u64>,
+    },
+    GetQuotaAccount {
+        scope: String,
+        unit: String,
+    },
+    GetIdempotency(IdempotencyKey),
+}
+
+/// Typed protocol-v2 error surfaced to the desktop UI. Host-level failures
+/// carry the v1 [`SimErrorV1`] while domain rejections/query failures carry
+/// the protocol [`SimV2ErrorV1`] so the UI can distinguish policy/busy/
+/// approval/idempotency/checkpoint outcomes without string matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum V2BridgeError {
+    Sim(SimErrorV1),
+    V2(SimV2ErrorV1),
+}
+
+impl V2BridgeError {
+    pub fn code_name(&self) -> String {
+        match self {
+            V2BridgeError::Sim(error) => error.code.name().to_string(),
+            V2BridgeError::V2(error) => error.code.to_string(),
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match self {
+            V2BridgeError::Sim(error) => &error.detail,
+            V2BridgeError::V2(error) => &error.detail,
+        }
+    }
+
+    pub fn retryable(&self) -> bool {
+        match self {
+            V2BridgeError::Sim(error) => error.retryable,
+            V2BridgeError::V2(error) => error.retryable,
+        }
+    }
+
+    pub fn is_core(&self, code: SimErrorCode) -> bool {
+        match self {
+            V2BridgeError::Sim(error) => error.code == code,
+            V2BridgeError::V2(error) => error.code == SimV2ErrorCode::Core(code),
+        }
+    }
+
+    pub fn is_extension(&self, code: SimV2ExtensionCode) -> bool {
+        matches!(
+            self,
+            V2BridgeError::V2(error) if error.code == SimV2ErrorCode::Extension(code)
+        )
+    }
+
+    pub fn is_policy_denied(&self) -> bool {
+        self.is_core(SimErrorCode::InvalidState) && self.detail().contains("policy denied")
+    }
+}
+
+impl From<SimErrorV1> for V2BridgeError {
+    fn from(error: SimErrorV1) -> Self {
+        Self::Sim(error)
+    }
+}
+
+impl From<SimV2ErrorV1> for V2BridgeError {
+    fn from(error: SimV2ErrorV1) -> Self {
+        Self::V2(error)
+    }
+}
+
+/// Result payloads correlated to a queued protocol-v2 operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum V2BridgeResult {
+    /// Full host v2 reply for `V2Request`/`V2TrustedApprove` (success bodies).
+    Host(Box<SimV2Reply>),
+    Proposal(Box<StoredProposal>),
+    ProposalPayload(Box<InterventionProposalV1>),
+    Proposals(Vec<StoredProposal>),
+    Approval(Box<StoredApproval>),
+    Provenance(Vec<ProvenanceRecordRow>),
+    ProvenanceRow(Box<ProvenanceRecordRow>),
+    Capabilities(Vec<StoredPolicyGrant>),
+    Grant(Box<StoredPolicyGrant>),
+    Ack,
+    Quota(Box<QuotaAccount>),
+    Idempotency(Option<Box<IdempotencyRecord>>),
+}
+
+/// Correlated reply to a queued protocol-v2 request or admin operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V2Reply {
+    pub request_id: u128,
+    pub result: Result<V2BridgeResult, V2BridgeError>,
 }
 
 /// Bridge worker configuration.
@@ -468,6 +620,49 @@ pub trait FrameSource: Send {
             "checkpoint persistence is not attached to this frame source".to_owned(),
         )
     }
+
+    /// Untrusted protocol-v2 request path (`SimHost::request_v2`). Sources
+    /// without a repository-backed v2 host report `CheckpointUnavailable`.
+    fn apply_v2_request(
+        &mut self,
+        request_id: u128,
+        claimed_actor: ActorId,
+        skill: Option<SkillRefV1>,
+        payload: SimV2RequestPayloadV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let _ = (request_id, claimed_actor, skill, payload, emit);
+        Err(v2_unavailable())
+    }
+
+    /// Dedicated trusted local-UI approval path (`SimHost::request_v2_trusted_ui`).
+    fn apply_v2_trusted_approve(
+        &mut self,
+        request_id: u128,
+        request: ApproveProposalV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let _ = (request_id, request, emit);
+        Err(v2_unavailable())
+    }
+
+    /// Local read-only/admin sidecar operations.
+    fn apply_v2_admin(
+        &mut self,
+        op: V2AdminOp,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let _ = (op, emit);
+        Err(v2_unavailable())
+    }
+}
+
+fn v2_unavailable() -> V2BridgeError {
+    V2BridgeError::Sim(sim_error(
+        SimErrorCode::CheckpointUnavailable,
+        false,
+        "protocol v2 interventions require a repository-backed scheduler host",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -933,6 +1128,61 @@ impl SchedulerBackend {
             emit(SourceOutput::Event(event));
         }
     }
+
+    fn v2_envelope(
+        &self,
+        request_id: u128,
+        claimed_actor: ActorId,
+        skill: Option<SkillRefV1>,
+        payload: SimV2RequestPayloadV1,
+    ) -> SimV2Request {
+        SimV2Request {
+            protocol_major: 2,
+            protocol_minor: 0,
+            request_id,
+            session_id: self.session_id,
+            claimed_actor,
+            skill,
+            world_id: self.world_id,
+            branch_id: self.branch_id,
+            world_epoch: self.world_epoch,
+            revision: self.revision,
+            payload,
+        }
+    }
+
+    fn interpret_v2_reply(&mut self, reply: SimV2Reply) -> Result<V2BridgeResult, V2BridgeError> {
+        if let Err(error) = reply.validate() {
+            return Err(V2BridgeError::Sim(sim_error(
+                SimErrorCode::Internal,
+                false,
+                format!("host produced an invalid SimV2Reply: {error}"),
+            )));
+        }
+        if reply.branch_id == self.branch_id && reply.world_epoch == self.world_epoch {
+            if reply.revision >= self.revision {
+                self.revision = reply.revision;
+            }
+        } else {
+            self.branch_id = reply.branch_id;
+            self.world_epoch = reply.world_epoch;
+            self.revision = reply.revision;
+        }
+        match reply.status {
+            SimStatus::Rejected | SimStatus::Failed => match &reply.body {
+                SimV2ReplyBodyV1::Error(error) => Err(V2BridgeError::V2(error.clone())),
+                other => Err(V2BridgeError::Sim(sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("rejected/failed v2 reply without error body: {other:?}"),
+                ))),
+            },
+            _ => match &reply.body {
+                SimV2ReplyBodyV1::Error(error) => Err(V2BridgeError::V2(error.clone())),
+                _ => Ok(V2BridgeResult::Host(Box::new(reply))),
+            },
+        }
+    }
 }
 
 impl FrameSource for SchedulerBackend {
@@ -1037,6 +1287,143 @@ impl FrameSource for SchedulerBackend {
     fn checkpoint_support(&self) -> CheckpointSupport {
         self.checkpoint_support.clone()
     }
+
+    fn apply_v2_request(
+        &mut self,
+        request_id: u128,
+        claimed_actor: ActorId,
+        skill: Option<SkillRefV1>,
+        payload: SimV2RequestPayloadV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let request = self.v2_envelope(request_id, claimed_actor, skill, payload);
+        let reply = self.host.request_v2(request);
+        let result = match reply {
+            Ok(reply) => self.interpret_v2_reply(reply),
+            Err(error) => Err(V2BridgeError::Sim(error)),
+        };
+        self.drain_frame(emit);
+        self.drain_events(emit);
+        result
+    }
+
+    fn apply_v2_trusted_approve(
+        &mut self,
+        request_id: u128,
+        request: ApproveProposalV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let actor = request.approver.clone();
+        let envelope = self.v2_envelope(
+            request_id,
+            actor,
+            None,
+            SimV2RequestPayloadV1::Approve(Box::new(request)),
+        );
+        let context = self.host.trusted_ui_context();
+        let reply = self.host.request_v2_trusted_ui(&context, envelope);
+        let result = match reply {
+            Ok(reply) => self.interpret_v2_reply(reply),
+            Err(error) => Err(V2BridgeError::Sim(error)),
+        };
+        self.drain_frame(emit);
+        self.drain_events(emit);
+        result
+    }
+
+    fn apply_v2_admin(
+        &mut self,
+        op: V2AdminOp,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let world_id = self.world_id;
+        let branch_id = self.branch_id;
+        let result = match op {
+            V2AdminOp::GetProposal(id) => self
+                .host
+                .get_proposal(id)
+                .map(|proposal| V2BridgeResult::Proposal(Box::new(proposal)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GetProposalPayload(id) => self
+                .host
+                .get_proposal_payload(id)
+                .map(|payload| V2BridgeResult::ProposalPayload(Box::new(payload)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::ListProposals => self
+                .host
+                .list_proposals(world_id, branch_id)
+                .map(V2BridgeResult::Proposals)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::RevokeProposal(id) => self
+                .host
+                .revoke_proposal(id)
+                .map(|()| V2BridgeResult::Ack)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GetApproval(id) => self
+                .host
+                .get_approval(id)
+                .map(|approval| V2BridgeResult::Approval(Box::new(approval)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::RevokeApproval(id) => self
+                .host
+                .revoke_approval(id)
+                .map(|()| V2BridgeResult::Ack)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::QueryProvenance(filter) => self
+                .host
+                .query_provenance(filter)
+                .map(V2BridgeResult::Provenance)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GetProvenance(id) => self
+                .host
+                .get_provenance(id)
+                .map(|row| V2BridgeResult::ProvenanceRow(Box::new(row)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::ListCapabilities(query) => self
+                .host
+                .list_capabilities(query)
+                .map(V2BridgeResult::Capabilities)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GrantCapabilityForActor {
+                actor,
+                capability,
+                expires_at_tick,
+                max_uses,
+            } => self
+                .host
+                .grant_capability_for_actor(actor, capability, expires_at_tick, max_uses)
+                .map(|grant| V2BridgeResult::Grant(Box::new(grant)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::RevokeCapability(grant_id) => self
+                .host
+                .revoke_capability(&grant_id)
+                .map(|()| V2BridgeResult::Ack)
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::SetQuotaLimits {
+                scope,
+                unit,
+                soft_limit,
+                hard_limit,
+            } => self
+                .host
+                .set_quota_limits(&scope, &unit, soft_limit, hard_limit)
+                .map(|account| V2BridgeResult::Quota(Box::new(account)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GetQuotaAccount { scope, unit } => self
+                .host
+                .get_quota_account(&scope, &unit)
+                .map(|account| V2BridgeResult::Quota(Box::new(account)))
+                .map_err(V2BridgeError::Sim),
+            V2AdminOp::GetIdempotency(key) => self
+                .host
+                .get_idempotency(&key)
+                .map(|record| V2BridgeResult::Idempotency(record.map(Box::new)))
+                .map_err(V2BridgeError::Sim),
+        };
+        self.drain_frame(emit);
+        self.drain_events(emit);
+        result
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,6 +1468,7 @@ struct BridgeShared {
     query_results: VecDeque<QueryReply>,
     debug_results: VecDeque<DebugReply>,
     checkpoint_results: VecDeque<CheckpointReply>,
+    v2_results: VecDeque<V2Reply>,
     debug_events: VecDeque<SimEventV1>,
     worker_stopped: bool,
 }
@@ -1115,6 +1503,7 @@ impl BridgeShared {
             query_results: VecDeque::new(),
             debug_results: VecDeque::new(),
             checkpoint_results: VecDeque::new(),
+            v2_results: VecDeque::new(),
             debug_events: VecDeque::new(),
             worker_stopped: false,
         }
@@ -1156,6 +1545,18 @@ impl BridgeShared {
         }
         self.checkpoint_results
             .push_back(CheckpointReply { request_id, result });
+    }
+
+    fn record_v2_result(
+        &mut self,
+        request_id: u128,
+        result: Result<V2BridgeResult, V2BridgeError>,
+    ) {
+        const MAX_V2_RESULTS: usize = 128;
+        if self.v2_results.len() >= MAX_V2_RESULTS {
+            self.v2_results.pop_front();
+        }
+        self.v2_results.push_back(V2Reply { request_id, result });
     }
     fn reset_for_world_activation(&mut self, tick: u64, revision: u64, state: SimState) {
         // Restore/Fork switch world_epoch (and possibly branch_id): old frames
@@ -1242,6 +1643,18 @@ impl BridgeShared {
                     format!("unsupported checkpoint command: {other:?}"),
                 )),
             },
+            BridgeCommand::V2Request { payload, .. } => {
+                let validated = match payload {
+                    SimV2RequestPayloadV1::Propose(propose) => propose.validate(),
+                    SimV2RequestPayloadV1::Approve(approve) => approve.validate(),
+                    SimV2RequestPayloadV1::Execute(execute) => execute.validate(),
+                };
+                validated
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string()))
+            }
+            BridgeCommand::V2TrustedApprove { request, .. } => request
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
             _ => Ok(()),
         }
     }
@@ -1331,7 +1744,11 @@ impl BridgeShared {
                 },
                 _ => Ok(()),
             },
-            BridgeCommand::Query { .. } | BridgeCommand::DebugCommand { .. } => Ok(()),
+            BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
                 SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
                 SimState::Restoring => Err(sim_error(
@@ -1358,6 +1775,9 @@ impl BridgeShared {
                 | BridgeCommand::Query { .. }
                 | BridgeCommand::DebugCommand { .. }
                 | BridgeCommand::CheckpointCommand { .. }
+                | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2TrustedApprove { .. }
+                | BridgeCommand::V2Admin { .. }
                 | BridgeCommand::Shutdown => {}
                 _ => return Ok(CommandOutcome::IgnoredPending),
             }
@@ -1385,6 +1805,9 @@ impl BridgeShared {
             | BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::CheckpointCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. }
             | BridgeCommand::Shutdown => {}
         }
     }
@@ -1404,7 +1827,10 @@ impl BridgeShared {
             BridgeCommand::SetSpeed(_)
             | BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
-            | BridgeCommand::CheckpointCommand { .. } => {}
+            | BridgeCommand::CheckpointCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. } => {}
             BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
         }
     }
@@ -1527,7 +1953,10 @@ impl BridgeShared {
             (
                 BridgeCommand::Query { .. }
                 | BridgeCommand::DebugCommand { .. }
-                | BridgeCommand::CheckpointCommand { .. },
+                | BridgeCommand::CheckpointCommand { .. }
+                | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2TrustedApprove { .. }
+                | BridgeCommand::V2Admin { .. },
                 _,
             ) => {}
             _ => {
@@ -1933,6 +2362,44 @@ fn handle_worker_command(
             lock(shared).record_checkpoint_result(request_id, result);
             return true;
         }
+        BridgeCommand::V2Request {
+            request_id,
+            claimed_actor,
+            skill,
+            payload,
+        } => {
+            let mut outputs = Vec::new();
+            let result = {
+                let mut emit = |output: SourceOutput| outputs.push(output);
+                source.apply_v2_request(request_id, claimed_actor, skill, payload, &mut emit)
+            };
+            lock(shared).record_v2_result(request_id, result);
+            finish_outputs(source, shared, outputs, false);
+            return true;
+        }
+        BridgeCommand::V2TrustedApprove {
+            request_id,
+            request,
+        } => {
+            let mut outputs = Vec::new();
+            let result = {
+                let mut emit = |output: SourceOutput| outputs.push(output);
+                source.apply_v2_trusted_approve(request_id, *request, &mut emit)
+            };
+            lock(shared).record_v2_result(request_id, result);
+            finish_outputs(source, shared, outputs, false);
+            return true;
+        }
+        BridgeCommand::V2Admin { request_id, op } => {
+            let mut outputs = Vec::new();
+            let result = {
+                let mut emit = |output: SourceOutput| outputs.push(output);
+                source.apply_v2_admin(op, &mut emit)
+            };
+            lock(shared).record_v2_result(request_id, result);
+            finish_outputs(source, shared, outputs, false);
+            return true;
+        }
         other => other,
     };
 
@@ -1962,6 +2429,9 @@ fn handle_worker_command(
             BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::CheckpointCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. }
             | BridgeCommand::Shutdown => return false,
         }
     };
@@ -2115,6 +2585,7 @@ pub struct SimBridge {
     worker: Option<JoinHandle<()>>,
     source_label: &'static str,
     next_query_id: AtomicU64,
+    next_v2_id: AtomicU64,
 }
 
 impl SimBridge {
@@ -2184,6 +2655,7 @@ impl SimBridge {
             worker: Some(worker),
             source_label,
             next_query_id: AtomicU64::new(1),
+            next_v2_id: AtomicU64::new(1),
         }
     }
 
@@ -2363,8 +2835,20 @@ impl SimBridge {
         lock(&self.shared).notices.drain(..).collect()
     }
 
-    /// Submits a protocol-typed command to the bounded worker queue.
-    pub fn command(&self, command: BridgeCommand) -> Result<CommandOutcome, SimErrorV1> {
+    fn send_command(
+        &self,
+        command: BridgeCommand,
+        allow_trusted_approve: bool,
+    ) -> Result<CommandOutcome, SimErrorV1> {
+        if !allow_trusted_approve && matches!(command, BridgeCommand::V2TrustedApprove { .. }) {
+            let err = sim_error(
+                SimErrorCode::InvalidArgument,
+                false,
+                "trusted approval is only available through SimBridge::v2_trusted_approve",
+            );
+            lock(&self.shared).record_ui_error(err.clone());
+            return Err(err);
+        }
         let Some(command_tx) = self.command_tx.as_ref() else {
             return Err(sim_error(
                 SimErrorCode::Internal,
@@ -2409,6 +2893,148 @@ impl SimBridge {
                 Err(err)
             }
         }
+    }
+
+    /// Submits a protocol-typed command to the bounded worker queue.
+    pub fn command(&self, command: BridgeCommand) -> Result<CommandOutcome, SimErrorV1> {
+        self.send_command(command, false)
+    }
+
+    fn next_v2_request_id(&self) -> u128 {
+        u128::from(self.next_v2_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn send_v2_command(&self, command: BridgeCommand) -> Result<(), V2BridgeError> {
+        self.send_command(command, false)
+            .map_err(V2BridgeError::Sim)?;
+        Ok(())
+    }
+
+    /// Untrusted protocol-v2 request path (`SimHost::request_v2`). Approve
+    /// requests sent here are rejected by the host as `ApprovalInvalid`; only
+    /// [`SimBridge::v2_trusted_approve`] uses the trusted local-UI context.
+    pub fn v2_request(
+        &self,
+        claimed_actor: ActorId,
+        payload: SimV2RequestPayloadV1,
+    ) -> Result<u128, V2BridgeError> {
+        let request_id = self.next_v2_request_id();
+        self.send_v2_command(BridgeCommand::V2Request {
+            request_id,
+            claimed_actor,
+            skill: None,
+            payload,
+        })?;
+        Ok(request_id)
+    }
+
+    /// Dedicated local trusted-UI approval API. This is the only path that
+    /// calls `SimHost::request_v2_trusted_ui` with `trusted_ui_context()`.
+    pub fn v2_trusted_approve(&self, request: ApproveProposalV1) -> Result<u128, V2BridgeError> {
+        let request_id = self.next_v2_request_id();
+        self.send_command(
+            BridgeCommand::V2TrustedApprove {
+                request_id,
+                request: Box::new(request),
+            },
+            true,
+        )
+        .map_err(V2BridgeError::Sim)?;
+        Ok(request_id)
+    }
+
+    fn send_v2_admin(&self, op: V2AdminOp) -> Result<u128, V2BridgeError> {
+        let request_id = self.next_v2_request_id();
+        self.send_v2_command(BridgeCommand::V2Admin { request_id, op })?;
+        Ok(request_id)
+    }
+
+    pub fn v2_get_proposal(&self, id: ProposalId) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetProposal(id))
+    }
+
+    pub fn v2_get_proposal_payload(&self, id: ProposalId) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetProposalPayload(id))
+    }
+
+    pub fn v2_list_proposals(&self) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::ListProposals)
+    }
+
+    pub fn v2_revoke_proposal(&self, id: ProposalId) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::RevokeProposal(id))
+    }
+
+    pub fn v2_get_approval(&self, id: ApprovalId) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetApproval(id))
+    }
+
+    pub fn v2_revoke_approval(&self, id: ApprovalId) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::RevokeApproval(id))
+    }
+
+    pub fn v2_query_provenance(&self, filter: ProvenanceFilter) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::QueryProvenance(filter))
+    }
+
+    pub fn v2_get_provenance(&self, id: i64) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetProvenance(id))
+    }
+
+    pub fn v2_list_capabilities(&self, query: PolicyGrantQuery) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::ListCapabilities(query))
+    }
+
+    pub fn v2_grant_capability_for_actor(
+        &self,
+        actor: ActorId,
+        capability: impl Into<String>,
+        expires_at_tick: u64,
+        max_uses: Option<u64>,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GrantCapabilityForActor {
+            actor,
+            capability: capability.into(),
+            expires_at_tick,
+            max_uses,
+        })
+    }
+
+    pub fn v2_revoke_capability(&self, grant_id: &str) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::RevokeCapability(grant_id.to_owned()))
+    }
+
+    #[allow(dead_code)]
+    pub fn v2_set_quota_limits(
+        &self,
+        scope: &str,
+        unit: &str,
+        soft_limit: Option<u64>,
+        hard_limit: Option<u64>,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::SetQuotaLimits {
+            scope: scope.to_owned(),
+            unit: unit.to_owned(),
+            soft_limit,
+            hard_limit,
+        })
+    }
+
+    pub fn v2_get_quota_account(&self, scope: &str, unit: &str) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetQuotaAccount {
+            scope: scope.to_owned(),
+            unit: unit.to_owned(),
+        })
+    }
+
+    pub fn v2_get_idempotency(&self, key: &IdempotencyKey) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::GetIdempotency(key.clone()))
+    }
+
+    /// Drains correlated protocol-v2 replies (`V2Reply`) produced by the
+    /// worker. Callers poll this on the UI thread.
+    pub fn take_v2_results(&self) -> Vec<V2Reply> {
+        lock(&self.shared).v2_results.drain(..).collect()
     }
 
     pub fn play(&self) -> Result<CommandOutcome, SimErrorV1> {

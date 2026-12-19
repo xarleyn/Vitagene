@@ -11,12 +11,18 @@ use vitagene_genome::Opcode;
 use vitagene_genome_lab::{
     ConstantDiffKind, GeneDiffKind, InstructionChangeKind, SandboxStopReason,
 };
-use vitagene_protocol::sim_v2::SelectionOriginV1;
+use vitagene_protocol::sim::SimErrorCode;
+use vitagene_protocol::sim_v2::{
+    ActorId, SelectionOriginV1, SimV2ErrorCode, SimV2ExtensionCode, SimV2ReplyBodyV1,
+    SimV2ReplyResultV1, SimV2RequestPayloadV1,
+};
 
 use crate::genome_lab::{
     ApplyBlock, ApplyTargetChoice, ApplyWorldContext, ApprovalUiStatus, CompareSource,
     GenomeLabTab, SandboxFaultView, SandboxFixture, SelectedCellContext, ValidationView,
 };
+use crate::interventions::LOCAL_ACTOR_ID;
+use crate::sim_bridge::{V2BridgeError, V2BridgeResult, V2Reply};
 
 const MAX_LAB_EDITOR_LINES: usize = 160;
 const MAX_LAB_TRACE_ROWS: usize = 24;
@@ -109,6 +115,249 @@ impl VitageneDesktop {
         self.genome_lab.apply_state_mut().context = context;
         let _ = self.genome_lab.apply_refresh();
         cx.notify();
+    }
+
+    fn lab_local_actor() -> ActorId {
+        ActorId::new(LOCAL_ACTOR_ID).expect("static local actor id is valid")
+    }
+
+    pub(super) fn genome_lab_apply_propose_action(&mut self, cx: &mut Context<Self>) {
+        if self.genome_lab_apply_pending.is_some() {
+            return;
+        }
+        let request = match self.genome_lab.apply_prepare_propose() {
+            Ok(request) => request,
+            Err(block) => {
+                self.genome_lab.apply_propose_failed(block);
+                cx.notify();
+                return;
+            }
+        };
+        match self.bridge.v2_request(
+            Self::lab_local_actor(),
+            SimV2RequestPayloadV1::Propose(Box::new(request)),
+        ) {
+            Ok(request_id) => {
+                self.genome_lab_apply_pending = Some(PendingLabApply {
+                    request_id,
+                    operation: LabApplyOperation::Propose,
+                });
+                let state = self.genome_lab.apply_state_mut();
+                state.error = None;
+                state.status_note_key = Some("lab.apply.propose_sent");
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                let block = apply_block_from_v2_error(error);
+                self.genome_lab.apply_propose_failed(block);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn genome_lab_apply_approve_action(&mut self, cx: &mut Context<Self>) {
+        if self.genome_lab_apply_pending.is_some() {
+            return;
+        }
+        let now = self
+            .genome_lab
+            .apply_state()
+            .context
+            .as_ref()
+            .map(|ctx| ctx.current_tick)
+            .unwrap_or(0);
+        let request = match self.genome_lab.apply_prepare_approval(None, now) {
+            Ok(request) => request,
+            Err(block) => {
+                self.genome_lab.apply_approve_failed(block);
+                cx.notify();
+                return;
+            }
+        };
+        match self.bridge.v2_trusted_approve(request) {
+            Ok(request_id) => {
+                self.genome_lab_apply_pending = Some(PendingLabApply {
+                    request_id,
+                    operation: LabApplyOperation::Approve,
+                });
+                let state = self.genome_lab.apply_state_mut();
+                state.error = None;
+                state.status_note_key = Some("lab.apply.approve_sent");
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                let block = apply_block_from_v2_error(error);
+                self.genome_lab.apply_approve_failed(block);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn genome_lab_apply_execute_action(&mut self, cx: &mut Context<Self>) {
+        if self.genome_lab_apply_pending.is_some() {
+            return;
+        }
+        let tick = self
+            .genome_lab
+            .apply_state()
+            .context
+            .as_ref()
+            .map(|ctx| ctx.current_tick)
+            .unwrap_or(0);
+        let request = match self.genome_lab.apply_begin_execute(tick) {
+            Ok(request) => request,
+            Err(block) => {
+                self.genome_lab.apply_execute_failed(block);
+                cx.notify();
+                return;
+            }
+        };
+        match self.bridge.v2_request(
+            Self::lab_local_actor(),
+            SimV2RequestPayloadV1::Execute(Box::new(request)),
+        ) {
+            Ok(request_id) => {
+                self.genome_lab_apply_pending = Some(PendingLabApply {
+                    request_id,
+                    operation: LabApplyOperation::Execute,
+                });
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                let block = apply_block_from_v2_error(error);
+                self.genome_lab.apply_execute_failed(block);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn genome_lab_apply_replay_action(&mut self, cx: &mut Context<Self>) {
+        if self.genome_lab_apply_pending.is_some() {
+            return;
+        }
+        let Some(request) = self.genome_lab.apply_state().execute_request.clone() else {
+            return;
+        };
+        match self.bridge.v2_request(
+            Self::lab_local_actor(),
+            SimV2RequestPayloadV1::Execute(Box::new(request)),
+        ) {
+            Ok(request_id) => {
+                self.genome_lab_apply_pending = Some(PendingLabApply {
+                    request_id,
+                    operation: LabApplyOperation::Execute,
+                });
+                self.poll_requested = true;
+            }
+            Err(error) => {
+                let block = apply_block_from_v2_error(error);
+                self.genome_lab.apply_execute_failed(block);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn handle_genome_lab_v2_reply(&mut self, reply: V2Reply, _now: Instant) -> bool {
+        let Some(pending) = self.genome_lab_apply_pending else {
+            return false;
+        };
+        if pending.request_id != reply.request_id {
+            return false;
+        }
+        self.genome_lab_apply_pending = None;
+        match pending.operation {
+            LabApplyOperation::Propose => match reply.result {
+                Ok(V2BridgeResult::Host(host_reply)) => match host_reply.body {
+                    SimV2ReplyBodyV1::Result(SimV2ReplyResultV1::ProposalReceipt(receipt)) => {
+                        match self.genome_lab.apply_receive_proposal(*receipt) {
+                            Ok(()) => {
+                                if let Some(proposal) =
+                                    self.genome_lab.apply_state().proposal.as_ref()
+                                {
+                                    let proposal_id = proposal.proposal_id;
+                                    if let Ok(request_id) = self.bridge.v2_get_proposal(proposal_id)
+                                    {
+                                        self.genome_lab_apply_pending = Some(PendingLabApply {
+                                            request_id,
+                                            operation: LabApplyOperation::ProposalMeta,
+                                        });
+                                    }
+                                }
+                            }
+                            Err(block) => self.genome_lab.apply_propose_failed(block),
+                        }
+                    }
+                    _ => self.genome_lab.apply_propose_failed(ApplyBlock::HostError {
+                        code: "UnexpectedReply".to_owned(),
+                        detail: "Propose did not return ProposalReceipt".to_owned(),
+                    }),
+                },
+                Ok(_) => self.genome_lab.apply_propose_failed(ApplyBlock::HostError {
+                    code: "UnexpectedReply".to_owned(),
+                    detail: "Propose returned an unexpected payload".to_owned(),
+                }),
+                Err(error) => {
+                    let block = apply_block_from_v2_error(error);
+                    self.genome_lab.apply_propose_failed(block);
+                }
+            },
+            LabApplyOperation::Approve => match reply.result {
+                Ok(V2BridgeResult::Host(host_reply)) => match host_reply.body {
+                    SimV2ReplyBodyV1::Result(SimV2ReplyResultV1::Approval(approval)) => {
+                        if let Err(block) = self.genome_lab.apply_receive_approval(*approval) {
+                            self.genome_lab.apply_approve_failed(block);
+                        }
+                    }
+                    _ => self.genome_lab.apply_approve_failed(ApplyBlock::HostError {
+                        code: "UnexpectedReply".to_owned(),
+                        detail: "Approve did not return ApprovalV1".to_owned(),
+                    }),
+                },
+                Ok(_) => self.genome_lab.apply_approve_failed(ApplyBlock::HostError {
+                    code: "UnexpectedReply".to_owned(),
+                    detail: "Approve returned an unexpected payload".to_owned(),
+                }),
+                Err(error) => {
+                    let block = apply_block_from_v2_error(error);
+                    self.genome_lab.apply_approve_failed(block);
+                }
+            },
+            LabApplyOperation::Execute => match reply.result {
+                Ok(V2BridgeResult::Host(host_reply)) => match host_reply.body {
+                    SimV2ReplyBodyV1::Result(SimV2ReplyResultV1::InterventionApplied(applied)) => {
+                        match self.genome_lab.apply_receive_applied(*applied) {
+                            Ok(()) => {
+                                if let Some(applied) = self.genome_lab.apply_state().applied.clone()
+                                {
+                                    self.refresh_after_intervention_applied(&applied);
+                                }
+                            }
+                            Err(block) => self.genome_lab.apply_execute_failed(block),
+                        }
+                    }
+                    _ => self.genome_lab.apply_execute_failed(ApplyBlock::HostError {
+                        code: "UnexpectedReply".to_owned(),
+                        detail: "Execute did not return InterventionApplied".to_owned(),
+                    }),
+                },
+                Ok(_) => self.genome_lab.apply_execute_failed(ApplyBlock::HostError {
+                    code: "UnexpectedReply".to_owned(),
+                    detail: "Execute returned an unexpected payload".to_owned(),
+                }),
+                Err(error) => {
+                    let block = apply_block_from_v2_error(error);
+                    self.genome_lab.apply_execute_failed(block);
+                }
+            },
+            LabApplyOperation::ProposalMeta => {
+                if let Ok(V2BridgeResult::Proposal(meta)) = reply.result {
+                    self.genome_lab
+                        .apply_set_proposal_expiry(meta.proposal_id, meta.expires_at_tick);
+                }
+            }
+        }
+        self.poll_requested = true;
+        true
     }
 
     pub(super) fn genome_lab_handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -1647,14 +1896,19 @@ impl VitageneDesktop {
         }
 
         // Step 2: propose.
+        let lab_pending = self.genome_lab_apply_pending;
+        let propose_in_flight =
+            lab_pending.is_some_and(|pending| pending.operation == LabApplyOperation::Propose);
         let mut propose_section = Self::lab_section(tr(lang, "lab.apply_step_propose"), CYAN);
-        let propose_status = if let Some(proposal) = &apply.proposal {
+        let propose_status = if propose_in_flight {
+            format!("◇ {}", tr(lang, "lab.apply.propose_sent"))
+        } else if let Some(proposal) = &apply.proposal {
             format!(
                 "✓ {}",
                 tr_fmt(
                     lang,
                     "lab.apply_proposal_verified",
-                    &[&short_hex(&proposal.proposal_id.to_hex(), 12)]
+                    &[&proposal.proposal_id.to_hex()]
                 )
             )
         } else if apply.propose_attempted {
@@ -1662,30 +1916,40 @@ impl VitageneDesktop {
         } else {
             tr(lang, "lab.apply_proposal_pending")
         };
-        propose_section = propose_section
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(if apply.proposal.is_some() {
-                        TEAL
-                    } else {
-                        AMBER
-                    }))
-                    .child(propose_status),
-            )
-            .child(Self::compact_button(
-                "lab-apply-propose",
-                tr(lang, "lab.apply_propose"),
-                apply.preview.is_some(),
-                CYAN,
-                cx,
-                |this, _w, cx| {
-                    if this.genome_lab.apply_prepare_propose().is_ok() {
-                        let _ = this.genome_lab.apply_propose_unavailable();
-                    }
-                    cx.notify();
-                },
-            ));
+        propose_section = propose_section.child(
+            div()
+                .text_xs()
+                .text_color(rgb(if apply.proposal.is_some() {
+                    TEAL
+                } else {
+                    AMBER
+                }))
+                .child(propose_status),
+        );
+        if let Some(proposal) = &apply.proposal {
+            propose_section = propose_section
+                .child(Self::metric_row(
+                    tr(lang, "lab.apply_content_hash"),
+                    proposal.content_hash.to_hex(),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "lab.apply.proposal_expires"),
+                    apply
+                        .proposal_expires_at_tick
+                        .map(|tick| tick.to_string())
+                        .unwrap_or_else(|| "—".to_owned()),
+                ));
+        }
+        propose_section = propose_section.child(Self::compact_button(
+            "lab-apply-propose",
+            tr(lang, "lab.apply_propose"),
+            apply.preview.is_some()
+                && apply.proposal.is_none()
+                && self.genome_lab_apply_pending.is_none(),
+            CYAN,
+            cx,
+            |this, _w, cx| this.genome_lab_apply_propose_action(cx),
+        ));
         body = body.child(propose_section);
 
         // Step 3: trusted local UI approval.
@@ -1718,86 +1982,118 @@ impl VitageneDesktop {
             ),
             ApprovalUiStatus::Used => ("■", tr(lang, "lab.apply_approval_used"), AMBER),
         };
-        let can_approve = apply.proposal.is_some() && apply.approval.is_none();
-        body = body.child(
-            Self::lab_section(tr(lang, "lab.apply_step_approve"), CYAN)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(approval_color))
-                        .child(format!("{approval_glyph} {approval_text}")),
-                )
-                .child(Self::compact_button(
-                    "lab-apply-approve",
-                    tr(lang, "lab.apply_approve"),
-                    can_approve,
-                    CYAN,
-                    cx,
-                    move |this, _w, cx| {
-                        let now = this
-                            .genome_lab
-                            .apply_state()
-                            .context
-                            .as_ref()
-                            .map(|ctx| ctx.current_tick)
-                            .unwrap_or(0);
-                        if this.genome_lab.apply_prepare_approval(None, now).is_ok() {
-                            let state = this.genome_lab.apply_state_mut();
-                            state.error = Some(ApplyBlock::TransportUnavailable);
-                            state.status_note_key = Some("lab.apply.approval_unavailable");
-                        }
-                        cx.notify();
-                    },
-                )),
-        );
+        let approve_in_flight =
+            lab_pending.is_some_and(|pending| pending.operation == LabApplyOperation::Approve);
+        let can_approve = apply.proposal.is_some()
+            && apply.approval.is_none()
+            && self.genome_lab_apply_pending.is_none();
+        let mut approve_section = Self::lab_section(tr(lang, "lab.apply_step_approve"), CYAN)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(approval_color))
+                    .child(format!("{approval_glyph} {approval_text}")),
+            );
+        if approve_in_flight {
+            approve_section = approve_section.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(tr(lang, "lab.apply.approve_sent")),
+            );
+        }
+        approve_section = approve_section.child(Self::compact_button(
+            "lab-apply-approve",
+            tr(lang, "lab.apply_approve"),
+            can_approve,
+            CYAN,
+            cx,
+            |this, _w, cx| this.genome_lab_apply_approve_action(cx),
+        ));
+        if let Some(approval) = &apply.approval {
+            approve_section = approve_section.child(Self::metric_row(
+                tr(lang, "interventions.approval_id"),
+                approval.approval_id.to_hex(),
+            ));
+        }
+        body = body.child(approve_section);
 
         // Step 4: execute.
-        let can_execute =
-            apply.approval.is_some() && !apply.approval_consumed && apply.applied.is_none();
+        let execute_in_flight =
+            lab_pending.is_some_and(|pending| pending.operation == LabApplyOperation::Execute);
+        let can_execute = apply.approval.is_some()
+            && !apply.approval_consumed
+            && apply.applied.is_none()
+            && self.genome_lab_apply_pending.is_none();
         let execute_status = if let Some(applied) = &apply.applied {
+            let key = if apply.applied_replayed {
+                "lab.apply.applied_replayed"
+            } else {
+                "lab.apply.applied"
+            };
             format!(
                 "✓ {} · cell {}",
                 tr_fmt(
                     lang,
-                    "lab.apply_applied",
+                    key,
                     &[&short_hex(&applied.checkpoint_before.to_hex(), 12)]
                 ),
                 outcome_cell_id(&applied.outcome)
             )
+        } else if execute_in_flight {
+            format!("◇ {}", tr(lang, "lab.apply.execute_dispatched"))
         } else if apply.execute_request.is_some() {
-            tr(lang, "lab.apply_execute_dispatched")
+            tr(lang, "lab.apply.execute_dispatched")
         } else {
             tr(lang, "lab.apply_execute_unavailable")
         };
-        body = body.child(
-            Self::lab_section(tr(lang, "lab.apply_step_execute"), CYAN)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(if apply.applied.is_some() { TEAL } else { AMBER }))
-                        .child(execute_status),
-                )
-                .child(Self::compact_button(
-                    "lab-apply-execute",
-                    tr(lang, "lab.apply_execute"),
-                    can_execute,
-                    AMBER,
-                    cx,
-                    move |this, _w, cx| {
-                        let tick = this
-                            .genome_lab
-                            .apply_state()
-                            .context
-                            .as_ref()
-                            .map(|ctx| ctx.current_tick)
-                            .unwrap_or(0);
-                        // Desktop has no v2 transport: this records the honest
-                        // Unavailable state and never consumes approval.
-                        let _ = this.genome_lab.apply_execute_via_transport(tick, false);
-                        cx.notify();
-                    },
-                )),
-        );
+        let mut execute_section = Self::lab_section(tr(lang, "lab.apply_step_execute"), CYAN)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if apply.applied.is_some() { TEAL } else { AMBER }))
+                    .child(execute_status),
+            )
+            .child(Self::compact_button(
+                "lab-apply-execute",
+                tr(lang, "lab.apply_execute"),
+                can_execute,
+                AMBER,
+                cx,
+                |this, _w, cx| this.genome_lab_apply_execute_action(cx),
+            ));
+        if self.genome_lab_apply_pending.is_none()
+            && apply.applied.is_some()
+            && apply.execute_request.is_some()
+        {
+            execute_section = execute_section.child(Self::compact_button(
+                "lab-apply-replay",
+                tr(lang, "lab.apply.replay"),
+                false,
+                CYAN,
+                cx,
+                |this, _w, cx| this.genome_lab_apply_replay_action(cx),
+            ));
+        }
+        if let Some(applied) = &apply.applied {
+            execute_section = execute_section
+                .child(Self::metric_row(
+                    tr(lang, "lab.apply.checkpoint_before"),
+                    applied.checkpoint_before.to_hex(),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "lab.apply.checkpoint_after"),
+                    applied.checkpoint_after.to_hex(),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "interventions.applied_delta"),
+                    format!(
+                        "matter {} raw · energy {} raw",
+                        applied.external_delta.matter_raw, applied.external_delta.energy_raw
+                    ),
+                ));
+        }
+        body = body.child(execute_section);
 
         let card = div()
             .id("genome-lab-apply-overlay")
@@ -1877,6 +2173,49 @@ fn apply_block_text(lang: Language, block: &ApplyBlock) -> String {
         text
     } else {
         text.replacen("{}", &detail, 1)
+    }
+}
+
+pub(crate) fn apply_block_from_v2_error(error: V2BridgeError) -> ApplyBlock {
+    match &error {
+        V2BridgeError::V2(error) => match error.code {
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalExpired) => {
+                ApplyBlock::ApprovalExpired
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalAlreadyUsed) => {
+                ApplyBlock::ApprovalAlreadyUsed
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalInvalid)
+            | SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalRequired) => {
+                ApplyBlock::ApprovalMismatch
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::TargetBusyWithPendingLifecycle) => {
+                ApplyBlock::TargetBusy(error.detail.clone())
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::IdempotencyConflict) => {
+                ApplyBlock::IdempotencyConflict(error.detail.clone())
+            }
+            SimV2ErrorCode::Core(SimErrorCode::Busy) => ApplyBlock::Busy(error.detail.clone()),
+            SimV2ErrorCode::Core(SimErrorCode::InvalidState)
+                if error.detail.contains("policy denied") =>
+            {
+                ApplyBlock::PolicyDenied(error.detail.clone())
+            }
+            other => ApplyBlock::HostError {
+                code: other.to_string(),
+                detail: error.detail.clone(),
+            },
+        },
+        V2BridgeError::Sim(error) => match error.code {
+            SimErrorCode::Busy => ApplyBlock::Busy(error.detail.clone()),
+            SimErrorCode::InvalidState if error.detail.contains("policy denied") => {
+                ApplyBlock::PolicyDenied(error.detail.clone())
+            }
+            other => ApplyBlock::HostError {
+                code: other.name().to_string(),
+                detail: error.detail.clone(),
+            },
+        },
     }
 }
 

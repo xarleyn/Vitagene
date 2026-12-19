@@ -815,11 +815,11 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ),
     (
         "unavailable.edit_environment",
-        "Unavailable: EditEnvironment is reserved in wire v1; v2 proposals/host execution and policy sidecar are pending.",
+        "Unavailable as a direct palette action: prepare/review Execute via the AI Activity / Interventions panel (Ctrl+Shift+I) with explicit local capability grants.",
     ),
     (
         "unavailable.inject_genome",
-        "Unavailable: InjectGenome is reserved in wire v1; v2 intervention execution is pending.",
+        "Unavailable as a direct palette action: prepare/review InjectGenome via AI Activity / Interventions (Ctrl+Shift+I) or Genome Lab safe apply.",
     ),
     (
         "unavailable.edit_genome",
@@ -851,7 +851,7 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ),
     (
         "unavailable.genome_apply",
-        "Unavailable: protocol v2 intervention transport/host apply (VIT-65) is not wired; Genome Lab supports local draft/validation/compare/VM-only sandbox only.",
+        "Unavailable as a direct palette action: use Genome Lab → Apply (Ctrl+Shift+G) with explicit local capability grants granted in AI Activity / Interventions (Ctrl+Shift+I).",
     ),
     (
         "unavailable.sandbox",
@@ -1131,7 +1131,7 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ("lab.apply_execute", "EXECUTE (v2)"),
     (
         "lab.apply_execute_unavailable",
-        "ExecuteInterventionV1 blocked: SimBridge v2 transport + host execution Unavailable (VIT-65). World unchanged.",
+        "ExecuteInterventionV1 requires a valid host approval and paused host.",
     ),
     (
         "lab.apply_execute_dispatched",
@@ -1146,7 +1146,7 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ("lab.apply_error", "Apply blocked: {}"),
     (
         "lab.apply_transport_unavailable",
-        "Unavailable: SimBridge has no protocol v2 intervention transport (VIT-65).",
+        "Unavailable: intervention transport or checkpoint repository is not attached.",
     ),
     ("lab.apply_block.no_draft", "Load a genome draft first."),
     (
@@ -1376,6 +1376,458 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ("checkpoint.reason.extinction", "extinction"),
     ("checkpoint.reason.user_intervention", "user_intervention"),
     ("checkpoint.reason.branch_fork", "branch_fork"),
+    // AI Activity / Interventions panel (VIT-65 desktop flow)
+    (
+        "palette.action.open_interventions",
+        "Open AI Activity / Interventions…",
+    ),
+    ("interventions.rail", "AI"),
+    ("interventions.title", "AI ACTIVITY / INTERVENTIONS"),
+    (
+        "interventions.subtitle",
+        "Review external interventions, explicit local-actor policy grants, trusted local-UI approval and read-only provenance (protocol v2).",
+    ),
+    ("interventions.close", "CLOSE"),
+    ("interventions.phase", "PHASE"),
+    ("interventions.context", "WORLD CONTEXT"),
+    (
+        "interventions.context_none",
+        "No committed frame context yet.",
+    ),
+    ("interventions.host_state", "HOST STATE"),
+    (
+        "interventions.host_running_hint",
+        "Host is not paused; execute applies only at a committed boundary (pause first).",
+    ),
+    (
+        "interventions.checkpoint_unavailable",
+        "Persistence unavailable: {}",
+    ),
+    ("interventions.actor", "LOCAL ACTOR"),
+    (
+        "interventions.default_deny",
+        "DEFAULT DENY: no active local capabilities granted.",
+    ),
+    (
+        "interventions.policy_note",
+        "Policy is enforced by the host; grants below are explicit trusted-local-UI actions. Skills never grant authority.",
+    ),
+    (
+        "interventions.capabilities",
+        "LOCAL ACTOR CAPABILITIES (TRUSTED LOCAL UI)",
+    ),
+    ("interventions.cap_refresh", "REFRESH CAPABILITIES"),
+    ("interventions.cap_grant", "GRANT"),
+    ("interventions.cap_revoke", "REVOKE"),
+    ("interventions.cap_expires", "expires tick {}"),
+    ("interventions.cap_uses", "uses {}/{}"),
+    ("interventions.cap_grants", "STORED GRANTS"),
+    ("interventions.cap_none", "No stored grants for this actor."),
+    ("interventions.quota", "ACTOR QUOTA (request_count)"),
+    ("interventions.quota_refresh", "REFRESH QUOTA"),
+    ("interventions.quota_none", "Quota account not loaded."),
+    (
+        "interventions.quota_value",
+        "consumed {} · reserved {} · soft {} · hard {}",
+    ),
+    ("interventions.cap.propose", "intervention.propose"),
+    ("interventions.cap.execute", "intervention.execute"),
+    (
+        "interventions.cap.inject_genome",
+        "intervention.execute.inject_genome",
+    ),
+    (
+        "interventions.cap.replace_genome",
+        "intervention.execute.replace_genome",
+    ),
+    (
+        "interventions.cap.edit_environment",
+        "intervention.execute.edit_environment",
+    ),
+    ("interventions.cap_status.active", "ACTIVE"),
+    ("interventions.cap_status.expired", "EXPIRED"),
+    (
+        "interventions.cap_status.exhausted",
+        "EXHAUSTED (use limit)",
+    ),
+    ("interventions.cap_status.revoked", "REVOKED"),
+    ("interventions.cap_status.missing", "NOT GRANTED"),
+    ("interventions.draft", "DRAFT INTERVENTION"),
+    (
+        "interventions.draft_note",
+        "Prepare a canonical v2 proposal and review its payload summary before sending to the host.",
+    ),
+    ("interventions.kind", "KIND"),
+    ("interventions.kind.inject_genome", "InjectGenome"),
+    ("interventions.kind.replace_genome", "ReplaceGenomeResetVm"),
+    ("interventions.kind.edit_environment", "EditEnvironment"),
+    ("interventions.origin", "SELECTION ORIGIN"),
+    ("interventions.origin.user", "UserDirected"),
+    ("interventions.origin.mixed", "Mixed"),
+    ("interventions.origin.scenario", "ScenarioDirected"),
+    ("interventions.env_op", "ENVIRONMENT OPERATION"),
+    ("interventions.env_op.light", "SetLightChunk"),
+    ("interventions.env_op.matter_pulse", "ApplyMatterPulse"),
+    ("interventions.field.idempotency", "IDEMPOTENCY KEY"),
+    ("interventions.field.inject_x", "X (Q16.16)"),
+    ("interventions.field.inject_y", "Y (Q16.16)"),
+    (
+        "interventions.field.inject_orientation",
+        "ORIENTATION (Q16.16)",
+    ),
+    ("interventions.field.inject_matter", "INITIAL MATTER RAW"),
+    ("interventions.field.inject_energy", "INITIAL ENERGY RAW"),
+    ("interventions.field.env_field_id", "FIELD ID"),
+    ("interventions.field.env_layer", "LAYER"),
+    ("interventions.field.env_chunk_x", "CHUNK X"),
+    ("interventions.field.env_chunk_y", "CHUNK Y"),
+    ("interventions.field.env_value", "TARGET / DELTA (Q16.16)"),
+    (
+        "interventions.field.env_matter_delta",
+        "DECLARED MATTER DELTA RAW",
+    ),
+    (
+        "interventions.field.env_energy_delta",
+        "DECLARED ENERGY DELTA RAW",
+    ),
+    ("interventions.field.env_audit_label", "AUDIT LABEL"),
+    ("interventions.genome_source", "GENOME SOURCE"),
+    (
+        "interventions.genome_source_lab_ready",
+        "Genome Lab validated draft · {}",
+    ),
+    (
+        "interventions.genome_source_missing",
+        "Genome Lab has no validated draft.",
+    ),
+    ("interventions.prepare", "PREPARE REVIEW"),
+    ("interventions.refresh_context", "REFRESH CONTEXT"),
+    ("interventions.review", "REVIEW"),
+    ("interventions.review_none", "No prepared preview yet."),
+    ("interventions.preview_kind", "KIND"),
+    ("interventions.preview_target", "TARGET"),
+    ("interventions.preview_origin", "SELECTION ORIGIN"),
+    ("interventions.preview_genome_before", "GENOME BEFORE"),
+    ("interventions.preview_genome_after", "GENOME AFTER"),
+    ("interventions.preview_placement", "PLACEMENT"),
+    (
+        "interventions.preview_external_delta",
+        "EXTERNAL DELTA (matter/energy raw)",
+    ),
+    ("interventions.preview_operation", "OPERATION"),
+    ("interventions.preview_audit_label", "AUDIT LABEL"),
+    ("interventions.preview_notes", "NOTES"),
+    ("interventions.preview_hash", "CONTENT HASH"),
+    ("interventions.preview_idempotency", "IDEMPOTENCY KEY"),
+    ("interventions.preview_preconditions", "PRECONDITIONS"),
+    (
+        "interventions.note.new_founder",
+        "Creates a NEW founder cell; existing cells are not mutated.",
+    ),
+    (
+        "interventions.note.external_input",
+        "Initial matter/energy are explicit external inputs in the audit.",
+    ),
+    (
+        "interventions.note.vm_reset",
+        "Replaces the cell genome and resets GeneVM state; no live register/memory edits.",
+    ),
+    (
+        "interventions.note.zero_delta",
+        "External matter/energy delta is zero.",
+    ),
+    (
+        "interventions.note.environment_audited",
+        "Allowlisted environment operation with declared delta and audit label.",
+    ),
+    ("interventions.step_propose", "1 · PROPOSE"),
+    ("interventions.propose", "SEND PROPOSE (v2)"),
+    (
+        "interventions.propose_pending",
+        "Proposal request in flight…",
+    ),
+    (
+        "interventions.proposal_none",
+        "No host proposal receipt yet.",
+    ),
+    ("interventions.proposal_id", "PROPOSAL ID"),
+    ("interventions.proposal_content_hash", "CONTENT HASH"),
+    ("interventions.proposal_state", "STATE"),
+    ("interventions.proposal_expires", "EXPIRES AT TICK"),
+    (
+        "interventions.proposal_expiry_unknown",
+        "unknown until host metadata is fetched",
+    ),
+    ("interventions.proposal_revoke", "REVOKE PROPOSAL"),
+    (
+        "interventions.step_approve",
+        "2 · TRUSTED LOCAL UI APPROVAL",
+    ),
+    (
+        "interventions.approve_note",
+        "Approval is issued only by this trusted local desktop API, bound to the content hash, single-use and tick-expiring.",
+    ),
+    ("interventions.approve", "APPROVE (TRUSTED LOCAL UI)"),
+    (
+        "interventions.approve_pending",
+        "Approval request in flight…",
+    ),
+    ("interventions.approval_none", "No host approval yet."),
+    ("interventions.approval_id", "APPROVAL ID"),
+    ("interventions.approval_approver", "APPROVER"),
+    ("interventions.approval_window", "ISSUED / EXPIRES TICK"),
+    ("interventions.approval_expired", "EXPIRED at tick {}"),
+    ("interventions.approval_consumed", "CONSUMED (single-use)"),
+    ("interventions.approval_revoke", "REVOKE APPROVAL"),
+    ("interventions.step_execute", "3 · EXECUTE"),
+    ("interventions.execute", "EXECUTE (v2)"),
+    (
+        "interventions.execute_pending",
+        "Execute request in flight…",
+    ),
+    (
+        "interventions.replay",
+        "REPLAY EXECUTE (same idempotency key)",
+    ),
+    ("interventions.replay_pending", "Replay request in flight…"),
+    (
+        "interventions.execute_note",
+        "Execution runs on the host, requires Paused, creates checkpoint-before/after and appends provenance outside state_hash.",
+    ),
+    ("interventions.applied", "APPLIED"),
+    (
+        "interventions.applied_replayed",
+        "APPLIED (idempotent replay — cached host result)",
+    ),
+    ("interventions.applied_none", "Not applied yet."),
+    ("interventions.applied_provenance", "PROVENANCE KIND"),
+    ("interventions.applied_outcome", "OUTCOME"),
+    (
+        "interventions.applied_delta",
+        "EXTERNAL DELTA (matter/energy raw)",
+    ),
+    ("interventions.applied_natural", "NATURAL MUTATION"),
+    (
+        "interventions.applied_natural_false",
+        "NO (artificial intervention)",
+    ),
+    (
+        "interventions.applied_checkpoint_before",
+        "CHECKPOINT BEFORE",
+    ),
+    ("interventions.applied_checkpoint_after", "CHECKPOINT AFTER"),
+    ("interventions.applied_cell", "CELL"),
+    ("interventions.applied_genome", "GENOME"),
+    ("interventions.applied_env", "ENVIRONMENT"),
+    (
+        "interventions.rejection_unchanged",
+        "Rejected/rolled-back interventions leave world/branch unchanged (verified by host).",
+    ),
+    ("interventions.error", "HOST ERROR"),
+    ("interventions.blocked", "BLOCKED"),
+    ("interventions.status_note", "STATUS"),
+    (
+        "interventions.block.no_context",
+        "No committed frame context; wait for a frame.",
+    ),
+    (
+        "interventions.block.no_cell",
+        "Select a cell with GetCell genome details to replace its genome.",
+    ),
+    (
+        "interventions.block.no_genome",
+        "No validated Genome Lab draft available as genome payload.",
+    ),
+    (
+        "interventions.block.invalid_draft",
+        "Invalid draft field: {}",
+    ),
+    (
+        "interventions.block.protocol",
+        "Protocol validation failed: {}",
+    ),
+    (
+        "interventions.block.not_reviewed",
+        "Prepare and review a draft first.",
+    ),
+    (
+        "interventions.block.not_proposed",
+        "No host proposal receipt yet.",
+    ),
+    ("interventions.block.not_approved", "No host approval yet."),
+    (
+        "interventions.block.proposal_not_open",
+        "Proposal is not open (consumed, revoked or expired).",
+    ),
+    (
+        "interventions.block.approval_invalid",
+        "Approval is invalid or revoked.",
+    ),
+    (
+        "interventions.block.approval_expired",
+        "Approval has expired.",
+    ),
+    (
+        "interventions.block.approval_used",
+        "Approval was already consumed (single-use).",
+    ),
+    (
+        "interventions.block.content_mismatch",
+        "Host response does not match the reviewed content hash/binding.",
+    ),
+    (
+        "interventions.block.not_dispatched",
+        "ExecuteIntervention was not dispatched.",
+    ),
+    (
+        "interventions.note.review_ready",
+        "Review ready; send propose.",
+    ),
+    (
+        "interventions.note.proposal_received",
+        "Host proposal receipt verified.",
+    ),
+    (
+        "interventions.note.approval_prepared",
+        "Approval request prepared (trusted local UI).",
+    ),
+    (
+        "interventions.note.approval_received",
+        "Host approval received (single-use, expiring).",
+    ),
+    (
+        "interventions.note.execute_prepared",
+        "Execute request prepared.",
+    ),
+    (
+        "interventions.note.applied",
+        "Intervention applied by host.",
+    ),
+    (
+        "interventions.note.applied_replayed",
+        "Host returned cached idempotent result (no re-apply).",
+    ),
+    (
+        "interventions.note.host_error",
+        "Host rejected/failed the request; world unchanged.",
+    ),
+    ("interventions.note.blocked", "Blocked locally."),
+    ("interventions.note.granted", "Capability grant stored."),
+    ("interventions.note.revoked", "Revocation stored."),
+    ("interventions.note.cap_revoked", "Capability revoked."),
+    ("interventions.proposals", "PROPOSALS"),
+    ("interventions.proposals_refresh", "REFRESH PROPOSALS"),
+    (
+        "interventions.proposals_empty",
+        "No proposals for this world/branch.",
+    ),
+    ("interventions.proposals_loading", "Loading proposals…"),
+    ("interventions.proposal_select", "INSPECT"),
+    ("interventions.proposal_selected", "SELECTED PROPOSAL"),
+    (
+        "interventions.proposal_payload_loading",
+        "Loading proposal payload…",
+    ),
+    (
+        "interventions.proposal_payload_none",
+        "Select a proposal to load its canonical payload/diff.",
+    ),
+    ("interventions.proposal_diff", "PAYLOAD SUMMARY"),
+    (
+        "interventions.approvals_known",
+        "APPROVALS (THIS UI SESSION)",
+    ),
+    (
+        "interventions.approvals_none",
+        "No approvals fetched in this session.",
+    ),
+    (
+        "interventions.provenance",
+        "PROVENANCE / AUDIT (READ-ONLY SIDECAR)",
+    ),
+    ("interventions.provenance_refresh", "REFRESH AUDIT"),
+    (
+        "interventions.provenance_empty",
+        "No provenance records for this world/branch.",
+    ),
+    ("interventions.provenance_loading", "Loading provenance…"),
+    ("interventions.provenance_select", "DETAILS"),
+    ("interventions.provenance_detail", "PROVENANCE DETAILS"),
+    (
+        "interventions.provenance_none",
+        "Select an audit record to inspect.",
+    ),
+    ("interventions.provenance_actor", "ACTOR / KIND / IDENTITY"),
+    ("interventions.provenance_refs", "PROPOSAL / APPROVAL"),
+    (
+        "interventions.provenance_hashes",
+        "CONTENT HASH / IDEMPOTENCY KEY",
+    ),
+    ("interventions.provenance_tick", "TICK / REVISION"),
+    ("interventions.provenance_origin", "SELECTION ORIGIN"),
+    (
+        "interventions.provenance_delta",
+        "EXTERNAL DELTA (matter/energy raw)",
+    ),
+    ("interventions.provenance_skill", "SKILL METADATA"),
+    (
+        "interventions.provenance_checkpoints",
+        "CHECKPOINT REFERENCES",
+    ),
+    (
+        "interventions.provenance_checkpoints_unknown",
+        "Not stored in sidecar record; apply result for this proposal is not in this UI session.",
+    ),
+    (
+        "interventions.provenance_natural",
+        "COUNTS AS NATURAL MUTATION",
+    ),
+    (
+        "interventions.provenance_natural_false",
+        "NO (artificial intervention)",
+    ),
+    ("interventions.provenance_id", "AUDIT ID"),
+    ("interventions.none", "—"),
+    (
+        "interventions.secrets_note",
+        "Prompts/secrets are never stored or displayed.",
+    ),
+    // Genome Lab real v2 apply transport additions
+    ("lab.apply_block.policy_denied", "Policy denied: {}"),
+    (
+        "lab.apply_block.host_busy",
+        "Host busy (pause the world before execute): {}",
+    ),
+    (
+        "lab.apply_block.target_busy",
+        "Target cell has a pending lifecycle: {}",
+    ),
+    (
+        "lab.apply_block.idempotency_conflict",
+        "Idempotency key conflict: {}",
+    ),
+    ("lab.apply_block.host_error", "Host error: {}"),
+    ("lab.apply.checkpoint_before", "CHECKPOINT BEFORE"),
+    ("lab.apply.checkpoint_after", "CHECKPOINT AFTER"),
+    (
+        "lab.apply.applied_replayed",
+        "APPLIED (idempotent replay — cached host result)",
+    ),
+    ("lab.apply.replay", "REPLAY EXECUTE (same idempotency key)"),
+    ("lab.apply.propose_sent", "Propose request in flight…"),
+    ("lab.apply.approve_sent", "Approval request in flight…"),
+    (
+        "lab.apply.propose_failed",
+        "Propose failed; world unchanged.",
+    ),
+    (
+        "lab.apply.approve_failed",
+        "Approval failed; proposal unchanged.",
+    ),
+    (
+        "lab.apply.execute_failed",
+        "Execute failed/rolled back; world unchanged.",
+    ),
 ];
 
 pub const CATALOG_RU: &[(&str, &str)] = &[
@@ -2079,11 +2531,11 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ),
     (
         "unavailable.edit_environment",
-        "Недоступно: EditEnvironment зарезервирована в wire v1; v2-предложения, исполнение хостом и policy-sidecar отложены.",
+        "Недоступно как прямое действие палитры: подготовьте и отправьте Execute через панель AI Activity / Interventions (Ctrl+Shift+I) с явными локальными capability-грантами.",
     ),
     (
         "unavailable.inject_genome",
-        "Недоступно: InjectGenome зарезервирована в wire v1; исполнение v2-интервенций отложено.",
+        "Недоступно как прямое действие палитры: подготовьте InjectGenome в AI Activity / Interventions (Ctrl+Shift+I) или Genome Lab safe apply.",
     ),
     (
         "unavailable.edit_genome",
@@ -2115,7 +2567,7 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ),
     (
         "unavailable.genome_apply",
-        "Недоступно: транспорт protocol v2 и применение хостом (VIT-65) не подключены; Genome Lab поддерживает только локальный черновик/валидацию/сравнение/VM-only песочницу.",
+        "Недоступно как прямое действие палитры: используйте Genome Lab → Apply (Ctrl+Shift+G) после выдачи локальных capability-грантов в AI Activity / Interventions (Ctrl+Shift+I).",
     ),
     (
         "unavailable.sandbox",
@@ -2409,7 +2861,7 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ("lab.apply_execute", "EXECUTE (v2)"),
     (
         "lab.apply_execute_unavailable",
-        "ExecuteInterventionV1 заблокирован: транспорт v2 SimBridge и исполнение хостом недоступны (VIT-65). Мир не изменён.",
+        "ExecuteInterventionV1 требует действующего одобрения хоста и приостановленного хоста.",
     ),
     (
         "lab.apply_execute_dispatched",
@@ -2424,7 +2876,7 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ("lab.apply_error", "Применение заблокировано: {}"),
     (
         "lab.apply_transport_unavailable",
-        "Недоступно: в SimBridge нет транспорта protocol v2 для интервенций (VIT-65).",
+        "Недоступно: транспорт интервенций или репозиторий checkpoint не подключён.",
     ),
     (
         "lab.apply_block.no_draft",
@@ -2666,6 +3118,473 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
         "вмешательство пользователя",
     ),
     ("checkpoint.reason.branch_fork", "форк ветки"),
+    // AI Activity / Interventions panel (VIT-65 desktop flow)
+    (
+        "palette.action.open_interventions",
+        "Открыть AI Activity / Interventions…",
+    ),
+    ("interventions.rail", "ИИ"),
+    ("interventions.title", "AI ACTIVITY / ИНТЕРВЕНЦИИ"),
+    (
+        "interventions.subtitle",
+        "Проверка внешних интервенций, явные локальные policy-гранты, доверенное локальное одобрение и read-only провенанс (protocol v2).",
+    ),
+    ("interventions.close", "ЗАКРЫТЬ"),
+    ("interventions.phase", "ФАЗА"),
+    ("interventions.context", "КОНТЕКСТ МИРА"),
+    (
+        "interventions.context_none",
+        "Закоммиченного контекста кадра ещё нет.",
+    ),
+    ("interventions.host_state", "СОСТОЯНИЕ ХОСТА"),
+    (
+        "interventions.host_running_hint",
+        "Хост не приостановлен; исполнение применяется только на границе коммита (поставьте паузу).",
+    ),
+    (
+        "interventions.checkpoint_unavailable",
+        "Персистентность недоступна: {}",
+    ),
+    ("interventions.actor", "ЛОКАЛЬНЫЙ АКТОР"),
+    (
+        "interventions.default_deny",
+        "DEFAULT DENY: активных локальных capability-грантов нет.",
+    ),
+    (
+        "interventions.policy_note",
+        "Политику применяет хост; гранты ниже — явные действия доверенного локального UI. Skills не дают полномочий.",
+    ),
+    (
+        "interventions.capabilities",
+        "CAPABILITIES ЛОКАЛЬНОГО АКТОРА (ДОВЕРЕННЫЙ ЛОКАЛЬНЫЙ UI)",
+    ),
+    ("interventions.cap_refresh", "ОБНОВИТЬ CAPABILITIES"),
+    ("interventions.cap_grant", "ВЫДАТЬ"),
+    ("interventions.cap_revoke", "ОТОЗВАТЬ"),
+    ("interventions.cap_expires", "истекает на тике {}"),
+    ("interventions.cap_uses", "использовано {}/{}"),
+    ("interventions.cap_grants", "СОХРАНЁННЫЕ ГРАНТЫ"),
+    ("interventions.cap_none", "Для этого актора грантов нет."),
+    ("interventions.quota", "КВОТА АКТОРА (request_count)"),
+    ("interventions.quota_refresh", "ОБНОВИТЬ КВОТУ"),
+    ("interventions.quota_none", "Счёт квоты не загружен."),
+    (
+        "interventions.quota_value",
+        "израсходовано {} · зарезервировано {} · soft {} · hard {}",
+    ),
+    ("interventions.cap.propose", "intervention.propose"),
+    ("interventions.cap.execute", "intervention.execute"),
+    (
+        "interventions.cap.inject_genome",
+        "intervention.execute.inject_genome",
+    ),
+    (
+        "interventions.cap.replace_genome",
+        "intervention.execute.replace_genome",
+    ),
+    (
+        "interventions.cap.edit_environment",
+        "intervention.execute.edit_environment",
+    ),
+    ("interventions.cap_status.active", "АКТИВНО"),
+    ("interventions.cap_status.expired", "ИСТЕКЛО"),
+    (
+        "interventions.cap_status.exhausted",
+        "ИСЧЕРПАНО (лимит использований)",
+    ),
+    ("interventions.cap_status.revoked", "ОТОЗВАНО"),
+    ("interventions.cap_status.missing", "НЕ ВЫДАНО"),
+    ("interventions.draft", "ЧЕРНОВИК ИНТЕРВЕНЦИИ"),
+    (
+        "interventions.draft_note",
+        "Подготовьте каноническое v2-предложение и проверьте сводку payload до отправки хосту.",
+    ),
+    ("interventions.kind", "ВИД"),
+    ("interventions.kind.inject_genome", "InjectGenome"),
+    ("interventions.kind.replace_genome", "ReplaceGenomeResetVm"),
+    ("interventions.kind.edit_environment", "EditEnvironment"),
+    ("interventions.origin", "SELECTION ORIGIN"),
+    ("interventions.origin.user", "UserDirected"),
+    ("interventions.origin.mixed", "Mixed"),
+    ("interventions.origin.scenario", "ScenarioDirected"),
+    ("interventions.env_op", "ОПЕРАЦИЯ СРЕДЫ"),
+    ("interventions.env_op.light", "SetLightChunk"),
+    ("interventions.env_op.matter_pulse", "ApplyMatterPulse"),
+    ("interventions.field.idempotency", "КЛЮЧ ИДЕМПОТЕНТНОСТИ"),
+    ("interventions.field.inject_x", "X (Q16.16)"),
+    ("interventions.field.inject_y", "Y (Q16.16)"),
+    (
+        "interventions.field.inject_orientation",
+        "ОРИЕНТАЦИЯ (Q16.16)",
+    ),
+    ("interventions.field.inject_matter", "НАЧАЛЬНАЯ МАТЕРИЯ RAW"),
+    ("interventions.field.inject_energy", "НАЧАЛЬНАЯ ЭНЕРГИЯ RAW"),
+    ("interventions.field.env_field_id", "FIELD ID"),
+    ("interventions.field.env_layer", "LAYER"),
+    ("interventions.field.env_chunk_x", "CHUNK X"),
+    ("interventions.field.env_chunk_y", "CHUNK Y"),
+    ("interventions.field.env_value", "ЦЕЛЬ / DELTA (Q16.16)"),
+    (
+        "interventions.field.env_matter_delta",
+        "ОБЪЯВЛЕННАЯ МАТЕРИЯ DELTA RAW",
+    ),
+    (
+        "interventions.field.env_energy_delta",
+        "ОБЪЯВЛЕННАЯ ЭНЕРГИЯ DELTA RAW",
+    ),
+    ("interventions.field.env_audit_label", "AUDIT LABEL"),
+    ("interventions.genome_source", "ИСТОЧНИК ГЕНОМА"),
+    (
+        "interventions.genome_source_lab_ready",
+        "Валидированный черновик Genome Lab · {}",
+    ),
+    (
+        "interventions.genome_source_missing",
+        "В Genome Lab нет валидированного черновика.",
+    ),
+    ("interventions.prepare", "ПОДГОТОВИТЬ ПРОВЕРКУ"),
+    ("interventions.refresh_context", "ОБНОВИТЬ КОНТЕКСТ"),
+    ("interventions.review", "ПРОВЕРКА"),
+    (
+        "interventions.review_none",
+        "Подготовленного preview ещё нет.",
+    ),
+    ("interventions.preview_kind", "ВИД"),
+    ("interventions.preview_target", "ЦЕЛЬ"),
+    ("interventions.preview_origin", "SELECTION ORIGIN"),
+    ("interventions.preview_genome_before", "ГЕНОМ ДО"),
+    ("interventions.preview_genome_after", "ГЕНОМ ПОСЛЕ"),
+    ("interventions.preview_placement", "РАЗМЕЩЕНИЕ"),
+    (
+        "interventions.preview_external_delta",
+        "ВНЕШНЯЯ DELTA (материя/энергия raw)",
+    ),
+    ("interventions.preview_operation", "ОПЕРАЦИЯ"),
+    ("interventions.preview_audit_label", "AUDIT LABEL"),
+    ("interventions.preview_notes", "ПРИМЕЧАНИЯ"),
+    ("interventions.preview_hash", "ХЕШ СОДЕРЖИМОГО"),
+    ("interventions.preview_idempotency", "КЛЮЧ ИДЕМПОТЕНТНОСТИ"),
+    ("interventions.preview_preconditions", "ПРЕДУСЛОВИЯ"),
+    (
+        "interventions.note.new_founder",
+        "Создаёт НОВУЮ клетку-основателя; существующие клетки не изменяются.",
+    ),
+    (
+        "interventions.note.external_input",
+        "Начальная материя/энергия — явный внешний вход в аудите.",
+    ),
+    (
+        "interventions.note.vm_reset",
+        "Заменяет геном клетки и сбрасывает состояние GeneVM; правок живых регистров/памяти нет.",
+    ),
+    (
+        "interventions.note.zero_delta",
+        "Внешняя delta материи/энергии равна нулю.",
+    ),
+    (
+        "interventions.note.environment_audited",
+        "Разрешённая операция среды с объявленной delta и audit label.",
+    ),
+    ("interventions.step_propose", "1 · ПРЕДЛОЖЕНИЕ"),
+    ("interventions.propose", "ОТПРАВИТЬ PROPOSE (v2)"),
+    (
+        "interventions.propose_pending",
+        "Запрос предложения в полёте…",
+    ),
+    (
+        "interventions.proposal_none",
+        "ProposalReceipt хоста ещё нет.",
+    ),
+    ("interventions.proposal_id", "ID ПРЕДЛОЖЕНИЯ"),
+    ("interventions.proposal_content_hash", "ХЕШ СОДЕРЖИМОГО"),
+    ("interventions.proposal_state", "СОСТОЯНИЕ"),
+    ("interventions.proposal_expires", "ИСТЕКАЕТ НА ТИКЕ"),
+    (
+        "interventions.proposal_expiry_unknown",
+        "неизвестно до получения метаданных хоста",
+    ),
+    ("interventions.proposal_revoke", "ОТОЗВАТЬ ПРЕДЛОЖЕНИЕ"),
+    (
+        "interventions.step_approve",
+        "2 · ОДОБРЕНИЕ ДОВЕРЕННЫМ ЛОКАЛЬНЫМ UI",
+    ),
+    (
+        "interventions.approve_note",
+        "Одобрение выпускает только этот доверенный локальный desktop API; оно привязано к хешу содержимого, одноразовое и истекает по тику.",
+    ),
+    (
+        "interventions.approve",
+        "ОДОБРИТЬ (ДОВЕРЕННЫЙ ЛОКАЛЬНЫЙ UI)",
+    ),
+    (
+        "interventions.approve_pending",
+        "Запрос одобрения в полёте…",
+    ),
+    ("interventions.approval_none", "Одобрения хоста ещё нет."),
+    ("interventions.approval_id", "ID ОДОБРЕНИЯ"),
+    ("interventions.approval_approver", "ОДОБРЯЮЩИЙ"),
+    ("interventions.approval_window", "ТИКИ ВЫДАЧИ / ИСТЕЧЕНИЯ"),
+    ("interventions.approval_expired", "ИСТЕКЛО на тике {}"),
+    (
+        "interventions.approval_consumed",
+        "ИЗРАСХОДОВАНО (одноразовое)",
+    ),
+    ("interventions.approval_revoke", "ОТОЗВАТЬ ОДОБРЕНИЕ"),
+    ("interventions.step_execute", "3 · ИСПОЛНЕНИЕ"),
+    ("interventions.execute", "EXECUTE (v2)"),
+    (
+        "interventions.execute_pending",
+        "Запрос исполнения в полёте…",
+    ),
+    (
+        "interventions.replay",
+        "ПОВТОРИТЬ EXECUTE (тот же ключ идемпотентности)",
+    ),
+    ("interventions.replay_pending", "Запрос повтора в полёте…"),
+    (
+        "interventions.execute_note",
+        "Исполнение идёт на хосте, требует Paused, создаёт checkpoint-before/after и пишет провенанс вне state_hash.",
+    ),
+    ("interventions.applied", "ПРИМЕНЕНО"),
+    (
+        "interventions.applied_replayed",
+        "ПРИМЕНЕНО (идемпотентный повтор — кэшированный результат хоста)",
+    ),
+    ("interventions.applied_none", "Ещё не применено."),
+    ("interventions.applied_provenance", "ВИД ПРОВЕНАНСА"),
+    ("interventions.applied_outcome", "РЕЗУЛЬТАТ"),
+    (
+        "interventions.applied_delta",
+        "ВНЕШНЯЯ DELTA (материя/энергия raw)",
+    ),
+    ("interventions.applied_natural", "ЕСТЕСТВЕННАЯ МУТАЦИЯ"),
+    (
+        "interventions.applied_natural_false",
+        "НЕТ (искусственная интервенция)",
+    ),
+    (
+        "interventions.applied_checkpoint_before",
+        "CHECKPOINT BEFORE",
+    ),
+    ("interventions.applied_checkpoint_after", "CHECKPOINT AFTER"),
+    ("interventions.applied_cell", "КЛЕТКА"),
+    ("interventions.applied_genome", "ГЕНОМ"),
+    ("interventions.applied_env", "СРЕДА"),
+    (
+        "interventions.rejection_unchanged",
+        "Отклонённые/откаченные интервенции оставляют мир и ветку неизменными (проверяется хостом).",
+    ),
+    ("interventions.error", "ОШИБКА ХОСТА"),
+    ("interventions.blocked", "ЗАБЛОКИРОВАНО"),
+    ("interventions.status_note", "СТАТУС"),
+    (
+        "interventions.block.no_context",
+        "Нет закоммиченного контекста кадра; дождитесь кадра.",
+    ),
+    (
+        "interventions.block.no_cell",
+        "Выберите клетку с данными генома GetCell для замены генома.",
+    ),
+    (
+        "interventions.block.no_genome",
+        "Нет валидированного черновика Genome Lab как payload генома.",
+    ),
+    (
+        "interventions.block.invalid_draft",
+        "Некорректное поле черновика: {}",
+    ),
+    (
+        "interventions.block.protocol",
+        "Ошибка валидации протокола: {}",
+    ),
+    (
+        "interventions.block.not_reviewed",
+        "Сначала подготовьте и проверьте черновик.",
+    ),
+    (
+        "interventions.block.not_proposed",
+        "ProposalReceipt хоста ещё нет.",
+    ),
+    (
+        "interventions.block.not_approved",
+        "Одобрения хоста ещё нет.",
+    ),
+    (
+        "interventions.block.proposal_not_open",
+        "Предложение не открыто (использовано, отозвано или истекло).",
+    ),
+    (
+        "interventions.block.approval_invalid",
+        "Одобрение недействительно или отозвано.",
+    ),
+    (
+        "interventions.block.approval_expired",
+        "Срок одобрения истёк.",
+    ),
+    (
+        "interventions.block.approval_used",
+        "Одобрение уже израсходовано (одноразовое).",
+    ),
+    (
+        "interventions.block.content_mismatch",
+        "Ответ хоста не совпадает с проверенным хешем содержимого/привязкой.",
+    ),
+    (
+        "interventions.block.not_dispatched",
+        "ExecuteIntervention не был отправлен.",
+    ),
+    (
+        "interventions.note.review_ready",
+        "Проверка готова; отправьте предложение.",
+    ),
+    (
+        "interventions.note.proposal_received",
+        "ProposalReceipt хоста проверен.",
+    ),
+    (
+        "interventions.note.approval_prepared",
+        "Запрос одобрения подготовлен (доверенный локальный UI).",
+    ),
+    (
+        "interventions.note.approval_received",
+        "Одобрение хоста получено (одноразовое, с истечением).",
+    ),
+    (
+        "interventions.note.execute_prepared",
+        "Запрос исполнения подготовлен.",
+    ),
+    (
+        "interventions.note.applied",
+        "Интервенция применена хостом.",
+    ),
+    (
+        "interventions.note.applied_replayed",
+        "Хост вернул кэшированный идемпотентный результат (без повторного применения).",
+    ),
+    (
+        "interventions.note.host_error",
+        "Хост отклонил/не выполнил запрос; мир не изменён.",
+    ),
+    ("interventions.note.blocked", "Заблокировано локально."),
+    ("interventions.note.granted", "Capability-грант сохранён."),
+    ("interventions.note.revoked", "Отзыв сохранён."),
+    ("interventions.note.cap_revoked", "Capability отозвана."),
+    ("interventions.proposals", "ПРЕДЛОЖЕНИЯ"),
+    ("interventions.proposals_refresh", "ОБНОВИТЬ ПРЕДЛОЖЕНИЯ"),
+    (
+        "interventions.proposals_empty",
+        "Для этого мира/ветки предложений нет.",
+    ),
+    ("interventions.proposals_loading", "Загрузка предложений…"),
+    ("interventions.proposal_select", "ОСМОТРЕТЬ"),
+    ("interventions.proposal_selected", "ВЫБРАННОЕ ПРЕДЛОЖЕНИЕ"),
+    (
+        "interventions.proposal_payload_loading",
+        "Загрузка payload предложения…",
+    ),
+    (
+        "interventions.proposal_payload_none",
+        "Выберите предложение, чтобы загрузить канонический payload/diff.",
+    ),
+    ("interventions.proposal_diff", "СВОДКА PAYLOAD"),
+    ("interventions.approvals_known", "ОДОБРЕНИЯ (ЭТА UI-СЕССИЯ)"),
+    (
+        "interventions.approvals_none",
+        "В этой сессии одобрения ещё не загружались.",
+    ),
+    (
+        "interventions.provenance",
+        "ПРОВЕНАНС / АУДИТ (READ-ONLY SIDECAR)",
+    ),
+    ("interventions.provenance_refresh", "ОБНОВИТЬ АУДИТ"),
+    (
+        "interventions.provenance_empty",
+        "Для этого мира/ветки записей провенанса нет.",
+    ),
+    ("interventions.provenance_loading", "Загрузка провенанса…"),
+    ("interventions.provenance_select", "ДЕТАЛИ"),
+    ("interventions.provenance_detail", "ДЕТАЛИ ПРОВЕНАНСА"),
+    (
+        "interventions.provenance_none",
+        "Выберите запись аудита для просмотра.",
+    ),
+    (
+        "interventions.provenance_actor",
+        "АКТОР / ВИД / ИДЕНТИЧНОСТЬ",
+    ),
+    ("interventions.provenance_refs", "ПРЕДЛОЖЕНИЕ / ОДОБРЕНИЕ"),
+    (
+        "interventions.provenance_hashes",
+        "ХЕШ СОДЕРЖИМОГО / КЛЮЧ ИДЕМПОТЕНТНОСТИ",
+    ),
+    ("interventions.provenance_tick", "ТИК / РЕВИЗИЯ"),
+    ("interventions.provenance_origin", "SELECTION ORIGIN"),
+    (
+        "interventions.provenance_delta",
+        "ВНЕШНЯЯ DELTA (материя/энергия raw)",
+    ),
+    ("interventions.provenance_skill", "МЕТАДАННЫЕ SKILL"),
+    (
+        "interventions.provenance_checkpoints",
+        "ССЫЛКИ НА CHECKPOINT",
+    ),
+    (
+        "interventions.provenance_checkpoints_unknown",
+        "Не хранится в sidecar-записи; результат применения для этого предложения отсутствует в этой UI-сессии.",
+    ),
+    (
+        "interventions.provenance_natural",
+        "СЧИТАЕТСЯ ЕСТЕСТВЕННОЙ МУТАЦИЕЙ",
+    ),
+    (
+        "interventions.provenance_natural_false",
+        "НЕТ (искусственная интервенция)",
+    ),
+    ("interventions.provenance_id", "ID АУДИТА"),
+    ("interventions.none", "—"),
+    (
+        "interventions.secrets_note",
+        "Промпты/секреты никогда не хранятся и не отображаются.",
+    ),
+    // Genome Lab real v2 apply transport additions
+    ("lab.apply_block.policy_denied", "Отказано политикой: {}"),
+    (
+        "lab.apply_block.host_busy",
+        "Хост занят (поставьте паузу перед execute): {}",
+    ),
+    (
+        "lab.apply_block.target_busy",
+        "У целевой клетки незавершённый жизненный цикл: {}",
+    ),
+    (
+        "lab.apply_block.idempotency_conflict",
+        "Конфликт ключа идемпотентности: {}",
+    ),
+    ("lab.apply_block.host_error", "Ошибка хоста: {}"),
+    ("lab.apply.checkpoint_before", "CHECKPOINT BEFORE"),
+    ("lab.apply.checkpoint_after", "CHECKPOINT AFTER"),
+    (
+        "lab.apply.applied_replayed",
+        "ПРИМЕНЕНО (идемпотентный повтор — кэшированный результат хоста)",
+    ),
+    (
+        "lab.apply.replay",
+        "ПОВТОРИТЬ EXECUTE (тот же ключ идемпотентности)",
+    ),
+    ("lab.apply.propose_sent", "Запрос предложения в полёте…"),
+    ("lab.apply.approve_sent", "Запрос одобрения в полёте…"),
+    (
+        "lab.apply.propose_failed",
+        "Propose не выполнен; мир не изменён.",
+    ),
+    (
+        "lab.apply.approve_failed",
+        "Одобрение не выпущено; предложение не изменено.",
+    ),
+    (
+        "lab.apply.execute_failed",
+        "Execute не выполнен/откачен; мир не изменён.",
+    ),
 ];
 
 /// Deterministic linear lookup in one catalog (catalogs are small and kept in
