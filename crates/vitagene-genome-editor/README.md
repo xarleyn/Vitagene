@@ -42,25 +42,27 @@ Headless-ядро редактора генома Vitagene: единый ист�
 | --- | --- | --- |
 | `syntax` (`token`, `lexer`, `cst`, `parser`, `line_index`, `incremental`, `mapping`) | Lossless лексер/CST/парсер ассемблера, error recovery, байты + line/col + UTF-16, `IncrementalParser`, `SourceMap` source↔compiled word | VIT-124 Done |
 | `buffer` (`text`, `selection`, `history`, `grapheme`) | UTF-8 `TextBuffer` с инкрементальным line index, selection/`SelectionSet`, клавиатура/мышь/clipboard/IME (data-level), `EditHistory` с атомарными `EditTransaction` | VIT-125 Done |
-| `language` (`completion`, `hover`, `diagnostics`, `formatter`) | Структурированные `Diagnostic` (маппинг `AsmError`/`ValidationReport`, structural Error vs runtime Warning), `validate_assembly`; completion/hover/formatter — заготовки под VIT-127/128/135 | VIT-124 Done (частично) |
+| `language` (`completion`, `hover`, `diagnostics`, `formatter`) | Структурированные `Diagnostic` (structural Error vs runtime Warning), `validate_assembly`; контекстный autocomplete + сниппеты + `CompletionSession` (VIT-127); hover/signature help/go-to-definition/references (VIT-128); канонический форматтер с guard по байтам сборки (VIT-135) | VIT-124/127/128/135 Done |
 | `document` | `EditorDocument`: revision/dirty/commit/rollback, привязка к `DraftId`/`DraftRevision`, stale guard валидации | VIT-125 Done |
 
 Поведение desktop-редактора (`GenomeLabState`, `genome_lab_ui/editor.rs`) эти
-крейты пока не заменяют — миграция выполняется в VIT-126+.
+крейты пока не заменяют — миграция выполняется в VIT-130/134.
 
-## Как будут развиваться карточки
+## Статус карточек
 
-- **VIT-124 (language service):** настоящие lexer/CST/parser с диапазонами,
-  диагностики с маппингом `ValidationIssue`/`AsmError` на `SourceSpan`,
-  completion/hover на `InstructionDescriptor`, форматтер канонического
-  ассемблера. Тесты сверяют диагностики и сборку с `vitagene-genome` и
-  `vitagene-genome-lab`.
-- **VIT-125 (editing core):** операции вставки/удаления/замены, выделение,
-  undo/redo, ревизии документа, отображение строка↔инструкция и связь с
-  optimistic `DraftRevision` в `vitagene-genome-lab`.
-- **VIT-126+:** GPUI-вьюпорт и IntelliSense в `vitagene-ui-editor`; затем
-  миграция `GenomeLabState`/`genome_lab_ui/editor.rs` в editor core/UI-крейт
-  с сохранением поведения мира, `SimBridge` и apply/sandbox.
+- **VIT-124 (language service):** lossless лексер/CST/парсер, `LineIndex`,
+  error recovery, `SourceMap`, `IncrementalParser`, диагностики и маппинг
+  `AsmError`/`ValidationReport`.
+- **VIT-125 (editing core):** `TextBuffer`, selection, undo/redo-транзакции,
+  clipboard/IME data API, `EditorDocument` revision/dirty/rollback.
+- **VIT-127:** `language::completion` — провайдер, сниппеты, `CompletionSession`,
+  `CompletionAcceptance` (UI-попап подключается в `vitagene-ui-editor`).
+- **VIT-128:** `language::hover` — `HoverProvider` (`hover`, `hover_info`,
+  `signature_help`, `definition(s)`, `references_filtered`).
+- **VIT-135:** `language::formatter` — `Formatter::{format, format_with_report,
+  apply_to_document}`, `FormatResult`, `FormatError`.
+- **Дальше:** live-диагностика/quick fixes (VIT-129), документы/файлы (VIT-130),
+  навигация/Genome Explorer (VIT-131/132), интеграция в desktop (VIT-134).
 
 ## Проверка
 
@@ -80,12 +82,26 @@ error recovery, маппинг `AsmError`/`ValidationReport`, `SourceMap`,
 
 `tests/editing_core.rs` (VIT-125) — операции буфера/selection, undo/redo-
 транзакции, clipboard/IME/auto-indent, stale revision guard, property-style и
-perf smoke 4096 строк.
+perf smoke 4096 строк;
+
+`tests/language_completion.rs` (VIT-127) — контексты, операнды из дескрипторов,
+фильтрация/ранжирование, сниппеты, `CompletionSession`;
+`tests/language_hover.rs` (VIT-128) — hover всех видов, signature help,
+definition/references; `tests/language_formatter.rs` (VIT-135) — форматирование,
+guard, идемпотентность, Format on Save.
 
 ## Текущие ограничения
 
-- Completion/hover/formatter ещё заготовки (VIT-127/128/135); вьюпорт и
-  миграция desktop-редактора — VIT-126+.
+- UI-попапы IntelliSense и live-диагностика/quick fixes в `vitagene-ui-editor`
+  подключаются отдельными карточками (VIT-126 Done — вьюпорт; VIT-129 — в работе);
+  миграция desktop-редактора — VIT-130/134.
+- Completion: числовые литералы не перечисляются синтетическими числами; fuel-
+  стоимость опкодов не входит в `InstructionDescriptor` (в detail — сигнатура и
+  категория).
+- Hover: стоимость опкодов в `u` зеркалирует дефолты `vitagene-genevm`;
+  определения `CONST`/`POOL[idx]` и signature help для `GENE`/`WHEN` не входят.
+- Formatter: невалидный исходник возвращает `InvalidSource` без изменений;
+  комментарии сохраняются дословно (включая хвостовые пробелы внутри них).
 - `SourceMap` верифицирует расширение псевдоинструкций по длинам генов
   скомпилированного `Genome`; при несовпадении mapping помечается
   `unverified` (reverse lookup возвращает `None`, без угадывания).
