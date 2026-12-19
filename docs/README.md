@@ -56,6 +56,7 @@
 | [genome-visual-phenotype.md](research/genome-visual-phenotype.md) | Геномные визуальные признаки: кассета `PHN1` в noncoding, пигменты/толщина/форма стенки, мутации, рендер, DTO |
 | [kin-recognition-and-swarm-identity.md](research/kin-recognition-and-swarm-identity.md) | Kin recognition и «свои/чужие»: текущие `SCAN KIN`/маркеры, KIN1-аллели, kin-aware SCAN/селекторы, семейные хищники и рой, green-beard/баланс |
 | [kin-signaling-memory-and-cheater-defense.md](research/kin-signaling-memory-and-cheater-defense.md) | Отложенное: семейные сигналы/рецепторы, kin-память/шаблоны, феромонные поля, защита от green-beard/мимикрии, рекомендации adopt/reject/defer |
+| [kin-recognition-scenarios.md](research/kin-recognition-scenarios.md) | Калибровка S9–S12: семейное хищничество, рой, green-beard mimic, порог родства; реальные прогоны и найденные блокеры |
 | [selection-experiments.md](research/selection-experiments.md) | Нейтральные профили метрик карьеры/лидербордов, Парето-фронт без композитного балла, pre-registered эксперименты отбора и граница research-отбора с v2-интервенциями (VIT-144) |
 
 ## Architecture Decision Records
