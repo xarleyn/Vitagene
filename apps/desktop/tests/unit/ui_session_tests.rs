@@ -324,6 +324,8 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
                 "inspector_sections",
                 "inspector_section_focus",
                 "reduced_motion",
+                "minimap_visible",
+                "follow_selection",
                 "ui_scale",
                 "color_mode",
                 "checkpoint_reason",

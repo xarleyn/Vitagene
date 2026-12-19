@@ -175,6 +175,10 @@ pub struct SharedViewport {
     pub last_cpu_ms: f32,
     /// Diagnostics: `[frame_build, grid, bonds, cells]` milliseconds.
     pub last_breakdown_ms: [f32; 4],
+    /// Window-space bounds of the minimap map element from the last prepaint
+    /// (VIT-120), used to map pointer clicks to world coordinates.
+    pub minimap_bounds: Bounds<Pixels>,
+    pub has_minimap_bounds: bool,
 }
 
 impl SharedViewport {
@@ -202,6 +206,11 @@ impl SharedViewport {
             field_skipped_due_to_limit: 0,
             last_cpu_ms: 0.0,
             last_breakdown_ms: [0.0; 4],
+            minimap_bounds: Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(0.0), px(0.0)),
+            },
+            has_minimap_bounds: false,
         }
     }
 

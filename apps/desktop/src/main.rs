@@ -64,6 +64,9 @@ mod intervention_tests;
 mod interventions;
 #[cfg_attr(not(test), allow(dead_code))]
 mod interventions_ui;
+#[cfg(test)]
+#[path = "../tests/unit/navigation_tests.rs"]
+mod navigation_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
 mod sim_bridge;
@@ -878,6 +881,9 @@ struct VitageneDesktop {
     ai_activity: AiActivityState,
     /// Correlated in-flight Genome Lab safe-apply v2 operation.
     genome_lab_apply_pending: Option<PendingLabApply>,
+    /// UI-local navigation state (VIT-120): minimap density, jump/follow
+    /// target and transient navigation notices.
+    navigation: NavigationState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

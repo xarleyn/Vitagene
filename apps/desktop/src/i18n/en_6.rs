@@ -264,4 +264,75 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("ai.quota.account_not_created", "NO ACCOUNT ROWS YET"),
     ("ai.quota.soft_exceeded", "soft limit exceeded"),
     ("ai.quota.ledger_entries", "ledger entries"),
+    // VIT-120 desktop navigation: minimap overview, jump-to-cell, follow selection.
+    ("palette.action.go_to_cell", "Go to cell…"),
+    (
+        "palette.action.go_to_cell_detail",
+        "Enter a decimal or 0x hexadecimal cell ID",
+    ),
+    ("palette.action.toggle_minimap", "Toggle minimap"),
+    (
+        "palette.action.toggle_minimap_detail",
+        "Show or hide the viewport overview minimap",
+    ),
+    (
+        "palette.action.toggle_follow_selection",
+        "Toggle follow selection",
+    ),
+    (
+        "palette.action.toggle_follow_selection_detail",
+        "Keep the selected cell centered as frames arrive",
+    ),
+    ("palette.goto_cell_title", "GO TO CELL"),
+    ("palette.goto_cell_prompt", "CELL ID ›"),
+    (
+        "palette.goto_cell_hint",
+        "Type a decimal ID (42) or hex (0x2A), Enter to jump, Esc to close",
+    ),
+    ("inspector.go_to_cell", "Go to cell…"),
+    ("inspector.follow_selection", "Follow selection"),
+    ("inspector.minimap_toggle", "Minimap"),
+    ("minimap.title", "MINIMAP · WORLD"),
+    (
+        "minimap.aria_label",
+        "World minimap overview; click or drag to recenter the camera",
+    ),
+    ("minimap.legend_density", "density"),
+    ("minimap.legend_view", "camera view"),
+    ("minimap.legend_selection", "selection"),
+    ("minimap.follow", "FOLLOW"),
+    ("minimap.static_reduced_motion", "static · reduced motion"),
+    ("viewport.follow_active", "FOLLOW ● cell #{}"),
+    (
+        "navigation.notice.no_frame",
+        "No frame yet — cannot jump to cell #{}",
+    ),
+    (
+        "navigation.notice.cell_missing",
+        "Cell #{} is not in the current frame (dead or unknown) — selection unchanged",
+    ),
+    (
+        "navigation.notice.invalid_cell_id",
+        "Invalid cell ID — enter decimal or 0x hex",
+    ),
+    (
+        "navigation.notice.follow_no_selection",
+        "Select a cell before enabling follow",
+    ),
+    (
+        "navigation.notice.follow_no_frame",
+        "Cannot follow: no frame yet",
+    ),
+    (
+        "navigation.notice.follow_dead",
+        "Follow stopped: cell #{} is not in the current frame",
+    ),
+    (
+        "navigation.notice.follow_context",
+        "Follow stopped: world/branch/epoch changed (Restore/Fork)",
+    ),
+    (
+        "navigation.notice.follow_stopped_kept_selection",
+        "Follow stopped · selection kept",
+    ),
 ];

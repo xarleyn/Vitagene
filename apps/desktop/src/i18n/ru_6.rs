@@ -328,4 +328,78 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ("ai.quota.account_not_created", "СТРОК АККАУНТА ЕЩЁ НЕТ"),
     ("ai.quota.soft_exceeded", "мягкий лимит превышен"),
     ("ai.quota.ledger_entries", "записей журнала"),
+    // VIT-120 desktop navigation: minimap overview, jump-to-cell, follow selection.
+    ("palette.action.go_to_cell", "Перейти к клетке…"),
+    (
+        "palette.action.go_to_cell_detail",
+        "Введите десятичный или 0x шестнадцатеричный ID клетки",
+    ),
+    ("palette.action.toggle_minimap", "Показать/скрыть миникарту"),
+    (
+        "palette.action.toggle_minimap_detail",
+        "Показать или скрыть обзорную миникарту вьюпорта",
+    ),
+    (
+        "palette.action.toggle_follow_selection",
+        "Следовать за выбранной клеткой",
+    ),
+    (
+        "palette.action.toggle_follow_selection_detail",
+        "Удерживать выбранную клетку в центре при приходе кадров",
+    ),
+    ("palette.goto_cell_title", "ПЕРЕХОД К КЛЕТКЕ"),
+    ("palette.goto_cell_prompt", "ID КЛЕТКИ ›"),
+    (
+        "palette.goto_cell_hint",
+        "Введите десятичный ID (42) или hex (0x2A), Enter — переход, Esc — закрыть",
+    ),
+    ("inspector.go_to_cell", "Перейти к клетке…"),
+    ("inspector.follow_selection", "Следовать за клеткой"),
+    ("inspector.minimap_toggle", "Миникарта"),
+    ("minimap.title", "МИНИКАРТА · МИР"),
+    (
+        "minimap.aria_label",
+        "Обзорная миникарта мира; клик или перетаскивание центрирует камеру",
+    ),
+    ("minimap.legend_density", "плотность"),
+    ("minimap.legend_view", "обзор камеры"),
+    ("minimap.legend_selection", "выбор"),
+    ("minimap.follow", "СЛЕЖЕНИЕ"),
+    (
+        "minimap.static_reduced_motion",
+        "статично · меньше движения",
+    ),
+    ("viewport.follow_active", "СЛЕЖЕНИЕ ● клетка #{}"),
+    (
+        "navigation.notice.no_frame",
+        "Кадра ещё нет — переход к клетке #{} невозможен",
+    ),
+    (
+        "navigation.notice.cell_missing",
+        "Клетки #{} нет в текущем кадре (погибла или неизвестна) — выбор не изменён",
+    ),
+    (
+        "navigation.notice.invalid_cell_id",
+        "Неверный ID клетки — введите десятичный или 0x hex",
+    ),
+    (
+        "navigation.notice.follow_no_selection",
+        "Сначала выберите клетку для сопровождения",
+    ),
+    (
+        "navigation.notice.follow_no_frame",
+        "Нельзя следить: кадра ещё нет",
+    ),
+    (
+        "navigation.notice.follow_dead",
+        "Слежение остановлено: клетки #{} нет в текущем кадре",
+    ),
+    (
+        "navigation.notice.follow_context",
+        "Слежение остановлено: мир/ветка/эпоха изменились (Restore/Fork)",
+    ),
+    (
+        "navigation.notice.follow_stopped_kept_selection",
+        "Слежение остановлено · выбор сохранён",
+    ),
 ];

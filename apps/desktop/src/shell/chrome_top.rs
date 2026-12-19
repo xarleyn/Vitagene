@@ -494,13 +494,22 @@ impl VitageneDesktop {
                     .child(tr(lang, "viewport.empty_notice")),
             );
         }
+        if let Some(notice) = &self.navigation.notice {
+            top_left = top_left.child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(AMBER))
+                    .child(format!("⚠ {}", notice.text)),
+            );
+        }
 
         let field_status_short = if hud.field_overlay.available {
             format!("✓ {}", hud.field_overlay.status)
         } else {
             tr(lang, "viewport.field_unavailable")
         };
-        let top_right = Self::overlay_chip()
+        let mut top_right = Self::overlay_chip()
             .absolute()
             .top(px(inset))
             .right(px(inset))
@@ -534,6 +543,18 @@ impl VitageneDesktop {
                     }))
                     .child(field_status_short),
             );
+        if self.ui.follow_selection
+            && let Some(target) = &self.navigation.follow_target
+        {
+            top_right = top_right.child(div().text_xs().text_color(rgb(AMBER)).child(tr_fmt(
+                lang,
+                "viewport.follow_active",
+                &[&target.cell_id.to_string()],
+            )));
+        }
+        if self.ui.minimap_visible {
+            top_right = top_right.child(self.minimap_panel(cx));
+        }
 
         let bottom_left = Self::overlay_chip()
             .absolute()

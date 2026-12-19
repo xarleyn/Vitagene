@@ -101,6 +101,7 @@ impl VitageneDesktop {
             interventions: InterventionsState::new(),
             ai_activity: AiActivityState::new(),
             genome_lab_apply_pending: None,
+            navigation: NavigationState::default(),
         }
     }
 }

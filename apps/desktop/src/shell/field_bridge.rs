@@ -11,6 +11,14 @@ impl VitageneDesktop {
             self.gap_banner = None;
             self.gap_banner_at = None;
         }
+        if self
+            .navigation
+            .notice
+            .as_ref()
+            .is_some_and(|notice| navigation_notice_expired(Some(notice.at), now))
+        {
+            self.navigation.notice = None;
+        }
         for notice in self.bridge.drain_notices() {
             match notice {
                 BridgeNotice::FrameGap(gap) => {
@@ -259,6 +267,15 @@ impl VitageneDesktop {
             }
             changed
         };
+        if self.navigation.follow_target.is_some()
+            && (selection_context_changed || first_or_context_changed)
+        {
+            self.stop_follow_context(now);
+        } else if selection_context_changed && self.ui.follow_selection {
+            self.ui.follow_selection = false;
+            self.navigation.follow_target = None;
+            self.sync_ui_session_file();
+        }
         if selection_context_changed || first_or_context_changed {
             self.reset_cell_query_state();
             self.reset_genome_view();
@@ -289,6 +306,8 @@ impl VitageneDesktop {
                 selection.frame_state = frame.summary.state;
             }
         }
+        self.refresh_minimap_density(&frame);
+        self.apply_follow_to_frame(&frame, now);
         self.refresh_selected_genome_slot();
         self.checkpoints_sync_context();
         self.summary_history.push_back(SummarySample {
@@ -404,7 +423,7 @@ impl VitageneDesktop {
             .map(|frame| frame.tick)
             .unwrap_or(current_tick);
         eprintln!(
-            "[vitagene-desktop] simbridge source=\"{}\" state={} speed={}/{} tick={} frame_id={} cells={} bonds={} visible={} lod_near/mid/far={}/{}/{} rendered_bonds={} alpha={:.2} interp_tick={}→{} zoom={:.2} fps={:.1} frame_ms={:.2} viewport_cpu_ms={:.2} [build={:.2} grid={:.2} bonds={:.2} cells={:.2}] gaps={} coalesced={} stale={} delivered={} notices_errors={}",
+            "[vitagene-desktop] simbridge source=\"{}\" state={} speed={}/{} tick={} frame_id={} cells={} bonds={} visible={} lod_near/mid/far={}/{}/{} rendered_bonds={} alpha={:.2} interp_tick={}→{} zoom={:.2} fps={:.1} frame_ms={:.2} viewport_cpu_ms={:.2} minimap_ms={:.3} [build={:.2} grid={:.2} bonds={:.2} cells={:.2}] gaps={} coalesced={} stale={} delivered={} notices_errors={}",
             status.source_label,
             status.state_label(),
             status.speed_numerator,
@@ -428,6 +447,7 @@ impl VitageneDesktop {
             self.stats.fps,
             self.stats.frame_ema_ms,
             self.stats.viewport_cpu_ms,
+            self.navigation.last_minimap_update_ms,
             build_ms,
             grid_ms,
             bonds_ms,

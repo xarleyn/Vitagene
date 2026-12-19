@@ -60,6 +60,7 @@ impl VitageneDesktop {
 
     pub(crate) fn command_palette_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
+        let go_to_cell = self.ui.palette.mode == command_palette::PaletteMode::GoToCell;
         let entries = self.filtered_palette_entries();
         let count = entries.len();
         let selected = if count == 0 {
@@ -67,7 +68,13 @@ impl VitageneDesktop {
         } else {
             self.ui.palette.selected.min(count - 1)
         };
-        let query_line = if self.ui.palette.query.is_empty() {
+        let query_line = if go_to_cell {
+            format!(
+                "{} {}",
+                tr(lang, "palette.goto_cell_prompt"),
+                self.ui.palette.query
+            )
+        } else if self.ui.palette.query.is_empty() {
             tr(lang, "palette.placeholder")
         } else {
             format!("> {}", self.ui.palette.query)
@@ -167,7 +174,24 @@ impl VitageneDesktop {
                 row
             })
             .collect::<Vec<_>>();
-        let list = if count == 0 {
+        let list = if go_to_cell {
+            let mut column = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(tr(lang, "palette.goto_cell_hint"));
+            if let Some(notice) = &self.navigation.notice {
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(AMBER))
+                        .child(format!("⚠ {}", notice.text)),
+                );
+            }
+            column
+        } else if count == 0 {
             div()
                 .text_xs()
                 .text_color(rgb(AMBER))
@@ -206,7 +230,11 @@ impl VitageneDesktop {
                             .text_sm()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(CYAN))
-                            .child(tr(lang, "palette.title")),
+                            .child(if go_to_cell {
+                                tr(lang, "palette.goto_cell_title")
+                            } else {
+                                tr(lang, "palette.title")
+                            }),
                     )
                     .child(Self::compact_button(
                         "palette-close",

@@ -10,7 +10,9 @@ mod inspector_chrome;
 mod inspector_sections;
 mod inspector_selected;
 mod keyboard;
+mod minimap;
 mod mouse;
+mod navigation;
 mod overlays_palette;
 mod overlays_settings;
 mod overlays_wizard;
@@ -44,7 +46,11 @@ use inspector_selected::*;
 #[allow(unused_imports)]
 use keyboard::*;
 #[allow(unused_imports)]
+pub(crate) use minimap::*;
+#[allow(unused_imports)]
 use mouse::*;
+#[allow(unused_imports)]
+pub(crate) use navigation::*;
 #[allow(unused_imports)]
 use overlays_palette::*;
 #[allow(unused_imports)]

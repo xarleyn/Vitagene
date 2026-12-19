@@ -155,6 +155,11 @@ pub struct UiSession {
     pub ai_activity_kind_filter: ActivityKindFilter,
     pub ai_activity_branch_scoped: bool,
     pub ai_activity_tick_window: TickWindow,
+    /// Viewport overview minimap visibility (UI-local preference, VIT-120).
+    pub minimap_visible: bool,
+    /// Follow-selected-cell preference (UI-local, VIT-120). Auto-clears when
+    /// the followed cell dies or the world/branch/epoch context changes.
+    pub follow_selection: bool,
 }
 
 impl Default for UiSession {
@@ -187,6 +192,8 @@ impl UiSession {
             ai_activity_kind_filter: ActivityKindFilter::All,
             ai_activity_branch_scoped: true,
             ai_activity_tick_window: TickWindow::All,
+            minimap_visible: true,
+            follow_selection: false,
         }
     }
 
@@ -351,6 +358,8 @@ impl UiSession {
             self.inspector_section_focus.id()
         ));
         out.push_str(&format!("reduced_motion={}\n", self.visual.reduced_motion));
+        out.push_str(&format!("minimap_visible={}\n", self.minimap_visible));
+        out.push_str(&format!("follow_selection={}\n", self.follow_selection));
         out.push_str(&format!("ui_scale={}\n", self.visual.ui_scale_percent));
         out.push_str(&format!(
             "color_mode={}\n",
@@ -529,6 +538,14 @@ impl UiSession {
                 self.visual.reduced_motion =
                     parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
             }
+            "minimap_visible" => {
+                self.minimap_visible =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "follow_selection" => {
+                self.follow_selection =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
             "ui_scale" => {
                 let percent = value
                     .parse::<u16>()
@@ -637,5 +654,14 @@ impl UiSession {
     pub fn toggle_reduced_motion(&mut self) -> bool {
         self.visual.reduced_motion = !self.visual.reduced_motion;
         self.visual.reduced_motion
+    }
+
+    pub fn toggle_minimap_visible(&mut self) -> bool {
+        self.minimap_visible = !self.minimap_visible;
+        self.minimap_visible
+    }
+
+    pub fn set_follow_selection(&mut self, enabled: bool) {
+        self.follow_selection = enabled;
     }
 }

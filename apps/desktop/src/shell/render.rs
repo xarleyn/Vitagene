@@ -22,6 +22,7 @@ impl Render for VitageneDesktop {
             || self.ai_activity_has_pending_work()
             || self.v2_has_pending_work()
             || self.gap_banner.is_some()
+            || self.navigation.notice.is_some()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {
             self.frame_scheduled = true;
@@ -34,6 +35,14 @@ impl Render for VitageneDesktop {
         let metrics = self.metrics();
         window.set_rem_size(px(metrics.rem_size_px()));
         let viewport = window.viewport_size();
+        self.navigation.minimap_layout = minimap_layout(
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            metrics.factor(),
+            window.scale_factor(),
+            self.ui.visual.reduced_motion,
+            self.current_minimap_density().bounds,
+        );
         let effective = self
             .ui
             .effective_layout(viewport.width.as_f32(), viewport.height.as_f32());

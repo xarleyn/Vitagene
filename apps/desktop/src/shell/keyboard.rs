@@ -28,6 +28,21 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "f" {
+                self.open_go_to_cell_prompt(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "m" {
+                self.toggle_minimap(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "o" {
+                self.toggle_follow_selection(cx);
+                cx.stop_propagation();
+                return;
+            }
             if modifiers.shift && lower == "w" {
                 self.open_world_wizard(cx);
                 cx.stop_propagation();
@@ -101,42 +116,76 @@ impl VitageneDesktop {
         }
         if self.ui.overlay != Overlay::None {
             match self.ui.overlay {
-                Overlay::CommandPalette => match key {
-                    "escape" => self.close_overlay(cx),
-                    "up" => {
-                        let count = self.filtered_palette_entries().len();
-                        self.ui.palette.clamp_selection(count);
-                        self.ui.palette.move_selection(-1, count);
-                        cx.notify();
-                    }
-                    "down" => {
-                        let count = self.filtered_palette_entries().len();
-                        self.ui.palette.clamp_selection(count);
-                        self.ui.palette.move_selection(1, count);
-                        cx.notify();
-                    }
-                    "enter" => self.invoke_palette_selected(cx),
-                    "backspace" => {
-                        self.ui.palette.backspace();
-                        cx.notify();
-                    }
-                    "space" => {
-                        if !event.is_held {
-                            self.ui.palette.push_char(' ');
-                            cx.notify();
+                Overlay::CommandPalette => {
+                    if self.ui.palette.mode == command_palette::PaletteMode::GoToCell {
+                        match key {
+                            "escape" => {
+                                self.ui.palette.cancel_go_to_cell();
+                                self.close_overlay(cx);
+                            }
+                            "enter" => {
+                                self.submit_go_to_cell(cx);
+                            }
+                            "backspace" => {
+                                self.ui.palette.backspace();
+                                cx.notify();
+                            }
+                            "space" => {
+                                if !event.is_held {
+                                    self.ui.palette.push_char(' ');
+                                    cx.notify();
+                                }
+                            }
+                            _ => {
+                                let text = event.keystroke.key_char.as_deref().unwrap_or(key);
+                                if text.chars().count() == 1
+                                    && !event.is_held
+                                    && let Some(ch) = text.chars().next()
+                                {
+                                    self.ui.palette.push_char(ch);
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    } else {
+                        match key {
+                            "escape" => self.close_overlay(cx),
+                            "up" => {
+                                let count = self.filtered_palette_entries().len();
+                                self.ui.palette.clamp_selection(count);
+                                self.ui.palette.move_selection(-1, count);
+                                cx.notify();
+                            }
+                            "down" => {
+                                let count = self.filtered_palette_entries().len();
+                                self.ui.palette.clamp_selection(count);
+                                self.ui.palette.move_selection(1, count);
+                                cx.notify();
+                            }
+                            "enter" => self.invoke_palette_selected(cx),
+                            "backspace" => {
+                                self.ui.palette.backspace();
+                                cx.notify();
+                            }
+                            "space" => {
+                                if !event.is_held {
+                                    self.ui.palette.push_char(' ');
+                                    cx.notify();
+                                }
+                            }
+                            _ => {
+                                let text = event.keystroke.key_char.as_deref().unwrap_or(key);
+                                if text.chars().count() == 1
+                                    && !event.is_held
+                                    && let Some(ch) = text.chars().next()
+                                {
+                                    self.ui.palette.push_char(ch);
+                                    cx.notify();
+                                }
+                            }
                         }
                     }
-                    _ => {
-                        let text = event.keystroke.key_char.as_deref().unwrap_or(key);
-                        if text.chars().count() == 1
-                            && !event.is_held
-                            && let Some(ch) = text.chars().next()
-                        {
-                            self.ui.palette.push_char(ch);
-                            cx.notify();
-                        }
-                    }
-                },
+                }
                 Overlay::Settings => {
                     if key == "escape" {
                         self.close_overlay(cx);
@@ -261,7 +310,16 @@ impl VitageneDesktop {
                 cx.stop_propagation();
             }
             "escape" => {
-                self.clear_selection_inner(cx);
+                if self.ui.follow_selection || self.navigation.follow_target.is_some() {
+                    let now = Instant::now();
+                    self.stop_follow_keep_selection(
+                        Some("navigation.notice.follow_stopped_kept_selection"),
+                        now,
+                    );
+                    cx.notify();
+                } else {
+                    self.clear_selection_inner(cx);
+                }
                 cx.stop_propagation();
             }
             "up" | "down" | "left" | "right" => {

@@ -120,6 +120,30 @@ impl VitageneDesktop {
                         CYAN,
                         cx,
                         |this, _window, cx| this.reset_zoom(cx),
+                    ))
+                    .child(Self::pill_button(
+                        "go-to-cell-button",
+                        tr(lang, "inspector.go_to_cell"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.open_go_to_cell_prompt(cx),
+                    ))
+                    .child(Self::pill_button(
+                        "follow-selection-button",
+                        tr(lang, "inspector.follow_selection"),
+                        self.ui.follow_selection,
+                        AMBER,
+                        cx,
+                        |this, _window, cx| this.toggle_follow_selection(cx),
+                    ))
+                    .child(Self::pill_button(
+                        "minimap-toggle-button",
+                        tr(lang, "inspector.minimap_toggle"),
+                        self.ui.minimap_visible,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.toggle_minimap(cx),
                     )),
             );
         let camera_summary = self.inspector_section_summary(hud, InspectorSection::Camera);

@@ -49,6 +49,9 @@ pub enum PaletteAction {
     StepOne,
     FitWorld,
     ResetZoom,
+    GoToCellPrompt,
+    ToggleMinimap,
+    ToggleFollowSelection,
     OpenSettings,
     OpenWorldWizard,
     OpenGenomeLab,
@@ -213,6 +216,36 @@ pub fn build_palette_entries(
         tr(lang, "palette.action.reset_zoom"),
         Some("0"),
         Some(PaletteAction::ResetZoom),
+        PaletteAvailability::Available,
+        lang,
+    ));
+    entries.push(entry(
+        "action.go_to_cell",
+        PaletteGroup::Action,
+        tr(lang, "palette.action.go_to_cell"),
+        tr(lang, "palette.action.go_to_cell_detail"),
+        Some("Ctrl+Shift+F"),
+        Some(PaletteAction::GoToCellPrompt),
+        PaletteAvailability::Available,
+        lang,
+    ));
+    entries.push(entry(
+        "action.toggle_minimap",
+        PaletteGroup::Action,
+        tr(lang, "palette.action.toggle_minimap"),
+        tr(lang, "palette.action.toggle_minimap_detail"),
+        Some("Ctrl+Shift+M"),
+        Some(PaletteAction::ToggleMinimap),
+        PaletteAvailability::Available,
+        lang,
+    ));
+    entries.push(entry(
+        "action.toggle_follow_selection",
+        PaletteGroup::Action,
+        tr(lang, "palette.action.toggle_follow_selection"),
+        tr(lang, "palette.action.toggle_follow_selection_detail"),
+        Some("Ctrl+Shift+O"),
+        Some(PaletteAction::ToggleFollowSelection),
         PaletteAvailability::Available,
         lang,
     ));
@@ -530,6 +563,18 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "action.step" => &["palette.action.step"],
         "action.fit_world" => &["palette.action.fit_world"],
         "action.reset_zoom" => &["palette.action.reset_zoom"],
+        "action.go_to_cell" => &[
+            "palette.action.go_to_cell",
+            "palette.action.go_to_cell_detail",
+        ],
+        "action.toggle_minimap" => &[
+            "palette.action.toggle_minimap",
+            "palette.action.toggle_minimap_detail",
+        ],
+        "action.toggle_follow_selection" => &[
+            "palette.action.toggle_follow_selection",
+            "palette.action.toggle_follow_selection_detail",
+        ],
         "action.unavailable_edit_environment" => &["palette.action.unavailable_edit_environment"],
         "action.unavailable_inject_genome" => &["palette.action.unavailable_inject_genome"],
         "action.unavailable_save_checkpoint" => &["palette.action.unavailable_save_checkpoint"],
@@ -593,11 +638,21 @@ pub fn filter_entries<'a>(entries: &'a [PaletteEntry], query: &str) -> Vec<&'a P
         .collect()
 }
 
+/// Palette input mode: normal command filtering or the dedicated decimal/hex
+/// cell-ID prompt opened by "Go to cell…".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaletteMode {
+    #[default]
+    Filter,
+    GoToCell,
+}
+
 /// Palette editing state stored in the UI session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandPaletteState {
     pub query: String,
     pub selected: usize,
+    pub mode: PaletteMode,
 }
 
 impl CommandPaletteState {
@@ -605,12 +660,26 @@ impl CommandPaletteState {
         Self {
             query: String::new(),
             selected: 0,
+            mode: PaletteMode::Filter,
         }
     }
 
     pub fn clear(&mut self) {
         self.query.clear();
         self.selected = 0;
+        self.mode = PaletteMode::Filter;
+    }
+
+    pub fn begin_go_to_cell(&mut self) {
+        self.query.clear();
+        self.selected = 0;
+        self.mode = PaletteMode::GoToCell;
+    }
+
+    pub fn cancel_go_to_cell(&mut self) {
+        self.query.clear();
+        self.selected = 0;
+        self.mode = PaletteMode::Filter;
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {

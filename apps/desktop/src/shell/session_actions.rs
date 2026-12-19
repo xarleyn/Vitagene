@@ -132,6 +132,17 @@ impl VitageneDesktop {
                 self.ui.close_overlay();
                 self.reset_zoom(cx);
             }
+            PaletteAction::GoToCellPrompt => {
+                self.open_go_to_cell_prompt(cx);
+            }
+            PaletteAction::ToggleMinimap => {
+                self.ui.close_overlay();
+                self.toggle_minimap(cx);
+            }
+            PaletteAction::ToggleFollowSelection => {
+                self.ui.close_overlay();
+                self.toggle_follow_selection(cx);
+            }
             PaletteAction::OpenSettings => {
                 self.ui.open_overlay(Overlay::Settings);
                 cx.notify();

@@ -75,9 +75,23 @@ impl VitageneDesktop {
         let Some(cell) = find_cell(&frame, cell_id).copied() else {
             return;
         };
+        let mut follow_sync = false;
+        if self.ui.follow_selection
+            && self
+                .navigation
+                .follow_target
+                .as_ref()
+                .is_some_and(|target| target.cell_id != cell_id)
+        {
+            // Selecting a different cell resets follow mode.
+            self.ui.follow_selection = false;
+            self.navigation.follow_target = None;
+            follow_sync = true;
+        }
         let bond_count = cell_bond_count(&frame, cell_id);
+        let reference = SelectionRef::from_frame(&frame, cell_id);
         let state = SelectionState {
-            reference: SelectionRef::from_frame(&frame, cell_id),
+            reference: reference.clone(),
             cell,
             bond_count,
             frame_id: frame.frame_id,
@@ -87,6 +101,19 @@ impl VitageneDesktop {
         self.reset_genome_view();
         self.debugger_v2.reset_vm();
         self.shared.borrow_mut().selection = Some(state);
+        if self.ui.follow_selection {
+            if let Some(target) = &mut self.navigation.follow_target {
+                target.reference = reference;
+            } else {
+                // Restored preference with no prior target arms follow on the
+                // next explicit selection.
+                self.navigation.follow_target = Some(FollowTarget { cell_id, reference });
+                follow_sync = true;
+            }
+        }
+        if follow_sync {
+            self.sync_ui_session_file();
+        }
         // Selection changes snap visual interpolation to the committed frame.
         self.snap_interpolation();
         self.maybe_query_cell_details(Instant::now());
@@ -95,12 +122,20 @@ impl VitageneDesktop {
     }
 
     pub(crate) fn clear_selection_inner(&mut self, cx: &mut Context<Self>) {
+        let had_follow = self.navigation.follow_target.take().is_some();
+        let follow_pref = self.ui.follow_selection;
+        if follow_pref {
+            self.ui.follow_selection = false;
+        }
         let had_selection = {
             let mut shared = self.shared.borrow_mut();
             let had = shared.selection.take().is_some();
             shared.hover = None;
             had
         };
+        if had_follow || follow_pref {
+            self.sync_ui_session_file();
+        }
         self.reset_cell_query_state();
         self.reset_genome_view();
         self.debugger_v2.reset_vm();
