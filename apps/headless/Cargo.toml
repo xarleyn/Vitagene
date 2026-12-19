@@ -3,7 +3,9 @@ name = "vitagene-headless"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
+description = "Deterministic headless simulation CLI for Vitagene (scheduler, replay, persistence, packaging)"
 
 [dependencies]
 vitagene-core = { path = "../../crates/vitagene-core" }

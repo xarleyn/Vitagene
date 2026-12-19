@@ -834,13 +834,18 @@ fn wait_query(bridge: &SimBridge, request_id: u128) -> Result<SimReplyResultV1, 
 }
 
 #[test]
-fn default_repository_dir_prefers_local_app_data_then_xdg_then_temp() {
+fn default_repository_dir_prefers_local_app_data_then_xdg_then_home() {
+    use crate::data_dir::DataPlatform;
     let world = vitagene_scheduler::HOST_WORLD_ID.to_hex();
     let local = default_repository_dir_from(
+        DataPlatform::Windows,
         Some(std::ffi::OsString::from("C:/Users/test/AppData/Local")),
         Some(std::ffi::OsString::from("C:/xdg")),
+        Some(std::ffi::OsString::from("C:/Users/test")),
         PathBuf::from("C:/temp"),
-    );
+        false,
+    )
+    .unwrap();
     assert_eq!(
         local,
         PathBuf::from("C:/Users/test/AppData/Local")
@@ -849,22 +854,61 @@ fn default_repository_dir_prefers_local_app_data_then_xdg_then_temp() {
             .join(&world)
     );
     let xdg = default_repository_dir_from(
+        DataPlatform::Linux,
         None,
         Some(std::ffi::OsString::from("C:/xdg")),
+        Some(std::ffi::OsString::from("C:/home/test")),
         PathBuf::from("C:/temp"),
-    );
+        false,
+    )
+    .unwrap();
     assert_eq!(
         xdg,
         PathBuf::from("C:/xdg")
-            .join("Vitagene")
+            .join("vitagene")
             .join("worlds")
             .join(&world)
     );
-    let temp = default_repository_dir_from(None, None, PathBuf::from("C:/temp"));
+    let home = default_repository_dir_from(
+        DataPlatform::Linux,
+        None,
+        None,
+        Some(std::ffi::OsString::from("C:/home/test")),
+        PathBuf::from("C:/temp"),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        home,
+        PathBuf::from("C:/home/test")
+            .join(".local")
+            .join("share")
+            .join("vitagene")
+            .join("worlds")
+            .join(&world)
+    );
+    let missing = default_repository_dir_from(
+        DataPlatform::Linux,
+        None,
+        None,
+        None,
+        PathBuf::from("C:/temp"),
+        false,
+    );
+    assert!(missing.is_err(), "no silent temp fallback in release");
+    let temp = default_repository_dir_from(
+        DataPlatform::Linux,
+        None,
+        None,
+        None,
+        PathBuf::from("C:/temp"),
+        true,
+    )
+    .unwrap();
     assert_eq!(
         temp,
         PathBuf::from("C:/temp")
-            .join("Vitagene")
+            .join("vitagene")
             .join("worlds")
             .join(&world)
     );

@@ -170,32 +170,12 @@ pub(crate) fn parse_bool(value: &str, flag: &str) -> MaintResult<bool> {
     }
 }
 
-pub(crate) fn default_data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("VITAGENE_DATA_DIR")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
+pub(crate) fn data_root(parsed: &Parsed) -> MaintResult<PathBuf> {
+    if let Some(dir) = parsed.globals.data_dir.as_deref() {
+        return Ok(PathBuf::from(dir));
     }
-    if let Some(base) = std::env::var_os("LOCALAPPDATA")
-        && !base.is_empty()
-    {
-        return PathBuf::from(base).join("Vitagene");
-    }
-    if let Some(base) = std::env::var_os("XDG_DATA_HOME")
-        && !base.is_empty()
-    {
-        return PathBuf::from(base).join("Vitagene");
-    }
-    std::env::temp_dir().join("Vitagene")
-}
-
-pub(crate) fn data_root(parsed: &Parsed) -> PathBuf {
-    parsed
-        .globals
-        .data_dir
-        .as_deref()
-        .map(PathBuf::from)
-        .unwrap_or_else(default_data_dir)
+    crate::data_dir::resolve_current_data_root()
+        .map_err(|error| failed(format!("cannot resolve data dir: {error}")))
 }
 
 fn is_hex_of_len(value: &str, len: usize) -> bool {
@@ -215,7 +195,7 @@ pub(crate) fn resolve_world_dir(selector: &str, parsed: &Parsed) -> MaintResult<
         return Ok(path);
     }
     if is_hex_of_len(selector, 32) {
-        return Ok(data_root(parsed)
+        return Ok(data_root(parsed)?
             .join("worlds")
             .join(selector.to_ascii_lowercase()));
     }

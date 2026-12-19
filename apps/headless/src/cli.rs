@@ -55,6 +55,7 @@ pub(crate) struct CliArgs {
     pub(crate) verify_report: Option<String>,
     pub(crate) pre_registration: Option<String>,
     pub(crate) device_info: Option<String>,
+    pub(crate) assets_dir: Option<String>,
     pub(crate) no_timing: bool,
     pub(crate) bench: bool,
     pub(crate) help: bool,
@@ -192,6 +193,9 @@ where
             "--device-info" => {
                 args.device_info = Some(parse_value(&mut iter, "--device-info")?);
             }
+            "--assets-dir" => {
+                args.assets_dir = Some(parse_value(&mut iter, "--assets-dir")?);
+            }
             "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
             "--help" | "-h" => args.help = true,
@@ -218,8 +222,12 @@ OPTIONS:\n\
   --width <u32>           world field grid width (default 32 normal; auto bench)\n\
   --height <u32>          world field grid height (default 32 normal; auto bench)\n\
   --max-cells <u32>       live-cell cap (default 4096 normal; 2*cells+16 bench)\n\
-  --genome <path>         founder genome assembly (default genomes/reference/g0_phototroph.asm)\n\
-  --scenario <json>       scenario JSON applied on top of defaults (CLI overrides)\n\
+  --genome <path>         founder genome assembly (default embedded G0,\n\
+                          genomes/reference/g0_phototroph.asm)\n\
+  --scenario <json>       scenario JSON applied on top of defaults (CLI overrides);\n\
+                          relative scenario paths resolve from the scenario directory\n\
+  --assets-dir <dir>      assets root (genomes/, scenarios/); overrides env\n\
+                          VITAGENE_ASSETS_DIR and directories next to the executable\n\
   --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
   --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
   --lod-level <0..3>      semantic LOD JSON for final tick: 0 world, 1 chunks,\n\
@@ -250,7 +258,7 @@ OPTIONS:\n\
   --no-timing             omit the non-deterministic runtime block from --report-json\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
-  --version, -V           print version\n\
+  --version, -V           print version, commit and build info\n\
 \n\
 MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
   worlds, checkpoints, verify, fsck, gc, retention, backup, restore,\n\

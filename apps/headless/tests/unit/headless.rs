@@ -70,6 +70,8 @@ fn parse_args_parses_all_flags() {
             "pre.json",
             "--device-info",
             "device.json",
+            "--assets-dir",
+            "assets",
             "--no-timing",
             "--bench",
         ]
@@ -109,6 +111,7 @@ fn parse_args_parses_all_flags() {
             verify_report: Some("verify-report.json".to_owned()),
             pre_registration: Some("pre.json".to_owned()),
             device_info: Some("device.json".to_owned()),
+            assets_dir: Some("assets".to_owned()),
             no_timing: true,
             bench: true,
             help: false,

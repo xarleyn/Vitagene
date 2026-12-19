@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 use vitagene_cell::CellConfig;
@@ -8,7 +8,8 @@ use vitagene_scheduler::{
 };
 use vitagene_world::WorldConfig;
 
-use crate::{BENCH_INITIAL_ENERGY_RAW, BENCH_SPACING_RAW, DEFAULT_GENOME_PATH};
+use crate::assets::{AssetResolver, DEFAULT_GENOME_REL};
+use crate::{BENCH_INITIAL_ENERGY_RAW, BENCH_SPACING_RAW};
 
 /// Optional JSON scenario file applied on top of `SimConfig::default()`;
 /// explicit CLI arguments override scenario fields.
@@ -86,7 +87,25 @@ pub(crate) enum FounderRoster {
     Paths(Vec<String>),
 }
 
+fn read_resolved_genome(
+    resolver: &AssetResolver,
+    requested: &str,
+    scenario_dir: Option<&Path>,
+    from_scenario: bool,
+) -> Result<(String, String), String> {
+    let loaded = if from_scenario {
+        resolver.resolve_scenario_genome(requested, scenario_dir)
+    } else {
+        resolver.resolve_cli_genome(Some(requested))
+    };
+    match loaded {
+        Ok(asset) => Ok((asset.label, asset.source)),
+        Err(error) => Err(format!("failed to read genome `{requested}`: {error}")),
+    }
+}
+
 pub(crate) fn load_founders(
+    resolver: &AssetResolver,
     override_path: Option<&str>,
     scenario: Option<&ScenarioFile>,
     dir: Option<&Path>,
@@ -98,17 +117,17 @@ pub(crate) fn load_founders(
     if single.is_some() && roster.is_some() {
         return Err("use either genome or founder_roster".into());
     }
-    let read = |path: PathBuf| {
-        std::fs::read_to_string(&path)
-            .map(|source| (path.display().to_string(), source))
-            .map_err(|error| format!("failed to read genome `{}`: {error}", path.display()))
-    };
-    if override_path.is_some() || roster.is_none() {
-        return Ok(vec![read(resolve_genome_path(
-            override_path,
-            single,
-            dir,
-        )?)?]);
+    if let Some(path) = override_path {
+        return Ok(vec![read_resolved_genome(resolver, path, dir, false)?]);
+    }
+    if let Some(genome) = single {
+        return Ok(vec![read_resolved_genome(resolver, genome, dir, true)?]);
+    }
+    if roster.is_none() {
+        let loaded = resolver
+            .default_genome()
+            .map_err(|error| format!("failed to read genome `{DEFAULT_GENOME_REL}`: {error}"))?;
+        return Ok(vec![(loaded.label, loaded.source)]);
     }
     match roster {
         Some(FounderRoster::Preset(name)) if name == "lagoon" => Ok(LIVING_ROSTER
@@ -124,7 +143,7 @@ pub(crate) fn load_founders(
         {
             paths
                 .iter()
-                .map(|path| read(resolve_genome_path(None, Some(path), dir)?))
+                .map(|path| read_resolved_genome(resolver, path, dir, true))
                 .collect()
         }
         _ => {
@@ -313,35 +332,4 @@ pub(crate) fn bench_config(
     config.nutrients_uniform_raw = 0;
     config.temperature_uniform_raw = 0;
     Ok(config)
-}
-
-pub(crate) fn resolve_genome_path(
-    cli_genome: Option<&str>,
-    scenario_genome: Option<&str>,
-    scenario_dir: Option<&Path>,
-) -> Result<PathBuf, String> {
-    if let Some(path) = cli_genome {
-        return Ok(PathBuf::from(path));
-    }
-    if let Some(genome) = scenario_genome {
-        let path = PathBuf::from(genome);
-        if path.is_absolute() {
-            return Ok(path);
-        }
-        return Ok(scenario_dir.unwrap_or_else(|| Path::new(".")).join(path));
-    }
-    let relative = PathBuf::from(DEFAULT_GENOME_PATH);
-    if relative.exists() {
-        return Ok(relative);
-    }
-    // Fallback for binaries invoked outside the repository root.
-    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(DEFAULT_GENOME_PATH);
-    if fallback.exists() {
-        return Ok(fallback);
-    }
-    Err(format!(
-        "default genome `{DEFAULT_GENOME_PATH}` not found; pass --genome <path>"
-    ))
 }

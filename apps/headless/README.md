@@ -18,10 +18,13 @@ vitagene-headless [OPTIONS]
   --width <u32>           ширина сетки полей мира (обычно 32; bench — авто)
   --height <u32>          высота сетки полей мира (обычно 32; bench — авто)
   --max-cells <u32>       лимит живых клеток (обычно 4096; bench — 2*cells+16)
-  --genome <path>         ассемблер основателя (по умолчанию
+  --genome <path>         ассемблер основателя (по умолчанию встроенный G0,
                           genomes/reference/g0_phototroph.asm)
   --scenario <json>       JSON-сценарий поверх SimConfig::default()
-                          (явные CLI-аргументы перекрывают сценарий)
+                          (явные CLI-аргументы перекрывают сценарий;
+                          относительный геном внутри сценария ищется от каталога сценария)
+  --assets-dir <dir>      корень ассетов (genomes/, scenarios/); приоритет выше env
+                          VITAGENE_ASSETS_DIR и каталогов рядом с exe/install root
   --summary-every <n>     печатать summary каждые n тиков; 0 — отключить (60)
   --report-json <path|->  записать канонический Run Manifest JSON в файл (или stdout при `-`)
   --lod-level <0..3>      семантический LOD JSON финального тика: 0 world,
@@ -51,11 +54,82 @@ vitagene-headless [OPTIONS]
   --no-timing             не включать недетерминированный блок `runtime` в манифест
   --bench                 режим бенчмарка (пассивный HALT-геном, 4096u клетки)
   --help, -h              справка
-  --version, -V           версия
+  --version, -V           версия, commit и build info
 ```
 
 Код возврата: `0` при успехе; `2` при ошибке аргументов; `1` при ошибке
 чтения/сборки/симуляции или нарушении аудита сохранения.
+
+## Ассеты, data dir и первый запуск (без зависимости от репозитория)
+
+Бинарник не использует `CARGO_MANIFEST_DIR` и не требует репозитория в CWD.
+Единый резолвер ассетов (общий модуль для headless и desktop) ищет genome/
+scenario в таком порядке:
+
+1. явный `--assets-dir <dir>` (CLI);
+2. переменная окружения `VITAGENE_ASSETS_DIR` (алиас `VITAGENE_ASSETS`);
+3. каталоги рядом с исполняемым файлом и корнем установки:
+   `<exe-dir>`, `<exe-dir>/assets`, `<exe-dir>/..`, `<exe-dir>/../assets`,
+   `<exe-dir>/../share/vitagene` (и `<root>/assets` для каждого корня);
+4. встроенные reference-ассеты: геномы G0/G1/G2 и весь набор
+   `genomes/reference/*.asm`, а также базовые сценарии `scenarios/*.json`.
+
+Явный `--genome`/`--scenario` с относительным путём сначала проверяется от
+текущего CWD (как обычно в CLI), затем в корнях ассетов и встроенном наборе.
+Относительные пути внутри JSON-сценария (`genome`, элементы `founder_roster`)
+разрешаются от каталога файла сценария (например
+`../genomes/reference/g0_phototroph.asm` из `<install>/scenarios/`). Если ассет
+не найден, ошибка перечисляет все проверенные пути и доступные встроенные имена.
+
+Data dir (для desktop `default_repository_dir` и офлайн-обслуживания
+`vitagene-headless worlds ...`):
+
+- Windows: `%LOCALAPPDATA%/Vitagene`;
+- Linux: `$XDG_DATA_HOME/vitagene` или `~/.local/share/vitagene`;
+- `VITAGENE_DATA_DIR` переопределяет корень данных целиком (тесты/инструменты);
+- `--data-dir <dir>` в maintenance-командах задаёт каталог явно;
+- временный каталог используется **только** при явном тестовом флаге
+  `VITAGENE_ALLOW_TEMP_DATA_DIR=1` (или `VITAGENE_TEST_TEMP_DATA_DIR=1`);
+  молчаливого fallback в temp в релизе нет;
+- каталог репозитория создаётся и проверяется на записываемость, ошибка
+  возвращается явно; macOS не поддерживается (Windows + Linux).
+
+`--version` печатает строку вида
+`vitagene-headless 0.1.0 (commit <12 hex>, release, x86_64-pc-windows-msvc)`:
+semver-версия из workspace, короткий commit (из `VITAGENE_BUILD_COMMIT` /
+`GITHUB_SHA` или `git rev-parse`), профиль сборки и target triple.
+
+## Релизная упаковка и контрольные суммы
+
+Workflow `.github/workflows/release.yml` запускается на тег `v*` и вручную
+(`workflow_dispatch`). Матрица: `windows-latest` (`.zip`) и `ubuntu-latest`
+(`.tar.gz`); macOS исключён. Скрипт `scripts/package-release.cs` собирает
+архивы `vitagene-{headless,mcp,bench,desktop}-<version>-<os>-<arch>`, кладёт
+внутрь бинарник, `genomes/reference/*.asm`, `scenarios/*.json`, `LICENSE`,
+`CHANGELOG.md`, `README.md` (и `README-headless.md` для headless), пишет
+`.sha256` рядом с каждым архивом и общий `SHA256SUMS-<os>-<arch>.txt`. В
+tar.gz бинарник получает права на исполнение. Перед упаковкой проверяется
+согласованность версий пакетов (`version.workspace = true`), наличие LICENSE/
+CHANGELOG и записи `[<version>]` в `CHANGELOG.md`.
+
+```sh
+# локальная проверка упаковщика
+dotnet run --file scripts/package-release.cs -- --self-test
+
+# локальная сборка архивов из release-сборки
+cargo build --release -p vitagene-headless -p vitagene-mcp -p vitagene-bench -p vitagene-desktop
+dotnet run --file scripts/package-release.cs -- --bin-dir target/release --out-dir dist --os windows --arch x86_64
+```
+
+Портативный архив запускается из любого CWD: распакуйте его и запустите
+`vitagene-headless --scenario genesis_phototroph.json` (ассеты лежат рядом с
+исполняемым файлом). Если бинарник скопирован один, без `genomes/` и
+`scenarios/`, используются встроенные G0/G1/G2 и базовые сценарии.
+
+Версии и история изменений — в корневом `CHANGELOG.md` (semver-политика:
+MAJOR для несовместимых форматов/протокола/ISA/CLI, MINOR для обратно
+совместимых возможностей, PATCH для исправлений; все пакеты workspace имеют
+единую версию).
 
 ## Примеры
 
@@ -394,6 +468,13 @@ replay JSONL roundtrip в `ReplayLog`, checkpoint/artifacts/verify
 success + tamper-fail с ненулевым кодом и machine-readable отчётом, а также
 побайтовый детерминизм experiment-bundle v1 между разными каталогами и
 verify-bundle (включая Provided pre-registration/device-info и порчу файлов).
+`tests/release_smoke.rs` копирует бинарник (и ассеты) во временный каталог и
+запускает его из другого CWD: упакованный архив, запуск без ассетов на
+встроенных G0/G1/G2 и сценариях, `--assets-dir`/`VITAGENE_ASSETS_DIR`,
+относительный геном от каталога сценария, ошибка со списком путей и расширенный
+`--version`. `tests/unit/release_assets_tests.rs` покрывает приоритеты
+резолвера, встроенный fallback, data dir для Windows/Linux (env-override,
+запрет silent temp fallback, writable-check) и формат версии.
 
 Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md)
 (раздел 12), [docs/08-roadmap-and-quality.md](../../docs/08-roadmap-and-quality.md).

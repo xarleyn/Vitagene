@@ -200,7 +200,7 @@ fn is_repo_dir(dir: &std::path::Path) -> bool {
 }
 
 fn worlds_list(parsed: &Parsed) -> MaintResult<u8> {
-    let root = data_root(parsed);
+    let root = data_root(parsed)?;
     let mut dirs: Vec<PathBuf> = Vec::new();
     let worlds_dir = root.join("worlds");
     for scan_root in [&worlds_dir, &root] {

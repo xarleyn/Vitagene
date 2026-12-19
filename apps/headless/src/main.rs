@@ -20,11 +20,13 @@
 //!
 //! Defaults: scenario-less Genesis-like world (`SimConfig::default`), 8
 //! founder cells, 120 ticks (2 seconds at 60 Hz), 60-tick summary cadence,
-//! genome `genomes/reference/g0_phototroph.asm`.
+//! embedded reference genome G0 (`genomes/reference/g0_phototroph.asm`).
 
 mod artifacts;
+mod assets;
 mod bundle;
 mod cli;
+mod data_dir;
 mod export;
 mod maintenance;
 mod manifest;
@@ -32,6 +34,7 @@ mod metrics;
 mod run;
 mod scenario;
 mod verify;
+mod version;
 
 use std::process::ExitCode;
 
@@ -41,8 +44,6 @@ use run::run;
 use vitagene_cell::units::u_raw;
 use vitagene_protocol::{BranchId, WorldId};
 
-/// Default founder genome path (relative to the repository root / CWD).
-const DEFAULT_GENOME_PATH: &str = "genomes/reference/g0_phototroph.asm";
 /// Built-in passive genome used by `--bench` (1 instruction: HALT).
 const BENCH_GENOME_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 /// Default tick count for normal runs.
@@ -98,3 +99,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 #[path = "../tests/unit/headless.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/release_assets_tests.rs"]
+mod release_assets_tests;

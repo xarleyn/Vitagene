@@ -6,36 +6,39 @@ pub const SCHEDULER_SOURCE_LABEL: &str = "VITAGENE SCHEDULER · HEADLESS CORE";
 
 /// Default per-user checkpoint repository directory for the desktop app.
 ///
-/// `LOCALAPPDATA/Vitagene/worlds/<world-id-hex>` on Windows, an XDG data-home
-/// variant when `XDG_DATA_HOME` is set, otherwise a directory under the OS
-/// temp dir. No new crates and no hardcoded user paths.
-pub fn default_repository_dir() -> PathBuf {
-    default_repository_dir_from(
-        std::env::var_os("LOCALAPPDATA"),
-        std::env::var_os("XDG_DATA_HOME"),
-        std::env::temp_dir(),
-    )
+/// Windows: `%LOCALAPPDATA%/Vitagene/worlds/<world-id-hex>`.
+/// Linux: `$XDG_DATA_HOME/vitagene/worlds/<world-id-hex>` or
+/// `~/.local/share/vitagene/worlds/<world-id-hex>`.
+/// `VITAGENE_DATA_DIR` overrides the data root exactly. The directory is
+/// checked/created as writable; there is no silent temp fallback (temp is only
+/// used with the explicit `VITAGENE_ALLOW_TEMP_DATA_DIR=1` test flag).
+pub fn default_repository_dir() -> Result<PathBuf, crate::data_dir::DataDirError> {
+    let env = crate::data_dir::DataDirEnv::current();
+    let dir =
+        crate::data_dir::resolve_repository_dir(&env, &vitagene_scheduler::HOST_WORLD_ID.to_hex())?;
+    crate::data_dir::ensure_writable_dir(&dir)?;
+    Ok(dir)
 }
 
+#[allow(dead_code)]
 pub(super) fn default_repository_dir_from(
+    platform: crate::data_dir::DataPlatform,
     local_app_data: Option<std::ffi::OsString>,
     xdg_data_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
     temp_dir: PathBuf,
-) -> PathBuf {
-    let world = vitagene_scheduler::HOST_WORLD_ID.to_hex();
-    if let Some(base) = local_app_data.filter(|value| !value.is_empty()) {
-        return PathBuf::from(base)
-            .join("Vitagene")
-            .join("worlds")
-            .join(world);
-    }
-    if let Some(base) = xdg_data_home.filter(|value| !value.is_empty()) {
-        return PathBuf::from(base)
-            .join("Vitagene")
-            .join("worlds")
-            .join(world);
-    }
-    temp_dir.join("Vitagene").join("worlds").join(world)
+    allow_temp_for_tests: bool,
+) -> Result<PathBuf, crate::data_dir::DataDirError> {
+    let env = crate::data_dir::DataDirEnv {
+        platform: Some(platform),
+        explicit_data_dir: None,
+        local_app_data,
+        xdg_data_home,
+        home,
+        allow_temp_for_tests,
+        temp_dir,
+    };
+    crate::data_dir::resolve_repository_dir(&env, &vitagene_scheduler::HOST_WORLD_ID.to_hex())
 }
 
 /// Real frame-source adapter over a [`SimHost`] worker thread.

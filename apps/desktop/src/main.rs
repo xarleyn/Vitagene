@@ -21,6 +21,9 @@ mod ai_activity;
 mod ai_activity_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ai_activity_ui;
+#[allow(dead_code)]
+#[path = "../../headless/src/assets.rs"]
+mod assets;
 #[cfg(test)]
 #[path = "../tests/unit/checkpoint_tests.rs"]
 mod checkpoint_tests;
@@ -28,6 +31,8 @@ mod checkpoints;
 mod checkpoints_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod command_palette;
+#[path = "../../headless/src/data_dir.rs"]
+mod data_dir;
 #[cfg_attr(not(test), allow(dead_code))]
 mod debugger_v2;
 #[cfg(test)]
@@ -72,6 +77,9 @@ mod localize;
 mod navigation_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
+#[cfg(test)]
+#[path = "../tests/unit/release_env_tests.rs"]
+mod release_env_tests;
 mod sim_bridge;
 mod timeline;
 #[cfg(test)]

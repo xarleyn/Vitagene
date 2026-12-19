@@ -1,6 +1,17 @@
 #[allow(unused_imports)]
 use super::*;
 
+fn resolve_repository_dir(config: &BridgeConfig) -> Result<PathBuf, SimErrorV1> {
+    match &config.repository_path {
+        Some(path) => Ok(path.clone()),
+        None => default_repository_dir().map_err(|error| SimErrorV1 {
+            code: SimErrorCode::PersistenceFailure,
+            retryable: false,
+            detail: format!("cannot resolve Vitagene data dir: {error}"),
+        }),
+    }
+}
+
 impl SimBridge {
     /// Spawns the bridge over the real `vitagene-scheduler` host (default
     /// Genesis G0 phototroph world, seed 42, 8 founders). Desktop startup uses
@@ -16,10 +27,7 @@ impl SimBridge {
     /// falls back to the real host with an honest `CheckpointUnavailable`
     /// status instead of panicking.
     pub fn spawn_scheduler_with_config(config: BridgeConfig) -> Result<Self, SimErrorV1> {
-        let repository_dir = config
-            .repository_path
-            .clone()
-            .unwrap_or_else(default_repository_dir);
+        let repository_dir = resolve_repository_dir(&config)?;
         let backend = SchedulerBackend::connect_with_repository_dir(&repository_dir)?;
         Ok(Self::spawn(Box::new(backend), config))
     }
@@ -34,10 +42,7 @@ impl SimBridge {
     /// Configuration-parameterized variant of [`Self::spawn_living_scenario`]
     /// (tests/custom repository paths).
     pub fn spawn_living_scenario_with_config(config: BridgeConfig) -> Result<Self, SimErrorV1> {
-        let repository_dir = config
-            .repository_path
-            .clone()
-            .unwrap_or_else(default_repository_dir);
+        let repository_dir = resolve_repository_dir(&config)?;
         let backend = SchedulerBackend::connect_living_with_repository_dir(&repository_dir)?;
         Ok(Self::spawn(Box::new(backend), config))
     }

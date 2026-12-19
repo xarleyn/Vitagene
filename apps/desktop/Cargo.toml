@@ -3,7 +3,9 @@ name = "vitagene-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
+description = "Vitagene desktop shell (GPUI) over the deterministic headless core"
 
 [dependencies]
 gpui.workspace = true

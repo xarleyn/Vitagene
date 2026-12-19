@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use vitagene_core::{CellId, Tick};
@@ -8,6 +8,7 @@ use vitagene_replay::{
 use vitagene_scheduler::lod::{LOD_DEFAULT_CELL_LIMIT, LodLevel, LodQuery};
 use vitagene_scheduler::{SimConfig, SimSummary, Simulation};
 
+use crate::assets::AssetResolver;
 use crate::cli::{CliArgs, print_help};
 use crate::export::{
     commit_checkpoint, write_artifacts_report, write_experiment_bundle, write_hash_checks,
@@ -16,6 +17,7 @@ use crate::manifest::{self, ManifestMeta, RuntimeInfo, build_run_manifest, manif
 use crate::metrics::{build_metrics_series, metrics_to_json};
 use crate::scenario::{FeedingStats, ScenarioFile, apply_scenario, bench_config, load_founders};
 use crate::verify::{run_compare_hash_files, run_verify};
+use crate::version;
 use crate::{
     BENCH_GENOME_ASM, BENCH_INITIAL_ENERGY_RAW, DEFAULT_BENCH_CELLS, DEFAULT_BENCH_TICKS,
     DEFAULT_SUMMARY_EVERY, DEFAULT_TICKS,
@@ -208,15 +210,16 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         }
         None
     };
-    // Optional scenario JSON.
+    let resolver = AssetResolver::from_env(args.assets_dir.as_deref());
+    // Optional scenario JSON (explicit path, asset root, or embedded fixture).
     let (scenario, scenario_dir): (Option<ScenarioFile>, Option<PathBuf>) =
         if let Some(path) = args.scenario.as_deref() {
-            let text = std::fs::read_to_string(path)
+            let loaded = resolver
+                .load_scenario(path)
                 .map_err(|error| format!("failed to read scenario `{path}`: {error}"))?;
-            let scenario: ScenarioFile = serde_json::from_str(&text)
+            let scenario: ScenarioFile = serde_json::from_str(&loaded.source)
                 .map_err(|error| format!("failed to parse scenario `{path}`: {error}"))?;
-            let dir = Path::new(path).parent().map(Path::to_path_buf);
-            (Some(scenario), dir)
+            (Some(scenario), loaded.dir)
         } else {
             (None, None)
         };
@@ -265,6 +268,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         .map_err(|error| format!("invalid configuration: {error}"))?;
 
     let sources = load_founders(
+        &resolver,
         args.genome.as_deref(),
         scenario.as_ref(),
         scenario_dir.as_deref(),
@@ -494,7 +498,7 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
         return Ok(());
     }
     if args.version {
-        println!("vitagene-headless {}", env!("CARGO_PKG_VERSION"));
+        println!("{}", version::version_line("vitagene-headless"));
         return Ok(());
     }
     if args.verify_artifacts.is_some() || args.verify_bundle.is_some() {
