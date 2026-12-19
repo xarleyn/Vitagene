@@ -9,6 +9,13 @@ impl Simulation {
                 .components
                 .component_of(cell.id)
                 .unwrap_or(OrganismId(cell.id.raw()));
+            let kind = if crate::config::differentiation_config_is_default(&self.config) {
+                0
+            } else {
+                self.differentiation_state(cell.id)
+                    .map(|marker| marker.kind_tag())
+                    .unwrap_or(0)
+            };
             observations.push(CellObservation {
                 cell_id: cell.id,
                 genome_id: cell.genome,
@@ -16,7 +23,7 @@ impl Simulation {
                 birth_depth: cell.birth_depth,
                 energy: Fx::from_raw(cell.energy_raw),
                 age: cell.age_at(tick),
-                kind: 0,
+                kind,
             });
         }
         let mut field_totals: Vec<FieldTotal> = Vec::with_capacity(FieldChannel::COUNT);
@@ -393,6 +400,35 @@ impl Simulation {
     /// (`1.0 = 65_536 = one full revolution`; new founders start at 0).
     pub fn cell_heading_raw(&self, id: CellId) -> Option<i32> {
         self.headings.get(&id).copied()
+    }
+
+    /// Authoritative cell polarity/axis view (Q16.16 heading plus its
+    /// deterministic 16-direction index; ADR-0019).
+    pub fn cell_polarity(&self, id: CellId) -> Option<vitagene_morphogenesis::CellPolarity> {
+        self.headings
+            .get(&id)
+            .map(|heading| vitagene_morphogenesis::CellPolarity::from_heading(*heading))
+    }
+
+    /// Deterministic analytical differentiation marker derived from the
+    /// cell's effective active-gene mask (missing entries default to active,
+    /// matching `Epigenome::prepare_for`). Returns `None` for absent/dead
+    /// cells or missing genomes.
+    pub fn differentiation_state(
+        &self,
+        id: CellId,
+    ) -> Option<vitagene_analytics::DifferentiationMarker> {
+        let cell = self.cells.get(id).filter(|cell| cell.is_alive())?;
+        let genome = self.genomes.get(cell.genome)?;
+        let mask: Vec<bool> = (0..genome.genes.len())
+            .map(|index| {
+                self.vm_states
+                    .get(&id)
+                    .map(|state| state.epigenome.effective_active(index))
+                    .unwrap_or(true)
+            })
+            .collect();
+        Some(vitagene_analytics::differentiation_marker(&mask))
     }
 
     /// Genome staged by a successful `EXCHANGE` for `id`, pending `INTEGRATE`.

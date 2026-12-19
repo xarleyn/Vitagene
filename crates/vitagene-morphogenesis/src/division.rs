@@ -44,9 +44,73 @@ pub enum DivisionPlacement {
     NoSpace,
 }
 
+/// Raw Q16.16 value of one full revolution in cell headings.
+pub const HEADING_FULL_TURN_RAW: i32 = 65_536;
+/// Number of fixed division/heading directions.
+pub const DIVISION_DIRECTION_COUNT: u8 = 16;
+
 /// Returns the 16-direction vector for `index` (wraps modulo 16).
 pub const fn division_direction(index: u8) -> Vec2 {
     DIVISION_DIRECTIONS[(index % 16) as usize]
+}
+
+/// Authoritative cell polarity/axis convenience view: a Q16.16 heading
+/// (`1.0 = 65_536 = full revolution`) and its deterministic 16-direction
+/// index. The heading itself remains stored in the scheduler's authoritative
+/// `headings` map (hashed and snapshotted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellPolarity {
+    /// Heading in raw Q16.16 turns.
+    pub heading_raw: i32,
+    /// Direction table index `0..16` derived from the heading.
+    pub direction_index: u8,
+}
+
+impl CellPolarity {
+    /// Builds a polarity view from a Q16.16 heading.
+    pub const fn from_heading(heading_raw: i32) -> Self {
+        Self {
+            heading_raw,
+            direction_index: heading_direction_index(heading_raw),
+        }
+    }
+
+    /// Builds a polarity view pointing along a 16-direction index.
+    pub const fn from_direction_index(index: u8) -> Self {
+        let heading_raw = heading_for_direction_index(index);
+        Self {
+            heading_raw,
+            direction_index: index % DIVISION_DIRECTION_COUNT,
+        }
+    }
+}
+
+/// Direction table index `0..16` for a Q16.16 heading (same convention as
+/// `MOVE`/`ROTATE`/`THRUST`).
+pub const fn heading_direction_index(heading_raw: i32) -> u8 {
+    ((heading_raw >> 12) & 15) as u8
+}
+
+/// Canonical Q16.16 heading for a 16-direction index (`index` wraps modulo 16).
+pub const fn heading_for_direction_index(index: u8) -> i32 {
+    (index % DIVISION_DIRECTION_COUNT) as i32
+        * (HEADING_FULL_TURN_RAW / DIVISION_DIRECTION_COUNT as i32)
+}
+
+/// Chooses the deterministic 16-direction index most aligned with the local
+/// vector `(dx, dy)`. Zero vectors map to direction `0`; ties keep the lowest
+/// index (matching nearest-direction sensing).
+pub fn direction_from_vector(dx: i32, dy: i32) -> u8 {
+    let mut best_index = 0u8;
+    let mut best_score = i64::MIN;
+    for (index, dir) in DIVISION_DIRECTIONS.iter().enumerate() {
+        let score = i64::from(dx) * i64::from(dir.x.raw()) + i64::from(dy) * i64::from(dir.y.raw());
+        if score > best_score {
+            best_score = score;
+            best_index = index as u8;
+        }
+    }
+    best_index
 }
 
 /// Deterministic replication direction derived from the parent cell ID.

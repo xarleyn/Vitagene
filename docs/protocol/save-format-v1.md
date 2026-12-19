@@ -276,6 +276,29 @@ Payload манифеста содержит как минимум:
 - `.vgs`/`.vgo` конверты, `schema_version = 2` и golden-фикстуры не меняются;
   v1/v2 legacy payload-ы декодируются прежними ветками extension v1–v6/v1–v5.
 
+### Аддитивные расширения v2 (VIT-110)
+
+- `WorldConfigV2.differentiation: Option<DifferentiationConfigV2>` (`None` —
+  legacy default): хранит `epigenome_inheritance: u8` (`0 Reset`, `1
+  Symmetric`, `2 Asymmetric`), `oriented_division: bool`,
+  `inheritance_cost_per_mark_raw: i32 >= 0`, доли
+  `division_energy_child_share_q16`/`division_matter_child_share_q16` в
+  `0..=65536`. `Some` кодируется extension v8 (флаги существующих
+  опциональных секций, fidelity cost, optional conjugation и блок
+  дифференцировки), при `None` байты прежних веток v1–v7 не меняются.
+- `SchedulerStateV2.differentiation: Option<SchedulerDifferentiationV2>`
+  (`None` — байты не меняются): хранит `epigenome_inheritance_events: u64`,
+  `epigenome_inheritance_marks: u64`,
+  `epigenome_inheritance_energy_spent_raw: i64 >= 0`, `oriented_divisions: u64`;
+  `Some` кодируется extension v7 (флаги combat/surface/transmission/abiotic/
+  mutation/conjugation и блок дифференцировки). В `state_hash` конфигурация и
+  счётчики входят доменным блоком `0x44` только при не-default конфигурации
+  или ненулевых счётчиках.
+- Полярность/ось уже хранится в `SchedulerStateV2.headings` (Q16.16 обороты) и
+  наследуется дочерью; маски дочерей лежат в `VmStateV2.epigenome`; per-cell
+  схема `CellPageV2`/`VmPageV2` не меняется. `schema_version = 2` и golden
+  фикстуры без новых полей читаются без изменений.
+
 ### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
 
 - `WorldRepository::load_checkpoint_unified` выбирает схему строго по

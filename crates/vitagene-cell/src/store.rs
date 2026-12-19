@@ -12,6 +12,52 @@ use crate::lifecycle::{
     ReplicationCancellation, ReplicationStart,
 };
 
+/// Default equal child share in Q16.16 (`0.5 = 32_768`).
+pub const DIVISION_SHARE_HALF_Q16: i32 = 32_768;
+/// Q16.16 representation of `1.0` for division shares.
+pub const DIVISION_SHARE_ONE_Q16: i32 = 65_536;
+
+/// Configurable asymmetric distribution of free energy and matter at division
+/// (VIT-110, ADR-0019).
+///
+/// The default shares (`0.5` each) reproduce the legacy equal split exactly:
+/// the child receives `floor(remaining / 2)` and the parent keeps the
+/// remainder. Reserved biomass/membrane always move to the child exactly;
+/// unreserved structural matter remains with the parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DivisionSplitPolicy {
+    /// Child share of remaining energy after division cost (Q16.16 `[0, 1]`).
+    pub energy_child_share_q16: i32,
+    /// Child share of free pools `N/F/D/X` (Q16.16 `[0, 1]`).
+    pub matter_child_share_q16: i32,
+}
+
+impl Default for DivisionSplitPolicy {
+    fn default() -> Self {
+        Self {
+            energy_child_share_q16: DIVISION_SHARE_HALF_Q16,
+            matter_child_share_q16: DIVISION_SHARE_HALF_Q16,
+        }
+    }
+}
+
+impl DivisionSplitPolicy {
+    /// Returns true when both shares equal the legacy equal split.
+    pub const fn is_legacy_equal(&self) -> bool {
+        self.energy_child_share_q16 == DIVISION_SHARE_HALF_Q16
+            && self.matter_child_share_q16 == DIVISION_SHARE_HALF_Q16
+    }
+
+    fn validate(&self) -> Result<(), CellError> {
+        for share in [self.energy_child_share_q16, self.matter_child_share_q16] {
+            if !(0..=DIVISION_SHARE_ONE_Q16).contains(&share) {
+                return Err(CellError::InvalidDivisionShare(share));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Outcome of a successful division.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DivisionOutcome {
@@ -291,6 +337,39 @@ impl CellStore {
     where
         F: FnOnce(&Cell) -> bool,
     {
+        self.divide_with_policy(
+            parent_id,
+            tick,
+            child_genome,
+            child_position,
+            has_space,
+            config,
+            DivisionSplitPolicy::default(),
+        )
+    }
+
+    /// Divides a `ReadyToDivide` parent with an explicit child-share policy
+    /// for energy and free matter pools (VIT-110, ADR-0019).
+    ///
+    /// With [`DivisionSplitPolicy::default`] this is identical to
+    /// [`CellStore::divide`]. Both resulting cells must keep at least
+    /// `min_daughter_energy_raw` after the split; otherwise the division is
+    /// rejected atomically with `DivisionEnergyTooLow` and no state changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn divide_with_policy<F>(
+        &mut self,
+        parent_id: CellId,
+        tick: Tick,
+        child_genome: GenomeId,
+        child_position: Vec2,
+        has_space: F,
+        config: &CellConfig,
+        policy: DivisionSplitPolicy,
+    ) -> Result<DivisionOutcome, CellError>
+    where
+        F: FnOnce(&Cell) -> bool,
+    {
+        policy.validate()?;
         let parent = self
             .cells
             .get(&parent_id)
@@ -329,13 +408,19 @@ impl CellStore {
             });
         }
         let remaining = available - division_cost;
-        let child_energy = remaining / 2;
+        let child_energy = share_of(remaining, policy.energy_child_share_q16);
         let parent_energy = remaining - child_energy;
+        if child_energy < min_daughter || parent_energy < min_daughter {
+            return Err(CellError::DivisionEnergyTooLow {
+                required_raw: required,
+                available_raw: available,
+            });
+        }
 
-        let (child_n, parent_n) = split_pool(parent.n_raw);
-        let (child_f, parent_f) = split_pool(parent.f_raw);
-        let (child_d, parent_d) = split_pool(parent.d_raw);
-        let (child_x, parent_x) = split_pool(parent.x_raw);
+        let (child_n, parent_n) = split_pool(parent.n_raw, policy.matter_child_share_q16);
+        let (child_f, parent_f) = split_pool(parent.f_raw, policy.matter_child_share_q16);
+        let (child_d, parent_d) = split_pool(parent.d_raw, policy.matter_child_share_q16);
+        let (child_x, parent_x) = split_pool(parent.x_raw, policy.matter_child_share_q16);
         let parent_b = parent.b_raw - reserved_b_raw;
         let parent_m = parent.m_raw - reserved_m_raw;
 
@@ -435,8 +520,16 @@ impl CellStore {
     }
 }
 
-/// Splits a non-negative pool into `(child = floor(raw/2), parent = remainder)`.
-fn split_pool(raw: i32) -> (i32, i32) {
-    let child = raw / 2;
+/// Splits a pool by a Q16.16 child share into `(child, parent = remainder)`.
+///
+/// The legacy default share `0.5` yields `child = floor(raw / 2)`.
+fn split_pool(raw: i32, child_share_q16: i32) -> (i32, i32) {
+    let child = ((i128::from(raw) * i128::from(child_share_q16))
+        / i128::from(DIVISION_SHARE_ONE_Q16)) as i32;
     (child, raw - child)
+}
+
+/// Returns the child's share of `amount` (Q16.16 share) truncated toward zero.
+fn share_of(amount: i64, child_share_q16: i32) -> i64 {
+    ((i128::from(amount) * i128::from(child_share_q16)) / i128::from(DIVISION_SHARE_ONE_Q16)) as i64
 }

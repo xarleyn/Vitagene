@@ -129,7 +129,7 @@ struct Epigenome {
 | Обработка ошибок | Невалидная инструкция / выход за память / неверный переход → безопасный fault; при OOB ни регистр, ни память не изменяются; бесконечные циклы режутся бюджетом |
 | Faults | Счётчик `faults` + типизированный `last_fault` (`DivisionByZero`, `UnknownOpcode`, `InvalidAddress`, `InvalidJump`, `InvalidOperand`); faults не фатальны |
 | Изоляция | Нет доступа к памяти симулятора, ФС, сети или системному коду |
-| Наследование при делении | Наследуются код, константы, промоторы и mutator locus VGEN v2; НЕ наследуются регистры, RAM, IP, очередь намерений, эпигеном и повреждения |
+| Наследование при делении | Наследуются код, константы, промоторы и mutator locus VGEN v2; НЕ наследуются регистры, RAM, IP, очередь намерений и повреждения. Эпигеном по умолчанию (`Reset`) не наследуется (legacy v1); режимы `Symmetric`/`Asymmetric` наследуют маску по ADR-0019 с оплатой копирования меток в `heat_raw` |
 
 Все значения — настраиваемые параметры мира/ISA, а не магические константы в коде.
 
@@ -396,6 +396,44 @@ END
 - **Наследование:** дочь получает геном (и локусы/цель), но не построенную
   стенку, не её целостность и не повреждения; `envelope_q16 = 0`,
   `envelope_integrity_q16 = 1.0`, `phenotype_maintained = false`.
+
+### Эпигеном, дифференцировка и полярность (ADR-0019, VIT-110)
+
+- **Режимы наследования эпигенома:** `EpigenomeInheritanceMode::Reset`
+  (default, legacy v1: дочь получает `VmState::new(0)`), `Symmetric` (дочь
+  копирует маску родителя, новые гены активны) и `Asymmetric` (дочери
+  получают комплементарные полосные маски вдоль оси деления: для локуса `i`
+  при чётности направления `a = direction_index & 1` полюс 0 сохраняет
+  `effective(i)` если `(i+a)&1 == 0`, иначе инвертирует; полюс 1 —
+  наоборот). `effective(i)` для отсутствующих битов равно `true`, как в
+  `prepare_for`.
+- **Стоимость:** экспрессия генов уже оплачивается активацией/опкодами VM;
+  наследование меток в `Symmetric`/`Asymmetric` стоит
+  `inheritance_cost_per_mark_raw * L_parent` raw, списывается с родителя в
+  `heat_raw`, отражается в `SimCounters` (`epigenome_inheritance_events`,
+  `epigenome_inheritance_marks`, `epigenome_inheritance_energy_spent_raw`).
+- **Полярность/ось:** авторитетный курс клетки — `Simulation.headings`
+  (Q16.16 обороты, `1.0 = 65_536`), хешируется, сохраняется в snapshot v2 и
+  наследуется дочерью. `CellPolarity` и
+  `heading_direction_index`/`direction_from_vector` дают детерминированный
+  индекс направления `0..16`; `oriented_division = true` передаёт его в
+  `plan_division_spawn` как `preferred_direction` (legacy default — хеш
+  `CellId`).
+- **Асимметрия резервов:** `division_energy_child_share_q16` и
+  `division_matter_child_share_q16` (default `0.5`) задают долю дочерней
+  клетки в энергии после `division_cost` и свободных пулах `N/F/D/X`;
+  зарезервированные `B/M` переходят дочерней клетке точно, остаток `B/M`
+  остаётся родителю.
+- **Аналитика дифференцировки:** маска активных генов остаётся единственным
+  дифференцированным состоянием (непрерывные уровни экспрессии не
+  вводятся); `vitagene_analytics::differentiation_marker(mask)` и
+  `Simulation::differentiation_state(cell_id)` дают детерминированный
+  маркер `{gene_count, active_genes, mask_digest}`; при не-default
+  конфигурации младшие 16 бит попадают в `CellObservation.kind`.
+- **Совместимость:** новые поля конфигурации/snapshot v2 аддитивны и
+  версионированы (extension v8 конфигурации, extension v7 scheduler);
+  legacy-default миры сохраняют байты снимков и `state_hash` (доменный блок
+  `0x44` добавляется только при не-default конфигурации/счётчиках).
 - **Косметика:** `pigment_sat`, `shape_class`, `shape_param`, `wall_waviness`
   механике не участвуют (коллизия остаётся кругом радиуса клетки); границы,
   формулы, конфиг `PhenotypeMechanicsConfig`, миграция схемы снапшота v3 и план

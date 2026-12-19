@@ -22,7 +22,10 @@ pub use lifecycle::{
     DeathCause, DeathOutcome, LifecycleState, MaintenanceOutcome, RepairOutcome,
     ReplicationAdvance, ReplicationCancellation, ReplicationStart,
 };
-pub use store::{CellStore, CellStoreSnapshot, DivisionOutcome};
+pub use store::{
+    CellStore, CellStoreSnapshot, DIVISION_SHARE_HALF_Q16, DIVISION_SHARE_ONE_Q16, DivisionOutcome,
+    DivisionSplitPolicy,
+};
 
 #[cfg(test)]
 #[path = "../tests/unit/tests.rs"]

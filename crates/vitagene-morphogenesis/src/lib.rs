@@ -4,8 +4,9 @@
 //!
 //! The crate is headless (`#![forbid(unsafe_code)]`), uses fixed-point
 //! arithmetic only, and keeps all iteration order deterministic via
-//! `BTreeMap`/`BTreeSet` and sorted `Vec`s. Transport/signal queues and full
-//! orientation-driven division are deferred to later stages.
+//! `BTreeMap`/`BTreeSet` and sorted `Vec`s. Transport/signal queues are
+//! deferred to later stages; division accepts a deterministic preferred
+//! direction from cell polarity (`CellPolarity`).
 
 #![forbid(unsafe_code)]
 
@@ -29,6 +30,8 @@ pub use config::{
     MorphogenesisConfigError,
 };
 pub use division::{
-    DIVISION_DIRECTIONS, DivisionPlacement, default_replication_direction, division_direction,
-    plan_division_spawn, spawn_daughter_body,
+    CellPolarity, DIVISION_DIRECTION_COUNT, DIVISION_DIRECTIONS, DivisionPlacement,
+    HEADING_FULL_TURN_RAW, default_replication_direction, direction_from_vector,
+    division_direction, heading_direction_index, heading_for_direction_index, plan_division_spawn,
+    spawn_daughter_body,
 };

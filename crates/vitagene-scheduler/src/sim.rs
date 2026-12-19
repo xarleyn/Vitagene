@@ -697,6 +697,7 @@ pub(crate) fn plan_division_spawn_indexed(
     parent_id: CellId,
     parent_radius_after: Fx,
     daughter_radius: Fx,
+    preferred_direction: Option<u8>,
     config: &MorphogenesisConfig,
     max_body_radius: Fx,
 ) -> Result<DivisionPlacement, MorphogenesisError> {
@@ -713,7 +714,9 @@ pub(crate) fn plan_division_spawn_indexed(
     if !parent.alive {
         return Err(MorphogenesisError::UnknownCell(parent_id));
     }
-    let start = default_replication_direction(parent_id);
+    let start = preferred_direction
+        .map(|index| index % 16)
+        .unwrap_or_else(|| default_replication_direction(parent_id));
     let spawn_distance = parent_radius_after
         .saturating_add(daughter_radius)
         .saturating_add(config.division_spawn_gap);

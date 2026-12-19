@@ -85,6 +85,54 @@ impl CmpFlags {
     }
 }
 
+/// Epigenome inheritance mode across cell division (ADR-0019).
+///
+/// The default [`EpigenomeInheritanceMode::Reset`] preserves the legacy v1
+/// behavior from ADR-0007: a daughter starts with a fresh, all-active mask
+/// (`VmState::new(0)`). `Symmetric` copies the parent mask to the daughter,
+/// while `Asymmetric` deterministically splits the parent mask into two
+/// complementary pole masks along the division axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EpigenomeInheritanceMode {
+    /// Daughter starts fresh (legacy v1 behavior; the default).
+    #[default]
+    Reset,
+    /// Daughter inherits the full parent active/silenced mask.
+    Symmetric,
+    /// Daughters receive complementary masks split along the division axis.
+    Asymmetric,
+}
+
+impl EpigenomeInheritanceMode {
+    /// Stable numeric encoding used by snapshots/hashes (`0`, `1`, `2`).
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            EpigenomeInheritanceMode::Reset => 0,
+            EpigenomeInheritanceMode::Symmetric => 1,
+            EpigenomeInheritanceMode::Asymmetric => 2,
+        }
+    }
+
+    /// Decodes a stable numeric encoding; `None` for unknown values.
+    pub const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(EpigenomeInheritanceMode::Reset),
+            1 => Some(EpigenomeInheritanceMode::Symmetric),
+            2 => Some(EpigenomeInheritanceMode::Asymmetric),
+            _ => None,
+        }
+    }
+
+    /// Stable lowercase identifier for diagnostics and docs.
+    pub const fn name(self) -> &'static str {
+        match self {
+            EpigenomeInheritanceMode::Reset => "reset",
+            EpigenomeInheritanceMode::Symmetric => "symmetric",
+            EpigenomeInheritanceMode::Asymmetric => "asymmetric",
+        }
+    }
+}
+
 /// Epigenome: mutable active/silenced gene mask.
 ///
 /// New genes default to active (`true`); promoters are evaluated on top of
@@ -147,6 +195,65 @@ impl Epigenome {
     /// Borrow the active gene mask.
     pub fn mask(&self) -> &[bool] {
         &self.active
+    }
+
+    /// Effective mark for `gene` before lazy preparation: missing entries
+    /// default to active, matching [`Epigenome::prepare_for`].
+    pub fn effective_active(&self, gene: usize) -> bool {
+        self.active.get(gene).copied().unwrap_or(true)
+    }
+
+    /// Builds a symmetric daughter mask for a genome with `gene_count` genes:
+    /// existing marks are preserved and new genes default to active.
+    pub fn inherited_symmetric(&self, gene_count: usize) -> Self {
+        let mut out = self.clone();
+        out.prepare_for(gene_count);
+        out
+    }
+
+    /// Builds one pole mask of an asymmetric division (ADR-0019).
+    ///
+    /// `axis_index` is the division direction index (`0..16`); its parity
+    /// selects which locus parity keeps the parent's mark without inversion.
+    /// `pole` is `0` for the retained parent and `1` for the new daughter.
+    /// For every shared locus the two pole masks are bitwise complements, so
+    /// two daughters deterministically receive different mark sets whenever
+    /// the genome has at least one gene.
+    pub fn asymmetric_pole(&self, gene_count: usize, axis_index: u8, pole: u8) -> Self {
+        let axis_parity = axis_index & 1;
+        let pole = pole & 1;
+        let active = (0..gene_count)
+            .map(|gene| {
+                let inherited = self.effective_active(gene);
+                let locus_pole = ((gene as u8).wrapping_add(axis_parity)) & 1;
+                if locus_pole == pole {
+                    inherited
+                } else {
+                    !inherited
+                }
+            })
+            .collect();
+        Self { active }
+    }
+
+    /// Derives a daughter mask according to `mode` (ADR-0019).
+    ///
+    /// Returns `None` for [`EpigenomeInheritanceMode::Reset`], which keeps
+    /// the legacy fresh-daughter behavior (`VmState::new(0)`).
+    pub fn inherited_for_mode(
+        &self,
+        mode: EpigenomeInheritanceMode,
+        gene_count: usize,
+        axis_index: u8,
+        pole: u8,
+    ) -> Option<Self> {
+        match mode {
+            EpigenomeInheritanceMode::Reset => None,
+            EpigenomeInheritanceMode::Symmetric => Some(self.inherited_symmetric(gene_count)),
+            EpigenomeInheritanceMode::Asymmetric => {
+                Some(self.asymmetric_pole(gene_count, axis_index, pole))
+            }
+        }
     }
 }
 

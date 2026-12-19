@@ -58,6 +58,11 @@ impl Simulation {
         self.counters.division_attempts += 1;
         let physics = self.config.physics;
         let morpho = self.config.morphogenesis_config();
+        let differentiation = self.config.differentiation;
+        let parent_heading = self.heading_of(parent_id);
+        let preferred_direction = differentiation
+            .oriented_division
+            .then(|| vitagene_morphogenesis::heading_direction_index(parent_heading));
         let reserve_b = parent.reserved_b_raw().max(0);
         let reserve_m = parent.reserved_m_raw().max(0);
         let parent_b_after = (parent.b_raw - reserve_b).max(0);
@@ -76,11 +81,15 @@ impl Simulation {
             parent_id,
             parent_radius_after,
             daughter_radius,
+            preferred_direction,
             &morpho,
             max_body_radius,
         )?;
-        let position = match placement {
-            DivisionPlacement::Ready { position, .. } => position,
+        let (position, direction_index) = match placement {
+            DivisionPlacement::Ready {
+                position,
+                direction_index,
+            } => (position, direction_index),
             DivisionPlacement::NoSpace => {
                 self.counters.division_rejections += 1;
                 return Ok(());
@@ -88,23 +97,53 @@ impl Simulation {
         };
         let division_cost = i64::from(self.config.cell.division_cost_raw.max(0));
         let min_daughter = i64::from(self.config.cell.min_daughter_energy_raw.max(0));
-        let fidelity_cost = self
+        let parent_genome = self
             .genomes
             .get(parent.genome)
-            .ok_or(SimError::MissingGenome(parent.genome))?
+            .ok_or(SimError::MissingGenome(parent.genome))?;
+        let parent_gene_count = parent_genome.genes.len();
+        let fidelity_cost = parent_genome
             .effective_mutator_locus()
             .fidelity_cost_raw(i64::from(
                 self.config.offspring.fidelity_cost_per_full_raw.max(0),
             ));
+        let inheritance_marks = if differentiation.inherits_marks() {
+            i64::try_from(parent_gene_count).unwrap_or(i64::MAX)
+        } else {
+            0
+        };
+        let inheritance_cost = if differentiation.inherits_marks() {
+            i64::from(differentiation.inheritance_cost_per_mark_raw.max(0))
+                .checked_mul(inheritance_marks)
+                .ok_or(SimError::Overflow("epigenome inheritance cost"))?
+        } else {
+            0
+        };
+        let extra_parent_cost = fidelity_cost
+            .checked_add(inheritance_cost)
+            .ok_or(SimError::Overflow("division extra cost"))?;
         let required_energy = division_cost
             .checked_add(
-                fidelity_cost
+                extra_parent_cost
                     .checked_mul(2)
                     .and_then(|f| min_daughter.checked_mul(2).and_then(|m| f.checked_add(m)))
                     .ok_or(SimError::Overflow("division energy requirement"))?,
             )
             .ok_or(SimError::Overflow("division energy requirement"))?;
         if i64::from(parent.energy_raw) < required_energy {
+            self.counters.division_rejections += 1;
+            return Ok(());
+        }
+        // With asymmetric shares, verify both daughters remain viable after
+        // the parent pays fidelity/inheritance costs post-split.
+        let remaining_energy = i64::from(parent.energy_raw) - division_cost;
+        let child_share = differentiation.division_energy_child_share_q16;
+        let child_energy_after =
+            ((i128::from(remaining_energy) * i128::from(child_share)) / 65_536) as i64;
+        let parent_energy_after = remaining_energy - child_energy_after;
+        if child_energy_after < min_daughter
+            || parent_energy_after.saturating_sub(extra_parent_cost) < min_daughter
+        {
             self.counters.division_rejections += 1;
             return Ok(());
         }
@@ -118,6 +157,38 @@ impl Simulation {
             &self.config.offspring,
             &mut self.rng_mutation,
         )?;
+        let child_gene_count = self
+            .genomes
+            .get(offspring.genome_id)
+            .ok_or(SimError::MissingGenome(offspring.genome_id))?
+            .genes
+            .len();
+        let mode = differentiation.epigenome_inheritance;
+        let (parent_epigenome_after, child_epigenome) = if differentiation.inherits_marks() {
+            let parent_mask = self
+                .vm_states
+                .get(&parent_id)
+                .map(|state| state.epigenome.clone())
+                .unwrap_or_default();
+            let prepared_parent = parent_mask.inherited_symmetric(parent_gene_count);
+            match mode {
+                vitagene_genevm::EpigenomeInheritanceMode::Reset => (None, None),
+                vitagene_genevm::EpigenomeInheritanceMode::Symmetric => (
+                    Some(prepared_parent.clone()),
+                    Some(prepared_parent.inherited_symmetric(child_gene_count)),
+                ),
+                vitagene_genevm::EpigenomeInheritanceMode::Asymmetric => (
+                    Some(prepared_parent.asymmetric_pole(parent_gene_count, direction_index, 0)),
+                    Some(prepared_parent.asymmetric_pole(child_gene_count, direction_index, 1)),
+                ),
+            }
+        } else {
+            (None, None)
+        };
+        let split_policy = vitagene_cell::DivisionSplitPolicy {
+            energy_child_share_q16: differentiation.division_energy_child_share_q16,
+            matter_child_share_q16: differentiation.division_matter_child_share_q16,
+        };
         let world_ref = &self.world;
         let bodies_ref = &self.bodies;
         let has_space = |candidate: &Cell| -> bool {
@@ -150,18 +221,20 @@ impl Simulation {
                 },
             )
         };
-        let outcome = self.cells.divide(
+        let outcome = self.cells.divide_with_policy(
             parent_id,
             self.tick,
             offspring.genome_id,
             position,
             has_space,
             &self.config.cell,
+            split_policy,
         );
         match outcome {
             Ok(outcome) => {
                 let total_division_cost = division_cost
                     .checked_add(fidelity_cost)
+                    .and_then(|cost| cost.checked_add(inheritance_cost))
                     .ok_or(SimError::Overflow("division cost"))?;
                 self.heat_raw = self
                     .heat_raw
@@ -175,6 +248,22 @@ impl Simulation {
                     .counters
                     .fidelity_energy_spent_raw
                     .saturating_add(fidelity_cost);
+                if differentiation.inherits_marks() {
+                    self.counters.epigenome_inheritance_events =
+                        self.counters.epigenome_inheritance_events.saturating_add(1);
+                    self.counters.epigenome_inheritance_marks = self
+                        .counters
+                        .epigenome_inheritance_marks
+                        .saturating_add(inheritance_marks as u64);
+                    self.counters.epigenome_inheritance_energy_spent_raw = self
+                        .counters
+                        .epigenome_inheritance_energy_spent_raw
+                        .saturating_add(inheritance_cost);
+                }
+                if differentiation.oriented_division {
+                    self.counters.oriented_divisions =
+                        self.counters.oriented_divisions.saturating_add(1);
+                }
                 self.counters.births += 1;
                 self.counters.last_birth_tick = Some(self.tick);
                 self.tick_capture.dividing_cells.insert(parent_id.raw());
@@ -196,10 +285,19 @@ impl Simulation {
                 });
                 if let Some(cell) = self.cells.get_mut(parent_id) {
                     cell.radius = parent_radius_after;
-                    if fidelity_cost > 0 {
-                        let cost = i32::try_from(fidelity_cost)
-                            .map_err(|_| SimError::Overflow("fidelity cost"))?;
+                    if extra_parent_cost > 0 {
+                        let cost = i32::try_from(extra_parent_cost)
+                            .map_err(|_| SimError::Overflow("division extra cost"))?;
                         cell.energy_raw = cell.energy_raw.saturating_sub(cost);
+                    }
+                }
+                if let Some(parent_mask) = parent_epigenome_after {
+                    if let Some(state) = self.vm_states.get_mut(&parent_id) {
+                        state.epigenome = parent_mask;
+                    } else {
+                        let mut state = VmState::new(0);
+                        state.epigenome = parent_mask;
+                        self.vm_states.insert(parent_id, state);
                     }
                 }
                 if let Some(cell) = self.cells.get_mut(child.id) {
@@ -219,7 +317,11 @@ impl Simulation {
                 self.world
                     .insert_cell(child.id, position)
                     .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
-                self.vm_states.insert(child.id, VmState::new(0));
+                let mut child_vm_state = VmState::new(0);
+                if let Some(child_mask) = child_epigenome {
+                    child_vm_state.epigenome = child_mask;
+                }
+                self.vm_states.insert(child.id, child_vm_state);
                 self.pending_metabolic.remove(&child.id);
                 let inherited_heading = self.heading_of(parent_id);
                 self.headings.insert(child.id, inherited_heading);

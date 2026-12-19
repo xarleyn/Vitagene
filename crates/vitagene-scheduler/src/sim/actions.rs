@@ -182,7 +182,7 @@ impl Simulation {
     }
 
     pub(super) fn heading_direction_index(heading_raw: i32) -> u8 {
-        ((heading_raw >> 12) & 15) as u8
+        vitagene_morphogenesis::heading_direction_index(heading_raw)
     }
 
     /// Checks liveness and deducts `cost_raw` energy, crediting it to heat.

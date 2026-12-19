@@ -64,7 +64,7 @@ pub use conformance::{
     conformance_cases, run_case, run_conformance,
 };
 pub use inputs::{ActionIntent, CellActions, SenseInputs};
-pub use state::{CmpFlags, Epigenome, FaultKind, NO_GENE, VmState};
+pub use state::{CmpFlags, Epigenome, EpigenomeInheritanceMode, FaultKind, NO_GENE, VmState};
 pub use trace::{TraceBuffer, TraceEvent};
 pub use vm::{
     BreakCondition, Breakpoint, GeneVm, StepOutcome, StopReason, TickReport, TickSummary,

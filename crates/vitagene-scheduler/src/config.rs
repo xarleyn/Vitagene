@@ -10,7 +10,7 @@ use vitagene_core::{
     PHYSICS_TICK_HZ, Pcg32, STATISTICS_TICK_HZ, Tick,
 };
 use vitagene_evolution::{EvolutionError, OffspringConfig};
-use vitagene_genevm::VmConfig;
+use vitagene_genevm::{EpigenomeInheritanceMode, VmConfig};
 use vitagene_metabolism::{MetabolismConfig, MetabolismConfigError};
 use vitagene_morphogenesis::{MorphogenesisConfig, MorphogenesisConfigError};
 use vitagene_physics::{PhysicsConfig, PhysicsConfigError};
@@ -662,6 +662,10 @@ pub const DEFAULT_SURFACE_MIN_SIMILARITY_RAW: i32 = 32_768;
 /// Default extra raw energy/heat cost of an obligate crossover conjugation
 /// (`1u`) charged on top of the `INTEGRATE` cost.
 pub const DEFAULT_CONJUGATION_CROSSOVER_COST_RAW: i32 = 256;
+/// Default raw energy/heat cost per inherited epigenome mark (`1u`).
+pub const DEFAULT_EPIGENOME_INHERITANCE_COST_PER_MARK_RAW: i32 = 256;
+/// Default child share of division energy/free matter (Q16.16 `0.5`).
+pub const DEFAULT_DIVISION_CHILD_SHARE_Q16: i32 = 32_768;
 
 /// Additive conjugation/crossover configuration (VIT-112, ADR-0017).
 ///
@@ -703,6 +707,72 @@ impl ConjugationConfig {
             ));
         }
         Ok(())
+    }
+}
+
+/// Additive differentiation / oriented-division configuration (VIT-110,
+/// ADR-0019).
+///
+/// All fields default to the legacy v1 behavior (`Reset` epigenome
+/// inheritance, hash-derived division direction, equal energy/matter split,
+/// no inheritance cost) so cfg-default worlds omit snapshot/hash extensions
+/// and keep their canonical bytes and `state_hash` unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DifferentiationConfig {
+    /// Epigenome inheritance mode across division (`Reset` by default).
+    pub epigenome_inheritance: EpigenomeInheritanceMode,
+    /// When true, division prefers the cell's heading direction instead of
+    /// the legacy deterministic hash of `CellId`.
+    pub oriented_division: bool,
+    /// Raw energy/heat cost charged per inherited epigenome mark.
+    pub inheritance_cost_per_mark_raw: i32,
+    /// Child share of remaining energy after division cost (Q16.16 `[0, 1]`).
+    pub division_energy_child_share_q16: i32,
+    /// Child share of free pools `N/F/D/X` (Q16.16 `[0, 1]`).
+    pub division_matter_child_share_q16: i32,
+}
+
+impl Default for DifferentiationConfig {
+    fn default() -> Self {
+        Self {
+            epigenome_inheritance: EpigenomeInheritanceMode::Reset,
+            oriented_division: false,
+            inheritance_cost_per_mark_raw: DEFAULT_EPIGENOME_INHERITANCE_COST_PER_MARK_RAW,
+            division_energy_child_share_q16: DEFAULT_DIVISION_CHILD_SHARE_Q16,
+            division_matter_child_share_q16: DEFAULT_DIVISION_CHILD_SHARE_Q16,
+        }
+    }
+}
+
+impl DifferentiationConfig {
+    /// True when the configuration equals the legacy default.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates cost and share bounds.
+    pub fn validate(&self) -> Result<(), SimConfigError> {
+        if self.inheritance_cost_per_mark_raw < 0 {
+            return Err(SimConfigError::InvalidDifferentiationConfig(
+                "inheritance_cost_per_mark_raw must be non-negative",
+            ));
+        }
+        for share in [
+            self.division_energy_child_share_q16,
+            self.division_matter_child_share_q16,
+        ] {
+            if !(0..=LIGHT_FULL_RAW).contains(&share) {
+                return Err(SimConfigError::InvalidDifferentiationConfig(
+                    "division child shares must be within Q16.16 [0, 1]",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// True when epigenome marks are inherited (and inheritance costs apply).
+    pub const fn inherits_marks(&self) -> bool {
+        !matches!(self.epigenome_inheritance, EpigenomeInheritanceMode::Reset)
     }
 }
 
@@ -1074,6 +1144,10 @@ pub struct SimConfig {
     /// Additive conjugation/crossover configuration (VIT-112). Disabled by
     /// default; when default it is omitted from hashes and snapshots.
     pub conjugation: ConjugationConfig,
+    /// Additive epigenome inheritance / differentiation / oriented division
+    /// configuration (VIT-110). Legacy default keeps hashes and bytes
+    /// unchanged.
+    pub differentiation: DifferentiationConfig,
     /// Optional bound on stored analytics metric rows (`None` = unbounded).
     pub metrics_max_rows: Option<usize>,
 }
@@ -1125,6 +1199,7 @@ impl Default for SimConfig {
             combat: CombatConfig::default(),
             offspring: OffspringConfig::default(),
             conjugation: ConjugationConfig::default(),
+            differentiation: DifferentiationConfig::default(),
             metrics_max_rows: Some(4_096),
         }
     }
@@ -1279,6 +1354,7 @@ impl SimConfig {
         self.offspring.validate()?;
         self.conjugation.validate()?;
         self.abiotic.validate()?;
+        self.differentiation.validate()?;
         Ok(())
     }
 }
@@ -1291,6 +1367,11 @@ pub(crate) fn abiotic_config_is_default(config: &SimConfig) -> bool {
 /// True when all VIT-112 conjugation settings equal their legacy defaults.
 pub(crate) fn conjugation_config_is_default(config: &SimConfig) -> bool {
     config.conjugation.is_default()
+}
+
+/// True when all VIT-110 differentiation settings equal their legacy defaults.
+pub(crate) fn differentiation_config_is_default(config: &SimConfig) -> bool {
+    config.differentiation.is_default()
 }
 
 /// Configuration validation errors.
@@ -1392,4 +1473,7 @@ pub enum SimConfigError {
     /// Invalid VM configuration.
     #[error("vm.instructions_per_tick must be positive")]
     InvalidVmConfig,
+    /// Invalid differentiation/oriented-division configuration.
+    #[error("invalid differentiation config: {0}")]
+    InvalidDifferentiationConfig(&'static str),
 }

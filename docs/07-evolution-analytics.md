@@ -50,6 +50,21 @@ checkpoint-ы описаны отдельно в [persistence-spec.md](persisten
 additive `SchedulerConjugationV2` (extension v6) и блок `0x58` `state_hash`;
 конфигурация — `ConjugationConfigV2` (extension v7 конфигурации). Без неё мировые хеши и снимки байт-идентичны legacy.
 
+Эпигеном и дифференцировка (VIT-110, ADR-0019): режимы наследования
+`Reset`/`Symmetric`/`Asymmetric`, ориентированное деление и доли резервов
+задаются `DifferentiationConfig`; стоимость наследования меток попадает в
+`heat_raw` и счётчики `epigenome_inheritance_events`,
+`epigenome_inheritance_marks`, `epigenome_inheritance_energy_spent_raw`,
+`oriented_divisions` (additive `SchedulerDifferentiationV2`, extension v7
+scheduler; конфигурация — `DifferentiationConfigV2`, extension v8). В
+`state_hash` эти поля входят доменным блоком `0x44` только при не-default
+конфигурации/ненулевых счётчиках. Дифференцированное состояние клетки — маска
+активных генов; для аналитики доступен детерминированный маркер
+`DifferentiationMarker { gene_count, active_genes, mask_digest }`
+(`vitagene_analytics::differentiation_marker`,
+`Simulation::differentiation_state`), при не-default конфигурации его младшие
+16 бит пишутся в `CellObservation.kind` как аналитический тег (не класс ткани).
+
 ## 7.2. Поколения и демография
 
 В асинхронном мире клеток нет единого «поколения мира». Используются:

@@ -78,4 +78,7 @@ pub enum CellError {
     /// A raw energy cost argument was negative.
     #[error("invalid energy cost {0}: must be non-negative")]
     InvalidEnergyCost(i32),
+    /// A division child-share value was outside Q16.16 `[0, 1]`.
+    #[error("invalid division child share {0}: must be within Q16.16 [0, 1]")]
+    InvalidDivisionShare(i32),
 }

@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod derived;
+mod differentiation;
 mod metrics;
 mod milestones;
 mod observation;
@@ -20,6 +21,7 @@ pub use derived::{
     energy_efficiency, lifespan_stats, organism_complexity, reproduction_rate,
     shannon_entropy_bits,
 };
+pub use differentiation::{DifferentiationMarker, differentiation_marker};
 pub use metrics::{
     DEFAULT_SAMPLE_INTERVAL_TICKS, MetricRow, MetricsTimeSeries, OrganismSizeStats,
     PopulationMetrics,

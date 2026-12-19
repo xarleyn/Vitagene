@@ -196,6 +196,15 @@ pub struct SimCounters {
     /// (VIT-112; excludes the base `EXCHANGE`/`INTEGRATE` costs, which remain
     /// in `hgt_energy_spent_raw`).
     pub conjugation_energy_spent_raw: i64,
+    /// Successful divisions with non-reset epigenome inheritance
+    /// (`Symmetric`/`Asymmetric`, VIT-110).
+    pub epigenome_inheritance_events: u64,
+    /// Total epigenome mark loci copied/partitioned by inheritance (VIT-110).
+    pub epigenome_inheritance_marks: u64,
+    /// Raw energy/heat charged for epigenome mark inheritance (VIT-110).
+    pub epigenome_inheritance_energy_spent_raw: i64,
+    /// Successful divisions oriented by the parent's heading (VIT-110).
+    pub oriented_divisions: u64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

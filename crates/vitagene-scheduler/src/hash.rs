@@ -833,6 +833,28 @@ impl Simulation {
             put_i64(&mut h, counters.conjugation_energy_spent_raw);
         }
 
+        // Additive VIT-110 differentiation/epigenome-inheritance extension:
+        // omitted when the config is legacy-default and no new counters are
+        // set, preserving legacy/default state hashes byte-identically.
+        let differentiation = &cfg.differentiation;
+        if !crate::config::differentiation_config_is_default(cfg)
+            || counters.epigenome_inheritance_events != 0
+            || counters.epigenome_inheritance_marks != 0
+            || counters.epigenome_inheritance_energy_spent_raw != 0
+            || counters.oriented_divisions != 0
+        {
+            put_u8(&mut h, 0x44);
+            put_u8(&mut h, differentiation.epigenome_inheritance.as_u8());
+            put_bool(&mut h, differentiation.oriented_division);
+            put_i32(&mut h, differentiation.inheritance_cost_per_mark_raw);
+            put_i32(&mut h, differentiation.division_energy_child_share_q16);
+            put_i32(&mut h, differentiation.division_matter_child_share_q16);
+            put_u64(&mut h, counters.epigenome_inheritance_events);
+            put_u64(&mut h, counters.epigenome_inheritance_marks);
+            put_i64(&mut h, counters.epigenome_inheritance_energy_spent_raw);
+            put_u64(&mut h, counters.oriented_divisions);
+        }
+
         // Phase tag sanity: pending envelopes always use Phase::TICK; include
         // constant for domain separation of future phases.
         put_u8(&mut h, Phase::TICK.code());

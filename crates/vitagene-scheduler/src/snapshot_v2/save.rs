@@ -273,6 +273,7 @@ impl Simulation {
             abiotic: scheduler_abiotic_to_v2(self),
             mutation: scheduler_mutation_to_v2(self),
             conjugation: scheduler_conjugation_to_v2(self),
+            differentiation: scheduler_differentiation_to_v2(self),
         };
         Ok(WorldSnapshotV2 {
             world_config,

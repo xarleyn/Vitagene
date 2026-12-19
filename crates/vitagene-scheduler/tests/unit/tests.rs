@@ -1567,6 +1567,7 @@ fn accelerated_division_placement_matches_linear_reference() {
                     parent.id,
                     parent_after,
                     daughter,
+                    None,
                     &config,
                     max_radius,
                 )

@@ -692,6 +692,73 @@ impl ConjugationConfigV2 {
     }
 }
 
+/// Additive v2 differentiation/epigenome-inheritance configuration extension
+/// (VIT-110, ADR-0019). Encoded only when non-default (extension version 8)
+/// so legacy payloads stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DifferentiationConfigV2 {
+    /// Epigenome inheritance mode: `0 = Reset`, `1 = Symmetric`,
+    /// `2 = Asymmetric`.
+    pub epigenome_inheritance: u8,
+    /// Whether division prefers the cell's heading direction.
+    pub oriented_division: bool,
+    /// Raw energy/heat cost per inherited epigenome mark.
+    pub inheritance_cost_per_mark_raw: i32,
+    /// Child share of remaining division energy (Q16.16 `[0, 1]`).
+    pub division_energy_child_share_q16: i32,
+    /// Child share of free `N/F/D/X` matter pools (Q16.16 `[0, 1]`).
+    pub division_matter_child_share_q16: i32,
+}
+
+impl DifferentiationConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.epigenome_inheritance > 2 {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "v2 epigenome inheritance mode {} out of range 0..=2",
+                self.epigenome_inheritance
+            )));
+        }
+        if self.inheritance_cost_per_mark_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 epigenome inheritance cost must be non-negative".to_owned(),
+            ));
+        }
+        for (name, share) in [
+            ("energy", self.division_energy_child_share_q16),
+            ("matter", self.division_matter_child_share_q16),
+        ] {
+            if !(0..=65_536).contains(&share) {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 division {name} child share {share} out of Q16.16 [0,1]"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u8(self.epigenome_inheritance);
+        enc.write_bool(self.oriented_division);
+        enc.write_i32(self.inheritance_cost_per_mark_raw);
+        enc.write_i32(self.division_energy_child_share_q16);
+        enc.write_i32(self.division_matter_child_share_q16);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            epigenome_inheritance: dec.read_u8()?,
+            oriented_division: dec.read_bool()?,
+            inheritance_cost_per_mark_raw: dec.read_i32()?,
+            division_energy_child_share_q16: dec.read_i32()?,
+            division_matter_child_share_q16: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldConfigV2 {
@@ -743,6 +810,9 @@ pub struct WorldConfigV2 {
     /// Optional additive conjugation/crossover configuration (VIT-112,
     /// ADR-0017); `None` means the disabled legacy default.
     pub conjugation: Option<ConjugationConfigV2>,
+    /// Optional additive differentiation/epigenome-inheritance configuration
+    /// (VIT-110, ADR-0019); `None` means the legacy default.
+    pub differentiation: Option<DifferentiationConfigV2>,
 }
 // VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
@@ -808,6 +878,9 @@ impl WorldConfigV2 {
         }
         if let Some(conjugation) = &self.conjugation {
             conjugation.validate()?;
+        }
+        if let Some(differentiation) = &self.differentiation {
+            differentiation.validate()?;
         }
         if let Some(cost) = self.offspring.fidelity_cost_per_full_raw
             && cost < 0
@@ -970,7 +1043,51 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(conjugation) = &self.conjugation {
+        if let Some(differentiation) = &self.differentiation {
+            // Additive extension v8: all existing optional sections + VIT-111
+            // offspring fidelity cost + VIT-112 conjugation + VIT-110
+            // differentiation configuration.
+            enc.write_u8(8);
+            for option in [
+                self.signaling.is_some(),
+                self.combat.is_some(),
+                self.surface.is_some(),
+                self.transmission.is_some(),
+                self.abiotic.is_some(),
+            ] {
+                enc.write_u8(u8::from(option));
+            }
+            if let Some(signaling) = &self.signaling {
+                signaling.encode_into(&mut enc)?;
+            }
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            match self.offspring.fidelity_cost_per_full_raw {
+                Some(cost) => {
+                    enc.write_u8(1);
+                    enc.write_i64(cost);
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.conjugation {
+                Some(conjugation) => {
+                    enc.write_u8(1);
+                    conjugation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            differentiation.encode_into(&mut enc)?;
+        } else if let Some(conjugation) = &self.conjugation {
             // Additive extension v7: all existing optional sections + VIT-111
             // offspring fidelity cost + VIT-112 conjugation configuration.
             enc.write_u8(7);
@@ -1321,6 +1438,7 @@ impl WorldConfigV2 {
         let metrics_max_rows = read_opt_u64(&mut dec)?;
         let mut abiotic = None;
         let mut conjugation = None;
+        let mut differentiation = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -1532,6 +1650,49 @@ impl WorldConfigV2 {
                     conjugation = Some(ConjugationConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
+                8 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 8 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let signaling = if read_flag(&mut dec, "signaling")? {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if read_flag(&mut dec, "combat")? {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if read_flag(&mut dec, "surface")? {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if read_flag(&mut dec, "transmission")? {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "offspring_fidelity")? {
+                        offspring.fidelity_cost_per_full_raw = Some(dec.read_i64()?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(ConjugationConfigV2::decode_from(&mut dec)?);
+                    }
+                    differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 world config extension version {other}"
@@ -1579,6 +1740,7 @@ impl WorldConfigV2 {
             transmission,
             abiotic,
             conjugation,
+            differentiation,
         };
         value.validate()?;
         Ok(value)

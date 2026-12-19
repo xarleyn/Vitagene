@@ -80,6 +80,9 @@ mod tests;
 #[path = "../tests/unit/transmission_tests.rs"]
 mod transmission_tests;
 #[cfg(test)]
+#[path = "../tests/unit/vit_110_tests.rs"]
+mod vit_110_tests;
+#[cfg(test)]
 #[path = "../tests/unit/vit_112_tests.rs"]
 mod vit_112_tests;
 
@@ -98,7 +101,8 @@ pub use capture::{
 pub use config::{
     AbioticConfig, CadenceConfig, CombatConfig, ConjugationConfig,
     DEFAULT_CONJUGATION_CROSSOVER_COST_RAW, DEFAULT_DECOMPOSITION_RATE_Q16_RAW,
-    DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW, DEFAULT_EMIT_PER_STRENGTH_COST_RAW,
+    DEFAULT_DIVISION_CHILD_SHARE_Q16, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
+    DEFAULT_EMIT_PER_STRENGTH_COST_RAW, DEFAULT_EPIGENOME_INHERITANCE_COST_PER_MARK_RAW,
     DEFAULT_HGT_CONTACT_FACTOR_RAW, DEFAULT_HGT_EXCHANGE_COST_RAW, DEFAULT_HGT_INTEGRATE_COST_RAW,
     DEFAULT_INITIAL_CELLS, DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS, DEFAULT_MOVE_BASE_COST_RAW,
     DEFAULT_MOVE_MAX_DISTANCE_RAW, DEFAULT_MOVE_PER_UNIT_COST_RAW, DEFAULT_NUTRIENTS_RAW,
@@ -114,11 +118,12 @@ pub use config::{
     DEFAULT_TOXIN_EXCRETION_MAX_RAW, DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW,
     DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, DESKTOP_LIVING_INITIAL_CELLS,
     DESKTOP_LIVING_MAX_CELLS, DESKTOP_LIVING_MUTATION_RATE_PPM, DESKTOP_LIVING_WORLD_CELLS,
-    EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient,
-    MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern, Ruleset, SimConfig,
-    SimConfigError, TEMPERATURE_PATCH_STREAM, TOXIN_EXCRETION_CHANNEL, TOXIN_PATCH_STREAM,
-    TemperatureConfig, TemperatureCycle, TemperaturePatchPattern, ToxinPatchPattern,
-    light_gradient_raw_at, nutrient_patch_centers, temperature_patch_centers, toxin_patch_centers,
+    DifferentiationConfig, EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, LightAxis,
+    LightCycle, LightGradient, MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern,
+    Ruleset, SimConfig, SimConfigError, TEMPERATURE_PATCH_STREAM, TOXIN_EXCRETION_CHANNEL,
+    TOXIN_PATCH_STREAM, TemperatureConfig, TemperatureCycle, TemperaturePatchPattern,
+    ToxinPatchPattern, light_gradient_raw_at, nutrient_patch_centers, temperature_patch_centers,
+    toxin_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;

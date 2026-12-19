@@ -39,13 +39,14 @@ use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
     AbioticConfigV2, ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2,
     CellConfigV2, CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2,
-    CombatConfigV2, FieldChannelBufferV2, FieldPatchPatternV2, FieldStateV2, GenomeEntryV2,
-    GenomeStoreV2, HeadingV2, JunctionStateV2, LightCycleV2, LightGradientV2, LineageEdgeV2,
-    LineageRecordV2, LineageStateV2, MechanicsConfigV2, MetabolismConfigV2, MorphogenesisConfigV2,
-    NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2,
-    PendingAttachV2, PendingHgtV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2,
-    PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2,
-    RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerCombatV2, SchedulerConjugationV2,
+    CombatConfigV2, DifferentiationConfigV2, FieldChannelBufferV2, FieldPatchPatternV2,
+    FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, JunctionStateV2, LightCycleV2,
+    LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2,
+    MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
+    OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
+    PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
+    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2, RngStreamStateV2,
+    SchedulerAbioticV2, SchedulerCombatV2, SchedulerConjugationV2, SchedulerDifferentiationV2,
     SchedulerMutationV2, SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2,
     SignalChannelRateV2, SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2,
     TemperatureCycleV2, TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2,
@@ -232,6 +233,10 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         fidelity_energy_spent_raw: 0,
         conjugation_crossovers: 0,
         conjugation_energy_spent_raw: 0,
+        epigenome_inheritance_events: 0,
+        epigenome_inheritance_marks: 0,
+        epigenome_inheritance_energy_spent_raw: 0,
+        oriented_divisions: 0,
     }
 }
 
@@ -281,6 +286,37 @@ fn apply_conjugation_to_counters(
     };
     counters.conjugation_crossovers = c.conjugation_crossovers;
     counters.conjugation_energy_spent_raw = c.conjugation_energy_spent_raw;
+}
+
+fn scheduler_differentiation_to_v2(sim: &Simulation) -> Option<SchedulerDifferentiationV2> {
+    let c = &sim.counters;
+    let active = !crate::config::differentiation_config_is_default(&sim.config)
+        || c.epigenome_inheritance_events != 0
+        || c.epigenome_inheritance_marks != 0
+        || c.epigenome_inheritance_energy_spent_raw != 0
+        || c.oriented_divisions != 0;
+    if !active {
+        return None;
+    }
+    Some(SchedulerDifferentiationV2 {
+        epigenome_inheritance_events: c.epigenome_inheritance_events,
+        epigenome_inheritance_marks: c.epigenome_inheritance_marks,
+        epigenome_inheritance_energy_spent_raw: c.epigenome_inheritance_energy_spent_raw,
+        oriented_divisions: c.oriented_divisions,
+    })
+}
+
+fn apply_differentiation_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    differentiation: Option<&SchedulerDifferentiationV2>,
+) {
+    let Some(d) = differentiation else {
+        return;
+    };
+    counters.epigenome_inheritance_events = d.epigenome_inheritance_events;
+    counters.epigenome_inheritance_marks = d.epigenome_inheritance_marks;
+    counters.epigenome_inheritance_energy_spent_raw = d.epigenome_inheritance_energy_spent_raw;
+    counters.oriented_divisions = d.oriented_divisions;
 }
 
 fn scheduler_abiotic_to_v2(sim: &Simulation) -> Option<SchedulerAbioticV2> {

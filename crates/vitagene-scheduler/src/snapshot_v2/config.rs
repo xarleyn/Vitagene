@@ -122,6 +122,38 @@ pub(super) fn conjugation_from_v2(
     }
 }
 
+pub(super) fn differentiation_config_to_v2(config: &SimConfig) -> Option<DifferentiationConfigV2> {
+    if crate::config::differentiation_config_is_default(config) {
+        return None;
+    }
+    let differentiation = &config.differentiation;
+    Some(DifferentiationConfigV2 {
+        epigenome_inheritance: differentiation.epigenome_inheritance.as_u8(),
+        oriented_division: differentiation.oriented_division,
+        inheritance_cost_per_mark_raw: differentiation.inheritance_cost_per_mark_raw,
+        division_energy_child_share_q16: differentiation.division_energy_child_share_q16,
+        division_matter_child_share_q16: differentiation.division_matter_child_share_q16,
+    })
+}
+
+pub(super) fn differentiation_from_v2(
+    dto: Option<&DifferentiationConfigV2>,
+) -> Result<crate::config::DifferentiationConfig, SimError> {
+    let Some(dto) = dto else {
+        return Ok(crate::config::DifferentiationConfig::default());
+    };
+    let epigenome_inheritance =
+        vitagene_genevm::EpigenomeInheritanceMode::from_u8(dto.epigenome_inheritance)
+            .ok_or_else(|| snap_err("snapshot epigenome inheritance mode out of range"))?;
+    Ok(crate::config::DifferentiationConfig {
+        epigenome_inheritance,
+        oriented_division: dto.oriented_division,
+        inheritance_cost_per_mark_raw: dto.inheritance_cost_per_mark_raw,
+        division_energy_child_share_q16: dto.division_energy_child_share_q16,
+        division_matter_child_share_q16: dto.division_matter_child_share_q16,
+    })
+}
+
 pub(super) fn combat_to_v2(config: &CombatConfig) -> Option<CombatConfigV2> {
     let legacy_default = CombatConfig {
         puncture_min_surface_similarity_raw: config.puncture_min_surface_similarity_raw,
@@ -548,6 +580,7 @@ pub(crate) fn world_config_to_v2(
         transmission: transmission_config_to_v2(&config.transmission),
         abiotic: abiotic_to_v2(&config.abiotic),
         conjugation: conjugation_config_to_v2(config),
+        differentiation: differentiation_config_to_v2(config),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -634,6 +667,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         temperature_uniform_raw: dto.temperature_uniform_raw,
         abiotic: abiotic_from_v2(dto.abiotic.as_ref()),
         conjugation: conjugation_from_v2(dto.conjugation.as_ref()),
+        differentiation: differentiation_from_v2(dto.differentiation.as_ref())?,
         initial_fuel_raw_per_cell: dto.initial_fuel_raw_per_cell,
         initial_detritus_raw_per_cell: dto.initial_detritus_raw_per_cell,
         chemistry: ChemistryConfig {

@@ -400,6 +400,10 @@ impl Simulation {
                     &mut counters,
                     snapshot.scheduler.conjugation.as_ref(),
                 );
+                apply_differentiation_to_counters(
+                    &mut counters,
+                    snapshot.scheduler.differentiation.as_ref(),
+                );
                 counters
             },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,
