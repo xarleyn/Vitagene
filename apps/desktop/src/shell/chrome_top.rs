@@ -73,6 +73,9 @@ impl DesktopRuntime {
             .map(|id| short_hex(&id.to_hex(), 8))
             .unwrap_or_else(|| "—".to_string());
         div()
+            .id("top-bar")
+            .role(gpui::Role::Toolbar)
+            .aria_label(tr(lang, "a11y.region.top_bar"))
             .h(px(self.metrics().top_bar_height()))
             .flex_none()
             .flex()
@@ -208,187 +211,103 @@ impl DesktopRuntime {
             .child(label)
     }
 
-    pub(crate) fn left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rail_action_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        active: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let label: SharedString = label.into();
+        let label_text = label.clone();
+        let key = id.to_string();
+        let focus_handle =
+            a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
+        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let focus_for_click = focus_handle.clone();
         let button_size = self.metrics().rail_button_size();
-        let genome_active = self.ui.overlay == Overlay::GenomeLab;
-        let genome_button = div()
-            .id("rail-genome-lab")
+        let button = div()
+            .id(id)
             .size(px(button_size))
             .flex()
             .justify_center()
             .items_center()
             .rounded_md()
             .border_1()
-            .border_color(if genome_active { rgb(CYAN) } else { rgb(LINE) })
-            .bg(if genome_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
+            .border_color(if active { rgb(CYAN) } else { rgb(LINE) })
+            .bg(if active { rgb(0x0E2635) } else { rgb(0x0B141F) })
             .text_xs()
-            .text_color(if genome_active { rgb(CYAN) } else { rgb(MUTED) })
+            .text_color(if active { rgb(CYAN) } else { rgb(MUTED) })
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_genome_lab(cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&focus_for_click, cx);
+                on_click(this, cx);
+                cx.notify();
             }))
-            .child("G");
-        let interventions_active = self.ui.overlay == Overlay::Interventions;
-        let interventions_button = div()
-            .id("rail-interventions")
-            .size(px(button_size))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(if interventions_active {
-                rgb(CYAN)
-            } else {
-                rgb(LINE)
-            })
-            .bg(if interventions_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
-            .text_xs()
-            .text_color(if interventions_active {
-                rgb(CYAN)
-            } else {
-                rgb(MUTED)
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_interventions(cx);
-            }))
-            .child(tr(self.ui.language, "interventions.rail"));
-        let checkpoints_active = self.ui.overlay == Overlay::Checkpoints;
-        let checkpoints_button = div()
-            .id("rail-checkpoints")
-            .size(px(button_size))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(if checkpoints_active {
-                rgb(CYAN)
-            } else {
-                rgb(LINE)
-            })
-            .bg(if checkpoints_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
-            .text_xs()
-            .text_color(if checkpoints_active {
-                rgb(CYAN)
-            } else {
-                rgb(MUTED)
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_checkpoints(cx);
-            }))
-            .child(tr(self.ui.language, "checkpoint.rail"));
-        let timeline_active = self.ui.overlay == Overlay::Timeline;
-        let timeline_button = div()
-            .id("rail-timeline")
-            .size(px(button_size))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(if timeline_active {
-                rgb(CYAN)
-            } else {
-                rgb(LINE)
-            })
-            .bg(if timeline_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
-            .text_xs()
-            .text_color(if timeline_active {
-                rgb(CYAN)
-            } else {
-                rgb(MUTED)
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_timeline(cx);
-            }))
-            .child(tr(self.ui.language, "timeline.rail"));
-        let world_browser_active = self.ui.overlay == Overlay::WorldBrowser;
-        let world_browser_button = div()
-            .id("rail-world-browser")
-            .size(px(button_size))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(if world_browser_active {
-                rgb(CYAN)
-            } else {
-                rgb(LINE)
-            })
-            .bg(if world_browser_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
-            .text_xs()
-            .text_color(if world_browser_active {
-                rgb(CYAN)
-            } else {
-                rgb(MUTED)
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_world_browser(cx);
-            }))
-            .child(tr(self.ui.language, "wb.rail"));
-        let ai_activity_active = self.ui.overlay == Overlay::AiActivity;
-        let ai_activity_button = div()
-            .id("rail-ai-activity")
-            .size(px(button_size))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(if ai_activity_active {
-                rgb(CYAN)
-            } else {
-                rgb(LINE)
-            })
-            .bg(if ai_activity_active {
-                rgb(0x0E2635)
-            } else {
-                rgb(0x0B141F)
-            })
-            .text_xs()
-            .text_color(if ai_activity_active {
-                rgb(CYAN)
-            } else {
-                rgb(MUTED)
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.open_ai_activity(cx);
-            }))
-            .child(tr(self.ui.language, "ai.rail"));
+            .child(label_text);
+        let button = a11y_ui::a11y_style_control(
+            button,
+            &focus_handle,
+            &key,
+            gpui::Role::Button,
+            accessible,
+        )
+        .aria_toggled(a11y_ui::toggled(active))
+        .aria_description(tr(self.ui.language, "a11y.control.focus_hint"));
+        attach_tooltip(button, label)
+    }
+
+    pub(crate) fn left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui.language;
+        let genome_button = self.rail_action_button(
+            "rail-genome-lab",
+            tr(lang, "a11y.rail.genome_lab"),
+            self.ui.overlay == Overlay::GenomeLab,
+            cx,
+            |this, cx| this.open_genome_lab(cx),
+        );
+        let interventions_button = self.rail_action_button(
+            "rail-interventions",
+            tr(lang, "interventions.rail"),
+            self.ui.overlay == Overlay::Interventions,
+            cx,
+            |this, cx| this.open_interventions(cx),
+        );
+        let checkpoints_button = self.rail_action_button(
+            "rail-checkpoints",
+            tr(lang, "checkpoint.rail"),
+            self.ui.overlay == Overlay::Checkpoints,
+            cx,
+            |this, cx| this.open_checkpoints(cx),
+        );
+        let timeline_button = self.rail_action_button(
+            "rail-timeline",
+            tr(lang, "timeline.rail"),
+            self.ui.overlay == Overlay::Timeline,
+            cx,
+            |this, cx| this.open_timeline(cx),
+        );
+        let world_browser_button = self.rail_action_button(
+            "rail-world-browser",
+            tr(lang, "wb.rail"),
+            self.ui.overlay == Overlay::WorldBrowser,
+            cx,
+            |this, cx| this.open_world_browser(cx),
+        );
+        let ai_activity_button = self.rail_action_button(
+            "rail-ai-activity",
+            tr(lang, "ai.rail"),
+            self.ui.overlay == Overlay::AiActivity,
+            cx,
+            |this, cx| this.open_ai_activity(cx),
+        );
         div()
+            .id("left-rail")
+            .role(gpui::Role::Navigation)
+            .aria_label(tr(lang, "a11y.region.left_rail"))
             .w(px(self.metrics().left_rail_width()))
             .flex_none()
             .flex()
@@ -414,6 +333,8 @@ impl DesktopRuntime {
         let lang = self.ui.language;
         let metrics = self.metrics();
         let inset = metrics.viewport_inset();
+        let viewport_handle =
+            a11y_ui::a11y_focus_handle(cx, "viewport", a11y_ui::ControlKind::Viewport);
         let element = WorldViewport::new(
             Rc::clone(&self.shared),
             Arc::clone(&self.frames.previous_snapshot),
@@ -685,7 +606,7 @@ impl DesktopRuntime {
                 )
         });
 
-        div()
+        let viewport = div()
             .id("world-viewport")
             .relative()
             .flex_1()
@@ -726,6 +647,18 @@ impl DesktopRuntime {
             .child(top_right)
             .child(bottom_left)
             .child(bottom_right)
-            .children(banner)
+            .children(banner);
+        a11y_ui::a11y_style_control(
+            viewport,
+            &viewport_handle,
+            "viewport",
+            gpui::Role::Canvas,
+            tr(lang, "a11y.region.viewport"),
+        )
+        .aria_description(format!(
+            "{} {}",
+            tr(lang, "viewport.controls_mouse"),
+            tr(lang, "viewport.controls_keys")
+        ))
     }
 }

@@ -70,8 +70,12 @@ impl DesktopRuntime {
                     continue;
                 };
                 let id = *node_id;
+                let key = format!("wb-lineage-node-{id}");
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = sanitize_display(&node.label);
                 let mut row = div()
-                    .id(SharedString::from(format!("wb-lineage-node-{id}")))
+                    .id(SharedString::from(key.clone()))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -87,7 +91,7 @@ impl DesktopRuntime {
                     }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
+                        window.focus(&focus_for_click, cx);
                         this.world_browser_select_node_action(id, cx);
                     }))
                     .child(
@@ -111,6 +115,14 @@ impl DesktopRuntime {
                                 .join(", ")
                         )));
                 }
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(node.is_selected);
                 col_box = col_box.child(row);
             }
             dag_children.push(col_box);
@@ -337,55 +349,66 @@ impl DesktopRuntime {
             let mut cluster_list = div().flex().flex_col().gap_1();
             for cluster in &species.clusters {
                 let id = cluster.cluster_id;
-                cluster_list = cluster_list.child(
-                    div()
-                        .id(SharedString::from(format!("wb-cluster-{id}")))
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(rgb(if cluster.is_selected { CYAN } else { LINE }))
-                        .bg(rgb(PANEL))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&this.focus_handle, cx);
-                            this.world_browser_select_cluster_action(id, cx);
-                        }))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT))
-                                .child(sanitize_display(&cluster.label)),
-                        )
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                            "{}: {} · {}: {}..={} · {}: {}..={} · {}: {}..={} · {}: {}",
-                            tr(lang, "wb.species.lineage_count"),
-                            cluster.lineage_count,
-                            tr(lang, "wb.species.depth_range"),
-                            cluster.birth_depth_min,
-                            cluster.birth_depth_max,
-                            tr(lang, "wb.species.mutation_range"),
-                            cluster.mutation_min,
-                            cluster.mutation_max,
-                            tr(lang, "wb.species.birth_range"),
-                            cluster.birth_tick_min,
-                            cluster.birth_tick_max,
-                            tr(lang, "wb.species.genome"),
-                            cluster.genome_short,
-                        )))
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                                    "{}: {}",
-                                    tr(lang, "wb.species.lineage_ids"),
-                                    cluster
-                                        .lineage_ids
-                                        .iter()
-                                        .map(u64::to_string)
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                ))),
-                );
+                let key = format!("wb-cluster-{id}");
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = sanitize_display(&cluster.label);
+                let row = div()
+                    .id(SharedString::from(key.clone()))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(if cluster.is_selected { CYAN } else { LINE }))
+                    .bg(rgb(PANEL))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&focus_for_click, cx);
+                        this.world_browser_select_cluster_action(id, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT))
+                            .child(sanitize_display(&cluster.label)),
+                    )
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                        "{}: {} · {}: {}..={} · {}: {}..={} · {}: {}..={} · {}: {}",
+                        tr(lang, "wb.species.lineage_count"),
+                        cluster.lineage_count,
+                        tr(lang, "wb.species.depth_range"),
+                        cluster.birth_depth_min,
+                        cluster.birth_depth_max,
+                        tr(lang, "wb.species.mutation_range"),
+                        cluster.mutation_min,
+                        cluster.mutation_max,
+                        tr(lang, "wb.species.birth_range"),
+                        cluster.birth_tick_min,
+                        cluster.birth_tick_max,
+                        tr(lang, "wb.species.genome"),
+                        cluster.genome_short,
+                    )))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                        "{}: {}",
+                        tr(lang, "wb.species.lineage_ids"),
+                        cluster
+                            .lineage_ids
+                            .iter()
+                            .map(u64::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(cluster.is_selected);
+                cluster_list = cluster_list.child(row);
             }
             heuristic_children.push(cluster_list);
         }

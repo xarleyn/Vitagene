@@ -450,23 +450,34 @@ impl DesktopRuntime {
                         symbol.name,
                         symbol.line,
                     );
-                    let focus = self.lab_editor.outline_focus.clone();
-                    panel = panel.child(
-                        div()
-                            .id(("lab-outline-row", row_index))
-                            .px_1()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
-                            .text_xs()
-                            .text_color(rgb(if selected { CYAN } else { TEXT }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                window.focus(&focus, cx);
-                                this.lab_editor_navigate_outline_row(row_index, cx);
-                            }))
-                            .child(label),
-                    );
+                    let key = format!("lab-outline-row-{row_index}");
+                    let handle =
+                        a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                    let focus_for_click = handle.clone();
+                    let accessible = a11y_ui::accessible_label(&label);
+                    let row = div()
+                        .id(("lab-outline-row", row_index))
+                        .px_1()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
+                        .text_xs()
+                        .text_color(rgb(if selected { CYAN } else { TEXT }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            window.focus(&focus_for_click, cx);
+                            this.lab_editor_navigate_outline_row(row_index, cx);
+                        }))
+                        .child(label);
+                    let row = a11y_ui::a11y_style_control(
+                        row,
+                        &handle,
+                        &key,
+                        gpui::Role::ListBoxOption,
+                        accessible,
+                    )
+                    .aria_selected(selected);
+                    panel = panel.child(row);
                 }
             }
             body = body.child(Self::lab_section(tr(lang, "lab.outline.title"), CYAN).child(panel));
@@ -549,19 +560,31 @@ impl DesktopRuntime {
                     format!(" [{}]", tr(lang, "lab.problems.review"))
                 };
                 let label = format!("{marker} {}{review}", fix.title);
-                picker_box = picker_box.child(
-                    div()
-                        .id(("lab-quick-fix", fix_index))
-                        .px_1()
-                        .py_1()
-                        .text_xs()
-                        .text_color(rgb(TEXT))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.lab_editor_apply_quick_fix_index(fix_index, cx);
-                        }))
-                        .child(label),
-                );
+                let key = format!("lab-quick-fix-{fix_index}");
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = a11y_ui::accessible_label(&label);
+                let row = div()
+                    .id(("lab-quick-fix", fix_index))
+                    .px_1()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&focus_for_click, cx);
+                        this.lab_editor_apply_quick_fix_index(fix_index, cx);
+                    }))
+                    .child(label);
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(fix_index == picker_selected);
+                picker_box = picker_box.child(row);
             }
             problems = problems.child(picker_box);
         }
@@ -619,23 +642,33 @@ impl DesktopRuntime {
                     vitagene_genome_editor::DiagnosticSeverity::Warning => AMBER,
                     vitagene_genome_editor::DiagnosticSeverity::Info => CYAN,
                 };
-                let focus = self.lab_editor.problems_focus.clone();
-                problems = problems.child(
-                    div()
-                        .id(("lab-problem-row", row_index))
-                        .px_1()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
-                        .text_xs()
-                        .text_color(rgb(color))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&focus, cx);
-                            this.lab_editor_click_problem(row_index, cx);
-                        }))
-                        .child(label),
-                );
+                let key = format!("lab-problem-row-{row_index}");
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = a11y_ui::accessible_label(&label);
+                let row = div()
+                    .id(("lab-problem-row", row_index))
+                    .px_1()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
+                    .text_xs()
+                    .text_color(rgb(color))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&focus_for_click, cx);
+                        this.lab_editor_click_problem(row_index, cx);
+                    }))
+                    .child(label);
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(selected);
+                problems = problems.child(row);
             }
         }
         if let Some(entry) = self.lab_editor.problems.selected_entry()

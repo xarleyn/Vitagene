@@ -743,7 +743,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ),
     (
         "a11y.accesskit.platform_tree",
-        "Unavailable: GPUI 0.3 AccessKit bridge is not verified in this build",
+        "GPUI 0.3 built-in AccessKit tree (verified headlessly; not a screen-reader certificate)",
     ),
     // GetCell notes/errors and field/bond HUD
     (

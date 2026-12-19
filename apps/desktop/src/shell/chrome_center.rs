@@ -69,6 +69,9 @@ impl DesktopRuntime {
             .collect();
 
         div()
+            .id("timeline-panel")
+            .role(gpui::Role::Region)
+            .aria_label(tr(lang, "a11y.region.timeline"))
             .h(px(timeline_height))
             .flex_none()
             .flex()

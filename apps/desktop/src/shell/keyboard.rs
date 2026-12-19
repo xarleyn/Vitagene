@@ -15,10 +15,16 @@ impl DesktopRuntime {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
-        // Never intercept keys when focus is not the lab root (e.g. the editor
-        // viewport focused inside Genome Lab). Only the command palette global
-        // shortcut stays reachable from a focused editor text field.
-        if !self.focus_handle.is_focused(window) {
+        let root_focused = self.focus_handle.is_focused(window);
+        let focused_shell = {
+            let registry = self.a11y_focus.borrow();
+            a11y_ui::focused_shell_control(&registry, window, cx)
+        };
+        // Never intercept keys when focus is not the lab root or one of the
+        // shell's focusable AccessKit controls (e.g. the editor viewport
+        // focused inside Genome Lab). Only the command palette global shortcut
+        // stays reachable from a focused editor text field.
+        if !root_focused && focused_shell.is_none() {
             if self.lab_editor_focused(window, cx)
                 && modifiers.control
                 && !modifiers.alt
@@ -31,6 +37,15 @@ impl DesktopRuntime {
             }
             return;
         }
+        let focused_key = focused_shell.as_ref().map(|(key, _, _)| key.as_str());
+        let focused_kind = focused_shell.as_ref().map(|(_, kind, _)| *kind);
+        let viewport_context =
+            root_focused || matches!(focused_kind, Some(a11y_ui::ControlKind::Viewport));
+        let activation_key = matches!(key, "enter" | "space");
+        let focused_activates_click = matches!(
+            focused_kind,
+            Some(a11y_ui::ControlKind::Button | a11y_ui::ControlKind::Row)
+        );
         // Global UI shortcuts (explicitly whitelisted; other Ctrl shortcuts
         // remain ignored by the root handler, see desktop_tests).
         if modifiers.control && !modifiers.alt && !modifiers.platform {
@@ -150,6 +165,16 @@ impl DesktopRuntime {
         if key == "f1" {
             self.toggle_help(cx);
             cx.stop_propagation();
+            return;
+        }
+        if key == "tab" {
+            self.a11y_tab_navigation(window, cx, modifiers.shift);
+            cx.stop_propagation();
+            return;
+        }
+        // Focused buttons/rows are activated by GPUI's built-in Enter/Space
+        // keyboard click on keyup; do not consume those keys at the root.
+        if focused_activates_click && activation_key {
             return;
         }
         if self.ui.overlay != Overlay::None {
@@ -284,10 +309,34 @@ impl DesktopRuntime {
             cx.stop_propagation();
             return;
         }
-        if key == "tab" {
-            self.cycle_focus_region(!modifiers.shift, cx);
-            cx.stop_propagation();
-            return;
+        if matches!(
+            focused_key,
+            Some("inspector-resize-handle" | "timeline-resize-handle")
+        ) {
+            let step = self.metrics().resize_step_logical();
+            match (focused_key, key) {
+                (Some("inspector-resize-handle"), "left") => {
+                    self.resize_inspector_by(step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                (Some("inspector-resize-handle"), "right") => {
+                    self.resize_inspector_by(-step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                (Some("timeline-resize-handle"), "up") => {
+                    self.resize_timeline_by(step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                (Some("timeline-resize-handle"), "down") => {
+                    self.resize_timeline_by(-step, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
         }
         if self.ui.focus.focused() == FocusRegion::Inspector {
             match key {
@@ -348,7 +397,7 @@ impl DesktopRuntime {
         }
         match key {
             "space" => {
-                if event.is_held {
+                if event.is_held || !viewport_context {
                     return;
                 }
                 self.space_down = true;
@@ -406,10 +455,23 @@ impl DesktopRuntime {
     pub(crate) fn on_root_key_up(
         &mut self,
         event: &KeyUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.key != "space" {
+            return;
+        }
+        let root_focused = self.focus_handle.is_focused(window);
+        let focused_shell = {
+            let registry = self.a11y_focus.borrow();
+            a11y_ui::focused_shell_control(&registry, window, cx)
+        };
+        let viewport_context = root_focused
+            || matches!(
+                focused_shell.as_ref().map(|(_, kind, _)| *kind),
+                Some(a11y_ui::ControlKind::Viewport)
+            );
+        if !viewport_context {
             return;
         }
         let was_down = self.space_down;
@@ -422,5 +484,47 @@ impl DesktopRuntime {
             self.toggle_play_inner(cx);
         }
         cx.stop_propagation();
+    }
+
+    /// Real GPUI Tab/Shift+Tab focus traversal across AccessKit controls,
+    /// with modal focus trap provided by background controls being non-tab
+    /// stops while an overlay is open.
+    pub(crate) fn a11y_tab_navigation(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        backward: bool,
+    ) {
+        let before = window.focused(cx);
+        if backward {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let after = window.focused(cx);
+        if before != after {
+            let region = {
+                let registry = self.a11y_focus.borrow();
+                registry
+                    .lookup_focused(window, cx)
+                    .and_then(|(_, _, region)| region.focus_region())
+            };
+            if let Some(region) = region {
+                self.ui.focus.set(region);
+                if region == FocusRegion::Inspector {
+                    let visible = self.visible_inspector_sections();
+                    if !visible.contains(&self.ui.inspector_section_focus)
+                        && let Some(first) = visible.first()
+                    {
+                        self.ui.inspector_section_focus = *first;
+                    }
+                }
+            }
+        } else if self.ui.overlay == Overlay::None {
+            // No tab stops rendered yet (e.g. a direct handler before first
+            // draw): keep the logical region cycle in sync.
+            self.cycle_focus_region(!backward, cx);
+        }
+        cx.notify();
     }
 }

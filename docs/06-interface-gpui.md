@@ -468,6 +468,27 @@ protocol readiness) и фактических возможностей исто�
   только цветом, reduced motion (отключает необязательную анимацию/пульсацию),
   масштаб UI 75–200%, подписи к иконкам; AccessKit-роли — спайк и проверка
   (`test-support`).
+- **VIT-118 (реализовано в desktop-оболочке):** GPUI 0.3 встроенный AccessKit
+  подключён к реальному дереву окна (`vitagene-desktop/src/a11y_ui.rs`):
+  роли/имена/описания/состояния (`aria_toggled`/`aria_selected`/
+  `aria_expanded`, а также `disabled`/`live`/`live_atomic`/`modal` через
+  прозрачную Element-обёртку, поскольку fluent API `Div` в GPUI 0.3 их не
+  предоставляет), детерминированный порядок фокуса (top bar → rail → timeline →
+  inspector → onboarding → viewport, последний элемент замыкает цикл на top
+  bar), `Tab`/`Shift+Tab` по реальным контролам, модальная ловушка (фоновые
+  контролы не tab-stop) и восстановление фокуса после закрытия overlay,
+  активация `Enter`/`Space` через встроенный keyboard-click GPUI, focus-ring
+  2 px cyan на каждом контроле, live-регион `Role::Status` (`Polite`,
+  `LiveAtomic`) для Running/Paused/Error, FrameGap, TraceDropped, Intervention и
+  breakpoint. Headless `test-support`-тест читает
+  `Window::debug_a11y_tree_json` и проверяет именованные панели/кнопки/
+  состояния/порядок фокуса/ловушку и keyboard-only сценарии Settings/Wizard/
+  Palette/overlays. Границы: это не сертификация WCAG/экранных дикторов;
+  отладочный JSON GPUI 0.3 не сериализует `disabled`/`live`/`modal`, поэтому их
+  headless-проверка идёт через зеркало тех же флагов; `minimap-map` — указатель-
+  вспомогательный элемент с клавиатурной альтернативой во вьюпорте; legacy токен `line` (#183042)
+  имеет контраст 1.48:1 к фону вьюпорта и остаётся честным долгом (новые
+  акценты/focus-ring проходят ≥3:1, текст ≥4.5:1, проверено тестом).
 - i18n: каталог строк, EN по умолчанию + RU; ISA-мнемоники, ID, единицы
   (`u`, `E`, `Q16.16`) не переводятся; пользовательские строки/имена геномов/
   детали ошибок санитизируются перед показом.
@@ -503,7 +524,7 @@ protocol readiness) и фактических возможностей исто�
 
 ### Текущее состояние и границы этапа 3
 
-**Сейчас (после VIT-44, VIT-72, VIT-74):** headless-вертикаль
+**Сейчас (после VIT-44, VIT-72, VIT-74, VIT-118):** headless-вертикаль
 (`vitagene-scheduler` + `vitagene-headless`) работает: 60 Гц-цикл,
 детерминированный state hash, G0-фототроф делится на тике 100, аудит
 массы/энергии сходится, есть CLI и JSON-сценарии. `apps/desktop` подключён к

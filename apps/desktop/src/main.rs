@@ -13,7 +13,12 @@
 //! and `vitagene_render`.
 
 #[cfg_attr(not(test), allow(dead_code))]
+mod a11y_ui;
+#[cfg_attr(not(test), allow(dead_code))]
 mod accessibility;
+#[cfg(test)]
+#[path = "../tests/unit/accessibility_tests.rs"]
+mod accessibility_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ai_activity;
 #[cfg(test)]
@@ -1087,6 +1092,12 @@ struct DesktopRuntime {
     pending_reattach_after_main_open: Option<(GenomeEditorViewState, Option<WindowId>)>,
     /// Window id for which the main root registered its close handler.
     should_close_registered_main: Option<WindowId>,
+    /// Stable per-runtime focus handles for AccessKit controls (VIT-118).
+    a11y_focus: Rc<RefCell<a11y_ui::A11yFocusRegistry>>,
+    /// Focus handle to restore when the active overlay closes.
+    overlay_return_focus: Option<FocusHandle>,
+    /// Overlay value observed by the last render pass (focus capture/restore).
+    last_rendered_overlay: Overlay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

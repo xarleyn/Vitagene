@@ -207,8 +207,12 @@ impl DesktopRuntime {
         let mut branch_list = div().flex().flex_col().gap_1();
         for row in branch_rows {
             let id = row.branch_id;
+            let key = format!("wb-branch-{}", id.to_hex());
+            let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+            let focus_for_click = handle.clone();
+            let accessible = sanitize_display(&row.name);
             let mut item = div()
-                .id(SharedString::from(format!("wb-branch-{}", id.to_hex())))
+                .id(SharedString::from(key.clone()))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -220,7 +224,7 @@ impl DesktopRuntime {
                 .bg(rgb(if row.is_selected { 0x0E2635 } else { PANEL }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                    window.focus(&focus_for_click, cx);
                     this.world_browser_select_branch_action(id, cx);
                 }))
                 .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
@@ -251,6 +255,14 @@ impl DesktopRuntime {
             if let Some(line) = &row.head_checkpoint_line {
                 item = item.child(div().text_xs().text_color(rgb(MUTED)).child(line.clone()));
             }
+            let item = a11y_ui::a11y_style_control(
+                item,
+                &handle,
+                &key,
+                gpui::Role::ListBoxOption,
+                accessible,
+            )
+            .aria_selected(row.is_selected);
             branch_list = branch_list.child(item);
         }
         branch_children.push(branch_list);
@@ -310,8 +322,12 @@ impl DesktopRuntime {
         let mut cp_list = div().flex().flex_col().gap_1();
         for row in catalog_rows {
             let id = row.checkpoint_id;
+            let key = format!("wb-checkpoint-{}", id.to_hex());
+            let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+            let focus_for_click = handle.clone();
+            let accessible = format!("{} · {}", sanitize_display(&row.id_short), row.tick);
             let mut item = div()
-                .id(SharedString::from(format!("wb-checkpoint-{}", id.to_hex())))
+                .id(SharedString::from(key.clone()))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -323,7 +339,7 @@ impl DesktopRuntime {
                 .bg(rgb(if row.is_selected { 0x0E2635 } else { PANEL }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                    window.focus(&focus_for_click, cx);
                     this.world_browser_select_checkpoint_action(id, cx);
                 }))
                 .child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
@@ -352,6 +368,14 @@ impl DesktopRuntime {
                     tr(lang, "wb.checkpoints.selected")
                 )));
             }
+            let item = a11y_ui::a11y_style_control(
+                item,
+                &handle,
+                &key,
+                gpui::Role::ListBoxOption,
+                accessible,
+            )
+            .aria_selected(row.is_selected);
             cp_list = cp_list.child(item);
         }
         cp_children.push(cp_list);
@@ -377,29 +401,37 @@ impl DesktopRuntime {
         let mut protocol_list = div().flex().flex_col().gap_1();
         for row in protocol_rows {
             let id = row.checkpoint_id;
-            protocol_list = protocol_list.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "wb-protocol-checkpoint-{}",
-                        id.to_hex()
-                    )))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgb(if row.is_selected { CYAN } else { LINE }))
-                    .bg(rgb(PANEL))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
-                        this.world_browser_select_checkpoint_action(id, cx);
-                    }))
-                    .child(div().text_xs().text_color(rgb(TEXT)).child(row.summary))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "GetCheckpoints (0x1006) · label={} · tick={}",
-                        row.label, row.tick
-                    ))),
-            );
+            let key = format!("wb-protocol-checkpoint-{}", id.to_hex());
+            let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+            let focus_for_click = handle.clone();
+            let accessible = format!("{} · {}", sanitize_display(&row.summary), row.tick);
+            let item = div()
+                .id(SharedString::from(key.clone()))
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(if row.is_selected { CYAN } else { LINE }))
+                .bg(rgb(PANEL))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&focus_for_click, cx);
+                    this.world_browser_select_checkpoint_action(id, cx);
+                }))
+                .child(div().text_xs().text_color(rgb(TEXT)).child(row.summary))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "GetCheckpoints (0x1006) · label={} · tick={}",
+                    row.label, row.tick
+                )));
+            let item = a11y_ui::a11y_style_control(
+                item,
+                &handle,
+                &key,
+                gpui::Role::ListBoxOption,
+                accessible,
+            )
+            .aria_selected(row.is_selected);
+            protocol_list = protocol_list.child(item);
         }
         protocol_children.push(protocol_list);
         let cp_card = Self::wb_card(tr(lang, "wb.checkpoints.title"), cp_children)

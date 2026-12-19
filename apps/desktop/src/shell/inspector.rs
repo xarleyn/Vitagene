@@ -12,6 +12,8 @@ impl DesktopRuntime {
         let focus_ring_visible = self.ui.focus.focused() == FocusRegion::Inspector;
         let mut panel = div()
             .id("inspector-panel")
+            .role(gpui::Role::Complementary)
+            .aria_label(tr(lang, "a11y.region.inspector"))
             .w(px(effective.inspector_width.unwrap_or_default()))
             .flex_none()
             .flex()
@@ -293,6 +295,18 @@ impl DesktopRuntime {
         );
         let focus = self.focus_indicator();
         let metrics = self.metrics();
+        let live_announcement = self.a11y_live_status_text(lang, status, hud.gap_banner.as_deref());
+        let live_region = a11y_ui::with_a11y_extra(
+            div()
+                .id("a11y-live-status")
+                .role(gpui::Role::Status)
+                .accessibility_id("a11y-live-status")
+                .aria_label(live_announcement)
+                .w(px(1.0))
+                .h(px(1.0))
+                .overflow_hidden(),
+            a11y_ui::A11yExtra::live_polite(),
+        );
         let layout_mode = tr(
             lang,
             if self.last_effective.compact {
@@ -302,6 +316,9 @@ impl DesktopRuntime {
             },
         );
         div()
+            .id("status-bar")
+            .role(gpui::Role::Region)
+            .aria_label(tr(lang, "a11y.region.status_bar"))
             .h(px(metrics.status_bar_height()))
             .flex_none()
             .flex()
@@ -369,6 +386,7 @@ impl DesktopRuntime {
                     ),
             )
             .child(div().truncate().child(right_text))
+            .child(live_region)
     }
 
     pub(crate) fn focus_indicator(&self) -> FocusIndicator {

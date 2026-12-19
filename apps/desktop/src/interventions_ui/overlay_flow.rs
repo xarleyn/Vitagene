@@ -439,7 +439,8 @@ impl DesktopRuntime {
                     vitagene_persistence::ProposalState::Expired => "⚠",
                 };
                 let selected = state.selected_proposal == Some(id);
-                let proposal_short = format!("{}…", short_hex(&row.proposal_id.to_hex(), 12));
+                let proposal_hex = row.proposal_id.to_hex();
+                let proposal_short = format!("{}…", short_hex(&proposal_hex, 12));
                 let row_div = div()
                     .flex()
                     .items_center()
@@ -474,7 +475,7 @@ impl DesktopRuntime {
                             .items_center()
                             .gap_1()
                             .child(Self::compact_button(
-                                "int-select-proposal",
+                                format!("int-select-proposal-{proposal_hex}"),
                                 tr(lang, "interventions.proposal_select"),
                                 selected,
                                 CYAN,
@@ -484,7 +485,7 @@ impl DesktopRuntime {
                                 },
                             ))
                             .child(Self::compact_button(
-                                "int-revoke-proposal-row",
+                                format!("int-revoke-proposal-row-{proposal_hex}"),
                                 tr(lang, "interventions.proposal_revoke"),
                                 false,
                                 AMBER,
@@ -641,7 +642,7 @@ impl DesktopRuntime {
                                 ))),
                         )
                         .child(Self::compact_button(
-                            "int-provenance-detail",
+                            format!("int-provenance-detail-{row_id}"),
                             tr(lang, "interventions.provenance_select"),
                             selected,
                             CYAN,

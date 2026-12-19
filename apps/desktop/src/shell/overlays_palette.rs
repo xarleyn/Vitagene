@@ -18,12 +18,22 @@ impl DesktopRuntime {
     /// shielded (propagation stops at the card boundary) so controls keep
     /// working and never accidentally close the dialog.
     pub(crate) fn modal_backdrop(
+        &self,
         cx: &mut Context<Self>,
         content: impl IntoElement,
         on_dismiss: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        div()
+        let lang = self.ui.language;
+        let overlay_root = a11y_ui::a11y_focus_handle(
+            cx,
+            a11y_ui::OVERLAY_ROOT_KEY,
+            a11y_ui::ControlKind::Container,
+        );
+        let backdrop = div()
             .id("modal-backdrop")
+            .role(gpui::Role::Group)
+            .aria_label(tr(lang, "a11y.region.overlay"))
+            .track_focus(&overlay_root)
             .absolute()
             .top_0()
             .left_0()
@@ -65,8 +75,15 @@ impl DesktopRuntime {
                         cx.stop_propagation();
                     }))
                     .child(content),
-            )
-            .into_any_element()
+            );
+        a11y_ui::with_a11y_extra(
+            backdrop,
+            a11y_ui::A11yExtra {
+                modal: true,
+                ..Default::default()
+            },
+        )
+        .into_any_element()
     }
 
     pub(crate) fn command_palette_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -105,8 +122,13 @@ impl DesktopRuntime {
                 let action = entry.action;
                 let executable = entry.is_executable();
                 let row_tooltip = tooltips::palette_entry_tooltip(lang, &entry);
+                let row_key = format!("palette-row-{index}");
+                let row_handle =
+                    a11y_ui::a11y_focus_handle(cx, row_key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = row_handle.clone();
+                let row_label = entry.label.clone();
                 let mut row = div()
-                    .id(SharedString::from(format!("palette-row-{index}")))
+                    .id(SharedString::from(row_key.clone()))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -118,7 +140,7 @@ impl DesktopRuntime {
                     .bg(rgb(if active { 0x0E2635 } else { 0x070E17 }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
+                        window.focus(&focus_for_click, cx);
                         if executable && let Some(action) = action {
                             this.invoke_palette_action(action, cx);
                         } else {
@@ -183,7 +205,28 @@ impl DesktopRuntime {
                             .child(detail),
                     );
                 }
-                attach_tooltip(row, row_tooltip)
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &row_handle,
+                    &row_key,
+                    gpui::Role::ListBoxOption,
+                    row_label,
+                )
+                .aria_selected(active)
+                .aria_description(row_tooltip.clone());
+                let row = attach_tooltip(row, row_tooltip);
+                if !executable {
+                    a11y_ui::with_a11y_extra(
+                        row,
+                        a11y_ui::A11yExtra {
+                            disabled: true,
+                            ..Default::default()
+                        },
+                    )
+                    .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             })
             .collect::<Vec<_>>();
         let list = if go_to_cell {
@@ -220,6 +263,9 @@ impl DesktopRuntime {
             list
         };
         let card = div()
+            .id("palette-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "palette.title"))
             .w(relative(0.72))
             .max_w(px(self.metrics().scaled(980.0)))
             .max_h(px(self.metrics().scaled(860.0)))
@@ -279,6 +325,6 @@ impl DesktopRuntime {
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "palette.hint")),
             );
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }

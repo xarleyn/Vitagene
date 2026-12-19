@@ -599,3 +599,24 @@ signature-панель закреплена внизу viewport, а не сле�
 Explorer bit-fields показывает поля выбранного слова (не таблицу всех слов);
 inline-редактор Explorer не поддерживает IME/перемещение каретки; горизонтальный
 скролл/soft-wrap и визуальный preedit-оверлей остаются вне объёма.
+
+### Доступность (VIT-118)
+
+GPUI 0.3 встроенный AccessKit подключён к реальному дереву окна:
+`src/a11y_ui.rs` ведёт стабильные focus-handle, детерминированный tab-order
+(top bar → rail → timeline → inspector → onboarding → viewport) и модальную
+ловушку (фоновые контролы не tab-stop; `Tab`/`Shift+Tab` ходят по контролам,
+`Enter`/`Space` активируют через встроенный keyboard-click GPUI). Все
+интерактивные контролы имеют роль/имя/состояния и focus-ring 2 px cyan;
+overlay-карточки — `Role::Dialog`, live-регион `Role::Status` (`Polite`,
+`LiveAtomic`) анонсирует Running/Paused/Error, FrameGap, TraceDropped,
+Intervention и breakpoint; `disabled`/`live`/`modal` добавляются прозрачной
+Element-обёрткой (fluent API `Div` в GPUI 0.3 их не отдаёт). Headless-тесты
+`tests/unit/accessibility_tests.rs` читают `debug_a11y_tree_json` и проверяют
+дерево, состояния, порядок фокуса, ловушку, keyboard-only Settings/Wizard/
+Palette/overlays, CVD/контраст. Ограничения: это не сертификация WCAG/
+экранных дикторов; отладочный JSON не сериализует `disabled`/`live`/`modal`
+(зеркало флагов проверяется отдельно); legacy `line` (#183042) имеет контраст
+1.48:1 к фону вьюпорта; `minimap-map` — указательный контрол с клавиатурной
+альтернативой во вьюпорте; отсоединённое окно Genome Editor использует
+авто-focusable кнопки, но не модальную ловушку (отдельное окно ОС).

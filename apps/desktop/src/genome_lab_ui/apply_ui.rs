@@ -554,6 +554,8 @@ impl DesktopRuntime {
 
         let card = div()
             .id("genome-lab-apply-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(self.ui.language, "lab.tab.apply"))
             .w(relative(0.88))
             .max_w(scaled_rem(1280.0))
             .max_h(scaled_rem(920.0))
@@ -591,7 +593,7 @@ impl DesktopRuntime {
                     )),
             )
             .child(body);
-        Self::modal_backdrop(cx, card, |this, cx| {
+        self.modal_backdrop(cx, card, |this, cx| {
             this.genome_lab.apply_close();
             cx.notify();
         })

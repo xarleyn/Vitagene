@@ -335,7 +335,12 @@ impl DesktopRuntime {
                         .find(|error| error.field == field)
                         .map(|error| tr(lang, error.error.key()));
                     let active = wizard.active_config_field == Some(field);
-                    div()
+                    let field_label = tr(lang, label_key);
+                    let field_handle =
+                        a11y_ui::a11y_focus_handle(cx, id, a11y_ui::ControlKind::Row);
+                    let focus_for_click = field_handle.clone();
+                    let value_for_a11y = value.clone();
+                    let row = div()
                         .id(id)
                         .flex()
                         .items_center()
@@ -355,7 +360,7 @@ impl DesktopRuntime {
                         .bg(rgb(if active { 0x0E2635 } else { PANEL_ALT }))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&this.focus_handle, cx);
+                            window.focus(&focus_for_click, cx);
                             this.ui.wizard.active_config_field = Some(field);
                             cx.notify();
                         }))
@@ -363,7 +368,7 @@ impl DesktopRuntime {
                             div()
                                 .text_xs()
                                 .text_color(rgb(MUTED))
-                                .child(tr(lang, label_key)),
+                                .child(field_label.clone()),
                         )
                         .child(
                             div()
@@ -385,13 +390,26 @@ impl DesktopRuntime {
                                         .text_color(rgb(TEXT))
                                         .child(value),
                                 )
-                                .children(error.map(|text| {
+                                .children(error.clone().map(|text| {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(AMBER))
                                         .child(format!("⚠ {text}"))
                                 })),
-                        )
+                        );
+                    let row = a11y_ui::a11y_style_control(
+                        row,
+                        &field_handle,
+                        id,
+                        gpui::Role::TextInput,
+                        field_label,
+                    )
+                    .aria_value(value_for_a11y)
+                    .aria_selected(active);
+                    match error {
+                        Some(text) => row.aria_description(format!("⚠ {text}")),
+                        None => row,
+                    }
                 })
                 .collect::<Vec<_>>();
                 let differs = match self
@@ -652,6 +670,8 @@ impl DesktopRuntime {
 
         let card = div()
             .id("wizard-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "wizard.title"))
             .w(relative(0.82))
             .max_w(px(self.metrics().scaled(1120.0)))
             .max_h(px(self.metrics().scaled(880.0)))
@@ -688,7 +708,7 @@ impl DesktopRuntime {
             .child(div().flex().flex_wrap().gap_1().children(steps))
             .child(body)
             .child(nav);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
     pub(crate) fn overlay_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

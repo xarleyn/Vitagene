@@ -50,11 +50,12 @@ impl DesktopRuntime {
                     }
                 );
                 let id = branch.id;
-                div()
-                    .id(SharedString::from(format!(
-                        "checkpoint-branch-select-{}",
-                        branch.id.to_hex()
-                    )))
+                let key = format!("checkpoint-branch-select-{}", branch.id.to_hex());
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = a11y_ui::accessible_label(&label);
+                let button = div()
+                    .id(SharedString::from(key.clone()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -69,10 +70,18 @@ impl DesktopRuntime {
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x12283A)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
+                        window.focus(&focus_for_click, cx);
                         this.checkpoints_select_branch_action(id, cx);
                     }))
-                    .child(label)
+                    .child(label);
+                a11y_ui::a11y_style_control(
+                    button,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(browsing)
             })
             .collect::<Vec<_>>();
         let mut body = div().flex().flex_col().gap_2();
@@ -130,6 +139,8 @@ impl DesktopRuntime {
         }
         let card = div()
             .id("checkpoints-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "checkpoint.title"))
             .w(relative(0.9))
             .max_w(scaled_rem(1320.0))
             .max_h(scaled_rem(920.0))
@@ -187,7 +198,7 @@ impl DesktopRuntime {
                 tr(lang, "checkpoint.hint")
             )))
             .child(body);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
 

@@ -66,6 +66,8 @@ impl DesktopRuntime {
         };
         let mut card = div()
             .id("ai-activity-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "ai.title"))
             .w(relative(0.92))
             .max_w(scaled_rem(1480.0))
             .max_h(scaled_rem(920.0))
@@ -148,7 +150,7 @@ impl DesktopRuntime {
                 tr(lang, note)
             )));
         }
-        Self::modal_backdrop(
+        self.modal_backdrop(
             cx,
             card.child(
                 div()

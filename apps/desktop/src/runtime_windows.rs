@@ -797,8 +797,11 @@ impl DesktopRuntime {
                 },
             ));
         }
+        let title_label = title.clone();
         let card = div()
             .id("close-prompt-card")
+            .role(gpui::Role::Dialog)
+            .aria_label(title_label)
             .max_w(scaled_rem(520.0))
             .flex()
             .flex_col()
@@ -817,7 +820,7 @@ impl DesktopRuntime {
             )
             .child(div().text_xs().text_color(rgb(TEXT)).child(detail))
             .child(actions);
-        Self::modal_backdrop(cx, card, |this, cx| {
+        self.modal_backdrop(cx, card, |this, cx| {
             this.pending_close_prompt = None;
             cx.notify();
         })

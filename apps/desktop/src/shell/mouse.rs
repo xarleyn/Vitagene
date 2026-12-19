@@ -126,7 +126,10 @@ impl DesktopRuntime {
         let active = self
             .panel_drag
             .is_some_and(|drag| drag.kind == PanelDragKind::Inspector);
-        div()
+        let handle =
+            a11y_ui::a11y_focus_handle(cx, "inspector-resize-handle", a11y_ui::ControlKind::Button);
+        let label = tr(lang, "layout.resize.inspector");
+        let element = div()
             .id("inspector-resize-handle")
             .w(px(self.metrics().drag_handle_thickness()))
             .h_full()
@@ -134,11 +137,19 @@ impl DesktopRuntime {
             .cursor(CursorStyle::ResizeLeftRight)
             .bg(rgb(if active { CYAN } else { LINE }))
             .hover(|style| style.bg(rgb(CYAN)))
-            .aria_label(tr(lang, "layout.resize.inspector"))
+            .aria_label(label.clone())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(Self::on_inspector_resize_mouse_down),
-            )
+            );
+        a11y_ui::a11y_style_control(
+            element,
+            &handle,
+            "inspector-resize-handle",
+            gpui::Role::Splitter,
+            label,
+        )
+        .aria_description(tr(lang, "a11y.control.focus_hint"))
     }
 
     /// Visible timeline drag strip; also reachable via Timeline focus with
@@ -148,7 +159,10 @@ impl DesktopRuntime {
         let active = self
             .panel_drag
             .is_some_and(|drag| drag.kind == PanelDragKind::Timeline);
-        div()
+        let handle =
+            a11y_ui::a11y_focus_handle(cx, "timeline-resize-handle", a11y_ui::ControlKind::Button);
+        let label = tr(lang, "layout.resize.timeline");
+        let element = div()
             .id("timeline-resize-handle")
             .h(px(self.metrics().drag_handle_thickness()))
             .w_full()
@@ -156,11 +170,19 @@ impl DesktopRuntime {
             .cursor(CursorStyle::ResizeUpDown)
             .bg(rgb(if active { CYAN } else { LINE }))
             .hover(|style| style.bg(rgb(CYAN)))
-            .aria_label(tr(lang, "layout.resize.timeline"))
+            .aria_label(label.clone())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(Self::on_timeline_resize_mouse_down),
-            )
+            );
+        a11y_ui::a11y_style_control(
+            element,
+            &handle,
+            "timeline-resize-handle",
+            gpui::Role::Splitter,
+            label,
+        )
+        .aria_description(tr(lang, "a11y.control.focus_hint"))
     }
 
     // ----------------------------------------------------------------------

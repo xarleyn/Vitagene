@@ -211,21 +211,33 @@ impl DesktopRuntime {
             let active = self.field_layers.is_selected(field_id);
             let color = if active { TEAL } else { MUTED };
             let border = if active { TEAL } else { LINE };
-            let label = format!("{} {}", if active { "●" } else { "○" }, tr(lang, label_key));
-            layer_buttons = layer_buttons.child(
-                div()
-                    .id(SharedString::from(format!("field-layer-{field_id}")))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgb(border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.toggle_field_layer(field_id, cx);
-                    }))
-                    .child(div().text_xs().text_color(rgb(color)).child(label)),
-            );
+            let key = format!("field-layer-{field_id}");
+            let channel_label = tr(lang, label_key);
+            let label = format!("{} {}", if active { "●" } else { "○" }, channel_label);
+            let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
+            let focus_for_click = handle.clone();
+            let button = div()
+                .id(SharedString::from(key.clone()))
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(border))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&focus_for_click, cx);
+                    this.toggle_field_layer(field_id, cx);
+                }))
+                .child(div().text_xs().text_color(rgb(color)).child(label));
+            let button = a11y_ui::a11y_style_control(
+                button,
+                &handle,
+                &key,
+                gpui::Role::Button,
+                channel_label,
+            )
+            .aria_toggled(a11y_ui::toggled(active));
+            layer_buttons = layer_buttons.child(button);
         }
         let mut picker = div()
             .flex()
@@ -238,8 +250,15 @@ impl DesktopRuntime {
                     .child(tr(lang, "field_layers.pick")),
             )
             .child(layer_buttons)
-            .child(
-                div()
+            .child({
+                let handle = a11y_ui::a11y_focus_handle(
+                    cx,
+                    "field-layer-clear",
+                    a11y_ui::ControlKind::Button,
+                );
+                let focus_for_click = handle.clone();
+                let clear_label = tr(lang, "field_layers.clear");
+                let button = div()
                     .id("field-layer-clear")
                     .px_2()
                     .py_1()
@@ -247,16 +266,24 @@ impl DesktopRuntime {
                     .border_1()
                     .border_color(rgb(LINE))
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&focus_for_click, cx);
                         this.clear_field_layers(cx);
                     }))
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(MUTED))
-                            .child(tr(lang, "field_layers.clear")),
-                    ),
-            );
+                            .child(clear_label.clone()),
+                    );
+                a11y_ui::a11y_style_control(
+                    button,
+                    &handle,
+                    "field-layer-clear",
+                    gpui::Role::Button,
+                    clear_label,
+                )
+            });
         if self.field_layers.limit_notice {
             picker = picker.child(
                 div()
@@ -763,7 +790,7 @@ impl DesktopRuntime {
                             ],
                         )))
                         .child(Self::compact_button(
-                            "bp-remove-row",
+                            format!("bp-remove-row-{}", breakpoint_id.as_u64()),
                             tr(lang, "debugger.remove"),
                             false,
                             AMBER,

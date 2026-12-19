@@ -57,6 +57,14 @@ impl DesktopRuntime {
             sanitize_display(&draft.label)
         };
         let label_color = if draft.label.is_empty() { MUTED } else { TEXT };
+        let label_handle = a11y_ui::a11y_focus_handle(
+            cx,
+            "checkpoint-label-input",
+            a11y_ui::ControlKind::TextInput,
+        );
+        let label_focus_for_click = label_handle.clone();
+        let label_accessible = tr(lang, "checkpoint.label");
+        let label_value = label_text.to_string();
         let label_input = div()
             .id("checkpoint-label-input")
             .flex_1()
@@ -69,7 +77,8 @@ impl DesktopRuntime {
             .text_xs()
             .text_color(rgb(label_color))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&label_focus_for_click, cx);
                 this.checkpoints_focus_field(CheckpointFocus::Label, cx);
             }))
             .child(format!(
@@ -81,6 +90,14 @@ impl DesktopRuntime {
                 },
                 label_text
             ));
+        let label_input = a11y_ui::a11y_style_control(
+            label_input,
+            &label_handle,
+            "checkpoint-label-input",
+            gpui::Role::TextInput,
+            label_accessible,
+        )
+        .aria_value(label_value);
         let reason_buttons = CheckpointReason::ALL
             .into_iter()
             .map(|reason| {
@@ -281,8 +298,17 @@ impl DesktopRuntime {
             .collect::<Vec<_>>()
             .join(", ");
         let checkpoint_id = summary.checkpoint_id;
-        div()
-            .id(SharedString::from(format!("checkpoint-row-{index}")))
+        let row_key = format!("checkpoint-row-{index}");
+        let row_handle = a11y_ui::a11y_focus_handle(cx, row_key.clone(), a11y_ui::ControlKind::Row);
+        let focus_for_click = row_handle.clone();
+        let row_label = format!(
+            "{} {} · {}",
+            tr(lang, "checkpoint.tick"),
+            summary.tick,
+            label
+        );
+        let row = div()
+            .id(SharedString::from(row_key.clone()))
             .flex()
             .flex_col()
             .gap_1()
@@ -293,7 +319,8 @@ impl DesktopRuntime {
             .border_color(rgb(if selected { CYAN } else { LINE }))
             .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&focus_for_click, cx);
                 this.checkpoints_select_action(checkpoint_id, cx);
             }))
             .child(
@@ -337,7 +364,15 @@ impl DesktopRuntime {
                 } else {
                     "—".to_string()
                 }
-            )))
+            )));
+        a11y_ui::a11y_style_control(
+            row,
+            &row_handle,
+            &row_key,
+            gpui::Role::ListBoxOption,
+            row_label,
+        )
+        .aria_selected(selected)
     }
 
     pub(super) fn checkpoint_list_section(&self, lang: Language, cx: &mut Context<Self>) -> Div {
@@ -482,8 +517,16 @@ impl DesktopRuntime {
                             .text_color(rgb(MUTED))
                             .child(tr(lang, "checkpoint.branch_name")),
                     )
-                    .child(
-                        div()
+                    .child({
+                        let branch_handle = a11y_ui::a11y_focus_handle(
+                            cx,
+                            "checkpoint-branch-input",
+                            a11y_ui::ControlKind::TextInput,
+                        );
+                        let focus_for_click = branch_handle.clone();
+                        let branch_accessible = tr(lang, "checkpoint.branch_name");
+                        let branch_value = branch_text.to_string();
+                        let input = div()
                             .id("checkpoint-branch-input")
                             .flex_1()
                             .px_2()
@@ -497,7 +540,8 @@ impl DesktopRuntime {
                             .text_xs()
                             .text_color(rgb(branch_color))
                             .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                window.focus(&focus_for_click, cx);
                                 this.checkpoints_focus_field(CheckpointFocus::Branch, cx);
                             }))
                             .child(format!(
@@ -508,8 +552,16 @@ impl DesktopRuntime {
                                     "·"
                                 },
                                 branch_text
-                            )),
-                    )
+                            ));
+                        a11y_ui::a11y_style_control(
+                            input,
+                            &branch_handle,
+                            "checkpoint-branch-input",
+                            gpui::Role::TextInput,
+                            branch_accessible,
+                        )
+                        .aria_value(branch_value)
+                    })
                     .child(Self::compact_button(
                         "checkpoint-fork",
                         tr(lang, "checkpoint.fork"),

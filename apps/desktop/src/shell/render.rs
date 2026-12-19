@@ -3,6 +3,11 @@ use crate::*;
 
 impl Render for DesktopRuntime {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _a11y_scope = a11y_ui::enter_a11y_render(
+            Rc::clone(&self.a11y_focus),
+            self.ui.overlay != Overlay::None || self.pending_close_prompt.is_some(),
+        );
+        self.sync_a11y_overlay_focus(window, cx);
         self.bind_main_window(window, cx);
         self.publish_runtime_global(cx);
         self.maybe_restore_detached_editor(cx);
@@ -45,7 +50,7 @@ impl Render for DesktopRuntime {
             self.sync_ui_session_file();
         }
         let hud = self.hud();
-        let overlay = self.overlay_view(cx);
+        let overlay = a11y_ui::with_overlay_surface(|| self.overlay_view(cx));
         let show_inspector = effective.inspector_width.is_some();
 
         let mut workspace = div()
@@ -61,9 +66,12 @@ impl Render for DesktopRuntime {
                 .child(self.inspector(&hud, effective, cx));
         }
 
+        let lang = self.ui.language;
         let mut root = div()
             .id("vitagene-root")
             .track_focus(&self.focus_handle)
+            .role(gpui::Role::Application)
+            .aria_label(tr(lang, "a11y.region.app"))
             .key_context("VitageneLab")
             .on_key_down(cx.listener(Self::on_root_key_down))
             .on_key_up(cx.listener(Self::on_root_key_up))
@@ -88,7 +96,9 @@ impl Render for DesktopRuntime {
             root = root.child(self.genome_editor_error_banner(cx));
         }
         if let Some(prompt) = self.pending_close_prompt {
-            root = root.child(self.close_prompt_overlay(prompt, cx));
+            let prompt_overlay =
+                a11y_ui::with_overlay_surface(|| self.close_prompt_overlay(prompt, cx));
+            root = root.child(prompt_overlay);
         }
         root
     }

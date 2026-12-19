@@ -19,6 +19,10 @@ impl DesktopRuntime {
     ) -> Stateful<Div> {
         let label: SharedString = label.into();
         let tooltip: SharedString = tooltip.into();
+        let key = id.to_string();
+        let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
+        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let focus_for_click = handle.clone();
         let button = div()
             .id(id)
             .flex()
@@ -35,14 +39,13 @@ impl DesktopRuntime {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let focus = this
-                    .lab_focus
-                    .clone()
-                    .unwrap_or_else(|| this.focus_handle.clone());
-                window.focus(&focus, cx);
+                window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
             }))
             .child(label);
+        let button =
+            a11y_ui::a11y_style_control(button, &handle, &key, gpui::Role::Button, accessible)
+                .aria_toggled(a11y_ui::toggled(active));
         attach_tooltip(button, tooltip)
     }
 
@@ -373,6 +376,8 @@ impl DesktopRuntime {
         };
         let card = div()
             .id("lab-guard-card")
+            .role(gpui::Role::Dialog)
+            .aria_label(title.clone())
             .max_w(scaled_rem(560.0))
             .flex()
             .flex_col()
@@ -426,6 +431,6 @@ impl DesktopRuntime {
                         |this, _w, cx| this.genome_lab_guard_save(cx),
                     )),
             );
-        Self::modal_backdrop(cx, card, |this, cx| this.genome_lab_guard_cancel(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.genome_lab_guard_cancel(cx))
     }
 }

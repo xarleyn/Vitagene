@@ -202,11 +202,13 @@ impl DesktopRuntime {
             .enumerate()
             .map(|(index, descriptor)| {
                 let selected = focused == Some(index);
+                let row_key = format!("help-opcode-{}", descriptor.mnemonic.to_ascii_lowercase());
+                let row_handle =
+                    a11y_ui::a11y_focus_handle(cx, row_key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = row_handle.clone();
+                let row_label = format!("{} · {}", descriptor.mnemonic, descriptor.operands);
                 let row = div()
-                    .id(SharedString::from(format!(
-                        "help-opcode-{}",
-                        descriptor.mnemonic.to_ascii_lowercase()
-                    )))
+                    .id(SharedString::from(row_key.clone()))
                     .flex()
                     .items_start()
                     .gap_2()
@@ -217,6 +219,7 @@ impl DesktopRuntime {
                     .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        _window.focus(&focus_for_click, cx);
                         this.ui.help.select(index);
                         cx.notify();
                     }))
@@ -282,6 +285,14 @@ impl DesktopRuntime {
                             .text_color(rgb(TEXT))
                             .child(help::opcode_description(lang, descriptor)),
                     );
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &row_handle,
+                    &row_key,
+                    gpui::Role::Row,
+                    row_label,
+                )
+                .aria_selected(selected);
                 attach_tooltip(row, tooltips::opcode_tooltip(lang, index))
             })
             .collect::<Vec<_>>();
@@ -343,6 +354,8 @@ impl DesktopRuntime {
 
         let card = div()
             .id("help-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "help.title"))
             .w(relative(0.94))
             .max_w(px(self.metrics().scaled(1480.0)))
             .max_h(px(self.metrics().scaled(940.0)))
@@ -412,7 +425,7 @@ impl DesktopRuntime {
                     .child(help::help_keyboard_hint(lang)),
             )
             .child(body);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
 

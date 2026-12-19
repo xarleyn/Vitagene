@@ -810,7 +810,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     (
         "a11y.accesskit.platform_tree",
-        "Unavailable: мост GPUI 0.3 AccessKit не проверен в этой сборке",
+        "встроенное дерево AccessKit в GPUI 0.3 (проверено headless; не сертификат экранного диктора)",
     ),
     // GetCell notes/errors and field/bond HUD
     (

@@ -88,6 +88,8 @@ impl DesktopRuntime {
 
         let card = div()
             .id("interventions-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "interventions.title"))
             .w(relative(0.92))
             .max_w(scaled_rem(1380.0))
             .max_h(scaled_rem(920.0))
@@ -135,7 +137,7 @@ impl DesktopRuntime {
                     )),
             )
             .child(body);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
 

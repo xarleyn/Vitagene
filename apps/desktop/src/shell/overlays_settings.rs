@@ -86,6 +86,8 @@ impl DesktopRuntime {
         );
         let card = div()
             .id("settings-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "settings.title"))
             .w(relative(0.76))
             .max_w(px(self.metrics().scaled(1040.0)))
             .max_h(px(self.metrics().scaled(880.0)))
@@ -364,6 +366,6 @@ impl DesktopRuntime {
                     )))
                     .child(div().flex().flex_wrap().gap_1().children(status_legend)),
             );
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }

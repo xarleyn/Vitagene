@@ -316,6 +316,9 @@ impl DesktopRuntime {
         );
         let focused = self.ui.focus.focused() == FocusRegion::Inspector
             && self.ui.inspector_section_focus == section;
+        let section_handle =
+            a11y_ui::a11y_focus_handle(cx, section.toggle_id(), a11y_ui::ControlKind::Button);
+        let focus_for_click = section_handle.clone();
         let mut header = div()
             .id(section.toggle_id())
             .flex()
@@ -331,7 +334,7 @@ impl DesktopRuntime {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
+                window.focus(&focus_for_click, cx);
                 this.toggle_inspector_section(section, cx);
             }))
             .child(
@@ -384,6 +387,15 @@ impl DesktopRuntime {
         if focused {
             header = header.border_2();
         }
+        let header = a11y_ui::a11y_style_control(
+            header,
+            &section_handle,
+            section.toggle_id(),
+            gpui::Role::Button,
+            tr(lang, section.label_key()),
+        )
+        .aria_expanded(expanded)
+        .aria_description(tr(lang, "inspector.section.keyboard_hint"));
         attach_tooltip(header, tr(lang, "inspector.section.keyboard_hint"))
     }
 

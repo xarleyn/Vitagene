@@ -971,10 +971,12 @@ fn accessibility_statuses_are_non_color_and_accesskit_state_is_honest() {
     assert!(contrast_ratio(TOKEN_MUTED, TOKEN_BG) >= 4.5);
     assert!(contrast_ratio(TOKEN_CYAN, TOKEN_BG) >= 3.0);
 
-    // Honest AccessKit state: explicitly not wired, no dependency added.
-    const { assert!(!ACCESSIBILITY_SPIKE.wired) };
+    // AccessKit is wired through GPUI 0.3's built-in tree; no new external
+    // accessibility dependency was added (headless tree test covers the tree).
+    const { assert!(ACCESSIBILITY_SPIKE.wired) };
     const { assert!(!ACCESSIBILITY_SPIKE.dependency_added) };
-    assert!(ACCESSIBILITY_SPIKE.platform_tree.contains("Unavailable"));
+    assert!(ACCESSIBILITY_SPIKE.platform_tree.contains("AccessKit"));
+    assert!(!ACCESSIBILITY_SPIKE.platform_tree.contains("Unavailable"));
     assert!(tr(Language::En, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
     assert!(tr(Language::Ru, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
 }

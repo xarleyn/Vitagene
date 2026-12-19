@@ -38,15 +38,21 @@ impl DesktopRuntime {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn pill_button(
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         active: bool,
         accent: u32,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut VitageneDesktop, &mut Window, &mut Context<VitageneDesktop>) + 'static,
     ) -> Stateful<Div> {
+        let id: SharedString = id.into();
         let label: SharedString = label.into();
         let tooltip = label.clone();
+        let key = id.to_string();
+        let focus_handle =
+            a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
+        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let focus_for_click = focus_handle.clone();
         let button = div()
             .id(id)
             .flex()
@@ -64,16 +70,24 @@ impl DesktopRuntime {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
+                window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
             }))
             .child(label);
+        let button = a11y_ui::a11y_style_control(
+            button,
+            &focus_handle,
+            &key,
+            gpui::Role::Button,
+            accessible,
+        )
+        .aria_toggled(a11y_ui::toggled(active));
         attach_tooltip(button, tooltip)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn compact_button(
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         active: bool,
         accent: u32,
@@ -87,7 +101,7 @@ impl DesktopRuntime {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn compact_button_with_hint(
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         hint: impl Into<SharedString>,
         active: bool,
@@ -95,6 +109,15 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut VitageneDesktop, &mut Window, &mut Context<VitageneDesktop>) + 'static,
     ) -> Stateful<Div> {
+        let id: SharedString = id.into();
+        let label: SharedString = label.into();
+        let hint: SharedString = hint.into();
+        let key = id.to_string();
+        let focus_handle =
+            a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
+        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let focus_for_click = focus_handle.clone();
+        let has_hint = hint.as_ref() != label.as_ref();
         let button = div()
             .id(id)
             .flex()
@@ -111,10 +134,23 @@ impl DesktopRuntime {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
+                window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
             }))
-            .child(label.into());
+            .child(label);
+        let button = a11y_ui::a11y_style_control(
+            button,
+            &focus_handle,
+            &key,
+            gpui::Role::Button,
+            accessible,
+        )
+        .aria_toggled(a11y_ui::toggled(active));
+        let button = if has_hint {
+            button.aria_description(hint.clone())
+        } else {
+            button
+        };
         attach_tooltip(button, hint)
     }
 

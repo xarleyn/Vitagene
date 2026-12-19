@@ -60,7 +60,7 @@ impl DesktopRuntime {
                         .child(div().text_xs().text_color(rgb(MUTED)).child(capability)),
                 )
                 .child(Self::compact_button(
-                    "int-grant",
+                    format!("int-grant-{capability}"),
                     format!("{} {}", "＋", tr(lang, "interventions.cap_grant")),
                     active,
                     CYAN,
@@ -149,7 +149,7 @@ impl DesktopRuntime {
                                 ))),
                         )
                         .child(Self::compact_button(
-                            "int-revoke-grant",
+                            format!("int-revoke-grant-{grant_id}"),
                             tr(lang, "interventions.cap_revoke"),
                             false,
                             AMBER,

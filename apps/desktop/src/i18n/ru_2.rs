@@ -389,7 +389,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "a11y.accesskit",
-        "AccessKit: НЕ ПОДКЛЮЧЁН в этой сборке (честное состояние спайка: мост платформенного дерева доступности и новая зависимость не добавлялись; клавиатура, фокус и нецветовые статусы реализованы внутри приложения).",
+        "AccessKit: подключён через встроенное дерево AccessKit в GPUI 0.3 (роли, имена, описания, состояния, порядок фокуса, модальная ловушка и live-регион статусов; новая зависимость не добавлялась; сертификация экранных дикторов не заявляется).",
     ),
     (
         "a11y.focus_ring",
@@ -409,6 +409,31 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("a11y.status.breakpoint", "ТОЧКА ОСТАНОВА"),
     ("a11y.status.unavailable", "UNAVAILABLE"),
     ("a11y.status.dead", "ПОГИБЛА / НЕТ В ТЕКУЩЕМ КАДРЕ"),
+    ("a11y.region.app", "Vitagene desktop"),
+    ("a11y.region.top_bar", "Верхняя полоса"),
+    ("a11y.region.left_rail", "Левый рельс"),
+    ("a11y.region.viewport", "Вьюпорт мира"),
+    ("a11y.region.timeline", "Таймлайн"),
+    ("a11y.region.inspector", "Инспектор"),
+    ("a11y.region.status_bar", "Статусная строка"),
+    ("a11y.region.overlay", "Модальный диалог"),
+    ("a11y.rail.genome_lab", "Лаборатория генома"),
+    ("a11y.live.state", "Состояние симуляции: {}"),
+    ("a11y.live.error", "Ошибка: {}"),
+    ("a11y.live.frame_gap", "Разрыв кадров: {}"),
+    (
+        "a11y.live.trace_dropped",
+        "Трасса потеряна: подписка {} · {} записей",
+    ),
+    (
+        "a11y.live.breakpoint",
+        "Точка останова #{} сработала: клетка {} · ген {} · ip {} · тик {}",
+    ),
+    ("a11y.live.intervention", "Интервенция применена: {}"),
+    (
+        "a11y.control.focus_hint",
+        "Фокусируемый элемент · Enter или Space активирует",
+    ),
     // Genome Lab (VIT-70)
     ("lab.open_button", "ОТКРЫТЬ GENOME LAB…"),
     (

@@ -156,6 +156,9 @@ impl DesktopRuntime {
             app_quit_subscription,
             pending_reattach_after_main_open: None,
             should_close_registered_main: None,
+            a11y_focus: Rc::new(RefCell::new(a11y_ui::A11yFocusRegistry::default())),
+            overlay_return_focus: None,
+            last_rendered_overlay: Overlay::None,
         };
         view.bind_main_window(window, cx);
         view.sync_lab_editor(cx);

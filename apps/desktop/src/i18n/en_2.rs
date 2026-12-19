@@ -392,7 +392,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     // Accessibility / AccessKit
     (
         "a11y.accesskit",
-        "AccessKit: NOT WIRED in this build (honest spike state: no platform accessibility tree bridge or new dependency was added; keyboard/focus/non-color statuses are implemented in-app).",
+        "AccessKit: wired through GPUI 0.3's built-in AccessKit tree (roles, names, descriptions, states, focus order, modal trap and live status region; no new dependency added; platform screen-reader certification is not claimed).",
     ),
     (
         "a11y.focus_ring",
@@ -412,6 +412,31 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ("a11y.status.breakpoint", "BREAKPOINT"),
     ("a11y.status.unavailable", "UNAVAILABLE"),
     ("a11y.status.dead", "DEAD / NOT IN CURRENT FRAME"),
+    ("a11y.region.app", "Vitagene desktop"),
+    ("a11y.region.top_bar", "Top bar"),
+    ("a11y.region.left_rail", "Left rail"),
+    ("a11y.region.viewport", "World viewport"),
+    ("a11y.region.timeline", "Timeline"),
+    ("a11y.region.inspector", "Inspector"),
+    ("a11y.region.status_bar", "Status bar"),
+    ("a11y.region.overlay", "Modal dialog"),
+    ("a11y.rail.genome_lab", "Genome Lab"),
+    ("a11y.live.state", "Simulation state: {}"),
+    ("a11y.live.error", "Error: {}"),
+    ("a11y.live.frame_gap", "Frame gap: {}"),
+    (
+        "a11y.live.trace_dropped",
+        "Trace dropped: subscription {} · {} entries",
+    ),
+    (
+        "a11y.live.breakpoint",
+        "Breakpoint #{} hit: cell {} · gene {} · ip {} · tick {}",
+    ),
+    ("a11y.live.intervention", "Intervention applied: {}"),
+    (
+        "a11y.control.focus_hint",
+        "Focusable control · Enter or Space activates",
+    ),
     // Genome Lab (VIT-70)
     ("lab.open_button", "OPEN GENOME LAB…"),
     ("lab.title", "GENOME LAB · DRAFT / COMPARE / VM SANDBOX"),

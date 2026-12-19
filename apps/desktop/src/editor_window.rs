@@ -330,8 +330,16 @@ impl GenomeEditorWindow {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let label: SharedString = label.into();
+        let accessible = a11y_ui::accessible_label(label.as_ref());
         div()
             .id(id)
+            .accessibility_id(id)
+            .role(gpui::Role::Button)
+            .aria_label(accessible)
+            .aria_toggled(a11y_ui::toggled(active))
+            .focusable()
+            .tab_stop(true)
+            .focus(|style| style.border_2().border_color(rgb(FOCUS_RING.color)))
             .flex()
             .items_center()
             .justify_center()
@@ -395,8 +403,11 @@ impl GenomeEditorWindow {
                 },
             ));
         }
+        let title_label = title.clone();
         let card = div()
             .id("editor-close-prompt-card")
+            .role(gpui::Role::Dialog)
+            .aria_label(title_label)
             .max_w(scaled_rem(520.0))
             .flex()
             .flex_col()
@@ -509,8 +520,13 @@ impl Render for GenomeEditorWindow {
         }
         let view_state = self.view_state.clone();
         let focus_handle = self.focus_handle.clone();
+        let modal_active = runtime.read_with(cx, |rt, _| {
+            rt.lab_guard.is_some() || rt.genome_lab.apply_state().open
+        });
         let (main_open_now, documents_bar, body, apply_overlay, guard_overlay, view_state_now) =
             runtime.update(cx, |rt, cx| {
+                let _a11y_scope =
+                    a11y_ui::enter_a11y_render(Rc::clone(&rt.a11y_focus), modal_active);
                 rt.lab_focus = Some(focus_handle.clone());
                 rt.store_detached_view_state(&view_state);
                 rt.genome_lab.set_cursor(view_state.cursor);

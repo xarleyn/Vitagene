@@ -566,13 +566,15 @@ impl DesktopRuntime {
         .w(px(layout.width_px))
         .h(px(layout.height_px));
 
+        let minimap_handle =
+            a11y_ui::a11y_focus_handle(cx, "minimap-map", a11y_ui::ControlKind::Viewport);
         let map = div()
             .id("minimap-map")
             .relative()
             .w(px(layout.width_px))
             .h(px(layout.height_px))
             .cursor(CursorStyle::PointingHand)
-            .aria_label(aria)
+            .aria_label(aria.clone())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_minimap_mouse_down))
             .on_mouse_move(cx.listener(Self::on_minimap_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_minimap_mouse_up))
@@ -587,6 +589,13 @@ impl DesktopRuntime {
                 cx.stop_propagation();
             }))
             .child(element);
+        let map = a11y_ui::a11y_style_control(
+            map,
+            &minimap_handle,
+            "minimap-map",
+            gpui::Role::Canvas,
+            aria,
+        );
 
         let legend = format!(
             "■ {} · ▭ {} · ◆ {}{}",

@@ -50,6 +50,8 @@ impl DesktopRuntime {
         };
         let card = div()
             .id("genome-lab-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(self.ui.language, "lab.title"))
             .w(relative(0.9))
             .max_w(scaled_rem(1320.0))
             .max_h(scaled_rem(920.0))
@@ -127,7 +129,7 @@ impl DesktopRuntime {
             )
             .child(self.genome_lab_documents_bar(cx))
             .child(body);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
     pub(super) fn lab_section(title: impl Into<SharedString>, color: u32) -> Div {

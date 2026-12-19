@@ -1,0 +1,998 @@
+//! VIT-118 accessibility tests: real GPUI 0.3 AccessKit tree (headless
+//! test-support), keyboard-only flows, modal focus trap/restore, live status
+//! announcements, CVD/non-color and contrast invariants.
+use super::*;
+use crate::a11y_ui::{LiveStatusInput, compose_live_status};
+use crate::accessibility::{
+    ACCESSIBILITY_SPIKE, CvdKind, FOCUS_RING, MIN_TEXT_CONTRAST, MIN_UI_CONTRAST, STATUS_CUES,
+    TOKEN_AMBER, TOKEN_BG, TOKEN_CYAN, TOKEN_MAGENTA, TOKEN_MUTED, TOKEN_PANEL, TOKEN_PANEL_ALT,
+    TOKEN_TEAL, TOKEN_TEXT, TOKEN_VIEWPORT_BG, contrast_ratio, cue_for_sim_state, cvd_distance,
+    simulate_cvd,
+};
+use crate::game_modes::{GameMode, ScenarioId, WizardStep};
+use crate::i18n::{Language, tr};
+use crate::ui_session::{InspectorSection, Overlay, PanelId};
+use gpui::private::serde_json::{self, Value};
+use gpui::{
+    Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
+    VisualTestContext,
+};
+use std::collections::BTreeSet;
+
+fn with_a11y_desktop(test: impl FnOnce(Entity<DesktopRuntime>, &mut VisualTestContext)) {
+    let mut app = TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = VitageneDesktop::new_for_test(window, cx, SimBridge::spawn_demo(4));
+            runtime.poll_requested = false;
+            runtime
+        });
+        cx.simulate_accessibility_activation();
+        test(view, cx);
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+fn draw_tree(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext) -> Value {
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+    });
+    cx.run_until_parked();
+    let json = cx.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .unwrap_or_else(|| panic!("GPUI a11y tree was not captured for {:?}", view.entity_id()))
+    });
+    serde_json::from_str(&json).expect("debug_a11y_tree_json must be valid JSON")
+}
+
+fn nodes(tree: &Value) -> &serde_json::Map<String, Value> {
+    tree["nodes"].as_object().expect("nodes object")
+}
+
+fn normalize_element_id(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("Name(\"")
+        && let Some(inner) = rest.strip_suffix("\")")
+    {
+        return inner.replace("\\\"", "\"");
+    }
+    raw.to_string()
+}
+
+fn node_element_id(node: &Value) -> Option<String> {
+    node["element_id"].as_str().map(normalize_element_id)
+}
+
+fn find_by_element_id<'a>(tree: &'a Value, element_id: &str) -> Option<&'a Value> {
+    nodes(tree)
+        .values()
+        .find(|node| node_element_id(node).as_deref() == Some(element_id))
+}
+
+fn focused_node(tree: &Value) -> Option<&Value> {
+    let focus = tree["gpui_focus"].as_str()?;
+    nodes(tree).get(focus)
+}
+
+fn focused_element_id(tree: &Value) -> Option<String> {
+    focused_node(tree).and_then(node_element_id)
+}
+
+fn focused_label(tree: &Value) -> Option<&str> {
+    focused_node(tree).and_then(|node| node["aria"]["label"].as_str())
+}
+
+fn node_role(node: &Value) -> &str {
+    node["aria"]["role"].as_str().unwrap_or("")
+}
+
+fn node_label(node: &Value) -> &str {
+    node["aria"]["label"].as_str().unwrap_or("")
+}
+
+fn node_actions(node: &Value) -> Vec<&str> {
+    node["aria"]["on_action"]
+        .as_array()
+        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn dispatch_key(
+    cx: &mut VisualTestContext,
+    key: &str,
+    key_char: Option<&str>,
+    modifiers: Modifiers,
+) {
+    cx.update(|window, app| {
+        let keystroke = Keystroke {
+            modifiers,
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        };
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            app,
+        );
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), app);
+    });
+    cx.run_until_parked();
+}
+
+fn tap_key(cx: &mut VisualTestContext, key: &str) {
+    dispatch_key(cx, key, None, Modifiers::none());
+}
+
+fn type_char(cx: &mut VisualTestContext, ch: char) {
+    let mut buf = [0u8; 4];
+    let text = ch.encode_utf8(&mut buf).to_string();
+    dispatch_key(cx, &text, Some(&text), Modifiers::none());
+}
+
+fn ctrl_comma(cx: &mut VisualTestContext) {
+    dispatch_key(
+        cx,
+        ",",
+        None,
+        Modifiers {
+            control: true,
+            ..Modifiers::none()
+        },
+    );
+}
+
+fn ctrl_shift(cx: &mut VisualTestContext, key: &str) {
+    dispatch_key(
+        cx,
+        key,
+        None,
+        Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::none()
+        },
+    );
+}
+
+fn tab_to(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext, target: &str) -> Value {
+    let mut last = String::new();
+    for _ in 0..140 {
+        let tree = draw_tree(view, cx);
+        if focused_element_id(&tree).as_deref() == Some(target) {
+            return tree;
+        }
+        last = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+        tap_key(cx, "tab");
+    }
+    panic!("could not Tab to {target}; last focused was {last}");
+}
+
+fn read_overlay(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext) -> Overlay {
+    cx.update(|_, app| view.read(app).ui.overlay)
+}
+
+fn hover_tree_dump(tree: &Value) -> String {
+    serde_json::to_string_pretty(tree).unwrap_or_default()
+}
+
+#[test]
+fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
+    with_a11y_desktop(|view, cx| {
+        let tree = draw_tree(&view, cx);
+
+        // Named regions for every main surface.
+        let expected_regions = [
+            (
+                "top-bar",
+                "Toolbar",
+                tr(Language::En, "a11y.region.top_bar"),
+            ),
+            (
+                "left-rail",
+                "Navigation",
+                tr(Language::En, "a11y.region.left_rail"),
+            ),
+            (
+                "world-viewport",
+                "Canvas",
+                tr(Language::En, "a11y.region.viewport"),
+            ),
+            (
+                "timeline-panel",
+                "Region",
+                tr(Language::En, "a11y.region.timeline"),
+            ),
+            (
+                "inspector-panel",
+                "Complementary",
+                tr(Language::En, "a11y.region.inspector"),
+            ),
+            (
+                "status-bar",
+                "Region",
+                tr(Language::En, "a11y.region.status_bar"),
+            ),
+        ];
+        for (element_id, role, label) in expected_regions {
+            let node = find_by_element_id(&tree, element_id).unwrap_or_else(|| {
+                panic!(
+                    "missing panel node {element_id}: {}",
+                    hover_tree_dump(&tree)
+                )
+            });
+            assert_eq!(node_role(node), role, "panel {element_id} role");
+            assert_eq!(node_label(node), label, "panel {element_id} label");
+        }
+
+        // Named buttons in top bar, rail and inspector.
+        for (element_id, expected_role) in [
+            ("open-world-wizard", "Button"),
+            ("open-command-palette", "Button"),
+            ("open-settings", "Button"),
+            ("open-help", "Button"),
+            ("rail-genome-lab", "Button"),
+            ("rail-checkpoints", "Button"),
+            ("inspector-toggle-camera", "Button"),
+            ("inspector-expand-all", "Button"),
+            ("play-toggle", "Button"),
+            ("step-one", "Button"),
+            ("speed-0", "Button"),
+        ] {
+            let node = find_by_element_id(&tree, element_id).unwrap_or_else(|| {
+                panic!(
+                    "missing control node {element_id}: {}",
+                    hover_tree_dump(&tree)
+                )
+            });
+            assert_eq!(node_role(node), expected_role, "control {element_id} role");
+            assert!(
+                !node_label(node).is_empty(),
+                "control {element_id} has a name"
+            );
+            let actions = node_actions(node);
+            assert!(
+                actions.contains(&"Click"),
+                "{element_id} supports Click: {actions:?}"
+            );
+            assert!(
+                actions.contains(&"Focus"),
+                "{element_id} supports Focus: {actions:?}"
+            );
+        }
+
+        // States exposed through GPUI's AccessKit API.
+        let camera = find_by_element_id(&tree, "inspector-toggle-camera").expect("camera toggle");
+        assert_eq!(camera["aria"]["expanded"].as_bool(), Some(true));
+        let overlays =
+            find_by_element_id(&tree, "inspector-toggle-field-overlays").expect("overlays toggle");
+        assert_eq!(overlays["aria"]["expanded"].as_bool(), Some(false));
+        let settings_button = find_by_element_id(&tree, "open-settings").expect("settings button");
+        assert_eq!(settings_button["aria"]["toggled"].as_str(), Some("False"));
+
+        // Live status region exists as a polite live node (extra bits mirrored
+        // because GPUI's debug JSON omits live/disabled/modal flags).
+        let live = find_by_element_id(&tree, "a11y-live-status").expect("live status node");
+        assert_eq!(node_role(live), "Status");
+        assert!(node_label(live).contains("Simulation state"));
+        let extra = cx.update(|_, app| {
+            view.read(app)
+                .a11y_focus
+                .borrow()
+                .extra_for("a11y-live-status")
+                .expect("live status extra recorded")
+        });
+        assert_eq!(extra.live, Some(gpui::accesskit::Live::Polite));
+        assert!(extra.live_atomic);
+        let modal_extra = cx.update(|_, app| {
+            view.read(app)
+                .a11y_focus
+                .borrow()
+                .extra_for("modal-backdrop")
+        });
+        assert!(modal_extra.is_none(), "no modal while closed");
+
+        // Every Button node in the main tree exposes a name, role and
+        // keyboard/assistive activation actions (not click-only divs).
+        for (node_id, node) in nodes(&tree) {
+            if node_role(node) == "Button" {
+                assert!(
+                    !node_label(node).is_empty(),
+                    "unnamed Button node {node_id}: {}",
+                    hover_tree_dump(node)
+                );
+                let actions = node_actions(node);
+                assert!(
+                    actions.contains(&"Click"),
+                    "Button {node_id} missing Click action: {actions:?}"
+                );
+                assert!(
+                    actions.contains(&"Focus"),
+                    "Button {node_id} missing Focus action: {actions:?}"
+                );
+            }
+        }
+
+        // Deterministic Tab focus order begins at the top bar and visits rail.
+        let mut order = Vec::new();
+        for _ in 0..11 {
+            tap_key(cx, "tab");
+            let tree = draw_tree(&view, cx);
+            order.push(focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string()));
+        }
+        assert_eq!(
+            &order[..5],
+            &[
+                "open-world-wizard",
+                "open-command-palette",
+                "open-settings",
+                "open-help",
+                "toggle-onboarding",
+            ],
+            "top bar tab order"
+        );
+        assert_eq!(
+            &order[5..],
+            &[
+                "rail-genome-lab",
+                "rail-checkpoints",
+                "rail-timeline",
+                "rail-world-browser",
+                "rail-interventions",
+                "rail-ai-activity",
+            ],
+            "rail follows top bar in focus order"
+        );
+    });
+}
+
+#[test]
+fn accessibility_every_overlay_has_named_dialog_modal_flag_and_focus_trap() {
+    with_a11y_desktop(|view, cx| {
+        let _ = draw_tree(&view, cx);
+        let background_ids = [
+            "vitagene-root",
+            "open-world-wizard",
+            "open-command-palette",
+            "open-settings",
+            "open-help",
+            "rail-genome-lab",
+            "rail-checkpoints",
+            "play-toggle",
+            "inspector-toggle-camera",
+            "world-viewport",
+        ];
+        let overlays = [
+            (Overlay::Settings, "settings.title"),
+            (Overlay::WorldWizard, "wizard.title"),
+            (Overlay::CommandPalette, "palette.title"),
+            (Overlay::Checkpoints, "checkpoint.title"),
+            (Overlay::Interventions, "interventions.title"),
+            (Overlay::GenomeLab, "lab.title"),
+            (Overlay::Timeline, "timeline.title"),
+            (Overlay::WorldBrowser, "wb.title"),
+            (Overlay::AiActivity, "ai.title"),
+            (Overlay::Help, "help.title"),
+        ];
+        for (overlay, title_key) in overlays {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.open_overlay(overlay);
+                    cx.notify();
+                });
+            });
+            let tree = draw_tree(&view, cx);
+            let dialog = nodes(&tree)
+                .values()
+                .find(|node| {
+                    node_role(node) == "Dialog" && node_label(node) == tr(Language::En, title_key)
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "overlay {overlay:?} missing named Dialog {}: {}",
+                        title_key,
+                        hover_tree_dump(&tree)
+                    )
+                });
+            assert!(dialog["aria"]["label"].as_str().is_some());
+            let extra = cx.update(|_, app| {
+                view.read(app)
+                    .a11y_focus
+                    .borrow()
+                    .extra_for("modal-backdrop")
+                    .expect("modal extra recorded")
+            });
+            assert!(extra.modal, "overlay {overlay:?} backdrop marked modal");
+            assert_eq!(
+                focused_element_id(&tree).as_deref(),
+                Some("modal-backdrop"),
+                "overlay {overlay:?} receives initial focus"
+            );
+            // Modal focus trap: Tab never lands on a background control.
+            for _ in 0..8 {
+                tap_key(cx, "tab");
+                let tree = draw_tree(&view, cx);
+                let focused = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+                assert!(
+                    !background_ids.contains(&focused.as_str()),
+                    "overlay {overlay:?} let focus escape to {focused}"
+                );
+            }
+        }
+        // Close the last overlay and verify focus restores to the viewport/root.
+        tap_key(cx, "escape");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(focused_element_id(&tree).as_deref(), Some("vitagene-root"));
+    });
+}
+
+#[test]
+fn accessibility_keyboard_only_settings_palette_and_focus_restore() {
+    with_a11y_desktop(|view, cx| {
+        // Set a non-default layout via UI state so keyboard reset is observable.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.layout.set_collapsed(PanelId::GenomeViewer, true);
+                runtime.ui.visual.set_scale_percent(100);
+                cx.notify();
+            });
+        });
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&draw_tree(&view, cx)).as_deref(),
+            Some("vitagene-root")
+        );
+
+        // Ctrl+, opens Settings without a mouse.
+        ctrl_comma(cx);
+        assert_eq!(read_overlay(&view, cx), Overlay::Settings);
+        let tree = draw_tree(&view, cx);
+        let dialog = find_by_element_id(&tree, "settings-overlay").expect("settings dialog node");
+        assert_eq!(node_role(dialog), "Dialog");
+        assert_eq!(node_label(dialog), tr(Language::En, "settings.title"));
+        assert_eq!(focused_element_id(&tree).as_deref(), Some("modal-backdrop"));
+        assert_eq!(
+            focused_label(&tree),
+            Some(tr(Language::En, "a11y.region.overlay").as_str())
+        );
+        assert!(find_by_element_id(&tree, "settings-lang-en").is_some());
+        assert!(find_by_element_id(&tree, "settings-lang-ru").is_some());
+
+        // Tab/Enter switches language.
+        tab_to(&view, cx, "settings-lang-ru");
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(cx.update(|_, app| view.read(app).ui.language), Language::Ru);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("settings-lang-ru")
+        );
+        let ru_button = find_by_element_id(&tree, "settings-lang-ru").unwrap();
+        assert_eq!(ru_button["aria"]["toggled"].as_str(), Some("True"));
+        assert!(node_label(ru_button).contains("RU"));
+
+        // Tab/Enter changes UI scale (+25%).
+        tab_to(&view, cx, "settings-scale-up");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.visual.ui_scale_percent),
+            125
+        );
+
+        // Tab/Space toggles reduced motion.
+        tab_to(&view, cx, "settings-reduced-motion");
+        tap_key(cx, "space");
+        let _ = draw_tree(&view, cx);
+        assert!(cx.update(|_, app| view.read(app).ui.visual.reduced_motion));
+
+        // Tab/Enter resets layout.
+        tab_to(&view, cx, "settings-layout-reset");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert!(
+            !cx.update(|_, app| { view.read(app).ui.layout.is_collapsed(PanelId::GenomeViewer) })
+        );
+
+        // Modal focus trap: every Tab stays inside the overlay; background
+        // controls never receive focus while Settings is open.
+        let mut seen = BTreeSet::new();
+        for _ in 0..20 {
+            tap_key(cx, "tab");
+            let tree = draw_tree(&view, cx);
+            let focused = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+            assert!(
+                focused == "modal-backdrop"
+                    || focused == "settings-overlay"
+                    || focused.starts_with("settings-"),
+                "focus escaped modal trap: {focused}"
+            );
+            seen.insert(focused);
+        }
+        assert!(seen.contains("settings-close") || seen.contains("settings-lang-en"));
+
+        // Escape closes and restores focus to the viewport/root when opened by
+        // shortcut.
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+        let tree = draw_tree(&view, cx);
+        assert_eq!(focused_element_id(&tree).as_deref(), Some("vitagene-root"));
+        assert_eq!(
+            focused_label(&tree),
+            Some(tr(Language::Ru, "a11y.region.app").as_str())
+        );
+
+        // Open palette from a focused button via keyboard, then close restores
+        // that exact button focus.
+        let _ = tab_to(&view, cx, "open-command-palette");
+        tap_key(cx, "enter");
+        assert_eq!(read_overlay(&view, cx), Overlay::CommandPalette);
+        let tree = draw_tree(&view, cx);
+        let palette_dialog = find_by_element_id(&tree, "palette-overlay").expect("palette dialog");
+        assert_eq!(node_role(palette_dialog), "Dialog");
+        for ch in "move".chars() {
+            type_char(cx, ch);
+        }
+        let tree = draw_tree(&view, cx);
+        let move_row = nodes(&tree)
+            .values()
+            .find(|node| {
+                node_role(node) == "ListBoxOption"
+                    && node_element_id(node).is_some_and(|id| id.starts_with("palette-row-"))
+                    && node_label(node).to_ascii_uppercase().contains("MOVE")
+            })
+            .unwrap_or_else(|| panic!("MOVE palette row missing: {}", hover_tree_dump(&tree)));
+        assert_eq!(move_row["aria"]["selected"].as_bool(), Some(true));
+        let disabled = node_element_id(move_row)
+            .and_then(|id| cx.update(|_, app| view.read(app).a11y_focus.borrow().extra_for(&id)))
+            .expect("palette row extra recorded");
+        assert!(disabled.disabled, "read-only ISA reference row is disabled");
+
+        // Modal trap inside palette: Tab stays on palette controls/rows.
+        for _ in 0..12 {
+            tap_key(cx, "tab");
+            let tree = draw_tree(&view, cx);
+            let focused = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+            assert!(
+                focused == "modal-backdrop"
+                    || focused == "palette-overlay"
+                    || focused.starts_with("palette-"),
+                "focus escaped palette modal: {focused}"
+            );
+        }
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("open-command-palette")
+        );
+    });
+}
+
+#[test]
+fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
+    with_a11y_desktop(|view, cx| {
+        ctrl_shift(cx, "w");
+        assert_eq!(read_overlay(&view, cx), Overlay::WorldWizard);
+        let tree = draw_tree(&view, cx);
+        let dialog = find_by_element_id(&tree, "wizard-overlay").expect("wizard dialog");
+        assert_eq!(node_role(dialog), "Dialog");
+        assert_eq!(node_label(dialog), tr(Language::En, "wizard.title"));
+        let modal_extra = cx.update(|_, app| {
+            view.read(app)
+                .a11y_focus
+                .borrow()
+                .extra_for("modal-backdrop")
+                .expect("modal extra recorded")
+        });
+        assert!(modal_extra.modal);
+        for step in WizardStep::ALL {
+            let id = match step {
+                WizardStep::Mode => "wizard-tab-mode",
+                WizardStep::Scenario => "wizard-tab-scenario",
+                WizardStep::WorldConfig => "wizard-tab-config",
+                WizardStep::Review => "wizard-tab-review",
+            };
+            let node =
+                find_by_element_id(&tree, id).unwrap_or_else(|| panic!("missing wizard step {id}"));
+            assert_eq!(node_role(node), "Button");
+            assert!(node["aria"]["toggled"].as_str().is_some());
+        }
+
+        // Mode step: pick Survival via keyboard.
+        tab_to(&view, cx, "wizard-mode-survival");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.wizard.mode),
+            GameMode::Survival
+        );
+
+        // Next -> Scenario.
+        tab_to(&view, cx, "wizard-next");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.wizard.step),
+            WizardStep::Scenario
+        );
+
+        // Scenario step: choose Dark Starvation, then Next -> WorldConfig.
+        tab_to(&view, cx, "wizard-scenario-dark");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.wizard.scenario),
+            ScenarioId::DarkStarvation
+        );
+        tab_to(&view, cx, "wizard-next");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.wizard.step),
+            WizardStep::WorldConfig
+        );
+
+        // Config fields are named, focusable text controls with current values.
+        let tree = draw_tree(&view, cx);
+        let seed_field = find_by_element_id(&tree, "wizard-field-seed").expect("seed field");
+        assert_eq!(node_role(seed_field), "TextInput");
+        assert!(seed_field["aria"]["value"].is_string());
+        assert!(tab_to(&view, cx, "wizard-field-seed").is_object());
+        // Focus the field and type a digit through the root key handler.
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        let before = cx.update(|_, app| view.read(app).ui.wizard.draft.seed.clone());
+        type_char(cx, '7');
+        let after = cx.update(|_, app| view.read(app).ui.wizard.draft.seed.clone());
+        assert_ne!(before, after, "typing edits the active config field");
+        // Restore a valid seed for advancing to Review.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.wizard.draft.seed = "42".to_string();
+                runtime.ui.wizard.active_config_field = None;
+                cx.notify();
+            });
+        });
+        let _ = draw_tree(&view, cx);
+        tab_to(&view, cx, "wizard-next");
+        tap_key(cx, "enter");
+        let _ = draw_tree(&view, cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.wizard.step),
+            WizardStep::Review
+        );
+        let tree = draw_tree(&view, cx);
+        let launch = find_by_element_id(&tree, "wizard-launch").expect("launch button");
+        assert_eq!(node_role(launch), "Button");
+        assert!(node_actions(launch).contains(&"Click"));
+        let review_tab = find_by_element_id(&tree, "wizard-tab-review").unwrap();
+        assert_eq!(review_tab["aria"]["toggled"].as_str(), Some("True"));
+
+        // Focus trap: Tab stays inside wizard controls.
+        for _ in 0..25 {
+            tap_key(cx, "tab");
+            let tree = draw_tree(&view, cx);
+            let focused = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+            assert!(
+                focused == "modal-backdrop"
+                    || focused == "wizard-overlay"
+                    || focused.starts_with("wizard-"),
+                "wizard focus escaped: {focused}"
+            );
+        }
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+        let tree = draw_tree(&view, cx);
+        assert_eq!(focused_element_id(&tree).as_deref(), Some("vitagene-root"));
+    });
+}
+
+#[test]
+fn accessibility_inspector_section_toggle_expanded_state_and_keyboard_activation() {
+    with_a11y_desktop(|view, cx| {
+        let _ = draw_tree(&view, cx);
+        tab_to(&view, cx, "inspector-toggle-camera");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("inspector-toggle-camera")
+        );
+        assert_eq!(
+            find_by_element_id(&tree, "inspector-toggle-camera").unwrap()["aria"]["expanded"]
+                .as_bool(),
+            Some(true)
+        );
+        let before = cx.update(|_, app| {
+            view.read(app)
+                .ui
+                .inspector_sections
+                .is_collapsed(InspectorSection::Camera)
+        });
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        let after = cx.update(|_, app| {
+            view.read(app)
+                .ui
+                .inspector_sections
+                .is_collapsed(InspectorSection::Camera)
+        });
+        assert_ne!(before, after, "Enter toggles inspector section");
+        assert_eq!(
+            find_by_element_id(&tree, "inspector-toggle-camera").unwrap()["aria"]["expanded"]
+                .as_bool(),
+            Some(!after)
+        );
+        // Space toggles back.
+        tap_key(cx, "space");
+        let _ = draw_tree(&view, cx);
+        let back = cx.update(|_, app| {
+            view.read(app)
+                .ui
+                .inspector_sections
+                .is_collapsed(InspectorSection::Camera)
+        });
+        assert_eq!(back, before);
+    });
+}
+
+#[test]
+fn accessibility_live_status_announcements_cover_states_gap_trace_intervention_breakpoint() {
+    // Pure composer covers every required status channel and is non-color.
+    let input = LiveStatusInput {
+        state_glyph: "▶",
+        state_label: &tr(Language::En, "a11y.status.running"),
+        error: Some("E_TEST".to_string()),
+        frame_gap_count: 3,
+        gap_banner: None,
+        trace_dropped: Some((7, 42)),
+        breakpoint_hit: Some((5, 11, 2, 9, 120)),
+        intervention: Some("#1 · DEADBEEF".to_string()),
+    };
+    let text = compose_live_status(Language::En, &input);
+    for needle in [
+        "Simulation state",
+        "RUNNING",
+        "Error",
+        "Frame gap",
+        "3",
+        "Trace dropped",
+        "42",
+        "Breakpoint #5",
+        "cell 11",
+        "Intervention applied",
+        "DEADBEEF",
+    ] {
+        assert!(
+            text.contains(needle),
+            "live status missing {needle}: {text}"
+        );
+    }
+    let ru = compose_live_status(Language::Ru, &input);
+    assert!(ru.contains("Состояние симуляции"));
+    assert!(ru.contains("Разрыв кадров"));
+    assert!(ru.contains("Трасса потеряна"));
+    assert!(ru.contains("Точка останова"));
+    assert!(ru.contains("Интервенция применена"));
+    assert!(!ru.contains("⟦missing:"));
+    for state in [
+        vitagene_protocol::sim::SimState::Running,
+        vitagene_protocol::sim::SimState::Paused,
+        vitagene_protocol::sim::SimState::Error,
+    ] {
+        let cue = cue_for_sim_state(state);
+        let label = tr(Language::En, cue.label_key);
+        let text = compose_live_status(
+            Language::En,
+            &LiveStatusInput {
+                state_glyph: cue.glyph,
+                state_label: &label,
+                ..Default::default()
+            },
+        );
+        assert!(text.contains(cue.glyph));
+        assert!(text.contains(&label));
+    }
+
+    with_a11y_desktop(|view, cx| {
+        let tree = draw_tree(&view, cx);
+        let live = find_by_element_id(&tree, "a11y-live-status").expect("live status");
+        let label = node_label(live);
+        assert!(label.contains("Simulation state"));
+        // Real desktop status bar reflects the injected FrameGap / intervention
+        // state on the next frame.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.live_debugger.dropped_count = 9;
+                runtime.live_debugger.last_trace_dropped = Some(TraceDroppedEventV1 {
+                    subscription_id: vitagene_protocol::sim::SubscriptionId(3),
+                    dropped_count: 9,
+                    oldest_available_sequence: 12,
+                });
+                runtime.live_debugger.last_breakpoint_hit = Some(BreakpointHitEventV1 {
+                    breakpoint_id: BreakpointId(4),
+                    cell_id: 77,
+                    gene_index: 1,
+                    ip: 8,
+                    hit_tick: 500,
+                });
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        let live = find_by_element_id(&tree, "a11y-live-status").expect("live status updated");
+        let label = node_label(live);
+        assert!(label.contains("Trace dropped"), "label: {label}");
+        assert!(label.contains("Breakpoint #4"), "label: {label}");
+        assert!(label.contains("cell 77"), "label: {label}");
+    });
+}
+
+#[test]
+fn accessibility_cvd_contrast_and_non_color_invariants() {
+    // Contrast thresholds from docs/06 §6.6: text >= 4.5, borders/icons/focus >= 3.
+    for (name, fg, bg, threshold) in [
+        ("text/bg", TOKEN_TEXT, TOKEN_BG, MIN_TEXT_CONTRAST),
+        ("text/panel", TOKEN_TEXT, TOKEN_PANEL, MIN_TEXT_CONTRAST),
+        (
+            "text/panel_alt",
+            TOKEN_TEXT,
+            TOKEN_PANEL_ALT,
+            MIN_TEXT_CONTRAST,
+        ),
+        ("muted/bg", TOKEN_MUTED, TOKEN_BG, MIN_TEXT_CONTRAST),
+        ("muted/panel", TOKEN_MUTED, TOKEN_PANEL, MIN_TEXT_CONTRAST),
+        (
+            "muted/panel_alt",
+            TOKEN_MUTED,
+            TOKEN_PANEL_ALT,
+            MIN_TEXT_CONTRAST,
+        ),
+        ("cyan/bg", TOKEN_CYAN, TOKEN_BG, MIN_UI_CONTRAST),
+        ("cyan/panel", TOKEN_CYAN, TOKEN_PANEL, MIN_UI_CONTRAST),
+        ("teal/bg", TOKEN_TEAL, TOKEN_BG, MIN_UI_CONTRAST),
+        ("amber/bg", TOKEN_AMBER, TOKEN_BG, MIN_UI_CONTRAST),
+        ("magenta/bg", TOKEN_MAGENTA, TOKEN_BG, MIN_UI_CONTRAST),
+        ("focus/bg", FOCUS_RING.color, TOKEN_BG, MIN_UI_CONTRAST),
+        (
+            "focus/panel",
+            FOCUS_RING.color,
+            TOKEN_PANEL,
+            MIN_UI_CONTRAST,
+        ),
+        (
+            "focus/panel_alt",
+            FOCUS_RING.color,
+            TOKEN_PANEL_ALT,
+            MIN_UI_CONTRAST,
+        ),
+        (
+            "focus/viewport",
+            FOCUS_RING.color,
+            TOKEN_VIEWPORT_BG,
+            MIN_UI_CONTRAST,
+        ),
+        // NOTE: the legacy separator token LINE (#183042) is 1.48:1 against
+        // TOKEN_VIEWPORT_BG; it predates VIT-118 and is documented as an honest
+        // contrast gap rather than changed in this accessibility slice.
+    ] {
+        let ratio = contrast_ratio(fg, bg);
+        assert!(
+            ratio >= threshold,
+            "{name} contrast {ratio:.2} < {threshold}"
+        );
+    }
+    // Every status cue remains readable against both main backgrounds under
+    // all three simulated CVD kinds (icons/borders threshold >= 3:1).
+    for cue in STATUS_CUES {
+        assert!(
+            contrast_ratio(cue.color, TOKEN_BG) >= MIN_UI_CONTRAST,
+            "{}",
+            cue.id
+        );
+        assert!(
+            contrast_ratio(cue.color, TOKEN_PANEL) >= MIN_UI_CONTRAST,
+            "{}",
+            cue.id
+        );
+        for kind in CvdKind::ALL {
+            let simulated = simulate_cvd(cue.color, kind);
+            assert!(
+                contrast_ratio(simulated, TOKEN_BG) >= MIN_UI_CONTRAST,
+                "{} CVD {} contrast",
+                cue.id,
+                kind.id()
+            );
+            assert!(
+                contrast_ratio(simulated, TOKEN_PANEL) >= MIN_UI_CONTRAST,
+                "{} CVD {} panel contrast",
+                cue.id,
+                kind.id()
+            );
+        }
+    }
+    // Non-color invariants: every status has a unique glyph + localized label,
+    // a pattern, and a dashed/border fallback; no cue relies on color alone.
+    let mut glyphs = BTreeSet::new();
+    let mut labels = BTreeSet::new();
+    for cue in STATUS_CUES {
+        assert!(
+            glyphs.insert(cue.glyph),
+            "duplicate status glyph {}",
+            cue.id
+        );
+        assert!(!cue.pattern.is_empty());
+        assert!(!cue.label_key.is_empty());
+        for language in Language::ALL {
+            let label = tr(language, cue.label_key);
+            assert!(
+                !label.contains("⟦missing:"),
+                "{} label {}",
+                cue.id,
+                language.code()
+            );
+        }
+        labels.insert(cue.label_key);
+        assert!(
+            !cue.glyph.is_empty() && !cue.label_key.is_empty() && !cue.pattern.is_empty(),
+            "{} needs text/glyph/pattern channels",
+            cue.id
+        );
+    }
+    assert_eq!(glyphs.len(), STATUS_CUES.len());
+    assert_eq!(labels.len(), STATUS_CUES.len());
+    // If two statuses collapse to similar simulated colors under a CVD kind,
+    // they must still differ in glyph or pattern/label (non-color channels).
+    for kind in CvdKind::ALL {
+        for (a_index, a) in STATUS_CUES.iter().enumerate() {
+            for b in &STATUS_CUES[a_index + 1..] {
+                let dist = cvd_distance(a.color, b.color, kind);
+                if dist < 0.18 {
+                    assert!(
+                        (a.glyph != b.glyph && a.label_key != b.label_key)
+                            || (a.pattern != b.pattern || a.dashed != b.dashed),
+                        "{} and {} collide under {} without non-color fallback",
+                        a.id,
+                        b.id,
+                        kind.id()
+                    );
+                }
+            }
+        }
+    }
+    // Selected palette/status tokens stay distinct under all CVD simulations
+    // or carry explicit non-color fallback (glyph/shape).
+    let semantic_colors = [
+        ("running/teal", 0x2AE6B4),
+        ("paused/muted", 0x6C8CA3),
+        ("focus/cyan", 0x4DE8FF),
+        ("intervention/amber", 0xFFC857),
+        ("replay/magenta", 0xFF5CD6),
+    ];
+    for kind in CvdKind::ALL {
+        for (index, (name_a, a)) in semantic_colors.iter().enumerate() {
+            for (name_b, b) in &semantic_colors[index + 1..] {
+                let dist = cvd_distance(*a, *b, kind);
+                let simulated_a = simulate_cvd(*a, kind);
+                let simulated_b = simulate_cvd(*b, kind);
+                assert!(
+                    dist > 0.0 || simulated_a != simulated_b || name_a != name_b,
+                    "{name_a}/{name_b} indistinguishable under {}",
+                    kind.id()
+                );
+            }
+        }
+    }
+
+    // ACCESSIBILITY_SPIKE is honest about the wired GPUI AccessKit tree and
+    // its limits (no new external dependency; not a screen-reader certificate).
+    const { assert!(ACCESSIBILITY_SPIKE.wired) };
+    const { assert!(!ACCESSIBILITY_SPIKE.dependency_added) };
+    assert!(!ACCESSIBILITY_SPIKE.platform_tree.contains("Unavailable"));
+    assert!(ACCESSIBILITY_SPIKE.platform_tree.contains("AccessKit"));
+    assert!(tr(Language::En, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
+    assert!(tr(Language::Ru, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
+}

@@ -179,11 +179,18 @@ impl DesktopRuntime {
                     } else {
                         String::new()
                     };
-                    div()
-                        .id(SharedString::from(format!(
-                            "timeline-branch-{}",
-                            branch.branch_id.to_hex()
-                        )))
+                    let key = format!("timeline-branch-{}", branch.branch_id.to_hex());
+                    let handle =
+                        a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                    let focus_for_click = handle.clone();
+                    let branch_label = format!(
+                        "{}{}{}",
+                        sanitize_display(&branch.branch_name),
+                        current,
+                        forked
+                    );
+                    let row = div()
+                        .id(SharedString::from(key.clone()))
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -195,7 +202,7 @@ impl DesktopRuntime {
                         .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&this.focus_handle, cx);
+                            window.focus(&focus_for_click, cx);
                             this.timeline_select_branch_action(id, cx);
                         }))
                         .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
@@ -225,7 +232,15 @@ impl DesktopRuntime {
                                         .unwrap_or_else(|| tr(lang, "timeline.none")),
                                 ],
                             )),
-                        )
+                        );
+                    a11y_ui::a11y_style_control(
+                        row,
+                        &handle,
+                        &key,
+                        gpui::Role::ListBoxOption,
+                        branch_label,
+                    )
+                    .aria_selected(selected)
                 })
                 .collect::<Vec<_>>();
             let mut branches_box =
@@ -326,11 +341,12 @@ impl DesktopRuntime {
                     String::new()
                 };
                 let id = summary.checkpoint_id;
-                div()
-                    .id(SharedString::from(format!(
-                        "timeline-checkpoint-{}",
-                        summary.checkpoint_id.to_hex()
-                    )))
+                let key = format!("timeline-checkpoint-{}", summary.checkpoint_id.to_hex());
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let row_label = format!("{} · {}", label, summary.tick);
+                let row = div()
+                    .id(SharedString::from(key.clone()))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -343,7 +359,7 @@ impl DesktopRuntime {
                     .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
+                        window.focus(&focus_for_click, cx);
                         this.timeline_select_checkpoint_action(id, cx);
                     }))
                     .child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
@@ -359,7 +375,15 @@ impl DesktopRuntime {
                             tr(lang, "checkpoint.pinned_no")
                         },
                         short_hex(&summary.state_hash.to_hex(), 10)
-                    )))
+                    )));
+                a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    row_label,
+                )
+                .aria_selected(selected)
             })
             .collect::<Vec<_>>();
         if !cp_rows.is_empty() {
@@ -491,6 +515,14 @@ impl DesktopRuntime {
         } else {
             sanitize_display(&self.checkpoints.branch_name_input)
         };
+        let fork_handle = a11y_ui::a11y_focus_handle(
+            cx,
+            "timeline-fork-name-input",
+            a11y_ui::ControlKind::TextInput,
+        );
+        let fork_focus_for_click = fork_handle.clone();
+        let fork_accessible = tr(lang, "checkpoint.branch_name");
+        let fork_value = branch_text.to_string();
         let fork_input = div()
             .id("timeline-fork-name-input")
             .flex_1()
@@ -507,8 +539,8 @@ impl DesktopRuntime {
                 TEXT
             }))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&fork_focus_for_click, cx);
                 this.timeline_focus_action(TimelineFocus::ForkName, cx);
             }))
             .child(format!(
@@ -520,6 +552,14 @@ impl DesktopRuntime {
                 },
                 branch_text
             ));
+        let fork_input = a11y_ui::a11y_style_control(
+            fork_input,
+            &fork_handle,
+            "timeline-fork-name-input",
+            gpui::Role::TextInput,
+            fork_accessible,
+        )
+        .aria_value(fork_value);
         body = body.child(
             div()
                 .flex()
@@ -625,6 +665,8 @@ impl DesktopRuntime {
         };
         let card = div()
             .id("timeline-overlay")
+            .role(gpui::Role::Dialog)
+            .aria_label(tr(lang, "timeline.title"))
             .w(relative(0.92))
             .max_w(scaled_rem(1420.0))
             .max_h(scaled_rem(920.0))
@@ -711,6 +753,6 @@ impl DesktopRuntime {
                 tr(lang, "timeline.hint")
             )))
             .child(content);
-        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 }
