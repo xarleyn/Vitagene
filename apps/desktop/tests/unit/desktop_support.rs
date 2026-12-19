@@ -16,6 +16,7 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
         bridge: SimBridge,
     ) -> Self {
+        vitagene_ui_kit::init(cx);
         Self::from_bridge(window, cx, bridge)
     }
 
@@ -25,6 +26,7 @@ impl DesktopRuntime {
         bridge: SimBridge,
         path: PathBuf,
     ) -> Self {
+        vitagene_ui_kit::init(cx);
         let ui = match crate::ui_session::load_session_file(&path) {
             Ok(session) => session,
             Err(error) if error.is_not_found() => UiSession::default(),

@@ -53,6 +53,21 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
   selected)` — контролируемые вкладки/сегменты с `.on_select(...)`,
   `.focus_handle(...)`, клавиатурой Left/Right/Home/End/Enter/Space,
   `Role::TabList`/`Role::Tab` и `aria_selected`.
+- `InspectorSection::new(id, title, expanded)` — контролируемый аккордеон:
+  `.summary(...)`, `.description(...)` (иконка `(i)` 24×24 с Tooltip и
+  aria-label), `.on_toggle(next_expanded)`, `.focus_handle(...)`, `.compact(bool)`,
+  `.state_labels(expanded, collapsed)`, `.content(...)` (тело рендерится только
+  в раскрытом состоянии), `.selected(bool)`/`Selectable`, фокус-ring 2 px cyan,
+  `aria_expanded`, Enter/Space через встроенную клавиатурную активацию GPUI.
+- `KeyValueRow::new(label, value)` — строка «muted ключ — значение»:
+  `KeyValueLayout::{Between, Start}` (`.justify_between()`/`.justify_start()`),
+  `.key_width(...)`/`.min_key_width(...)`, `.mono(bool)`,
+  `.value_align_right(bool)`, `.tooltip(bool)`; значение обрезается
+  (`min_w(0)`/ellipsis), полный текст доступен в tooltip.
+- `ProgressBar::new(id, fraction)` — тонкая полоса с клампом доли `0..=1`
+  (`NaN -> 0`), `.label(...)`, `.value_label(...)`, `.aria_label(...)`,
+  `.aria_value(...)`, `.tone(StatusTone)`, `.mono(bool)`; `Role::ProgressIndicator`
+  с `aria_label`, numeric value `0..=1`, min/max и видимой подписью/значением.
 
 ### Layout (`layout`)
 
@@ -143,5 +158,5 @@ cargo clippy -p vitagene-ui-kit --all-targets -- -D warnings
 
 Тесты: `tests/theme_contract.rs` (токены v0, контраст, init),
 `tests/token_single_source.rs`, `tests/primitives_a.rs`,
-`tests/primitives_tabs.rs`, `tests/modal_window.rs`,
-`tests/popover_filter.rs`, `tests/data_table.rs`.
+`tests/primitives_tabs.rs`, `tests/inspector_primitives.rs`,
+`tests/modal_window.rs`, `tests/popover_filter.rs`, `tests/data_table.rs`.

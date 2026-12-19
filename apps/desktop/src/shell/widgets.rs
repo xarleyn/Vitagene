@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use crate::*;
+use vitagene_ui_kit::{KeyValueRow, ProgressBar, StatusTone};
 
 /// Small tooltip view used by GPUI's hover tooltip builder for buttons,
 /// palette rows and ISA opcode rows. Text is already localized at call time.
@@ -160,30 +161,11 @@ impl DesktopRuntime {
     ) -> impl IntoElement {
         div()
             .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
+            .flex_col()
             .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
             .border_b_1()
             .border_color(rgb(LINE))
-            .child(
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(label.into()),
-            )
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .text_right()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(value.into()),
-            )
+            .child(KeyValueRow::new(label, value))
     }
 
     /// Energy row with explicit raw / `u` / `E` units (`1u = 256 raw`,
@@ -192,6 +174,7 @@ impl DesktopRuntime {
         let e_value = raw as f32 / 65536.0;
         let u_value = raw as f32 / 256.0;
         let bar_fraction = e_value.clamp(0.0, 1.0);
+        let energy_label = tr(lang, "inspector.energy");
         div()
             .flex()
             .flex_col()
@@ -199,44 +182,15 @@ impl DesktopRuntime {
             .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
             .border_b_1()
             .border_color(rgb(LINE))
+            .child(KeyValueRow::new(
+                energy_label.clone(),
+                format!("E {e_value:.4} · u {u_value:.2} · raw {raw}"),
+            ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(tr(lang, "inspector.energy")),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .text_xs()
-                            .text_color(rgb(TEXT))
-                            .text_right()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("E {e_value:.4} · u {u_value:.2} · raw {raw}")),
-                    ),
-            )
-            .child(
-                div()
-                    .h(scaled_rem(BASE_ENERGY_BAR_PX))
-                    .w_full()
-                    .rounded_full()
-                    .bg(rgb(0x0E1F2C))
-                    .child(
-                        div()
-                            .h(scaled_rem(BASE_ENERGY_BAR_PX))
-                            .w(relative(bar_fraction.max(0.02)))
-                            .rounded_full()
-                            .bg(rgb(AMBER)),
-                    ),
+                ProgressBar::new("inspector-energy-bar", bar_fraction)
+                    .aria_label(energy_label)
+                    .tone(StatusTone::Warning)
+                    .w_full(),
             )
     }
 

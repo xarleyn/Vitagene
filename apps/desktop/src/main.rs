@@ -204,10 +204,9 @@ use sim_bridge::{
 };
 use timeline::TimelineState;
 use ui_session::{
-    BASE_ENERGY_BAR_PX, BASE_LINE_HEIGHT_XS_PX, BASE_METRIC_ROW_PADDING_Y_PX, BASE_STATE_DOT_PX,
-    EffectiveLayout, FocusIndicator, FocusRegion, GenomeEditorBounds, GenomeEditorWindowState,
-    InspectorSection, MAX_UI_SCALE_PERCENT, MIN_UI_SCALE_PERCENT, Overlay, PanelId, UiMetrics,
-    UiSession,
+    BASE_LINE_HEIGHT_XS_PX, BASE_METRIC_ROW_PADDING_Y_PX, BASE_STATE_DOT_PX, EffectiveLayout,
+    FocusIndicator, FocusRegion, GenomeEditorBounds, GenomeEditorWindowState, InspectorSection,
+    MAX_UI_SCALE_PERCENT, MIN_UI_SCALE_PERCENT, Overlay, PanelId, UiMetrics, UiSession,
 };
 use world_browser::WorldBrowserState;
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};

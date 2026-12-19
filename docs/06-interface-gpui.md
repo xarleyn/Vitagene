@@ -228,6 +228,14 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
   соседнему фону; `muted` не единственный носитель смысла.
 - **Anti-examples:** никакой декоративной спирали ДНК, красных «хищников»,
   фейковой анимации/пульсации ради эффекта, человеческих эмоций у клеток.
+- **Kit-примитивы инспектора (VIT-199):** `InspectorSection` (контролируемый
+  аккордеон: summary, опциональная иконка `(i)` с Tooltip, глиф ▾/▸,
+  `aria_expanded`, Enter/Space, focus-ring 2 px cyan, compact-режим),
+  `KeyValueRow` (muted ключ и значение, `Between`/`Start`, `min_w(0)` +
+  ellipsis и полный текст в tooltip, mono-вариант) и `ProgressBar` (доля
+  `0..=1` с клампом, `Role::ProgressIndicator` + numeric value/min/max,
+  опциональные подпись/значение) предоставляются `vitagene-ui-kit` и
+  используются desktop Inspector без локальной палитры.
 
 Раскладка v0 (окно по умолчанию 1320×820): верхняя полоса 46 px, левый рельс
 52 px, правая панель инспектора 310 px, нижняя область таймлайна 148 px,

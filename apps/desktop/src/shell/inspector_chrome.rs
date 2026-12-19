@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use crate::*;
+use vitagene_ui_kit::{InspectorSection as KitInspectorSection, Selectable};
 
 impl DesktopRuntime {
     // ----------------------------------------------------------------------
@@ -302,101 +303,31 @@ impl DesktopRuntime {
         section: InspectorSection,
         summary: String,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> KitInspectorSection {
         let lang = self.ui.language;
         let expanded = !self.ui.is_inspector_section_collapsed(section);
-        let glyph = if expanded { "▾" } else { "▸" };
-        let state_label = tr(
-            lang,
-            if expanded {
-                "inspector.section.expanded"
-            } else {
-                "inspector.section.collapsed"
-            },
-        );
         let focused = self.ui.focus.focused() == FocusRegion::Inspector
             && self.ui.inspector_section_focus == section;
         let section_handle =
             a11y_ui::a11y_focus_handle(cx, section.toggle_id(), a11y_ui::ControlKind::Button);
-        let focus_for_click = section_handle.clone();
-        let mut header = div()
-            .id(section.toggle_id())
-            .flex()
-            .flex_col()
-            .gap_1()
-            .min_h(px(self.metrics().min_hit_area()))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(rgb(if focused { FOCUS_RING.color } else { LINE }))
-            .bg(rgb(if focused { 0x0E2635 } else { PANEL_ALT }))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&focus_for_click, cx);
-                this.toggle_inspector_section(section, cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w(px(0.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(CYAN))
-                                    .child(glyph),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child(tr(lang, section.label_key())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(state_label),
-                    ),
+        let hint = tr(lang, "inspector.section.keyboard_hint");
+        let entity = cx.entity();
+        KitInspectorSection::new(section.toggle_id(), tr(lang, section.label_key()), expanded)
+            .summary(summary)
+            .state_labels(
+                tr(lang, "inspector.section.expanded"),
+                tr(lang, "inspector.section.collapsed"),
             )
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(summary),
-            );
-        if focused {
-            header = header.border_2();
-        }
-        let header = a11y_ui::a11y_style_control(
-            header,
-            &section_handle,
-            section.toggle_id(),
-            gpui::Role::Button,
-            tr(lang, section.label_key()),
-        )
-        .aria_expanded(expanded)
-        .aria_description(tr(lang, "inspector.section.keyboard_hint"));
-        attach_tooltip(header, tr(lang, "inspector.section.keyboard_hint"))
+            .compact(true)
+            .selected(focused)
+            .tooltip(hint.clone())
+            .aria_description(hint)
+            .focus_handle(section_handle)
+            .on_toggle(move |_next, _window, app| {
+                entity.update(app, |this, cx| {
+                    this.toggle_inspector_section(section, cx);
+                });
+            })
     }
 
     pub(crate) fn inspector_section_with_body(
@@ -406,19 +337,13 @@ impl DesktopRuntime {
         body: Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        let collapsed = self.ui.is_inspector_section_collapsed(section);
-        let mut wrapper = div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let section_element = self
+            .inspector_section_toggle(section, summary, cx)
             .pt_2()
             .border_t_1()
             .border_color(rgb(LINE))
-            .child(self.inspector_section_toggle(section, summary, cx));
-        if !collapsed {
-            wrapper = wrapper.child(body);
-        }
-        wrapper
+            .content(body);
+        div().child(section_element)
     }
 
     pub(crate) fn inspector_section_toolbar(&self, cx: &mut Context<Self>) -> Div {

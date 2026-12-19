@@ -28,8 +28,8 @@ pub use traits::{ControlSize, Disableable, Selectable, Sizable};
 
 pub use layout::ModalWindow;
 pub use primitives::{
-    Badge, Button, ButtonVariant, Glyph, Icon, IconButton, SegmentedControl, Status, StatusDot,
-    Tabs, Tooltip, attach_tooltip,
+    Badge, Button, ButtonVariant, Glyph, Icon, IconButton, InspectorSection, KeyValueLayout,
+    KeyValueRow, ProgressBar, SegmentedControl, Status, StatusDot, Tabs, Tooltip, attach_tooltip,
 };
 pub use widgets::{
     CellTextStyle, ColumnAlignment, ColumnDef, DataTable, DataTableCell, DataTableRow,
