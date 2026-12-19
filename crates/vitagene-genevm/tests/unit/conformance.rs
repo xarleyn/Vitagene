@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn synthetic_pass() -> ConformanceStatus {

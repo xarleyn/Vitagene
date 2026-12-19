@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::input::RECORD_HEADER_BYTES;
 

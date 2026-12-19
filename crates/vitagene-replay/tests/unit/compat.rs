@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn hash(byte: u8) -> [u8; 32] {

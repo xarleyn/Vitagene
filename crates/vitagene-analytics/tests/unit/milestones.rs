@@ -1,4 +1,3 @@
-
 use super::*;
 
 use vitagene_core::{Fx, OrganismId, Tick};

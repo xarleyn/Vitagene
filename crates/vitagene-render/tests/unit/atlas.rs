@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Reads a big-endian u32 from `bytes` at `offset`.
