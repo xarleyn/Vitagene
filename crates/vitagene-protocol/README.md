@@ -9,6 +9,12 @@
 - DTO `SimCommand`, `SimQuery`, `SimEvent`, `SimFrame`, snapshot DTO и метаданных checkpoint-ов.
 - Реестр типов/версий и каноническое кодирование (little-endian, стабильный порядок).
 - Конверт `.vgo` и wire-схемы v1 (совместно с `vitagene-persistence`).
+- Аддитивная v2 snapshot-схема (`snapshot_v2`), явная lossless-only миграция
+  DTO v1→v2 с `MigrationError::LosslessImpossible` и разделением
+  структурной/поведенческой совместимости (`migration_v2`).
+- Portable `.vgs` v2 wire types: `VgsHeader::v2()`, `VgsIndexV2` с branch
+  metadata, политика major/minor/required-flags (`VGS_MAJOR_V1/V2`,
+  `VGS_KNOWN_FLAGS_MASK_*`); v1 golden-байты и константы не изменены.
 
 ## Границы
 

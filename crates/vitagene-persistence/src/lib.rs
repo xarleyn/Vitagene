@@ -11,6 +11,7 @@ pub mod cas;
 pub mod catalog;
 pub mod error;
 pub mod gc;
+pub mod migration;
 pub mod repository;
 pub mod retention;
 pub mod sidecar;
@@ -24,6 +25,7 @@ pub use cas::{
     CasLimits, CasStore, DEFAULT_AUTOSAVE_COMPRESSION_LEVEL, DEFAULT_MANUAL_COMPRESSION_LEVEL,
     PutOutcome, StoredHeader, StoredObject, decode_vgo_bytes,
 };
+pub use catalog::CommitProvenance;
 pub use catalog::{
     CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION_V1, CheckpointStatus,
     ImportCollisionPolicy, ImportHeadPolicy, Lease, LeaseId,
@@ -34,10 +36,13 @@ pub use gc::{
     GcObjectCandidate, GcOptions, GcPlan, GcReport, RecoveryOptions, RecoveryReport,
     StagingCleanupReport, StagingFileCandidate,
 };
+pub use migration::{
+    MigrationPlanV1ToV2, MigrationProvenanceOptions, MigrationResultV1ToV2, MigrationV1ToV2Request,
+};
 pub use repository::{
     BranchInfo, CheckpointFilter, CheckpointHealth, CheckpointState, CheckpointSummary,
-    CommitRequest, CorruptObject, LoadedCheckpoint, LoadedCheckpointV2, VerifyReport,
-    WorldRepository,
+    CommitRequest, CorruptObject, LoadedCheckpoint, LoadedCheckpointUnified, LoadedCheckpointV2,
+    LoadedSnapshot, VerifyReport, WorldRepository,
 };
 pub use retention::{
     CATALOG_COMMIT_RESERVATION_BASE_BYTES, CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES,
@@ -60,6 +65,7 @@ pub use sidecar::{
     validate_metadata_text, validate_opaque_payload,
 };
 pub use vgs::{
-    ValidatedVgs, VgsCasImportSummary, VgsExportSummary, VgsImportOptions, VgsImportSummary,
-    VgsObject, export_vgs, import_vgs, read_vgs_bytes, read_vgs_file,
+    ValidatedVgs, VgsCasImportSummary, VgsContainerVersion, VgsExportSummary, VgsImportOptions,
+    VgsImportSummary, VgsObject, export_vgs, export_vgs_v2, export_vgs_with_container, import_vgs,
+    read_vgs_bytes, read_vgs_file, read_vgs_v1_bytes, read_vgs_v1_file,
 };

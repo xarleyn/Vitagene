@@ -4,7 +4,9 @@ use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
-use vitagene_protocol::{BranchId, CheckpointId, Digest, ObjectKind, ProtocolError, WorldId};
+use vitagene_protocol::{
+    BranchId, CheckpointId, Digest, MigrationError, ObjectKind, ProtocolError, WorldId,
+};
 
 use crate::catalog::LeaseId;
 
@@ -13,6 +15,22 @@ use crate::catalog::LeaseId;
 pub enum PersistenceError {
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
+
+    #[error(transparent)]
+    Migration(#[from] MigrationError),
+
+    #[error(
+        "unsupported downgrade for checkpoint {checkpoint_id}: schema v{from_schema} -> v{to_schema}: {reason}"
+    )]
+    DowngradeNotSupported {
+        checkpoint_id: CheckpointId,
+        from_schema: u16,
+        to_schema: u16,
+        reason: String,
+    },
+
+    #[error("migration conflict: {0}")]
+    MigrationConflict(String),
 
     #[error("I/O error at {path}: {source}")]
     Io {

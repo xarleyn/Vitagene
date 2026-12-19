@@ -190,7 +190,7 @@ fn reader_rejects_malformed_containers() {
 
     let mut bad_major = valid.clone();
     // Header major lives at offset 8 (two little-endian bytes = 1).
-    bad_major[8] = 2;
+    bad_major[8] = 3;
     assert!(check(&bad_major).is_err());
 
     assert!(check(&valid[..VGS_HEADER_LEN - 1]).is_err());

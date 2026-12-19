@@ -148,6 +148,16 @@ pub struct CommitInput {
     /// Optional wall-clock timestamp override (Unix seconds); defaults to the
     /// current clock when `None`.
     pub created_at: Option<i64>,
+    /// Optional provenance sidecar record committed atomically with the
+    /// checkpoint (used by explicit migrations).
+    pub provenance: Option<CommitProvenance>,
+}
+
+/// Provenance sidecar record committed atomically with a checkpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitProvenance {
+    pub context: crate::sidecar::SidecarContext,
+    pub record: vitagene_protocol::sim_v2::ProvenanceRecordV1,
 }
 
 /// Stable identifier of a catalog lease (opaque lowercase hex string).
@@ -258,7 +268,13 @@ pub struct ImportCheckpointInput {
 pub struct ImportBranchInput {
     pub branch_id: BranchId,
     pub name: String,
+    /// Head/root checkpoint to install under the import head policy.
     pub root_checkpoint: Option<CheckpointId>,
+    /// Whether `fork_checkpoint` / `created_at` come from explicit container
+    /// metadata (v2 `.vgs`) instead of the legacy v1 root-derived fallback.
+    pub preserve_metadata: bool,
+    pub fork_checkpoint: Option<CheckpointId>,
+    pub created_at: Option<i64>,
 }
 
 /// Atomic catalog registration input for `.vgs` import.
@@ -626,6 +642,13 @@ impl Catalog {
                     "INSERT OR IGNORE INTO checkpoint_tags(checkpoint_id, tag) VALUES (?1, ?2)",
                     params![&checkpoint_blob, tag],
                 )?;
+            }
+
+            // 6b. Optional provenance sidecar record, in the same transaction
+            // as the checkpoint commit so failures cannot leave one without
+            // the other.
+            if let Some(provenance) = &input.provenance {
+                crate::sidecar::insert_provenance_tx(&tx, &provenance.context, &provenance.record)?;
             }
 
             // 7. Compare-and-swap branch head.
@@ -1384,6 +1407,10 @@ impl Catalog {
                     branch.name
                 )));
             }
+            let branch_created_at = branch.created_at.unwrap_or(now);
+            if branch_created_at < 0 {
+                return Err(PersistenceError::ValueOutOfRange("branch created_at"));
+            }
             tx.execute(
                 "INSERT INTO branches(id, world_id, name, head_checkpoint, fork_checkpoint, created_at)
                  VALUES (?1, ?2, ?3, NULL, NULL, ?4)",
@@ -1391,7 +1418,7 @@ impl Catalog {
                     branch.branch_id.as_bytes().to_vec(),
                     input.world_id.as_bytes().to_vec(),
                     &branch.name,
-                    now
+                    branch_created_at
                 ],
             )?;
             names_used.insert(branch.name.clone(), branch.branch_id);
@@ -1587,12 +1614,26 @@ impl Catalog {
                 return Err(PersistenceError::CheckpointPruned { id: root });
             }
             if created_branches.contains(&branch.branch_id) {
-                tx.execute(
-                    "UPDATE branches SET head_checkpoint = ?1,
-                        fork_checkpoint = COALESCE(fork_checkpoint, ?1)
-                     WHERE id = ?2",
-                    params![&root_blob, branch.branch_id.as_bytes().to_vec()],
-                )?;
+                if branch.preserve_metadata {
+                    let fork_blob = branch.fork_checkpoint.map(|c| c.as_bytes().to_vec());
+                    if let Some(fork) = branch.fork_checkpoint
+                        && !all_checkpoint_ids.contains(&fork)
+                    {
+                        return Err(PersistenceError::CheckpointNotFound { id: fork });
+                    }
+                    tx.execute(
+                        "UPDATE branches SET head_checkpoint = ?1, fork_checkpoint = ?2
+                         WHERE id = ?3",
+                        params![&root_blob, fork_blob, branch.branch_id.as_bytes().to_vec()],
+                    )?;
+                } else {
+                    tx.execute(
+                        "UPDATE branches SET head_checkpoint = ?1,
+                            fork_checkpoint = COALESCE(fork_checkpoint, ?1)
+                         WHERE id = ?2",
+                        params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                    )?;
+                }
                 continue;
             }
             let existing = existing_branches.get(&branch.branch_id).ok_or_else(|| {
@@ -1601,16 +1642,35 @@ impl Catalog {
                     branch.branch_id
                 ))
             })?;
+            let fork_blob = branch.fork_checkpoint.map(|c| c.as_bytes().to_vec());
+            if branch.preserve_metadata
+                && let Some(fork) = branch.fork_checkpoint
+                && !all_checkpoint_ids.contains(&fork)
+            {
+                return Err(PersistenceError::CheckpointNotFound { id: fork });
+            }
             match input.head_policy {
                 ImportHeadPolicy::NeverOverwrite => {}
                 ImportHeadPolicy::FillEmpty => {
                     if existing.head_checkpoint.is_none() {
-                        let rows = tx.execute(
-                            "UPDATE branches SET head_checkpoint = ?1,
-                                fork_checkpoint = COALESCE(fork_checkpoint, ?1)
-                             WHERE id = ?2 AND head_checkpoint IS NULL",
-                            params![&root_blob, branch.branch_id.as_bytes().to_vec()],
-                        )?;
+                        let rows = if branch.preserve_metadata {
+                            tx.execute(
+                                "UPDATE branches SET head_checkpoint = ?1, fork_checkpoint = ?2
+                                 WHERE id = ?3 AND head_checkpoint IS NULL",
+                                params![
+                                    &root_blob,
+                                    fork_blob,
+                                    branch.branch_id.as_bytes().to_vec()
+                                ],
+                            )?
+                        } else {
+                            tx.execute(
+                                "UPDATE branches SET head_checkpoint = ?1,
+                                    fork_checkpoint = COALESCE(fork_checkpoint, ?1)
+                                 WHERE id = ?2 AND head_checkpoint IS NULL",
+                                params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                            )?
+                        };
                         if rows > 0 {
                             summary.branches_head_updated += 1;
                         }
@@ -1618,10 +1678,22 @@ impl Catalog {
                 }
                 ImportHeadPolicy::ReplaceHead => {
                     if existing.head_checkpoint != Some(root) {
-                        let rows = tx.execute(
-                            "UPDATE branches SET head_checkpoint = ?1 WHERE id = ?2",
-                            params![&root_blob, branch.branch_id.as_bytes().to_vec()],
-                        )?;
+                        let rows = if branch.preserve_metadata {
+                            tx.execute(
+                                "UPDATE branches SET head_checkpoint = ?1, fork_checkpoint = ?2
+                                 WHERE id = ?3",
+                                params![
+                                    &root_blob,
+                                    fork_blob,
+                                    branch.branch_id.as_bytes().to_vec()
+                                ],
+                            )?
+                        } else {
+                            tx.execute(
+                                "UPDATE branches SET head_checkpoint = ?1 WHERE id = ?2",
+                                params![&root_blob, branch.branch_id.as_bytes().to_vec()],
+                            )?
+                        };
                         if rows > 0 {
                             summary.branches_head_updated += 1;
                         }

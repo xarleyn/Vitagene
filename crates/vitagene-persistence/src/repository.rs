@@ -24,8 +24,8 @@ use crate::cas::{
     StoredHeader,
 };
 use crate::catalog::{
-    CATALOG_FILENAME, Catalog, CheckpointStatus, CommitInput, ObjectRecord, validate_branch_name,
-    validate_tag,
+    CATALOG_FILENAME, Catalog, CheckpointStatus, CommitInput, CommitProvenance, ObjectRecord,
+    validate_branch_name, validate_tag,
 };
 use crate::error::PersistenceError;
 use crate::retention::{RepoLimits, enforce_hard_quota_after_write};
@@ -170,6 +170,46 @@ pub struct LoadedCheckpointV2 {
     pub manifest: ManifestV1,
     pub snapshot: WorldSnapshotV2,
     pub skipped_optional_sections: Vec<SectionDescriptorV1>,
+}
+
+/// Snapshot payload selected by the manifest's explicit snapshot schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadedSnapshot {
+    V1(Box<WorldSnapshot>),
+    V2(Box<WorldSnapshotV2>),
+}
+
+/// Result of the unified reader that dispatches solely on
+/// `ManifestV1.snapshot_schema_version` (no try-both fallback).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedCheckpointUnified {
+    pub id: CheckpointId,
+    pub manifest: ManifestV1,
+    pub snapshot: LoadedSnapshot,
+    pub skipped_optional_sections: Vec<SectionDescriptorV1>,
+}
+
+impl LoadedCheckpointUnified {
+    pub fn schema_version(&self) -> u16 {
+        match &self.snapshot {
+            LoadedSnapshot::V1(_) => V1_SCHEMA_VERSION,
+            LoadedSnapshot::V2(_) => V2_SCHEMA_VERSION,
+        }
+    }
+
+    pub fn as_v1(&self) -> Option<&WorldSnapshot> {
+        match &self.snapshot {
+            LoadedSnapshot::V1(snapshot) => Some(snapshot.as_ref()),
+            LoadedSnapshot::V2(_) => None,
+        }
+    }
+
+    pub fn as_v2(&self) -> Option<&WorldSnapshotV2> {
+        match &self.snapshot {
+            LoadedSnapshot::V1(_) => None,
+            LoadedSnapshot::V2(snapshot) => Some(snapshot.as_ref()),
+        }
+    }
 }
 
 fn validate_commit_request_metadata(request: &CommitRequest) -> Result<(), PersistenceError> {
@@ -376,6 +416,7 @@ impl WorldRepository {
             manifest,
             request,
             VersionRegistry::V1,
+            None,
         )
     }
 
@@ -412,11 +453,12 @@ impl WorldRepository {
             manifest,
             request,
             VersionRegistry::V2,
+            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn commit_sections(
+    pub(crate) fn commit_sections(
         &self,
         world_id: WorldId,
         world_config_version: u16,
@@ -425,6 +467,7 @@ impl WorldRepository {
         manifest: ManifestV1,
         request: CommitRequest,
         registry: VersionRegistry,
+        provenance: Option<CommitProvenance>,
     ) -> Result<CheckpointId, PersistenceError> {
         let _writer = self.writer_guard()?;
         let compression_level = request.resolved_compression_level();
@@ -532,6 +575,7 @@ impl WorldRepository {
             tags: request.tags.clone(),
             objects: object_records,
             created_at: request.created_at,
+            provenance,
         };
         if let Err(err) = self.catalog.commit(&input) {
             rollback_created_objects(self, &created_objects);
@@ -545,29 +589,10 @@ impl WorldRepository {
         Ok(self.load_checkpoint_detailed(id)?.snapshot)
     }
 
-    /// Load a checkpoint with its manifest and list of skipped optional
-    /// sections. On any validation failure an error is returned and no
-    /// repository state is changed.
-    pub fn load_checkpoint_detailed(
+    fn load_v1_sections(
         &self,
-        id: CheckpointId,
-    ) -> Result<LoadedCheckpoint, PersistenceError> {
-        let row = self
-            .catalog
-            .checkpoint_row(id)?
-            .ok_or(PersistenceError::CheckpointNotFound { id })?;
-        if row.status != CheckpointStatus::Committed {
-            return Err(PersistenceError::CheckpointPruned { id });
-        }
-        let manifest = self.read_manifest_object(id)?;
-        self.check_manifest_against_row(&manifest, &row)?;
-        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
-            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
-                manifest.snapshot_schema_version,
-            )
-            .into());
-        }
-
+        manifest: &ManifestV1,
+    ) -> Result<(WorldSnapshot, Vec<SectionDescriptorV1>), PersistenceError> {
         let mut payloads: BTreeMap<(u16, Vec<u8>), Vec<u8>> = BTreeMap::new();
         let mut skipped = Vec::new();
         for desc in &manifest.sections {
@@ -599,45 +624,14 @@ impl WorldRepository {
                 .get_checked(&desc.object_digest, kind, desc.schema_version)?;
             payloads.insert((desc.kind, desc.logical_key.clone()), object.payload);
         }
-
-        let snapshot = WorldSnapshot::from_manifest_sections(&manifest, &payloads)?;
-        Ok(LoadedCheckpoint {
-            id,
-            manifest,
-            snapshot,
-            skipped_optional_sections: skipped,
-        })
+        let snapshot = WorldSnapshot::from_manifest_sections(manifest, &payloads)?;
+        Ok((snapshot, skipped))
     }
 
-    /// Load and fully verify a v2 checkpoint snapshot.
-    pub fn load_checkpoint_v2(
+    fn load_v2_sections(
         &self,
-        id: CheckpointId,
-    ) -> Result<WorldSnapshotV2, PersistenceError> {
-        Ok(self.load_checkpoint_v2_detailed(id)?.snapshot)
-    }
-
-    /// Load a v2 checkpoint with manifest and skipped optional sections.
-    pub fn load_checkpoint_v2_detailed(
-        &self,
-        id: CheckpointId,
-    ) -> Result<LoadedCheckpointV2, PersistenceError> {
-        let row = self
-            .catalog
-            .checkpoint_row(id)?
-            .ok_or(PersistenceError::CheckpointNotFound { id })?;
-        if row.status != CheckpointStatus::Committed {
-            return Err(PersistenceError::CheckpointPruned { id });
-        }
-        let manifest = self.read_manifest_object(id)?;
-        self.check_manifest_against_row(&manifest, &row)?;
-        if manifest.snapshot_schema_version != V2_SCHEMA_VERSION {
-            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
-                manifest.snapshot_schema_version,
-            )
-            .into());
-        }
-
+        manifest: &ManifestV1,
+    ) -> Result<(WorldSnapshotV2, Vec<SectionDescriptorV1>), PersistenceError> {
         let mut payloads: BTreeMap<(u16, Vec<u8>), Vec<u8>> = BTreeMap::new();
         let mut skipped = Vec::new();
         for desc in &manifest.sections {
@@ -680,14 +674,116 @@ impl WorldRepository {
                 .get_checked(&desc.object_digest, kind, desc.schema_version)?;
             payloads.insert((desc.kind, desc.logical_key.clone()), object.payload);
         }
+        let snapshot = WorldSnapshotV2::from_manifest_sections(manifest, &payloads)?;
+        Ok((snapshot, skipped))
+    }
 
-        let snapshot = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads)?;
+    /// Load a checkpoint with its manifest and list of skipped optional
+    /// sections. On any validation failure an error is returned and no
+    /// repository state is changed.
+    pub fn load_checkpoint_detailed(
+        &self,
+        id: CheckpointId,
+    ) -> Result<LoadedCheckpoint, PersistenceError> {
+        let row = self
+            .catalog
+            .checkpoint_row(id)?
+            .ok_or(PersistenceError::CheckpointNotFound { id })?;
+        if row.status != CheckpointStatus::Committed {
+            return Err(PersistenceError::CheckpointPruned { id });
+        }
+        let manifest = self.read_manifest_object(id)?;
+        self.check_manifest_against_row(&manifest, &row)?;
+        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
+            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
+                manifest.snapshot_schema_version,
+            )
+            .into());
+        }
+        let (snapshot, skipped_optional_sections) = self.load_v1_sections(&manifest)?;
+        Ok(LoadedCheckpoint {
+            id,
+            manifest,
+            snapshot,
+            skipped_optional_sections,
+        })
+    }
+
+    /// Load and fully verify a v2 checkpoint snapshot.
+    pub fn load_checkpoint_v2(
+        &self,
+        id: CheckpointId,
+    ) -> Result<WorldSnapshotV2, PersistenceError> {
+        Ok(self.load_checkpoint_v2_detailed(id)?.snapshot)
+    }
+
+    /// Load a v2 checkpoint with manifest and skipped optional sections.
+    pub fn load_checkpoint_v2_detailed(
+        &self,
+        id: CheckpointId,
+    ) -> Result<LoadedCheckpointV2, PersistenceError> {
+        let row = self
+            .catalog
+            .checkpoint_row(id)?
+            .ok_or(PersistenceError::CheckpointNotFound { id })?;
+        if row.status != CheckpointStatus::Committed {
+            return Err(PersistenceError::CheckpointPruned { id });
+        }
+        let manifest = self.read_manifest_object(id)?;
+        self.check_manifest_against_row(&manifest, &row)?;
+        if manifest.snapshot_schema_version != V2_SCHEMA_VERSION {
+            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
+                manifest.snapshot_schema_version,
+            )
+            .into());
+        }
+        let (snapshot, skipped_optional_sections) = self.load_v2_sections(&manifest)?;
         Ok(LoadedCheckpointV2 {
             id,
             manifest,
             snapshot,
-            skipped_optional_sections: skipped,
+            skipped_optional_sections,
         })
+    }
+
+    /// Unified reader: selects the snapshot decoder exclusively from
+    /// `ManifestV1.snapshot_schema_version` (v1 or v2). Unknown/future schema
+    /// versions are rejected explicitly before any section payload is read;
+    /// there is no "try v1 then v2" heuristic.
+    pub fn load_checkpoint_unified(
+        &self,
+        id: CheckpointId,
+    ) -> Result<LoadedCheckpointUnified, PersistenceError> {
+        let row = self
+            .catalog
+            .checkpoint_row(id)?
+            .ok_or(PersistenceError::CheckpointNotFound { id })?;
+        if row.status != CheckpointStatus::Committed {
+            return Err(PersistenceError::CheckpointPruned { id });
+        }
+        let manifest = self.read_manifest_object(id)?;
+        self.check_manifest_against_row(&manifest, &row)?;
+        match manifest.snapshot_schema_version {
+            V1_SCHEMA_VERSION => {
+                let (snapshot, skipped_optional_sections) = self.load_v1_sections(&manifest)?;
+                Ok(LoadedCheckpointUnified {
+                    id,
+                    manifest,
+                    snapshot: LoadedSnapshot::V1(Box::new(snapshot)),
+                    skipped_optional_sections,
+                })
+            }
+            V2_SCHEMA_VERSION => {
+                let (snapshot, skipped_optional_sections) = self.load_v2_sections(&manifest)?;
+                Ok(LoadedCheckpointUnified {
+                    id,
+                    manifest,
+                    snapshot: LoadedSnapshot::V2(Box::new(snapshot)),
+                    skipped_optional_sections,
+                })
+            }
+            other => Err(ProtocolError::UnsupportedSnapshotSchemaVersion(other).into()),
+        }
     }
 
     /// Load and verify a checkpoint manifest.

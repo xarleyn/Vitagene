@@ -23,12 +23,13 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use vitagene_protocol::registry::DEFAULT_ZSTD_WINDOW_LOG_MAX;
 use vitagene_protocol::vgs::{
-    VGIX_VERSION_V1, VGS_FOOTER_LEN, VGS_HEADER_LEN, VgsFooter, VgsHeader, VgsIndex, VgsIndexEntry,
-    VgsLimits,
+    VGIX_VERSION_V1, VGS_FOOTER_LEN, VGS_HEADER_LEN, VGS_MAJOR_V1, VGS_MAJOR_V2, VgsBranchMetadata,
+    VgsFooter, VgsHeader, VgsIndex, VgsIndexEntry, VgsIndexV2, VgsLimits,
 };
 use vitagene_protocol::{
     BranchId, CheckpointId, Digest, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1,
-    V1_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, WorldId, WorldSnapshot,
+    V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, WorldId, WorldSnapshot,
+    WorldSnapshotV2,
 };
 
 use crate::cas::{CasLimits, CasStore, DEFAULT_MANUAL_COMPRESSION_LEVEL, decode_vgo_bytes};
@@ -134,12 +135,25 @@ pub struct VgsObject {
     pub payload: Vec<u8>,
 }
 
+/// Portable container generation for export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VgsContainerVersion {
+    /// Legacy v1 container (major 1, VGIX v1, v1 snapshots only; frozen bytes).
+    #[default]
+    V1,
+    /// Portable v2 container (major 2, VGIX v2 with branch metadata; v1/v2
+    /// snapshot roots selected by manifest `snapshot_schema_version`).
+    V2,
+}
+
 /// Fully validated portable container contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedVgs {
     pub header: VgsHeader,
     pub roots: Vec<Digest>,
     pub entries: Vec<VgsIndexEntry>,
+    /// Branch metadata (empty for v1 containers; sorted for v2 containers).
+    pub branches: Vec<VgsBranchMetadata>,
     pub objects: BTreeMap<Digest, VgsObject>,
     pub container_bytes: u64,
 }
@@ -194,7 +208,7 @@ impl ValidatedVgs {
     ) -> Result<VgsCasImportSummary, PersistenceError> {
         let mut created = 0usize;
         for object in self.objects.values() {
-            let outcome = cas.put_raw(
+            let outcome = cas.put_raw_v2(
                 object.kind,
                 object.schema_version,
                 &object.payload,
@@ -219,13 +233,23 @@ impl ValidatedVgs {
 }
 
 impl WorldRepository {
-    /// Export the closure of `checkpoint_ids` to a portable `.vgs` file.
+    /// Export the closure of `checkpoint_ids` to a portable `.vgs` v1 file.
     pub fn export_vgs(
         &self,
         checkpoint_ids: &[CheckpointId],
         output: impl AsRef<Path>,
     ) -> Result<VgsExportSummary, PersistenceError> {
         export_vgs(self, checkpoint_ids, output.as_ref(), &VgsLimits::default())
+    }
+
+    /// Export the closure of `checkpoint_ids` to a portable `.vgs` v2 file
+    /// (major 2, branch metadata, v1/v2 snapshot roots).
+    pub fn export_vgs_v2(
+        &self,
+        checkpoint_ids: &[CheckpointId],
+        output: impl AsRef<Path>,
+    ) -> Result<VgsExportSummary, PersistenceError> {
+        export_vgs_v2(self, checkpoint_ids, output.as_ref(), &VgsLimits::default())
     }
 
     /// Read/validate a `.vgs` file and import it into this repository.
@@ -280,8 +304,8 @@ impl WorldRepository {
         }
         let world_config_version = manifests
             .values()
-            .next()
             .map(|manifest| manifest.snapshot_schema_version)
+            .max()
             .unwrap_or(V1_SCHEMA_VERSION);
 
         let _writer = self.writer_guard()?;
@@ -291,7 +315,7 @@ impl WorldRepository {
         let mut created_objects: Vec<Digest> = Vec::new();
         let mut records: BTreeMap<Digest, ObjectRecord> = BTreeMap::new();
         for object in validated.objects.values() {
-            let outcome = match self.cas.put_raw(
+            let outcome = match self.cas.put_raw_v2(
                 object.kind,
                 object.schema_version,
                 &object.payload,
@@ -343,33 +367,69 @@ impl WorldRepository {
                 .push((*id, manifest.tick));
         }
 
+        let metadata_by_branch: BTreeMap<BranchId, &VgsBranchMetadata> = validated
+            .branches
+            .iter()
+            .map(|branch| (branch.branch_id, branch))
+            .collect();
+        let root_set: BTreeSet<CheckpointId> = manifests.keys().copied().collect();
         let mut branches_input: Vec<ImportBranchInput> = Vec::new();
-        let mut root_heads: BTreeMap<BranchId, CheckpointId> = BTreeMap::new();
         for (branch_id, mut roots) in by_branch {
             roots.sort_by_key(|(id, tick)| (*tick, *id));
-            let (root_id, _) = roots.last().copied().ok_or_else(|| {
+            let (derived_head, _) = roots.last().copied().ok_or_else(|| {
                 PersistenceError::InvalidCatalogData(format!(
                     "branch {branch_id} has no root checkpoint"
                 ))
             })?;
-            let name = if let Some(existing) = existing_branches.iter().find(|b| b.id == branch_id)
-            {
-                existing.name.clone()
-            } else {
-                let base = format!("imported-{}", branch_id.to_hex());
-                let mut candidate = base.clone();
-                let mut suffix = 2u32;
-                while existing_branch_names.contains(&candidate) {
-                    candidate = format!("{base}-{suffix}");
-                    suffix += 1;
+            let existing_name = existing_branches
+                .iter()
+                .find(|b| b.id == branch_id)
+                .map(|b| b.name.clone());
+            let metadata = metadata_by_branch.get(&branch_id).copied();
+            let name = match (&existing_name, metadata) {
+                (Some(existing), _) => existing.clone(),
+                (None, Some(meta)) => meta.name.clone(),
+                (None, None) => {
+                    let base = format!("imported-{}", branch_id.to_hex());
+                    let mut candidate = base.clone();
+                    let mut suffix = 2u32;
+                    while existing_branch_names.contains(&candidate) {
+                        candidate = format!("{base}-{suffix}");
+                        suffix += 1;
+                    }
+                    candidate
                 }
-                candidate
             };
-            root_heads.insert(branch_id, root_id);
+            let (root_id, preserve_metadata, fork_checkpoint, created_at) = match metadata {
+                Some(meta) => {
+                    let head = meta.head_checkpoint.unwrap_or(derived_head);
+                    if !root_set.contains(&head) {
+                        rollback_created_objects(self, &created_objects);
+                        return Err(ProtocolError::InvalidVgs(format!(
+                            "branch metadata {branch_id} head {head} is not a root checkpoint"
+                        ))
+                        .into());
+                    }
+                    if let Some(fork) = meta.fork_checkpoint
+                        && !root_set.contains(&fork)
+                    {
+                        rollback_created_objects(self, &created_objects);
+                        return Err(ProtocolError::InvalidVgs(format!(
+                            "branch metadata {branch_id} fork {fork} is not a root checkpoint"
+                        ))
+                        .into());
+                    }
+                    (head, true, meta.fork_checkpoint, Some(meta.created_at))
+                }
+                None => (derived_head, false, None, None),
+            };
             branches_input.push(ImportBranchInput {
                 branch_id,
                 name,
                 root_checkpoint: Some(root_id),
+                preserve_metadata,
+                fork_checkpoint,
+                created_at,
             });
         }
         branches_input.sort_by_key(|branch| branch.branch_id);
@@ -449,12 +509,47 @@ pub fn import_vgs(
     repo.import_vgs(path, options)
 }
 
-/// Export selected checkpoint roots and their transitive object closure.
+/// Export selected checkpoint roots and their transitive object closure as a
+/// portable `.vgs` v1 container.
 pub fn export_vgs(
     repo: &WorldRepository,
     checkpoint_ids: &[CheckpointId],
     output: &Path,
     limits: &VgsLimits,
+) -> Result<VgsExportSummary, PersistenceError> {
+    export_vgs_with_container(
+        repo,
+        checkpoint_ids,
+        output,
+        limits,
+        VgsContainerVersion::V1,
+    )
+}
+
+/// Export selected checkpoint roots and their transitive object closure as a
+/// portable `.vgs` v2 container (major 2, branch metadata, v1/v2 roots).
+pub fn export_vgs_v2(
+    repo: &WorldRepository,
+    checkpoint_ids: &[CheckpointId],
+    output: &Path,
+    limits: &VgsLimits,
+) -> Result<VgsExportSummary, PersistenceError> {
+    export_vgs_with_container(
+        repo,
+        checkpoint_ids,
+        output,
+        limits,
+        VgsContainerVersion::V2,
+    )
+}
+
+/// Export with an explicit container generation.
+pub fn export_vgs_with_container(
+    repo: &WorldRepository,
+    checkpoint_ids: &[CheckpointId],
+    output: &Path,
+    limits: &VgsLimits,
+    container: VgsContainerVersion,
 ) -> Result<VgsExportSummary, PersistenceError> {
     if checkpoint_ids.is_empty() {
         return Err(PersistenceError::InvalidRequest(
@@ -465,19 +560,31 @@ pub fn export_vgs(
     for id in checkpoint_ids {
         roots.insert(*id);
     }
+    let mut manifests_by_root: BTreeMap<CheckpointId, ManifestV1> = BTreeMap::new();
     let mut digests: BTreeSet<Digest> = BTreeSet::new();
     for id in &roots {
         let manifest = repo.load_manifest(*id)?;
-        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
-            return Err(PersistenceError::InvalidRequest(format!(
-                ".vgs container v1 export supports v1 snapshots only (checkpoint {id} is schema v{})",
-                manifest.snapshot_schema_version
-            )));
+        match manifest.snapshot_schema_version {
+            V1_SCHEMA_VERSION => {}
+            V2_SCHEMA_VERSION => {
+                if container == VgsContainerVersion::V1 {
+                    return Err(PersistenceError::DowngradeNotSupported {
+                        checkpoint_id: *id,
+                        from_schema: V2_SCHEMA_VERSION,
+                        to_schema: V1_SCHEMA_VERSION,
+                        reason: ".vgs container v1 supports v1 snapshots only".to_owned(),
+                    });
+                }
+            }
+            other => {
+                return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(other).into());
+            }
         }
         digests.insert(id.to_digest());
         for desc in &manifest.sections {
             digests.insert(desc.object_digest);
         }
+        manifests_by_root.insert(*id, manifest);
     }
 
     let mut records: Vec<(Digest, Vec<u8>)> = Vec::with_capacity(digests.len());
@@ -499,7 +606,11 @@ pub fn export_vgs(
         records.push((*digest, raw));
     }
 
-    let header_bytes = VgsHeader::v1().encode()?;
+    let header_bytes = match container {
+        VgsContainerVersion::V1 => VgsHeader::v1(),
+        VgsContainerVersion::V2 => VgsHeader::v2(),
+    }
+    .encode()?;
     let mut header_buf = [0u8; VGS_HEADER_LEN];
     header_buf.copy_from_slice(&header_bytes);
 
@@ -536,12 +647,48 @@ pub fn export_vgs(
             .ok_or(PersistenceError::ValueOutOfRange("vgs offset"))?;
     }
     let index_offset = offset;
-    let index = VgsIndex {
-        version: VGIX_VERSION_V1,
-        roots: roots.iter().map(|id| id.to_digest()).collect(),
-        entries,
+
+    let branches = if container == VgsContainerVersion::V2 {
+        let mut branch_ids: BTreeSet<BranchId> = BTreeSet::new();
+        for id in &roots {
+            if let Some(manifest) = manifests_by_root.get(id) {
+                branch_ids.insert(manifest.branch_id);
+            }
+        }
+        let catalog_branches = repo.list_branches()?;
+        let mut metadata = Vec::new();
+        for branch_id in branch_ids {
+            if let Some(row) = catalog_branches.iter().find(|b| b.id == branch_id) {
+                let head = row.head_checkpoint.filter(|head| roots.contains(head));
+                let fork = row.fork_checkpoint.filter(|fork| roots.contains(fork));
+                metadata.push(VgsBranchMetadata {
+                    branch_id,
+                    name: row.name.clone(),
+                    head_checkpoint: head,
+                    fork_checkpoint: fork,
+                    created_at: row.created_at.max(0),
+                });
+            }
+        }
+        metadata
+    } else {
+        Vec::new()
     };
-    let index_bytes = index.encode(limits)?;
+
+    let index_bytes = match container {
+        VgsContainerVersion::V1 => VgsIndex {
+            version: VGIX_VERSION_V1,
+            roots: roots.iter().map(|id| id.to_digest()).collect(),
+            entries,
+        }
+        .encode(limits)?,
+        VgsContainerVersion::V2 => VgsIndexV2 {
+            roots: roots.iter().map(|id| id.to_digest()).collect(),
+            entries,
+            branches,
+        }
+        .encode(limits)?,
+    };
     let index_length = index_bytes.len() as u64;
     let index_digest = Digest::from_bytes(*blake3::hash(&index_bytes).as_bytes());
     let total_bytes = index_offset
@@ -615,10 +762,35 @@ pub fn read_vgs_file(
         file,
         len: metadata.len(),
     };
-    validate_vgs_source(&mut source, limits)
+    validate_vgs_source(&mut source, limits, VgsReadMode::Unified)
 }
 
-/// Validate a `.vgs` container from raw bytes.
+/// Strict v1-only `.vgs` reader: accepts major 1 containers only and rejects
+/// v2 containers (and v2 snapshot roots) without partial loading.
+pub fn read_vgs_v1_file(
+    path: impl AsRef<Path>,
+    limits: &VgsLimits,
+) -> Result<ValidatedVgs, PersistenceError> {
+    let path = path.as_ref();
+    let file = fs::File::open(path).map_err(|e| PersistenceError::io(path, e))?;
+    let metadata = file.metadata().map_err(|e| PersistenceError::io(path, e))?;
+    if metadata.len() > limits.max_container_bytes {
+        return Err(PersistenceError::SizeLimitExceeded {
+            context: ".vgs container file",
+            actual: metadata.len(),
+            limit: limits.max_container_bytes,
+        });
+    }
+    let mut source = FileSource {
+        path: path.to_path_buf(),
+        file,
+        len: metadata.len(),
+    };
+    validate_vgs_source(&mut source, limits, VgsReadMode::V1Only)
+}
+
+/// Validate a `.vgs` container from raw bytes (unified reader chooses major
+/// 1 or major 2 by the explicit header, never by trying both layouts).
 pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, PersistenceError> {
     let file_len = bytes.len() as u64;
     if file_len > limits.max_container_bytes {
@@ -629,7 +801,24 @@ pub fn read_vgs_bytes(bytes: &[u8], limits: &VgsLimits) -> Result<ValidatedVgs, 
         });
     }
     let mut source = SliceSource { bytes };
-    validate_vgs_source(&mut source, limits)
+    validate_vgs_source(&mut source, limits, VgsReadMode::Unified)
+}
+
+/// Strict v1-only `.vgs` bytes reader.
+pub fn read_vgs_v1_bytes(
+    bytes: &[u8],
+    limits: &VgsLimits,
+) -> Result<ValidatedVgs, PersistenceError> {
+    let file_len = bytes.len() as u64;
+    if file_len > limits.max_container_bytes {
+        return Err(PersistenceError::SizeLimitExceeded {
+            context: ".vgs container bytes",
+            actual: file_len,
+            limit: limits.max_container_bytes,
+        });
+    }
+    let mut source = SliceSource { bytes };
+    validate_vgs_source(&mut source, limits, VgsReadMode::V1Only)
 }
 
 trait VgsSource {
@@ -702,9 +891,18 @@ impl VgsSource for FileSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VgsReadMode {
+    /// Select major 1 / major 2 and snapshot schema from explicit fields.
+    Unified,
+    /// Strict v1 reader: reject major 2 and any non-v1 snapshot root.
+    V1Only,
+}
+
 fn validate_vgs_source<S: VgsSource>(
     source: &mut S,
     limits: &VgsLimits,
+    mode: VgsReadMode,
 ) -> Result<ValidatedVgs, PersistenceError> {
     let file_len = source.len();
     if file_len < (VGS_HEADER_LEN + VGS_FOOTER_LEN) as u64 {
@@ -714,6 +912,13 @@ fn validate_vgs_source<S: VgsSource>(
     }
     let header_bytes = source.read_range(0, VGS_HEADER_LEN as u64)?;
     let header = VgsHeader::decode(&header_bytes)?;
+    if mode == VgsReadMode::V1Only && header.major != VGS_MAJOR_V1 {
+        return Err(ProtocolError::InvalidVgs(format!(
+            "unsupported .vgs major version {}",
+            header.major
+        ))
+        .into());
+    }
     let footer_bytes =
         source.read_range(file_len - VGS_FOOTER_LEN as u64, VGS_FOOTER_LEN as u64)?;
     let footer = VgsFooter::decode(&footer_bytes)?;
@@ -746,16 +951,31 @@ fn validate_vgs_source<S: VgsSource>(
         ))
         .into());
     }
-    let index = VgsIndex::decode(&index_bytes, limits)?;
-    if index.roots.is_empty() {
+    let (roots, entries, branches) = match header.major {
+        VGS_MAJOR_V1 => {
+            let index = VgsIndex::decode(&index_bytes, limits)?;
+            (index.roots, index.entries, Vec::new())
+        }
+        VGS_MAJOR_V2 => {
+            let index = VgsIndexV2::decode(&index_bytes, limits)?;
+            (index.roots, index.entries, index.branches)
+        }
+        other => {
+            return Err(ProtocolError::InvalidVgs(format!(
+                "unsupported .vgs major version {other}"
+            ))
+            .into());
+        }
+    };
+    if roots.is_empty() {
         return Err(ProtocolError::InvalidVgs("VGIX contains no roots".to_owned()).into());
     }
 
     // Bounds and non-overlap of record ranges.
     let max_record_bytes =
         (VGO_HEADER_LEN as u64).saturating_add(limits.object.max_compressed_bytes);
-    let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(index.entries.len());
-    for entry in &index.entries {
+    let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(entries.len());
+    for entry in &entries {
         if entry.record_length < VGO_HEADER_LEN as u64 {
             return Err(ProtocolError::InvalidVgs(format!(
                 "record for {} shorter than .vgo header",
@@ -801,7 +1021,7 @@ fn validate_vgs_source<S: VgsSource>(
     };
     let mut objects: BTreeMap<Digest, VgsObject> = BTreeMap::new();
     let mut total_decompressed = 0u64;
-    for entry in &index.entries {
+    for entry in &entries {
         let record = source.read_range(entry.offset, entry.record_length)?;
         let object = decode_vgo_bytes(&record, &entry.digest, &cas_limits)?;
         if object.stored_bytes != entry.record_length {
@@ -834,12 +1054,12 @@ fn validate_vgs_source<S: VgsSource>(
         );
     }
 
-    // Root manifest and dependency closure validation.
+    // Root manifest and dependency closure validation. The snapshot decoder is
+    // selected solely by the manifest's explicit snapshot_schema_version.
     let payloads_for = |manifest: &ManifestV1| -> BTreeMap<(u16, Vec<u8>), Vec<u8>> {
         let mut payloads = BTreeMap::new();
         for desc in &manifest.sections {
-            if let Ok(kind) = desc.object_kind()
-                && VersionRegistry::V1.is_supported(kind, desc.schema_version)
+            if let Ok(_kind) = desc.object_kind()
                 && let Some(dep) = objects.get(&desc.object_digest)
             {
                 payloads.insert((desc.kind, desc.logical_key.clone()), dep.payload.clone());
@@ -848,7 +1068,8 @@ fn validate_vgs_source<S: VgsSource>(
         payloads
     };
 
-    for root in &index.roots {
+    let mut root_manifests: BTreeMap<Digest, ManifestV1> = BTreeMap::new();
+    for root in &roots {
         let root_obj = objects.get(root).ok_or_else(|| {
             ProtocolError::InvalidVgs(format!("missing root manifest object {root}"))
         })?;
@@ -860,34 +1081,107 @@ fn validate_vgs_source<S: VgsSource>(
             .into());
         }
         let manifest = ManifestV1::decode_payload(&root_obj.payload)?;
-        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
-            return Err(ProtocolError::InvalidVgs(format!(
-                "root manifest {root} uses snapshot schema v{}; .vgs container v1 supports v1 only",
-                manifest.snapshot_schema_version
-            ))
-            .into());
-        }
         if manifest.checkpoint_id()? != CheckpointId::from_digest(*root) {
             return Err(
                 ProtocolError::InvalidVgs(format!("root manifest {root} digest mismatch")).into(),
             );
         }
         manifest.verify_state_hash()?;
-        validate_section_dependencies(&manifest, &objects)?;
-        let payloads = payloads_for(&manifest);
-        let snapshot = WorldSnapshot::from_manifest_sections(&manifest, &payloads)?;
-        if snapshot.state_hash()? != manifest.state_hash {
-            return Err(ProtocolError::InvalidVgs(format!(
-                "root manifest {root} state hash mismatch after decoding"
-            ))
-            .into());
+        match manifest.snapshot_schema_version {
+            V1_SCHEMA_VERSION => {
+                validate_section_dependencies(
+                    &manifest,
+                    &objects,
+                    VersionRegistry::V1,
+                    Some(V1_SCHEMA_VERSION),
+                )?;
+                let payloads = payloads_for(&manifest);
+                let snapshot = WorldSnapshot::from_manifest_sections(&manifest, &payloads)?;
+                if snapshot.state_hash()? != manifest.state_hash {
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "root manifest {root} state hash mismatch after decoding"
+                    ))
+                    .into());
+                }
+            }
+            V2_SCHEMA_VERSION => {
+                if header.major == VGS_MAJOR_V1 {
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "root manifest {root} uses snapshot schema v2; .vgs container v1 supports v1 only"
+                    ))
+                    .into());
+                }
+                validate_section_dependencies(
+                    &manifest,
+                    &objects,
+                    VersionRegistry::V2,
+                    Some(V2_SCHEMA_VERSION),
+                )?;
+                let payloads = payloads_for(&manifest);
+                let snapshot = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads)?;
+                if snapshot.state_hash()? != manifest.state_hash {
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "root manifest {root} state hash mismatch after decoding"
+                    ))
+                    .into());
+                }
+            }
+            other => {
+                return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(other).into());
+            }
+        }
+        root_manifests.insert(*root, manifest);
+    }
+
+    if header.major == VGS_MAJOR_V2 {
+        let root_ids: BTreeSet<Digest> = roots.iter().copied().collect();
+        for branch in &branches {
+            if !root_manifests
+                .values()
+                .any(|manifest| manifest.branch_id == branch.branch_id)
+            {
+                return Err(ProtocolError::InvalidVgs(format!(
+                    "branch metadata {} has no root manifest in the container",
+                    branch.branch_id
+                ))
+                .into());
+            }
+            if let Some(head) = branch.head_checkpoint {
+                let head_digest = head.to_digest();
+                if !root_ids.contains(&head_digest) {
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "branch metadata {} head {} is not a root",
+                        branch.branch_id, head
+                    ))
+                    .into());
+                }
+                if let Some(manifest) = root_manifests.get(&head_digest)
+                    && manifest.branch_id != branch.branch_id
+                {
+                    return Err(ProtocolError::InvalidVgs(format!(
+                        "branch metadata {} head {} belongs to branch {}",
+                        branch.branch_id, head, manifest.branch_id
+                    ))
+                    .into());
+                }
+            }
+            if let Some(fork) = branch.fork_checkpoint
+                && !root_ids.contains(&fork.to_digest())
+            {
+                return Err(ProtocolError::InvalidVgs(format!(
+                    "branch metadata {} fork {} is not a root",
+                    branch.branch_id, fork
+                ))
+                .into());
+            }
         }
     }
 
     Ok(ValidatedVgs {
         header,
-        roots: index.roots,
-        entries: index.entries,
+        roots,
+        entries,
+        branches,
         objects,
         container_bytes: file_len,
     })
@@ -896,9 +1190,11 @@ fn validate_vgs_source<S: VgsSource>(
 fn validate_section_dependencies(
     manifest: &ManifestV1,
     objects: &BTreeMap<Digest, VgsObject>,
+    registry: VersionRegistry,
+    required_schema_version: Option<u16>,
 ) -> Result<(), PersistenceError> {
     for desc in &manifest.sections {
-        validate_one_dependency(desc, objects)?;
+        validate_one_dependency(desc, objects, registry, required_schema_version)?;
     }
     Ok(())
 }
@@ -906,6 +1202,8 @@ fn validate_section_dependencies(
 fn validate_one_dependency(
     desc: &SectionDescriptorV1,
     objects: &BTreeMap<Digest, VgsObject>,
+    registry: VersionRegistry,
+    required_schema_version: Option<u16>,
 ) -> Result<(), PersistenceError> {
     let kind = match desc.object_kind() {
         Ok(kind) => kind,
@@ -922,9 +1220,21 @@ fn validate_one_dependency(
         )
         .into());
     }
-    if let Err(err) = VersionRegistry::V1.check(kind, desc.schema_version) {
+    if let Err(err) = registry.check(kind, desc.schema_version) {
         if desc.required {
             return Err(err.into());
+        }
+        return Ok(());
+    }
+    if let Some(expected) = required_schema_version
+        && desc.schema_version != expected
+    {
+        if desc.required {
+            return Err(ProtocolError::UnsupportedSchemaVersion {
+                kind,
+                version: desc.schema_version,
+            }
+            .into());
         }
         return Ok(());
     }

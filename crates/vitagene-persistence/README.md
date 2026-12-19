@@ -112,6 +112,39 @@ crash-injection тесты, perf-пример); живая интеграция 
   hash, размеры в каталоге), списки missing/corrupt/issues. `verify(quick/full)`
   сохраняет прежнюю сигнатуру/семантику и пропускает pruned checkpoint-ы.
 
+### Save format v2: unified reader, миграция v1→v2, downgrade refusal и `.vgs` v2
+
+- **Unified reader:** `WorldRepository::load_checkpoint_unified` выбирает
+  декодер исключительно по `ManifestV1.snapshot_schema_version` (v1 или v2) и
+  возвращает `LoadedCheckpointUnified`/`LoadedSnapshot`; неизвестная/будущая
+  версия отклоняется `UnsupportedSnapshotSchemaVersion` без частичной загрузки
+  и без «попробовать оба формата».
+- **Явная миграция:** `WorldRepository::migrate_v1_to_v2(&MigrationV1ToV2Request)`
+  → `MigrationResultV1ToV2` (план `MigrationPlanV1ToV2`). Поддерживает dry-run,
+  staging через CAS commit barrier, pin/tag политику только для нового
+  checkpoint-а, обязательную новую ветку (исходная ветка/pins/tags/checkpoint-ы
+  не меняются), атомарную запись provenance sidecar (`CommitProvenance` в той же
+  SQLite-транзакции), canonical roundtrip/`state_hash` проверку и отдельный
+  отчёт структурной/поведенческой совместимости. Lossless-only маппинг v1→v2
+  (`V1ToV2MigrationPolicy::target_config` для v2-only полей) возвращает
+  типизированный `PersistenceError::Migration(MigrationError::LosslessImpossible
+  { issues })` при любом непредставимом поле. Повтор идемпотентен
+  (`already_present=true`), несовпадение target-ветки/head-а или метаданных —
+  `PersistenceError::MigrationConflict`.
+- **Downgrade refusal:** `downgrade_v2_to_v1` / `downgrade_checkpoint_to_v1`
+  всегда возвращают `PersistenceError::DowngradeNotSupported` без мутаций;
+  v1-загрузчик (`load_checkpoint`) и v1 `.vgs` export отвергают v2 checkpoint-ы;
+  `read_vgs_v1_bytes`/`read_vgs_v1_file` отвергают major 2.
+- **Portable `.vgs` v2:** `export_vgs_v2` / `WorldRepository::export_vgs_v2`
+  (major 2, `VGIX` v2 с branch metadata, v1/v2 snapshot roots, journal segments
+  как обычные `JournalSegment` секции замыкания); `read_vgs_bytes`/`read_vgs_file`
+  читают major 1 и major 2 (major 1 по-прежнему только v1 snapshots), а import
+  сохраняет `CheckpointId`, manifest, объекты journal и branch metadata
+  (имя/head/fork/created_at) через `ImportBranchInput`. Политика версий:
+  неизвестный major → отказ, неизвестный minor принимается только при
+  `flags == 0` и понятных схемах/kind-ах, любой ненулевой flag — неизвестная
+  обязательная возможность → отказ. v1 `.vgs` байты/фикстуры не изменились.
+
 ### Portable `.vgs` export/import (P3)
 
 - `export_vgs` / `WorldRepository::export_vgs` — без изменений контракта.
@@ -225,7 +258,8 @@ opaque-поля — только канонические protocol/result bytes 
 - `.vgo`: raw ≤ 64 MiB, compressed ≤ 64 MiB, Zstd window log ≤ 26 (64 MiB);
   автосейв Zstd level 3, ручной/импорт level 6; переопределяется явно.
 - `.vgs`: `VgsLimits::default()` — roots ≤ 1024, entries ≤ 1_000_000,
-  total decompressed ≤ 8 GiB, container ≤ 8 GiB, object limits как у `.vgo`.
+  branches ≤ 1024 (`max_branches`), total decompressed ≤ 8 GiB,
+  container ≤ 8 GiB, object limits как у `.vgo`.
 - Retention: константы `DEFAULT_*` в `retention.rs` (10 autosaves, 24h/1h, 7d/1d,
   4w/1w, 20 milestones, `protect_tagged=true`).
 - Quotas: `DEFAULT_SOFT_QUOTA_BYTES = 10 GiB`, `DEFAULT_HARD_QUOTA_BYTES = 12 GiB`;
@@ -248,6 +282,12 @@ opaque-поля — только канонические protocol/result bytes 
 - `tests/import_crash.rs` — `.vgs` import roundtrip/collisions/limits/quota,
   delete protections, per-checkpoint health, crash-injection до/после
   публикации/манифеста/каталожной транзакции.
+- `tests/migration_v2.rs` — v1→v2 migration success/dry-run/idempotency/conflict,
+  lossless-impossible typed error без мутаций, originals/pins/tags/branch
+  untouched, downgrade refusal, unified reader v1/v2.
+- `tests/vgs_v2.rs` — `.vgs` v2 export/import/read (checkpoint id, manifest,
+  journal segments, branch metadata), minor/major/flags policy, v1-reader
+  refusal, corruption/limits, неизменность v1 golden fixture.
 - `tests/sidecar_v2.rs` — миграция v1→v2 и v0→v2, отклонение будущей версии,
   reopen-persistence, expiry/revocation, idempotency replay/conflict, policy
   grants, quota ledger accounting/limits/replay, research metadata prune,
@@ -269,9 +309,13 @@ opaque-поля — только канонические protocol/result bytes 
 - Нет асинхронной очереди capture, backpressure, прогресса сохранения и
   ограниченной памяти при capture; commit синхронный и делает fsync на каждый
   новый объект (главный вклад в latency больших checkpoint-ов).
-- Milestone-детекторы/пороговые триггеры и replay-журнал/миграции DTO не входят
+- Milestone-детекторы/пороговые триггеры и replay-исполнение не входят
   в этот крейт (см. `vitagene-replay`/протокол); replay/parquet-экспорт
-  аналитики не реализованы здесь.
+  аналитики не реализованы здесь. Миграция v1→v2 намеренно lossless-only:
+  непредставимые v1-поля (scenario_id, accumulators/events, resources/phenotype,
+  transport_state/pending_signals, detectors, analytics, не-PCG RNG state и т.п.)
+  дают типизированный `MigrationError::LosslessImpossible`; CLI-команда миграции
+  в этот крейт не входит.
 - XOR-дельты (опциональная фаза 2) не реализованы — только полные `.vgo`.
 - Полностью потоковый импорт без материализации payload-ов в памяти не сделан.
 - `recover()` сообщает и предлагает последний здоровый checkpoint, но не

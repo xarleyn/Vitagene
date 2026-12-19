@@ -102,6 +102,50 @@ fn v2_manifest_rejects_duplicate_or_missing_required_sections() {
 }
 
 #[test]
+fn v1_reader_rejects_v2_manifest_and_future_snapshot_schema() {
+    let snapshot_v2 = WorldSnapshotV2::fixture_v2();
+    let sections = snapshot_v2.encode_sections().unwrap();
+    let manifest = snapshot_v2
+        .build_manifest(
+            &sections,
+            vitagene_protocol::fixture_manifest_params_v2(BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let err = WorldSnapshot::from_manifest_sections(&manifest, &BTreeMap::new()).unwrap_err();
+    assert_eq!(
+        err,
+        vitagene_protocol::ProtocolError::UnsupportedSnapshotSchemaVersion(2)
+    );
+
+    // Unknown/future manifest snapshot schema version is rejected explicitly
+    // on decode (no try-both / heuristic format guessing).
+    let mut bytes = manifest.encode_payload().unwrap();
+    let mut offset = 2 + 16 + 16 + 8 + 8 + 4;
+    let mut reasons = manifest.reasons.clone();
+    reasons.sort_by_key(|r| r.as_u16());
+    reasons.dedup();
+    offset += reasons.len() * 2;
+    offset += 1; // parent_checkpoint_id option tag (None)
+    offset += 4 + manifest.engine_build_id.len();
+    offset += 32; // ruleset_hash
+    offset += 4; // isa_version
+    assert_eq!(&bytes[offset..offset + 2], &2u16.to_le_bytes());
+    bytes[offset..offset + 2].copy_from_slice(&3u16.to_le_bytes());
+    assert_eq!(
+        ManifestV1::decode_payload(&bytes),
+        Err(vitagene_protocol::ProtocolError::UnsupportedSnapshotSchemaVersion(3))
+    );
+
+    // Manifest codec itself also rejects constructing unknown versions.
+    let mut bad = manifest.clone();
+    bad.snapshot_schema_version = 3;
+    assert_eq!(
+        bad.encode_payload(),
+        Err(vitagene_protocol::ProtocolError::UnsupportedSnapshotSchemaVersion(3))
+    );
+}
+
+#[test]
 fn v2_section_schema_two_only_for_known_non_manifest_kinds() {
     let mut manifest = WorldSnapshotV2::fixture_v2()
         .build_manifest(

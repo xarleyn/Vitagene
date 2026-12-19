@@ -21,6 +21,7 @@ pub mod dto;
 pub mod error;
 pub mod ids;
 pub mod manifest;
+pub mod migration_v2;
 pub mod registry;
 pub mod sim;
 pub mod sim_v2;
@@ -42,6 +43,10 @@ pub use manifest::{
     CheckpointReason, GenerationMetricsV1, JournalCursorV1, ManifestBuildParams, ManifestV1,
     SectionDescriptorV1, compute_state_hash,
 };
+pub use migration_v2::{
+    Compatibility, MigrationCompatibility, MigrationError, MigrationIssue, V1ToV2MigrationPolicy,
+    V1ToV2MigrationResult, migrate_v1_to_v2,
+};
 pub use registry::{
     DEFAULT_MAX_COMPRESSED_OBJECT_BYTES, DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind,
     V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VGO_CODEC_ZSTD, VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN,
@@ -62,3 +67,8 @@ pub use sim_v2_queries::{
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
 pub use snapshot_v2::{WorldSnapshotV2, fixture_manifest_params_v2};
 pub use vgo::{VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object};
+pub use vgs::{
+    VGIX_VERSION_V1, VGIX_VERSION_V2, VGS_KNOWN_FLAGS_MASK_V1, VGS_KNOWN_FLAGS_MASK_V2,
+    VGS_MAJOR_V1, VGS_MAJOR_V2, VGS_MINOR_V1, VgsBranchMetadata, VgsFooter, VgsHeader, VgsIndex,
+    VgsIndexEntry, VgsIndexV2, VgsLimits,
+};

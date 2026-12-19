@@ -26,6 +26,7 @@ pub use approvals::{ApprovalState, StoredApproval};
 pub use idempotency::{IdempotencyInput, IdempotencyOutcome, IdempotencyRecord};
 pub use policy::{PolicyGrant, PolicyGrantQuery, PolicyGrantState, StoredPolicyGrant};
 pub use proposals::{ProposalState, StoredProposal};
+pub(crate) use provenance::insert_provenance_tx;
 pub use provenance::{ProvenanceFilter, ProvenanceRecordRow};
 pub use quota::{QuotaAccount, QuotaLedgerEntry, QuotaOperation};
 pub use research::{ResearchArtifact, ResearchJob, ResearchPruneReport};

@@ -1,7 +1,7 @@
 //! Sidecar provenance/audit records: canonical protocol bytes plus indexed
 //! context binding. Provenance rows are immutable audit entries.
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use vitagene_protocol::sim_v2::{ProposalId, ProvenanceRecordV1};
 use vitagene_protocol::{BranchId, WorldId};
 
@@ -33,6 +33,98 @@ pub struct ProvenanceFilter {
     pub actor_id: Option<String>,
 }
 
+/// Validate and insert one provenance record inside an existing transaction.
+pub(crate) fn insert_provenance_tx(
+    tx: &Transaction<'_>,
+    context: &SidecarContext,
+    record: &ProvenanceRecordV1,
+) -> Result<i64, PersistenceError> {
+    context.validate()?;
+    record.validate()?;
+    if record.world_id != context.world_id || record.branch_id != context.branch_id {
+        return Err(PersistenceError::SidecarConflict {
+            kind: "provenance",
+            id: context.world_id.to_hex(),
+            reason: "record world/branch does not match sidecar context".to_owned(),
+        });
+    }
+    if record.applied_at_tick != context.tick {
+        return Err(PersistenceError::SidecarConflict {
+            kind: "provenance",
+            id: record.proposal_id.to_hex(),
+            reason: "record applied_at_tick does not match sidecar context tick".to_owned(),
+        });
+    }
+    reject_sensitive_text(record.actor_id.as_str(), "provenance.actor_id")?;
+    reject_sensitive_text(
+        record.idempotency_key.as_str(),
+        "provenance.idempotency_key",
+    )?;
+    if let Some(actor) = match &record.client_identity {
+        vitagene_protocol::sim_v2::ClientIdentityV1::Claimed(actor) => Some(actor),
+        vitagene_protocol::sim_v2::ClientIdentityV1::Verified { actor, verifier } => {
+            reject_sensitive_text(actor.as_str(), "provenance.client_identity.actor")?;
+            reject_sensitive_text(verifier.as_str(), "provenance.client_identity.verifier")?;
+            Some(actor)
+        }
+    } {
+        reject_sensitive_text(actor.as_str(), "provenance.client_identity.actor")?;
+    }
+    if let Some(skill) = &record.skill {
+        reject_sensitive_text(skill.skill_id.as_str(), "provenance.skill_id")?;
+        if let Some(version) = &skill.version {
+            reject_sensitive_text(version, "provenance.skill_version")?;
+        }
+    }
+    let record_bytes = record.encode()?;
+    validate_opaque_payload(
+        &record_bytes,
+        "provenance.record",
+        SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES,
+    )?;
+    let (world_blob, branch_blob, tick, phase, command_seq) = context_columns(context)?;
+    let proposal_blob = record.proposal_id.as_bytes().to_vec();
+    let approval_blob = record.approval.approval_id.as_bytes().to_vec();
+    let content_hash_blob = record.content_hash.as_bytes().to_vec();
+    let actor_id = record.actor_id.as_str().to_owned();
+    let now = crate::catalog::unix_now();
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT provenance_id FROM sidecar_provenance \
+             WHERE world_id = ?1 AND branch_id = ?2 AND proposal_id = ?3 AND approval_id = ?4",
+            params![&world_blob, &branch_blob, &proposal_blob, &approval_blob],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if existing.is_some() {
+        return Err(PersistenceError::SidecarConflict {
+            kind: "provenance",
+            id: record.proposal_id.to_hex(),
+            reason: "provenance record for proposal/approval already exists".to_owned(),
+        });
+    }
+    tx.execute(
+        "INSERT INTO sidecar_provenance \
+         (world_id, branch_id, tick, phase, command_seq, proposal_id, approval_id, \
+          content_hash, actor_id, record_bytes, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            &world_blob,
+            &branch_blob,
+            tick,
+            &phase,
+            command_seq,
+            &proposal_blob,
+            &approval_blob,
+            &content_hash_blob,
+            &actor_id,
+            &record_bytes,
+            now
+        ],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
 impl Catalog {
     /// Append an immutable provenance/audit record bound to `context`.
     ///
@@ -43,92 +135,9 @@ impl Catalog {
         context: &SidecarContext,
         record: &ProvenanceRecordV1,
     ) -> Result<i64, PersistenceError> {
-        context.validate()?;
-        record.validate()?;
-        if record.world_id != context.world_id || record.branch_id != context.branch_id {
-            return Err(PersistenceError::SidecarConflict {
-                kind: "provenance",
-                id: context.world_id.to_hex(),
-                reason: "record world/branch does not match sidecar context".to_owned(),
-            });
-        }
-        if record.applied_at_tick != context.tick {
-            return Err(PersistenceError::SidecarConflict {
-                kind: "provenance",
-                id: record.proposal_id.to_hex(),
-                reason: "record applied_at_tick does not match sidecar context tick".to_owned(),
-            });
-        }
-        reject_sensitive_text(record.actor_id.as_str(), "provenance.actor_id")?;
-        reject_sensitive_text(
-            record.idempotency_key.as_str(),
-            "provenance.idempotency_key",
-        )?;
-        if let Some(actor) = match &record.client_identity {
-            vitagene_protocol::sim_v2::ClientIdentityV1::Claimed(actor) => Some(actor),
-            vitagene_protocol::sim_v2::ClientIdentityV1::Verified { actor, verifier } => {
-                reject_sensitive_text(actor.as_str(), "provenance.client_identity.actor")?;
-                reject_sensitive_text(verifier.as_str(), "provenance.client_identity.verifier")?;
-                Some(actor)
-            }
-        } {
-            reject_sensitive_text(actor.as_str(), "provenance.client_identity.actor")?;
-        }
-        if let Some(skill) = &record.skill {
-            reject_sensitive_text(skill.skill_id.as_str(), "provenance.skill_id")?;
-            if let Some(version) = &skill.version {
-                reject_sensitive_text(version, "provenance.skill_version")?;
-            }
-        }
-        let record_bytes = record.encode()?;
-        validate_opaque_payload(
-            &record_bytes,
-            "provenance.record",
-            SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES,
-        )?;
-        let (world_blob, branch_blob, tick, phase, command_seq) = context_columns(context)?;
-        let proposal_blob = record.proposal_id.as_bytes().to_vec();
-        let approval_blob = record.approval.approval_id.as_bytes().to_vec();
-        let content_hash_blob = record.content_hash.as_bytes().to_vec();
-        let actor_id = record.actor_id.as_str().to_owned();
-        let now = crate::catalog::unix_now();
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<i64> = tx
-            .query_row(
-                "SELECT provenance_id FROM sidecar_provenance \
-                 WHERE world_id = ?1 AND branch_id = ?2 AND proposal_id = ?3 AND approval_id = ?4",
-                params![&world_blob, &branch_blob, &proposal_blob, &approval_blob],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if existing.is_some() {
-            return Err(PersistenceError::SidecarConflict {
-                kind: "provenance",
-                id: record.proposal_id.to_hex(),
-                reason: "provenance record for proposal/approval already exists".to_owned(),
-            });
-        }
-        tx.execute(
-            "INSERT INTO sidecar_provenance \
-             (world_id, branch_id, tick, phase, command_seq, proposal_id, approval_id, \
-              content_hash, actor_id, record_bytes, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                &world_blob,
-                &branch_blob,
-                tick,
-                &phase,
-                command_seq,
-                &proposal_blob,
-                &approval_blob,
-                &content_hash_blob,
-                &actor_id,
-                &record_bytes,
-                now
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
+        let id = insert_provenance_tx(&tx, context, record)?;
         tx.commit()?;
         Ok(id)
     }

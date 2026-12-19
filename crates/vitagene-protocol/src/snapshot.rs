@@ -278,6 +278,14 @@ impl WorldSnapshot {
         manifest: &ManifestV1,
         payloads: &BTreeMap<(u16, Vec<u8>), Vec<u8>>,
     ) -> Result<Self, ProtocolError> {
+        // A v1 reader selects its decoder solely from the manifest's explicit
+        // snapshot schema version; v2 (or any future/zero version) is rejected
+        // before touching section payloads (no partial load, no try-both).
+        if manifest.snapshot_schema_version != V1_SCHEMA_VERSION {
+            return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(
+                manifest.snapshot_schema_version,
+            ));
+        }
         let mut world_config: Option<WorldConfigV1> = None;
         let mut scheduler: Option<SchedulerStateV1> = None;
         let mut rng_state: Option<RngStateV1> = None;
