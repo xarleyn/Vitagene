@@ -147,6 +147,23 @@ flowchart LR
 при реализации; общие типы ресурсов и событий живут в `vitagene-core` или
 `vitagene-protocol`, чтобы не создавать циклов.
 
+### 2.5.1. Крейты редактора генома (VIT-123, ADR-0015)
+
+Логика редактора генома разделена на headless-ядро и опциональный UI-слой
+(см. [ADR-0015](adr/0015-genome-editor-core-crates.md)):
+
+| Слой | Крейт | Ответственность |
+| --- | --- | --- |
+| Headless | `vitagene-genome-editor` | Единственный источник истины для синтаксиса/CST ассемблера, текстового буфера/выделения/истории, completion/hover/diagnostics/formatter и document/edit API; зависит только от публичных API `vitagene-genome` и `vitagene-genome-lab`; без `gpui`/UI/GPU, ФС, сети, `unsafe`, `f32`/`f64` |
+| UI | `vitagene-ui-editor` | GPUI-виджет/вьюпорт/попапы и UI-локальная геометрия; префикс `vitagene-ui-*` разрешает `gpui`/`gpui_platform`; зависит от `vitagene-genome-editor`, не знает о мире и `SimBridge` |
+
+`apps/desktop` остаётся владельцем мира, `SimBridge`, apply/compare/sandbox UI
+и `GenomeLabState` и потребляет editor core. `vitagene-genome-lab` сохраняет
+авторитетность `GenomeLab`/draft FSM, `ValidationReport`, `CompareReport` и
+`Sandbox`; ISA v1, ассемблер/дизассемблер и `InstructionDescriptor` остаются
+в `vitagene-genome`. Миграция `GenomeLabState`/редактора desktop — в
+последующих карточках (VIT-124/125/126+), не в VIT-123.
+
 ## 2.6. Цикл симуляции
 
 Симуляция идёт с фиксированным базовым шагом **60 Гц** независимо от FPS.
@@ -347,6 +364,7 @@ Vitagene/
 - [ADR-0008 — Simulation Gateway и протокол v1](adr/0008-simulation-gateway-v1.md)
 - [ADR-0009 — Экономика v1](adr/0009-economy-v1.md)
 - [ADR-0010 — Distribution-ready инварианты](adr/0010-distribution-ready-invariants.md)
+- [ADR-0015 — Headless-ядро редактора генома и крейты редактора](adr/0015-genome-editor-core-crates.md)
 - [12-big-research-decisions.md](12-big-research-decisions.md) — итог разбора `big_research.md`
 - [14-nexus-decisions.md](14-nexus-decisions.md) — разбор `Vitagene Nexus.md`: вердикт, соответствие этапам, отложенное
 - [persistence-spec.md](persistence-spec.md) — полная спецификация хранения и checkpoint-ов

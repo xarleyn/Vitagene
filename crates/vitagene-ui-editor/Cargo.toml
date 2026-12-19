@@ -1,0 +1,13 @@
+[package]
+name = "vitagene-ui-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "GPUI editor widget shell over the headless vitagene-genome-editor core"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+vitagene-genome-editor = { path = "../vitagene-genome-editor" }

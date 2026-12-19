@@ -5621,6 +5621,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vitagene-genome-editor"
+version = "0.1.0"
+dependencies = [
+ "vitagene-genome",
+ "vitagene-genome-lab",
+]
+
+[[package]]
 name = "vitagene-genome-lab"
 version = "0.1.0"
 dependencies = [
@@ -5785,6 +5793,15 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "vitagene-core",
+]
+
+[[package]]
+name = "vitagene-ui-editor"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "vitagene-genome-editor",
 ]
 
 [[package]]

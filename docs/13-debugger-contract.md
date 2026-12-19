@@ -181,3 +181,31 @@
   apply идёт только через protocol-команды с checkpoint-before/after.
   Durable-история Division/Death событий и pre-host lineage остаётся
   session-scoped/неполной и показывается честно.
+
+## 13.14. Editor core и крейты редактора (VIT-123, ADR-0015)
+
+- Логика редактора генома разделена на headless-ядро
+  `vitagene-genome-editor` (`crates/vitagene-genome-editor`) и GPUI-слой
+  представления `vitagene-ui-editor` (`crates/vitagene-ui-editor`). Решение,
+  границы и план миграции — в
+  [ADR-0015](adr/0015-genome-editor-core-crates.md).
+- `vitagene-genome-editor` — единственный источник истины для синтаксиса/CST
+  ассемблера, текстового буфера/выделения/истории, language service
+  (completion/hover/diagnostics/formatter), document/edit API и будущего
+  отображения строка↔инструкция. Крейт headless: зависит только от публичных
+  API `vitagene-genome` и `vitagene-genome-lab`; без `gpui`/UI/GPU, файловой
+  системы и сети, `unsafe`, `f32`/`f64`; не читает и не мутирует мир, RNG и
+  `state_hash`.
+- `vitagene-ui-editor` (префикс `vitagene-ui-*` по `AGENTS.md`) — единственный
+  библиотечный крейт с `gpui`/`gpui_platform` помимо `apps/desktop`: вьюпорт,
+  раскладка, попапы, фокус и ввод; семантическое состояние берёт из editor
+  core и не знает о мире, `SimBridge`, протоколе, apply и sandbox.
+- `apps/desktop` остаётся владельцем мира, `SimBridge`, apply/compare/sandbox
+  UI и `GenomeLabState`; он потребляет editor core. Существующий
+  `vitagene-genome-lab` сохраняет авторитетность `GenomeLab`/draft FSM,
+  валидации, сравнения и песочницы; ISA v1/ассемблер/`InstructionDescriptor`
+  остаются в `vitagene-genome`.
+- На VIT-123 созданы только каркасы крейтов и контракт границ: поведение
+  desktop, ISA/VGEN, `state_hash`, RNG и apply не меняются. Наполнение
+  (VIT-124 language service, VIT-125 editing core, VIT-126+ UI/IntelliSense)
+  и миграция `GenomeLabState`/`genome_lab_ui/editor.rs` — отдельные карточки.

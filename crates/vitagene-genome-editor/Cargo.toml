@@ -1,0 +1,11 @@
+[package]
+name = "vitagene-genome-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Headless genome editor core: syntax, text buffer, language service and document API"
+
+[dependencies]
+vitagene-genome = { path = "../vitagene-genome" }
+vitagene-genome-lab = { path = "../vitagene-genome-lab" }
