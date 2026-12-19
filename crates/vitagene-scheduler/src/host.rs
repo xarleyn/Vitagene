@@ -59,6 +59,7 @@ use vitagene_protocol::sim::{
     TraceRegisterDeltaV1, TraceSubscriptionV1, WorldSummaryV1,
 };
 use vitagene_protocol::sim_v2::{SimV2Reply, SimV2Request};
+use vitagene_protocol::sim_v2_queries::{SimV2QueryReply, SimV2QueryRequest, TraceEntryV2};
 use vitagene_protocol::{
     BranchId, CheckpointId, CheckpointReason, GenerationMetricsV1, JournalCursorV1, WorldId,
     WorldSnapshotV2,
@@ -179,6 +180,10 @@ enum HostMessage {
         request: Box<SimV2Request>,
         trusted_ui: Option<host_v2::TrustedUiContext>,
         reply: SyncSender<SimV2Reply>,
+    },
+    RequestV2Query {
+        request: Box<SimV2QueryRequest>,
+        reply: SyncSender<SimV2QueryReply>,
     },
     Admin {
         call: host_v2::HostAdminCall,
@@ -439,6 +444,10 @@ struct TraceSubscriptionState {
     filter: TraceFilterV1,
     capacity: u32,
     ring: VecDeque<TraceEntryV1>,
+    /// v2.1 typed view of the same subscription ring (same sequence/capacity;
+    /// kept independently from v1 so v1 bytes/semantics stay untouched).
+    v2_ring: VecDeque<TraceEntryV2>,
+    hit_counts: BTreeMap<(u64, u16, u32), u32>,
     next_sequence: u64,
     dropped_count: u64,
 }
@@ -450,6 +459,8 @@ impl TraceSubscriptionState {
             filter,
             capacity,
             ring: VecDeque::new(),
+            v2_ring: VecDeque::new(),
+            hit_counts: BTreeMap::new(),
             next_sequence: 1,
             dropped_count: 0,
         }
@@ -485,6 +496,20 @@ impl TraceSubscriptionState {
             self.dropped_count = self.dropped_count.saturating_add(1);
         }
         self.ring.push_back(entry);
+    }
+
+    fn push_v2(&mut self, entry: TraceEntryV2) {
+        if self.v2_ring.len() >= self.capacity as usize {
+            self.v2_ring.pop_front();
+        }
+        self.v2_ring.push_back(entry);
+    }
+
+    fn next_hit_count(&mut self, entry: &CapturedTraceEntry) -> u32 {
+        let key = (entry.cell_id, entry.gene_index, entry.ip_before);
+        let count = self.hit_counts.entry(key).or_insert(0);
+        *count = count.saturating_add(1);
+        *count
     }
 
     fn oldest_available_sequence(&self) -> u64 {
@@ -523,6 +548,9 @@ struct HostCore {
     cache_order: VecDeque<(u128, u128)>,
     v2_cache: BTreeMap<(u128, u128), (SimV2Request, SimV2Reply)>,
     v2_cache_order: VecDeque<(u128, u128)>,
+    v2_query_cache: BTreeMap<(u128, u128), (SimV2QueryRequest, SimV2QueryReply)>,
+    v2_query_cache_order: VecDeque<(u128, u128)>,
+    observed_lineage_events: Vec<host_v2_queries::ObservedLineageEvent>,
     sidecar_command_seq: u64,
     trusted_ui_token: u64,
     next_event_seq: u64,
@@ -563,6 +591,9 @@ impl HostCore {
             cache_order: VecDeque::new(),
             v2_cache: BTreeMap::new(),
             v2_cache_order: VecDeque::new(),
+            v2_query_cache: BTreeMap::new(),
+            v2_query_cache_order: VecDeque::new(),
+            observed_lineage_events: Vec::new(),
             sidecar_command_seq: 1,
             trusted_ui_token,
             next_event_seq: 1,
@@ -583,6 +614,9 @@ impl HostCore {
         self.trace_subscriptions.clear();
         self.breakpoints.clear();
         self.pending_step = None;
+        self.v2_query_cache.clear();
+        self.v2_query_cache_order.clear();
+        self.observed_lineage_events.clear();
         self.sim.set_capture_plan(TickCapturePlan::default());
     }
 
@@ -856,6 +890,31 @@ impl HostCore {
     fn commit_completed_tick(&mut self) -> bool {
         let capture = self.sim.take_tick_capture();
         let tick = self.tick_u64();
+        for division in &capture.divisions {
+            self.observed_lineage_events
+                .push(host_v2_queries::ObservedLineageEvent::Division {
+                    tick: division.tick,
+                    parent_cell_id: division.parent_cell_id,
+                    child_cell_id: division.child_cell_id,
+                    parent_genome_id: division.parent_genome_id.raw(),
+                    child_genome_id: division.child_genome_id.raw(),
+                });
+        }
+        for death in &capture.deaths {
+            self.observed_lineage_events
+                .push(host_v2_queries::ObservedLineageEvent::Death {
+                    tick: death.tick,
+                    cell_id: death.cell_id,
+                    genome_id: death.genome_id.raw(),
+                });
+        }
+        let excess = self
+            .observed_lineage_events
+            .len()
+            .saturating_sub(host_v2_queries::MAX_OBSERVED_LINEAGE_EVENTS);
+        if excess > 0 {
+            self.observed_lineage_events.drain(..excess);
+        }
         let needed_genomes: BTreeSet<GenomeId> = capture
             .entries
             .iter()
@@ -882,6 +941,15 @@ impl HostCore {
                 let protocol_entry =
                     Self::build_trace_entry(&subscription.filter, entry, genome.clone(), sequence);
                 subscription.push(protocol_entry);
+                let hit_count = subscription.next_hit_count(entry);
+                let v2_entry = host_v2_queries::build_trace_entry_v2(
+                    &subscription.filter,
+                    entry,
+                    genome.clone(),
+                    sequence,
+                    hit_count,
+                );
+                subscription.push_v2(v2_entry);
             }
             if subscription.dropped_count > dropped_before {
                 dropped_events.push(TraceDroppedEventV1 {
@@ -2911,6 +2979,7 @@ fn is_subscribe_frames_command(request: &SimRequestV1) -> bool {
 }
 
 mod host_v2;
+mod host_v2_queries;
 pub use host_v2::{
     CAP_ALL, CAP_INTERVENTION, CAP_INTERVENTION_EXECUTE, CAP_INTERVENTION_EXECUTE_EDIT_ENVIRONMENT,
     CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,
@@ -2924,6 +2993,9 @@ mod persistence_tests;
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "host/host_v2_queries_tests.rs"]
+mod v2_query_tests;
 #[cfg(test)]
 #[path = "host_v2_tests.rs"]
 mod v2_tests;
@@ -2960,6 +3032,10 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
                     }
+                    Ok(HostMessage::RequestV2Query { request, reply }) => {
+                        core.handle_request_v2_query(*request, reply);
+                        core.pump_pending_saves();
+                    }
                     Ok(HostMessage::Admin { call }) => {
                         core.handle_admin(call);
                         core.pump_pending_saves();
@@ -2992,6 +3068,10 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_tick_at = Some(now + core.tick_period());
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
+                    }
+                    Ok(HostMessage::RequestV2Query { request, reply }) => {
+                        core.handle_request_v2_query(*request, reply);
+                        core.pump_pending_saves();
                     }
                     Ok(HostMessage::Admin { call }) => {
                         core.handle_admin(call);
@@ -3043,6 +3123,15 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             }
                             continue;
                         }
+                        Ok(HostMessage::RequestV2Query { request, reply }) => {
+                            core.handle_request_v2_query(*request, reply);
+                            core.pump_pending_saves();
+                            if core.state != SimState::Running {
+                                next_tick_at = None;
+                                next_frame_at = None;
+                            }
+                            continue;
+                        }
                         Ok(HostMessage::Admin { call }) => {
                             core.handle_admin(call);
                             core.pump_pending_saves();
@@ -3078,6 +3167,15 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             reply,
                         }) => {
                             core.handle_request_v2(*request, trusted_ui, reply);
+                            core.pump_pending_saves();
+                            if core.state != SimState::Running {
+                                next_tick_at = None;
+                                next_frame_at = None;
+                            }
+                            continue;
+                        }
+                        Ok(HostMessage::RequestV2Query { request, reply }) => {
+                            core.handle_request_v2_query(*request, reply);
                             core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;

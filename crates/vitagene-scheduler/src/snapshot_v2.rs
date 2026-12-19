@@ -140,7 +140,10 @@ fn physics_config_from_v2(config: &PhysicsConfigV2) -> vitagene_physics::Physics
     }
 }
 
-fn world_config_to_v2(config: &SimConfig, world_id: WorldId) -> Result<WorldConfigV2, SimError> {
+pub(crate) fn world_config_to_v2(
+    config: &SimConfig,
+    world_id: WorldId,
+) -> Result<WorldConfigV2, SimError> {
     let world = &config.world;
     let geometry = WorldGeometryV2 {
         width_cells: world.width_cells,

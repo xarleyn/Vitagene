@@ -61,8 +61,8 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
-    CapturedActivation, CapturedMemoryDelta, CapturedRegisterDelta, CapturedTraceEntry,
-    TickCapture, TickCapturePlan,
+    CapturedActivation, CapturedDeath, CapturedDivision, CapturedMemoryDelta,
+    CapturedRegisterDelta, CapturedTraceEntry, TickCapture, TickCapturePlan,
 };
 pub use config::{
     CadenceConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,

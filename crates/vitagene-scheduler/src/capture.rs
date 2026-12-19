@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 
 use vitagene_core::{CellId, GenomeId};
 use vitagene_genevm::{ActionIntent, CmpFlags, FaultKind, StepOutcome, VmState};
+use vitagene_genome::{Genome, PromoterLogic};
 use vitagene_protocol::sim::BreakpointSpecV1;
+use vitagene_protocol::sim_v2_queries::SimV2PromoterReason;
 
 /// Cells that need per-instruction capture on the next tick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +51,9 @@ pub struct CapturedTraceEntry {
     pub genome_id: GenomeId,
     pub gene_index: u16,
     pub ip_before: u32,
+    /// VM instruction pointer after the step (`VmState::ip` of the state the
+    /// step produced; a completed tick resets it to 0).
+    pub ip_after: u32,
     pub instruction_word: u32,
     /// Raw 6-bit opcode field (`word >> 26`), preserved for unknown opcodes.
     pub opcode: u8,
@@ -56,15 +61,23 @@ pub struct CapturedTraceEntry {
     pub flags_after: u8,
     pub fuel_before: u32,
     pub fuel_after: u32,
+    /// Remaining per-tick instruction budget before/after this step.
+    pub budget_before: u32,
+    pub budget_after: u32,
     pub energy_before_q16_16: i32,
     pub energy_after_q16_16: i32,
     pub register_deltas: Vec<CapturedRegisterDelta>,
     pub memory_deltas: Vec<CapturedMemoryDelta>,
     /// Action intent variant id (0..21, docs order), when an intent formed.
     pub intent: Option<u16>,
+    /// Full typed action intent, when an intent formed.
+    pub intent_action: Option<ActionIntent>,
     /// Fault kind id (0..5: DivisionByZero, UnknownOpcode, InvalidAddress,
     /// InvalidJump, InvalidOperand), when the instruction faulted.
     pub fault: Option<u16>,
+    /// Promoter pass reason for the executing gene (recorded at activation;
+    /// `NotEvaluated` when no activation was observed in the captured step).
+    pub promoter_reason: SimV2PromoterReason,
 }
 
 /// A gene activation observed during the VM phase of a tick.
@@ -74,6 +87,26 @@ pub struct CapturedActivation {
     pub gene_index: u16,
 }
 
+/// Successful cell division observed during a tick (ephemeral capture; not
+/// persisted in snapshots or `state_hash`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedDivision {
+    pub tick: u64,
+    pub parent_cell_id: u64,
+    pub child_cell_id: u64,
+    pub parent_genome_id: GenomeId,
+    pub child_genome_id: GenomeId,
+}
+
+/// Cell death observed during a tick (ephemeral capture; not persisted in
+/// snapshots or `state_hash`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedDeath {
+    pub tick: u64,
+    pub cell_id: u64,
+    pub genome_id: GenomeId,
+}
+
 /// Per-tick capture output. Replaced/cleared at the start of every step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickCapture {
@@ -81,6 +114,9 @@ pub struct TickCapture {
     pub activations: Vec<CapturedActivation>,
     pub dividing_cells: BTreeSet<u64>,
     pub dead_cells: BTreeSet<u64>,
+    /// Division/death observations for lineage v2 event mapping.
+    pub divisions: Vec<CapturedDivision>,
+    pub deaths: Vec<CapturedDeath>,
 }
 
 impl TickCapture {
@@ -184,8 +220,25 @@ pub const fn fault_id(kind: FaultKind) -> u16 {
     }
 }
 
+/// Promoter pass reason for a gene that the VM just activated.
+///
+/// Activation only succeeds after the epigenome and promoter checks passed,
+/// so the reason is derived from the gene's real promoter shape (empty
+/// conditions vs. `All`/`Any`) without inventing a failed evaluation.
+pub fn promoter_reason_for_activation(genome: &Genome, gene_index: u16) -> SimV2PromoterReason {
+    match genome.genes.get(gene_index as usize) {
+        Some(gene) if gene.promoter.conditions.is_empty() => SimV2PromoterReason::NoConditions,
+        Some(gene) => match gene.promoter.logic {
+            PromoterLogic::All => SimV2PromoterReason::AllConditionsSatisfied,
+            PromoterLogic::Any => SimV2PromoterReason::AnyConditionSatisfied,
+        },
+        None => SimV2PromoterReason::NotEvaluated,
+    }
+}
+
 /// Builds a captured trace entry from the state before/after one executed
 /// `step_instruction` call.
+#[allow(clippy::too_many_arguments)]
 pub fn entry_from_step(
     tick: u64,
     cell: CellId,
@@ -193,6 +246,9 @@ pub fn entry_from_step(
     before: &VmState,
     after: &VmState,
     outcome: &StepOutcome,
+    budget_before: u32,
+    budget_after: u32,
+    promoter_reason: SimV2PromoterReason,
 ) -> CapturedTraceEntry {
     let word = outcome.word.unwrap_or(0);
     let opcode = ((word >> 26) & 0x3f) as u8;
@@ -231,17 +287,22 @@ pub fn entry_from_step(
         genome_id: genome,
         gene_index: outcome.gene,
         ip_before: outcome.ip,
+        ip_after: after.ip,
         instruction_word: word,
         opcode,
         flags_before: flags_bits(before.flags),
         flags_after: flags_bits(after.flags),
         fuel_before: before.fuel.max(0) as u32,
         fuel_after: after.fuel.max(0) as u32,
+        budget_before,
+        budget_after,
         energy_before_q16_16: before.fuel.max(0),
         energy_after_q16_16: after.fuel.max(0),
         register_deltas,
         memory_deltas,
         intent: outcome.action.map(intent_id),
+        intent_action: outcome.action,
         fault,
+        promoter_reason,
     }
 }

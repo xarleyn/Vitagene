@@ -117,10 +117,14 @@ use crate::actions::{
     ActionEnvelope, MetabolicKey, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
-use crate::capture::{CapturedActivation, TickCapture, TickCapturePlan, entry_from_step};
+use crate::capture::{
+    CapturedActivation, CapturedDeath, CapturedDivision, TickCapture, TickCapturePlan,
+    entry_from_step, promoter_reason_for_activation,
+};
 use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
+use vitagene_protocol::sim_v2_queries::SimV2PromoterReason;
 
 /// Lineage tag assigned to the founder lineage (all descendants of the
 /// initially interned genome via vertical inheritance).
@@ -790,10 +794,15 @@ impl Simulation {
                     // VM tick still runs to its natural completed boundary.
                     let mut executed = 0u32;
                     let mut faults = 0u32;
+                    let instruction_budget = self.config.vm.instructions_per_tick;
+                    let mut last_promoter_reason: Option<SimV2PromoterReason> = None;
                     loop {
                         let before = vm.state.clone();
+                        let executed_before = executed;
                         let outcome = vm.step_instruction(genome, &inputs, &mut self.action_buf);
                         if let Some(gene) = outcome.gene_activated {
+                            last_promoter_reason =
+                                Some(promoter_reason_for_activation(genome, gene));
                             self.tick_capture.activations.push(CapturedActivation {
                                 cell_id: id.raw(),
                                 gene_index: gene,
@@ -804,6 +813,8 @@ impl Simulation {
                             if outcome.fault {
                                 faults = faults.saturating_add(1);
                             }
+                            let budget_before = instruction_budget.saturating_sub(executed_before);
+                            let budget_after = instruction_budget.saturating_sub(executed);
                             let entry = entry_from_step(
                                 tick.get(),
                                 id,
@@ -811,6 +822,9 @@ impl Simulation {
                                 &before,
                                 &vm.state,
                                 &outcome,
+                                budget_before,
+                                budget_after,
+                                last_promoter_reason.unwrap_or(SimV2PromoterReason::NotEvaluated),
                             );
                             self.tick_capture.entries.push(entry);
                         }
@@ -2069,6 +2083,11 @@ impl Simulation {
             .retain(|_, request| request.partner != id);
         self.pending_hgt.remove(&id);
         self.tick_capture.dead_cells.insert(id.raw());
+        self.tick_capture.deaths.push(CapturedDeath {
+            tick: self.tick.get(),
+            cell_id: id.raw(),
+            genome_id: genome,
+        });
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
         if !self.cells.iter().any(|cell| cell.genome == genome) {
@@ -2296,6 +2315,13 @@ impl Simulation {
                     self.counters.mutation_events += 1;
                 }
                 let child = outcome.child;
+                self.tick_capture.divisions.push(CapturedDivision {
+                    tick: self.tick.get(),
+                    parent_cell_id: parent_id.raw(),
+                    child_cell_id: child.id.raw(),
+                    parent_genome_id: parent.genome,
+                    child_genome_id: child.genome,
+                });
                 if let Some(cell) = self.cells.get_mut(parent_id) {
                     cell.radius = parent_radius_after;
                 }
