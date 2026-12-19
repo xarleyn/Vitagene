@@ -138,7 +138,10 @@ crash-injection тесты, perf-пример); живая интеграция 
 ### Sidecar schema v2: audit, proposals/approvals, idempotency, policy, research, quota ledger
 
 Sidecar-таблицы живут в `catalog.sqlite` (`PRAGMA user_version = 2`), но
-полностью изолированы от v1: `ManifestV1`, `state_hash`, `ObjectKind 1..=14`,
+полностью изолированы от v1 (VIT-65 добавляет аддитивные
+`sidecar_proposal_payloads` для канонических байтов предложений и
+`sidecar_idempotency_actors` для actor-привязки идемпотентности — итого 11
+таблиц, `user_version` остаётся 2): `ManifestV1`, `state_hash`, `ObjectKind 1..=14`,
 `.vgo`/`.vgs` и checkpoint-полезная нагрузка не меняются, а v1-таблицы каталога
 не затрагиваются миграцией. Все записи привязаны к
 `SidecarContext { world_id, branch_id, tick, phase, command_seq }`; текстовые

@@ -223,6 +223,17 @@ Payload манифеста содержит как минимум:
 - Неизвестный major `.vgs` → отказ; неизвестный minor принимается только при
   понятных обязательных flags и схемах.
 
+### Аддитивная v2 snapshot-схема (VIT-53)
+
+- `ObjectKind 1..=14` и `.vgo` envelope `VGO1` не меняются; v2-снимок
+  кодируется теми же kind с `schema_version = 2` (payload начинается с `u16=2`,
+  канонический little-endian без padding/usize) и `ManifestV1` с
+  `snapshot_schema_version = 2`. Байты v1-манифеста и v1-секций не изменились;
+  v1-лоадеры явно отвергают v2-снимки, а строгий `VersionRegistry::V1` остаётся
+  v1-only (`VersionRegistry::V2` добавляет v2-секции).
+- `.vgs` v1 (`major/minor`) остаётся v1-only контейнером и явно отвергает v2
+  checkpoints; переносимый v2-контейнер — отдельная задача.
+
 ## 8. Внешние ссылки
 
 - [persistence-spec.md](../persistence-spec.md) — архитектура, retention, GC,

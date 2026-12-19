@@ -210,11 +210,21 @@ count-лимитами; лишние байты и неизвестные тег
 3 golden-фикстуры и `tests/sim_v2_protocol.rs` (roundtrip, versioning, proptest);
 v1-тесты и фикстуры не изменены.
 
-**Отложено (следующие задачи, не протокол):** обработка v2-запросов в
-`vitagene-scheduler`/`SimHost`/`SimBridge`; sidecar/policy-хранилище предложений,
-approval, durable идемпотентности и провенанса; исполнение `InjectGenome`/
-`ReplaceGenomeResetVm`/`EditEnvironment` (интернирование генома, GeneVM reset,
-спавн клетки с аудитом массы/энергии, операции среды, checkpoint-before/after);
-UI-дифф и approve; read-only MCP-адаптер; удалённый транспорт/аутентификация.
+**Реализовано в ядре/хосте (VIT-65 core):** обработка v2-запросов в
+`vitagene-scheduler::SimHost` (`request_v2` для untrusted пути и
+`request_v2_trusted_ui` с opaque `trusted_ui_context` для approve); policy/
+capability-гранты, квоты, proposal/approval lifecycle (content hash, single-use,
+expiry, revocation), durable idempotency, `InjectGenome`/`ReplaceGenomeResetVm`/
+`EditEnvironment` (интернирование генома, полный сброс VM без правки живых
+регистров, спавн клетки с закрытым аудитом массы/энергии, операции среды),
+durable checkpoint-before + post `UserIntervention` checkpoint с rollback,
+provenance sidecar вне `state_hash`, канонический вход в replay-журнал.
+API: `propose`/`approve`/`execute`/`revoke`, `query_provenance`,
+`grant_capability*`, `set_quota_limits`. Хост требует репозиторий
+(`spawn_with_repository`); execute разрешён только в `Paused`.
+
+**Отложено (следующие задачи, не протокол):** desktop `SimBridge`/UI-поток
+propose → diff → trusted approve → execute (VIT-65 follow-up); UI-дифф и
+approve; read-only MCP-адаптер; удалённый транспорт/аутентификация.
 Проверка: `cargo fmt -p vitagene-protocol`, `cargo test -p vitagene-protocol
 --offline`, `cargo clippy -p vitagene-protocol --all-targets --offline -- -D warnings`.
