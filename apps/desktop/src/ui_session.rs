@@ -95,10 +95,15 @@ pub enum InspectorSection {
     GenomeViewer,
     LiveDebugger,
     Unavailable,
+    Vm,
+    Regulation,
+    Energy,
 }
 
 impl InspectorSection {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 14;
+    /// v1 layout mask length (before VIT-116 VM/Regulation/Energy sections).
+    pub const LEGACY_COUNT: usize = 11;
     pub const ALL: [InspectorSection; Self::COUNT] = [
         InspectorSection::Selection,
         InspectorSection::GetCell,
@@ -111,6 +116,9 @@ impl InspectorSection {
         InspectorSection::GenomeViewer,
         InspectorSection::LiveDebugger,
         InspectorSection::Unavailable,
+        InspectorSection::Vm,
+        InspectorSection::Regulation,
+        InspectorSection::Energy,
     ];
 
     pub const fn index(self) -> usize {
@@ -126,6 +134,9 @@ impl InspectorSection {
             InspectorSection::GenomeViewer => 8,
             InspectorSection::LiveDebugger => 9,
             InspectorSection::Unavailable => 10,
+            InspectorSection::Vm => 11,
+            InspectorSection::Regulation => 12,
+            InspectorSection::Energy => 13,
         }
     }
 
@@ -142,6 +153,9 @@ impl InspectorSection {
             InspectorSection::GenomeViewer => "genome_viewer",
             InspectorSection::LiveDebugger => "live_debugger",
             InspectorSection::Unavailable => "unavailable",
+            InspectorSection::Vm => "vm",
+            InspectorSection::Regulation => "regulation",
+            InspectorSection::Energy => "energy",
         }
     }
 
@@ -158,6 +172,9 @@ impl InspectorSection {
             InspectorSection::GenomeViewer => "inspector-toggle-genome-viewer",
             InspectorSection::LiveDebugger => "inspector-toggle-live-debugger",
             InspectorSection::Unavailable => "inspector-toggle-unavailable",
+            InspectorSection::Vm => "inspector-toggle-vm",
+            InspectorSection::Regulation => "inspector-toggle-regulation",
+            InspectorSection::Energy => "inspector-toggle-energy",
         }
     }
 
@@ -174,6 +191,9 @@ impl InspectorSection {
             InspectorSection::GenomeViewer => "inspector.section.genome_viewer",
             InspectorSection::LiveDebugger => "inspector.section.live_debugger",
             InspectorSection::Unavailable => "inspector.section.unavailable",
+            InspectorSection::Vm => "inspector.section.vm",
+            InspectorSection::Regulation => "inspector.section.regulation",
+            InspectorSection::Energy => "inspector.section.energy",
         }
     }
 
@@ -262,14 +282,20 @@ impl InspectorSectionState {
     /// mutating state so malformed snapshots leave the session unchanged.
     pub fn restore_mask(&mut self, value: &str) -> Result<(), String> {
         let chars: Vec<char> = value.chars().collect();
-        if chars.len() != InspectorSection::COUNT {
+        if chars.len() != InspectorSection::COUNT && chars.len() != InspectorSection::LEGACY_COUNT {
             return Err(format!("invalid inspector_sections mask: {value}"));
         }
         if let Some(ch) = chars.iter().find(|ch| !matches!(ch, '0' | '1')) {
             return Err(format!("invalid inspector_sections character: {ch}"));
         }
+        // Legacy masks cover the first 11 sections in order; newly added
+        // VM/Regulation/Energy sections keep their defaults.
         for (index, section) in InspectorSection::ALL.into_iter().enumerate() {
-            self.set_collapsed(section, chars[index] == '1');
+            let collapsed = chars
+                .get(index)
+                .map(|ch| *ch == '1')
+                .unwrap_or_else(|| section.default_collapsed());
+            self.set_collapsed(section, collapsed);
         }
         Ok(())
     }

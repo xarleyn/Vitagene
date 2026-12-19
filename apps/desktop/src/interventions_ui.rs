@@ -55,7 +55,9 @@ impl VitageneDesktop {
     }
 
     pub(super) fn v2_has_pending_work(&self) -> bool {
-        self.interventions.has_pending_work() || self.genome_lab_apply_pending.is_some()
+        self.interventions.has_pending_work()
+            || self.genome_lab_apply_pending.is_some()
+            || self.debugger_v2.has_pending_work()
     }
 
     /// Refresh GetCell/GetGenome/genome viewer after a real host `Applied`
@@ -437,6 +439,14 @@ impl VitageneDesktop {
         if self.field_layers.has_pending(reply.request_id) {
             self.handle_field_layer_reply(reply);
             self.poll_requested = true;
+            return;
+        }
+        if self.debugger_v2.is_vm_pending(reply.request_id) {
+            self.handle_vm_v2_reply(reply);
+            return;
+        }
+        if self.debugger_v2.is_trace_pending(reply.request_id) {
+            self.handle_trace_v2_reply(reply);
             return;
         }
         if self.ai_activity.is_pending(reply.request_id) {

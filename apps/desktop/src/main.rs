@@ -26,6 +26,12 @@ mod checkpoints;
 mod checkpoints_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod command_palette;
+#[cfg_attr(not(test), allow(dead_code))]
+mod debugger_v2;
+#[cfg(test)]
+mod debugger_v2_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod debugger_v2_ui;
 mod demo_world;
 #[cfg(test)]
 mod desktop_tests;
@@ -96,7 +102,7 @@ use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
 
 use field_layers::{
     FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldLayerState, FieldRequestKey,
-    render_field_layer_from_tiles,
+    field_tile_range_for_world, render_field_layer_from_tiles,
 };
 
 use accessibility::{
@@ -108,6 +114,7 @@ use command_palette::{
     PaletteAction, PaletteContext, PaletteEntry, build_palette_entries, filter_entries,
     visual_mode_key,
 };
+use debugger_v2::DebuggerV2State;
 use demo_world::WORLD_BOUNDS;
 use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
 use genome_lab::GenomeLabState;
@@ -798,6 +805,8 @@ struct VitageneDesktop {
     pending_fit: Option<WorldRect>,
     genome_view: GenomeViewerState,
     live_debugger: LiveDebuggerState,
+    /// Protocol v2.1 debugger state (`GetCellVm` + `GetTraceV2`, VIT-116).
+    debugger_v2: DebuggerV2State,
     field_layers: FieldLayerState,
     /// Local Genome Lab state (VIT-70): draft editor, validation, compare,
     /// VM-only sandbox and safe apply dialog. Never sent to the world.
@@ -897,6 +906,7 @@ impl VitageneDesktop {
             pending_fit: None,
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
+            debugger_v2: DebuggerV2State::default(),
             field_layers: FieldLayerState::default(),
             genome_lab: GenomeLabState::new(),
             library: Default::default(),
@@ -1321,6 +1331,14 @@ impl VitageneDesktop {
             PaletteAction::OpenAiActivity => {
                 self.open_ai_activity(cx);
             }
+            PaletteAction::FocusInspectorSection(section) => {
+                self.ui.focus.set(FocusRegion::Inspector);
+                self.ui.set_inspector_section_collapsed(section, false);
+                self.ui.inspector_section_focus = section;
+                self.ui.close_overlay();
+                self.poll_requested = true;
+                cx.notify();
+            }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
                 self.ui.close_overlay();
@@ -1430,6 +1448,9 @@ impl VitageneDesktop {
             sections.push(InspectorSection::Selection);
             sections.push(InspectorSection::GetCell);
             sections.push(InspectorSection::SimFrame);
+            sections.push(InspectorSection::Vm);
+            sections.push(InspectorSection::Regulation);
+            sections.push(InspectorSection::Energy);
         }
         sections.push(InspectorSection::Camera);
         sections.push(InspectorSection::FrameSource);
@@ -1634,12 +1655,19 @@ impl VitageneDesktop {
             }
             InspectorSection::LiveDebugger => {
                 let debug = &self.live_debugger;
+                let v2_active = self.debugger_v2.trace_v2_supported == Some(true)
+                    || !self.debugger_v2.trace_v2_entries.is_empty();
+                let entry_count = if v2_active {
+                    self.debugger_v2.trace_v2_entries.len()
+                } else {
+                    debug.entries.len()
+                };
                 tr_fmt(
                     lang,
                     "inspector.summary.live_debugger",
                     &[
                         debug.mode.label(),
-                        &debug.entries.len().to_string(),
+                        &entry_count.to_string(),
                         &debug.breakpoints.len().to_string(),
                     ],
                 )
@@ -1649,6 +1677,9 @@ impl VitageneDesktop {
                 "inspector.summary.unavailable",
                 &[&self.inspector_unavailable_item_count().to_string()],
             ),
+            InspectorSection::Vm => self.inspector_summary_vm(lang),
+            InspectorSection::Regulation => self.inspector_summary_regulation(lang),
+            InspectorSection::Energy => self.inspector_summary_energy(lang),
         }
     }
 
@@ -1667,6 +1698,8 @@ impl VitageneDesktop {
         for error in [
             self.genome_view.last_error.as_deref(),
             self.live_debugger.last_error.as_deref(),
+            self.debugger_v2.vm_last_error.as_deref(),
+            self.debugger_v2.trace_v2_last_error.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -2418,6 +2451,7 @@ impl VitageneDesktop {
     }
 
     fn unsubscribe_current_trace(&mut self) {
+        self.debugger_v2.reset_trace_v2();
         if let Some(subscription) = self.live_debugger.subscription.take() {
             match self.bridge.unsubscribe_trace(subscription.subscription_id) {
                 Ok(request_id) => self
@@ -2440,6 +2474,7 @@ impl VitageneDesktop {
 
     fn subscribe_trace_for(&mut self, cell_id: u64, mode: TraceMode) {
         self.unsubscribe_current_trace();
+        self.debugger_v2.reset_trace_v2();
         self.live_debugger.entries.clear();
         self.live_debugger.dropped_count = 0;
         self.live_debugger.subscription_cell = Some(cell_id);
@@ -2595,6 +2630,8 @@ impl VitageneDesktop {
     fn clear_trace_entries(&mut self, cx: &mut Context<Self>) {
         self.live_debugger.entries.clear();
         self.live_debugger.last_error = None;
+        self.debugger_v2.trace_v2_entries.clear();
+        self.debugger_v2.trace_v2_last_error = None;
         cx.notify();
     }
 
@@ -2622,7 +2659,8 @@ impl VitageneDesktop {
                     self.live_debugger.dropped_count = 0;
                     self.live_debugger.pages_in_refresh = 0;
                     self.live_debugger.last_error = None;
-                    self.request_trace_page(None);
+                    self.debugger_v2.reset_trace_v2();
+                    self.maybe_refresh_trace();
                     self.poll_requested = true;
                 } else {
                     // Stale subscription from a superseded selection/mode.
@@ -2684,10 +2722,16 @@ impl VitageneDesktop {
     }
 
     fn maybe_refresh_trace(&mut self) {
-        if self.live_debugger.subscription.is_some()
-            && self.live_debugger.page_request.is_none()
-            && self.live_debugger.pages_in_refresh == 0
+        if self.live_debugger.subscription.is_none()
+            || self.live_debugger.page_request.is_some()
+            || self.live_debugger.pages_in_refresh != 0
         {
+            return;
+        }
+        if self.maybe_refresh_trace_v2() {
+            return;
+        }
+        if self.debugger_v2.trace_v2_supported == Some(false) {
             self.request_trace_page(None);
         }
     }
@@ -2759,6 +2803,7 @@ impl VitageneDesktop {
             self.maybe_refresh_trace();
         }
         self.maybe_query_cell_details(now);
+        self.maybe_query_cell_vm();
         self.maybe_query_field_layers();
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
@@ -2797,7 +2842,6 @@ impl VitageneDesktop {
             revision: frame.revision,
             snapshot_token: None,
         };
-        let last_chunk = DESKTOP_LIVING_WORLD_CELLS.div_ceil(64).saturating_sub(1) as i32;
         for field_id in fields {
             let key = FieldRequestKey {
                 world_epoch: frame.world_epoch,
@@ -2806,14 +2850,17 @@ impl VitageneDesktop {
                 revision: frame.revision,
                 field_id,
             };
-            match self.bridge.v2_query_field(
+            let range = match field_tile_range_for_world(DESKTOP_LIVING_WORLD_CELLS, field_id, 0) {
+                Ok(range) => range,
+                Err(error) => {
+                    self.field_layers.last_error = Some(format!("GetField {field_id}: {error}"));
+                    self.field_layers.mark_requested(field_id, key);
+                    continue;
+                }
+            };
+            match self.bridge.v2_query_field_range(
                 snapshot.clone(),
-                field_id,
-                0,
-                0,
-                0,
-                last_chunk,
-                last_chunk,
+                range,
                 FIELD_QUERY_PAGE_LIMIT,
                 None,
             ) {
@@ -2839,6 +2886,19 @@ impl VitageneDesktop {
         };
         match reply.result {
             Ok(V2BridgeResult::FieldTiles(result)) => {
+                if result.field_id != field_id || result.layer != 0 {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: reply field/layer mismatch ({}/{})",
+                        result.field_id, result.layer
+                    ));
+                    return;
+                }
+                if result.next_cursor.is_some() {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: incomplete tiles (next_cursor present)"
+                    ));
+                    return;
+                }
                 match render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS) {
                     Some(layer) => {
                         if self.field_layers.apply_layer(field_id, layer) {
@@ -2931,6 +2991,7 @@ impl VitageneDesktop {
         if selection_context_changed || first_or_context_changed {
             self.reset_cell_query_state();
             self.reset_genome_view();
+            self.debugger_v2.reset_context();
             self.sync_trace_for_selection_change(None);
             self.field_layers.reset_context();
             self.frames.set_field_layers(Vec::new());
@@ -3191,10 +3252,12 @@ impl VitageneDesktop {
         };
         self.reset_cell_query_state();
         self.reset_genome_view();
+        self.debugger_v2.reset_vm();
         self.shared.borrow_mut().selection = Some(state);
         // Selection changes snap visual interpolation to the committed frame.
         self.snap_interpolation();
         self.maybe_query_cell_details(Instant::now());
+        self.maybe_query_cell_vm();
         self.sync_trace_for_selection_change(Some(cell_id));
     }
 
@@ -3207,6 +3270,7 @@ impl VitageneDesktop {
         };
         self.reset_cell_query_state();
         self.reset_genome_view();
+        self.debugger_v2.reset_vm();
         self.sync_trace_for_selection_change(None);
         if had_selection {
             self.snap_interpolation();
@@ -5378,6 +5442,9 @@ impl VitageneDesktop {
             simframe_body,
             cx,
         );
+        let vm_section = self.inspector_vm_section(hud, cx);
+        let regulation_section = self.inspector_regulation_section(hud, cx);
+        let energy_section = self.inspector_energy_section(hud, cx);
         let selection_actions = div()
             .flex()
             .items_center()
@@ -5407,6 +5474,9 @@ impl VitageneDesktop {
             .child(selection_section)
             .child(getcell_section)
             .child(simframe_section)
+            .child(vm_section)
+            .child(regulation_section)
+            .child(energy_section)
             .child(selection_actions)
     }
 
@@ -5921,6 +5991,7 @@ impl VitageneDesktop {
             tr(lang, "debugger.trace"),
             subscription_text,
         ));
+        panel = panel.child(self.inspector_live_debugger_v2_rows(lang));
         if let Some(dropped) = &debug.last_trace_dropped {
             panel = panel.child(
                 div().text_xs().text_color(rgb(AMBER)).child(
@@ -5943,11 +6014,15 @@ impl VitageneDesktop {
                 ),
             );
         }
+        let v2_active = self.debugger_v2.trace_v2_supported == Some(true)
+            || !self.debugger_v2.trace_v2_entries.is_empty();
         let entries_view = if debug.mode == TraceMode::Off {
             div()
                 .text_xs()
                 .text_color(rgb(MUTED))
                 .child(tr(lang, "debugger.trace_off_note"))
+        } else if v2_active {
+            self.debugger_v2_entries_view(lang)
         } else if debug.entries.is_empty() {
             div()
                 .text_xs()
@@ -6008,13 +6083,20 @@ impl VitageneDesktop {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(MUTED)).child(
-                    tr(lang, "debugger.entries_count").replacen(
-                        "{}",
-                        &debug.entries.len().to_string(),
-                        1,
+                .child(
+                    div().text_xs().text_color(rgb(MUTED)).child(
+                        tr(lang, "debugger.entries_count").replacen(
+                            "{}",
+                            &if v2_active {
+                                self.debugger_v2.trace_v2_entries.len()
+                            } else {
+                                debug.entries.len()
+                            }
+                            .to_string(),
+                            1,
+                        ),
                     ),
-                ))
+                )
                 .child(entries_view),
         );
 
