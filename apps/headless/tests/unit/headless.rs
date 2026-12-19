@@ -2,7 +2,9 @@ use super::*;
 
 use crate::cli::{CliArgs, CompareHashFormat, parse_args};
 use crate::run::run;
-use crate::scenario::{ScenarioFile, apply_scenario, bench_config, validate_scenario};
+use crate::scenario::{
+    ScenarioFile, apply_scenario, bench_config, parse_scenario_str, validate_scenario,
+};
 use vitagene_core::Tick;
 use vitagene_scheduler::lod::LodLevel;
 use vitagene_scheduler::{LightAxis, LightGradient, SimConfig};
@@ -164,7 +166,7 @@ fn scenario_json_applies_overrides_and_rejects_unknown_fields() {
             "nutrients_q16": 65536,
             "mutation_enabled": false
         }"#;
-    let scenario: ScenarioFile = serde_json::from_str(text).unwrap();
+    let scenario: ScenarioFile = parse_scenario_str(text).unwrap();
     let mut config = SimConfig::default();
     apply_scenario(&mut config, &scenario);
     assert_eq!(config.seed, 9);
@@ -174,10 +176,10 @@ fn scenario_json_applies_overrides_and_rejects_unknown_fields() {
     assert_eq!(config.light_uniform_raw, 0);
     assert_eq!(config.nutrients_uniform_raw, 65_536);
     config.validate().unwrap();
-    let bad = serde_json::from_str::<ScenarioFile>(r#"{"unknown_field": 1}"#);
+    let bad = parse_scenario_str(r#"{"unknown_field": 1}"#);
     assert!(bad.is_err());
 
-    let patterned: ScenarioFile = serde_json::from_str(
+    let patterned: ScenarioFile = parse_scenario_str(
             r#"{
                 "name": "patterns",
                 "seeds_planned": [1, 2],
@@ -233,7 +235,7 @@ fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
                 "thermal_damage_per_span_raw": 256
             }
         }"#;
-    let scenario: ScenarioFile = serde_json::from_str(text).unwrap();
+    let scenario: ScenarioFile = parse_scenario_str(text).unwrap();
     validate_scenario(&scenario).unwrap();
     let mut config = SimConfig::default();
     apply_scenario(&mut config, &scenario);
@@ -250,7 +252,7 @@ fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
     assert_eq!(positions.len(), 3);
 
     // v1 scenario JSON without schema_version remains accepted and unchanged.
-    let v1: ScenarioFile = serde_json::from_str(
+    let v1: ScenarioFile = parse_scenario_str(
         r#"{"name":"v1","genome":"g0.asm","seed":9,"initial_cells":2,"light_q16":0}"#,
     )
     .unwrap();
@@ -265,7 +267,7 @@ fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
     let mut bad = scenario.clone();
     bad.schema_version = Some(3);
     assert!(validate_scenario(&bad).is_err());
-    let conflict: ScenarioFile = serde_json::from_str(
+    let conflict: ScenarioFile = parse_scenario_str(
         r#"{
             "schema_version": 2,
             "founders": [{"genome": "g0.asm", "count": 1}],
@@ -277,7 +279,7 @@ fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
     let mut conflict_config = SimConfig::default();
     apply_scenario(&mut conflict_config, &conflict);
     assert!(conflict_config.validate().is_err());
-    assert!(serde_json::from_str::<ScenarioFile>(r#"{"schema_version":2,"bogus":1}"#).is_err());
+    assert!(parse_scenario_str(r#"{"schema_version":2,"bogus":1}"#).is_err());
 }
 
 #[test]
@@ -311,11 +313,11 @@ fn run_small_simulation_succeeds_and_reports_division() {
 
 #[test]
 fn s2_uniform_control_scenario_has_equal_total_nutrient_mass() {
-    let patchy: ScenarioFile = serde_json::from_str(include_str!(
+    let patchy: ScenarioFile = parse_scenario_str(include_str!(
         "../../../../scenarios/s2_patchy_nutrients.json"
     ))
     .unwrap();
-    let uniform: ScenarioFile = serde_json::from_str(include_str!(
+    let uniform: ScenarioFile = parse_scenario_str(include_str!(
         "../../../../scenarios/s2_uniform_control.json"
     ))
     .unwrap();

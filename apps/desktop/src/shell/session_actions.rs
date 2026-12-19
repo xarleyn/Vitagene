@@ -72,8 +72,7 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn open_world_wizard(&mut self, cx: &mut Context<Self>) {
-        self.ui.open_overlay(Overlay::WorldWizard);
-        cx.notify();
+        self.open_world_wizard_with_catalog(cx);
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -93,12 +92,18 @@ impl DesktopRuntime {
 
     pub(crate) fn palette_context(&self) -> PaletteContext {
         let status = self.bridge.status();
+        let facts = self.host_capability_facts();
         PaletteContext::new(
             status.state,
             status.can_play(),
             status.can_pause(),
             status.can_step(),
             status.pending_any(),
+        )
+        .with_policy(
+            self.active_mode(),
+            facts,
+            status.checkpoint_support.is_available(),
         )
     }
 
@@ -151,8 +156,7 @@ impl DesktopRuntime {
                 cx.notify();
             }
             PaletteAction::OpenWorldWizard => {
-                self.ui.open_overlay(Overlay::WorldWizard);
-                cx.notify();
+                self.open_world_wizard(cx);
             }
             PaletteAction::OpenGenomeLab => {
                 self.open_genome_lab(cx);
@@ -229,6 +233,18 @@ impl DesktopRuntime {
             }
             PaletteAction::OpenHelp => {
                 self.open_help(cx);
+            }
+            PaletteAction::OpenEditEnvironment => {
+                self.open_interventions(cx);
+            }
+            PaletteAction::OpenInjectGenome | PaletteAction::OpenApplyGenome => {
+                self.open_genome_lab(cx);
+            }
+            PaletteAction::OpenSaveCheckpoint => {
+                self.open_checkpoints(cx);
+            }
+            PaletteAction::OpenAnalytics => {
+                self.open_timeline(cx);
             }
             PaletteAction::FocusInspectorSection(section) => {
                 self.ui.focus.set(FocusRegion::Inspector);

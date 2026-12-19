@@ -174,7 +174,13 @@ apply/checkpoint/`SelectionOrigin`, Compare, Timeline/history, World Browser и
 [sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md) приняты;
 прототип bounded capture VIT-101, wire v2 — follow-up).
 Девять игровых режимов — по [01-vision.md](01-vision.md); полная настройка
-режимов — этап 9.
+режимов — этап 9. После VIT-115 мастер desktop читает каталог `scenarios/` через
+общий `AssetResolver` и единый с CLI парсер/валидатор сценариев, запускает
+новый локальный `SimHost` из валидированного сценария + `WorldConfigDraft`
+(старт `Paused`, новый `world_epoch`, сброс selection/подписок/breakpoints,
+ошибка не ломает текущую сессию) и выводит доступность инструментов режима/
+палитры из реального `GetCapabilities` и фактических v2/checkpoint-возможностей
+хоста.
 
 ## 8.2. Трек персистентности (P0–P4)
 

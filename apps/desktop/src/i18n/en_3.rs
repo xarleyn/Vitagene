@@ -43,7 +43,7 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ),
     (
         "lab.apply_checkpoint",
-        "Checkpoint / branch: requires durable checkpoint-before + new branch, then checkpoint-after (UserIntervention). Host checkpoint/branch execution: Unavailable until VIT-65.",
+        "Checkpoint / branch: durable checkpoint-before + new branch, then checkpoint-after (UserIntervention) when a checkpoint repository is attached.",
     ),
     ("lab.apply_diff", "Diff vs base"),
     ("lab.apply_validation", "Validation"),
@@ -63,7 +63,7 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ("lab.apply_propose", "SEND PROPOSE (v2)"),
     (
         "lab.apply_propose_prepared",
-        "ProposeInterventionV1 prepared; SimBridge v2 transport Unavailable (VIT-65). No request sent, no world change.",
+        "ProposeInterventionV1 prepared for the v2 host; request not yet sent, no world change.",
     ),
     (
         "lab.apply_proposal_pending",
@@ -76,7 +76,7 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ("lab.apply_approve", "APPROVE IN TRUSTED LOCAL UI"),
     (
         "lab.apply_approval_requested",
-        "ApproveProposalV1 prepared; host v2 transport Unavailable (VIT-65).",
+        "ApproveProposalV1 prepared for trusted local-UI approval.",
     ),
     (
         "lab.apply_approval_valid",

@@ -11,12 +11,12 @@ use crate::accessibility::{
     TOKEN_LINE, TOKEN_MUTED, TOKEN_PANEL, TOKEN_TEXT, contrast_ratio, cue_for_sim_state,
 };
 use crate::command_palette::{
-    CommandPaletteState, PaletteAvailability, PaletteContext, PaletteGroup, build_palette_entries,
-    filter_entries, visual_mode_id,
+    CommandPaletteState, PaletteAction, PaletteAvailability, PaletteContext, PaletteGroup,
+    build_palette_entries, filter_entries, visual_mode_id,
 };
 use crate::game_modes::{
-    ConfigField, FieldError, GameMode, ScenarioId, WIZARD_LAUNCH_AVAILABILITY, WizardBlock,
-    WizardNotice, WizardStep, WorldWizard,
+    ConfigField, FieldError, GameMode, HostCapabilityFacts, ScenarioId, ToolAvailability,
+    WIZARD_LAUNCH_AVAILABILITY, WizardBlock, WizardNotice, WizardStep, WorldWizard,
 };
 use crate::i18n::{
     CATALOG_EN, CATALOG_RU, ISA_V1_MNEMONICS, Language, catalog_parity_report, resolve_from,
@@ -153,24 +153,75 @@ fn nine_mode_wizard_distinguishes_concepts_validates_and_never_fakes_launch() {
             |tool| tool.availability.is_available() || tool.availability.reason_key().is_some()
         ));
     }
-    // Mode-specific honest gaps from docs/16 §16.3.
+    // Synced capability statuses: with default real-host facts, VIT-65/70
+    // tools are available; genuinely missing capabilities stay unavailable.
+    let facts = HostCapabilityFacts::desktop_default();
     assert!(
         GameMode::GodMode
-            .tools()
+            .tools_with(&facts)
             .iter()
-            .any(|tool| { tool.id == "environment_edit" && !tool.availability.is_available() })
+            .any(|tool| { tool.id == "environment_edit" && tool.availability.is_available() })
+    );
+    assert!(
+        GameMode::EvolutionLab
+            .tools_with(&facts)
+            .iter()
+            .any(|tool| { tool.id == "genome_apply" && tool.availability.is_available() })
     );
     assert!(
         GameMode::Arena
-            .tools()
+            .tools_with(&facts)
             .iter()
-            .any(|tool| { tool.id == "multi_genome" && !tool.availability.is_available() })
+            .any(|tool| { tool.id == "multi_genome" && tool.availability.is_available() })
     );
     assert!(
         GameMode::Multiverse
-            .tools()
+            .tools_with(&facts)
             .iter()
             .any(|tool| { tool.id == "multi_world" && !tool.availability.is_available() })
+    );
+    assert!(
+        GameMode::Observer
+            .tools_with(&facts)
+            .iter()
+            .any(|tool| { tool.id == "analytics" && tool.availability.is_available() })
+    );
+    // Without a real GetCapabilities reply, availability is honestly pending.
+    let pending = HostCapabilityFacts::pending();
+    assert_eq!(
+        pending.tool_availability("time_control"),
+        ToolAvailability::Unavailable("unavailable.capabilities")
+    );
+    assert_eq!(
+        pending.tool_availability("environment_edit"),
+        ToolAvailability::Unavailable("unavailable.capabilities")
+    );
+    // GetCapabilities feature flags drive trace/breakpoint availability.
+    let mut caps = vitagene_protocol::sim::CapabilitiesV1::v1();
+    caps.supports_trace = false;
+    let no_trace = HostCapabilityFacts {
+        capabilities: Some(caps),
+        v2_host: true,
+        checkpoints: true,
+        scenario_launch: true,
+    };
+    assert_eq!(
+        no_trace.tool_availability("trace_debug"),
+        ToolAvailability::Unavailable("unavailable.trace_capability")
+    );
+    assert_eq!(
+        no_trace.tool_availability("environment_edit"),
+        ToolAvailability::Available
+    );
+    // v2 host absence disables v2 intervention/query tools but not v1 ones.
+    let no_v2 = HostCapabilityFacts {
+        v2_host: false,
+        ..HostCapabilityFacts::desktop_default()
+    };
+    assert!(no_v2.tool_availability("time_control").is_available());
+    assert_eq!(
+        no_v2.tool_availability("genome_apply"),
+        ToolAvailability::Unavailable("unavailable.v2_host")
     );
 
     for field in [
@@ -189,7 +240,7 @@ fn nine_mode_wizard_distinguishes_concepts_validates_and_never_fakes_launch() {
         assert!(!tr(Language::Ru, field.label_key()).contains("⟦missing:"));
     }
 
-    assert_eq!(ScenarioId::ALL.len(), 7);
+    assert_eq!(ScenarioId::ALL.len(), 13);
     for scenario in ScenarioId::ALL {
         assert!(
             scenario.fixture().is_valid(),
@@ -289,14 +340,22 @@ fn nine_mode_wizard_distinguishes_concepts_validates_and_never_fakes_launch() {
     assert!(intent.ui_local_only);
     assert_eq!(wizard.notice, Some(WizardNotice::IntentSaved));
 
-    // Launch is always explicitly unavailable: no CreateWorld command exists.
+    // Launch is available from the validated scenario + draft; the runtime
+    // performs the real local host spawn in the background.
     let launch = wizard.launch_availability();
     assert_eq!(launch, WIZARD_LAUNCH_AVAILABILITY);
-    assert!(!launch.available);
-    assert_eq!(launch.reason_key, "unavailable.world_create");
+    assert!(launch.available);
+    assert_eq!(launch.reason_key, "wizard.launch_ready");
     assert!(!tr(Language::Ru, launch.reason_key).contains("⟦missing:"));
-    let blocked = wizard.attempt_launch().unwrap_err();
-    assert_eq!(blocked.reason_key, "unavailable.world_create");
+    assert!(wizard.attempt_launch().is_ok());
+    assert!(wizard.request_confirmation().is_ok());
+    assert!(wizard.confirmation_pending);
+    let mut invalid = wizard.clone();
+    invalid.draft.seed = "bad".to_string();
+    assert_eq!(
+        invalid.attempt_launch().unwrap_err().reason_key,
+        "wizard.invalid"
+    );
     wizard.reset();
     assert_eq!(wizard.step, WizardStep::Mode);
     assert_eq!(wizard.mode, GameMode::Genesis);
@@ -740,29 +799,39 @@ fn command_palette_lists_panels_visual_modes_and_honest_unavailable_actions() {
             .any(|e| e.action == Some(PaletteAction::SetLanguage(Language::Ru)))
     );
 
-    // Honest unavailable mutation actions remain discoverable with reasons.
-    for (id, reason) in [
+    // Capability-driven mutation/analytics actions are executable when the
+    // host facts support them (default desktop facts = real v1/v2 host).
+    for (id, action) in [
         (
-            "action.unavailable_edit_environment",
-            "unavailable.edit_environment",
+            "action.edit_environment",
+            PaletteAction::OpenEditEnvironment,
         ),
-        (
-            "action.unavailable_inject_genome",
-            "unavailable.inject_genome",
-        ),
-        (
-            "action.unavailable_save_checkpoint",
-            "unavailable.checkpoint_ui",
-        ),
-        (
-            "action.unavailable_apply_genome",
-            "unavailable.genome_apply",
-        ),
-        ("action.unavailable_analytics", "unavailable.analytics"),
+        ("action.inject_genome", PaletteAction::OpenInjectGenome),
+        ("action.save_checkpoint", PaletteAction::OpenSaveCheckpoint),
+        ("action.apply_genome", PaletteAction::OpenApplyGenome),
+        ("action.analytics", PaletteAction::OpenAnalytics),
     ] {
         let entry = entries.iter().find(|e| e.id == id).expect(id);
+        assert!(entry.is_executable(), "{id} should be executable");
+        assert_eq!(entry.action, Some(action));
+        assert_eq!(entry.availability, PaletteAvailability::Available);
+    }
+    // When capabilities/v2/checkpoints are missing, the same entries stay
+    // discoverable but honestly unavailable with the matching reason.
+    let pending_entries = build_palette_entries(
+        paused.with_policy(GameMode::GodMode, HostCapabilityFacts::pending(), false),
+        &layout,
+        Language::En,
+    );
+    for (id, reason) in [
+        ("action.edit_environment", "unavailable.capabilities"),
+        ("action.inject_genome", "unavailable.capabilities"),
+        ("action.save_checkpoint", "unavailable.checkpoint_ui"),
+        ("action.apply_genome", "unavailable.capabilities"),
+        ("action.analytics", "unavailable.capabilities"),
+    ] {
+        let entry = pending_entries.iter().find(|e| e.id == id).expect(id);
         assert!(!entry.is_executable());
-        assert_eq!(entry.action, None);
         assert_eq!(entry.availability, PaletteAvailability::Unavailable(reason));
     }
 
@@ -1117,8 +1186,7 @@ fn desktop_session_wizard_intent_and_onboarding_persist_without_bridge_commands(
         let intent = view.ui.apply_wizard_intent().unwrap();
         assert_eq!(intent.mode, GameMode::Observer);
         assert!(intent.ui_local_only);
-        let launched = view.ui.wizard.attempt_launch();
-        assert!(launched.is_err());
+        assert!(view.ui.wizard.attempt_launch().is_ok());
         view.ui.onboarding.advance();
         view.ui.onboarding.dismiss();
         let persisted = view.ui.persist_local();

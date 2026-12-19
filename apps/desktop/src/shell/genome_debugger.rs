@@ -110,6 +110,9 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn handle_non_cell_query_reply(&mut self, reply: &QueryReply, now: Instant) {
+        if self.handle_capabilities_reply(reply) {
+            return;
+        }
         if self.handle_checkpoint_query_reply(reply, now) {
             return;
         }

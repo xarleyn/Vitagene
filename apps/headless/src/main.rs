@@ -34,6 +34,8 @@ mod metrics;
 mod replay;
 mod run;
 mod scenario;
+mod scenario_json;
+mod scenario_shared;
 mod verify;
 mod version;
 
@@ -48,9 +50,9 @@ use vitagene_protocol::{BranchId, WorldId};
 /// Built-in passive genome used by `--bench` (1 instruction: HALT).
 const BENCH_GENOME_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 /// Default tick count for normal runs.
-const DEFAULT_TICKS: u64 = 120;
+const DEFAULT_TICKS: u64 = scenario_shared::DEFAULT_SCENARIO_TICKS;
 /// Default summary interval in ticks.
-const DEFAULT_SUMMARY_EVERY: u64 = 60;
+const DEFAULT_SUMMARY_EVERY: u64 = scenario_shared::DEFAULT_SCENARIO_SUMMARY_EVERY;
 /// Default founder cell count for `--bench`.
 const DEFAULT_BENCH_CELLS: u32 = 1_000;
 /// Default tick count for `--bench`.

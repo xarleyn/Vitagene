@@ -43,7 +43,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("rail.world", "World viewport"),
     ("rail.genome", "Genome viewer"),
     ("rail.lab", "Evolution lab"),
-    ("rail.analytics", "Analytics (Unavailable in v1)"),
+    ("rail.analytics", "Analytics"),
     ("rail.settings", "Settings"),
     // Panels
     ("panel.inspector", "INSPECTOR"),
@@ -507,7 +507,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("onboarding.step.observe.title", "1 · Launch & observe"),
     (
         "onboarding.step.observe.body",
-        "The desktop attaches to the default Genesis G0 scheduler host (or the labelled synthetic fallback). Play/Pause/Step issue real protocol commands; this step completes after a real Play, Pause or Step. SetSpeed only changes scheduling, and observation never changes the world.",
+        "The desktop attaches to a real scheduler host (or the labelled synthetic fallback); the New World wizard can launch another local scenario world on a new world_epoch. Play/Pause/Step issue real protocol commands; this step completes after a real Play, Pause or Step. SetSpeed only changes scheduling, and observation never changes the world.",
     ),
     (
         "onboarding.step.control.title",
@@ -550,7 +550,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ),
     (
         "mode.genesis.status",
-        "Partial: default G0 world, time control and observation exist; full evolution depends on stages 4+; mutations are disabled in the default scenario.",
+        "Available: the wizard launches validated scenarios (G0 baseline, stress and ecology fixtures) on a new local SimHost; time control and observation run real commands; behavior remains world-rule driven.",
     ),
     (
         "mode.god_mode.desc",

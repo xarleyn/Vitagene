@@ -1,0 +1,893 @@
+//! VIT-115 desktop scenario launch, shared parser/catalog and capability
+//! policy tests.
+
+use super::*;
+
+use std::fs;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui::{TestApp, TestAppWindow};
+use vitagene_protocol::sim::{CapabilitiesV1, GetWorldSummaryQueryV1, SimQueryV1, WorldSummaryV1};
+use vitagene_scheduler::{SimConfig, Simulation};
+
+use crate::assets::AssetResolver;
+use crate::command_palette::{PaletteAvailability, PaletteContext, build_palette_entries};
+use crate::game_modes::{
+    GameMode, HostCapabilityFacts, ScenarioId, ToolAvailability, WizardStep, WorldConfigDraft,
+};
+use crate::i18n::{CATALOG_EN, CATALOG_RU};
+use crate::scenario_catalog::ScenarioCatalog;
+use crate::scenario_launch::PreparedScenarioLaunch;
+use crate::scenario_shared::{
+    apply_scenario, load_founders, parse_scenario_str, validate_scenario,
+};
+use crate::sim_bridge::{BridgeConfig, CheckpointSupport, V2BridgeResult};
+
+const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path =
+        std::env::temp_dir().join(format!("vitagene-vit115-{tag}-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn open_runtime(bridge: SimBridge) -> (TestApp, TestAppWindow<VitageneDesktop>) {
+    let mut app = TestApp::new();
+    let mut window =
+        app.open_window(|window, cx| VitageneDesktop::new_for_test(window, cx, bridge));
+    window.update(|view, _, cx| {
+        view.poll_requested = false;
+        cx.notify();
+    });
+    window.draw();
+    (app, window)
+}
+
+fn close_runtime(app: &mut TestApp, window: TestAppWindow<VitageneDesktop>) {
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+fn wait_until(mut predicate: impl FnMut() -> bool, what: &str) {
+    let deadline = Instant::now() + WAIT_TIMEOUT;
+    loop {
+        if predicate() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(4));
+    }
+}
+
+fn wait_query_reply(bridge: &SimBridge, request_id: u128) -> Result<SimReplyResultV1, SimErrorV1> {
+    let deadline = Instant::now() + WAIT_TIMEOUT;
+    loop {
+        for reply in bridge.take_query_results() {
+            if reply.request_id == request_id {
+                return reply.result;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for query {request_id}"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn wait_v2_reply(
+    bridge: &SimBridge,
+    request_id: u128,
+) -> Result<V2BridgeResult, crate::sim_bridge::V2BridgeError> {
+    let deadline = Instant::now() + WAIT_TIMEOUT;
+    loop {
+        for reply in bridge.take_v2_results() {
+            if reply.request_id == request_id {
+                return reply.result;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for v2 {request_id}"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn bridge_state_hash(bridge: &SimBridge) -> String {
+    let request_id = bridge.v2_state_hash().expect("state_hash queued");
+    match wait_v2_reply(bridge, request_id).expect("state_hash reply") {
+        V2BridgeResult::StateHash(digest) => digest.to_hex(),
+        other => panic!("unexpected state_hash result {other:?}"),
+    }
+}
+
+fn bridge_world_summary(bridge: &SimBridge) -> WorldSummaryV1 {
+    let status = bridge.status();
+    let snapshot = SnapshotRefV1 {
+        world_epoch: status.world_epoch.unwrap_or(0),
+        branch_id: status
+            .branch_id
+            .unwrap_or(vitagene_scheduler::HOST_BRANCH_ID),
+        tick: status.tick,
+        revision: status.revision,
+        snapshot_token: None,
+    };
+    let request_id = bridge
+        .query(SimQueryV1::GetWorldSummary(GetWorldSummaryQueryV1 {
+            snapshot,
+        }))
+        .expect("summary query");
+    match wait_query_reply(bridge, request_id).expect("summary reply") {
+        SimReplyResultV1::WorldSummary(summary) => summary,
+        other => panic!("unexpected summary reply {other:?}"),
+    }
+}
+
+enum DraftEdit {
+    None,
+    Short {
+        width: &'static str,
+        height: &'static str,
+        cells: &'static str,
+        ticks: &'static str,
+    },
+}
+
+fn apply_draft_edit(draft: &mut WorldConfigDraft, edit: &DraftEdit) {
+    if let DraftEdit::Short {
+        width,
+        height,
+        cells,
+        ticks,
+    } = edit
+    {
+        draft.world_width_cells = (*width).to_owned();
+        draft.world_height_cells = (*height).to_owned();
+        draft.initial_cells = (*cells).to_owned();
+        draft.ticks = (*ticks).to_owned();
+    }
+}
+
+fn launch_scenario(
+    window: &mut TestAppWindow<VitageneDesktop>,
+    scenario: ScenarioId,
+    mode: GameMode,
+    edit: &DraftEdit,
+) -> u64 {
+    let old_epoch = window.update(|view, _window, cx| {
+        view.poll_bridge(Instant::now());
+        let epoch = view
+            .bridge
+            .status()
+            .world_epoch
+            .or_else(|| view.frames.current_frame.as_ref().map(|f| f.world_epoch))
+            .unwrap_or(0);
+        view.ui.wizard.set_mode(mode);
+        view.select_wizard_scenario(scenario, cx);
+        assert_eq!(view.ui.wizard.scenario, scenario);
+        apply_draft_edit(&mut view.ui.wizard.draft, edit);
+        assert!(view.ui.wizard.draft.is_valid(), "draft must validate");
+        assert!(view.ui.wizard.goto_step(WizardStep::Review));
+        view.launch_wizard_world(cx);
+        epoch
+    });
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                if let Some(error) = &view.world_launch_error {
+                    panic!("launch failed: {error}");
+                }
+                !view.has_pending_world_launch()
+            })
+        },
+        "background scenario launch",
+    );
+    let expected_epoch = old_epoch.saturating_add(1);
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                let status = view.bridge.status();
+                status.world_epoch == Some(expected_epoch)
+                    && status.subscription.is_some()
+                    && status.state == SimState::Paused
+                    && !status.pending_any()
+                    && view.frames.current_frame.is_some()
+            })
+        },
+        "launched host initial frame",
+    );
+    expected_epoch
+}
+
+fn reference_run(
+    resolver: &AssetResolver,
+    entry: &crate::scenario_catalog::ScenarioCatalogEntry,
+    draft: &WorldConfigDraft,
+    ticks: u64,
+) -> (String, String, vitagene_scheduler::SimSummary) {
+    let file = entry.file.as_ref().expect("available catalog file");
+    let loaded = entry.loaded.as_ref().expect("loaded scenario");
+    let effective = draft.apply_to_scenario(file).expect("draft applies");
+    validate_scenario(&effective).expect("effective scenario valid");
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &effective);
+    config.validate().expect("effective config valid");
+    let founders = load_founders(
+        resolver,
+        None,
+        Some(&effective),
+        loaded.dir.as_deref(),
+        config.initial_cells,
+    )
+    .expect("founders load");
+    assert!(
+        founders.positions.is_none(),
+        "parity fixtures use deterministic lattice founders"
+    );
+    let genomes: Vec<_> = founders
+        .roster
+        .iter()
+        .map(|(_, source)| vitagene_genome::assemble(source).expect("assemble founder"))
+        .collect();
+    let mut sim = Simulation::new_with_founders(config, &genomes).expect("reference sim");
+    let tick0 = sim.state_hash_hex();
+    for _ in 0..ticks {
+        sim.step().expect("reference step");
+    }
+    let final_hash = sim.state_hash_hex();
+    (tick0, final_hash, sim.summary())
+}
+
+#[test]
+fn wizard_catalog_covers_every_scenario_and_draft_matches_file() {
+    let root = repo_root();
+    let scenarios_dir = root.join("scenarios");
+    let mut files: Vec<String> = fs::read_dir(&scenarios_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+                .then(|| path.file_stem().unwrap().to_string_lossy().to_string())
+        })
+        .collect();
+    files.sort();
+    let mut catalog_ids: Vec<String> = ScenarioId::ALL
+        .iter()
+        .map(|id| id.id().to_owned())
+        .collect();
+    catalog_ids.sort();
+    assert_eq!(
+        catalog_ids, files,
+        "ScenarioId::ALL must cover scenarios/*.json"
+    );
+
+    let resolver = AssetResolver::new(None, None, None, root);
+    let catalog = ScenarioCatalog::load(resolver.clone());
+    assert_eq!(catalog.entries().len(), files.len());
+    for entry in catalog.entries() {
+        assert!(
+            entry.is_available(),
+            "{} unavailable: {:?}",
+            entry.path,
+            entry.unavailable_detail
+        );
+        let file = entry.file.as_ref().unwrap();
+        let from_file = WorldConfigDraft::from_scenario_file(file).unwrap();
+        assert_eq!(entry.draft.as_ref().unwrap(), &from_file);
+        assert_eq!(&from_file, &entry.id.fixture());
+        // Shared validation and parser round-trip.
+        let loaded = resolver.load_scenario(entry.path).unwrap();
+        let reparsed = parse_scenario_str(&loaded.source).unwrap();
+        assert_eq!(&reparsed, file);
+        validate_scenario(file).unwrap();
+        assert!(!tr(Language::En, entry.id.description_key()).contains("⟦missing:"));
+        assert!(!tr(Language::Ru, entry.id.description_key()).contains("⟦missing:"));
+    }
+}
+
+#[test]
+fn scenario_catalog_marks_invalid_or_unknown_field_scenarios_unavailable() {
+    let root = temp_dir("bad-catalog");
+    let scenarios = root.join("scenarios");
+    fs::create_dir_all(&scenarios).unwrap();
+    // CWD precedence resolves this file ahead of the embedded fixture.
+    fs::write(
+        scenarios.join("dark_starvation.json"),
+        r#"{"name":"dark_starvation","seed":7,"unknown_field":1}"#,
+    )
+    .unwrap();
+    let resolver = AssetResolver::new(None, None, None, root);
+    let catalog = ScenarioCatalog::load(resolver);
+    let entry = catalog.entry(ScenarioId::DarkStarvation).unwrap();
+    assert!(!entry.is_available());
+    let detail = entry.unavailable_detail.as_deref().unwrap();
+    assert!(detail.contains("unknown field `unknown_field`"), "{detail}");
+    // Other embedded scenarios still resolve honestly.
+    assert!(
+        catalog
+            .entry(ScenarioId::GenesisPhototroph)
+            .unwrap()
+            .is_available()
+    );
+
+    assert!(
+        parse_scenario_str(r#"{"seed":"not-a-number"}"#)
+            .unwrap_err()
+            .contains("expected integer")
+    );
+    assert!(
+        parse_scenario_str(r#"{"seed":1,"seed":2}"#)
+            .unwrap_err()
+            .contains("duplicate field")
+    );
+    assert!(
+        parse_scenario_str(r#"{"schema_version":2,"bogus":1}"#)
+            .unwrap_err()
+            .contains("unknown field `bogus`")
+    );
+}
+
+#[test]
+fn desktop_launch_matches_headless_equivalent_for_genesis_dark_s1_s3() {
+    let root = repo_root();
+    let resolver = AssetResolver::new(None, None, None, root);
+    let catalog = ScenarioCatalog::load(resolver.clone());
+    let cases = [
+        (
+            ScenarioId::GenesisPhototroph,
+            GameMode::Genesis,
+            DraftEdit::None,
+            10u64,
+        ),
+        (
+            ScenarioId::DarkStarvation,
+            GameMode::Genesis,
+            DraftEdit::None,
+            10u64,
+        ),
+        (
+            ScenarioId::S1LightGradient,
+            GameMode::EvolutionLab,
+            DraftEdit::Short {
+                width: "32",
+                height: "32",
+                cells: "8",
+                ticks: "12",
+            },
+            12u64,
+        ),
+        (
+            ScenarioId::S3PeriodicStress,
+            GameMode::Observer,
+            DraftEdit::Short {
+                width: "32",
+                height: "32",
+                cells: "8",
+                ticks: "12",
+            },
+            12u64,
+        ),
+    ];
+    for (scenario, mode, edit, ticks) in cases {
+        let (mut app, mut window) = open_runtime(SimBridge::spawn_demo(4));
+        launch_scenario(&mut window, scenario, mode, &edit);
+        // Build the effective draft exactly as the wizard launched it.
+        let entry = catalog.entry(scenario).unwrap().clone();
+        let mut draft = entry.draft.clone().unwrap();
+        apply_draft_edit(&mut draft, &edit);
+        let (reference_tick0, reference_final, reference_summary) =
+            reference_run(&resolver, &entry, &draft, ticks);
+
+        let (hash0, summary0) = window.update(|view, _window, _cx| {
+            view.poll_bridge(Instant::now());
+            (
+                bridge_state_hash(&view.bridge),
+                bridge_world_summary(&view.bridge),
+            )
+        });
+        assert_eq!(hash0, reference_tick0, "{scenario:?} tick 0 state_hash");
+        assert_eq!(summary0.snapshot.tick, 0);
+        assert_eq!(summary0.cell_count, 8);
+        assert_eq!(summary0.genome_count, 1);
+
+        window.update(|view, _window, _cx| {
+            view.bridge.step(ticks as u32).expect("step queued");
+        });
+        wait_until(
+            || {
+                window.update(|view, _window, _cx| {
+                    view.poll_bridge(Instant::now());
+                    let status = view.bridge.status();
+                    status.tick == ticks
+                        && status.state == SimState::Paused
+                        && !status.pending_any()
+                })
+            },
+            "launched world step",
+        );
+        let (hash_n, summary_n) = window.update(|view, _window, _cx| {
+            view.poll_bridge(Instant::now());
+            (
+                bridge_state_hash(&view.bridge),
+                bridge_world_summary(&view.bridge),
+            )
+        });
+        assert_eq!(
+            hash_n, reference_final,
+            "{scenario:?} tick {ticks} state_hash"
+        );
+        assert_eq!(summary_n.snapshot.tick, ticks);
+        assert_eq!(
+            summary_n.cell_count,
+            u64::from(reference_summary.live_cells)
+        );
+        assert_eq!(summary_n.bond_count, reference_summary.bonds as u64);
+        assert_eq!(summary_n.genome_count, reference_summary.genomes as u64);
+        assert_eq!(summary_n.state, SimState::Paused);
+        close_runtime(&mut app, window);
+    }
+}
+
+#[test]
+fn failed_launch_keeps_existing_session_intact() {
+    let (mut app, mut window) = open_runtime(SimBridge::spawn_demo(4));
+    window.update(|view, _window, _cx| view.poll_bridge(Instant::now()));
+    let before = window.read(|view, _| {
+        let status = view.bridge.status();
+        (
+            status.state,
+            status.tick,
+            status.revision,
+            status.world_epoch,
+            status.source_label,
+            view.bridge.source_label(),
+        )
+    });
+
+    // Validation failure before starting a thread (invalid draft at Review).
+    window.update(|view, _window, cx| {
+        view.ui.wizard.set_mode(GameMode::Genesis);
+        view.select_wizard_scenario(ScenarioId::GenesisPhototroph, cx);
+        assert!(view.ui.wizard.goto_step(WizardStep::Review));
+        view.ui.wizard.draft.seed = "not-a-number".to_owned();
+        view.launch_wizard_world(cx);
+    });
+    window.read(|view, _| {
+        assert!(view.world_launch_error.is_some());
+        assert_eq!(view.ui.wizard.notice, Some(WizardNotice::InvalidConfig));
+        assert!(!view.has_pending_world_launch());
+    });
+    let after_validation = window.read(|view, _| {
+        let status = view.bridge.status();
+        (
+            status.state,
+            status.tick,
+            status.revision,
+            status.world_epoch,
+            status.source_label,
+            view.bridge.source_label(),
+        )
+    });
+    assert_eq!(after_validation, before);
+
+    // Background host failure (unparseable genome assembly) also leaves the
+    // old bridge/session untouched.
+    let root = temp_dir("bad-genome");
+    let scenarios = root.join("scenarios");
+    fs::create_dir_all(&scenarios).unwrap();
+    fs::write(root.join("bad.asm"), "THIS IS NOT A GENOME\n").unwrap();
+    let bad_scenario = r#"{
+        "name": "genesis_phototroph",
+        "ruleset_version": 1,
+        "genome": "../bad.asm",
+        "seed": 42,
+        "ticks": 4,
+        "initial_cells": 2,
+        "max_cells": 16,
+        "world_width_cells": 16,
+        "world_height_cells": 16,
+        "cell_size_q16": 65536,
+        "chunk_size": 16,
+        "founder_spacing_q16": 262144,
+        "light_q16": 0,
+        "nutrients_q16": 0,
+        "toxins_q16": 0,
+        "temperature_q16": 0,
+        "mutation_enabled": false,
+        "mutation_rate_ppm": 0
+    }"#;
+    fs::write(scenarios.join("genesis_phototroph.json"), bad_scenario).unwrap();
+    let resolver = AssetResolver::new(None, None, None, root);
+    let catalog = ScenarioCatalog::load(resolver);
+    assert!(
+        catalog
+            .entry(ScenarioId::GenesisPhototroph)
+            .unwrap()
+            .is_available()
+    );
+    window.update(|view, _window, cx| {
+        view.set_scenario_catalog_for_test(catalog);
+        view.select_wizard_scenario(ScenarioId::GenesisPhototroph, cx);
+        assert_eq!(view.ui.wizard.draft.initial_cells, "2");
+        assert!(view.ui.wizard.goto_step(WizardStep::Review));
+        view.launch_wizard_world(cx);
+    });
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                !view.has_pending_world_launch()
+            })
+        },
+        "background failure",
+    );
+    window.read(|view, _| {
+        let error = view
+            .world_launch_error
+            .as_deref()
+            .expect("launch failure recorded");
+        assert!(
+            error.contains("bad.asm")
+                || error.contains("simulation")
+                || error.contains("assemble")
+                || error.contains("failed"),
+            "{error}"
+        );
+        let status = view.bridge.status();
+        assert_eq!(status.state, before.0);
+        assert_eq!(status.tick, before.1);
+        assert_eq!(status.revision, before.2);
+        assert_eq!(status.world_epoch, before.3);
+        assert_eq!(status.source_label, before.4);
+        assert_eq!(view.bridge.source_label(), before.5);
+    });
+    close_runtime(&mut app, window);
+}
+
+#[test]
+fn launch_gets_new_world_epoch_and_resets_selection_subscriptions_breakpoints() {
+    let (mut app, mut window) = open_runtime(
+        SimBridge::spawn_scheduler_with_config(BridgeConfig {
+            repository_path: Some(temp_dir("old-repo")),
+            ..BridgeConfig::default()
+        })
+        .expect("old scheduler bridge"),
+    );
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                view.frames.current_frame.is_some() && view.bridge.status().subscription.is_some()
+            })
+        },
+        "old session frame",
+    );
+    let old_epoch = window.update(|view, _window, cx| {
+        view.poll_bridge(Instant::now());
+        let old_epoch = view.bridge.status().world_epoch.unwrap_or(0);
+        // Inject local selection/trace/breakpoint state tied to the old world.
+        let frame = view.frames.current_frame.clone().expect("frame");
+        let cell = *frame.cells.first().expect("cell");
+        let reference = SelectionRef::from_frame(&frame, cell.cell_id);
+        view.shared.borrow_mut().selection = Some(SelectionState {
+            reference,
+            cell,
+            bond_count: 0,
+            frame_id: frame.frame_id,
+            frame_state: frame.summary.state,
+        });
+        view.live_debugger.mode = TraceMode::Summary;
+        view.live_debugger.subscription = Some(TraceSubscriptionV1 {
+            subscription_id: vitagene_protocol::sim::SubscriptionId(7),
+            capacity: 64,
+        });
+        view.live_debugger.breakpoints.push(BreakpointView {
+            id: BreakpointId(3),
+            spec: BreakpointSpecV1::Fault { cell_id: 1 },
+            enabled: true,
+        });
+        view.ui.wizard.set_mode(GameMode::Genesis);
+        view.select_wizard_scenario(ScenarioId::DarkStarvation, cx);
+        assert!(view.ui.wizard.goto_step(WizardStep::Review));
+        view.launch_wizard_world(cx);
+        old_epoch
+    });
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                !view.has_pending_world_launch()
+            })
+        },
+        "new world launch",
+    );
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                let status = view.bridge.status();
+                status.world_epoch == Some(old_epoch + 1)
+                    && status.state == SimState::Paused
+                    && status.subscription.is_some()
+                    && status.checkpoint_support.is_available()
+            })
+        },
+        "new epoch paused host",
+    );
+    window.read(|view, _| {
+        let status = view.bridge.status();
+        assert!(status.world_epoch.unwrap() > old_epoch);
+        assert_eq!(status.state, SimState::Paused);
+        assert!(status.checkpoint_support.is_available());
+        assert!(view.shared.borrow().selection.is_none());
+        assert!(view.live_debugger.breakpoints.is_empty());
+        assert!(view.live_debugger.subscription.is_none());
+        assert_eq!(view.live_debugger.mode, TraceMode::Off);
+        assert!(view.ui.overlay == Overlay::None);
+        let intent = view
+            .ui
+            .session_intent
+            .as_ref()
+            .expect("session intent applied");
+        assert_eq!(intent.scenario, ScenarioId::DarkStarvation);
+        assert_eq!(intent.mode, GameMode::Genesis);
+        assert_eq!(view.active_mode(), GameMode::Genesis);
+        assert_eq!(view.shared.borrow().selected_genome_slot, None);
+    });
+    close_runtime(&mut app, window);
+}
+
+#[test]
+fn mode_is_session_policy_not_in_state_hash_or_checkpoint_identity() {
+    let root = repo_root();
+    let resolver = AssetResolver::new(None, None, None, root);
+    let catalog = ScenarioCatalog::load(resolver.clone());
+    let entry = catalog.entry(ScenarioId::DarkStarvation).unwrap().clone();
+    let draft = entry.draft.clone().unwrap();
+    let prepared_genesis =
+        PreparedScenarioLaunch::from_catalog_entry(&resolver, &entry, &draft, GameMode::Genesis)
+            .unwrap();
+    let prepared_observer =
+        PreparedScenarioLaunch::from_catalog_entry(&resolver, &entry, &draft, GameMode::Observer)
+            .unwrap();
+    assert_eq!(prepared_genesis.config, prepared_observer.config);
+    let mut sim_a = prepared_genesis.build_simulation().unwrap();
+    let mut sim_b = prepared_observer.build_simulation().unwrap();
+    for _ in 0..4 {
+        sim_a.step().unwrap();
+        sim_b.step().unwrap();
+    }
+    assert_eq!(sim_a.state_hash_hex(), sim_b.state_hash_hex());
+
+    // Same through real desktop launches with two different modes.
+    let mut hashes = Vec::new();
+    for mode in [GameMode::Genesis, GameMode::Observer] {
+        let (mut app, mut window) = open_runtime(SimBridge::spawn_demo(4));
+        launch_scenario(
+            &mut window,
+            ScenarioId::DarkStarvation,
+            mode,
+            &DraftEdit::None,
+        );
+        window.update(|view, _window, _cx| {
+            view.bridge.step(4).unwrap();
+        });
+        wait_until(
+            || {
+                window.update(|view, _window, _cx| {
+                    view.poll_bridge(Instant::now());
+                    let status = view.bridge.status();
+                    status.tick == 4 && status.state == SimState::Paused && !status.pending_any()
+                })
+            },
+            "mode parity step",
+        );
+        let hash = window.update(|view, _window, _cx| bridge_state_hash(&view.bridge));
+        let active_mode = window.read(|view, _| view.active_mode());
+        assert_eq!(active_mode, mode);
+        hashes.push(hash);
+        close_runtime(&mut app, window);
+    }
+    assert_eq!(hashes[0], hashes[1], "mode must not enter state_hash");
+}
+
+#[test]
+fn capability_policy_matches_real_get_capabilities_and_ui() {
+    let repo = temp_dir("caps-repo");
+    let (mut app, mut window) = open_runtime(
+        SimBridge::spawn_scheduler_with_config(BridgeConfig {
+            repository_path: Some(repo),
+            ..BridgeConfig::default()
+        })
+        .expect("real scheduler bridge"),
+    );
+    wait_until(
+        || {
+            window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                view.host_capabilities.is_some() && view.frames.current_frame.is_some()
+            })
+        },
+        "real capabilities reply",
+    );
+    window.read(|view, _| {
+        let caps: CapabilitiesV1 = view.host_capabilities.expect("capabilities stored");
+        assert!(caps.supports_trace);
+        assert!(caps.supports_breakpoints);
+        let facts = view.host_capability_facts();
+        assert!(facts.v2_host);
+        assert!(facts.checkpoints);
+        assert_eq!(
+            facts.tool_availability("time_control"),
+            ToolAvailability::Available
+        );
+        assert_eq!(
+            facts.tool_availability("trace_debug"),
+            ToolAvailability::Available
+        );
+        assert_eq!(
+            facts.tool_availability("environment_edit"),
+            ToolAvailability::Available
+        );
+        assert_eq!(
+            facts.tool_availability("genome_apply"),
+            ToolAvailability::Available
+        );
+        assert_eq!(
+            facts.tool_availability("analytics"),
+            ToolAvailability::Available
+        );
+        assert_eq!(
+            facts.tool_availability("multi_world"),
+            ToolAvailability::Unavailable("unavailable.multi_world")
+        );
+        // Palette entries derive from the same facts and are executable.
+        let ctx = view.palette_context();
+        let entries = build_palette_entries(ctx, &view.ui.layout, Language::En);
+        for id in [
+            "action.edit_environment",
+            "action.inject_genome",
+            "action.save_checkpoint",
+            "action.apply_genome",
+            "action.analytics",
+        ] {
+            let entry = entries.iter().find(|entry| entry.id == id).expect(id);
+            assert!(
+                entry.is_executable(),
+                "{id} must be executable on real host"
+            );
+        }
+        // Onboarding environment step is not blocked on v2 host + caps.
+        assert_eq!(
+            view.onboarding_step_block(OnboardingStep::EnvironmentExperiment),
+            None
+        );
+    });
+
+    // Synthetic fallback: no GetCapabilities -> honest unavailable, no fake
+    // capabilities; old session still supports local scenario launch.
+    let (mut demo_app, mut demo_window) = open_runtime(SimBridge::spawn_demo(4));
+    wait_until(
+        || {
+            demo_window.update(|view, _window, _cx| {
+                view.poll_bridge(Instant::now());
+                (view.capabilities_error.is_some() || view.host_capabilities.is_some())
+                    && view.frames.current_frame.is_some()
+            })
+        },
+        "demo capabilities failure",
+    );
+    demo_window.read(|view, _| {
+        assert!(view.host_capabilities.is_none());
+        assert!(view.capabilities_error.is_some());
+        let facts = view.host_capability_facts();
+        assert!(!facts.v2_host);
+        for tool in [
+            "time_control",
+            "trace_debug",
+            "environment_edit",
+            "genome_apply",
+            "analytics",
+        ] {
+            assert_eq!(
+                facts.tool_availability(tool),
+                ToolAvailability::Unavailable("unavailable.capabilities"),
+                "{tool}"
+            );
+        }
+        let ctx = view.palette_context();
+        let entries = build_palette_entries(ctx, &view.ui.layout, Language::En);
+        let apply = entries
+            .iter()
+            .find(|entry| entry.id == "action.apply_genome")
+            .unwrap();
+        assert!(!apply.is_executable());
+        assert_eq!(
+            apply.availability,
+            PaletteAvailability::Unavailable("unavailable.capabilities")
+        );
+        assert_eq!(
+            view.onboarding_step_block(OnboardingStep::EnvironmentExperiment),
+            Some(OnboardingBlock::V2Unavailable)
+        );
+    });
+    close_runtime(&mut app, window);
+    close_runtime(&mut demo_app, demo_window);
+}
+
+#[test]
+fn capability_policy_and_i18n_have_no_stale_vit65_70_80_81_statuses() {
+    let stale_phrases = [
+        "Unavailable until VIT-65",
+        "SimBridge v2 transport Unavailable",
+        "genome apply are not implemented",
+        "GetAnalytics/GetMilestones/GetField/GetLineage are unavailable in v1",
+        "scenario v1 has one genome per run",
+        "EditGenome is reserved in wire v1",
+        "ReplaceGenome is reserved in wire v1",
+        "недоступен до VIT-65",
+        "apply генома в этой оболочке не реализованы",
+        "GetAnalytics/GetMilestones/GetField/GetLineage недоступны в v1",
+        "зарезервирована в wire v1",
+        "сценарий v1 задаёт один геном",
+    ];
+    for (key, value) in CATALOG_EN.iter().chain(CATALOG_RU.iter()) {
+        for stale in stale_phrases {
+            assert!(
+                !value.contains(stale),
+                "stale i18n phrase `{stale}` in {key}: {value}"
+            );
+        }
+    }
+    // Every mode tool row resolves to translated EN/RU keys and never claims
+    // an available tool that contradicts GetCapabilities facts.
+    let mut caps = CapabilitiesV1::v1();
+    caps.supports_trace = false;
+    let facts = HostCapabilityFacts {
+        capabilities: Some(caps),
+        v2_host: true,
+        checkpoints: true,
+        scenario_launch: true,
+    };
+    for mode in GameMode::ALL {
+        for tool in mode.tools_with(&facts) {
+            for lang in Language::ALL {
+                assert!(!tr(lang, tool.label_key).contains("⟦missing:"));
+                if let Some(reason) = tool.availability.reason_key() {
+                    assert!(!tr(lang, reason).contains("⟦missing:"));
+                }
+            }
+            if tool.id == "trace_debug" {
+                assert!(!tool.availability.is_available());
+            }
+        }
+    }
+    // Palette context carries mode and capability facts; default context is
+    // the real-host default and exposes the synced state.
+    let default_ctx = PaletteContext::new(SimState::Paused, true, false, true, false);
+    assert_eq!(default_ctx.mode, GameMode::Genesis);
+    assert_eq!(default_ctx.facts, HostCapabilityFacts::desktop_default());
+    let _ = default_ctx.checkpoint_available;
+    // ScenarioId::fixture derives from embedded JSON and has no stale hardcoded values.
+    let living = ScenarioId::DesktopLiving.fixture();
+    assert!(living.mutation_enabled);
+    assert_eq!(living.mutation_rate_ppm, "20000");
+    assert_eq!(living.initial_cells, "64");
+    let _ = CheckpointSupport::Unavailable(String::new());
+}

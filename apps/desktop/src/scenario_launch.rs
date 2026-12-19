@@ -1,0 +1,235 @@
+//! Real desktop scenario launch pipeline.
+//!
+//! A launch builds a fresh local `SimHost` from the validated `ScenarioFile`
+//! plus the `WorldConfigDraft` overrides, wraps it in `SchedulerBackend` and
+//! `SimBridge`, and only then replaces the runtime's bridge. No live-world
+//! mutation or wire-v1 change is involved; the new host starts Paused on a new
+//! `world_epoch` and old UI subscriptions/selections/breakpoints are reset.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use vitagene_genome::Genome;
+use vitagene_persistence::WorldRepository;
+use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID, SimConfig, SimHost, Simulation};
+
+use crate::assets::AssetResolver;
+use crate::game_modes::{GameMode, ScenarioId, WorldConfigDraft};
+use crate::scenario_catalog::ScenarioCatalogEntry;
+use crate::scenario_shared::{
+    FounderLoad, ScenarioFile, apply_scenario, load_founders, validate_scenario,
+};
+use crate::sim_bridge::{BridgeConfig, SchedulerBackend, SimBridge};
+
+/// Validated, pure launch plan derived from a scenario catalog entry and the
+/// wizard draft. It can be built synchronously (fast, reports validation/file
+/// errors before touching the existing session) and then finalized in a
+/// background thread.
+#[derive(Debug, Clone)]
+pub struct PreparedScenarioLaunch {
+    pub scenario_id: ScenarioId,
+    pub mode: GameMode,
+    pub config: SimConfig,
+    pub founders: FounderLoad,
+    pub draft: WorldConfigDraft,
+}
+
+impl PreparedScenarioLaunch {
+    pub fn from_catalog_entry(
+        resolver: &AssetResolver,
+        entry: &ScenarioCatalogEntry,
+        draft: &WorldConfigDraft,
+        mode: GameMode,
+    ) -> Result<Self, String> {
+        if let Some(detail) = &entry.unavailable_detail {
+            return Err(detail.clone());
+        }
+        let loaded = entry
+            .loaded
+            .as_ref()
+            .ok_or_else(|| format!("scenario `{}` was not loaded", entry.path))?;
+        let file = entry
+            .file
+            .as_ref()
+            .ok_or_else(|| format!("scenario `{}` is unavailable", entry.path))?;
+        Self::from_file(resolver, file, loaded.dir.as_deref(), draft, mode)
+    }
+
+    pub fn from_file(
+        resolver: &AssetResolver,
+        scenario: &ScenarioFile,
+        scenario_dir: Option<&Path>,
+        draft: &WorldConfigDraft,
+        mode: GameMode,
+    ) -> Result<Self, String> {
+        let effective = draft.apply_to_scenario(scenario)?;
+        validate_scenario(&effective)?;
+        let mut config = SimConfig::default();
+        apply_scenario(&mut config, &effective);
+        config
+            .validate()
+            .map_err(|error| format!("invalid configuration: {error}"))?;
+        let founders = load_founders(
+            resolver,
+            None,
+            Some(&effective),
+            scenario_dir,
+            config.initial_cells,
+        )?;
+        let scenario_name = effective
+            .name
+            .clone()
+            .unwrap_or_else(|| "scenario".to_owned());
+        Ok(Self {
+            scenario_id: ScenarioId::from_id(&scenario_name)
+                .unwrap_or(ScenarioId::GenesisPhototroph),
+            mode,
+            config,
+            founders,
+            draft: draft.clone(),
+        })
+    }
+
+    pub fn assemble_genomes(&self) -> Result<Vec<Genome>, String> {
+        if self.founders.roster.is_empty() {
+            return Err("scenario founder roster is empty".to_owned());
+        }
+        let mut genomes = Vec::with_capacity(self.founders.roster.len());
+        for (path, source) in &self.founders.roster {
+            let genome =
+                vitagene_genome::assemble(source).map_err(|error| format!("{path}: {error}"))?;
+            genomes.push(genome);
+        }
+        Ok(genomes)
+    }
+
+    /// Builds the exact tick-0 `Simulation` used by the launched host. Shared
+    /// by the real background launch and parity tests.
+    pub fn build_simulation(&self) -> Result<Simulation, String> {
+        let genomes: Vec<Genome> = self.assemble_genomes()?;
+        let positions: Option<Vec<_>> = match &self.founders.positions {
+            Some(raw) => {
+                // A tiny 1-cell simulation yields a typed Vec2 template without
+                // naming vitagene_core in the desktop crate; its public fixed
+                // point fields are then filled from the scenario values.
+                let mut template_config = SimConfig::default();
+                template_config.world.width_cells = 16;
+                template_config.world.height_cells = 16;
+                template_config.initial_cells = 1;
+                template_config.max_cells = 16;
+                let template_sim =
+                    Simulation::new(template_config, &genomes[0]).map_err(|error| {
+                        format!("failed to prepare founder position template: {error}")
+                    })?;
+                let template = template_sim
+                    .cells()
+                    .iter()
+                    .next()
+                    .map(|cell| cell.position)
+                    .ok_or_else(|| "founder position template simulation has no cell".to_owned())?;
+                Some(
+                    raw.iter()
+                        .map(|&(x, y)| {
+                            let mut position = template;
+                            position.x.0 = x;
+                            position.y.0 = y;
+                            position
+                        })
+                        .collect(),
+                )
+            }
+            None => None,
+        };
+        Simulation::new_with_founders_at(self.config.clone(), &genomes, positions.as_deref())
+            .map_err(|error| format!("failed to initialize scenario simulation: {error}"))
+    }
+}
+
+/// Spawns a new local `SimHost` (with repository when available) wrapped in a
+/// fresh `SimBridge`. The host starts Paused with the supplied `world_epoch`.
+pub(crate) fn spawn_launched_bridge(
+    prepared: &PreparedScenarioLaunch,
+    world_epoch: u64,
+    repository_dir: Option<PathBuf>,
+    bridge_config: &BridgeConfig,
+) -> Result<SimBridge, String> {
+    let sim = prepared.build_simulation()?;
+    let opened_repo = repository_dir
+        .clone()
+        .and_then(|dir| match WorldRepository::open(&dir) {
+            Ok(repo) => Some((dir, repo)),
+            Err(_) => None,
+        });
+    let backend = match opened_repo {
+        Some((dir, repo)) => {
+            let host = SimHost::spawn_with_repository(
+                sim,
+                HOST_WORLD_ID,
+                HOST_BRANCH_ID,
+                world_epoch,
+                repo,
+            )
+            .map_err(|error| format!("failed to spawn scenario host: {}", error.detail))?;
+            SchedulerBackend::from_host_with_repository_dir(host, &dir)
+        }
+        None => {
+            let host = SimHost::spawn_with(sim, HOST_WORLD_ID, HOST_BRANCH_ID, world_epoch)
+                .map_err(|error| format!("failed to spawn scenario host: {}", error.detail))?;
+            SchedulerBackend::from_host(host)
+        }
+    };
+    let mut config = bridge_config.clone();
+    config.repository_path = repository_dir.clone();
+    Ok(SimBridge::spawn(Box::new(backend), config))
+}
+
+/// Metadata retained while the background launch thread is running.
+#[derive(Debug, Clone)]
+pub struct WorldLaunchMeta {
+    pub mode: GameMode,
+    pub scenario_id: ScenarioId,
+    pub draft: WorldConfigDraft,
+}
+
+pub struct PendingWorldLaunch {
+    receiver: Receiver<Result<SimBridge, String>>,
+    pub meta: WorldLaunchMeta,
+}
+
+impl PendingWorldLaunch {
+    pub fn try_take(&self) -> Option<Result<SimBridge, String>> {
+        match self.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                "scenario launch thread stopped without a result".to_owned(),
+            )),
+        }
+    }
+}
+
+/// Starts a background launch thread; the caller's current bridge/session is
+/// never touched until the returned receiver yields a successful bridge.
+pub(crate) fn start_background_launch(
+    prepared: PreparedScenarioLaunch,
+    world_epoch: u64,
+    repository_dir: Option<PathBuf>,
+    bridge_config: BridgeConfig,
+) -> Result<PendingWorldLaunch, String> {
+    let meta = WorldLaunchMeta {
+        mode: prepared.mode,
+        scenario_id: prepared.scenario_id,
+        draft: prepared.draft.clone(),
+    };
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("vitagene-world-launch".to_owned())
+        .spawn(move || {
+            let result =
+                spawn_launched_bridge(&prepared, world_epoch, repository_dir, &bridge_config);
+            let _ = tx.send(result);
+        })
+        .map_err(|error| format!("failed to spawn launch thread: {error}"))?;
+    Ok(PendingWorldLaunch { receiver: rx, meta })
+}

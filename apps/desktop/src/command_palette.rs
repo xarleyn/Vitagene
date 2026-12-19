@@ -10,6 +10,7 @@ use vitagene_protocol::sim::SimState;
 use vitagene_render::CellColorMode;
 use vitagene_ui_editor::POWER_TOOLS_COMMANDS;
 
+use crate::game_modes::{GameMode, HostCapabilityFacts, ToolAvailability};
 use crate::i18n::{ISA_V1_MNEMONICS, Language, tr};
 use crate::ui_session::{InspectorSection, PanelId};
 
@@ -73,6 +74,11 @@ pub enum PaletteAction {
     OpenWorldBrowser,
     OpenAiActivity,
     OpenHelp,
+    OpenEditEnvironment,
+    OpenInjectGenome,
+    OpenApplyGenome,
+    OpenSaveCheckpoint,
+    OpenAnalytics,
     FocusInspectorSection(InspectorSection),
     ToggleOnboarding,
     TogglePanel(PanelId),
@@ -209,8 +215,8 @@ impl PaletteEntry {
     }
 }
 
-/// Simulation state snapshot needed to compute action availability without
-/// touching `SimBridge`.
+/// Simulation state snapshot + host capability facts needed to compute action
+/// availability without touching `SimBridge`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaletteContext {
     pub sim_state: SimState,
@@ -218,6 +224,9 @@ pub struct PaletteContext {
     pub can_pause: bool,
     pub can_step: bool,
     pub pending: bool,
+    pub mode: GameMode,
+    pub facts: HostCapabilityFacts,
+    pub checkpoint_available: bool,
 }
 
 impl PaletteContext {
@@ -234,7 +243,22 @@ impl PaletteContext {
             can_pause,
             can_step,
             pending,
+            mode: GameMode::Genesis,
+            facts: HostCapabilityFacts::desktop_default(),
+            checkpoint_available: true,
         }
+    }
+
+    pub const fn with_policy(
+        mut self,
+        mode: GameMode,
+        facts: HostCapabilityFacts,
+        checkpoint_available: bool,
+    ) -> Self {
+        self.mode = mode;
+        self.facts = facts;
+        self.checkpoint_available = checkpoint_available;
+        self
     }
 }
 
@@ -342,42 +366,66 @@ pub fn build_palette_entries(
         PaletteAvailability::Available,
         lang,
     ));
-    // Honest unavailable mutation actions remain discoverable with a reason.
-    for (id, label_key, reason_key) in [
+    // Capability/mode-driven mutation actions. Availability is derived from
+    // real GetCapabilities + host facts; available entries route to the real
+    // UI panel that performs the workflow.
+    let mode_tool_availability = |tool_id: &str| match ctx.facts.tool_availability(tool_id) {
+        ToolAvailability::Available => PaletteAvailability::Available,
+        ToolAvailability::Unavailable(reason) => PaletteAvailability::Unavailable(reason),
+    };
+    for (id, label_key, action, availability) in [
         (
-            "action.unavailable_edit_environment",
-            "palette.action.unavailable_edit_environment",
-            "unavailable.edit_environment",
+            "action.edit_environment",
+            "palette.action.edit_environment",
+            PaletteAction::OpenEditEnvironment,
+            mode_tool_availability("environment_edit"),
         ),
         (
-            "action.unavailable_inject_genome",
-            "palette.action.unavailable_inject_genome",
-            "unavailable.inject_genome",
+            "action.inject_genome",
+            "palette.action.inject_genome",
+            PaletteAction::OpenInjectGenome,
+            mode_tool_availability("genome_inject"),
         ),
         (
-            "action.unavailable_save_checkpoint",
-            "palette.action.unavailable_save_checkpoint",
-            "unavailable.checkpoint_ui",
+            "action.save_checkpoint",
+            "palette.action.save_checkpoint",
+            PaletteAction::OpenSaveCheckpoint,
+            if ctx.checkpoint_available {
+                PaletteAvailability::Available
+            } else {
+                PaletteAvailability::Unavailable("unavailable.checkpoint_ui")
+            },
         ),
         (
-            "action.unavailable_apply_genome",
-            "palette.action.unavailable_apply_genome",
-            "unavailable.genome_apply",
+            "action.apply_genome",
+            "palette.action.apply_genome",
+            PaletteAction::OpenApplyGenome,
+            mode_tool_availability("genome_apply"),
         ),
         (
-            "action.unavailable_analytics",
-            "palette.action.unavailable_analytics",
-            "unavailable.analytics",
+            "action.analytics",
+            "palette.action.analytics",
+            PaletteAction::OpenAnalytics,
+            mode_tool_availability("analytics"),
         ),
     ] {
+        let mode_label = ctx.mode.canonical_name();
+        let detail = match availability {
+            PaletteAvailability::Available => {
+                format!("{} · {mode_label}", tr(lang, label_key))
+            }
+            PaletteAvailability::Unavailable(reason) | PaletteAvailability::Reference(reason) => {
+                format!("{} · {mode_label}", tr(lang, reason))
+            }
+        };
         entries.push(entry(
             id,
             PaletteGroup::Action,
             tr(lang, label_key),
-            tr(lang, reason_key),
+            detail,
             None,
-            None,
-            PaletteAvailability::Unavailable(reason_key),
+            Some(action),
+            availability,
             lang,
         ));
     }
@@ -790,11 +838,11 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
             "palette.action.toggle_follow_selection",
             "palette.action.toggle_follow_selection_detail",
         ],
-        "action.unavailable_edit_environment" => &["palette.action.unavailable_edit_environment"],
-        "action.unavailable_inject_genome" => &["palette.action.unavailable_inject_genome"],
-        "action.unavailable_save_checkpoint" => &["palette.action.unavailable_save_checkpoint"],
-        "action.unavailable_apply_genome" => &["palette.action.unavailable_apply_genome"],
-        "action.unavailable_analytics" => &["palette.action.unavailable_analytics"],
+        "action.edit_environment" => &["palette.action.edit_environment"],
+        "action.inject_genome" => &["palette.action.inject_genome"],
+        "action.save_checkpoint" => &["palette.action.save_checkpoint"],
+        "action.apply_genome" => &["palette.action.apply_genome"],
+        "action.analytics" => &["palette.action.analytics"],
         "settings.debugger_vm" => &["inspector.section.vm"],
         "settings.debugger_regulation" => &["inspector.section.regulation"],
         "settings.debugger_energy" => &["inspector.section.energy"],

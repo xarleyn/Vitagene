@@ -41,7 +41,7 @@ impl DesktopRuntime {
             OnboardingStep::EnvironmentExperiment => {
                 if !has_frame {
                     Some(OnboardingBlock::NoFrame)
-                } else if Self::is_synthetic_source(&status) {
+                } else if !self.host_capability_facts().supports_v2_host() {
                     Some(OnboardingBlock::V2Unavailable)
                 } else {
                     None

@@ -1,7 +1,7 @@
 pub(super) const EN_2: &[(&str, &str)] = &[
     (
         "mode.god_mode.status",
-        "Blocked: wire v1 has no EditEnvironment; v2 DTOs exist but host execution, policy and provenance sidecar are pending (VIT-18/VIT-42/VIT-53).",
+        "Available on a v2-capable host: EditEnvironment runs through the explicit propose → policy/approval → execute flow with provenance (VIT-65). Capability policy shows it unavailable when GetCapabilities/v2 host support is missing.",
     ),
     (
         "mode.evolution_lab.desc",
@@ -9,7 +9,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.evolution_lab.status",
-        "Partial: v1 provides read-only GetGenome/DisassembleGenome, trace and breakpoints; editable drafts, apply, compare and sandbox are backlog (VIT-44/VIT-56).",
+        "Available: read-only Genome Viewer/trace/breakpoints, Genome Lab edit/validate/compare/VM-only sandbox and v2 apply (InjectGenome / ReplaceGenomeResetVm) with policy/approval/provenance (VIT-56/65/70).",
     ),
     (
         "mode.survival.desc",
@@ -17,7 +17,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.survival.status",
-        "Partial: scenario fields can describe stress, but organism creation and genome apply are not implemented in this shell.",
+        "Partial: scenarios can launch a validated stress world and Genome Lab apply/inject is available on v2 hosts; survival outcomes remain world-rule driven.",
     ),
     (
         "mode.arena.desc",
@@ -25,7 +25,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.arena.status",
-        "Blocked: scenario v1 has one genome per run; mixed-genome starts need InjectGenome or multi-founder support, which is not available.",
+        "Partial: scenario v2 mixed-genome founders with explicit positions launch locally on a new SimHost; full Arena comparison tooling is not wired.",
     ),
     (
         "mode.directed_evolution.desc",
@@ -33,7 +33,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.directed_evolution.status",
-        "Blocked: wire v1 has no SelectionOrigin, selection/removal commands or batch runner (VIT-54/VIT-18).",
+        "Partial: v2 interventions record SelectionOrigin in provenance, but dedicated selection/removal commands and a batch runner are not wired.",
     ),
     (
         "mode.ecosystem.desc",
@@ -41,7 +41,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.ecosystem.status",
-        "Blocked: stage 6 predation/parasitism/symbiosis and food-cycle mechanics are still in progress (VIT-55/VIT-63).",
+        "Partial: ecology scenarios S4–S8 exercise predation, detritus, transfer, mutualism, toxins and seasonal cycles on the shared core; complete ecosystem-mode tooling and long-run validation remain research.",
     ),
     (
         "mode.observer.desc",
@@ -49,7 +49,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.observer.status",
-        "Partial: observation and time control exist; GetAnalytics/GetMilestones/GetField/GetLineage are unavailable in v1 (VIT-54/VIT-46).",
+        "Available on a v2.1 host: observation, time control and read-only Timeline/World Browser queries (GetAnalytics/GetMilestones/GetField/GetLineage) with honest Unavailable states when the source lacks v2 support.",
     ),
     (
         "mode.multiverse.desc",
@@ -57,7 +57,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "mode.multiverse.status",
-        "Blocked: desktop shell attaches to one host and has no multi-world launcher or comparison UI yet; batch comparison belongs to Research Grid/World Browser backlog.",
+        "Unavailable: this desktop shell manages one attached host world; multi-world launch/comparison is not implemented.",
     ),
     // Scenarios (ids/filenames stay untranslated)
     (
@@ -119,18 +119,18 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ("wizard.recommended", "Recommended scenario"),
     ("wizard.session_intent", "Session intent (UI-local only)"),
     ("wizard.apply_intent", "APPLY AS SESSION INTENT"),
-    ("wizard.launch", "CREATE WORLD · UNAVAILABLE"),
+    ("wizard.launch", "CONFIRM & CREATE WORLD"),
     (
         "wizard.launch_unavailable_title",
-        "WORLD CREATION UNAVAILABLE IN THIS BUILD",
+        "REAL LOCAL SCENARIO LAUNCH",
     ),
     (
         "wizard.launch_unavailable_body",
-        "Wire v1 and SimBridge expose no CreateWorld/LaunchScenario command; the host attaches only to the fixed default Genesis G0 world. This wizard validates fields and stores UI-local session intent — it never fakes a new world, seed or scenario launch.",
+        "The desktop launches a new local SimHost from the validated scenario file + WorldConfig draft without mutating the live world or changing wire v1. The host starts Paused on a new world_epoch; failed validation/start leaves the existing session intact.",
     ),
     (
         "wizard.saved_intent",
-        "Session intent saved (UI-local only; no world was created).",
+        "Session intent saved (UI-local policy; mode is never stored in world/state_hash).",
     ),
     ("wizard.invalid", "Fix validation errors before continuing."),
     (
@@ -174,7 +174,10 @@ pub(super) const EN_2: &[(&str, &str)] = &[
         "tool.environment_edit",
         "Environment editing (EditEnvironment)",
     ),
-    ("tool.genome_apply", "Genome draft apply (EditGenome)"),
+    (
+        "tool.genome_apply",
+        "Genome draft apply (ReplaceGenomeResetVm / InjectGenome)",
+    ),
     ("tool.genome_inject", "Genome injection (InjectGenome)"),
     ("tool.multi_genome", "Mixed-genome founders / Arena start"),
     ("tool.selection", "Directed selection / SelectionOrigin"),
@@ -328,55 +331,55 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     // Unavailable reasons
     (
         "unavailable.world_create",
-        "Unavailable: no CreateWorld/LaunchScenario command in wire v1/SimBridge; desktop attaches to the existing host world.",
+        "Unavailable: scenario launch requires a validated catalog entry; use the New World wizard.",
     ),
     (
         "unavailable.edit_environment",
-        "Unavailable as a direct palette action: prepare/review Execute via the AI Activity / Interventions panel (Ctrl+Shift+I) with explicit local capability grants.",
+        "Unavailable: EditEnvironment requires a v2-capable host and explicit policy grants; use Interventions (Ctrl+Shift+I).",
     ),
     (
         "unavailable.inject_genome",
-        "Unavailable as a direct palette action: prepare/review InjectGenome via AI Activity / Interventions (Ctrl+Shift+I) or Genome Lab safe apply.",
+        "Unavailable: InjectGenome requires a v2-capable host and policy grants; use Genome Lab safe apply or Interventions.",
     ),
     (
         "unavailable.edit_genome",
-        "Unavailable: EditGenome is reserved in wire v1; Genome Editor apply is backlog.",
+        "EditGenome is not a v2 primitive; apply uses ReplaceGenomeResetVm or InjectGenome through Genome Lab.",
     ),
     (
         "unavailable.replace_genome",
-        "Unavailable: ReplaceGenome is reserved in wire v1.",
+        "Unavailable: ReplaceGenomeResetVm requires a v2-capable host and policy grants; use Genome Lab safe apply.",
     ),
     (
         "unavailable.multi_genome",
-        "Unavailable: scenario v1 has one genome per run; mixed founders/multi-genome arena start is not supported.",
+        "Unavailable: mixed-genome founders require a validated v2 scenario catalog entry and local scenario launch.",
     ),
     (
         "unavailable.selection_origin",
-        "Unavailable: SelectionOrigin is not in wire v1; provenance cannot be recorded yet.",
+        "Unavailable: SelectionOrigin is recorded by v2 interventions, but dedicated directed selection/removal commands are not wired.",
     ),
     (
         "unavailable.analytics",
-        "Unavailable: GetAnalytics/GetMilestones/GetLineage do not exist in v1.",
+        "Unavailable: analytics/lineage queries require a v2-capable host (real scheduler source).",
     ),
     (
         "unavailable.field_query",
-        "Unavailable: GetField does not exist in v1 and scheduler frames emit no field tiles.",
+        "Unavailable: GetField requires v2 host query support; the synthetic demo source has none.",
     ),
     (
         "unavailable.checkpoint_ui",
-        "Unavailable as a direct palette action: use the Checkpoints / Timeline panel (Ctrl+Shift+K) to save, restore or fork.",
+        "Unavailable: no checkpoint repository is attached to this host.",
     ),
     (
         "unavailable.genome_apply",
-        "Unavailable as a direct palette action: use Genome Lab → Apply (Ctrl+Shift+G) with explicit local capability grants granted in AI Activity / Interventions (Ctrl+Shift+I).",
+        "Unavailable: Genome Lab apply requires a v2-capable host and explicit policy grants.",
     ),
     (
         "unavailable.sandbox",
-        "Unavailable: VM-only sandbox is not wired in this shell.",
+        "VM-only sandbox is available in Genome Lab; applying drafts to the host requires v2 capabilities and policy grants.",
     ),
     (
         "unavailable.ecosystem_mechanics",
-        "Unavailable: stage 6 ecosystem mechanics are not complete.",
+        "Partial: ecology scenarios S4–S8 exist on the shared core; complete ecosystem-mode tooling/validation remains research.",
     ),
     (
         "unavailable.multi_world",
@@ -384,7 +387,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     (
         "unavailable.not_wired_ui",
-        "Unavailable: host/protocol support or UI wiring is pending for this action.",
+        "Unavailable: this host/protocol capability or UI wiring is missing for this action.",
     ),
     // Accessibility / AccessKit
     (

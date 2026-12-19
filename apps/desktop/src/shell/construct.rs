@@ -135,6 +135,12 @@ impl DesktopRuntime {
             interventions: InterventionsState::new(),
             ai_activity: AiActivityState::new(),
             genome_lab_apply_pending: None,
+            scenario_catalog: scenario_catalog::ScenarioCatalog::load_from_env(),
+            host_capabilities: None,
+            capabilities_request: None,
+            capabilities_error: None,
+            pending_world_launch: None,
+            world_launch_error: None,
             navigation: NavigationState::default(),
             restore_detached_on_first_render: ui_detached,
             detached: DetachedPanels::default(),
@@ -153,6 +159,7 @@ impl DesktopRuntime {
         };
         view.bind_main_window(window, cx);
         view.sync_lab_editor(cx);
+        view.request_capabilities();
         view
     }
 }

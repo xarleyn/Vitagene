@@ -37,6 +37,8 @@ pub enum V2AdminOp {
     WorldDiagnostics(WorldDiagnosticsOp),
     /// Read-only AI Activity/provenance sidecar queries (VIT-73).
     AiActivity(AiActivityOp),
+    /// Read-only canonical simulator `state_hash` (diagnostics/parity tests).
+    StateHash,
 }
 
 /// Read-only AI Activity / provenance sidecar operation (VIT-73).
@@ -460,6 +462,8 @@ pub enum V2BridgeResult {
     VgsExportPreview(Box<VgsExportPreview>),
     /// AI Activity / provenance read-only sidecar query result (VIT-73).
     AiActivity(Box<AiActivityResult>),
+    /// Canonical `state_hash` read-only diagnostics result.
+    StateHash(Digest),
 }
 
 /// Correlated reply to a queued protocol-v2 request or admin operation.

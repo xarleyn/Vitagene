@@ -42,6 +42,15 @@ mod debugger_v2_tests;
 mod debugger_v2_ui;
 mod demo_world;
 mod editor_window;
+mod scenario_catalog;
+#[allow(dead_code)]
+#[path = "../../headless/src/scenario_json.rs"]
+mod scenario_json;
+mod scenario_launch;
+mod scenario_runtime;
+#[allow(dead_code)]
+#[path = "../../headless/src/scenario_shared.rs"]
+mod scenario_shared;
 pub(crate) use editor_window::GenomeEditorWindow;
 #[cfg(test)]
 #[path = "../tests/unit/desktop_support.rs"]
@@ -97,6 +106,9 @@ mod phenotype_visual_tests;
 #[path = "../tests/unit/release_env_tests.rs"]
 mod release_env_tests;
 mod runtime_windows;
+#[cfg(test)]
+#[path = "../tests/unit/scenario_launch_tests.rs"]
+mod scenario_launch_tests;
 mod sim_bridge;
 mod timeline;
 #[cfg(test)]
@@ -1032,6 +1044,18 @@ struct DesktopRuntime {
     ai_activity: AiActivityState,
     /// Correlated in-flight Genome Lab safe-apply v2 operation.
     genome_lab_apply_pending: Option<PendingLabApply>,
+    /// Desktop scenario catalog resolved through the shared asset resolver.
+    scenario_catalog: scenario_catalog::ScenarioCatalog,
+    /// Real `GetCapabilities` reply from the attached host (when available).
+    host_capabilities: Option<vitagene_protocol::sim::CapabilitiesV1>,
+    /// Correlation id of the in-flight `GetCapabilities` query.
+    capabilities_request: Option<u128>,
+    /// Honest error detail when `GetCapabilities` could not be obtained.
+    capabilities_error: Option<String>,
+    /// Background new-world launch in flight (old bridge stays active).
+    pending_world_launch: Option<scenario_launch::PendingWorldLaunch>,
+    /// Last failed launch detail (validation, catalog, background host error).
+    world_launch_error: Option<String>,
     /// UI-local navigation state (VIT-120): minimap density, jump/follow
     /// target and transient navigation notices.
     navigation: NavigationState,

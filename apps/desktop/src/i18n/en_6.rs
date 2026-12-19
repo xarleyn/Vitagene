@@ -1231,7 +1231,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("wizard.scope.world", "world"),
     (
         "wizard.launch_unavailable_hint",
-        "World creation is unavailable in this build; the wizard stores a UI-local intent only.",
+        "Starts a new local SimHost from the validated scenario + draft, Paused on a new world_epoch; the existing session stays intact until the new host is ready.",
     ),
     ("timeline.chunks", "{}x{} chunks"),
     (

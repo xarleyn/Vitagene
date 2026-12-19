@@ -7,6 +7,7 @@ impl DesktopRuntime {
     // ----------------------------------------------------------------------
 
     pub(crate) fn poll_bridge(&mut self, now: Instant) {
+        self.poll_world_launch();
         let lang = self.ui.language;
         if gap_banner_expired(self.gap_banner_at, now) {
             self.gap_banner = None;
@@ -406,6 +407,7 @@ impl DesktopRuntime {
             || self.ai_activity_has_pending_work()
             || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
+            || self.has_pending_world_launch()
         {
             self.poll_requested = true;
         }

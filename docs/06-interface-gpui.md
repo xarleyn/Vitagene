@@ -416,6 +416,23 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 не более чем необязательная ненормативная эвристика. Полная настройка режимов —
 этап 9.
 
+После VIT-115 desktop использует единый с CLI парсер/валидатор сценариев
+(`scenario_shared`, schema v1/v2, `deny_unknown_fields`-эквивалент и те же
+ошибки). Каталог мастера читает все `scenarios/*.json` через общий
+`AssetResolver`; отсутствующий/невалидный сценарий показывается как честный
+`Unavailable`, а черновик `WorldConfig` строится из валидированного файла.
+Кнопка подтверждения в Review запускает новый локальный `SimHost` в фоне из
+`ScenarioFile` + `WorldConfigDraft`: живой мир не мутируется, wire v1 не
+меняется, новый хост стартует `Paused` с новым `world_epoch`, а selection,
+подписки, трассы и breakpoints сбрасываются только после успешного старта;
+ошибка валидации/запуска оставляет текущую сессию нетронутой. Выбранный режим
+показывается в верхней полосе и является UI-политикой сессии (не входит в
+`state_hash`/checkpoint). Доступность инструментов режима и палитры выводится
+из реального ответа `GetCapabilities` (`supports_trace`/`supports_breakpoints`,
+protocol readiness) и фактических возможностей источника/репозитория
+(v2-хост, checkpoint-репозиторий, локальный запуск сценариев), а не из
+устаревших статических статусов.
+
 ## 6.9. Доступность, i18n, протокол, тестирование и текущее состояние
 
 ### Соответствие экранов и v1 API
@@ -426,11 +443,11 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 | Viewport | `SubscribeFrames` (0x0009), `RequestKeyframe` (0x000A), `SimFrameV1` (Full), локальный picking | `GetField`, Delta-кадры (отдельный ADR этапа 8) |
 | Inspector клетки | `GetCell` (0x1002), `GetCells` (0x1003), `GetGenome` (0x1004), `DisassembleGenome` (0x1005) | `GetCellVm`, `Sensors`, `ActionResolution`, `GetOrganism`, ресурсы клетки |
 | Debugger / трасса | `SubscribeTrace` (0x000B), `UnsubscribeTrace` (0x000C), `GetTrace` (0x100A), `SetBreakpoint` (0x000D), `RemoveBreakpoint` (0x000E), события `BreakpointHit`/`TraceDropped` | `GetCellVm`, поля трассы из 13.4, песочница |
-| Genome Lab | `GetGenome`, `DisassembleGenome` | `InstructionDescriptor` (core API), валидация/apply/сравнение |
-| Timeline / Analytics | графики и история — нет запросов в v1 | `GetAnalytics`, `GetMilestones`, `GetLineage` |
-| World Browser | `Save` (0x0006), `Restore` (0x0007), `Fork` (0x0008), `GetCheckpoints` (0x1006), `GetCheckpoint` (0x1007), `GetJob` (0x1008) | `.vgs` staged import, retention/GC UI |
-| Lineage / Organism | — | `GetLineage`, `GetOrganism` |
-| Будущие интервенции | зарезервированы `0x000F..` (`InjectGenome`, `EditGenome`, `EditEnvironment`, `ReplaceGenome`) | все; `SelectionOrigin`/durable `intervention_id` |
+| Genome Lab | `GetGenome`, `DisassembleGenome`; v2 `ProposeIntervention`/`ApproveProposal`/`ExecuteIntervention` (`InjectGenome`/`ReplaceGenomeResetVm`) | `InstructionDescriptor` (core API); песочница/сравнение/apply реализованы (VIT-56/70), EditGenome не является v2-примитивом |
+| Timeline / Analytics | v2.1 `GetAnalytics`, `GetMilestones`, `GetLineage` (при v2-хосте) | provenance/evidence поля milestone DTO, replay UI |
+| World Browser | `Save` (0x0006), `Restore` (0x0007), `Fork` (0x0008), `GetCheckpoints` (0x1006), `GetCheckpoint` (0x1007), `GetJob` (0x1008) | `.vgs` staged import/export preview, retention/GC UI |
+| Lineage / Organism | v2.1 `GetLineage`, `GetOrganism` | поля provenance/вида |
+| Интервенции | v2 `ProposeIntervention`/`ApproveProposal`/`ExecuteIntervention` (`InjectGenome`, `ReplaceGenomeResetVm`, `EditEnvironment`) с policy/approval/idempotency/provenance | выделенные selection/removal команды, batch runner |
 
 ### Доступность, i18n, производительность
 
@@ -541,6 +558,20 @@ Overlays, throttle 30 тиков при Running, stale-легенды честн
 Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO, durable
 полная история Division/Death и сетевой remote транспорт; read-only MCP
 адаптер реализован отдельным крейтом `vitagene-mcp` (VIT-104).
+
+- **Режимы и запуск сценариев (VIT-115):** мастер читает каталог
+  `scenarios/*.json` через общий `AssetResolver` и единый headless-парсер
+  (`scenario_shared.rs`), черновик совпадает с валидированным файлом, а
+  подтверждённый запуск в фоне поднимает новый локальный `SimHost`
+  (`Paused`, новый `world_epoch`) и заменяет bridge только после успеха; при
+  ошибке старая сессия остаётся рабочей. `world_epoch` растёт, selection/
+  подписки/трассы/breakpoints сбрасываются, режим отображается в top bar и не
+  входит в `state_hash`/checkpoint. Tool availability мастера/палитры/онбординга
+  синхронизирована с реальным `GetCapabilities` и возможностями v2/checkpoint
+  хоста (EditEnvironment, genome apply/inject, Analytics/Lineage и т. д.).
+  Проверки: `apps/desktop/tests/unit/scenario_launch_tests.rs` и
+  `apps/headless/tests/scenario_launch_parity.rs` (tick 0 / N ticks parity с
+  `vitagene-headless --scenario`).
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с

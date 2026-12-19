@@ -18,7 +18,9 @@ use vitagene_scheduler::{
 use crate::assets::AssetResolver;
 use crate::cli::CliArgs;
 use crate::export::{commit_checkpoint, write_hash_checks};
-use crate::scenario::{ScenarioFile, apply_scenario, load_founders};
+use crate::scenario::{
+    ScenarioFile, apply_scenario, load_founders, parse_scenario_str, validate_scenario,
+};
 use crate::{HEADLESS_BRANCH_ID, HEADLESS_WORLD_ID};
 
 pub(crate) fn engine_build_id() -> String {
@@ -152,7 +154,7 @@ fn build_genesis_simulation(args: &CliArgs) -> Result<Simulation, String> {
             let loaded = resolver
                 .load_scenario(path)
                 .map_err(|error| format!("failed to read scenario `{path}`: {error}"))?;
-            let scenario: ScenarioFile = serde_json::from_str(&loaded.source)
+            let scenario = parse_scenario_str(&loaded.source)
                 .map_err(|error| format!("failed to parse scenario `{path}`: {error}"))?;
             (Some(scenario), loaded.dir)
         } else {
@@ -160,12 +162,8 @@ fn build_genesis_simulation(args: &CliArgs) -> Result<Simulation, String> {
         };
     let mut config = vitagene_scheduler::SimConfig::default();
     if let Some(scenario) = &scenario {
+        validate_scenario(scenario)?;
         apply_scenario(&mut config, scenario);
-        config.ruleset = match scenario.ruleset_version {
-            Some(1) => vitagene_scheduler::Ruleset::Legacy,
-            Some(2) | None => vitagene_scheduler::Ruleset::Ecology,
-            Some(version) => return Err(format!("unknown ruleset_version {version}")),
-        };
     }
     if let Some(value) = args.seed {
         config.seed = value;

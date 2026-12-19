@@ -55,7 +55,7 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ),
     (
         "lab.apply_checkpoint",
-        "Checkpoint / ветка: нужен durable checkpoint-before + новая ветка, затем checkpoint-after (UserIntervention). Исполнение checkpoint/ветки хостом: Unavailable до VIT-65.",
+        "Checkpoint / ветка: durable checkpoint-before + новая ветка, затем checkpoint-after (UserIntervention) при подключённом репозитории чекпоинтов.",
     ),
     ("lab.apply_diff", "Diff относительно базы"),
     ("lab.apply_validation", "Валидация"),
@@ -75,7 +75,7 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ("lab.apply_propose", "ОТПРАВИТЬ PROPOSE (v2)"),
     (
         "lab.apply_propose_prepared",
-        "ProposeInterventionV1 подготовлен; транспорт v2 SimBridge недоступен (VIT-65). Запрос не отправлен, мир не изменён.",
+        "ProposeInterventionV1 подготовлен для v2-хоста; запрос ещё не отправлен, мир не изменён.",
     ),
     (
         "lab.apply_proposal_pending",
@@ -88,7 +88,7 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ("lab.apply_approve", "ОДОБРИТЬ В ДОВЕРЕННОМ ЛОКАЛЬНОМ UI"),
     (
         "lab.apply_approval_requested",
-        "ApproveProposalV1 подготовлен; транспорт хоста v2 недоступен (VIT-65).",
+        "ApproveProposalV1 подготовлен для одобрения в доверенном локальном UI.",
     ),
     (
         "lab.apply_approval_valid",

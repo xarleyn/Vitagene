@@ -133,6 +133,18 @@ impl SchedulerBackend {
         }
     }
 
+    /// Wraps a host that was just spawned over an opened checkpoint
+    /// repository directory (new-world launch flow), attaching both the
+    /// checkpoint support label and the read-only diagnostics repository.
+    pub fn from_host_with_repository_dir(host: SimHost, dir: &Path) -> Self {
+        let diagnostics_repo = WorldRepository::open(dir).ok();
+        Self::from_host(host)
+            .with_checkpoint_support(CheckpointSupport::Available {
+                directory: dir.display().to_string(),
+            })
+            .with_diagnostics_repo(diagnostics_repo)
+    }
+
     /// Wraps an already-spawned host (tests/custom worlds). Reports
     /// checkpoint persistence as Unavailable unless overridden with
     /// [`SchedulerBackend::with_checkpoint_support`].
@@ -710,6 +722,11 @@ impl FrameSource for SchedulerBackend {
                 .map_err(V2BridgeError::Sim),
             V2AdminOp::WorldDiagnostics(op) => self.world_diagnostics(op),
             V2AdminOp::AiActivity(op) => self.ai_activity(op),
+            V2AdminOp::StateHash => self
+                .host
+                .state_hash()
+                .map(V2BridgeResult::StateHash)
+                .map_err(V2BridgeError::Sim),
         };
         self.drain_frame(emit);
         self.drain_events(emit);

@@ -1,0 +1,99 @@
+pub(super) const RU_8: &[(&str, &str)] = &[
+    // VIT-115: scenario catalog, real launch and capability-driven policy.
+    (
+        "wizard.launch_ready",
+        "Новый локальный SimHost можно запустить из валидированного файла сценария и черновика WorldConfig.",
+    ),
+    (
+        "wizard.launch_hint",
+        "Запускает новый локальный SimHost из валидированного сценария + черновика в состоянии Paused на новом world_epoch. Текущая сессия остаётся нетронутой до готовности нового хоста.",
+    ),
+    (
+        "wizard.review_required",
+        "Перейдите к шагу «Проверка» перед запуском.",
+    ),
+    (
+        "wizard.scenario_available",
+        "Сценарий загружен и валидирован через asset resolver",
+    ),
+    ("wizard.scenario_unavailable", "Сценарий недоступен"),
+    (
+        "wizard.launch_summary_title",
+        "РЕАЛЬНЫЙ ЛОКАЛЬНЫЙ ЗАПУСК · СТАРТ PAUSED",
+    ),
+    (
+        "wizard.launch_summary_body",
+        "Подтверждение создаёт новую сессию/SimHost из файла сценария + черновика. Живой мир не мутируется, wire v1 не меняется, а selection, подписки, трассы и breakpoints сбрасываются только после старта нового хоста.",
+    ),
+    ("wizard.launching", "Фоновый запуск нового мира…"),
+    ("wizard.launched", "Новый мир запущен (Paused)."),
+    ("wizard.launch_failed", "Запуск мира не удался"),
+    (
+        "scenario.s4_predation_detritus.desc",
+        "S4 короткий экологический сценарий: G0 жертвы + G2 детритофаг + G10 охотник на явных позициях; цепь хищничество/детрит без скрытых дотаций.",
+    ),
+    (
+        "scenario.s5_parasitism_transfer.desc",
+        "S5 короткий экологический сценарий: G0 хозяин + G13 риф на решётке; перенос/паразитизм без скрытых дотаций.",
+    ),
+    (
+        "scenario.s6_mutualism_crossfeeding.desc",
+        "S6 короткий экологический сценарий: G0 фототроф + G8 рециклер через абиотическое разложение и пищеварение.",
+    ),
+    (
+        "scenario.s7_toxin_inhibition.desc",
+        "S7 короткий экологический сценарий: G0 чувствительные клетки + G5 ремонтники в детерминированных пятнах токсинов.",
+    ),
+    (
+        "scenario.s8_seasonal_closed_cycle.desc",
+        "S8 короткий экологический сценарий: замкнутое сообщество G0+G2+G8 с циклами света/температуры и абиотическим разложением.",
+    ),
+    (
+        "scenario.desktop_living.desc",
+        "Стартовый пресет desktop: лагунный ростер, периодический свет и мутации; зеркало desktop_living_config.",
+    ),
+    (
+        "tool.ecosystem_mechanics",
+        "Экосистемный режим / трофические механики",
+    ),
+    (
+        "unavailable.capabilities",
+        "Недоступно: ответ GetCapabilities от подключённого хоста отсутствует или невалиден.",
+    ),
+    (
+        "unavailable.trace_capability",
+        "Недоступно: GetCapabilities сообщает, что хост не поддерживает трассу или breakpoints.",
+    ),
+    (
+        "unavailable.v2_host",
+        "Недоступно: этот источник не реализует v2-интервенции/запросы.",
+    ),
+    (
+        "unavailable.scenario_launch",
+        "Недоступно: в каталоге нет валидированного сценария для локального запуска.",
+    ),
+    (
+        "unavailable.mode_policy",
+        "Недоступно: политика активного игрового режима не разрешает этот инструмент.",
+    ),
+    (
+        "palette.action.edit_environment",
+        "Правка среды через Interventions (EditEnvironment)…",
+    ),
+    (
+        "palette.action.inject_genome",
+        "Инъекция генома через Genome Lab / Interventions (InjectGenome)…",
+    ),
+    (
+        "palette.action.save_checkpoint",
+        "Сохранить checkpoint / создать ветку…",
+    ),
+    (
+        "palette.action.apply_genome",
+        "Применить черновик генома в Genome Lab (ReplaceGenomeResetVm / InjectGenome)…",
+    ),
+    (
+        "palette.action.analytics",
+        "Открыть аналитику / линию происхождения…",
+    ),
+];

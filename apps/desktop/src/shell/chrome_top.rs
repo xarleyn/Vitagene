@@ -11,12 +11,7 @@ impl DesktopRuntime {
         let status = &hud.status;
         let state_visual = Self::state_visual_for(lang, status);
         let source_visual = Self::source_visual_for(lang, status);
-        let mode = self
-            .ui
-            .session_intent
-            .as_ref()
-            .map(|intent| intent.mode)
-            .unwrap_or(self.ui.wizard.mode);
+        let mode = self.active_mode();
         let mut state_chip = div()
             .flex()
             .items_center()

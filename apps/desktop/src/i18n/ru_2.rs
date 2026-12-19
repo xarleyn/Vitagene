@@ -5,7 +5,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.survival.status",
-        "Частично: поля сценария описывают стресс, но создание организма и apply генома в этой оболочке не реализованы.",
+        "Частично: сценарии могут запустить валидированный стрессовый мир, а apply/inject генома доступны на v2-хосте; исход выживания определяют правила мира.",
     ),
     (
         "mode.arena.desc",
@@ -13,7 +13,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.arena.status",
-        "Заблокировано: сценарий v1 задаёт один геном на прогон; для смешанных популяций нужны InjectGenome или мультигеномный старт, которых нет.",
+        "Частично: сценарий v2 со смешанными основателями и явными позициями запускается локально на новом SimHost; полный инструментарий сравнения Arena не подключён.",
     ),
     (
         "mode.directed_evolution.desc",
@@ -21,7 +21,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.directed_evolution.status",
-        "Заблокировано: в wire v1 нет SelectionOrigin, команд отбора/удаления клеток и пакетного раннера (VIT-54/VIT-18).",
+        "Частично: v2-интервенции записывают SelectionOrigin в провенанс, но отдельные команды отбора/удаления и пакетный раннер не подключены.",
     ),
     (
         "mode.ecosystem.desc",
@@ -29,7 +29,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.ecosystem.status",
-        "Заблокировано: механики хищничества/паразитизма/симбиоза и пищевых циклов этапа 6 ещё в работе (VIT-55/VIT-63).",
+        "Частично: экологические сценарии S4–S8 проверяют хищничество, детрит, перенос, мутуализм, токсины и сезонные циклы на общем ядре; полный инструментарий режима и длительная валидация остаются исследованием.",
     ),
     (
         "mode.observer.desc",
@@ -37,7 +37,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.observer.status",
-        "Частично: наблюдение и управление временем есть; GetAnalytics/GetMilestones/GetField/GetLineage недоступны в v1 (VIT-54/VIT-46).",
+        "Доступно на v2.1-хосте: наблюдение, управление временем и read-only запросы Timeline/World Browser (GetAnalytics/GetMilestones/GetField/GetLineage) с честным Unavailable для источников без v2.",
     ),
     (
         "mode.multiverse.desc",
@@ -45,7 +45,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "mode.multiverse.status",
-        "Заблокировано: desktop-оболочка подключается к одному хосту и не имеет мультимирного запуска или сравнения; это бэклог Research Grid/World Browser.",
+        "Недоступно: эта desktop-оболочка управляет одним подключённым хостом; мультимирный запуск/сравнение не реализованы.",
     ),
     (
         "scenario.genesis_phototroph.desc",
@@ -108,18 +108,18 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("wizard.recommended", "Рекомендуемый сценарий"),
     ("wizard.session_intent", "Намерение сессии (только UI)"),
     ("wizard.apply_intent", "ПРИМЕНИТЬ КАК НАМЕРЕНИЕ СЕССИИ"),
-    ("wizard.launch", "СОЗДАТЬ МИР · НЕДОСТУПНО"),
+    ("wizard.launch", "ПОДТВЕРДИТЬ И СОЗДАТЬ МИР"),
     (
         "wizard.launch_unavailable_title",
-        "СОЗДАНИЕ МИРА НЕДОСТУПНО В ЭТОЙ СБОРКЕ",
+        "РЕАЛЬНЫЙ ЛОКАЛЬНЫЙ ЗАПУСК СЦЕНАРИЯ",
     ),
     (
         "wizard.launch_unavailable_body",
-        "Wire v1 и SimBridge не предоставляют команду CreateWorld/LaunchScenario; хост подключается только к фиксированному стартовому миру Genesis G0. Мастер валидирует поля и хранит UI-намерение сессии — он никогда не имитирует новый мир, seed или запуск сценария.",
+        "Desktop запускает новый локальный SimHost из валидированного файла сценария + черновика WorldConfig без мутации живого мира и без изменения wire v1. Хост стартует Paused на новом world_epoch; ошибка валидации/запуска оставляет текущую сессию нетронутой.",
     ),
     (
         "wizard.saved_intent",
-        "Намерение сессии сохранено (только в UI; мир не создан).",
+        "Намерение сессии сохранено (UI-политика; режим не хранится в мире/state_hash).",
     ),
     (
         "wizard.invalid",
@@ -168,7 +168,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("tool.environment_edit", "Правка среды (EditEnvironment)"),
     (
         "tool.genome_apply",
-        "Применение черновика генома (EditGenome)",
+        "Применение черновика генома (ReplaceGenomeResetVm / InjectGenome)",
     ),
     ("tool.genome_inject", "Инъекция генома (InjectGenome)"),
     ("tool.multi_genome", "Смешанные основатели / старт арены"),
@@ -329,55 +329,55 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "unavailable.world_create",
-        "Недоступно: в wire v1/SimBridge нет команды CreateWorld/LaunchScenario; desktop подключается к уже существующему миру хоста.",
+        "Недоступно: для запуска сценария нужна валидированная запись каталога; используйте мастер «Новый мир».",
     ),
     (
         "unavailable.edit_environment",
-        "Недоступно как прямое действие палитры: подготовьте и отправьте Execute через панель AI Activity / Interventions (Ctrl+Shift+I) с явными локальными capability-грантами.",
+        "Недоступно: EditEnvironment требует v2-хост и явные policy-гранты; используйте Interventions (Ctrl+Shift+I).",
     ),
     (
         "unavailable.inject_genome",
-        "Недоступно как прямое действие палитры: подготовьте InjectGenome в AI Activity / Interventions (Ctrl+Shift+I) или Genome Lab safe apply.",
+        "Недоступно: InjectGenome требует v2-хост и policy-гранты; используйте Genome Lab safe apply или Interventions.",
     ),
     (
         "unavailable.edit_genome",
-        "Недоступно: EditGenome зарезервирована в wire v1; apply редактора генома в бэклоге.",
+        "EditGenome не является v2-примитивом; apply идёт через ReplaceGenomeResetVm или InjectGenome в Genome Lab.",
     ),
     (
         "unavailable.replace_genome",
-        "Недоступно: ReplaceGenome зарезервирована в wire v1.",
+        "Недоступно: ReplaceGenomeResetVm требует v2-хост и policy-гранты; используйте Genome Lab safe apply.",
     ),
     (
         "unavailable.multi_genome",
-        "Недоступно: сценарий v1 задаёт один геном на прогон; смешанные основатели/мультигеномная арена не поддержаны.",
+        "Недоступно: смешанные основатели требуют валидированной v2-записи каталога сценариев и локального запуска сценария.",
     ),
     (
         "unavailable.selection_origin",
-        "Недоступно: SelectionOrigin отсутствует в wire v1; провенанс пока нельзя записать.",
+        "Недоступно: SelectionOrigin пишется v2-интервенциями, но отдельные команды направленного отбора/удаления не подключены.",
     ),
     (
         "unavailable.analytics",
-        "Недоступно: GetAnalytics/GetMilestones/GetLineage не существуют в v1.",
+        "Недоступно: запросы аналитики/линий требуют v2-хост (реальный scheduler-источник).",
     ),
     (
         "unavailable.field_query",
-        "Недоступно: GetField отсутствует в v1, а кадры планировщика не содержат тайлов полей.",
+        "Недоступно: GetField требует v2-поддержки запросов хоста; у синтетического демо её нет.",
     ),
     (
         "unavailable.checkpoint_ui",
-        "Недоступно как прямое действие палитры: используйте панель Checkpoints / Timeline (Ctrl+Shift+K) для сохранения, восстановления и форка.",
+        "Недоступно: к этому хосту не подключён репозиторий чекпоинтов.",
     ),
     (
         "unavailable.genome_apply",
-        "Недоступно как прямое действие палитры: используйте Genome Lab → Apply (Ctrl+Shift+G) после выдачи локальных capability-грантов в AI Activity / Interventions (Ctrl+Shift+I).",
+        "Недоступно: apply Genome Lab требует v2-хост и явные policy-гранты.",
     ),
     (
         "unavailable.sandbox",
-        "Недоступно: VM-only песочница не подключена в этой оболочке.",
+        "VM-only песочница доступна в Genome Lab; применение черновиков к хосту требует v2-возможностей и policy-грантов.",
     ),
     (
         "unavailable.ecosystem_mechanics",
-        "Недоступно: механики экосистемы этапа 6 не завершены.",
+        "Частично: экологические сценарии S4–S8 есть на общем ядре; полный инструментарий/валидация режима экосистемы остаются исследованием.",
     ),
     (
         "unavailable.multi_world",
@@ -385,7 +385,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     (
         "unavailable.not_wired_ui",
-        "Недоступно: поддержка хоста/протокола или подключение UI для этого действия ещё ожидаются.",
+        "Недоступно: для этого действия отсутствует возможность хоста/протокола или подключение UI.",
     ),
     (
         "a11y.accesskit",

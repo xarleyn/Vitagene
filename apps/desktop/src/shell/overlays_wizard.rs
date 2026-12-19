@@ -71,26 +71,24 @@ impl DesktopRuntime {
                         })
                     })
                     .collect::<Vec<_>>();
+                let capability_facts = self.host_capability_facts();
                 let tools = wizard
                     .mode
-                    .tools()
+                    .tools_with(&capability_facts)
                     .into_iter()
                     .map(|tool| {
-                        let (glyph, _color) = match tool.availability {
+                        let (glyph, color) = match tool.availability {
                             game_modes::ToolAvailability::Available => ("✓", TEAL),
                             game_modes::ToolAvailability::Unavailable(_) => ("◇", AMBER),
                         };
-                        Self::metric_row(
-                            tr(lang, tool.label_key),
-                            format!(
-                                "{glyph} {}",
-                                if tool.availability.is_available() {
-                                    tr(lang, "common.available")
-                                } else {
-                                    tr(lang, "common.unavailable")
-                                }
-                            ),
-                        )
+                        let status = match tool.availability {
+                            game_modes::ToolAvailability::Available => tr(lang, "common.available"),
+                            game_modes::ToolAvailability::Unavailable(reason) => {
+                                format!("{} · {}", tr(lang, "common.unavailable"), tr(lang, reason))
+                            }
+                        };
+                        let _ = color;
+                        Self::metric_row(tr(lang, tool.label_key), format!("{glyph} {status}"))
                     })
                     .collect::<Vec<_>>();
                 body = body
@@ -148,11 +146,28 @@ impl DesktopRuntime {
                             .text_color(rgb(CYAN))
                             .child(tr(lang, "wizard.scenario_help_label")),
                     );
-                let scenario_buttons = ScenarioId::ALL
+                let catalog_scenarios: Vec<ScenarioId> = self
+                    .scenario_catalog
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.id)
+                    .collect();
+                let scenario_buttons = catalog_scenarios
                     .into_iter()
                     .map(|scenario| {
                         let active = wizard.scenario == scenario;
-                        let label = format!("{} {}", if active { "●" } else { "○" }, scenario.id());
+                        let available = self
+                            .scenario_catalog
+                            .entry(scenario)
+                            .is_some_and(|entry| entry.is_available());
+                        let glyph = if !available {
+                            "◇"
+                        } else if active {
+                            "●"
+                        } else {
+                            "○"
+                        };
+                        let label = format!("{glyph} {}", scenario.id());
                         let id = match scenario {
                             ScenarioId::GenesisPhototroph => "wizard-scenario-genesis",
                             ScenarioId::DarkStarvation => "wizard-scenario-dark",
@@ -161,14 +176,20 @@ impl DesktopRuntime {
                             ScenarioId::S2PatchyNutrients => "wizard-scenario-s2-patchy",
                             ScenarioId::S2UniformControl => "wizard-scenario-s2-uniform",
                             ScenarioId::S3PeriodicStress => "wizard-scenario-s3",
+                            ScenarioId::S4PredationDetritus => "wizard-scenario-s4",
+                            ScenarioId::S5ParasitismTransfer => "wizard-scenario-s5",
+                            ScenarioId::S6MutualismCrossfeeding => "wizard-scenario-s6",
+                            ScenarioId::S7ToxinInhibition => "wizard-scenario-s7",
+                            ScenarioId::S8SeasonalClosedCycle => "wizard-scenario-s8",
+                            ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
-                            this.ui.wizard.select_scenario(scenario);
-                            cx.notify();
+                            this.select_wizard_scenario(scenario, cx);
                         })
                     })
                     .collect::<Vec<_>>();
                 let recommended = wizard.mode.recommended_scenario();
+                let selected_entry = self.scenario_catalog.entry(wizard.scenario).cloned();
                 body = body
                     .child(div().flex().flex_wrap().gap_1().children(scenario_buttons))
                     .child(
@@ -191,6 +212,38 @@ impl DesktopRuntime {
                                     .text_xs()
                                     .text_color(rgb(TEXT))
                                     .child(tr(lang, wizard.scenario.description_key())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(
+                                        if selected_entry
+                                            .as_ref()
+                                            .is_some_and(|entry| entry.is_available())
+                                        {
+                                            TEAL
+                                        } else {
+                                            AMBER
+                                        },
+                                    ))
+                                    .child(match &selected_entry {
+                                        Some(entry) if entry.is_available() => format!(
+                                            "✓ {}: {}",
+                                            tr(lang, "wizard.scenario_available"),
+                                            entry.path
+                                        ),
+                                        Some(entry) => format!(
+                                            "◇ {}: {}",
+                                            tr(lang, "wizard.scenario_unavailable"),
+                                            entry
+                                                .unavailable_detail
+                                                .clone()
+                                                .unwrap_or_else(|| tr(lang, "common.unavailable"))
+                                        ),
+                                        None => {
+                                            format!("◇ {}", tr(lang, "wizard.scenario_unavailable"))
+                                        }
+                                    }),
                             )
                             .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
                                 "{}: {}",
@@ -341,7 +394,14 @@ impl DesktopRuntime {
                         )
                 })
                 .collect::<Vec<_>>();
-                let differs = !draft.matches_scenario(wizard.scenario);
+                let differs = match self
+                    .scenario_catalog
+                    .entry(wizard.scenario)
+                    .and_then(|entry| entry.draft.as_ref())
+                {
+                    Some(baseline) => &draft != baseline,
+                    None => !draft.matches_scenario(wizard.scenario),
+                };
                 body = body
                     .child(
                         div()
@@ -469,9 +529,9 @@ impl DesktopRuntime {
                         ),
                     ))
                     .child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                        "⚠ {}: {}",
-                        tr(lang, "wizard.launch_unavailable_title"),
-                        tr(lang, "wizard.launch_unavailable_body")
+                        "{}: {}",
+                        tr(lang, "wizard.launch_summary_title"),
+                        tr(lang, "wizard.launch_summary_body")
                     )))
                     .child(Self::compact_button(
                         "wizard-apply-intent",
@@ -488,17 +548,32 @@ impl DesktopRuntime {
                         },
                     ))
                     .child(Self::compact_button_with_hint(
-                        "wizard-launch-unavailable",
+                        "wizard-launch",
                         tr(lang, "wizard.launch"),
-                        tr(lang, "wizard.launch_unavailable_hint"),
-                        false,
-                        AMBER,
+                        tr(lang, "wizard.launch_hint"),
+                        self.pending_world_launch.is_some(),
+                        TEAL,
                         cx,
                         |this, _w, cx| {
-                            this.ui.wizard.notice = Some(WizardNotice::InvalidConfig);
-                            cx.notify();
+                            this.launch_wizard_world(cx);
                         },
                     ));
+                if self.pending_world_launch.is_some() {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(CYAN))
+                            .child(format!("… {}", tr(lang, "wizard.launching"))),
+                    );
+                }
+                if let Some(error) = self.launch_error_text(lang) {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(format!("⚠ {error}")),
+                    );
+                }
                 if let Some(saved) = intent {
                     body = body.child(div().text_xs().text_color(rgb(TEAL)).child(format!(
                         "✓ {} · {} · {} · {}",
@@ -515,18 +590,20 @@ impl DesktopRuntime {
             }
         }
         if let Some(notice) = wizard.notice {
-            let (glyph, text) = match notice {
-                WizardNotice::InvalidConfig => ("⚠", tr(lang, "wizard.invalid")),
-                WizardNotice::IntentSaved => ("✓", tr(lang, "wizard.saved_intent")),
+            let (glyph, text, color) = match notice {
+                WizardNotice::InvalidConfig => ("⚠", tr(lang, "wizard.invalid"), AMBER),
+                WizardNotice::IntentSaved => ("✓", tr(lang, "wizard.saved_intent"), TEAL),
+                WizardNotice::ScenarioUnavailable => {
+                    ("◇", tr(lang, "wizard.scenario_unavailable"), AMBER)
+                }
+                WizardNotice::Launching => ("…", tr(lang, "wizard.launching"), CYAN),
+                WizardNotice::Launched => ("✓", tr(lang, "wizard.launched"), TEAL),
+                WizardNotice::LaunchFailed => ("⚠", tr(lang, "wizard.launch_failed"), AMBER),
             };
             body = body.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(if notice == WizardNotice::InvalidConfig {
-                        AMBER
-                    } else {
-                        TEAL
-                    }))
+                    .text_color(rgb(color))
                     .child(format!("{glyph} {text}")),
             );
         }

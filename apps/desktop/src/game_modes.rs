@@ -4,11 +4,17 @@
 //! - the nine modes are UI session policy only (they never enter `state_hash`,
 //!   checkpoints or the world and add no hidden mechanics);
 //! - `Mode`, `Scenario` and `WorldConfig` are kept as three separate concepts;
-//! - the wizard validates and stores a UI-local intent, but it never fakes a
-//!   world launch: wire v1 / `SimBridge` have no `CreateWorld`/`LaunchScenario`
-//!   command, so launch is always reported as explicitly `Unavailable`.
+//! - tool availability is derived from real host facts (`GetCapabilities`
+//!   plus attached source/checkpoint/repository capabilities), never stale
+//!   hardcoded claims;
+//! - the wizard validates a draft and hands it to the desktop launch pipeline,
+//!   which starts a new local `SimHost` from the validated scenario + draft.
 
 use std::fmt;
+
+use vitagene_protocol::sim::CapabilitiesV1;
+
+use crate::scenario_shared::{ScenarioFile, parse_scenario_str};
 
 /// The nine game modes from `docs/01-vision.md` §1.6 (single source of truth).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,94 +122,65 @@ impl GameMode {
         }
     }
 
-    /// Explicit tool availability for this mode in the current desktop build.
-    /// Every item maps to a real protocol/host fact from `docs/16` §16.3/§16.6.
+    /// Tool availability for this mode using the default capability facts of
+    /// a fully wired desktop build. Runtime UI code must use
+    /// [`GameMode::tools_with`] with facts derived from the attached host.
     pub fn tools(self) -> Vec<ModeTool> {
-        let time = ModeTool::available("time_control", "tool.time_control");
-        let observe = ModeTool::available("observation", "tool.observation");
-        let genome_read = ModeTool::available("genome_read", "tool.genome_read");
-        let trace = ModeTool::available("trace_debug", "tool.trace_debug");
-        let unavailable_edit_env = ModeTool::unavailable(
-            "environment_edit",
-            "tool.environment_edit",
-            "unavailable.edit_environment",
-        );
-        let unavailable_apply = ModeTool::unavailable(
-            "genome_apply",
-            "tool.genome_apply",
-            "unavailable.genome_apply",
-        );
-        let unavailable_inject = ModeTool::unavailable(
-            "genome_inject",
-            "tool.genome_inject",
-            "unavailable.inject_genome",
-        );
-        let unavailable_multi_genome = ModeTool::unavailable(
-            "multi_genome",
-            "tool.multi_genome",
-            "unavailable.multi_genome",
-        );
-        let unavailable_selection = ModeTool::unavailable(
-            "selection",
-            "tool.selection",
-            "unavailable.selection_origin",
-        );
-        let unavailable_analytics =
-            ModeTool::unavailable("analytics", "tool.analytics", "unavailable.analytics");
-        let unavailable_multi_world =
-            ModeTool::unavailable("multi_world", "tool.multi_world", "unavailable.multi_world");
+        self.tools_with(&HostCapabilityFacts::desktop_default())
+    }
+
+    /// Capability-driven tool availability. Every row is derived from real
+    /// host facts: protocol limits from `GetCapabilities`, v2 host support and
+    /// local scenario-launch wiring.
+    pub fn tools_with(self, facts: &HostCapabilityFacts) -> Vec<ModeTool> {
+        let tool = |id: &'static str, label_key: &'static str| ModeTool {
+            id,
+            label_key,
+            availability: facts.tool_availability(id),
+        };
+        let base = || {
+            vec![
+                tool("time_control", "tool.time_control"),
+                tool("observation", "tool.observation"),
+                tool("genome_read", "tool.genome_read"),
+                tool("trace_debug", "tool.trace_debug"),
+                tool("analytics", "tool.analytics"),
+            ]
+        };
+        let mut tools = base();
         match self {
-            GameMode::Genesis => vec![time, observe, genome_read, trace, unavailable_apply],
-            GameMode::GodMode => vec![time, observe, genome_read, trace, unavailable_edit_env],
-            GameMode::EvolutionLab => vec![
-                time,
-                observe,
-                genome_read,
-                trace,
-                unavailable_apply,
-                unavailable_inject,
-            ],
-            GameMode::Survival => vec![
-                time,
-                observe,
-                genome_read,
-                trace,
-                unavailable_apply,
-                unavailable_multi_genome,
-            ],
-            GameMode::Arena => vec![
-                time,
-                observe,
-                genome_read,
-                trace,
-                unavailable_multi_genome,
-                unavailable_inject,
-            ],
-            GameMode::DirectedEvolution => {
-                vec![time, observe, genome_read, trace, unavailable_selection]
+            GameMode::Genesis => {
+                tools.push(tool("genome_apply", "tool.genome_apply"));
             }
-            GameMode::Ecosystem => vec![
-                time,
-                observe,
-                genome_read,
-                trace,
-                ModeTool::unavailable(
-                    "ecosystem_mechanics",
-                    "tool.environment_edit",
-                    "unavailable.ecosystem_mechanics",
-                ),
-                unavailable_analytics,
-            ],
-            GameMode::Observer => vec![time, observe, genome_read, trace, unavailable_analytics],
-            GameMode::Multiverse => vec![
-                time,
-                observe,
-                genome_read,
-                trace,
-                unavailable_multi_world,
-                unavailable_multi_genome,
-            ],
+            GameMode::GodMode => {
+                tools.push(tool("environment_edit", "tool.environment_edit"));
+            }
+            GameMode::EvolutionLab => {
+                tools.push(tool("genome_apply", "tool.genome_apply"));
+                tools.push(tool("genome_inject", "tool.genome_inject"));
+            }
+            GameMode::Survival => {
+                tools.push(tool("genome_apply", "tool.genome_apply"));
+                tools.push(tool("genome_inject", "tool.genome_inject"));
+            }
+            GameMode::Arena => {
+                tools.push(tool("multi_genome", "tool.multi_genome"));
+                tools.push(tool("genome_inject", "tool.genome_inject"));
+            }
+            GameMode::DirectedEvolution => {
+                tools.push(tool("selection", "tool.selection"));
+            }
+            GameMode::Ecosystem => {
+                tools.push(tool("environment_edit", "tool.environment_edit"));
+                tools.push(tool("ecosystem_mechanics", "tool.ecosystem_mechanics"));
+            }
+            GameMode::Observer => {}
+            GameMode::Multiverse => {
+                tools.push(tool("multi_world", "tool.multi_world"));
+                tools.push(tool("multi_genome", "tool.multi_genome"));
+            }
         }
+        tools
     }
 }
 
@@ -235,30 +212,114 @@ pub struct ModeTool {
     pub availability: ToolAvailability,
 }
 
-impl ModeTool {
-    const fn available(id: &'static str, label_key: &'static str) -> Self {
+/// Real host/application facts used to derive mode tool availability.
+///
+/// `capabilities` is the validated `GetCapabilities` reply from the attached
+/// `SimHost` (or `None` while unavailable/pending). `v2_host` is true only for
+/// the real scheduler-backed source, which implements v2 interventions and
+/// v2.1 query execution; `checkpoints` reflects the attached repository; and
+/// `scenario_launch` reflects the desktop's configured scenario catalog/launcher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostCapabilityFacts {
+    pub capabilities: Option<CapabilitiesV1>,
+    pub v2_host: bool,
+    pub checkpoints: bool,
+    pub scenario_launch: bool,
+}
+
+impl HostCapabilityFacts {
+    /// Default facts for a fully wired desktop build talking to a v1/v2 host.
+    pub const fn desktop_default() -> Self {
         Self {
-            id,
-            label_key,
-            availability: ToolAvailability::Available,
+            capabilities: Some(CapabilitiesV1::v1()),
+            v2_host: true,
+            checkpoints: true,
+            scenario_launch: true,
         }
     }
 
-    const fn unavailable(
-        id: &'static str,
-        label_key: &'static str,
-        reason_key: &'static str,
-    ) -> Self {
+    /// No protocol capability reply yet (startup/pending or synthetic source).
+    #[allow(dead_code)]
+    pub const fn pending() -> Self {
         Self {
-            id,
-            label_key,
-            availability: ToolAvailability::Unavailable(reason_key),
+            capabilities: None,
+            v2_host: false,
+            checkpoints: false,
+            scenario_launch: true,
+        }
+    }
+
+    pub fn protocol_ready(&self) -> bool {
+        self.capabilities
+            .is_some_and(|capabilities| capabilities.validate().is_ok())
+    }
+
+    pub fn supports_trace(&self) -> bool {
+        self.protocol_ready()
+            && self
+                .capabilities
+                .is_some_and(|capabilities| capabilities.supports_trace)
+    }
+
+    pub fn supports_breakpoints(&self) -> bool {
+        self.protocol_ready()
+            && self
+                .capabilities
+                .is_some_and(|capabilities| capabilities.supports_breakpoints)
+    }
+
+    pub fn supports_v2_host(&self) -> bool {
+        self.protocol_ready() && self.v2_host
+    }
+
+    pub fn tool_availability(&self, tool_id: &str) -> ToolAvailability {
+        let unavailable = |reason: &'static str| ToolAvailability::Unavailable(reason);
+        match tool_id {
+            "time_control" | "observation" | "genome_read" => {
+                if self.protocol_ready() {
+                    ToolAvailability::Available
+                } else {
+                    unavailable("unavailable.capabilities")
+                }
+            }
+            "trace_debug" => {
+                if !self.protocol_ready() {
+                    unavailable("unavailable.capabilities")
+                } else if !self.supports_trace() || !self.supports_breakpoints() {
+                    unavailable("unavailable.trace_capability")
+                } else {
+                    ToolAvailability::Available
+                }
+            }
+            "environment_edit" | "genome_apply" | "genome_inject" | "analytics" => {
+                if !self.protocol_ready() {
+                    unavailable("unavailable.capabilities")
+                } else if !self.v2_host {
+                    unavailable("unavailable.v2_host")
+                } else {
+                    ToolAvailability::Available
+                }
+            }
+            "multi_genome" => {
+                if !self.protocol_ready() {
+                    unavailable("unavailable.capabilities")
+                } else if !self.scenario_launch {
+                    unavailable("unavailable.scenario_launch")
+                } else {
+                    ToolAvailability::Available
+                }
+            }
+            "selection" => unavailable("unavailable.selection_origin"),
+            "multi_world" => unavailable("unavailable.multi_world"),
+            "ecosystem_mechanics" => unavailable("unavailable.ecosystem_mechanics"),
+            _ => unavailable("unavailable.not_wired_ui"),
         }
     }
 }
 
 /// Named scenario fixtures shipped in `scenarios/` (data catalog, no hidden
-/// hooks; the wizard never launches them itself).
+/// hooks; the wizard loads the validated file through the shared asset
+/// resolver and launches a new local host from it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScenarioId {
     GenesisPhototroph,
@@ -268,10 +329,16 @@ pub enum ScenarioId {
     S2PatchyNutrients,
     S2UniformControl,
     S3PeriodicStress,
+    S4PredationDetritus,
+    S5ParasitismTransfer,
+    S6MutualismCrossfeeding,
+    S7ToxinInhibition,
+    S8SeasonalClosedCycle,
+    DesktopLiving,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 7] = [
+    pub const ALL: [ScenarioId; 13] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -279,6 +346,12 @@ impl ScenarioId {
         ScenarioId::S2PatchyNutrients,
         ScenarioId::S2UniformControl,
         ScenarioId::S3PeriodicStress,
+        ScenarioId::S4PredationDetritus,
+        ScenarioId::S5ParasitismTransfer,
+        ScenarioId::S6MutualismCrossfeeding,
+        ScenarioId::S7ToxinInhibition,
+        ScenarioId::S8SeasonalClosedCycle,
+        ScenarioId::DesktopLiving,
     ];
 
     /// Stable scenario id == JSON `name` (untranslated).
@@ -291,6 +364,31 @@ impl ScenarioId {
             ScenarioId::S2PatchyNutrients => "s2_patchy_nutrients",
             ScenarioId::S2UniformControl => "s2_uniform_control",
             ScenarioId::S3PeriodicStress => "s3_periodic_stress",
+            ScenarioId::S4PredationDetritus => "s4_predation_detritus",
+            ScenarioId::S5ParasitismTransfer => "s5_parasitism_transfer",
+            ScenarioId::S6MutualismCrossfeeding => "s6_mutualism_crossfeeding",
+            ScenarioId::S7ToxinInhibition => "s7_toxin_inhibition",
+            ScenarioId::S8SeasonalClosedCycle => "s8_seasonal_closed_cycle",
+            ScenarioId::DesktopLiving => "desktop_living",
+        }
+    }
+
+    /// Repository-relative scenario path resolved through [`crate::assets::AssetResolver`].
+    pub const fn asset_path(self) -> &'static str {
+        match self {
+            ScenarioId::GenesisPhototroph => "scenarios/genesis_phototroph.json",
+            ScenarioId::DarkStarvation => "scenarios/dark_starvation.json",
+            ScenarioId::S1LightGradient => "scenarios/s1_light_gradient.json",
+            ScenarioId::S1LightGradientG1 => "scenarios/s1_light_gradient_g1.json",
+            ScenarioId::S2PatchyNutrients => "scenarios/s2_patchy_nutrients.json",
+            ScenarioId::S2UniformControl => "scenarios/s2_uniform_control.json",
+            ScenarioId::S3PeriodicStress => "scenarios/s3_periodic_stress.json",
+            ScenarioId::S4PredationDetritus => "scenarios/s4_predation_detritus.json",
+            ScenarioId::S5ParasitismTransfer => "scenarios/s5_parasitism_transfer.json",
+            ScenarioId::S6MutualismCrossfeeding => "scenarios/s6_mutualism_crossfeeding.json",
+            ScenarioId::S7ToxinInhibition => "scenarios/s7_toxin_inhibition.json",
+            ScenarioId::S8SeasonalClosedCycle => "scenarios/s8_seasonal_closed_cycle.json",
+            ScenarioId::DesktopLiving => "scenarios/desktop_living.json",
         }
     }
 
@@ -307,50 +405,29 @@ impl ScenarioId {
             ScenarioId::S2PatchyNutrients => "scenario.s2_patchy_nutrients.desc",
             ScenarioId::S2UniformControl => "scenario.s2_uniform_control.desc",
             ScenarioId::S3PeriodicStress => "scenario.s3_periodic_stress.desc",
+            ScenarioId::S4PredationDetritus => "scenario.s4_predation_detritus.desc",
+            ScenarioId::S5ParasitismTransfer => "scenario.s5_parasitism_transfer.desc",
+            ScenarioId::S6MutualismCrossfeeding => "scenario.s6_mutualism_crossfeeding.desc",
+            ScenarioId::S7ToxinInhibition => "scenario.s7_toxin_inhibition.desc",
+            ScenarioId::S8SeasonalClosedCycle => "scenario.s8_seasonal_closed_cycle.desc",
+            ScenarioId::DesktopLiving => "scenario.desktop_living.desc",
         }
     }
 
-    /// Draft input values mirroring the scenario fixture (validated as form
-    /// fields; not a live world mutation).
+    /// Draft input values derived from the embedded scenario JSON (single
+    /// source of truth; no hardcoded field table).
     pub fn fixture(self) -> WorldConfigDraft {
-        macro_rules! draft {
-            ($seed:expr, $ticks:expr, $cells:expr, $w:expr, $h:expr, $light:expr, $nutrients:expr) => {
-                WorldConfigDraft {
-                    seed: $seed.to_string(),
-                    ticks: $ticks.to_string(),
-                    initial_cells: $cells.to_string(),
-                    world_width_cells: $w.to_string(),
-                    world_height_cells: $h.to_string(),
-                    mutation_enabled: false,
-                    mutation_rate_ppm: "0".to_string(),
-                    light_q16: $light.to_string(),
-                    nutrients_q16: $nutrients.to_string(),
-                    toxins_q16: "0".to_string(),
-                    temperature_q16: "0".to_string(),
-                }
-            };
+        let asset = crate::assets::EMBEDDED_SCENARIOS
+            .iter()
+            .find(|asset| asset.relative_path == self.asset_path());
+        if let Some(asset) = asset
+            && let Ok(file) = parse_scenario_str(asset.source)
+            && let Ok(draft) = WorldConfigDraft::from_scenario_file(&file)
+        {
+            return draft;
         }
-        match self {
-            ScenarioId::GenesisPhototroph => {
-                draft!("42", "120", "8", "32", "32", "65536", "1572864")
-            }
-            ScenarioId::DarkStarvation => draft!("7", "140", "8", "32", "32", "0", "0"),
-            ScenarioId::S1LightGradient => {
-                draft!("1000", "36000", "256", "512", "512", "6554", "1572864")
-            }
-            ScenarioId::S1LightGradientG1 => {
-                draft!("1000", "36000", "256", "512", "512", "6554", "1572864")
-            }
-            ScenarioId::S2PatchyNutrients => {
-                draft!("2000", "36000", "256", "512", "512", "65536", "131072")
-            }
-            ScenarioId::S2UniformControl => {
-                draft!("2000", "36000", "256", "512", "512", "65536", "218709")
-            }
-            ScenarioId::S3PeriodicStress => {
-                draft!("3000", "36000", "256", "512", "512", "0", "1572864")
-            }
-        }
+        WorldConfigDraft::from_scenario_file(&ScenarioFile::default())
+            .unwrap_or_else(|_| WorldConfigDraft::empty())
     }
 }
 
@@ -376,8 +453,129 @@ impl WorldConfigDraft {
         scenario.fixture()
     }
 
+    /// Builds the draft from a validated `ScenarioFile` (shared schema). The
+    /// draft only exposes the WorldConfig subset; remaining scenario fields
+    /// stay untouched in the file and are used verbatim at launch.
+    pub fn from_scenario_file(scenario: &ScenarioFile) -> Result<Self, String> {
+        let defaults = vitagene_scheduler::SimConfig::default();
+        let initial_cells = match scenario.initial_cells {
+            Some(cells) => cells,
+            None => {
+                if let Some(specs) = &scenario.founders {
+                    let total = specs.iter().fold(0u64, |acc, spec| {
+                        acc.saturating_add(u64::from(spec.count.unwrap_or(1)))
+                    });
+                    u32::try_from(total).unwrap_or(u32::MAX)
+                } else {
+                    defaults.initial_cells
+                }
+            }
+        };
+        Ok(Self {
+            seed: scenario.seed.unwrap_or(defaults.seed).to_string(),
+            ticks: scenario
+                .ticks
+                .unwrap_or(crate::scenario_shared::DEFAULT_SCENARIO_TICKS)
+                .to_string(),
+            initial_cells: initial_cells.to_string(),
+            world_width_cells: scenario
+                .world_width_cells
+                .unwrap_or(defaults.world.width_cells)
+                .to_string(),
+            world_height_cells: scenario
+                .world_height_cells
+                .unwrap_or(defaults.world.height_cells)
+                .to_string(),
+            mutation_enabled: scenario
+                .mutation_enabled
+                .unwrap_or(defaults.offspring.mutation_enabled),
+            mutation_rate_ppm: scenario
+                .mutation_rate_ppm
+                .unwrap_or(defaults.offspring.mutation_rate_ppm)
+                .to_string(),
+            light_q16: scenario
+                .light_q16
+                .unwrap_or(defaults.light_uniform_raw)
+                .to_string(),
+            nutrients_q16: scenario
+                .nutrients_q16
+                .unwrap_or(defaults.nutrients_uniform_raw)
+                .to_string(),
+            toxins_q16: scenario
+                .toxins_q16
+                .unwrap_or(defaults.toxins_uniform_raw)
+                .to_string(),
+            temperature_q16: scenario
+                .temperature_q16
+                .unwrap_or(defaults.temperature_uniform_raw)
+                .to_string(),
+        })
+    }
+
+    /// Empty safe fallback used only when an embedded asset is unreadable.
+    pub fn empty() -> Self {
+        Self {
+            seed: "0".to_string(),
+            ticks: "1".to_string(),
+            initial_cells: "1".to_string(),
+            world_width_cells: "32".to_string(),
+            world_height_cells: "32".to_string(),
+            mutation_enabled: false,
+            mutation_rate_ppm: "0".to_string(),
+            light_q16: "0".to_string(),
+            nutrients_q16: "0".to_string(),
+            toxins_q16: "0".to_string(),
+            temperature_q16: "0".to_string(),
+        }
+    }
+
     pub fn matches_scenario(&self, scenario: ScenarioId) -> bool {
         *self == scenario.fixture()
+    }
+
+    /// Produces an effective `ScenarioFile` with validated draft overrides
+    /// applied. The original scenario file is cloned; no live world is
+    /// touched. Semantic validation of the merged file still runs through the
+    /// shared schema before a host is spawned.
+    pub fn apply_to_scenario(&self, scenario: &ScenarioFile) -> Result<ScenarioFile, String> {
+        if let Some(error) = self.validate().first() {
+            return Err(format!(
+                "invalid WorldConfig draft field {}: {}",
+                error.field.label_key(),
+                error.error.key()
+            ));
+        }
+        let parse_u64 = |value: &str, field: &str| -> Result<u64, String> {
+            value
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("invalid unsigned integer for {field}: `{value}`"))
+        };
+        let parse_u32 = |value: &str, field: &str| -> Result<u32, String> {
+            value
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| format!("invalid u32 value for {field}: `{value}`"))
+        };
+        let parse_i32 = |value: &str, field: &str| -> Result<i32, String> {
+            value
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("invalid signed integer for {field}: `{value}`"))
+        };
+        let mut effective = scenario.clone();
+        effective.seed = Some(parse_u64(&self.seed, "seed")?);
+        effective.ticks = Some(parse_u64(&self.ticks, "ticks")?);
+        effective.initial_cells = Some(parse_u32(&self.initial_cells, "initial_cells")?);
+        effective.world_width_cells = Some(parse_u32(&self.world_width_cells, "width")?);
+        effective.world_height_cells = Some(parse_u32(&self.world_height_cells, "height")?);
+        effective.mutation_enabled = Some(self.mutation_enabled);
+        effective.mutation_rate_ppm = Some(parse_u32(&self.mutation_rate_ppm, "mutation_rate")?);
+        effective.light_q16 = Some(parse_i32(&self.light_q16, "light_q16")?);
+        effective.nutrients_q16 = Some(parse_i32(&self.nutrients_q16, "nutrients_q16")?);
+        effective.toxins_q16 = Some(parse_i32(&self.toxins_q16, "toxins_q16")?);
+        effective.temperature_q16 = Some(parse_i32(&self.temperature_q16, "temperature_q16")?);
+        Ok(effective)
     }
 
     /// Pure form validation. Returns all errors in stable field order.
@@ -599,8 +797,10 @@ pub enum WizardBlock {
     ReviewIsLastStep,
 }
 
-/// Honest launch availability for the wizard. Wire v1 / `SimBridge` expose no
-/// world-creation command, so this is always unavailable in this build.
+/// Honest launch availability for the wizard. The desktop launches a new
+/// local `SimHost` (without changing wire v1) from the validated scenario
+/// file + draft; the existing session remains intact until the new host is
+/// ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchAvailability {
     pub available: bool,
@@ -609,10 +809,17 @@ pub struct LaunchAvailability {
 }
 
 pub const WIZARD_LAUNCH_AVAILABILITY: LaunchAvailability = LaunchAvailability {
-    available: false,
-    reason_key: "unavailable.world_create",
+    available: true,
+    reason_key: "wizard.launch_ready",
     protocol_commands_present: &[
-        "Play", "Pause", "Step", "SetSpeed", "Save", "Restore", "Fork",
+        "Play",
+        "Pause",
+        "Step",
+        "SetSpeed",
+        "Save",
+        "Restore",
+        "Fork",
+        "GetCapabilities",
     ],
 };
 
@@ -626,12 +833,17 @@ pub struct WorldWizard {
     pub active_config_field: Option<ConfigField>,
     pub saved_intent: Option<SessionIntent>,
     pub notice: Option<WizardNotice>,
+    pub confirmation_pending: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WizardNotice {
     InvalidConfig,
     IntentSaved,
+    ScenarioUnavailable,
+    Launching,
+    Launched,
+    LaunchFailed,
 }
 
 impl Default for WorldWizard {
@@ -652,18 +864,28 @@ impl WorldWizard {
             active_config_field: None,
             saved_intent: None,
             notice: None,
+            confirmation_pending: false,
         }
     }
 
     pub fn set_mode(&mut self, mode: GameMode) {
         self.mode = mode;
+        self.confirmation_pending = false;
         self.notice = None;
     }
 
     pub fn select_scenario(&mut self, scenario: ScenarioId) {
+        let draft = WorldConfigDraft::from_scenario(scenario);
+        self.select_scenario_with_draft(scenario, draft);
+    }
+
+    /// Selects a scenario with the draft derived from the catalog's validated
+    /// scenario file (asset-resolver source of truth).
+    pub fn select_scenario_with_draft(&mut self, scenario: ScenarioId, draft: WorldConfigDraft) {
         self.scenario = scenario;
-        self.draft = WorldConfigDraft::from_scenario(scenario);
+        self.draft = draft;
         self.active_config_field = None;
+        self.confirmation_pending = false;
         self.notice = None;
     }
 
@@ -778,16 +1000,40 @@ impl WorldWizard {
         Ok(intent)
     }
 
-    /// Always unavailable in this build (no CreateWorld/LaunchScenario wire
-    /// command or SimBridge hook). Never fakes a launch.
     pub const fn launch_availability(&self) -> LaunchAvailability {
         WIZARD_LAUNCH_AVAILABILITY
     }
 
+    /// Validates the draft before the runtime starts a new local host. The
+    /// desktop runtime additionally checks the scenario catalog entry and
+    /// runs the real launch in the background; this method itself only
+    /// performs the pure validation gate.
     pub fn attempt_launch(&self) -> Result<(), LaunchBlocked> {
-        Err(LaunchBlocked {
-            reason_key: WIZARD_LAUNCH_AVAILABILITY.reason_key,
-        })
+        if !WIZARD_LAUNCH_AVAILABILITY.available {
+            return Err(LaunchBlocked {
+                reason_key: WIZARD_LAUNCH_AVAILABILITY.reason_key,
+            });
+        }
+        if !self.draft.validate().is_empty() {
+            return Err(LaunchBlocked {
+                reason_key: "wizard.invalid",
+            });
+        }
+        Ok(())
+    }
+
+    /// Review confirmation token: a valid draft at the Review step (or a
+    /// pending confirmation) permits the runtime to launch on explicit click.
+    pub fn request_confirmation(&mut self) -> Result<(), LaunchBlocked> {
+        if self.step != WizardStep::Review {
+            return Err(LaunchBlocked {
+                reason_key: "wizard.review_required",
+            });
+        }
+        self.attempt_launch()?;
+        self.confirmation_pending = true;
+        self.notice = None;
+        Ok(())
     }
 
     pub fn reset(&mut self) {
@@ -798,6 +1044,12 @@ impl WorldWizard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchBlocked {
     pub reason_key: &'static str,
+}
+
+impl LaunchBlocked {
+    pub fn message(self, lang: crate::i18n::Language) -> String {
+        crate::i18n::tr(lang, self.reason_key)
+    }
 }
 
 impl fmt::Display for LaunchBlocked {

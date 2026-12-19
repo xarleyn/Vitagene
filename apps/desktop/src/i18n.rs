@@ -17,6 +17,7 @@ mod en_4;
 mod en_5;
 mod en_6;
 mod en_7;
+mod en_8;
 mod ru_1;
 mod ru_2;
 mod ru_3;
@@ -24,6 +25,7 @@ mod ru_4;
 mod ru_5;
 mod ru_6;
 mod ru_7;
+mod ru_8;
 use en_1::EN_1;
 #[allow(unused_imports)]
 use en_1::*;
@@ -45,6 +47,9 @@ use en_6::*;
 use en_7::EN_7;
 #[allow(unused_imports)]
 use en_7::*;
+use en_8::EN_8;
+#[allow(unused_imports)]
+use en_8::*;
 use ru_1::RU_1;
 #[allow(unused_imports)]
 use ru_1::*;
@@ -66,6 +71,9 @@ use ru_6::*;
 use ru_7::RU_7;
 #[allow(unused_imports)]
 use ru_7::*;
+use ru_8::RU_8;
+#[allow(unused_imports)]
+use ru_8::*;
 /// UI language. Kept UI-local; never sent to the simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
@@ -190,8 +198,10 @@ macro_rules! concat_catalogs {
     }};
 }
 
-pub const CATALOG_EN: &[(&str, &str)] = concat_catalogs!(EN_1, EN_2, EN_3, EN_4, EN_5, EN_6, EN_7);
-pub const CATALOG_RU: &[(&str, &str)] = concat_catalogs!(RU_1, RU_2, RU_3, RU_4, RU_5, RU_6, RU_7);
+pub const CATALOG_EN: &[(&str, &str)] =
+    concat_catalogs!(EN_1, EN_2, EN_3, EN_4, EN_5, EN_6, EN_7, EN_8);
+pub const CATALOG_RU: &[(&str, &str)] =
+    concat_catalogs!(RU_1, RU_2, RU_3, RU_4, RU_5, RU_6, RU_7, RU_8);
 
 /// Deterministic linear lookup in one catalog (catalogs are small and kept in
 /// source order; no hash-map iteration is involved).

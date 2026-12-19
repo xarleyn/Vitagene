@@ -31,6 +31,7 @@ pub(super) fn v2_result_name(result: &V2BridgeResult) -> &'static str {
         V2BridgeResult::VgsImportPreview(_) => "VgsImportPreview",
         V2BridgeResult::VgsExportPreview(_) => "VgsExportPreview",
         V2BridgeResult::AiActivity(_) => "AiActivity",
+        V2BridgeResult::StateHash(_) => "StateHash",
     }
 }
 

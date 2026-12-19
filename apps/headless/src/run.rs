@@ -15,7 +15,10 @@ use crate::export::{
 };
 use crate::manifest::{self, ManifestMeta, RuntimeInfo, build_run_manifest, manifest_to_json};
 use crate::metrics::{build_metrics_series, metrics_to_json};
-use crate::scenario::{FeedingStats, ScenarioFile, apply_scenario, bench_config, load_founders};
+use crate::scenario::{
+    FeedingStats, ScenarioFile, apply_scenario, bench_config, load_founders, parse_scenario_str,
+    validate_scenario,
+};
 use crate::verify::{run_compare_hash_files, run_verify};
 use crate::version;
 use crate::{
@@ -217,7 +220,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             let loaded = resolver
                 .load_scenario(path)
                 .map_err(|error| format!("failed to read scenario `{path}`: {error}"))?;
-            let scenario: ScenarioFile = serde_json::from_str(&loaded.source)
+            let scenario = parse_scenario_str(&loaded.source)
                 .map_err(|error| format!("failed to parse scenario `{path}`: {error}"))?;
             (Some(scenario), loaded.dir)
         } else {
@@ -228,12 +231,8 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let mut ticks = DEFAULT_TICKS;
     let mut summary_every = DEFAULT_SUMMARY_EVERY;
     if let Some(scenario) = &scenario {
+        validate_scenario(scenario)?;
         apply_scenario(&mut config, scenario);
-        config.ruleset = match scenario.ruleset_version {
-            Some(1) => vitagene_scheduler::Ruleset::Legacy,
-            Some(2) | None => vitagene_scheduler::Ruleset::Ecology,
-            Some(version) => return Err(format!("unknown ruleset_version {version}")),
-        };
         if let Some(value) = scenario.ticks {
             ticks = value;
         }

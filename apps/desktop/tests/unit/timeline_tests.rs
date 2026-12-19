@@ -1181,13 +1181,14 @@ fn timeline_ui_session_preferences_persist_and_palette_has_entry() {
         assert_eq!(entry.group, PaletteGroup::Settings);
         assert!(!filter_entries(&entries, "timeline").is_empty());
     }
-    // Existing honest unavailable analytics entry stays discoverable.
+    // Capability-driven analytics palette entry is available on a v2 host.
     let entries = build_palette_entries(paused, &layout, Language::En);
-    let legacy = entries
+    let analytics = entries
         .iter()
-        .find(|entry| entry.id == "action.unavailable_analytics")
-        .expect("legacy analytics unavailable entry");
-    assert!(!legacy.is_executable());
+        .find(|entry| entry.id == "action.analytics")
+        .expect("analytics action entry");
+    assert!(analytics.is_executable());
+    assert_eq!(analytics.action, Some(PaletteAction::OpenAnalytics));
 }
 
 fn open_desktop(bridge: SimBridge) -> (TestApp, TestAppWindow<VitageneDesktop>) {

@@ -123,6 +123,12 @@ impl SimBridge {
         self.send_v2_admin(V2AdminOp::GetIdempotency(key.clone()))
     }
 
+    /// Read-only canonical `state_hash` diagnostic (no state mutation).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn v2_state_hash(&self) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::StateHash)
+    }
+
     /// Drains correlated protocol-v2 replies (`V2Reply`) produced by the
     /// worker. Callers poll this on the UI thread.
     pub fn take_v2_results(&self) -> Vec<V2Reply> {
