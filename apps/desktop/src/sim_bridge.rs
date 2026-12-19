@@ -53,12 +53,12 @@ use vitagene_protocol::sim_v2::{
     SimV2ReplyBodyV1, SimV2Request, SimV2RequestPayloadV1, SkillRefV1,
 };
 use vitagene_protocol::sim_v2_queries::{
-    AnalyticsViewV1, BranchesViewV1, FieldTileRangeV1, FieldTilesResultV1, GetAnalyticsQueryV1,
-    GetBranchesQueryV1, GetFieldQueryV1, GetLineageQueryV1, GetMilestonesQueryV1,
-    GetOrganismQueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
-    SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage,
+    AnalyticsViewV1, BranchesViewV1, CellVmViewV1, FieldTileRangeV1, FieldTilesResultV1,
+    GetAnalyticsQueryV1, GetBranchesQueryV1, GetCellVmQueryV1, GetFieldQueryV1, GetLineageQueryV1,
+    GetMilestonesQueryV1, GetOrganismQueryV1, GetTraceV2QueryV1, LineageViewV1, MilestonesResultV1,
+    OrganismViewV1, SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage,
     SimV2QueryPayloadV1, SimV2QueryReply, SimV2QueryReplyBodyV1, SimV2QueryRequest,
-    SimV2QueryResultV1,
+    SimV2QueryResultV1, TracePageV2,
 };
 use vitagene_protocol::vgs::VgsLimits;
 use vitagene_protocol::{
@@ -667,6 +667,10 @@ pub enum V2BridgeResult {
     Branches(Box<BranchesViewV1>),
     Organism(Box<OrganismViewV1>),
     FieldTiles(Box<FieldTilesResultV1>),
+    /// `GetCellVm` (0x4001) GeneVM state snapshot (desktop debugger v2.1).
+    CellVm(Box<CellVmViewV1>),
+    /// `GetTraceV2` (0x4008) bound trace page (desktop debugger v2.1).
+    TraceV2(Box<TracePageV2>),
     /// Raw validated v2.1 query reply for result variants without a dedicated
     /// bridge projection (or an empty successful body).
     V2Query(Box<SimV2QueryReply>),
@@ -1689,7 +1693,12 @@ impl SchedulerBackend {
                     SimV2QueryResultV1::FieldTiles(view) => {
                         Ok(V2BridgeResult::FieldTiles(Box::new((**view).clone())))
                     }
-                    _ => Ok(V2BridgeResult::V2Query(Box::new(reply))),
+                    SimV2QueryResultV1::CellVm(view) => {
+                        Ok(V2BridgeResult::CellVm(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::TraceV2(view) => {
+                        Ok(V2BridgeResult::TraceV2(Box::new((**view).clone())))
+                    }
                 },
             },
         }
@@ -4368,8 +4377,57 @@ impl SimBridge {
         )))
     }
 
+    /// `GetCellVm` (0x4001): derived GeneVM state (registers, memory, flags,
+    /// IP, active gene, fuel, faults, gene states, promoter reasons, epigenome)
+    /// bound to a committed snapshot.
+    pub fn v2_query_cell_vm(
+        &self,
+        snapshot: SnapshotRefV1,
+        cell_id: u64,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetCellVm(Box::new(GetCellVmQueryV1 {
+            snapshot,
+            cell_id,
+        })))
+    }
+
+    /// `GetTraceV2` (0x4008): paged typed trace ring (ip_after,
+    /// budget_before/after, full intent payload, promoter reason, hit_count)
+    /// for an existing trace subscription.
+    pub fn v2_query_trace_v2(
+        &self,
+        snapshot: SnapshotRefV1,
+        subscription_id: SubscriptionId,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetTraceV2(Box::new(
+            GetTraceV2QueryV1 {
+                snapshot,
+                subscription_id,
+                page: PageRequestV1 { limit, cursor },
+            },
+        )))
+    }
+
+    /// `GetField` (0x4002) over an explicit validated `FieldTileRangeV1`.
+    pub fn v2_query_field_range(
+        &self,
+        snapshot: SnapshotRefV1,
+        range: FieldTileRangeV1,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+            snapshot,
+            range,
+            page: PageRequestV1 { limit, cursor },
+        })))
+    }
+
     /// `GetField` (0x4002): paginated 64x64 field tiles + catalog metadata
     /// for one field/layer range (desktop overlay layers: Light, Nutrients...).
+    #[cfg_attr(not(test), allow(dead_code))]
     #[allow(clippy::too_many_arguments)]
     pub fn v2_query_field(
         &self,
@@ -4383,9 +4441,9 @@ impl SimBridge {
         limit: u32,
         cursor: Option<Vec<u8>>,
     ) -> Result<u128, V2BridgeError> {
-        self.v2_query(SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+        self.v2_query_field_range(
             snapshot,
-            range: FieldTileRangeV1 {
+            FieldTileRangeV1 {
                 field_id,
                 layer,
                 min_chunk_x,
@@ -4393,8 +4451,9 @@ impl SimBridge {
                 max_chunk_x,
                 max_chunk_y,
             },
-            page: PageRequestV1 { limit, cursor },
-        })))
+            limit,
+            cursor,
+        )
     }
 
     fn send_world_diagnostics(&self, op: WorldDiagnosticsOp) -> Result<u128, V2BridgeError> {

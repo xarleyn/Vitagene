@@ -10,7 +10,7 @@ use vitagene_protocol::sim::SimState;
 use vitagene_render::CellColorMode;
 
 use crate::i18n::{ISA_V1_MNEMONICS, Language, tr};
-use crate::ui_session::PanelId;
+use crate::ui_session::{InspectorSection, PanelId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteGroup {
@@ -57,6 +57,7 @@ pub enum PaletteAction {
     OpenTimeline,
     OpenWorldBrowser,
     OpenAiActivity,
+    FocusInspectorSection(InspectorSection),
     ToggleOnboarding,
     TogglePanel(PanelId),
     SetColorMode(CellColorMode),
@@ -385,6 +386,36 @@ pub fn build_palette_entries(
         ));
     }
 
+    // Debugger v2.1 inspector sections (non-mutating focus shortcuts).
+    for (id, label_key, section) in [
+        (
+            "settings.debugger_vm",
+            "palette.action.focus_vm",
+            InspectorSection::Vm,
+        ),
+        (
+            "settings.debugger_regulation",
+            "palette.action.focus_regulation",
+            InspectorSection::Regulation,
+        ),
+        (
+            "settings.debugger_energy",
+            "palette.action.focus_energy",
+            InspectorSection::Energy,
+        ),
+    ] {
+        entries.push(entry(
+            id,
+            PaletteGroup::Settings,
+            tr(lang, label_key),
+            tr(lang, "palette.action.focus_section_detail"),
+            None,
+            Some(PaletteAction::FocusInspectorSection(section)),
+            PaletteAvailability::Available,
+            lang,
+        ));
+    }
+
     // ISA v1 reference entries: mnemonics stay untranslated in all languages.
     for mnemonic in ISA_V1_MNEMONICS {
         let label = format!("ISA v1 · {mnemonic}");
@@ -469,6 +500,9 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "action.unavailable_save_checkpoint" => &["palette.action.unavailable_save_checkpoint"],
         "action.unavailable_apply_genome" => &["palette.action.unavailable_apply_genome"],
         "action.unavailable_analytics" => &["palette.action.unavailable_analytics"],
+        "settings.debugger_vm" => &["inspector.section.vm"],
+        "settings.debugger_regulation" => &["inspector.section.regulation"],
+        "settings.debugger_energy" => &["inspector.section.energy"],
         "settings.open" => &["palette.action.open_settings"],
         "settings.world_wizard" => &["palette.action.new_world"],
         "settings.checkpoints" => &["palette.action.open_checkpoints"],

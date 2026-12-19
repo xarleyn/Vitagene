@@ -11,7 +11,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use vitagene_protocol::BranchId;
-use vitagene_protocol::sim_v2_queries::{FieldTilesResultV1, SimV2FieldScale};
+use vitagene_protocol::sim_v2_queries::{
+    FieldTileRangeV1, FieldTilesResultV1, SIM_V2_QUERY_MAX_FIELD_TILES, SimV2FieldScale,
+};
 use vitagene_render::{FieldRange, FieldScale, RenderFieldLayer, WorldRect, normalize_absolute};
 
 /// Stable `FieldChannel::index()` ids and i18n label keys, in protocol order.
@@ -29,6 +31,10 @@ pub const FIELD_LAYER_CHANNELS: [(u16, &str); 7] = [
 pub const FIELD_LAYER_SELECTION_LIMIT: usize = 2;
 /// Field query page limit (protocol max tiles per page).
 pub const FIELD_QUERY_PAGE_LIMIT: u32 = 256;
+/// Protocol tile side in field cells (64×64 values per tile).
+pub const FIELD_TILE_SIDE: u32 = 64;
+/// Protocol max tiles per `GetField` range/page (`SIM_V2_QUERY_MAX_FIELD_TILES`).
+pub const FIELD_MAX_TILES_PER_REQUEST: usize = SIM_V2_QUERY_MAX_FIELD_TILES;
 /// While running, refresh field layers at most once per this many base ticks
 /// (~0.5 s at 60 Hz). Paused/step/keyframe fetches are immediate.
 pub const FIELD_LAYER_REFRESH_TICKS_RUNNING: u64 = 30;
@@ -219,6 +225,51 @@ impl FieldLayerState {
     }
 }
 
+/// Builds and protocol-validates the `GetField` tile range covering a square
+/// `world_cells × world_cells` field grid. Returns an explicit error when the
+/// required tile count exceeds the protocol limit (256 tiles); callers show
+/// that honestly instead of requesting an invalid range or zero-filling tiles.
+pub fn field_tile_range_for_world(
+    world_cells: u32,
+    field_id: u16,
+    layer: u16,
+) -> Result<FieldTileRangeV1, String> {
+    if world_cells == 0 {
+        return Err("world has no field cells (0×0)".to_owned());
+    }
+    let chunks = world_cells.div_ceil(FIELD_TILE_SIDE);
+    let tile_count = u64::from(chunks) * u64::from(chunks);
+    if tile_count > FIELD_MAX_TILES_PER_REQUEST as u64 {
+        return Err(format!(
+            "{world_cells}×{world_cells} field grid needs {tile_count} tiles; protocol limit is {FIELD_MAX_TILES_PER_REQUEST} tiles per GetField range"
+        ));
+    }
+    let max_chunk = chunks as i32 - 1;
+    let range = FieldTileRangeV1 {
+        field_id,
+        layer,
+        min_chunk_x: 0,
+        min_chunk_y: 0,
+        max_chunk_x: max_chunk,
+        max_chunk_y: max_chunk,
+    };
+    range
+        .validate()
+        .map_err(|error| format!("GetField range rejected by protocol: {error}"))?;
+    Ok(range)
+}
+
+/// Number of tiles covered by an inclusive chunk range (for UI validation/tests).
+#[cfg(test)]
+pub fn field_range_tile_count(range: &FieldTileRangeV1) -> u64 {
+    let width = i64::from(range.max_chunk_x) - i64::from(range.min_chunk_x) + 1;
+    let height = i64::from(range.max_chunk_y) - i64::from(range.min_chunk_y) + 1;
+    if width <= 0 || height <= 0 {
+        return 0;
+    }
+    (width as u64).saturating_mul(height as u64)
+}
+
 /// Stitches `GetField` 64×64 raw Q16.16 tiles into a normalized
 /// [`RenderFieldLayer`] covering the square `world_cells` × `world_cells`
 /// field grid. Returns `None` when the result has no tiles, mismatched tile
@@ -389,6 +440,26 @@ mod tests {
         let mut empty = result;
         empty.tiles.clear();
         assert!(render_field_layer_from_tiles(&empty, 32).is_none());
+    }
+
+    #[test]
+    fn field_tile_range_is_clipped_to_protocol_limit() {
+        let range = field_tile_range_for_world(256, 0, 0).expect("256x256 range");
+        assert_eq!(range.max_chunk_x, 3);
+        assert_eq!(range.max_chunk_y, 3);
+        assert_eq!(field_range_tile_count(&range), 16);
+        assert!(range.validate().is_ok());
+
+        let max = field_tile_range_for_world(1024, 6, 0).expect("1024x1024 range");
+        assert_eq!(max.max_chunk_x, 15);
+        assert_eq!(field_range_tile_count(&max), 256);
+        assert!(max.validate().is_ok());
+
+        // Beyond 16x16 chunks the protocol range limit (>256 tiles) is hit:
+        // report an explicit error instead of sending an invalid range.
+        let too_big = field_tile_range_for_world(1088, 0, 0).unwrap_err();
+        assert!(too_big.contains("256"), "{too_big}");
+        assert!(field_tile_range_for_world(0, 0, 0).is_err());
     }
 
     #[test]
