@@ -453,7 +453,7 @@ impl VitageneDesktop {
         boxed
     }
 
-    fn timeline_metadata_row(
+    pub(super) fn timeline_metadata_row(
         lang: Language,
         label_key: &str,
         value: impl Into<SharedString>,

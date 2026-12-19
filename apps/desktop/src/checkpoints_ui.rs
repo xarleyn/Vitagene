@@ -300,6 +300,16 @@ impl VitageneDesktop {
                     Err(error) => Err(error),
                 };
                 self.checkpoints.on_fork_reply(reply.request_id, result);
+                if matches!(
+                    self.checkpoints.last_action,
+                    LastCheckpointAction::Forked { .. }
+                ) {
+                    // A fork creates a new branch: refresh Timeline/World
+                    // Browser branch + lineage views even if the frame context
+                    // has not changed yet.
+                    self.timeline.request_refresh();
+                    self.world_browser.request_refresh();
+                }
             }
             _ => {}
         }

@@ -434,6 +434,12 @@ impl VitageneDesktop {
     }
 
     pub(super) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.world_browser.is_pending_v2(reply.request_id) {
+            self.world_browser
+                .on_v2_reply(reply.request_id, reply.result);
+            self.poll_requested = true;
+            return;
+        }
         if self.timeline.is_pending(reply.request_id) {
             self.timeline.on_query_reply(reply.request_id, reply.result);
             self.poll_requested = true;

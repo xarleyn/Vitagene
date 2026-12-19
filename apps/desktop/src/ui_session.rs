@@ -431,6 +431,7 @@ pub enum Overlay {
     Checkpoints,
     Interventions,
     Timeline,
+    WorldBrowser,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).

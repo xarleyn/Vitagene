@@ -49,6 +49,10 @@ mod timeline_tests;
 mod timeline_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ui_session;
+mod world_browser;
+#[cfg(test)]
+mod world_browser_tests;
+mod world_browser_ui;
 mod world_viewport;
 
 use std::cell::RefCell;
@@ -98,6 +102,7 @@ use sim_bridge::{
 };
 use timeline::TimelineState;
 use ui_session::{FocusIndicator, FocusRegion, InspectorSection, Overlay, PanelId, UiSession};
+use world_browser::WorldBrowserState;
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
 // Design tokens (docs/06-interface-gpui.md, section 6.6).
@@ -773,6 +778,8 @@ struct VitageneDesktop {
     checkpoints: CheckpointsState,
     /// Timeline / Analytics / Milestones / Event Log state (VIT-69).
     timeline: TimelineState,
+    /// World Browser / branches / Lineage Explorer & Species state (VIT-71).
+    world_browser: WorldBrowserState,
     /// AI Activity / Interventions panel state (VIT-65 desktop flow).
     interventions: InterventionsState,
     /// Correlated in-flight Genome Lab safe-apply v2 operation.
@@ -857,6 +864,7 @@ impl VitageneDesktop {
             ui,
             checkpoints,
             timeline: TimelineState::new(),
+            world_browser: WorldBrowserState::new(),
             interventions: InterventionsState::new(),
             genome_lab_apply_pending: None,
         }
@@ -1264,6 +1272,9 @@ impl VitageneDesktop {
             }
             PaletteAction::OpenTimeline => {
                 self.open_timeline(cx);
+            }
+            PaletteAction::OpenWorldBrowser => {
+                self.open_world_browser(cx);
             }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
@@ -2203,6 +2214,9 @@ impl VitageneDesktop {
         if self.handle_checkpoint_query_reply(reply, now) {
             return;
         }
+        if self.handle_world_browser_query_reply(reply) {
+            return;
+        }
         if self.genome_view.pending_genome_request == Some(reply.request_id) {
             self.genome_view.pending_genome_request = None;
             match &reply.result {
@@ -2693,6 +2707,7 @@ impl VitageneDesktop {
         self.drain_query_results(now);
         self.checkpoints_drive(now);
         self.timeline_drive();
+        self.world_browser_drive();
         self.interventions_sync_context();
         if delivered_frame {
             self.maybe_refresh_trace();
@@ -2822,6 +2837,7 @@ impl VitageneDesktop {
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
             || self.timeline_has_pending_work()
+            || self.world_browser_has_pending_work()
             || self.v2_has_pending_work()
         {
             self.poll_requested = true;
@@ -3076,6 +3092,11 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "b" {
+                self.open_world_browser(cx);
+                cx.stop_propagation();
+                return;
+            }
             if !modifiers.shift
                 && lower == "s"
                 && self.ui.overlay == Overlay::GenomeLab
@@ -3171,6 +3192,9 @@ impl VitageneDesktop {
                 }
                 Overlay::Timeline => {
                     self.timeline_handle_key(event, cx);
+                }
+                Overlay::WorldBrowser => {
+                    self.world_browser_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }
@@ -4179,6 +4203,37 @@ impl VitageneDesktop {
                 this.open_timeline(cx);
             }))
             .child(tr(self.ui.language, "timeline.rail"));
+        let world_browser_active = self.ui.overlay == Overlay::WorldBrowser;
+        let world_browser_button = div()
+            .id("rail-world-browser")
+            .size(px(30.0))
+            .flex()
+            .justify_center()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(if world_browser_active {
+                rgb(CYAN)
+            } else {
+                rgb(LINE)
+            })
+            .bg(if world_browser_active {
+                rgb(0x0E2635)
+            } else {
+                rgb(0x0B141F)
+            })
+            .text_xs()
+            .text_color(if world_browser_active {
+                rgb(CYAN)
+            } else {
+                rgb(MUTED)
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.open_world_browser(cx);
+            }))
+            .child(tr(self.ui.language, "wb.rail"));
         div()
             .w(px(52.0))
             .flex_none()
@@ -4194,6 +4249,7 @@ impl VitageneDesktop {
             .child(genome_button)
             .child(checkpoints_button)
             .child(timeline_button)
+            .child(world_browser_button)
             .child(interventions_button)
             .child(Self::rail_button("L", false))
             .child(Self::rail_button("A", false))
@@ -7205,6 +7261,7 @@ impl VitageneDesktop {
             Overlay::Checkpoints => Some(self.checkpoints_overlay(cx)),
             Overlay::Interventions => Some(self.interventions_overlay(cx)),
             Overlay::Timeline => Some(self.timeline_overlay(cx)),
+            Overlay::WorldBrowser => Some(self.world_browser_overlay(cx)),
         }
     }
 }
@@ -7226,6 +7283,7 @@ impl Render for VitageneDesktop {
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
             || self.timeline_has_pending_work()
+            || self.world_browser_has_pending_work()
             || self.v2_has_pending_work()
             || self.gap_banner.is_some()
             || self.poll_requested;

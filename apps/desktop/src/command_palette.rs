@@ -55,6 +55,7 @@ pub enum PaletteAction {
     OpenCheckpoints,
     OpenInterventions,
     OpenTimeline,
+    OpenWorldBrowser,
     ToggleOnboarding,
     TogglePanel(PanelId),
     SetColorMode(CellColorMode),
@@ -321,6 +322,12 @@ pub fn build_palette_entries(
             "palette.action.open_timeline",
             Some("Ctrl+Shift+T"),
             PaletteAction::OpenTimeline,
+        ),
+        (
+            "settings.world_browser",
+            "palette.action.open_world_browser",
+            Some("Ctrl+Shift+B"),
+            PaletteAction::OpenWorldBrowser,
         ),
         (
             "settings.toggle_onboarding",

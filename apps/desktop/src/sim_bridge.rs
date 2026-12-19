@@ -22,7 +22,7 @@
 //! the explicit `spawn_demo*` entry points for tests/fallback and is labelled
 //! `"SYNTHETIC DEMO"`.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
@@ -31,8 +31,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use vitagene_persistence::{
-    IdempotencyRecord, PolicyGrantQuery, ProvenanceFilter, ProvenanceRecordRow, QuotaAccount,
-    StoredApproval, StoredPolicyGrant, StoredProposal, WorldRepository,
+    CheckpointStatus, IdempotencyRecord, ImportCollisionPolicy, ImportHeadPolicy, PolicyGrantQuery,
+    ProvenanceFilter, ProvenanceRecordRow, QuotaAccount, StoredApproval, StoredPolicyGrant,
+    StoredProposal, WorldRepository, read_vgs_file,
 };
 use vitagene_protocol::sim::{
     BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, ForkCommandV1,
@@ -53,11 +54,15 @@ use vitagene_protocol::sim_v2::{
 };
 use vitagene_protocol::sim_v2_queries::{
     AnalyticsViewV1, BranchesViewV1, GetAnalyticsQueryV1, GetBranchesQueryV1, GetLineageQueryV1,
-    GetMilestonesQueryV1, LineageViewV1, MilestonesResultV1, SIM_V2_QUERY_PROTOCOL_MAJOR,
-    SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage, SimV2QueryPayloadV1, SimV2QueryReply,
-    SimV2QueryReplyBodyV1, SimV2QueryRequest, SimV2QueryResultV1,
+    GetMilestonesQueryV1, GetOrganismQueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
+    SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage,
+    SimV2QueryPayloadV1, SimV2QueryReply, SimV2QueryReplyBodyV1, SimV2QueryRequest,
+    SimV2QueryResultV1,
 };
-use vitagene_protocol::{BranchId, CheckpointId, WorldId};
+use vitagene_protocol::vgs::VgsLimits;
+use vitagene_protocol::{
+    BranchId, CheckpointId, CheckpointReason, Digest, V1_SCHEMA_VERSION, WorldId,
+};
 use vitagene_scheduler::SimHost;
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
@@ -255,6 +260,206 @@ pub enum V2AdminOp {
         unit: String,
     },
     GetIdempotency(IdempotencyKey),
+    /// Read-only World Browser repository diagnostics (VIT-71).
+    WorldDiagnostics(WorldDiagnosticsOp),
+}
+
+/// Read-only repository diagnostics for the World Browser / Lineage Explorer
+/// (VIT-71). Executed on the bridge worker against the repository directory
+/// already opened for checkpoints (a second read-only catalog/CAS handle); the
+/// preview operations validate and compute collision outcomes without calling
+/// any mutating persistence API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorldDiagnosticsOp {
+    /// Catalog branches + checkpoints (with tags/pins) + storage usage/dedup.
+    CatalogSnapshot,
+    /// Quick (`full = false`) or full (`full = true`) `WorldRepository::verify`.
+    Verify { full: bool },
+    /// Stage 1 of `.vgs` import: read + validate a container and predict the
+    /// catalog outcome for the chosen collision/head policy. Never mutates.
+    PreviewVgsImport {
+        path: String,
+        collision_policy: ImportCollisionPolicy,
+        head_policy: ImportHeadPolicy,
+    },
+    /// Stage 1 of `.vgs` export: validate selected roots, closure size and
+    /// output-path collision without writing a file. Apply stays unavailable.
+    PreviewVgsExport {
+        checkpoint_ids: Vec<CheckpointId>,
+        output_path: String,
+    },
+}
+
+/// Branch row projected from the persistence catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldCatalogBranch {
+    pub branch_id: BranchId,
+    pub name: String,
+    pub head_checkpoint_id: Option<CheckpointId>,
+    pub fork_checkpoint_id: Option<CheckpointId>,
+    pub created_at: i64,
+}
+
+/// Checkpoint row projected from the persistence catalog (with tags/pins).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldCatalogCheckpoint {
+    pub checkpoint_id: CheckpointId,
+    pub world_id: WorldId,
+    pub branch_id: BranchId,
+    pub parent_checkpoint_id: Option<CheckpointId>,
+    pub tick: u64,
+    pub created_at: i64,
+    pub state_hash: Digest,
+    pub committed: bool,
+    pub pinned: bool,
+    pub tags: Vec<String>,
+    pub reasons: Vec<CheckpointReason>,
+    pub manifest_ok: bool,
+    pub manifest_error: Option<String>,
+}
+
+/// Storage accounting and dedup ratios projected from `StorageUsage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldCatalogUsage {
+    pub logical_bytes: u64,
+    pub unique_raw_bytes: u64,
+    pub shared_bytes: u64,
+    pub physical_object_bytes: u64,
+    pub catalog_bytes: u64,
+    pub staging_bytes: u64,
+    pub overhead_bytes: u64,
+    pub physical_bytes: u64,
+    pub object_count: u64,
+    pub checkpoint_count: u64,
+    pub pruned_checkpoint_count: u64,
+    /// `logical_bytes / unique_raw_bytes` stored as fixed Q16.16 integer
+    /// (65536 = 1.0; mirrors persistence's 1.0 when both are zero).
+    pub dedup_ratio_q16_16: u64,
+    /// `logical_bytes / physical_bytes` Q16.16 (0 when physical is zero).
+    pub storage_ratio_q16_16: u64,
+    pub soft_quota_bytes: u64,
+    pub hard_quota_bytes: u64,
+    pub pressure: CatalogQuotaPressure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogQuotaPressure {
+    Ok,
+    SoftExceeded,
+    HardExceeded,
+}
+
+/// Catalog-level diagnostics snapshot (read-only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldCatalogSnapshot {
+    pub directory: String,
+    pub world_id: Option<WorldId>,
+    pub branches: Vec<WorldCatalogBranch>,
+    pub checkpoints: Vec<WorldCatalogCheckpoint>,
+    pub usage: WorldCatalogUsage,
+    pub catalog_issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldCorruptObject {
+    pub digest: Digest,
+    pub reason: String,
+}
+
+/// Read-only quick/full verify result projected from `VerifyReport`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldVerifyReport {
+    pub full: bool,
+    pub ok: bool,
+    pub objects_checked: u64,
+    pub checkpoints_checked: u64,
+    pub missing_objects: Vec<Digest>,
+    pub corrupt_objects: Vec<WorldCorruptObject>,
+    pub catalog_issues: Vec<String>,
+    pub closure_issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VgsPreviewCheckpointAction {
+    Insert,
+    SkipIdentical,
+    Conflict,
+    PrunedConflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsPreviewCheckpoint {
+    pub checkpoint_id: Option<CheckpointId>,
+    pub tick: u64,
+    pub branch_id: Option<BranchId>,
+    pub snapshot_schema_version: u16,
+    pub existing: bool,
+    pub action: VgsPreviewCheckpointAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VgsPreviewBranchAction {
+    Create,
+    SkipExisting,
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsPreviewBranch {
+    pub branch_id: BranchId,
+    pub name: String,
+    pub root_checkpoint_id: Option<CheckpointId>,
+    pub action: VgsPreviewBranchAction,
+    pub head_would_update: bool,
+}
+
+/// Staged `.vgs` import preview (validation + collision policy, no mutation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsImportPreview {
+    pub path: String,
+    pub validation_ok: bool,
+    pub validation_error: Option<String>,
+    pub container_bytes: u64,
+    pub root_count: usize,
+    pub object_count: usize,
+    pub decompressed_bytes: u64,
+    pub world_id: Option<WorldId>,
+    pub schema_versions: Vec<u16>,
+    pub checkpoints: Vec<VgsPreviewCheckpoint>,
+    pub branches: Vec<VgsPreviewBranch>,
+    pub collision_policy: ImportCollisionPolicy,
+    pub head_policy: ImportHeadPolicy,
+    pub conflicts: Vec<String>,
+    pub would_reject: bool,
+    pub would_insert_checkpoints: usize,
+    pub would_skip_checkpoints: usize,
+    pub would_create_branches: usize,
+    pub would_update_heads: usize,
+    /// Honest apply capability: staged apply is not wired in this build.
+    pub apply_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsPreviewExportRoot {
+    pub checkpoint_id: CheckpointId,
+    pub branch_id: BranchId,
+    pub tick: u64,
+    pub snapshot_schema_version: u16,
+    pub v1_supported: bool,
+}
+
+/// Staged `.vgs` export preview (closure/path collision, no file write).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VgsExportPreview {
+    pub output_path: String,
+    pub validation_ok: bool,
+    pub errors: Vec<String>,
+    pub root_count: usize,
+    pub object_count: usize,
+    pub roots: Vec<VgsPreviewExportRoot>,
+    pub output_exists: bool,
+    /// Honest apply capability: export file writing is not wired in this build.
+    pub apply_available: bool,
 }
 
 /// Typed protocol-v2 error surfaced to the desktop UI. Host-level failures
@@ -342,9 +547,15 @@ pub enum V2BridgeResult {
     Milestones(Box<MilestonesResultV1>),
     Lineage(Box<LineageViewV1>),
     Branches(Box<BranchesViewV1>),
+    Organism(Box<OrganismViewV1>),
     /// Raw validated v2.1 query reply for result variants without a dedicated
     /// bridge projection (or an empty successful body).
     V2Query(Box<SimV2QueryReply>),
+    /// World Browser read-only repository diagnostics (VIT-71).
+    WorldCatalog(Box<WorldCatalogSnapshot>),
+    WorldVerify(Box<WorldVerifyReport>),
+    VgsImportPreview(Box<VgsImportPreview>),
+    VgsExportPreview(Box<VgsExportPreview>),
 }
 
 /// Correlated reply to a queued protocol-v2 request or admin operation.
@@ -1005,6 +1216,9 @@ pub struct SchedulerBackend {
     session_id: u128,
     next_request_id: u128,
     checkpoint_support: CheckpointSupport,
+    /// Read-only diagnostics handle on the repository directory supplied to
+    /// the host (VIT-71 World Browser). `None` for hosts without a repository.
+    diagnostics_repo: Option<WorldRepository>,
 }
 
 impl SchedulerBackend {
@@ -1023,12 +1237,16 @@ impl SchedulerBackend {
     pub fn connect_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
         match WorldRepository::open(dir) {
             Ok(repository) => {
+                // Second read-only handle for World Browser diagnostics. If
+                // it cannot be opened the host still runs; diagnostics report
+                // an honest CheckpointUnavailable instead of faking data.
+                let diagnostics_repo = WorldRepository::open(dir).ok();
                 let host = SimHost::spawn_default_with_repository(repository)?;
-                Ok(
-                    Self::from_host(host).with_checkpoint_support(CheckpointSupport::Available {
+                Ok(Self::from_host(host)
+                    .with_checkpoint_support(CheckpointSupport::Available {
                         directory: dir.display().to_string(),
-                    }),
-                )
+                    })
+                    .with_diagnostics_repo(diagnostics_repo))
             }
             Err(error) => {
                 let host = SimHost::spawn_default()?;
@@ -1062,6 +1280,7 @@ impl SchedulerBackend {
             checkpoint_support: CheckpointSupport::Unavailable(
                 "scheduler host was started without a checkpoint repository".to_owned(),
             ),
+            diagnostics_repo: None,
         }
     }
 
@@ -1070,6 +1289,30 @@ impl SchedulerBackend {
     pub fn with_checkpoint_support(mut self, support: CheckpointSupport) -> Self {
         self.checkpoint_support = support;
         self
+    }
+
+    fn with_diagnostics_repo(mut self, repo: Option<WorldRepository>) -> Self {
+        self.diagnostics_repo = repo;
+        self
+    }
+
+    fn world_diagnostics(
+        &mut self,
+        op: WorldDiagnosticsOp,
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let Some(repo) = self.diagnostics_repo.as_ref() else {
+            let detail = self
+                .checkpoint_support
+                .unavailable_reason()
+                .unwrap_or("repository diagnostics handle is unavailable")
+                .to_owned();
+            return Err(V2BridgeError::Sim(sim_error(
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                detail,
+            )));
+        };
+        run_world_diagnostics(repo, &op)
     }
 
     fn checkpoint_unavailable_error(&self) -> Option<SimErrorV1> {
@@ -1270,6 +1513,9 @@ impl SchedulerBackend {
                     }
                     SimV2QueryResultV1::Branches(view) => {
                         Ok(V2BridgeResult::Branches(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::Organism(view) => {
+                        Ok(V2BridgeResult::Organism(Box::new((**view).clone())))
                     }
                     _ => Ok(V2BridgeResult::V2Query(Box::new(reply))),
                 },
@@ -1547,10 +1793,498 @@ impl FrameSource for SchedulerBackend {
                 .get_idempotency(&key)
                 .map(|record| V2BridgeResult::Idempotency(record.map(Box::new)))
                 .map_err(V2BridgeError::Sim),
+            V2AdminOp::WorldDiagnostics(op) => self.world_diagnostics(op),
         };
         self.drain_frame(emit);
         self.drain_events(emit);
         result
+    }
+}
+
+// ---------------------------------------------------------------------------
+// World Browser read-only repository diagnostics (VIT-71)
+// ---------------------------------------------------------------------------
+
+fn persistence_bridge_error(context: &str, error: impl std::fmt::Display) -> V2BridgeError {
+    V2BridgeError::Sim(sim_error(
+        SimErrorCode::PersistenceFailure,
+        false,
+        format!("{context}: {error}"),
+    ))
+}
+
+fn q16_ratio(numerator: u64, denominator: u64, both_zero_is_one: bool) -> u64 {
+    if denominator == 0 {
+        return if numerator == 0 && both_zero_is_one {
+            65_536
+        } else {
+            0
+        };
+    }
+    ((u128::from(numerator) * 65_536) / u128::from(denominator)).min(u128::from(u64::MAX)) as u64
+}
+
+fn map_quota_pressure(pressure: vitagene_persistence::QuotaPressure) -> CatalogQuotaPressure {
+    match pressure {
+        vitagene_persistence::QuotaPressure::Ok => CatalogQuotaPressure::Ok,
+        vitagene_persistence::QuotaPressure::SoftExceeded => CatalogQuotaPressure::SoftExceeded,
+        vitagene_persistence::QuotaPressure::HardExceeded => CatalogQuotaPressure::HardExceeded,
+    }
+}
+
+fn catalog_snapshot(repo: &WorldRepository) -> Result<WorldCatalogSnapshot, V2BridgeError> {
+    let world_id = repo
+        .catalog()
+        .world_id()
+        .map_err(|e| persistence_bridge_error("catalog world_id", e))?;
+    let mut branches: Vec<WorldCatalogBranch> = repo
+        .list_branches()
+        .map_err(|e| persistence_bridge_error("list_branches", e))?
+        .into_iter()
+        .map(|row| WorldCatalogBranch {
+            branch_id: row.id,
+            name: row.name,
+            head_checkpoint_id: row.head_checkpoint,
+            fork_checkpoint_id: row.fork_checkpoint,
+            created_at: row.created_at,
+        })
+        .collect();
+    branches.sort_by_key(|branch| *branch.branch_id.as_bytes());
+    let tags_by_checkpoint = repo
+        .catalog()
+        .all_tags()
+        .map_err(|e| persistence_bridge_error("catalog tags", e))?;
+    let rows = repo
+        .catalog()
+        .checkpoint_rows()
+        .map_err(|e| persistence_bridge_error("catalog checkpoint_rows", e))?;
+    let mut checkpoints = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (reasons, manifest_ok, manifest_error) = match repo.load_manifest(row.id) {
+            Ok(manifest) => (manifest.reasons, true, None),
+            Err(error) => (Vec::new(), false, Some(error.to_string())),
+        };
+        let tags = tags_by_checkpoint.get(&row.id).cloned().unwrap_or_default();
+        checkpoints.push(WorldCatalogCheckpoint {
+            checkpoint_id: row.id,
+            world_id: row.world_id,
+            branch_id: row.branch_id,
+            parent_checkpoint_id: row.parent_id,
+            tick: row.tick,
+            created_at: row.created_at,
+            state_hash: row.state_hash,
+            committed: row.status == CheckpointStatus::Committed,
+            pinned: row.pinned,
+            tags,
+            reasons,
+            manifest_ok,
+            manifest_error,
+        });
+    }
+    checkpoints.sort_by_key(|cp| (cp.tick, *cp.checkpoint_id.as_bytes()));
+    let usage = repo
+        .storage_usage()
+        .map_err(|e| persistence_bridge_error("storage_usage", e))?;
+    let catalog_issues = repo
+        .catalog()
+        .integrity_issues()
+        .map_err(|e| persistence_bridge_error("catalog integrity_issues", e))?;
+    Ok(WorldCatalogSnapshot {
+        directory: repo.world_dir().display().to_string(),
+        world_id,
+        branches,
+        checkpoints,
+        usage: WorldCatalogUsage {
+            logical_bytes: usage.logical_bytes,
+            unique_raw_bytes: usage.unique_raw_bytes,
+            shared_bytes: usage.shared_bytes,
+            physical_object_bytes: usage.physical_object_bytes,
+            catalog_bytes: usage.catalog_bytes,
+            staging_bytes: usage.staging_bytes,
+            overhead_bytes: usage.overhead_bytes,
+            physical_bytes: usage.physical_bytes,
+            object_count: usage.object_count,
+            checkpoint_count: usage.checkpoint_count,
+            pruned_checkpoint_count: usage.pruned_checkpoint_count,
+            dedup_ratio_q16_16: q16_ratio(usage.logical_bytes, usage.unique_raw_bytes, true),
+            storage_ratio_q16_16: q16_ratio(usage.logical_bytes, usage.physical_bytes, false),
+            soft_quota_bytes: usage.soft_quota_bytes,
+            hard_quota_bytes: usage.hard_quota_bytes,
+            pressure: map_quota_pressure(usage.pressure),
+        },
+        catalog_issues,
+    })
+}
+
+fn vgs_import_preview_failure(
+    path: String,
+    collision_policy: ImportCollisionPolicy,
+    head_policy: ImportHeadPolicy,
+    error: String,
+) -> VgsImportPreview {
+    VgsImportPreview {
+        path,
+        validation_ok: false,
+        validation_error: Some(error),
+        container_bytes: 0,
+        root_count: 0,
+        object_count: 0,
+        decompressed_bytes: 0,
+        world_id: None,
+        schema_versions: Vec::new(),
+        checkpoints: Vec::new(),
+        branches: Vec::new(),
+        collision_policy,
+        head_policy,
+        conflicts: Vec::new(),
+        would_reject: true,
+        would_insert_checkpoints: 0,
+        would_skip_checkpoints: 0,
+        would_create_branches: 0,
+        would_update_heads: 0,
+        apply_available: false,
+    }
+}
+
+fn preview_vgs_import(
+    repo: &WorldRepository,
+    path: &str,
+    collision_policy: ImportCollisionPolicy,
+    head_policy: ImportHeadPolicy,
+) -> Result<VgsImportPreview, V2BridgeError> {
+    let path = path.trim().to_owned();
+    if path.is_empty() {
+        return Ok(vgs_import_preview_failure(
+            path,
+            collision_policy,
+            head_policy,
+            "path is empty".to_owned(),
+        ));
+    }
+    let validated = match read_vgs_file(&path, &VgsLimits::default()) {
+        Ok(validated) => validated,
+        Err(error) => {
+            return Ok(vgs_import_preview_failure(
+                path,
+                collision_policy,
+                head_policy,
+                error.to_string(),
+            ));
+        }
+    };
+    let manifests = match validated.root_manifests() {
+        Ok(manifests) => manifests,
+        Err(error) => {
+            return Ok(vgs_import_preview_failure(
+                path,
+                collision_policy,
+                head_policy,
+                error.to_string(),
+            ));
+        }
+    };
+    if manifests.is_empty() {
+        return Ok(vgs_import_preview_failure(
+            path,
+            collision_policy,
+            head_policy,
+            ".vgs container has no root manifest".to_owned(),
+        ));
+    }
+    let mut manifest_by_id: BTreeMap<CheckpointId, _> = BTreeMap::new();
+    for manifest in manifests {
+        let id = manifest
+            .checkpoint_id()
+            .map_err(|e| persistence_bridge_error("manifest checkpoint_id", e))?;
+        manifest_by_id.insert(id, manifest);
+    }
+    let world_id = manifest_by_id
+        .values()
+        .next()
+        .map(|manifest| manifest.world_id)
+        .ok_or_else(|| persistence_bridge_error("import preview", "empty manifest set"))?;
+    let mut schema_versions: Vec<u16> = manifest_by_id
+        .values()
+        .map(|manifest| manifest.snapshot_schema_version)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    schema_versions.sort_unstable();
+
+    let existing_world = repo
+        .catalog()
+        .world_id()
+        .map_err(|e| persistence_bridge_error("catalog world_id", e))?;
+    let existing_branches = repo
+        .catalog()
+        .branch_rows()
+        .map_err(|e| persistence_bridge_error("catalog branch_rows", e))?;
+    let existing_names: BTreeSet<String> = existing_branches
+        .iter()
+        .map(|branch| branch.name.clone())
+        .collect();
+
+    let mut conflicts: Vec<String> = Vec::new();
+    match existing_world {
+        Some(existing) if existing != world_id => conflicts.push(format!(
+            "world mismatch: repository world {existing} != container world {world_id}"
+        )),
+        Some(existing) if collision_policy == ImportCollisionPolicy::FailOnConflict => {
+            conflicts.push(format!(
+                "world {existing} is already registered in this repository"
+            ));
+        }
+        _ => {}
+    }
+
+    let mut checkpoints = Vec::with_capacity(manifest_by_id.len());
+    let mut would_insert_checkpoints = 0usize;
+    let mut would_skip_checkpoints = 0usize;
+    for (id, manifest) in &manifest_by_id {
+        let existing = repo
+            .catalog()
+            .checkpoint_row(*id)
+            .map_err(|e| persistence_bridge_error("catalog checkpoint_row", e))?;
+        let mut action = VgsPreviewCheckpointAction::Insert;
+        if let Some(row) = existing.as_ref() {
+            if collision_policy == ImportCollisionPolicy::FailOnConflict {
+                action = VgsPreviewCheckpointAction::Conflict;
+                conflicts.push(format!("checkpoint {id} already exists in this repository"));
+            } else if row.status != CheckpointStatus::Committed {
+                action = VgsPreviewCheckpointAction::PrunedConflict;
+                conflicts.push(format!("checkpoint {id} exists but is pruned"));
+            } else {
+                let parent_conflict = matches!(
+                    (row.parent_id, manifest.parent_checkpoint_id),
+                    (Some(existing_parent), Some(import_parent)) if existing_parent != import_parent
+                );
+                if row.world_id != manifest.world_id
+                    || row.branch_id != manifest.branch_id
+                    || row.tick != manifest.tick
+                    || row.state_hash != manifest.state_hash
+                    || parent_conflict
+                {
+                    action = VgsPreviewCheckpointAction::Conflict;
+                    conflicts.push(format!(
+                        "checkpoint {id} conflicts with existing catalog metadata"
+                    ));
+                } else {
+                    action = VgsPreviewCheckpointAction::SkipIdentical;
+                    would_skip_checkpoints += 1;
+                }
+            }
+        } else {
+            would_insert_checkpoints += 1;
+        }
+        checkpoints.push(VgsPreviewCheckpoint {
+            checkpoint_id: Some(*id),
+            tick: manifest.tick,
+            branch_id: Some(manifest.branch_id),
+            snapshot_schema_version: manifest.snapshot_schema_version,
+            existing: existing.is_some(),
+            action,
+        });
+    }
+
+    let mut by_branch: BTreeMap<BranchId, Vec<(CheckpointId, u64)>> = BTreeMap::new();
+    for (id, manifest) in &manifest_by_id {
+        by_branch
+            .entry(manifest.branch_id)
+            .or_default()
+            .push((*id, manifest.tick));
+    }
+    let mut names_used = existing_names;
+    let mut branches = Vec::new();
+    let mut would_create_branches = 0usize;
+    let mut would_update_heads = 0usize;
+    for (branch_id, mut roots) in by_branch {
+        roots.sort_by_key(|(id, tick)| (*tick, *id));
+        let root_id = roots.last().map(|(id, _)| *id);
+        if let Some(existing) = existing_branches.iter().find(|b| b.id == branch_id) {
+            let mut action = VgsPreviewBranchAction::SkipExisting;
+            if collision_policy == ImportCollisionPolicy::FailOnConflict {
+                action = VgsPreviewBranchAction::Conflict;
+                conflicts.push(format!(
+                    "branch {branch_id} ({:?}) already exists in this repository",
+                    existing.name
+                ));
+            }
+            let head_would_update = match head_policy {
+                ImportHeadPolicy::NeverOverwrite => false,
+                ImportHeadPolicy::FillEmpty => existing.head_checkpoint.is_none(),
+                ImportHeadPolicy::ReplaceHead => {
+                    root_id.is_some() && existing.head_checkpoint != root_id
+                }
+            };
+            if head_would_update && action != VgsPreviewBranchAction::Conflict {
+                would_update_heads += 1;
+            }
+            branches.push(VgsPreviewBranch {
+                branch_id,
+                name: existing.name.clone(),
+                root_checkpoint_id: root_id,
+                action,
+                head_would_update,
+            });
+            continue;
+        }
+        let base = format!("imported-{}", branch_id.to_hex());
+        let mut name = base.clone();
+        let mut suffix = 2u32;
+        while names_used.contains(&name) {
+            name = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        // The persistence catalog also rejects a branch name already used by
+        // another branch when generating an import name collision.
+        let mut action = VgsPreviewBranchAction::Create;
+        if names_used.contains(&name) {
+            action = VgsPreviewBranchAction::Conflict;
+            conflicts.push(format!("branch name {name:?} is already used"));
+        } else {
+            names_used.insert(name.clone());
+            would_create_branches += 1;
+        }
+        branches.push(VgsPreviewBranch {
+            branch_id,
+            name,
+            root_checkpoint_id: root_id,
+            action,
+            head_would_update: false,
+        });
+    }
+
+    let decompressed_bytes = validated
+        .objects
+        .values()
+        .map(|object| object.raw_bytes)
+        .sum::<u64>();
+    let would_reject = !conflicts.is_empty();
+    Ok(VgsImportPreview {
+        path,
+        validation_ok: true,
+        validation_error: None,
+        container_bytes: validated.container_bytes,
+        root_count: validated.roots.len(),
+        object_count: validated.objects.len(),
+        decompressed_bytes,
+        world_id: Some(world_id),
+        schema_versions,
+        checkpoints,
+        branches,
+        collision_policy,
+        head_policy,
+        conflicts,
+        would_reject,
+        would_insert_checkpoints,
+        would_skip_checkpoints,
+        would_create_branches,
+        would_update_heads,
+        apply_available: false,
+    })
+}
+
+fn preview_vgs_export(
+    repo: &WorldRepository,
+    checkpoint_ids: &[CheckpointId],
+    output_path: &str,
+) -> Result<VgsExportPreview, V2BridgeError> {
+    let output_path = output_path.trim().to_owned();
+    let mut errors: Vec<String> = Vec::new();
+    let roots_unique: BTreeSet<CheckpointId> = checkpoint_ids.iter().copied().collect();
+    if roots_unique.is_empty() {
+        errors.push("export requires at least one root checkpoint".to_owned());
+    }
+    if output_path.is_empty() {
+        errors.push("output path is empty".to_owned());
+    }
+    let mut closure: BTreeSet<Digest> = BTreeSet::new();
+    let mut roots = Vec::new();
+    for checkpoint_id in &roots_unique {
+        let manifest = match repo.load_manifest(*checkpoint_id) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                errors.push(format!("checkpoint {checkpoint_id}: {error}"));
+                continue;
+            }
+        };
+        let v1_supported = manifest.snapshot_schema_version == V1_SCHEMA_VERSION;
+        if !v1_supported {
+            errors.push(format!(
+                "checkpoint {checkpoint_id}: .vgs container v1 export supports v1 snapshots only (schema v{})",
+                manifest.snapshot_schema_version
+            ));
+        }
+        closure.insert(checkpoint_id.to_digest());
+        for section in &manifest.sections {
+            closure.insert(section.object_digest);
+        }
+        roots.push(VgsPreviewExportRoot {
+            checkpoint_id: *checkpoint_id,
+            branch_id: manifest.branch_id,
+            tick: manifest.tick,
+            snapshot_schema_version: manifest.snapshot_schema_version,
+            v1_supported,
+        });
+    }
+    roots.sort_by_key(|root| *root.checkpoint_id.as_bytes());
+    let output_exists = !output_path.is_empty() && Path::new(&output_path).exists();
+    Ok(VgsExportPreview {
+        output_path,
+        validation_ok: errors.is_empty(),
+        errors,
+        root_count: roots.len(),
+        object_count: closure.len(),
+        roots,
+        output_exists,
+        apply_available: false,
+    })
+}
+
+fn run_world_diagnostics(
+    repo: &WorldRepository,
+    op: &WorldDiagnosticsOp,
+) -> Result<V2BridgeResult, V2BridgeError> {
+    match op {
+        WorldDiagnosticsOp::CatalogSnapshot => {
+            catalog_snapshot(repo).map(|snapshot| V2BridgeResult::WorldCatalog(Box::new(snapshot)))
+        }
+        WorldDiagnosticsOp::Verify { full } => {
+            let report = repo
+                .verify(*full)
+                .map_err(|e| persistence_bridge_error("verify", e))?;
+            let ok = report.is_ok();
+            let missing_objects = report.missing_objects;
+            let corrupt_objects = report
+                .corrupt_objects
+                .into_iter()
+                .map(|corrupt| WorldCorruptObject {
+                    digest: corrupt.digest,
+                    reason: corrupt.reason,
+                })
+                .collect();
+            Ok(V2BridgeResult::WorldVerify(Box::new(WorldVerifyReport {
+                full: report.full,
+                ok,
+                objects_checked: report.objects_checked,
+                checkpoints_checked: report.checkpoints_checked,
+                missing_objects,
+                corrupt_objects,
+                catalog_issues: report.catalog_issues,
+                closure_issues: report.closure_issues,
+            })))
+        }
+        WorldDiagnosticsOp::PreviewVgsImport {
+            path,
+            collision_policy,
+            head_policy,
+        } => preview_vgs_import(repo, path, *collision_policy, *head_policy)
+            .map(|preview| V2BridgeResult::VgsImportPreview(Box::new(preview))),
+        WorldDiagnosticsOp::PreviewVgsExport {
+            checkpoint_ids,
+            output_path,
+        } => preview_vgs_export(repo, checkpoint_ids, output_path)
+            .map(|preview| V2BridgeResult::VgsExportPreview(Box::new(preview))),
     }
 }
 
@@ -3272,6 +4006,71 @@ impl SimBridge {
                 page: PageRequestV1 { limit, cursor },
             },
         )))
+    }
+
+    /// `GetOrganism` (0x4003): component-derived organism view for an anchor
+    /// cell (VIT-71 Lineage Explorer node/cell provenance).
+    pub fn v2_query_organism(
+        &self,
+        snapshot: SnapshotRefV1,
+        anchor_cell_id: u64,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetOrganism(Box::new(
+            GetOrganismQueryV1 {
+                snapshot,
+                anchor_cell_id,
+                page: PageRequestV1 { limit, cursor },
+            },
+        )))
+    }
+
+    fn send_world_diagnostics(&self, op: WorldDiagnosticsOp) -> Result<u128, V2BridgeError> {
+        let request_id = self.next_v2_request_id();
+        self.send_v2_command(BridgeCommand::V2Admin {
+            request_id,
+            op: V2AdminOp::WorldDiagnostics(op),
+        })?;
+        Ok(request_id)
+    }
+
+    /// Read-only repository catalog snapshot for the World Browser (VIT-71).
+    pub fn world_catalog_snapshot(&self) -> Result<u128, V2BridgeError> {
+        self.send_world_diagnostics(WorldDiagnosticsOp::CatalogSnapshot)
+    }
+
+    /// Read-only repository verify diagnostic (`full = false` quick,
+    /// `full = true` full payload/decompress verification).
+    pub fn world_verify(&self, full: bool) -> Result<u128, V2BridgeError> {
+        self.send_world_diagnostics(WorldDiagnosticsOp::Verify { full })
+    }
+
+    /// Staged `.vgs` import validation + collision-policy preview (never
+    /// mutates the catalog).
+    pub fn world_preview_vgs_import(
+        &self,
+        path: impl Into<String>,
+        collision_policy: ImportCollisionPolicy,
+        head_policy: ImportHeadPolicy,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_world_diagnostics(WorldDiagnosticsOp::PreviewVgsImport {
+            path: path.into(),
+            collision_policy,
+            head_policy,
+        })
+    }
+
+    /// Staged `.vgs` export closure/path preview (never writes a file).
+    pub fn world_preview_vgs_export(
+        &self,
+        checkpoint_ids: Vec<CheckpointId>,
+        output_path: impl Into<String>,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_world_diagnostics(WorldDiagnosticsOp::PreviewVgsExport {
+            checkpoint_ids,
+            output_path: output_path.into(),
+        })
     }
 
     pub fn play(&self) -> Result<CommandOutcome, SimErrorV1> {

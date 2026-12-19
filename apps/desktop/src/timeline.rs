@@ -1792,6 +1792,10 @@ impl TimelineState {
         self.checkpoint_support.is_available()
     }
 
+    pub fn request_refresh(&mut self) {
+        self.refresh_needed = true;
+    }
+
     pub fn take_refresh_needed(&mut self) -> bool {
         let needed = self.refresh_needed;
         self.refresh_needed = false;
@@ -2188,6 +2192,11 @@ fn bridge_result_name(result: &V2BridgeResult) -> &'static str {
         V2BridgeResult::Milestones(_) => "Milestones",
         V2BridgeResult::Lineage(_) => "Lineage",
         V2BridgeResult::Branches(_) => "Branches",
+        V2BridgeResult::Organism(_) => "Organism",
         V2BridgeResult::V2Query(_) => "V2Query",
+        V2BridgeResult::WorldCatalog(_) => "WorldCatalog",
+        V2BridgeResult::WorldVerify(_) => "WorldVerify",
+        V2BridgeResult::VgsImportPreview(_) => "VgsImportPreview",
+        V2BridgeResult::VgsExportPreview(_) => "VgsExportPreview",
     }
 }
