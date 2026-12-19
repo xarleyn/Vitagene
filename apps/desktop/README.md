@@ -244,6 +244,17 @@ cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В к�
     `vfx_tests.rs` дополнительно проверяют лимит вспышек, 10k-пик (`active=384`,
     `culled=384`, `emitted<=384`), сброс истории на gap/reset и отрисовку VFX
     поверх default + PHN1 phenotype таблицы (`PhenotypeNatural`).
+  - **Зум-LOD, подписи и скорость симуляции (post-feedback):** `ViewFrame`
+    LOD-уровни (`Lod0`→`Far`, `Lod1/2`→`Mid`, `Lod3/4`→`Near`) передаются в
+    `vitagene_render::fx::FxLodTier::from_lod_level`; при отдалении анимации
+    упрощаются до стрелок/колец и подавляются на `Far`. Текстовые подписи VFX
+    (включая `TRANSFER`/signal detail) показываются только при screen radius
+    клетки ≥ 12 px (`FX_LABEL_MIN_SCREEN_RADIUS_PX`); на обычном зуме
+    transfer/energy — чисто стрелки/пакеты без подписей. `VfxPlayer`
+    масштабирует эффективное время анимации на `speed_numerator /
+    speed_denominator` из `BridgeStatus` (0.5× замедляет, 2× ускоряет,
+    пауза замораживает, первый кадр после паузы не списывает паузу);
+    `TransmissionImpulse` с `due_tick` следует тикам симуляции.
 
 ## Тесты и проверка
 

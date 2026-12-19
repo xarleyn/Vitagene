@@ -485,6 +485,9 @@ impl DesktopRuntime {
         let batch = self.bridge.take_vfx_events();
         let mut shared = self.shared.borrow_mut();
         shared.vfx.set_reduced_motion(reduced_motion);
+        shared
+            .vfx
+            .set_simulation_speed(status.speed_numerator, status.speed_denominator);
         shared.vfx.set_playback(paused, tick);
         shared.vfx.set_selection(selected_cell, selected_pose);
         let clock = shared.vfx.clock_at(now);
@@ -511,6 +514,9 @@ impl DesktopRuntime {
         let (selected_cell, selected_pose) = self.vfx_selection_snapshot();
         let mut shared = self.shared.borrow_mut();
         shared.vfx.set_reduced_motion(reduced_motion);
+        shared
+            .vfx
+            .set_simulation_speed(status.speed_numerator, status.speed_denominator);
         shared.vfx.set_playback(paused, tick);
         shared.vfx.set_selection(selected_cell, selected_pose);
         let _ = shared.vfx.update_frame(now, frame.as_ref(), selected_cell);

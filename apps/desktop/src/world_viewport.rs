@@ -500,7 +500,17 @@ impl Element for WorldViewport {
             let output = shared
                 .vfx
                 .update_frame(Instant::now(), frame.as_ref(), selection_cell);
-            let fx_text = prepare_fx_text(window, Some(output), selection_cell, hover_cell);
+            let detail_close = frame
+                .cells
+                .iter()
+                .any(|cell| cell.screen_radius >= FX_LABEL_MIN_SCREEN_RADIUS_PX);
+            let fx_text = prepare_fx_text(
+                window,
+                Some(output),
+                selection_cell,
+                hover_cell,
+                detail_close,
+            );
             shared.frame = Some(Rc::clone(&frame));
             (shared.atlas.clone(), fx_text)
         };
@@ -1149,6 +1159,33 @@ fn fx_cell_selected_or_hovered(
     selected_cell == Some(cell_id) || hover_cell == Some(cell_id)
 }
 
+/// VFX text labels/glyphs are only drawn when the involved cells are large on
+/// screen ("really close" zoom); otherwise transfer/signal flows render as
+/// pure arrows/rings and attack/damage/death as geometry-only effects.
+pub(crate) const FX_LABEL_MIN_SCREEN_RADIUS_PX: f32 = 12.0;
+
+/// True when this effect's anchors are large enough on screen to show text.
+/// Plasticity has no cell anchor, so it inherits the scene-wide close-zoom
+/// flag computed from the visible frame's cell screen radii.
+pub(crate) fn fx_instance_detail_close(instance: &FxInstance, scene_detail_close: bool) -> bool {
+    let radius_px = match &instance.descriptor {
+        FxDescriptor::Attack(attack) => attack.source.radius_px.max(attack.target.radius_px),
+        FxDescriptor::Damage(damage) => damage.target.radius_px,
+        FxDescriptor::Death(death) => death.ghost.radius_px,
+        FxDescriptor::Transfer(transfer) => {
+            transfer.source.radius_px.max(transfer.target.radius_px)
+        }
+        FxDescriptor::TransmissionImpulse(impulse) => impulse
+            .target
+            .radius_px
+            .max(impulse.source.map_or(0.0, |source| source.radius_px)),
+        FxDescriptor::TransmissionFire(fire) => fire.cell.radius_px,
+        FxDescriptor::TransmissionPlasticity(_) => return scene_detail_close,
+        FxDescriptor::SignalEmit(signal) => signal.emitter.radius_px,
+    };
+    radius_px.is_finite() && radius_px >= FX_LABEL_MIN_SCREEN_RADIUS_PX
+}
+
 /// Exact-value detail line for bond/mass/signal VFX. Visible compact labels are
 /// limited to small scenes so a 10k-cell viewport stays readable; selected or
 /// hovered cells always expose exact raw values and units. Exposed to tests so
@@ -1217,6 +1254,7 @@ fn prepare_fx_text(
     output: Option<&FxFrameOutput>,
     selected_cell: Option<u64>,
     hover_cell: Option<u64>,
+    scene_detail_close: bool,
 ) -> Vec<PreparedFxText> {
     let Some(output) = output else {
         return Vec::new();
@@ -1224,6 +1262,9 @@ fn prepare_fx_text(
     let mut texts = Vec::new();
     let compact_allowed = output.instances.len() <= 24;
     for instance in &output.instances {
+        if !fx_instance_detail_close(instance, scene_detail_close) {
+            continue;
+        }
         let detail = fx_detail_text(
             instance,
             instance.lod,

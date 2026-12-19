@@ -22,7 +22,7 @@ use std::f32::consts::{PI, TAU};
 
 use crate::atlas::Rgb8;
 use crate::camera::Camera;
-use crate::frame::{LodTier, ViewFrame};
+use crate::frame::{LodLevel, LodTier, ViewFrame};
 use crate::math::{ScreenRect, Vec2, ViewSize};
 
 // ---------------------------------------------------------------------------
@@ -1361,6 +1361,22 @@ impl FxLodTier {
         }
     }
 
+    /// Maps the target five-level viewport LOD (`1.5 / 4 / 12 / 32 px` cell
+    /// screen-radius thresholds) to the three VFX tiers used by the renderer.
+    ///
+    /// VFX deliberately keep full geometry only at close zoom (`Lod3+`, cell
+    /// radius >= 12 px), simplify to arrows/rings/packets at normal zoom
+    /// (`Lod1/Lod2`) and suppress transient effects when cells collapse to
+    /// points (`Lod0`). Text labels are separately gated by the desktop
+    /// painter on the same close-zoom threshold.
+    pub const fn from_lod_level(level: LodLevel) -> Self {
+        match level {
+            LodLevel::Lod4 | LodLevel::Lod3 => Self::Near,
+            LodLevel::Lod2 | LodLevel::Lod1 => Self::Mid,
+            LodLevel::Lod0 => Self::Far,
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Far => "FAR",
@@ -1598,7 +1614,7 @@ impl FxSceneSource for ViewFrame {
                 Vec2::new(cell.world_x, cell.world_y),
                 Vec2::new(cell.screen_x, cell.screen_y),
                 cell.screen_radius,
-                FxLodTier::from_frame_tier(cell.tier),
+                FxLodTier::from_lod_level(cell.lod_level),
             )
         })
     }
@@ -1609,14 +1625,18 @@ impl FxSceneSource for ViewFrame {
             .ok()
             .map(|index| {
                 let bond = &self.bonds[index];
-                FxBondAnchor::new(
-                    bond.bond_id,
-                    bond.a_id,
-                    bond.b_id,
-                    bond.a,
-                    bond.b,
-                    FxLodTier::from_frame_tier(bond.tier),
-                )
+                let a_level = ViewFrame::cell(self, bond.a_id).map(|cell| cell.lod_level);
+                let b_level = ViewFrame::cell(self, bond.b_id).map(|cell| cell.lod_level);
+                let level = match (a_level, b_level) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (Some(level), None) | (None, Some(level)) => Some(level),
+                    (None, None) => None,
+                };
+                let tier = level.map_or_else(
+                    || FxLodTier::from_frame_tier(bond.tier),
+                    FxLodTier::from_lod_level,
+                );
+                FxBondAnchor::new(bond.bond_id, bond.a_id, bond.b_id, bond.a, bond.b, tier)
             })
     }
 

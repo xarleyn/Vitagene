@@ -130,11 +130,16 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
   arrival marker, fire threshold rings, plasticity `↑`/`↓`, and broadcast
   `SignalEmit` rings.
 - **LOD/culling/budget:** viewport early cull skips geometry for offscreen
-  effects; `Near` is full geometry, `Mid` drops small notches/rays/droplets
-  and caps packets/shards (one packet, up to 3 shards), and `Far` suppresses
-  flows and particles completely while keeping a short death/selected
-  ring/point. Deterministic recency eviction keeps the active set within the
-  budget.
+  effects; `ViewFrame` uses the five-level target LOD (`FxLodTier::from_lod_level`):
+  `Lod3/Lod4` (cell screen radius >= 12 px) -> `Near`, `Lod1/Lod2`
+  (1.5-12 px) -> `Mid`, `Lod0` (< 1.5 px) -> `Far`. `Near` is full geometry,
+  `Mid` drops small notches/rays/droplets and caps packets/shards (one packet,
+  up to 3 shards), and `Far` suppresses flows and particles completely while
+  keeping a short death/selected ring/point. Deterministic recency eviction
+  keeps the active set within the budget. Desktop additionally gates all VFX
+  text labels/glyphs on `FX_LABEL_MIN_SCREEN_RADIUS_PX = 12 px`, so arrows and
+  rings stay clean at normal/zoomed-out view and captions appear only when
+  zoomed close.
 - **Reduced motion / pause:** `FxConfig::reduced_motion = true` returns
   static descriptors with fixed progress/alpha (no movement or fade) for all
   effects; `clock.paused` freezes transient afterglows and tick-bound

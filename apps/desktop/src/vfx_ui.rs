@@ -222,6 +222,15 @@ pub struct VfxPlayer {
     paused: bool,
     tick: u64,
     started_at: Option<Instant>,
+    last_now: Option<Instant>,
+    /// Effective animation time in milliseconds. Advances by real frame time
+    /// scaled by the current simulation speed (`speed_numerator /
+    /// speed_denominator`), so 0.5x simulation slows all VFX afterglows and
+    /// 2x speeds them up; pause freezes it.
+    effective_ms: f64,
+    speed_numerator: u32,
+    speed_denominator: u32,
+    was_paused: bool,
     /// Latest committed frame cells (for death ghost pose lookups).
     current_cells: HashMap<u64, FrameCellV1>,
     /// Previous committed frame cells retained for one frame so a cell that
@@ -260,6 +269,11 @@ impl VfxPlayer {
             paused: false,
             tick: 0,
             started_at: None,
+            last_now: None,
+            effective_ms: 0.0,
+            speed_numerator: 1,
+            speed_denominator: 1,
+            was_paused: false,
             current_cells: HashMap::new(),
             previous_cells: HashMap::new(),
             frame_observed: false,
@@ -300,16 +314,59 @@ impl VfxPlayer {
 
     /// Sets playback state used by [`Self::clock_at`].
     pub fn set_playback(&mut self, paused: bool, tick: u64) {
+        let was_paused = self.paused;
         self.paused = paused;
         self.tick = tick;
+        if paused && !was_paused {
+            self.was_paused = true;
+        }
     }
 
-    /// Raw UI clock for an animation frame. Paused intervals are removed by
-    /// the underlying timeline, so the raw timestamp may keep advancing.
+    /// Sets the simulation playback speed ratio used to scale animation time.
+    /// Invalid ratios (`0` numerator/denominator) are ignored.
+    pub fn set_simulation_speed(&mut self, numerator: u32, denominator: u32) {
+        if numerator > 0 && denominator > 0 {
+            self.speed_numerator = numerator;
+            self.speed_denominator = denominator;
+        }
+    }
+
+    pub fn simulation_speed(&self) -> (u32, u32) {
+        (self.speed_numerator, self.speed_denominator)
+    }
+
+    /// Effective animation clock for an animation frame. Raw wall time advances
+    /// by the frame delta scaled by the simulation speed; paused intervals are
+    /// removed by both the player and the underlying timeline, so effects
+    /// freeze on pause and resume without jumping.
     pub fn clock_at(&mut self, now: Instant) -> FxClock {
-        let started = *self.started_at.get_or_insert(now);
-        let now_ms =
-            u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX);
+        if self.started_at.is_none() {
+            self.started_at = Some(now);
+            self.last_now = Some(now);
+            self.effective_ms = 0.0;
+        }
+        let last = self.last_now.unwrap_or(now);
+        if self.paused {
+            self.was_paused = true;
+        } else if self.was_paused {
+            // First running frame after a pause: do not charge the paused
+            // wall interval to animation time.
+            self.was_paused = false;
+        } else if now > last {
+            let real_ms = now.saturating_duration_since(last).as_secs_f64() * 1000.0;
+            let numerator = f64::from(self.speed_numerator.max(1));
+            let denominator = f64::from(self.speed_denominator.max(1));
+            let scaled_ms = real_ms * numerator / denominator;
+            if scaled_ms.is_finite() && scaled_ms > 0.0 {
+                self.effective_ms += scaled_ms;
+            }
+        }
+        self.last_now = Some(now);
+        let now_ms = if self.effective_ms.is_finite() && self.effective_ms > 0.0 {
+            self.effective_ms.min(u64::MAX as f64) as u64
+        } else {
+            0
+        };
         FxClock {
             now_ms,
             tick: self.tick,
@@ -458,6 +515,9 @@ impl VfxPlayer {
         self.output = None;
         self.recent_unavailable.clear();
         self.started_at = None;
+        self.last_now = None;
+        self.effective_ms = 0.0;
+        self.was_paused = false;
         self.paused = false;
         self.tick = 0;
     }

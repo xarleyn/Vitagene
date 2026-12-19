@@ -2,7 +2,7 @@
 
 use super::*;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{TestApp, TestAppWindow};
 use vitagene_protocol::sim::{
@@ -2096,4 +2096,118 @@ fn desktop_viewport_paints_vfx_with_default_and_phn1_phenotype() {
         );
     });
     close_desktop(&mut app, window);
+}
+
+#[test]
+fn animation_clock_scales_with_simulation_speed_and_freezes_on_pause() {
+    let mut player = VfxPlayer::new(FxConfig::default());
+    let base = Instant::now();
+    player.set_playback(false, 1);
+    assert_eq!(player.clock_at(base).now_ms, 0);
+    assert_eq!(
+        player.clock_at(base + Duration::from_millis(100)).now_ms,
+        100
+    );
+
+    // 0.5x simulation slows VFX afterglow time by half.
+    player.set_simulation_speed(1, 2);
+    assert_eq!(
+        player.clock_at(base + Duration::from_millis(200)).now_ms,
+        150
+    );
+
+    // 2x simulation doubles VFX afterglow speed.
+    player.set_simulation_speed(2, 1);
+    assert_eq!(
+        player.clock_at(base + Duration::from_millis(300)).now_ms,
+        350
+    );
+
+    // Pause freezes animation time; the first running frame after resume
+    // does not charge the paused wall interval.
+    player.set_playback(true, 1);
+    let paused = player.clock_at(base + Duration::from_millis(900));
+    assert_eq!(paused.now_ms, 350);
+    assert!(paused.paused);
+    player.set_playback(false, 1);
+    assert_eq!(
+        player.clock_at(base + Duration::from_millis(1_000)).now_ms,
+        350
+    );
+    assert_eq!(
+        player.clock_at(base + Duration::from_millis(1_050)).now_ms,
+        450
+    );
+    assert_eq!(player.simulation_speed(), (2, 1));
+}
+
+#[test]
+fn vfx_lod_follows_five_level_zoom_and_labels_only_at_close_radius() {
+    use vitagene_render::LodLevel;
+    use vitagene_render::fx::FxCellAnchor;
+
+    assert_eq!(FxLodTier::from_lod_level(LodLevel::Lod0), FxLodTier::Far);
+    assert_eq!(FxLodTier::from_lod_level(LodLevel::Lod1), FxLodTier::Mid);
+    assert_eq!(FxLodTier::from_lod_level(LodLevel::Lod2), FxLodTier::Mid);
+    assert_eq!(FxLodTier::from_lod_level(LodLevel::Lod3), FxLodTier::Near);
+    assert_eq!(FxLodTier::from_lod_level(LodLevel::Lod4), FxLodTier::Near);
+
+    let make_map = |radius_px: f32| {
+        let mut map = FxSceneMap::new();
+        map.add_cell(FxCellAnchor::new(
+            1,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(100.0, 100.0),
+            radius_px,
+            FxLodTier::Mid,
+        ));
+        map.add_cell(FxCellAnchor::new(
+            2,
+            Vec2::new(200.0, 100.0),
+            Vec2::new(200.0, 100.0),
+            radius_px,
+            FxLodTier::Mid,
+        ));
+        map.add_bond(FxBondAnchor::new(
+            9,
+            1,
+            2,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(200.0, 100.0),
+            FxLodTier::Mid,
+        ));
+        map
+    };
+    let clock = FxClock {
+        now_ms: 0,
+        tick: 1,
+        paused: false,
+    };
+    let mut player = VfxPlayer::new(FxConfig::default());
+    player.ingest_events_at(clock, &[transfer_event(1, 1, 1, 2, Some(9), 1, 4096)]);
+    let map = make_map(4.0);
+    let output = player.update_scene(clock, &map, None);
+    let transfer = output
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::Transfer(_)))
+        .expect("transfer effect at mid zoom");
+    assert!(!crate::world_viewport::fx_instance_detail_close(
+        transfer, false
+    ));
+
+    let mut close_player = VfxPlayer::new(FxConfig::default());
+    close_player.ingest_events_at(clock, &[transfer_event(1, 1, 1, 2, Some(9), 1, 4096)]);
+    let map = make_map(16.0);
+    let output = close_player.update_scene(clock, &map, None);
+    let transfer = output
+        .instances
+        .iter()
+        .find(|instance| matches!(instance.descriptor, FxDescriptor::Transfer(_)))
+        .expect("transfer effect at close zoom");
+    assert!(crate::world_viewport::fx_instance_detail_close(
+        transfer, false
+    ));
+    let min_label_radius = crate::world_viewport::FX_LABEL_MIN_SCREEN_RADIUS_PX;
+    assert!(min_label_radius.is_finite() && min_label_radius >= 12.0);
 }
