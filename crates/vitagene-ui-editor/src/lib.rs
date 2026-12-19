@@ -1,31 +1,60 @@
-//! GPUI widget shell for the Vitagene genome editor.
+//! GPUI viewport and editor widgets for the Vitagene genome editor.
 //!
 //! This crate is a library crate allowed to depend on `gpui` /
 //! `gpui_platform` alongside `apps/desktop` (see `AGENTS.md`, ADR-0001 and
 //! `docs/adr/0015-genome-editor-core-crates.md`).
 //!
-//! It owns only presentation: editor viewport, layout metrics, popups, focus
-//! and input. Semantic text, syntax, diagnostics and document state live in
+//! It owns only presentation: the virtualized editor viewport, layout metrics,
+//! tab expansion, syntax colors, gutter, selection/caret rendering, focus and
+//! input. Semantic text, syntax, diagnostics and document state live in
 //! `vitagene-genome-editor`. The crate must not depend on the world,
 //! `SimBridge`, protocol, apply or sandbox logic.
 //!
-//! VIT-126+ fills this scaffold with the real viewport widget and IntelliSense
-//! popups; VIT-123 intentionally ships only a minimal renderable shell.
+//! VIT-126 ships the virtualized viewport (visible-line-only shaping and
+//! painting, highlighting, gutter, selection/cursor, diagnostics, hit-testing
+//! and scroll-into-view). IntelliSense popups and the desktop migration remain
+//! follow-up cards.
 #![forbid(unsafe_code)]
 
+pub mod highlight;
+pub mod measure;
+pub mod model;
+pub mod theme;
+pub mod viewport;
+
 use gpui::prelude::*;
-use gpui::{Context, IntoElement, Render, Window, div};
+use gpui::{Context, Entity, IntoElement, Render, Window, div};
 
 use vitagene_genome_editor::EditorDocument;
 
-/// GPUI platform launcher re-export for future standalone editor harnesses
-/// and tests, without pulling `apps/desktop` into the widget crate.
+pub use crate::highlight::{HighlightKind, StyledSpan, classify_token};
+pub use crate::measure::{EditorTextMeasurer, FixedAdvanceMeasurer, GpuiTextMeasurer};
+pub use crate::model::{
+    CursorMotion, EditorHit, EditorPoint, EditorViewModel, EditorViewportGeometry, GutterMarker,
+    VisibleLine,
+};
+pub use crate::theme::{
+    DiagnosticUnderline, EditorLanguage, EditorStrings, EditorTheme, MnemonicPalette, TokenPalette,
+    TokenStyle,
+};
+pub use crate::viewport::EditorViewport;
+/// GPUI platform launcher re-export for standalone editor harnesses and tests,
+/// without pulling `apps/desktop` into the widget crate.
 pub use gpui_platform;
+pub use vitagene_genome::OpcodeCategory;
+pub use vitagene_genome_editor::{
+    Diagnostic, DiagnosticSeverity, Selection, SourceSpan, Token, TokenKind,
+};
 
-/// Presentation-only state for the genome editor viewport.
-#[derive(Debug, Clone, Default)]
+/// Compatibility wrapper for the VIT-123 presentation shell.
+///
+/// New code should embed [`EditorViewport`] directly as an entity. This shell
+/// preserves the original constructor/document API and lazily embeds a real
+/// viewport entity for its attached document.
+#[derive(Default)]
 pub struct EditorViewShell {
     document: Option<EditorDocument>,
+    viewport: Option<Entity<EditorViewport>>,
 }
 
 impl EditorViewShell {
@@ -38,6 +67,7 @@ impl EditorViewShell {
     pub fn with_document(document: EditorDocument) -> Self {
         Self {
             document: Some(document),
+            viewport: None,
         }
     }
 
@@ -49,16 +79,22 @@ impl EditorViewShell {
     /// Replace the attached document.
     pub fn set_document(&mut self, document: Option<EditorDocument>) {
         self.document = document;
+        self.viewport = None;
     }
 }
 
 impl Render for EditorViewShell {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let text = self
-            .document
-            .as_ref()
-            .map(|document| document.source().to_string())
-            .unwrap_or_default();
-        div().id("vitagene-ui-editor-shell").child(text)
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.document.is_none() {
+            self.viewport = None;
+        } else if self.viewport.is_none() {
+            let model = EditorViewModel::new(self.document.clone().unwrap_or_default());
+            self.viewport = Some(cx.new(|cx| EditorViewport::new(model, cx)));
+        }
+        let mut root = div().id("vitagene-ui-editor-shell").size_full();
+        if let Some(viewport) = &self.viewport {
+            root = root.child(viewport.clone());
+        }
+        root
     }
 }

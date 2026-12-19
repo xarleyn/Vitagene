@@ -5,9 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
-description = "GPUI editor widget shell over the headless vitagene-genome-editor core"
+description = "GPUI viewport and editor widgets over the headless vitagene-genome-editor core"
 
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+vitagene-genome.workspace = true
 vitagene-genome-editor = { path = "../vitagene-genome-editor" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
