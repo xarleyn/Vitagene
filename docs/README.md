@@ -49,6 +49,7 @@
 | [benchmark-plan-10k-100k-1m.md](research/benchmark-plan-10k-100k-1m.md) | План бенчмарков 10k/100k/1M: матрица, метрики, методика, гейты, отчёт |
 | [state-root-hash-v2.md](research/state-root-hash-v2.md) | Контракт StateRootHash v2 и полноты снапшот-схемы (VIT-68) |
 | [economy-calibration.md](research/economy-calibration.md) | Экономическая калибровка v1: 192 release-прогона G0/G1, S1–S3, свет/нутриенты/тьма, пороги; P0-дефект аудита |
+| [genome-visual-phenotype.md](research/genome-visual-phenotype.md) | Геномные визуальные признаки: кассета `PHN1` в noncoding, пигменты/толщина/форма стенки, мутации, рендер, DTO |
 
 ## Architecture Decision Records
 
