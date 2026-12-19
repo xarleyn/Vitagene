@@ -415,6 +415,11 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.leaderboard.pending.contains_key(&reply.request_id) {
+            self.leaderboard.incoming.push(reply);
+            self.poll_requested = true;
+            return;
+        }
         if self.phenotype_ui.table_request == Some(reply.request_id) {
             self.handle_phenotype_table_reply(reply);
             self.poll_requested = true;

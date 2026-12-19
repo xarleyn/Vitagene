@@ -64,7 +64,13 @@ fn help_state_keyboard_navigation_and_semantics_are_localized() {
     state.clear();
     assert_eq!(state.focused_index(), None);
 
-    assert_eq!(HELP_SHORTCUTS.len(), 15);
+    assert_eq!(HELP_SHORTCUTS.len(), 16);
+    assert!(
+        HELP_SHORTCUTS
+            .iter()
+            .any(|shortcut| shortcut.keys == "Ctrl+Shift+H"
+                && shortcut.description_key == "help.shortcut.leaderboard")
+    );
     assert_eq!(HELP_SEMANTIC_ROWS.len(), 3);
     for shortcut in HELP_SHORTCUTS {
         for language in Language::ALL {

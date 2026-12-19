@@ -144,6 +144,7 @@ pub enum Overlay {
     WorldBrowser,
     AiActivity,
     Help,
+    Leaderboard,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).

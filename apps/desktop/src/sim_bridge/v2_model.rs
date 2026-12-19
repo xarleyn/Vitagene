@@ -452,6 +452,9 @@ pub enum V2BridgeResult {
     Phenotype(Box<PhenotypeResultV1>),
     /// `GetPhenotypeTable` (0x400A) compact per-cell visual phenotype table.
     PhenotypeTable(Box<PhenotypeTableV1>),
+    /// Read-only leaderboard page (`GetGenomeLeaderboard` 0x400C and the
+    /// single-row `GetCellScorecard`/`GetGenomeScorecard` views, VIT-140).
+    Leaderboard(Box<LeaderboardPageV1>),
     /// Raw validated v2.1 query reply for result variants without a dedicated
     /// bridge projection (or an empty successful body).
     V2Query(Box<SimV2QueryReply>),

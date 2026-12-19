@@ -96,4 +96,46 @@ pub(super) const RU_8: &[(&str, &str)] = &[
         "palette.action.analytics",
         "Открыть аналитику / линию происхождения…",
     ),
+    // VIT-142: Leaderboard / Hall of Fame overlay and candidate actions.
+    ("leaderboard.title", "РЕЙТИНГ · ЗАЛ СЛАВЫ"),
+    (
+        "leaderboard.subtitle",
+        "Рейтинг карьер клеток, геномов и линий только для чтения по снимку",
+    ),
+    (
+        "leaderboard.hint",
+        "Tab и стрелки остаются внутри панели · Enter открывает детали · Esc закрывает",
+    ),
+    (
+        "leaderboard.unexpected_reply",
+        "Неожиданный ответ запроса рейтинга",
+    ),
+    (
+        "leaderboard.query_error",
+        "Запрос рейтинга не выполнен ({}): {}",
+    ),
+    (
+        "leaderboard.notice.follow_unavailable",
+        "◇ Клетки #{} нет в текущем кадре; следование не включено.",
+    ),
+    (
+        "leaderboard.notice.timeline_cell_missing",
+        "◇ Открыт Timeline; клетки #{} нет в текущем кадре.",
+    ),
+    (
+        "leaderboard.notice.lineage_missing",
+        "◇ Открыт World Browser; линии #{} нет на загруженной странице линии.",
+    ),
+    (
+        "palette.action.open_leaderboard",
+        "Открыть рейтинг / Зал славы",
+    ),
+    (
+        "palette.action.open_leaderboard_detail",
+        "Клетки, геномы и линии в рейтинге по сохранённым карьерным записям снимка",
+    ),
+    (
+        "help.shortcut.leaderboard",
+        "Открыть или закрыть рейтинг / Зал славы",
+    ),
 ];

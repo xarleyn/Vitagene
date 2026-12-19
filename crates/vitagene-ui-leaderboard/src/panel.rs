@@ -124,6 +124,14 @@ fn focus_ring_color(theme: &LeaderboardTheme) -> Hsla {
     theme.focus_ring
 }
 
+/// Event emitted when panel interactions queued outgoing read-only requests.
+///
+/// Hosts subscribe to this event and drain [`LeaderboardPanel::take_requests`]
+/// on the next turn, then forward the typed payloads through their query
+/// transport (for example `SimBridge::v2_query`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaderboardRequestsQueued;
+
 /// GPUI Leaderboard / Hall of Fame panel entity.
 pub struct LeaderboardPanel {
     model: LeaderboardModel,
@@ -135,6 +143,7 @@ pub struct LeaderboardPanel {
 }
 
 impl EventEmitter<LeaderboardAction> for LeaderboardPanel {}
+impl EventEmitter<LeaderboardRequestsQueued> for LeaderboardPanel {}
 
 impl LeaderboardPanel {
     /// Create a panel over a headless model.
@@ -217,7 +226,8 @@ impl LeaderboardPanel {
         self.model.drain_requests()
     }
 
-    /// Forward any actions queued on the model to the GPUI event stream.
+    /// Forward any actions queued on the model to the GPUI event stream and
+    /// notify the host when outgoing query requests are waiting to be drained.
     pub fn flush_events(&mut self, cx: &mut Context<Self>) {
         let actions = self.model.take_actions();
         if !actions.is_empty() {
@@ -226,6 +236,9 @@ impl LeaderboardPanel {
                 cx.emit(action);
             }
             cx.notify();
+        }
+        if self.model.queued_request_count() > 0 {
+            cx.emit(LeaderboardRequestsQueued);
         }
     }
 
@@ -344,6 +357,18 @@ impl LeaderboardPanel {
         cx: &mut Context<Self>,
     ) -> LeaderboardResponseOutcome {
         let outcome = self.model.accept_error(request_id, message);
+        self.after_change(cx);
+        outcome
+    }
+
+    /// Accept a retryable stale/busy host rejection for a request id
+    /// (clears the request without entering `Error`; live mode re-schedules).
+    pub fn accept_transient_stale(
+        &mut self,
+        request_id: u64,
+        cx: &mut Context<Self>,
+    ) -> LeaderboardResponseOutcome {
+        let outcome = self.model.accept_transient_stale(request_id);
         self.after_change(cx);
         outcome
     }

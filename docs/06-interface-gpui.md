@@ -738,10 +738,12 @@ single-instance/focus-forwarding API. Внутри процесса — один
 ## 6.11. Leaderboard / Hall of Fame UI (VIT-142)
 
 Нормативная основа — [ADR-0021](adr/0021-cell-careers-and-leaderboards.md) и
-`docs/protocol/sim-protocol-v2-queries.md` §5.10. В этой фазе UI живёт в
-отдельном крейте `crates/vitagene-ui-leaderboard`; `apps/desktop` и
-`crates/vitagene-ui-editor` не изменяются, интеграция в desktop (проводка
-`SimHost`/`SimBridge` и открытие overlay) — следующая фаза.
+`docs/protocol/sim-protocol-v2-queries.md` §5.10. Headless-контроллер и
+GPUI-панель вынесены в отдельный крейт `crates/vitagene-ui-leaderboard`;
+интеграция в `apps/desktop` (overlay, палитра/хоткей, read-only v2-запросы через
+`SimBridge`/`SimHost`, роутинг действий) выполнена в VIT-142. Крейт не зависит
+от desktop, ядра и редактора и ничего не мутирует (мир, RNG, `revision`,
+`state_hash` не затрагиваются).
 
 - **Headless-контроллер `LeaderboardModel`.** Вкладки `Cells`/`Genomes`/
   `Lineages` используют штатный `GetGenomeLeaderboard` (`0x400C`) с
@@ -773,13 +775,65 @@ single-instance/focus-forwarding API. Внутри процесса — один
   Типизированные действия наружу: `LeaderboardAction::{OpenGenomeLab,
   ShowOnTimeline, ShowInLineage, FollowCell, Close}` (для мёртвой клетки
   `FollowCell` недоступен); исходящие запросы — `take_requests()`, действия —
-  `EventEmitter<LeaderboardAction>`/`take_actions()`.
+  `EventEmitter<LeaderboardAction>`/`take_actions()`, уведомление о новых
+  запросах — `EventEmitter<LeaderboardRequestsQueued>`.
 - **Метаданные интеграции.** `LeaderboardCommand`/`command()` с id
   `leaderboard.open`, action id `open-leaderboard`, EN/RU palette title/
   description/keywords; хоткей `ctrl-shift-h` (`LEADERBOARD_SHORTCUT`,
   `matches_shortcut`).
-- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (16 headless +
-  6 GPUI `test-support`), `cargo clippy -p vitagene-ui-leaderboard
-  --all-targets -- -D warnings`, `cargo fmt -p vitagene-ui-leaderboard --
-  --check`; подробности и ограничения — в
-  [`crates/vitagene-ui-leaderboard/README.md`](../crates/vitagene-ui-leaderboard/README.md).
+- **Desktop-интеграция (VIT-142).** `apps/desktop/src/leaderboard_ui.rs`:
+  `LeaderboardDesktopState` владеет `Entity<LeaderboardPanel>`, картой
+  `bridge request_id (u128) ↔ model request_id (u64)` и очередью входящих
+  ответов. `handle_v2_reply` перехватывает коррелированные ответы, а
+  `leaderboard_drive(cx)` (из `on_animation_frame` после `poll_bridge`, при
+  открытии/закрытии overlay и из keyboard-fallback) подаёт актуальный
+  committed snapshot в `update_live_snapshot`, применяет ответы, вызывает
+  `poll_refresh`, забирает `take_requests()` и отправляет `request.payload()`
+  через существующий `SimBridge::v2_query` (read-only).
+  `SchedulerBackend::apply_v2_query` передаёт
+  `protocol_minor = payload.query_id().protocol_minor()` (minor 2 для
+  `0x400C`), а результаты `CellScorecard`/`GenomeLeaderboard`/`GenomeScorecard`
+  проецируются в `V2BridgeResult::Leaderboard(Box<LeaderboardPageV1>)`.
+  Событие `LeaderboardRequestsQueued` выставляет `poll_requested`;
+  `leaderboard_has_pending_work()` в `should_schedule_frame` держит pump, пока
+  панель в `Loading` или есть in-flight запросы.
+- **Ошибки и frozen/live.** В Live повторяемые ошибки хоста
+  `StaleSnapshot`/`StaleEpoch`/`RevisionConflict`/`Busy` идут в
+  `accept_transient_stale` (без терминального `Error`, с throttled-повтором);
+  в Frozen они честно показываются как `Error` без перепривязки снимка.
+  `CheckpointUnavailable`/`UnsupportedVersion` (включая demo-backend без v2)
+  дают `Unavailable` с причиной, неожиданный вариант результата —
+  локализованный `accept_error` (`leaderboard.unexpected_reply`); выдуманные
+  строки не показываются.
+- **Overlay, палитра, хоткей и i18n.** `Overlay::Leaderboard` рисуется в общем
+  `modal_backdrop` как `Role::Dialog` (`leaderboard-overlay`) с child
+  `LeaderboardPanel`; заголовок/подзаголовок локализованы ключами desktop
+  (`leaderboard.*`). Команда палитры `leaderboard.open`
+  (`PaletteAction::OpenLeaderboard`, группа Action, доступна всегда) и
+  глобальный `Ctrl+Shift+H` (`matches_shortcut`, проверяется до focus-guard,
+  добавлен в `HELP_SHORTCUTS`) открывают/закрывают overlay; `Ctrl+Shift+L` и
+  `set_language` синхронизируют язык панели через `set_language`.
+- **Фокус и действия.** Начальный a11y-фокус для `Overlay::Leaderboard`
+  ставится на `LeaderboardPanel` (`sync_a11y_overlay_focus`), поэтому
+  `Tab`/стрелки/`Enter`/`Space`/`Escape` обрабатывает панель, а `Escape` на
+  backdrop закрывает overlay с возвратом фокуса к `vitagene-root`.
+  `LeaderboardAction`: `Close` закрывает overlay; `OpenGenomeLab` выбирает
+  живую клетку (если есть в кадре), запрашивает геном и открывает Genome Lab;
+  `ShowOnTimeline` выбирает/центрирует живую клетку либо показывает notice
+  `leaderboard.notice.timeline_cell_missing` и открывает Timeline;
+  `ShowInLineage` открывает World Browser на вкладке Lineage, выбирает узел
+  (`world_browser_select_node_action`) и при отсутствии узла в уже загруженной
+  линии показывает `leaderboard.notice.lineage_missing`; `FollowCell` для живой
+  клетки включает follow (или центрирует, если follow уже активен), иначе —
+  `leaderboard.notice.follow_unavailable`.
+- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (17 headless + 6 GPUI
+  `test-support`), `cargo test -p vitagene-desktop` (199 тестов, включая 4
+  `leaderboard_tests`: палитра/хоткей/help/i18n, overlay+a11y-фокус+trap+EN/RU,
+  реальный `SimBridge`/`SimHost` с frozen/live, пагинацией, сортировкой,
+  фильтрами, detail/compare, PHN1-превью и роутингом действий, demo-backend →
+  `Unavailable`), `cargo fmt -p vitagene-desktop -p vitagene-ui-leaderboard --
+  --check`, `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard
+  --all-targets -- -D warnings`, `cargo check --workspace`,
+  `dotnet run --file scripts/check-doc-links.cs`; подробности и ограничения — в
+  [`crates/vitagene-ui-leaderboard/README.md`](../crates/vitagene-ui-leaderboard/README.md)
+  и [`apps/desktop/README.md`](../apps/desktop/README.md).

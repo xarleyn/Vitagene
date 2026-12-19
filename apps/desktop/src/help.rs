@@ -232,6 +232,10 @@ pub const HELP_SHORTCUTS: &[HelpShortcut] = &[
         description_key: "help.shortcut.goto_cell",
     },
     HelpShortcut {
+        keys: "Ctrl+Shift+H",
+        description_key: "help.shortcut.leaderboard",
+    },
+    HelpShortcut {
         keys: "M / Ctrl+Shift+M",
         description_key: "help.shortcut.minimap",
     },

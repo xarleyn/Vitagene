@@ -9,10 +9,11 @@
 //! live/frozen binding, local search filtering, pagination/cursors,
 //! selection/detail/compare state and keyboard navigation.
 //!
-//! Desktop integration is intentionally separate (a follow-up phase after the
-//! concurrent editor work) and is driven only through the typed public API:
-//! [`LeaderboardPanel`], [`LeaderboardAction`], [`LeaderboardRequest`],
-//! [`LeaderboardCommand`], [`shortcut`] and [`command`].
+//! The crate never depends on `apps/desktop`; desktop integration lives in
+//! `apps/desktop/src/leaderboard_ui.rs` and is driven only through the typed
+//! public API: [`LeaderboardPanel`], [`LeaderboardAction`],
+//! [`LeaderboardRequest`], [`LeaderboardCommand`], [`shortcut`] and
+//! [`command`].
 #![forbid(unsafe_code)]
 
 pub mod command;
@@ -40,7 +41,8 @@ pub use model::{
 };
 pub use panel::{
     LEADERBOARD_DETAIL_PREVIEW_PX, LEADERBOARD_PODIUM_PREVIEW_PX, LEADERBOARD_ROW_HEIGHT_PX,
-    LEADERBOARD_ROW_PREVIEW_PX, LEADERBOARD_TABLE_HEIGHT_PX, LeaderboardPanel, LeaderboardTheme,
+    LEADERBOARD_ROW_PREVIEW_PX, LEADERBOARD_TABLE_HEIGHT_PX, LeaderboardPanel,
+    LeaderboardRequestsQueued, LeaderboardTheme,
 };
 pub use presentation::{
     CandidateIdentity, CandidateLifeState, CareerSampleInfo, CompareCandidate, CompareCaveat,

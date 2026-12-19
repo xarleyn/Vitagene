@@ -84,6 +84,7 @@ impl DesktopRuntime {
             async {}
         }));
         let lab_editor = crate::genome_lab_ui::LabEditorState::new(cx, language);
+        let leaderboard = leaderboard_ui::LeaderboardDesktopState::new(cx, language);
 
         let mut view = Self {
             bridge,
@@ -132,6 +133,7 @@ impl DesktopRuntime {
             checkpoints,
             timeline: TimelineState::new(),
             world_browser: WorldBrowserState::new(),
+            leaderboard,
             interventions: InterventionsState::new(),
             ai_activity: AiActivityState::new(),
             genome_lab_apply_pending: None,

@@ -613,8 +613,19 @@ impl crate::DesktopRuntime {
         }
         self.last_rendered_overlay = current;
         if current != Overlay::None {
-            let overlay_root = a11y_focus_handle(cx, OVERLAY_ROOT_KEY, ControlKind::Container);
-            window.focus(&overlay_root, cx);
+            if current == Overlay::Leaderboard {
+                // The standalone leaderboard panel owns its internal keyboard
+                // focus areas (Tab/arrows/Enter/Esc) and emits Close/actions;
+                // land initial focus on it instead of the inert backdrop.
+                let handle = self
+                    .leaderboard
+                    .panel
+                    .read_with(cx, |panel, _| panel.focus_handle_ref());
+                window.focus(&handle, cx);
+            } else {
+                let overlay_root = a11y_focus_handle(cx, OVERLAY_ROOT_KEY, ControlKind::Container);
+                window.focus(&overlay_root, cx);
+            }
         }
     }
 

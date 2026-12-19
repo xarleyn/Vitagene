@@ -13,8 +13,8 @@ pub const LEADERBOARD_COMMAND_ID: &str = "leaderboard.open";
 
 /// Primary keyboard shortcut advertised for the overlay.
 ///
-/// `Ctrl+Shift+H` ("Hall of Fame") was unused by the desktop shell at the
-/// time of VIT-142 (`Ctrl+Shift+L` is the language toggle).
+/// `Ctrl+Shift+H` ("Hall of Fame") is bound globally by the desktop shell;
+/// `Ctrl+Shift+L` remains the language toggle.
 pub const LEADERBOARD_SHORTCUT: &str = "ctrl-shift-h";
 
 /// Read-only leaderboard keyboard shortcut metadata.

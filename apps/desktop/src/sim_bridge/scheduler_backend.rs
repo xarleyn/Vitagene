@@ -440,6 +440,11 @@ impl SchedulerBackend {
                     SimV2QueryResultV1::PhenotypeTable(view) => {
                         Ok(V2BridgeResult::PhenotypeTable(Box::new((**view).clone())))
                     }
+                    SimV2QueryResultV1::CellScorecard(page)
+                    | SimV2QueryResultV1::GenomeLeaderboard(page)
+                    | SimV2QueryResultV1::GenomeScorecard(page) => {
+                        Ok(V2BridgeResult::Leaderboard(Box::new((**page).clone())))
+                    }
                     other => Err(V2BridgeError::Sim(sim_error(
                         SimErrorCode::Internal,
                         false,
@@ -580,9 +585,10 @@ impl FrameSource for SchedulerBackend {
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<V2BridgeResult, V2BridgeError> {
         let snapshot = payload.snapshot().clone();
+        let protocol_minor = payload.query_id().protocol_minor();
         let request = SimV2QueryRequest {
             protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
-            protocol_minor: SIM_V2_QUERY_PROTOCOL_MINOR,
+            protocol_minor,
             request_id,
             session_id: self.session_id,
             world_id: self.world_id,

@@ -1237,6 +1237,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ("debugger.bp.fault", "Fault клетка {}"),
     ("debugger.bp.intent", "IntentFormed клетка {}"),
     ("debugger.bp.division", "DivisionOrDeath клетка {}"),
+    ("debugger.bp.memory_write", "MemoryWrite клетка {} адрес {}"),
     ("debugger.unavailable.v1", "Недоступно в v1"),
     (
         "debugger.unavailable.getcellvm",

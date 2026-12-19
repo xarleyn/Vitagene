@@ -590,6 +590,7 @@ pub(super) fn bridge_result_name(result: &V2BridgeResult) -> &'static str {
         V2BridgeResult::TraceV2(_) => "TraceV2",
         V2BridgeResult::Phenotype(_) => "Phenotype",
         V2BridgeResult::PhenotypeTable(_) => "PhenotypeTable",
+        V2BridgeResult::Leaderboard(_) => "Leaderboard",
         V2BridgeResult::V2Query(_) => "V2Query",
         V2BridgeResult::WorldCatalog(_) => "WorldCatalog",
         V2BridgeResult::WorldVerify(_) => "WorldVerify",

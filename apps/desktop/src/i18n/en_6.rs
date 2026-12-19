@@ -1167,6 +1167,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("debugger.bp.fault", "Fault cell {}"),
     ("debugger.bp.intent", "IntentFormed cell {}"),
     ("debugger.bp.division", "DivisionOrDeath cell {}"),
+    ("debugger.bp.memory_write", "MemoryWrite cell {} address {}"),
     ("debugger.unavailable.v1", "Unavailable in v1"),
     (
         "debugger.unavailable.getcellvm",

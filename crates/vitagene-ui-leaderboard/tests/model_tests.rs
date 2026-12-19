@@ -433,6 +433,43 @@ fn stale_snapshot_and_generation_responses_are_ignored() {
 }
 
 #[test]
+fn transient_stale_rejection_recovers_in_live_without_error_state() {
+    let mut model = LeaderboardModel::new();
+    model.set_throttle(LeaderboardThrottle::disabled());
+    let snap10 = snapshot(10);
+    model.update_live_snapshot(snap10.clone(), 0);
+    let request = model.take_request().expect("initial request");
+    assert!(matches!(
+        model.accept_page(request.request_id, sample_page(&snap10)),
+        LeaderboardResponseOutcome::Applied { .. }
+    ));
+    let snap11 = snapshot(11);
+    model.update_live_snapshot(snap11.clone(), 10);
+    let request = model.take_request().expect("tick 11 request");
+    assert_eq!(request.snapshot, snap11);
+    assert_eq!(
+        model.accept_transient_stale(request.request_id),
+        LeaderboardResponseOutcome::Stale
+    );
+    assert_eq!(model.stale_responses(), 1);
+    assert_eq!(model.error_message(), None);
+    // Live mode schedules a fresh request for the newest snapshot.
+    let retry = model.take_request().expect("scheduled retry");
+    assert_eq!(retry.snapshot, snap11);
+    assert!(matches!(
+        model.accept_page(retry.request_id, sample_page(&snap11)),
+        LeaderboardResponseOutcome::Applied { .. }
+    ));
+    assert_eq!(model.status(), LeaderboardStatus::Ready);
+    // Stale/unknown ids remain ignored and counted.
+    assert_eq!(
+        model.accept_transient_stale(retry.request_id),
+        LeaderboardResponseOutcome::Stale
+    );
+    assert_eq!(model.stale_responses(), 2);
+}
+
+#[test]
 fn live_refresh_is_throttled_by_time_and_tick_delta() {
     let mut model = LeaderboardModel::new();
     model.set_throttle(LeaderboardThrottle::new(100, 10));

@@ -1078,11 +1078,11 @@ impl LeaderboardModel {
             return true;
         }
         let time_ok = now_ms.saturating_sub(last_at) >= self.throttle.min_interval_ms;
-        let tick_ok = if snapshot.tick != last_snapshot.tick {
-            snapshot.tick.saturating_sub(last_snapshot.tick) >= self.throttle.min_tick_delta
-        } else {
-            snapshot.revision != last_snapshot.revision
-        };
+        // A newer committed tick must advance by `min_tick_delta`; retries at
+        // the same snapshot are gated by the time interval alone so a
+        // transient rejection cannot wedge the loading state forever.
+        let tick_ok = snapshot.tick <= last_snapshot.tick
+            || snapshot.tick.saturating_sub(last_snapshot.tick) >= self.throttle.min_tick_delta;
         time_ok && tick_ok
     }
 
@@ -1616,6 +1616,30 @@ impl LeaderboardModel {
         self.pending_refresh = false;
         self.error = Some(message.clone());
         LeaderboardResponseOutcome::Error(message)
+    }
+
+    /// Accept a retryable host rejection (for example `StaleSnapshot` while
+    /// the live world advances between frame capture and query execution).
+    ///
+    /// The current request is cleared as stale and counted, never entering the
+    /// terminal `Error` state; live mode schedules another throttled refresh.
+    /// The caller should use [`Self::accept_error`] for non-retryable failures
+    /// or for frozen-snapshot queries that cannot be re-bound to the host.
+    pub fn accept_transient_stale(&mut self, request_id: u64) -> LeaderboardResponseOutcome {
+        let Some(request) = self.in_flight.as_ref() else {
+            self.stale_responses = self.stale_responses.saturating_add(1);
+            return LeaderboardResponseOutcome::Stale;
+        };
+        if request.request_id != request_id {
+            self.stale_responses = self.stale_responses.saturating_add(1);
+            return LeaderboardResponseOutcome::Stale;
+        }
+        let _request = self.in_flight.take().expect("checked in-flight request");
+        self.stale_responses = self.stale_responses.saturating_add(1);
+        if self.mode == LeaderboardSnapshotMode::Live {
+            self.schedule_after_stale();
+        }
+        LeaderboardResponseOutcome::Stale
     }
 
     /// Accept a host "unavailable/unsupported" reply for `request_id`.

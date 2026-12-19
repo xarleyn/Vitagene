@@ -61,12 +61,14 @@ impl DesktopRuntime {
         self.shared.borrow_mut().color_mode = self.color_mode;
         self.drag = None;
         self.panel_drag = None;
+        self.sync_leaderboard_language(cx);
         self.sync_ui_session_file();
         cx.notify();
     }
 
     pub(crate) fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
         self.ui.set_language(language);
+        self.sync_leaderboard_language(cx);
         self.sync_ui_session_file();
         cx.notify();
     }
@@ -230,6 +232,9 @@ impl DesktopRuntime {
             }
             PaletteAction::OpenAiActivity => {
                 self.open_ai_activity(cx);
+            }
+            PaletteAction::OpenLeaderboard => {
+                self.open_leaderboard(cx);
             }
             PaletteAction::OpenHelp => {
                 self.open_help(cx);

@@ -73,6 +73,7 @@ pub enum PaletteAction {
     OpenTimeline,
     OpenWorldBrowser,
     OpenAiActivity,
+    OpenLeaderboard,
     OpenHelp,
     OpenEditEnvironment,
     OpenInjectGenome,
@@ -756,6 +757,19 @@ pub fn build_palette_entries(
         lang,
     ));
 
+    // Leaderboard / Hall of Fame overlay (VIT-142). Stable id comes from the
+    // standalone UI crate; EN/RU title/detail stay in the desktop catalog.
+    entries.push(entry(
+        vitagene_ui_leaderboard::LEADERBOARD_COMMAND_ID,
+        PaletteGroup::Action,
+        tr(lang, "palette.action.open_leaderboard"),
+        tr(lang, "palette.action.open_leaderboard_detail"),
+        Some("Ctrl+Shift+H"),
+        Some(PaletteAction::OpenLeaderboard),
+        PaletteAvailability::Available,
+        lang,
+    ));
+
     entries
 }
 
@@ -863,6 +877,10 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.interventions" => &["palette.action.open_interventions"],
         "settings.timeline" => &["palette.action.open_timeline"],
         "settings.ai_activity" => &["palette.action.open_ai_activity"],
+        vitagene_ui_leaderboard::LEADERBOARD_COMMAND_ID => &[
+            "palette.action.open_leaderboard",
+            "palette.action.open_leaderboard_detail",
+        ],
         "settings.help" => &["palette.action.open_help"],
         "settings.toggle_onboarding" => &["palette.action.toggle_onboarding"],
         "settings.reset_layout" => &["palette.action.reset_layout"],

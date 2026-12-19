@@ -5593,6 +5593,7 @@ dependencies = [
  "vitagene-render",
  "vitagene-scheduler",
  "vitagene-ui-editor",
+ "vitagene-ui-leaderboard",
 ]
 
 [[package]]

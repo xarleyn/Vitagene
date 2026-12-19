@@ -260,6 +260,7 @@ impl DesktopRuntime {
             || self.ai_activity_has_pending_work()
             || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
+            || self.leaderboard_has_pending_work()
             || self.gap_banner.is_some()
             || self.navigation.notice.is_some()
             || self.lab_editor.diagnostics.is_pending()

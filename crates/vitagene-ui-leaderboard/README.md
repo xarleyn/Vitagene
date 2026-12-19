@@ -1,14 +1,15 @@
 # vitagene-ui-leaderboard
 
 **Слой:** L5 (GPUI presentation) · **Статус:** standalone Leaderboard / Hall of Fame
-UI + headless controller (VIT-142, интеграция в desktop — отдельная фаза)
+UI + headless controller (VIT-142), интегрирован в `apps/desktop`
 
 Отдельный `vitagene-ui-*` крейт для рейтинга клеток, геномов и линий поверх
 snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портретов
 `vitagene-render`/`vitagene-ui-phenotype` (VIT-141). Крейт read-only: не
 обращается к симуляции, не меняет мир, RNG или `state_hash`, не зависит от
-`apps/desktop` и `crates/vitagene-ui-editor`. `apps/desktop/**` и
-`crates/vitagene-ui-editor/**` в этой фазе не изменялись.
+`apps/desktop` и `crates/vitagene-ui-editor`. Интеграция в `apps/desktop`
+выполнена через типизированный публичный API (см. «Интеграция в desktop»);
+`crates/vitagene-ui-editor/**` не изменялся.
 
 ## Публичный API
 
@@ -35,8 +36,12 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   - ответы: `accept_page(request_id, LeaderboardPageV1)`,
     `accept_result(request_id, &SimV2QueryResultV1)`,
     `accept_error(request_id, message)`,
-    `accept_unavailable(request_id, reason)` → `LeaderboardResponseOutcome`
+    `accept_unavailable(request_id, reason)`,
+    `accept_transient_stale(request_id)` → `LeaderboardResponseOutcome`
     (`Applied { rows_added }`, `Stale`, `Error`, `Unavailable`);
+    `accept_transient_stale` для повторяемых отказов хоста
+    (`StaleSnapshot`/`Busy` и т.п.) считает ответ stale и планирует
+    throttled-повтор в Live, не вводя терминальный `Error`;
   - snapshot binding: `update_live_snapshot(snapshot, now_ms)`,
     `poll(now_ms)`, `set_snapshot_mode(Live|Frozen)`, `set_frozen`,
     `toggle_snapshot_mode`; `LeaderboardThrottle { min_interval_ms,
@@ -62,7 +67,7 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     `Space` (compare), `Escape` (снять поиск/закрыть detail/`Close`), ввод
     цифр и `isa:hex` для фильтров.
 - **`LeaderboardPanel`** — GPUI-сущность (`Render`, `Focusable`,
-  `EventEmitter<LeaderboardAction>`):
+  `EventEmitter<LeaderboardAction>`, `EventEmitter<LeaderboardRequestsQueued>`):
   - header: статус (`Role::Status`), live/frozen toggle, refresh, close;
   - вкладки (`TabList`/`Tab` с `aria_selected`), фильтры и поиск;
   - подиум top-3 с реальными превью из `PhenotypePreviewModel`
@@ -84,7 +89,9 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     focus ring (2 px cyan token на root/активной зоне/контроле), клавиатурная
     навигация и `Detail`-actions;
   - `take_requests()` для исходящих запросов и `take_actions()`/события для
-    действий наружу; `model_mut()` + `flush_events(cx)` для ручной интеграции.
+    действий наружу; `LeaderboardRequestsQueued` эмитится из `flush_events`,
+    когда очередь запросов непуста; `accept_transient_stale(request_id, cx)` и
+    `model_mut()` + `flush_events(cx)` для ручной интеграции.
 - **Presentation-хелперы** (`presentation.rs`): `LeaderboardRowKey`,
   `CompareKey`, `DetailView`, `LifeSummary`, `CandidateLifeState`,
   `MetricRow`, `CounterRow`, `EfficiencyBreakdown`, `SpentPart`,
@@ -111,31 +118,59 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 40`,
   `..._DETAIL_PREVIEW_PX = 64`, `..._TABLE_HEIGHT_PX = 300`.
 
-## Интеграция в desktop (будущая фаза, вне этого PR)
+## Интеграция в desktop (VIT-142)
 
-1. В обработчике committed snapshot/frame вызывать
-   `panel.update_live_snapshot(snapshot, now_ms, cx)` (или
-   `model.update_live_snapshot`); периодически `panel.poll_refresh(now_ms, cx)`.
-2. Забирать `panel.take_requests()` (или `model.drain_requests()`), оборачивать
-   `request.payload()` в `SimV2QueryRequest` (протокол minor 2 для
-   `0x400C`), сохраняя соответствие `request.request_id: u64` ↔ gateway
-   `request_id: u128`; на ответ вызывать `accept_result`, `accept_page`,
-   `accept_error` или `accept_unavailable`.
-3. Подписаться на `LeaderboardAction` (`cx.subscribe`) или опрашивать
-   `take_actions()`: `OpenGenomeLab` → Genome Lab, `ShowOnTimeline` →
-   Timeline, `ShowInLineage` → Lineage Explorer, `FollowCell` → follow
-   selection (действие приходит только для живой клетки), `Close` → закрыть
-   overlay.
-4. Команда палитры: `LEADERBOARD_OPEN_COMMAND`/`command()`, глобальный
-   хоткей `ctrl-shift-h` через `matches_shortcut`; в desktop shell на момент
-   VIT-142 `Ctrl+Shift+H` не занят (`Ctrl+Shift+L` — переключение языка).
+- `apps/desktop/src/leaderboard_ui.rs`: `LeaderboardDesktopState` хранит
+  `Entity<LeaderboardPanel>`, `pending: BTreeMap<u128, u64>` (bridge
+  `request_id` → model `request_id`), очередь входящих `V2Reply`, logical
+  `started_at` и GPUI-подписки на действия и `LeaderboardRequestsQueued`.
+  `Overlay::Leaderboard` рисуется в общем `modal_backdrop` как
+  `leaderboard-overlay` (`Role::Dialog`), desktop-ключи `leaderboard.*` дают
+  заголовок/подзаголовок/notice-тексты; `set_language`/`Ctrl+Shift+L`
+  синхронизируют локальный словарь панели.
+- Транспорт: `handle_v2_reply` перехватывает ответы с известным `request_id`,
+  `leaderboard_drive(cx)` (из `on_animation_frame` после `poll_bridge`, а также
+  при открытии/закрытии/клавиатурном fallback) подаёт committed snapshot в
+  `update_live_snapshot`, применяет ответы, вызывает `poll_refresh`, забирает
+  `take_requests()` и отправляет `request.payload()` через
+  `SimBridge::v2_query`. `SchedulerBackend::apply_v2_query` передаёт
+  `protocol_minor = payload.query_id().protocol_minor()` (minor 2 для `0x400C`)
+  и проецирует `CellScorecard`/`GenomeLeaderboard`/`GenomeScorecard` в
+  `V2BridgeResult::Leaderboard(Box<LeaderboardPageV1>)`.
+- Ошибки: в Live `StaleSnapshot`/`StaleEpoch`/`RevisionConflict`/`Busy` →
+  `accept_transient_stale`; в Frozen — `accept_error` без перепривязки снимка;
+  `CheckpointUnavailable`/`UnsupportedVersion` (demo-backend) →
+  `accept_unavailable`; неожиданный результат → `accept_error`
+  (`leaderboard.unexpected_reply`). `leaderboard_has_pending_work()` держит
+  pump, пока панель в `Loading` (включая throttled refresh) или есть in-flight
+  запросы.
+- Команда палитры `leaderboard.open` (`PaletteAction::OpenLeaderboard`,
+  `LeaderboardCommand`/`command()`) и глобальный `Ctrl+Shift+H`
+  (`matches_shortcut`, также в `HELP_SHORTCUTS`) открывают/закрывают overlay.
+- Действия `LeaderboardAction` роутятся в существующие поверхности:
+  `OpenGenomeLab` → Genome Lab (с выбором живой клетки и запросом генома),
+  `ShowOnTimeline` → Timeline (выбор/центрирование живой клетки или notice),
+  `ShowInLineage` → World Browser/Lineage (`world_browser_select_node_action`,
+  notice при отсутствии узла), `FollowCell` → follow selection только для
+  живой клетки (иначе notice), `Close` → закрыть overlay.
+- Тесты: `apps/desktop/tests/unit/leaderboard_tests.rs` (4 теста: палитра/
+  хоткей/help/i18n, overlay+a11y+focus trap, реальный
+  `SimBridge`/`SimHost` v2.2 с frozen/live, пагинацией, фильтрами, compare/
+  detail, PHN1-превью и действиями, demo-backend → `Unavailable`). Команды:
+  `cargo test -p vitagene-ui-leaderboard -p vitagene-desktop --no-fail-fast`,
+  `cargo fmt -p vitagene-desktop -p vitagene-ui-leaderboard -- --check`,
+  `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard --all-targets
+  -- -D warnings`, `cargo check --workspace`,
+  `dotnet run --file scripts/check-doc-links.cs`.
 
 ## Ограничения и честные границы
 
-- В этой фазе нет проводки в `apps/desktop`, `crates/vitagene-ui-editor`,
-  `SimHost`/`SimBridge`: крейт предоставляет модель, запросы, DTO-обработку,
-  метаданные и GPUI-панель; исполнение `GetGenomeLeaderboard` на хосте и
-  открытие overlay — отдельная интеграционная задача.
+- Крейт не зависит от `apps/desktop`, `crates/vitagene-ui-editor`,
+  `SimHost`/`SimBridge`: интеграция в desktop живёт в
+  `apps/desktop/src/leaderboard_ui.rs` и работает только через типизированный
+  публичный API (запросы, ответы, события, команда/хоткей). Demo-backend
+  desktop не исполняет v2-запросы и показывает честный `Unavailable`, а не
+  строки.
 - `Lineages` не подменяются клиентской агрегацией: используется штатная
   группа `RankingGroup::Lineages`; если хост ещё не исполняет запрос, панель
   показывает `Unavailable`/`Error`, а не выдуманные строки.
@@ -168,14 +203,14 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 16 headless-тестов, `tests/gpui_tests.rs` — 6
+Тесты (`tests/model_tests.rs` — 17 headless-тестов, `tests/gpui_tests.rs` — 6
 GPUI `test-support` тестов): состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
-stale-ignore по snapshot и generation, detail/raw/Q16.16/units/efficiency/
-death cause/действия, compare-лимит и caveats без вердикта, клавиатурная
-навигация и редактирование фильтров, EN/RU parity, реальные превью (байты
-PNG совпадают с `render_preview`), PHN1-подиум, a11y-дерево AccessKit и
-виртуализация 10 000 строк.
+stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
+detail/raw/Q16.16/units/efficiency/death cause/действия, compare-лимит и
+caveats без вердикта, клавиатурная навигация и редактирование фильтров, EN/RU
+parity, реальные превью (байты PNG совпадают с `render_preview`), PHN1-подиум,
+a11y-дерево AccessKit и виртуализация 10 000 строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
 (§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)

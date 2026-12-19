@@ -620,3 +620,71 @@ Palette/overlays, CVD/контраст. Ограничения: это не се
 1.48:1 к фону вьюпорта; `minimap-map` — указательный контрол с клавиатурной
 альтернативой во вьюпорте; отсоединённое окно Genome Editor использует
 авто-focusable кнопки, но не модальную ловушку (отдельное окно ОС).
+
+## Leaderboard / Hall of Fame overlay (VIT-142)
+
+Read-only рейтинг клеток, геномов и линий из `vitagene-ui-leaderboard` встроен
+в desktop overlay без изменения мира, RNG, `revision` и `state_hash`.
+
+- **Overlay и фокус.** `Overlay::Leaderboard` (`src/leaderboard_ui.rs`) живёт в
+  общем `modal_backdrop`: карточка `leaderboard-overlay` (`Role::Dialog`,
+  `aria_label`/`aria_description` из `leaderboard.title`/`leaderboard.subtitle`)
+  содержит `Entity<LeaderboardPanel>`. `sync_a11y_overlay_focus` ставит
+  начальный фокус на панель, поэтому `Tab`/стрелки/`Enter`/`Space`/`Escape`
+  работают внутри неё; `Escape` закрывает overlay и возвращает фокус на
+  `vitagene-root`. Язык панели синхронизируется при открытии, `set_language` и
+  `Ctrl+Shift+L`.
+- **Транспорт v2.** `LeaderboardDesktopState` хранит `Entity<LeaderboardPanel>`,
+  `pending: BTreeMap<u128, u64>` (bridge `request_id` → model `request_id`),
+  входящие ответы и подписки. `handle_v2_reply` перехватывает ответы с
+  известным `request_id` и складывает их в очередь; `leaderboard_drive(cx)`
+  вызывается из `on_animation_frame` после `poll_bridge` (а также при
+  открытии/закрытии и из keyboard-fallback): подаёт committed snapshot в
+  `update_live_snapshot`, применяет ответы, вызывает `poll_refresh`, забирает
+  `take_requests()` и отправляет `payload` через `SimBridge::v2_query`.
+  `SchedulerBackend::apply_v2_query` использует
+  `payload.query_id().protocol_minor()` (minor 2 для `GetGenomeLeaderboard`) и
+  проецирует `CellScorecard`/`GenomeLeaderboard`/`GenomeScorecard` в
+  `V2BridgeResult::Leaderboard(Box<LeaderboardPageV1>)`. Событие
+  `LeaderboardRequestsQueued` выставляет `poll_requested`; пока панель в
+  `Loading` (включая throttled refresh) или есть in-flight запросы,
+  `leaderboard_has_pending_work()` участвует в `should_schedule_frame`.
+- **Ошибки и устаревание.** В Live `StaleSnapshot`/`StaleEpoch`/
+  `RevisionConflict`/`Busy` → `accept_transient_stale` (без терминального
+  `Error`, повтор с throttling); в Frozen — `Error` (без перепривязки снимка).
+  `CheckpointUnavailable`/`UnsupportedVersion` (включая demo bridge) →
+  `Unavailable` с причиной; неожиданный вариант результата → `accept_error` с
+  `leaderboard.unexpected_reply`; строки не выдумываются.
+- **Палитра и хоткей.** Пункт `leaderboard.open` (`PaletteAction::OpenLeaderboard`,
+  группа Action, доступность Available, EN/RU title/detail и поиск по обоим
+  языкам) и глобальный `Ctrl+Shift+H` (`matches_shortcut`, включая фокус внутри
+  панели/полей) открывают или закрывают overlay; хоткей добавлен в
+  `HELP_SHORTCUTS` (`help.shortcut.leaderboard`).
+- **Действия.** `LeaderboardAction::Close` закрывает overlay. `OpenGenomeLab`
+  выбирает живую клетку из кадра (если есть), запрашивает геном
+  (`request_genome_view`) и открывает Genome Lab. `ShowOnTimeline` выбирает и
+  центрирует живую клетку либо показывает notice
+  `leaderboard.notice.timeline_cell_missing`, затем открывает Timeline.
+  `ShowInLineage` открывает World Browser на вкладке Lineage и вызывает
+  `world_browser_select_node_action`; если линия уже загружена и узла нет —
+  notice `leaderboard.notice.lineage_missing`. `FollowCell` для живой клетки
+  выбирает её и включает follow (или центрирует, если follow уже активен),
+  иначе показывает `leaderboard.notice.follow_unavailable`. Все действия меняют
+  только UI-навигацию, не симуляцию.
+- **Тесты и проверки.** `tests/unit/leaderboard_tests.rs` (4 теста): каталог
+  EN/RU, палитра/хоткей/help, overlay + a11y-дерево/focus trap/язык, реальный
+  `SimBridge::spawn_scheduler_with_config` (frozen/live, пагинация, сортировка,
+  фильтры, compare/detail, PHN1-превью, действия), demo-backend →
+  `Unavailable`. Полный набор desktop-тестов — 199. Команды:
+  `cargo fmt -p vitagene-desktop -p vitagene-ui-leaderboard -- --check`,
+  `cargo test -p vitagene-ui-leaderboard -p vitagene-desktop --no-fail-fast`,
+  `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard --all-targets
+  -- -D warnings`, `cargo check --workspace`,
+  `dotnet run --file scripts/check-doc-links.cs`.
+- **Ограничения.** Demo-backend не исполняет v2-запросы и честно показывает
+  `Unavailable`; desktop показывает только committed-снимок и не подменяет
+  ответы хоста локальной агрегацией (Lineages/Genomes идут штатным
+  `GetGenomeLeaderboard`); compare без вердикта, censored/partial помечаются
+  caveat-ами; поиск локален по загруженным страницам; `OpenGenomeLab` для
+  мёртвой клетки не меняет selection, а только открывает геном; frozen-ошибка
+  требует ручного Refresh или переключения в Live.

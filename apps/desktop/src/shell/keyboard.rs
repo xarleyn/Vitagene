@@ -15,6 +15,19 @@ impl DesktopRuntime {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
+        // Global Leaderboard / Hall of Fame shortcut (VIT-142), including when
+        // the modal leaderboard panel itself or an editor field holds focus.
+        if vitagene_ui_leaderboard::matches_shortcut(
+            key,
+            modifiers.control,
+            modifiers.shift,
+            modifiers.alt,
+            modifiers.platform,
+        ) {
+            self.open_leaderboard(cx);
+            cx.stop_propagation();
+            return;
+        }
         let root_focused = self.focus_handle.is_focused(window);
         let focused_shell = {
             let registry = self.a11y_focus.borrow();
@@ -76,6 +89,7 @@ impl DesktopRuntime {
             }
             if modifiers.shift && lower == "l" {
                 self.ui.toggle_language();
+                self.sync_leaderboard_language(cx);
                 cx.notify();
                 cx.stop_propagation();
                 return;
@@ -304,6 +318,16 @@ impl DesktopRuntime {
                     "g" => self.help_jump_to_genome_viewer(cx),
                     _ => {}
                 },
+                Overlay::Leaderboard => {
+                    // The focused leaderboard panel handles Tab/arrows/Enter/
+                    // Escape itself; this fallback covers backdrop focus and
+                    // direct runtime tests.
+                    if key == "escape" {
+                        self.close_overlay(cx);
+                    } else {
+                        self.leaderboard_drive(cx);
+                    }
+                }
                 Overlay::None => {}
             }
             cx.stop_propagation();

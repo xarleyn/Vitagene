@@ -724,6 +724,7 @@ impl DesktopRuntime {
             Overlay::WorldBrowser => Some(self.world_browser_overlay(cx)),
             Overlay::AiActivity => Some(self.ai_activity_overlay(cx)),
             Overlay::Help => Some(self.help_overlay(cx)),
+            Overlay::Leaderboard => Some(self.leaderboard_overlay(cx)),
         }
     }
 }

@@ -19,6 +19,7 @@ vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true
 vitagene-scheduler.workspace = true
+vitagene-ui-leaderboard = { path = "../../crates/vitagene-ui-leaderboard" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

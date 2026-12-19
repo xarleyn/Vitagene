@@ -82,6 +82,9 @@ impl DesktopRuntime {
         self.timeline_drive();
         self.world_browser_drive();
         self.ai_activity_drive();
+        // Leaderboard replies are applied in on_animation_frame/drive with a
+        // Context; poll_bridge only drains the bridge reply into
+        // `handle_v2_reply` above (queued for the next drive).
         self.interventions_sync_context();
         if delivered_frame {
             self.maybe_refresh_trace();
@@ -367,6 +370,7 @@ impl DesktopRuntime {
         let now = Instant::now();
         self.lab_editor_on_frame(now, cx);
         self.poll_bridge(now);
+        self.leaderboard_drive(cx);
         let running = self.bridge.status().state == SimState::Running;
         self.frames.advance(now, running);
 
@@ -407,6 +411,7 @@ impl DesktopRuntime {
             || self.ai_activity_has_pending_work()
             || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
+            || self.leaderboard_has_pending_work()
             || self.has_pending_world_launch()
         {
             self.poll_requested = true;

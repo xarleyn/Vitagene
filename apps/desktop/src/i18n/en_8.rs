@@ -96,4 +96,46 @@ pub(super) const EN_8: &[(&str, &str)] = &[
         "palette.action.analytics",
         "Open analytics / lineage timeline…",
     ),
+    // VIT-142: Leaderboard / Hall of Fame overlay and candidate actions.
+    ("leaderboard.title", "LEADERBOARD · HALL OF FAME"),
+    (
+        "leaderboard.subtitle",
+        "Read-only snapshot-bound ranking of cell careers, genomes and lineages",
+    ),
+    (
+        "leaderboard.hint",
+        "Tab and arrows stay inside the panel · Enter opens details · Esc closes",
+    ),
+    (
+        "leaderboard.unexpected_reply",
+        "Unexpected leaderboard query reply",
+    ),
+    (
+        "leaderboard.query_error",
+        "Leaderboard query failed ({}): {}",
+    ),
+    (
+        "leaderboard.notice.follow_unavailable",
+        "◇ Cell #{} is not in the current frame; follow was not enabled.",
+    ),
+    (
+        "leaderboard.notice.timeline_cell_missing",
+        "◇ Opened Timeline; cell #{} is not in the current frame.",
+    ),
+    (
+        "leaderboard.notice.lineage_missing",
+        "◇ Opened World Browser; lineage #{} is not in the loaded lineage page.",
+    ),
+    (
+        "palette.action.open_leaderboard",
+        "Open Leaderboard / Hall of Fame",
+    ),
+    (
+        "palette.action.open_leaderboard_detail",
+        "Cells, genomes and lineages ranked from snapshot-bound career records",
+    ),
+    (
+        "help.shortcut.leaderboard",
+        "Open or close the Leaderboard / Hall of Fame overlay",
+    ),
 ];

@@ -96,6 +96,11 @@ mod intervention_tests;
 mod interventions;
 #[cfg_attr(not(test), allow(dead_code))]
 mod interventions_ui;
+#[cfg(test)]
+#[path = "../tests/unit/leaderboard_tests.rs"]
+mod leaderboard_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod leaderboard_ui;
 mod localize;
 #[cfg(test)]
 #[path = "../tests/unit/navigation_tests.rs"]
@@ -761,6 +766,11 @@ fn format_breakpoint_spec_localized(lang: Language, spec: &BreakpointSpecV1) -> 
         BreakpointSpecV1::DivisionOrDeath { cell_id } => {
             tr_fmt(lang, "debugger.bp.division", &[&cell_id.to_string()])
         }
+        BreakpointSpecV1::MemoryWrite { cell_id, address } => tr_fmt(
+            lang,
+            "debugger.bp.memory_write",
+            &[&cell_id.to_string(), &address.to_string()],
+        ),
     }
 }
 
@@ -780,6 +790,10 @@ fn breakpoint_spec_for_kind(kind: BreakpointSpecKindV1, cell_id: u64) -> Breakpo
         BreakpointSpecKindV1::Fault => BreakpointSpecV1::Fault { cell_id },
         BreakpointSpecKindV1::IntentFormed => BreakpointSpecV1::IntentFormed { cell_id },
         BreakpointSpecKindV1::DivisionOrDeath => BreakpointSpecV1::DivisionOrDeath { cell_id },
+        BreakpointSpecKindV1::MemoryWrite => BreakpointSpecV1::MemoryWrite {
+            cell_id,
+            address: 0,
+        },
     }
 }
 
@@ -1043,6 +1057,9 @@ struct DesktopRuntime {
     timeline: TimelineState,
     /// World Browser / branches / Lineage Explorer & Species state (VIT-71).
     world_browser: WorldBrowserState,
+    /// Standalone Leaderboard / Hall of Fame panel + v2 query correlation
+    /// (VIT-142).
+    leaderboard: leaderboard_ui::LeaderboardDesktopState,
     /// AI Activity / Interventions panel state (VIT-65 desktop flow).
     interventions: InterventionsState,
     /// AI Activity & provenance read-only panel + approvals/revocation state (VIT-73).
