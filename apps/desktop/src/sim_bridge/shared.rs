@@ -1,0 +1,746 @@
+#[allow(unused_imports)]
+use super::*;
+
+pub(super) struct BridgeShared {
+    pub(super) source_label: &'static str,
+    pub(super) checkpoint_support: CheckpointSupport,
+    pub(super) state: SimState,
+    pub(super) pending: PendingFlags,
+    pub(super) speed_numerator: u32,
+    pub(super) speed_denominator: u32,
+    pub(super) tick: u64,
+    pub(super) revision: u64,
+    pub(super) context: Option<FrameContext>,
+    pub(super) last_frame_id: Option<u64>,
+    pub(super) subscription: Option<FrameSubscriptionV1>,
+    pub(super) slot: Option<Arc<SimFrameV1>>,
+    /// True when `accept_frame` overwrote an undelivered frame in the UI
+    /// latest-wins slot (UI coalescing, not a source-level gap).
+    pub(super) slot_coalesced: bool,
+    pub(super) last_delivered: Option<DeliveredMark>,
+    pub(super) frames_published: u64,
+    pub(super) frames_delivered: u64,
+    pub(super) coalesced_frames: u64,
+    pub(super) frame_gap_count: u64,
+    pub(super) stale_frames: u64,
+    pub(super) invalid_frames: u64,
+    pub(super) resync_requests: u64,
+    pub(super) command_errors: u64,
+    pub(super) last_error: Option<SimErrorV1>,
+    pub(super) notices: VecDeque<BridgeNotice>,
+    pub(super) query_results: VecDeque<QueryReply>,
+    pub(super) debug_results: VecDeque<DebugReply>,
+    pub(super) checkpoint_results: VecDeque<CheckpointReply>,
+    pub(super) v2_results: VecDeque<V2Reply>,
+    pub(super) debug_events: VecDeque<SimEventV1>,
+    pub(super) worker_stopped: bool,
+}
+
+impl BridgeShared {
+    pub(super) fn new(source_label: &'static str, checkpoint_support: CheckpointSupport) -> Self {
+        Self {
+            source_label,
+            checkpoint_support,
+            state: SimState::Paused,
+            pending: PendingFlags::default(),
+            speed_numerator: 1,
+            speed_denominator: 1,
+            tick: 0,
+            revision: 0,
+            context: None,
+            last_frame_id: None,
+            subscription: None,
+            slot: None,
+            slot_coalesced: false,
+            last_delivered: None,
+            frames_published: 0,
+            frames_delivered: 0,
+            coalesced_frames: 0,
+            frame_gap_count: 0,
+            stale_frames: 0,
+            invalid_frames: 0,
+            resync_requests: 0,
+            command_errors: 0,
+            last_error: None,
+            notices: VecDeque::new(),
+            query_results: VecDeque::new(),
+            debug_results: VecDeque::new(),
+            checkpoint_results: VecDeque::new(),
+            v2_results: VecDeque::new(),
+            debug_events: VecDeque::new(),
+            worker_stopped: false,
+        }
+    }
+
+    pub(super) fn record_query_result(
+        &mut self,
+        request_id: u128,
+        result: Result<SimReplyResultV1, SimErrorV1>,
+    ) {
+        const MAX_QUERY_RESULTS: usize = 32;
+        if self.query_results.len() >= MAX_QUERY_RESULTS {
+            self.query_results.pop_front();
+        }
+        self.query_results
+            .push_back(QueryReply { request_id, result });
+    }
+
+    pub(super) fn record_debug_result(
+        &mut self,
+        request_id: u128,
+        result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+    ) {
+        const MAX_DEBUG_RESULTS: usize = 64;
+        if self.debug_results.len() >= MAX_DEBUG_RESULTS {
+            self.debug_results.pop_front();
+        }
+        self.debug_results
+            .push_back(DebugReply { request_id, result });
+    }
+
+    pub(super) fn record_checkpoint_result(
+        &mut self,
+        request_id: u128,
+        result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+    ) {
+        const MAX_CHECKPOINT_RESULTS: usize = 64;
+        if self.checkpoint_results.len() >= MAX_CHECKPOINT_RESULTS {
+            self.checkpoint_results.pop_front();
+        }
+        self.checkpoint_results
+            .push_back(CheckpointReply { request_id, result });
+    }
+
+    pub(super) fn record_v2_result(
+        &mut self,
+        request_id: u128,
+        result: Result<V2BridgeResult, V2BridgeError>,
+    ) {
+        const MAX_V2_RESULTS: usize = 128;
+        if self.v2_results.len() >= MAX_V2_RESULTS {
+            self.v2_results.pop_front();
+        }
+        self.v2_results.push_back(V2Reply { request_id, result });
+    }
+
+    pub(super) fn reset_for_world_activation(&mut self, tick: u64, revision: u64, state: SimState) {
+        // Restore/Fork switch world_epoch (and possibly branch_id): old frames
+        // and the old protocol FrameContext are invalid. The host clears its
+        // subscription; the worker re-subscribes and the next Full frame
+        // establishes the new context. Never keep a pre-restore frame in the
+        // latest slot.
+        self.context = None;
+        self.slot = None;
+        self.slot_coalesced = false;
+        self.last_delivered = None;
+        self.last_frame_id = None;
+        self.tick = tick;
+        self.revision = revision;
+        self.state = state;
+        self.pending = PendingFlags::default();
+        self.subscription = None;
+        self.clear_last_error_nonfatal();
+    }
+
+    pub(super) fn record_event(&mut self, event: SimEventV1) {
+        const MAX_DEBUG_EVENTS: usize = 256;
+        if self.debug_events.len() >= MAX_DEBUG_EVENTS {
+            self.debug_events.pop_front();
+        }
+        self.debug_events.push_back(event);
+    }
+
+    pub(super) fn status(&self) -> BridgeStatus {
+        BridgeStatus {
+            source_label: self.source_label,
+            checkpoint_support: self.checkpoint_support.clone(),
+            state: self.state,
+            pending: self.pending,
+            speed_numerator: self.speed_numerator,
+            speed_denominator: self.speed_denominator,
+            tick: self.tick,
+            revision: self.revision,
+            world_id: self.context.map(|ctx| ctx.world_id),
+            branch_id: self.context.map(|ctx| ctx.branch_id),
+            world_epoch: self.context.map(|ctx| ctx.world_epoch),
+            subscription: self.subscription,
+            last_frame_id: self.last_frame_id,
+            frames_published: self.frames_published,
+            frames_delivered: self.frames_delivered,
+            coalesced_frames: self.coalesced_frames,
+            frame_gap_count: self.frame_gap_count,
+            stale_frames: self.stale_frames,
+            invalid_frames: self.invalid_frames,
+            resync_requests: self.resync_requests,
+            command_errors: self.command_errors,
+            last_error: self.last_error.clone(),
+            worker_stopped: self.worker_stopped,
+        }
+    }
+
+    pub(super) fn push_notice(&mut self, notice: BridgeNotice) {
+        const MAX_NOTICES: usize = 64;
+        if self.notices.len() >= MAX_NOTICES {
+            self.notices.pop_front();
+        }
+        self.notices.push_back(notice);
+    }
+
+    pub(super) fn validate_payload(command: &BridgeCommand) -> Result<(), SimErrorV1> {
+        match command {
+            BridgeCommand::Step(step) => step
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            BridgeCommand::SetSpeed(speed) => speed
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            BridgeCommand::CheckpointCommand { command, .. } => match command {
+                SimCommandV1::Save(save) => save
+                    .validate()
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+                SimCommandV1::Fork(fork) => fork
+                    .validate()
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+                SimCommandV1::Restore(_) => Ok(()),
+                other => Err(sim_error(
+                    SimErrorCode::InvalidPayload,
+                    false,
+                    format!("unsupported checkpoint command: {other:?}"),
+                )),
+            },
+            BridgeCommand::V2Request { payload, .. } => {
+                let validated = match payload {
+                    SimV2RequestPayloadV1::Propose(propose) => propose.validate(),
+                    SimV2RequestPayloadV1::Approve(approve) => approve.validate(),
+                    SimV2RequestPayloadV1::Execute(execute) => execute.validate(),
+                };
+                validated
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string()))
+            }
+            BridgeCommand::V2Query { payload, .. } => payload
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            BridgeCommand::V2TrustedApprove { request, .. } => request
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Protocol state-availability rules, independent of pending flags.
+    pub(super) fn validate_state_only(&self, command: &BridgeCommand) -> Result<(), SimErrorV1> {
+        Self::validate_payload(command)?;
+        match command {
+            BridgeCommand::Play => match self.state {
+                SimState::Paused | SimState::Running => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "play is unavailable during an active transition",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::RecoveryRequired,
+                    false,
+                    "play requires restoring a valid world first",
+                )),
+            },
+            BridgeCommand::Pause => match self.state {
+                SimState::Running | SimState::Paused => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "pause is unavailable during an active transition",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "pause is unavailable in error state",
+                )),
+            },
+            BridgeCommand::Step(_) => match self.state {
+                SimState::Paused => Ok(()),
+                SimState::Stepping | SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "step is unavailable during an active transition",
+                )),
+                SimState::Running | SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "step requires the paused state",
+                )),
+            },
+            BridgeCommand::SetSpeed(_) => match self.state {
+                SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "set speed is unavailable while restoring",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "set speed is unavailable in error state",
+                )),
+            },
+            BridgeCommand::CheckpointCommand { command, .. } => match command {
+                SimCommandV1::Save(_) => match self.state {
+                    SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                    SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "save is unavailable while restoring",
+                    )),
+                    SimState::Error => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "save is unavailable in error state",
+                    )),
+                },
+                SimCommandV1::Restore(_) | SimCommandV1::Fork(_) => match self.state {
+                    SimState::Paused | SimState::Error => Ok(()),
+                    SimState::Running | SimState::Stepping => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "restore/fork requires the paused state",
+                    )),
+                    SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "cannot restore/fork while restoring",
+                    )),
+                },
+                _ => Ok(()),
+            },
+            BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. } => Ok(()),
+            BridgeCommand::RequestKeyframe => match self.state {
+                SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                SimState::Restoring => Err(sim_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "keyframe request is unavailable while restoring",
+                )),
+                SimState::Error => Err(sim_error(
+                    SimErrorCode::InvalidState,
+                    false,
+                    "keyframe request is unavailable in error state",
+                )),
+            },
+            BridgeCommand::Shutdown => Ok(()),
+        }
+    }
+
+    /// UI-side validation including pending flags and no-op detection.
+    pub(super) fn validate_ui(
+        &self,
+        command: &BridgeCommand,
+    ) -> Result<CommandOutcome, SimErrorV1> {
+        Self::validate_payload(command)?;
+        if self.pending.any() {
+            match command {
+                BridgeCommand::SetSpeed(_)
+                | BridgeCommand::Query { .. }
+                | BridgeCommand::DebugCommand { .. }
+                | BridgeCommand::CheckpointCommand { .. }
+                | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2Query { .. }
+                | BridgeCommand::V2TrustedApprove { .. }
+                | BridgeCommand::V2Admin { .. }
+                | BridgeCommand::Shutdown => {}
+                _ => return Ok(CommandOutcome::IgnoredPending),
+            }
+        }
+        match command {
+            BridgeCommand::Play if self.state == SimState::Running => {
+                return Ok(CommandOutcome::IgnoredNoOp);
+            }
+            BridgeCommand::Pause if self.state == SimState::Paused => {
+                return Ok(CommandOutcome::IgnoredNoOp);
+            }
+            _ => {}
+        }
+        self.validate_state_only(command)?;
+        Ok(CommandOutcome::Queued)
+    }
+
+    pub(super) fn mark_pending(&mut self, command: &BridgeCommand) {
+        match command {
+            BridgeCommand::Play => self.pending.starting = true,
+            BridgeCommand::Pause => self.pending.pausing = true,
+            BridgeCommand::Step(_) => self.pending.stepping = true,
+            BridgeCommand::RequestKeyframe => self.pending.resyncing = true,
+            BridgeCommand::SetSpeed(_)
+            | BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::CheckpointCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. }
+            | BridgeCommand::Shutdown => {}
+        }
+    }
+
+    pub(super) fn clear_pending_for(&mut self, command: &BridgeCommand) {
+        match command {
+            BridgeCommand::Play => self.pending.starting = false,
+            BridgeCommand::Pause => {
+                self.pending.pausing = false;
+                self.pending.starting = false;
+            }
+            BridgeCommand::Step(_) => {
+                self.pending.stepping = false;
+                self.pending.starting = false;
+            }
+            BridgeCommand::RequestKeyframe => self.pending.resyncing = false,
+            BridgeCommand::SetSpeed(_)
+            | BridgeCommand::Query { .. }
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::CheckpointCommand { .. }
+            | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
+            | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::V2Admin { .. } => {}
+            BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
+        }
+    }
+
+    pub(super) fn record_command_error(&mut self, error: SimErrorV1) {
+        self.command_errors += 1;
+        if error.code == SimErrorCode::Internal {
+            self.state = SimState::Error;
+            self.pending = PendingFlags::default();
+        }
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::CommandError(error));
+    }
+
+    pub(super) fn record_ui_error(&mut self, error: SimErrorV1) {
+        self.command_errors += 1;
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::CommandError(error));
+    }
+
+    pub(super) fn clear_last_error_nonfatal(&mut self) {
+        if self
+            .last_error
+            .as_ref()
+            .is_some_and(|e| e.code != SimErrorCode::Internal)
+        {
+            self.last_error = None;
+        }
+    }
+
+    pub(super) fn apply_speed(&mut self, numerator: u32, denominator: u32) -> bool {
+        if numerator == 0 || denominator == 0 {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "speed numerator/denominator must be non-zero",
+            );
+            self.record_command_error(err);
+            return false;
+        }
+        self.speed_numerator = numerator;
+        self.speed_denominator = denominator;
+        true
+    }
+
+    pub(super) fn apply_control_fields(&mut self, control: ControlStateV1) -> bool {
+        if control.speed_numerator == 0 || control.speed_denominator == 0 {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "control state reported zero speed",
+            );
+            self.record_command_error(err);
+            return false;
+        }
+        self.state = control.state;
+        self.tick = control.tick;
+        self.speed_numerator = control.speed_numerator;
+        self.speed_denominator = control.speed_denominator;
+        true
+    }
+
+    pub(super) fn complete_command(
+        &mut self,
+        command: &BridgeCommand,
+        result: Result<SimReplyResultV1, SimErrorV1>,
+    ) {
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.clear_pending_for(command);
+                self.record_command_error(error);
+                return;
+            }
+        };
+        match (command, reply) {
+            (BridgeCommand::Play, SimReplyResultV1::Control(control)) => {
+                self.pending.starting = false;
+                if self.apply_control_fields(control) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::Pause, SimReplyResultV1::Control(control)) => {
+                self.pending.pausing = false;
+                self.pending.starting = false;
+                if self.apply_control_fields(control) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::Step(_), SimReplyResultV1::Step(step)) => {
+                self.state = step.state;
+                self.tick = step.tick;
+                self.pending.stepping = false;
+                self.pending.starting = false;
+                self.clear_last_error_nonfatal();
+            }
+            (BridgeCommand::SetSpeed(_), SimReplyResultV1::Speed(speed)) => {
+                if self.apply_speed(speed.numerator, speed.denominator) {
+                    self.clear_last_error_nonfatal();
+                }
+            }
+            (BridgeCommand::RequestKeyframe, SimReplyResultV1::Keyframe(key)) => {
+                match self.subscription {
+                    Some(subscription) if subscription.subscription_id == key.subscription_id => {
+                        self.resync_requests += 1;
+                        self.pending.resyncing = false;
+                        self.clear_last_error_nonfatal();
+                    }
+                    _ => {
+                        self.pending.resyncing = false;
+                        let err = sim_error(
+                            SimErrorCode::NotFound,
+                            false,
+                            "keyframe reply referenced an unknown subscription",
+                        );
+                        self.record_command_error(err);
+                    }
+                }
+            }
+            (
+                BridgeCommand::Query { .. }
+                | BridgeCommand::DebugCommand { .. }
+                | BridgeCommand::CheckpointCommand { .. }
+                | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2Query { .. }
+                | BridgeCommand::V2TrustedApprove { .. }
+                | BridgeCommand::V2Admin { .. },
+                _,
+            ) => {}
+            _ => {
+                self.clear_pending_for(command);
+                let err = sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("unexpected reply variant for {command:?}"),
+                );
+                self.record_command_error(err);
+            }
+        }
+    }
+
+    pub(super) fn apply_control(&mut self, control: ControlStateV1) {
+        let valid = self.apply_control_fields(control);
+        self.pending = PendingFlags::default();
+        if valid {
+            self.clear_last_error_nonfatal();
+        }
+    }
+
+    pub(super) fn record_source_gap(&mut self, gap: FrameGapEventV1) {
+        if gap.next_available_frame_id <= gap.last_frame_id {
+            let err = sim_error(
+                SimErrorCode::InvalidPayload,
+                false,
+                "source reported an invalid frame gap",
+            );
+            self.record_command_error(err);
+            return;
+        }
+        self.frame_gap_count += 1;
+        self.push_notice(BridgeNotice::FrameGap(gap));
+    }
+
+    pub(super) fn record_source_error(&mut self, error: SimErrorV1) {
+        self.state = SimState::Error;
+        self.pending = PendingFlags::default();
+        self.last_error = Some(error.clone());
+        self.push_notice(BridgeNotice::SourceError(error));
+    }
+
+    /// Validates and latches a full frame into the latest-frame slot.
+    pub(super) fn accept_frame(
+        &mut self,
+        frame: SimFrameV1,
+    ) -> Result<Arc<SimFrameV1>, FrameRejection> {
+        let frame_id = frame.frame_id;
+        let tick = frame.tick;
+        let revision = frame.revision;
+        if let Err(error) = frame.validate() {
+            let detail = error.to_string();
+            self.invalid_frames += 1;
+            self.push_notice(BridgeNotice::InvalidFrame {
+                frame_id,
+                detail: detail.clone(),
+            });
+            return Err(FrameRejection::Invalid(detail));
+        }
+
+        if let Some(active) = self.context {
+            let stale = |reason: StaleReason| FrameRejection::Stale {
+                reason,
+                frame_id,
+                tick,
+                revision,
+            };
+            if frame.world_id != active.world_id {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::WorldIdMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            if frame.branch_id != active.branch_id {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::BranchIdMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            if frame.world_epoch != active.world_epoch {
+                self.stale_frames += 1;
+                let rejection = stale(StaleReason::EpochMismatch);
+                if let FrameRejection::Stale { reason, .. } = rejection {
+                    self.push_notice(BridgeNotice::StaleFrame {
+                        reason,
+                        frame_id,
+                        tick,
+                        revision,
+                    });
+                }
+                return Err(rejection);
+            }
+            let reason = if self
+                .last_frame_id
+                .is_some_and(|last_frame_id| frame_id <= last_frame_id)
+            {
+                Some(StaleReason::FrameIdNotAdvancing)
+            } else if revision < active.revision {
+                Some(StaleReason::RevisionRegressed)
+            } else if tick < active.tick {
+                Some(StaleReason::TickRegressed)
+            } else if revision == active.revision && tick != active.tick {
+                Some(StaleReason::TickRevisionMismatch)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.stale_frames += 1;
+                self.push_notice(BridgeNotice::StaleFrame {
+                    reason,
+                    frame_id,
+                    tick,
+                    revision,
+                });
+                return Err(stale(reason));
+            }
+        }
+
+        self.context = Some(FrameContext::from_frame(&frame));
+        self.last_frame_id = Some(frame_id);
+        self.tick = tick;
+        self.revision = revision;
+        if frame.summary.speed_numerator != 0 && frame.summary.speed_denominator != 0 {
+            self.speed_numerator = frame.summary.speed_numerator;
+            self.speed_denominator = frame.summary.speed_denominator;
+        }
+        if !self.pending.any() {
+            self.state = frame.summary.state;
+        }
+
+        let frame = Arc::new(frame);
+        if self.slot.is_some() {
+            self.coalesced_frames += 1;
+            self.slot_coalesced = true;
+        }
+        self.slot = Some(Arc::clone(&frame));
+        self.frames_published += 1;
+        Ok(frame)
+    }
+
+    pub(super) fn take_latest(&mut self) -> Option<FrameDelivery> {
+        // UI latest-wins coalescing (slot overwrite) must not be reported as a
+        // FrameGap: it is normal when the UI render loop dips to/past the host
+        // publication rate. True source skips are still detected below when
+        // frame ids jump without a slot overwrite (or arrive via FrameGap).
+        let coalesced = self.slot_coalesced;
+        self.slot_coalesced = false;
+        let frame = self.slot.take()?;
+        let subscription_id = self
+            .subscription
+            .map(|subscription| subscription.subscription_id)
+            .unwrap_or(SubscriptionId(0));
+        let mark = DeliveredMark {
+            world_id: frame.world_id,
+            branch_id: frame.branch_id,
+            world_epoch: frame.world_epoch,
+            frame_id: frame.frame_id,
+        };
+        let gap = match self.last_delivered {
+            Some(last)
+                if last.world_id == mark.world_id
+                    && last.branch_id == mark.branch_id
+                    && last.world_epoch == mark.world_epoch =>
+            {
+                if mark.frame_id > last.frame_id.saturating_add(1) {
+                    Some(FrameGapEventV1 {
+                        subscription_id,
+                        last_frame_id: last.frame_id,
+                        next_available_frame_id: mark.frame_id,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(_) => None,
+            None => {
+                if mark.frame_id > 1 {
+                    Some(FrameGapEventV1 {
+                        subscription_id,
+                        last_frame_id: 0,
+                        next_available_frame_id: mark.frame_id,
+                    })
+                } else {
+                    None
+                }
+            }
+        };
+        let gap = if coalesced { None } else { gap };
+        self.last_delivered = Some(mark);
+        self.frames_delivered += 1;
+        if gap.is_some() {
+            self.frame_gap_count += 1;
+        }
+        Some(FrameDelivery { frame, gap })
+    }
+}

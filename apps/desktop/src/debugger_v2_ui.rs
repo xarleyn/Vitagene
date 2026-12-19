@@ -2,6 +2,7 @@
 //! queries (`GetCellVm` and `GetTraceV2`, VIT-116). The queries are read-only;
 //! stale replies are dropped by the pure state in `debugger_v2`.
 
+#[allow(unused_imports)]
 use super::*;
 
 use crate::debugger_v2::{

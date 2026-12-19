@@ -1,0 +1,641 @@
+#[allow(unused_imports)]
+use super::*;
+
+/// Modal/overlay currently shown above the workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    None,
+    CommandPalette,
+    Settings,
+    WorldWizard,
+    GenomeLab,
+    Checkpoints,
+    Interventions,
+    Timeline,
+    WorldBrowser,
+    AiActivity,
+}
+
+/// Logical keyboard focus region (visible focus ring in the UI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FocusRegion {
+    Viewport,
+    TopBar,
+    LeftRail,
+    Timeline,
+    Inspector,
+    Onboarding,
+    Overlay,
+}
+
+impl FocusRegion {
+    pub const ALL: [FocusRegion; 7] = [
+        FocusRegion::Viewport,
+        FocusRegion::TopBar,
+        FocusRegion::LeftRail,
+        FocusRegion::Timeline,
+        FocusRegion::Inspector,
+        FocusRegion::Onboarding,
+        FocusRegion::Overlay,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            FocusRegion::Viewport => "viewport",
+            FocusRegion::TopBar => "top_bar",
+            FocusRegion::LeftRail => "left_rail",
+            FocusRegion::Timeline => "timeline",
+            FocusRegion::Inspector => "inspector",
+            FocusRegion::Onboarding => "onboarding",
+            FocusRegion::Overlay => "overlay",
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            FocusRegion::Viewport => "focus.viewport",
+            FocusRegion::TopBar => "focus.top_bar",
+            FocusRegion::LeftRail => "focus.left_rail",
+            FocusRegion::Timeline => "focus.timeline",
+            FocusRegion::Inspector => "focus.inspector",
+            FocusRegion::Onboarding => "focus.onboarding",
+            FocusRegion::Overlay => "focus.overlay",
+        }
+    }
+}
+
+/// Visible focus indicator derived from the focus ring design tokens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusIndicator {
+    pub region: FocusRegion,
+    pub color: u32,
+    pub width_px: f32,
+    pub offset_px: f32,
+    pub always_visible: bool,
+}
+
+/// Keyboard focus model (Tab/Shift+Tab cycles visible regions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusModel {
+    pub(super) focused: FocusRegion,
+}
+
+impl Default for FocusModel {
+    fn default() -> Self {
+        Self {
+            focused: FocusRegion::Viewport,
+        }
+    }
+}
+
+impl FocusModel {
+    pub const fn focused(&self) -> FocusRegion {
+        self.focused
+    }
+
+    pub fn set(&mut self, region: FocusRegion) {
+        self.focused = region;
+    }
+
+    pub fn cycle(&mut self, visible: &[FocusRegion], forward: bool) -> FocusRegion {
+        if visible.is_empty() {
+            return self.focused;
+        }
+        let position = visible.iter().position(|region| *region == self.focused);
+        let next = match (position, forward) {
+            (Some(index), true) if index + 1 < visible.len() => visible[index + 1],
+            (Some(_), true) => visible[0],
+            (Some(index), false) if index > 0 => visible[index - 1],
+            (Some(_), false) => visible[visible.len() - 1],
+            (None, true) => visible[0],
+            (None, false) => visible[visible.len() - 1],
+        };
+        self.focused = next;
+        next
+    }
+
+    pub const fn indicator(&self) -> FocusIndicator {
+        FocusIndicator {
+            region: self.focused,
+            color: FOCUS_RING.color,
+            width_px: FOCUS_RING.width_px,
+            offset_px: FOCUS_RING.offset_px,
+            always_visible: FOCUS_RING.always_visible,
+        }
+    }
+}
+
+/// Complete UI session. Cloning preserves layout/onboarding/settings for
+/// headless tests and an in-memory app session (no world involvement).
+#[derive(Debug, Clone)]
+pub struct UiSession {
+    pub language: Language,
+    pub layout: PanelLayout,
+    pub visual: VisualPrefs,
+    pub inspector_sections: InspectorSectionState,
+    /// Focused inspector section for keyboard expand/collapse navigation.
+    pub inspector_section_focus: InspectorSection,
+    pub onboarding: OnboardingState,
+    pub wizard: WorldWizard,
+    pub session_intent: Option<SessionIntent>,
+    pub overlay: Overlay,
+    pub palette: CommandPaletteState,
+    pub focus: FocusModel,
+    /// Last save-dialog reason/pin choice (UI-local preference only; never
+    /// checkpoint IDs or world identity).
+    pub checkpoint_reason: CheckpointReason,
+    pub checkpoint_pin: bool,
+    /// UI-local Timeline overlay preferences (never sent to the world).
+    pub timeline_tab: TimelineTab,
+    pub timeline_value_mode: ValueMode,
+    /// UI-local AI Activity overlay preferences (never sent to the world).
+    pub ai_activity_tab: AiActivityTab,
+    pub ai_activity_focus: AiActivityFocus,
+    pub ai_activity_actor_filter: String,
+    pub ai_activity_kind_filter: ActivityKindFilter,
+    pub ai_activity_branch_scoped: bool,
+    pub ai_activity_tick_window: TickWindow,
+}
+
+impl Default for UiSession {
+    fn default() -> Self {
+        Self::new(Language::En)
+    }
+}
+
+impl UiSession {
+    pub fn new(language: Language) -> Self {
+        Self {
+            language,
+            layout: PanelLayout::default(),
+            visual: VisualPrefs::default(),
+            inspector_sections: InspectorSectionState::default(),
+            inspector_section_focus: InspectorSection::Selection,
+            onboarding: OnboardingState::default(),
+            wizard: WorldWizard::new(),
+            session_intent: None,
+            overlay: Overlay::None,
+            palette: CommandPaletteState::new(),
+            focus: FocusModel::default(),
+            checkpoint_reason: CheckpointReason::Manual,
+            checkpoint_pin: true,
+            timeline_tab: TimelineTab::Analytics,
+            timeline_value_mode: ValueMode::Raw,
+            ai_activity_tab: AiActivityTab::Activity,
+            ai_activity_focus: AiActivityFocus::Tabs,
+            ai_activity_actor_filter: String::new(),
+            ai_activity_kind_filter: ActivityKindFilter::All,
+            ai_activity_branch_scoped: true,
+            ai_activity_tick_window: TickWindow::All,
+        }
+    }
+
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
+    }
+
+    pub fn toggle_language(&mut self) -> Language {
+        self.language = match self.language {
+            Language::En => Language::Ru,
+            Language::Ru => Language::En,
+        };
+        self.language
+    }
+
+    pub fn open_overlay(&mut self, overlay: Overlay) {
+        if overlay == Overlay::CommandPalette && self.overlay != Overlay::CommandPalette {
+            self.palette.clear();
+        }
+        self.overlay = overlay;
+        if overlay != Overlay::None {
+            self.focus.set(FocusRegion::Overlay);
+        } else if self.focus.focused() == FocusRegion::Overlay {
+            self.focus.set(FocusRegion::Viewport);
+        }
+    }
+
+    pub fn close_overlay(&mut self) {
+        self.open_overlay(Overlay::None);
+    }
+
+    pub fn toggle_overlay(&mut self, overlay: Overlay) -> Overlay {
+        if self.overlay == overlay {
+            self.close_overlay();
+        } else {
+            self.open_overlay(overlay);
+        }
+        self.overlay
+    }
+
+    pub fn toggle_panel(&mut self, panel: PanelId) -> bool {
+        self.layout.toggle(panel)
+    }
+
+    pub fn reset_layout(&mut self) {
+        self.layout.reset();
+        self.inspector_sections.reset();
+    }
+
+    /// Current centralized UI metrics for this session's scale preference.
+    pub fn metrics(&self) -> UiMetrics {
+        UiMetrics::from_percent(self.ui_scale_percent())
+    }
+
+    pub(super) fn ui_scale_percent(&self) -> u16 {
+        self.visual.ui_scale_percent
+    }
+
+    /// Adaptive effective layout for a workspace size, with the session's UI
+    /// scale applied consistently to thresholds and panel geometry.
+    pub fn effective_layout(&self, workspace_width: f32, workspace_height: f32) -> EffectiveLayout {
+        self.layout
+            .effective_with_metrics(workspace_width, workspace_height, self.metrics())
+    }
+
+    pub fn is_inspector_section_collapsed(&self, section: InspectorSection) -> bool {
+        self.inspector_sections.is_collapsed(section)
+    }
+
+    pub fn set_inspector_section_collapsed(&mut self, section: InspectorSection, collapsed: bool) {
+        self.inspector_sections.set_collapsed(section, collapsed);
+    }
+
+    /// Toggles one inspector section; returns the new collapsed state.
+    pub fn toggle_inspector_section(&mut self, section: InspectorSection) -> bool {
+        self.inspector_sections.toggle(section)
+    }
+
+    pub fn expand_all_inspector_sections(&mut self) {
+        self.inspector_sections.expand_all();
+    }
+
+    pub fn collapse_all_inspector_sections(&mut self) {
+        self.inspector_sections.collapse_all();
+    }
+
+    pub fn reset_onboarding(&mut self) {
+        self.onboarding.reset();
+    }
+
+    /// Regions reachable with Tab for the current visibility state.
+    pub fn visible_focus_regions(&self) -> Vec<FocusRegion> {
+        if self.overlay != Overlay::None {
+            return vec![FocusRegion::Overlay];
+        }
+        let mut regions = vec![
+            FocusRegion::Viewport,
+            FocusRegion::TopBar,
+            FocusRegion::LeftRail,
+        ];
+        if !self.layout.is_collapsed(PanelId::Timeline) {
+            regions.push(FocusRegion::Timeline);
+        }
+        if !self.layout.is_collapsed(PanelId::Inspector) {
+            regions.push(FocusRegion::Inspector);
+        }
+        if self
+            .onboarding
+            .is_visible(self.layout.is_collapsed(PanelId::Onboarding))
+        {
+            regions.push(FocusRegion::Onboarding);
+        }
+        regions
+    }
+
+    pub fn cycle_focus(&mut self, forward: bool) -> FocusRegion {
+        let visible = self.visible_focus_regions();
+        self.focus.cycle(&visible, forward)
+    }
+
+    /// Saves a validated wizard intent if the draft is currently valid.
+    pub fn apply_wizard_intent(&mut self) -> Result<SessionIntent, WizardBlock> {
+        let intent = self.wizard.apply_session_intent()?;
+        self.session_intent = Some(intent.clone());
+        Ok(intent)
+    }
+
+    /// Deterministic local session snapshot (layout + UI prefs + onboarding).
+    /// This is intentionally plain `key=value` lines: no world state, no
+    /// secrets, stable order for tests/round-trip.
+    pub fn persist_local(&self) -> String {
+        let mut collapsed = String::new();
+        for panel in PanelId::ALL {
+            collapsed.push(if self.layout.is_collapsed(panel) {
+                '1'
+            } else {
+                '0'
+            });
+        }
+        let mut completed = String::new();
+        for flag in self.onboarding.completed {
+            completed.push(if flag { '1' } else { '0' });
+        }
+        let mut out = String::new();
+        out.push_str("version=1\n");
+        out.push_str(&format!("language={}\n", self.language.code()));
+        out.push_str(&format!(
+            "inspector_width={:.1}\n",
+            self.layout.inspector_width
+        ));
+        out.push_str(&format!(
+            "timeline_height={:.1}\n",
+            self.layout.timeline_height
+        ));
+        out.push_str(&format!("collapsed={collapsed}\n"));
+        out.push_str(&format!(
+            "inspector_sections={}\n",
+            self.inspector_sections.mask()
+        ));
+        out.push_str(&format!(
+            "inspector_section_focus={}\n",
+            self.inspector_section_focus.id()
+        ));
+        out.push_str(&format!("reduced_motion={}\n", self.visual.reduced_motion));
+        out.push_str(&format!("ui_scale={}\n", self.visual.ui_scale_percent));
+        out.push_str(&format!(
+            "color_mode={}\n",
+            crate::command_palette::visual_mode_id(self.visual.color_mode)
+        ));
+        out.push_str(&format!(
+            "checkpoint_reason={}\n",
+            self.checkpoint_reason.name()
+        ));
+        out.push_str(&format!("checkpoint_pin={}\n", self.checkpoint_pin));
+        out.push_str(&format!("timeline_tab={}\n", self.timeline_tab.id()));
+        out.push_str(&format!(
+            "timeline_value_mode={}\n",
+            self.timeline_value_mode.id()
+        ));
+        out.push_str(&format!("ai_activity_tab={}\n", self.ai_activity_tab.id()));
+        out.push_str(&format!(
+            "ai_activity_focus={}\n",
+            self.ai_activity_focus.id()
+        ));
+        out.push_str(&format!(
+            "ai_activity_actor_filter={}\n",
+            crate::i18n::sanitize_display(&self.ai_activity_actor_filter)
+        ));
+        out.push_str(&format!(
+            "ai_activity_kind_filter={}\n",
+            self.ai_activity_kind_filter.id()
+        ));
+        out.push_str(&format!(
+            "ai_activity_branch_scoped={}\n",
+            self.ai_activity_branch_scoped
+        ));
+        out.push_str(&format!(
+            "ai_activity_tick_window={}\n",
+            self.ai_activity_tick_window.id()
+        ));
+        out.push_str(&format!("onboarding_current={}\n", self.onboarding.current));
+        out.push_str(&format!("onboarding_completed={completed}\n"));
+        out.push_str(&format!(
+            "onboarding_dismissed={}\n",
+            self.onboarding.dismissed
+        ));
+        out.push_str(&format!(
+            "onboarding_finished={}\n",
+            self.onboarding.finished
+        ));
+        if let Some(intent) = &self.session_intent {
+            out.push_str(&format!("intent_mode={}\n", intent.mode.id()));
+            out.push_str(&format!("intent_scenario={}\n", intent.scenario.id()));
+            out.push_str("intent_ui_local_only=1\n");
+        }
+        out
+    }
+
+    /// Restores a snapshot produced by [`persist_local`]. Unknown keys are
+    /// ignored; malformed values return an error and leave state unchanged
+    /// (parsed into a staging copy first).
+    pub fn restore_local(&mut self, data: &str) -> Result<(), String> {
+        let mut staged = self.clone();
+        let mut intent_mode: Option<GameMode> = None;
+        let mut intent_scenario: Option<ScenarioId> = None;
+        for line in data.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                return Err(format!("malformed session line: {line}"));
+            };
+            staged.apply_local_entry(key, value, &mut intent_mode, &mut intent_scenario)?;
+        }
+        staged.apply_local_intent(intent_mode, intent_scenario);
+        *self = staged;
+        Ok(())
+    }
+
+    /// Tolerant restore for the local session file: unknown keys, malformed
+    /// or truncated lines and invalid individual values are ignored while
+    /// every valid field still loads. Returns the count of ignored malformed
+    /// entries. An unsupported version rejects the whole file so a future
+    /// format can never be silently mangled.
+    pub fn restore_local_tolerant(&mut self, data: &str) -> Result<usize, String> {
+        let mut staged = self.clone();
+        let mut ignored = 0usize;
+        let mut intent_mode: Option<GameMode> = None;
+        let mut intent_scenario: Option<ScenarioId> = None;
+        for raw in data.lines() {
+            let line = raw.trim_end_matches('\r').trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                ignored += 1;
+                continue;
+            };
+            let key = key.trim();
+            let value = value.trim();
+            if key == "version" && value != "1" {
+                return Err(format!("unsupported session version: {value}"));
+            }
+            if staged
+                .apply_local_entry(key, value, &mut intent_mode, &mut intent_scenario)
+                .is_err()
+            {
+                ignored += 1;
+            }
+        }
+        staged.apply_local_intent(intent_mode, intent_scenario);
+        *self = staged;
+        Ok(ignored)
+    }
+
+    pub(super) fn apply_local_intent(
+        &mut self,
+        intent_mode: Option<GameMode>,
+        intent_scenario: Option<ScenarioId>,
+    ) {
+        if let (Some(mode), Some(scenario)) = (intent_mode, intent_scenario) {
+            self.session_intent = Some(SessionIntent {
+                mode,
+                scenario,
+                draft: scenario.fixture(),
+                ui_local_only: true,
+            });
+        }
+    }
+
+    pub(super) fn apply_local_entry(
+        &mut self,
+        key: &str,
+        value: &str,
+        intent_mode: &mut Option<GameMode>,
+        intent_scenario: &mut Option<ScenarioId>,
+    ) -> Result<(), String> {
+        match key {
+            "version" => {
+                if value != "1" {
+                    return Err(format!("unsupported session version: {value}"));
+                }
+            }
+            "language" => {
+                self.language = Language::from_code(value)
+                    .ok_or_else(|| format!("unknown language: {value}"))?;
+            }
+            "inspector_width" => {
+                let width = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid inspector_width: {value}"))?;
+                if !width.is_finite() {
+                    return Err(format!("invalid inspector_width: {value}"));
+                }
+                self.layout.set_inspector_width(width);
+            }
+            "timeline_height" => {
+                let height = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid timeline_height: {value}"))?;
+                if !height.is_finite() {
+                    return Err(format!("invalid timeline_height: {value}"));
+                }
+                self.layout.set_timeline_height(height);
+            }
+            "collapsed" => {
+                let chars: Vec<char> = value.chars().collect();
+                if chars.len() != PanelId::COUNT {
+                    return Err(format!("invalid collapsed mask: {value}"));
+                }
+                for (index, panel) in PanelId::ALL.into_iter().enumerate() {
+                    self.layout.set_collapsed(panel, chars[index] == '1');
+                }
+            }
+            "inspector_sections" => {
+                self.inspector_sections.restore_mask(value)?;
+            }
+            "inspector_section_focus" => {
+                self.inspector_section_focus = InspectorSection::from_id(value)
+                    .ok_or_else(|| format!("unknown inspector_section_focus: {value}"))?;
+            }
+            "reduced_motion" => {
+                self.visual.reduced_motion =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "ui_scale" => {
+                let percent = value
+                    .parse::<u16>()
+                    .map_err(|_| format!("invalid ui_scale: {value}"))?;
+                self.visual.set_scale_percent(percent);
+            }
+            "color_mode" => {
+                self.visual.color_mode = CellColorMode::ALL
+                    .into_iter()
+                    .find(|mode| crate::command_palette::visual_mode_id(*mode) == value)
+                    .ok_or_else(|| format!("unknown color_mode: {value}"))?;
+            }
+            "checkpoint_reason" => {
+                self.checkpoint_reason = CheckpointReason::ALL
+                    .into_iter()
+                    .find(|reason| reason.name() == value)
+                    .ok_or_else(|| format!("unknown checkpoint_reason: {value}"))?;
+            }
+            "checkpoint_pin" => {
+                self.checkpoint_pin =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "timeline_tab" => {
+                self.timeline_tab = TimelineTab::from_id(value)
+                    .ok_or_else(|| format!("unknown timeline_tab: {value}"))?;
+            }
+            "timeline_value_mode" => {
+                self.timeline_value_mode = ValueMode::from_id(value)
+                    .ok_or_else(|| format!("unknown timeline_value_mode: {value}"))?;
+            }
+            "ai_activity_tab" => {
+                self.ai_activity_tab = AiActivityTab::from_id(value)
+                    .ok_or_else(|| format!("unknown ai_activity_tab: {value}"))?;
+            }
+            "ai_activity_focus" => {
+                self.ai_activity_focus = AiActivityFocus::from_id(value)
+                    .ok_or_else(|| format!("unknown ai_activity_focus: {value}"))?;
+            }
+            "ai_activity_actor_filter" => {
+                if value.chars().any(char::is_control) {
+                    return Err(format!("invalid ai_activity_actor_filter: {value}"));
+                }
+                self.ai_activity_actor_filter = value.to_owned();
+            }
+            "ai_activity_kind_filter" => {
+                self.ai_activity_kind_filter = ActivityKindFilter::from_id(value)
+                    .ok_or_else(|| format!("unknown ai_activity_kind_filter: {value}"))?;
+            }
+            "ai_activity_branch_scoped" => {
+                self.ai_activity_branch_scoped =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "ai_activity_tick_window" => {
+                self.ai_activity_tick_window = TickWindow::from_id(value)
+                    .ok_or_else(|| format!("unknown ai_activity_tick_window: {value}"))?;
+            }
+            "onboarding_current" => {
+                let index = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid onboarding_current: {value}"))?;
+                if !self.onboarding.goto(index) {
+                    return Err(format!("onboarding step out of range: {value}"));
+                }
+            }
+            "onboarding_completed" => {
+                let chars: Vec<char> = value.chars().collect();
+                if chars.len() != self.onboarding.completed.len() {
+                    return Err(format!("invalid onboarding_completed: {value}"));
+                }
+                for (index, ch) in chars.into_iter().enumerate() {
+                    self.onboarding.completed[index] = ch == '1';
+                }
+            }
+            "onboarding_dismissed" => {
+                self.onboarding.dismissed =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "onboarding_finished" => {
+                self.onboarding.finished =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "intent_mode" => {
+                *intent_mode = Some(
+                    GameMode::from_id(value).ok_or_else(|| format!("unknown mode id: {value}"))?,
+                );
+            }
+            "intent_scenario" => {
+                *intent_scenario = Some(
+                    ScenarioId::from_id(value)
+                        .ok_or_else(|| format!("unknown scenario id: {value}"))?,
+                );
+            }
+            "intent_ui_local_only" if value != "1" => {
+                return Err("session intent must be ui_local_only".to_string());
+            }
+            "intent_ui_local_only" => {}
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.visual.reduced_motion = reduced;
+    }
+
+    pub fn toggle_reduced_motion(&mut self) -> bool {
+        self.visual.reduced_motion = !self.visual.reduced_motion;
+        self.visual.reduced_motion
+    }
+}

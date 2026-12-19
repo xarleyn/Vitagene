@@ -1,0 +1,487 @@
+#[allow(unused_imports)]
+use super::*;
+
+impl CheckpointsState {
+    pub fn new(availability: CheckpointSupport) -> Self {
+        Self {
+            focus: CheckpointFocus::Label,
+            availability,
+            active_world: None,
+            active_branch: None,
+            active_epoch: None,
+            active_tick: 0,
+            active_revision: 0,
+            branches: Vec::new(),
+            browse_branch: None,
+            checkpoints: Vec::new(),
+            selected_checkpoint: None,
+            inspected_checkpoint: None,
+            next_cursor: None,
+            list_loaded: false,
+            list_loading: false,
+            load_more_loading: false,
+            refresh_needed: false,
+            save_draft: SaveDraft::default(),
+            branch_name_input: String::new(),
+            job: None,
+            last_action: LastCheckpointAction::None,
+            last_error: None,
+            list_request: None,
+            save_request: None,
+            pending_save: None,
+            job_metadata: None,
+            restore_request: None,
+            fork_request: None,
+            job_request: None,
+            detail_request: None,
+        }
+    }
+
+    pub fn set_availability(&mut self, availability: CheckpointSupport) {
+        self.availability = availability;
+    }
+
+    pub fn is_available(&self) -> bool {
+        self.availability.is_available()
+    }
+
+    pub fn unavailable_reason(&self) -> Option<&str> {
+        self.availability.unavailable_reason()
+    }
+
+    pub fn clear_error(&mut self) {
+        self.last_error = None;
+    }
+
+    pub fn pending_command_operation(&self, request_id: u128) -> Option<CheckpointOperation> {
+        if self.save_request == Some(request_id) {
+            Some(CheckpointOperation::Save)
+        } else if self.restore_request.is_some_and(|(id, _)| id == request_id) {
+            Some(CheckpointOperation::Restore)
+        } else if self
+            .fork_request
+            .as_ref()
+            .is_some_and(|pending| pending.request_id == request_id)
+        {
+            Some(CheckpointOperation::Fork)
+        } else {
+            None
+        }
+    }
+
+    pub fn list_request_append(&self, request_id: u128) -> Option<bool> {
+        self.list_request
+            .as_ref()
+            .filter(|pending| pending.request_id == request_id)
+            .map(|pending| pending.append)
+    }
+
+    pub fn detail_request_matches(&self, request_id: u128) -> bool {
+        self.detail_request.is_some_and(|(id, _)| id == request_id)
+    }
+
+    pub fn job_request_matches(&self, request_id: u128) -> bool {
+        self.job_request.is_some_and(|(id, _)| id == request_id)
+    }
+
+    pub(super) fn set_error(&mut self, error: CheckpointError) {
+        self.last_error = Some(error);
+    }
+
+    pub(super) fn ensure_known_branch(
+        &mut self,
+        branch_id: BranchId,
+        fork_name: Option<&str>,
+        from: Option<BranchId>,
+    ) {
+        if let Some(existing) = self.branches.iter_mut().find(|b| b.id == branch_id) {
+            if existing.name.is_none()
+                && let Some(name) = fork_name
+            {
+                existing.name = Some(name.to_owned());
+            }
+            if existing.forked_from.is_none() {
+                existing.forked_from = from;
+            }
+            return;
+        }
+        self.branches.push(KnownBranch {
+            id: branch_id,
+            name: fork_name.map(str::to_owned),
+            forked_from: from,
+        });
+    }
+
+    /// Observe authoritative world/branch/epoch identity from host frames or
+    /// bridge status. Never called with fabricated values.
+    pub fn observe_context(
+        &mut self,
+        world_id: WorldId,
+        branch_id: BranchId,
+        world_epoch: u64,
+        tick: u64,
+        revision: u64,
+    ) -> bool {
+        let old_world = self.active_world;
+        let old_branch = self.active_branch;
+        let old_epoch = self.active_epoch;
+        let branch_changed = old_branch != Some(branch_id);
+        let epoch_changed = old_epoch != Some(world_epoch);
+        let changed = old_world != Some(world_id) || branch_changed || epoch_changed;
+        self.active_world = Some(world_id);
+        self.active_branch = Some(branch_id);
+        self.active_epoch = Some(world_epoch);
+        self.active_tick = tick;
+        self.active_revision = revision;
+        self.ensure_known_branch(branch_id, None, None);
+        if changed {
+            if branch_changed {
+                // Follow the active branch unless the user explicitly browses
+                // another known branch.
+                let following = self.browse_branch.is_none() || self.browse_branch == old_branch;
+                if following && self.browse_branch != Some(branch_id) {
+                    self.browse_branch = Some(branch_id);
+                    self.clear_list_for_branch_switch();
+                    self.refresh_needed = true;
+                } else if self.browse_branch.is_none() {
+                    self.browse_branch = Some(branch_id);
+                    self.refresh_needed = true;
+                }
+            }
+            if epoch_changed {
+                // Cursors are bound to world_epoch by the gateway; drop any
+                // cursor from the previous epoch and refresh.
+                self.next_cursor = None;
+                self.refresh_needed = true;
+            }
+            // Ignore late replies from the previous epoch/branch.
+            if branch_changed || epoch_changed {
+                // Any in-flight list reply belongs to the previous identity
+                // (or will be ignored by request_id); allow a fresh refresh.
+                self.list_request = None;
+                self.list_loading = false;
+                self.load_more_loading = false;
+            }
+        }
+        changed
+    }
+
+    pub(super) fn clear_list_for_branch_switch(&mut self) {
+        self.checkpoints.clear();
+        self.selected_checkpoint = None;
+        self.inspected_checkpoint = None;
+        self.next_cursor = None;
+        self.list_loaded = false;
+        self.list_loading = false;
+        self.load_more_loading = false;
+        self.list_request = None;
+    }
+
+    pub fn select_browse_branch(&mut self, branch_id: BranchId) -> bool {
+        if !self.branches.iter().any(|branch| branch.id == branch_id) {
+            return false;
+        }
+        if self.browse_branch == Some(branch_id) {
+            return false;
+        }
+        self.browse_branch = Some(branch_id);
+        self.clear_list_for_branch_switch();
+        self.refresh_needed = true;
+        self.last_error = None;
+        true
+    }
+
+    pub fn select_checkpoint(&mut self, checkpoint_id: CheckpointId) -> bool {
+        if self
+            .checkpoints
+            .iter()
+            .any(|summary| summary.checkpoint_id == checkpoint_id)
+        {
+            self.selected_checkpoint = Some(checkpoint_id);
+            self.last_error = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cycle_focus(&mut self, forward: bool) {
+        self.focus = self.focus.cycle(forward);
+    }
+
+    pub fn select_relative_checkpoint(&mut self, delta: i32) -> bool {
+        if self.checkpoints.is_empty() {
+            return false;
+        }
+        let current = self
+            .selected_checkpoint
+            .and_then(|id| {
+                self.checkpoints
+                    .iter()
+                    .position(|summary| summary.checkpoint_id == id)
+            })
+            .map(|index| index as i64)
+            .unwrap_or(if delta >= 0 {
+                -1
+            } else {
+                self.checkpoints.len() as i64
+            });
+        let len = self.checkpoints.len() as i64;
+        let next = (current + i64::from(delta)).clamp(0, len - 1) as usize;
+        self.selected_checkpoint = Some(self.checkpoints[next].checkpoint_id);
+        self.last_error = None;
+        true
+    }
+
+    pub fn selected_summary(&self) -> Option<&CheckpointSummaryV1> {
+        let selected = self.selected_checkpoint?;
+        self.checkpoints
+            .iter()
+            .find(|summary| summary.checkpoint_id == selected)
+    }
+
+    /// Latest cursor-aware refresh intent. Returns `None` when unavailable or
+    /// a list request is already in flight.
+    pub fn begin_refresh(
+        &mut self,
+        branch_id: BranchId,
+        append: bool,
+    ) -> Result<Option<RefreshIntent>, CheckpointError> {
+        if !self.is_available() {
+            let reason = self
+                .unavailable_reason()
+                .unwrap_or("no checkpoint repository");
+            return Err(CheckpointError {
+                operation: if append {
+                    CheckpointOperation::LoadMore
+                } else {
+                    CheckpointOperation::Refresh
+                },
+                code: Some(SimErrorCode::CheckpointUnavailable),
+                retryable: false,
+                message_key: None,
+                detail: reason.to_owned(),
+            });
+        }
+        if self.list_request.is_some() || self.list_loading || self.load_more_loading {
+            return Ok(None);
+        }
+        let cursor = if append {
+            match self.next_cursor.clone() {
+                Some(cursor) => Some(cursor),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        Ok(Some(RefreshIntent {
+            branch_id,
+            cursor,
+            append,
+        }))
+    }
+
+    pub fn mark_list_request(&mut self, request_id: u128, branch_id: BranchId, append: bool) {
+        self.list_request = Some(PendingListRequest {
+            request_id,
+            branch_id,
+            append,
+        });
+        if append {
+            self.load_more_loading = true;
+        } else {
+            self.list_loading = true;
+        }
+        self.refresh_needed = false;
+    }
+
+    pub fn on_list_send_error(&mut self, append: bool, error: &SimErrorV1) {
+        self.list_loading = false;
+        self.load_more_loading = false;
+        self.set_error(CheckpointError::from_sim(
+            if append {
+                CheckpointOperation::LoadMore
+            } else {
+                CheckpointOperation::Refresh
+            },
+            error,
+        ));
+    }
+
+    /// Handle a `GetCheckpoints` reply. Returns true when it matched the
+    /// in-flight request.
+    pub fn on_list_reply(
+        &mut self,
+        request_id: u128,
+        result: Result<CheckpointListV1, SimErrorV1>,
+    ) -> bool {
+        let Some(pending) = self.list_request.clone() else {
+            return false;
+        };
+        if pending.request_id != request_id {
+            return false;
+        }
+        self.list_request = None;
+        self.list_loading = false;
+        self.load_more_loading = false;
+        let operation = if pending.append {
+            CheckpointOperation::LoadMore
+        } else {
+            CheckpointOperation::Refresh
+        };
+        match result {
+            Ok(list) => {
+                if list.branch_id != pending.branch_id {
+                    self.set_error(CheckpointError::unexpected(
+                        operation,
+                        format!(
+                            "GetCheckpoints returned branch {} while the request asked for {}",
+                            list.branch_id, pending.branch_id
+                        ),
+                    ));
+                    return true;
+                }
+                if pending.append {
+                    for summary in list.checkpoints {
+                        if summary.branch_id != list.branch_id {
+                            self.set_error(CheckpointError::unexpected(
+                                operation,
+                                "checkpoint summary belongs to a different branch than the list",
+                            ));
+                            return true;
+                        }
+                        if !self
+                            .checkpoints
+                            .iter()
+                            .any(|existing| existing.checkpoint_id == summary.checkpoint_id)
+                        {
+                            self.checkpoints.push(summary);
+                        }
+                    }
+                    self.checkpoints
+                        .sort_by_key(|summary| (summary.tick, summary.checkpoint_id));
+                    self.next_cursor = list.next_cursor;
+                } else {
+                    self.checkpoints = list.checkpoints;
+                    self.next_cursor = list.next_cursor;
+                    self.list_loaded = true;
+                    if let Some(selected) = self.selected_checkpoint
+                        && !self
+                            .checkpoints
+                            .iter()
+                            .any(|summary| summary.checkpoint_id == selected)
+                    {
+                        self.selected_checkpoint = None;
+                    }
+                    if let Some(inspected) = &self.inspected_checkpoint
+                        && !self
+                            .checkpoints
+                            .iter()
+                            .any(|summary| summary.checkpoint_id == inspected.checkpoint_id)
+                    {
+                        self.inspected_checkpoint = None;
+                    }
+                }
+                self.last_error = None;
+            }
+            Err(error) => {
+                let mut typed = CheckpointError::from_sim(operation, &error);
+                if typed.is_stale_cursor() {
+                    // Stale cursor cannot be reused; a fresh refresh is the
+                    // only valid retry path.
+                    self.next_cursor = None;
+                    typed.retryable = true;
+                }
+                self.set_error(typed);
+            }
+        }
+        true
+    }
+
+    pub fn set_save_reason(&mut self, reason: CheckpointReason) {
+        self.save_draft.reason = reason;
+    }
+
+    pub fn save_label_push(&mut self, ch: char) {
+        if ch.is_control() || self.save_draft.label.len() >= SIM_MAX_LABEL_BYTES {
+            return;
+        }
+        self.save_draft.label.push(ch);
+    }
+
+    pub fn save_label_backspace(&mut self) {
+        self.save_draft.label.pop();
+    }
+
+    pub fn toggle_save_pin(&mut self) {
+        self.save_draft.pin = !self.save_draft.pin;
+    }
+
+    pub fn branch_name_push(&mut self, ch: char) {
+        if ch.is_control() || self.branch_name_input.len() >= MAX_BRANCH_NAME_BYTES {
+            return;
+        }
+        self.branch_name_input.push(ch);
+    }
+
+    pub fn branch_name_backspace(&mut self) {
+        self.branch_name_input.pop();
+    }
+
+    pub fn build_save_command(&self) -> Result<SaveCommandV1, CheckpointError> {
+        if !self.is_available() {
+            let reason = self
+                .unavailable_reason()
+                .unwrap_or("no checkpoint repository");
+            return Err(CheckpointError {
+                operation: CheckpointOperation::Save,
+                code: Some(SimErrorCode::CheckpointUnavailable),
+                retryable: false,
+                message_key: None,
+                detail: reason.to_owned(),
+            });
+        }
+        let trimmed = self.save_draft.label.trim();
+        if trimmed.len() > SIM_MAX_LABEL_BYTES {
+            return Err(CheckpointError::local(
+                CheckpointOperation::Save,
+                SimErrorCode::InvalidPayload,
+                false,
+                "checkpoint.err.label_too_long",
+            ));
+        }
+        let label = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        };
+        let command = SaveCommandV1 {
+            reason: self.save_draft.reason,
+            label,
+            pin: self.save_draft.pin,
+        };
+        command.validate().map_err(|error| {
+            CheckpointError::local(
+                CheckpointOperation::Save,
+                SimErrorCode::InvalidPayload,
+                false,
+                "checkpoint.err.invalid_label",
+            )
+            .with_detail(error.to_string())
+        })?;
+        Ok(command)
+    }
+
+    pub fn mark_save_sent(&mut self, request_id: u128, metadata: SaveMetadata) {
+        self.save_request = Some(request_id);
+        self.job_metadata = Some(metadata.clone());
+        self.pending_save = Some(metadata);
+        self.last_error = None;
+    }
+
+    pub fn on_save_send_error(&mut self, error: &SimErrorV1) {
+        self.save_request = None;
+        self.pending_save = None;
+        self.set_error(CheckpointError::from_sim(CheckpointOperation::Save, error));
+    }
+}

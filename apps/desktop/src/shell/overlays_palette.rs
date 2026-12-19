@@ -1,0 +1,245 @@
+#[allow(unused_imports)]
+use crate::*;
+
+impl VitageneDesktop {
+    /// Full-screen modal backdrop. Clicking the dimmed area outside the card
+    /// dismisses the modal via `on_dismiss`; clicks inside the card are
+    /// shielded (propagation stops at the card boundary) so controls keep
+    /// working and never accidentally close the dialog.
+    pub(crate) fn modal_backdrop(
+        cx: &mut Context<Self>,
+        content: impl IntoElement,
+        on_dismiss: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        div()
+            .id("modal-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(rgba(0x03070DE6))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_dismiss(this, cx);
+            }))
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
+                // Modals own the wheel/pinch: never let the world viewport behind
+                // zoom while a modal is open.
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
+                cx.stop_propagation();
+            }))
+            .child(
+                div()
+                    .id("modal-card-shield")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseUpEvent, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn command_palette_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.ui.language;
+        let entries = self.filtered_palette_entries();
+        let count = entries.len();
+        let selected = if count == 0 {
+            0
+        } else {
+            self.ui.palette.selected.min(count - 1)
+        };
+        let query_line = if self.ui.palette.query.is_empty() {
+            tr(lang, "palette.placeholder")
+        } else {
+            format!("> {}", self.ui.palette.query)
+        };
+        let row_count = entries.len().min(14);
+        let rows = entries
+            .into_iter()
+            .enumerate()
+            .take(row_count)
+            .map(|(index, entry)| {
+                let active = index == selected;
+                let (glyph, status_color) = match entry.availability {
+                    command_palette::PaletteAvailability::Available => ("▸", CYAN),
+                    command_palette::PaletteAvailability::Unavailable(_) => ("◇", AMBER),
+                    command_palette::PaletteAvailability::Reference(_) => ("≡", MUTED),
+                };
+                let action = entry.action;
+                let executable = entry.is_executable();
+                let mut row = div()
+                    .id(SharedString::from(format!("palette-row-{index}")))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(if active { CYAN } else { LINE }))
+                    .bg(rgb(if active { 0x0E2635 } else { 0x070E17 }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        if executable && let Some(action) = action {
+                            this.invoke_palette_action(action, cx);
+                        } else {
+                            this.ui.palette.selected = index;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(status_color))
+                                            .child(glyph),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if executable { TEXT } else { MUTED }))
+                                            .child(entry.label.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .child(tr(lang, entry.group.label_key())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(CYAN))
+                                            .child(entry.shortcut.unwrap_or("").to_string()),
+                                    ),
+                            ),
+                    );
+                if active {
+                    let detail = if let Some(reason) = entry.availability.reason_key() {
+                        format!("{} · {}", entry.detail, tr(lang, reason))
+                    } else {
+                        entry.detail.clone()
+                    };
+                    row = row.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(if executable { MUTED } else { AMBER }))
+                            .child(detail),
+                    );
+                }
+                row
+            })
+            .collect::<Vec<_>>();
+        let list = if count == 0 {
+            div()
+                .text_xs()
+                .text_color(rgb(AMBER))
+                .child(tr(lang, "palette.no_matches"))
+        } else {
+            let mut list = div().flex().flex_col().gap_1().children(rows);
+            if count > row_count {
+                list = list.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("… {} total", count)),
+                );
+            }
+            list
+        };
+        let card = div()
+            .w(relative(0.72))
+            .max_w(px(self.metrics().scaled(980.0)))
+            .max_h(px(self.metrics().scaled(860.0)))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(CYAN))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "palette.title")),
+                    )
+                    .child(Self::compact_button(
+                        "palette-close",
+                        tr(lang, "common.close"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _w, cx| this.close_overlay(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(PANEL_ALT))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .text_xs()
+                    .text_color(rgb(if self.ui.palette.query.is_empty() {
+                        MUTED
+                    } else {
+                        TEXT
+                    }))
+                    .child(query_line),
+            )
+            .child(list)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "palette.hint")),
+            );
+        Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+    }
+}

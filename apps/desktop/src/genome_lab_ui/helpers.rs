@@ -1,0 +1,94 @@
+#[allow(unused_imports)]
+use super::*;
+
+pub(super) fn format_raw_energy(raw: i32) -> String {
+    let negative = raw < 0;
+    let value = raw.unsigned_abs() as u64;
+    let whole = value / 65_536;
+    let frac = (value % 65_536) * 10_000 / 65_536;
+    format!("{}{}.{:04}", if negative { "-" } else { "" }, whole, frac)
+}
+
+pub(super) fn fault_line(fault: &SandboxFaultView) -> String {
+    format!(
+        "⚠ t{} G{}:PC{} word 0x{:08X} · {}",
+        fault.tick,
+        fault.gene,
+        fault.ip,
+        fault.word,
+        fault.kind.map(|kind| kind.name()).unwrap_or("Fault")
+    )
+}
+
+pub(super) fn word_and_opcode(word: Option<u32>, opcode: Option<Opcode>) -> String {
+    match word {
+        Some(word) => format!(
+            "0x{word:08X} [{}]",
+            opcode.map(|op| op.mnemonic()).unwrap_or("RAW/unknown")
+        ),
+        None => "—".to_string(),
+    }
+}
+
+pub(super) fn apply_block_text(lang: Language, block: &ApplyBlock) -> String {
+    let text = tr(lang, block.label_key());
+    let detail = block.detail();
+    if detail.is_empty() {
+        text
+    } else {
+        text.replacen("{}", &detail, 1)
+    }
+}
+
+pub(crate) fn apply_block_from_v2_error(error: V2BridgeError) -> ApplyBlock {
+    match &error {
+        V2BridgeError::V2(error) => match error.code {
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalExpired) => {
+                ApplyBlock::ApprovalExpired
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalAlreadyUsed) => {
+                ApplyBlock::ApprovalAlreadyUsed
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalInvalid)
+            | SimV2ErrorCode::Extension(SimV2ExtensionCode::ApprovalRequired) => {
+                ApplyBlock::ApprovalMismatch
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::TargetBusyWithPendingLifecycle) => {
+                ApplyBlock::TargetBusy(error.detail.clone())
+            }
+            SimV2ErrorCode::Extension(SimV2ExtensionCode::IdempotencyConflict) => {
+                ApplyBlock::IdempotencyConflict(error.detail.clone())
+            }
+            SimV2ErrorCode::Core(SimErrorCode::Busy) => ApplyBlock::Busy(error.detail.clone()),
+            SimV2ErrorCode::Core(SimErrorCode::InvalidState)
+                if error.detail.contains("policy denied") =>
+            {
+                ApplyBlock::PolicyDenied(error.detail.clone())
+            }
+            other => ApplyBlock::HostError {
+                code: other.to_string(),
+                detail: error.detail.clone(),
+            },
+        },
+        V2BridgeError::Sim(error) => match error.code {
+            SimErrorCode::Busy => ApplyBlock::Busy(error.detail.clone()),
+            SimErrorCode::InvalidState if error.detail.contains("policy denied") => {
+                ApplyBlock::PolicyDenied(error.detail.clone())
+            }
+            other => ApplyBlock::HostError {
+                code: other.name().to_string(),
+                detail: error.detail.clone(),
+            },
+        },
+    }
+}
+
+pub(super) fn outcome_cell_id(outcome: &vitagene_protocol::sim_v2::InterventionOutcomeV1) -> u64 {
+    match outcome {
+        vitagene_protocol::sim_v2::InterventionOutcomeV1::InjectedGenome { cell_id, .. }
+        | vitagene_protocol::sim_v2::InterventionOutcomeV1::ReplacedGenomeResetVm {
+            cell_id, ..
+        } => *cell_id,
+        vitagene_protocol::sim_v2::InterventionOutcomeV1::EditedEnvironment { .. } => 0,
+    }
+}

@@ -1,0 +1,442 @@
+#[allow(unused_imports)]
+use crate::*;
+
+impl VitageneDesktop {
+    // ----------------------------------------------------------------------
+    // Frame polling + interpolation
+    // ----------------------------------------------------------------------
+
+    pub(crate) fn poll_bridge(&mut self, now: Instant) {
+        if gap_banner_expired(self.gap_banner_at, now) {
+            self.gap_banner = None;
+            self.gap_banner_at = None;
+        }
+        for notice in self.bridge.drain_notices() {
+            match notice {
+                BridgeNotice::FrameGap(gap) => {
+                    self.set_gap_banner(
+                        format!(
+                            "FRAME GAP · frames {}..{} skipped · α snapped to 1",
+                            gap.last_frame_id, gap.next_available_frame_id
+                        ),
+                        now,
+                    );
+                    self.frames.snap_for_resync();
+                }
+                BridgeNotice::StaleFrame {
+                    reason, frame_id, ..
+                } => {
+                    self.set_gap_banner(
+                        format!(
+                            "STALE FRAME #{frame_id} DROPPED · {} · keyframe requested",
+                            reason.label()
+                        ),
+                        now,
+                    );
+                    self.frames.snap_for_resync();
+                }
+                BridgeNotice::InvalidFrame { frame_id, detail } => {
+                    self.set_gap_banner(
+                        format!("INVALID FRAME #{frame_id} DROPPED · {detail}"),
+                        now,
+                    );
+                    self.frames.snap_for_resync();
+                }
+                BridgeNotice::Resync { reason, count } => {
+                    self.set_gap_banner(format!("RESYNC #{count} · {reason}"), now);
+                    self.frames.snap_for_resync();
+                }
+                BridgeNotice::CommandError(_) | BridgeNotice::SourceError(_) => {
+                    // Surfaced through `status.last_error` and the state chip.
+                }
+            }
+        }
+
+        let was_running = self.bridge.status().state == SimState::Running;
+        let delivered_frame = if let Some(delivery) = self.bridge.poll_frame() {
+            self.accept_delivery(delivery, was_running, now);
+            true
+        } else {
+            false
+        };
+        self.drain_query_results(now);
+        self.checkpoints_drive(now);
+        self.timeline_drive();
+        self.world_browser_drive();
+        self.ai_activity_drive();
+        self.interventions_sync_context();
+        if delivered_frame {
+            self.maybe_refresh_trace();
+        }
+        self.maybe_query_cell_details(now);
+        self.maybe_query_cell_vm();
+        self.maybe_query_field_layers();
+        let _ = self.apply_pending_fit();
+        if self.bridge.status().state != SimState::Running {
+            self.frames.snap();
+        }
+    }
+
+    /// Issues read-only `GetField` v2.1 queries for the selected overlay layers.
+    /// Deduplicated/throttled per snapshot (`FIELD_LAYER_REFRESH_TICKS_RUNNING`
+    /// while running; immediate on selection toggle, pause/step and context
+    /// change). Queries never mutate simulation state.
+    pub(crate) fn maybe_query_field_layers(&mut self) {
+        let Some(frame) = self.frames.current_frame.clone() else {
+            return;
+        };
+        let status = self.bridge.status();
+        if status.pending_any() || matches!(status.state, SimState::Restoring) {
+            return;
+        }
+        let running = status.state == SimState::Running;
+        let fields = self.field_layers.fields_to_request(
+            frame.world_epoch,
+            frame.branch_id,
+            frame.tick,
+            frame.revision,
+            running,
+            frame.tick,
+        );
+        if fields.is_empty() {
+            return;
+        }
+        let snapshot = SnapshotRefV1 {
+            world_epoch: frame.world_epoch,
+            branch_id: frame.branch_id,
+            tick: frame.tick,
+            revision: frame.revision,
+            snapshot_token: None,
+        };
+        for field_id in fields {
+            let key = FieldRequestKey {
+                world_epoch: frame.world_epoch,
+                branch_id: frame.branch_id,
+                tick: frame.tick,
+                revision: frame.revision,
+                field_id,
+            };
+            let range = match field_tile_range_for_world(DESKTOP_LIVING_WORLD_CELLS, field_id, 0) {
+                Ok(range) => range,
+                Err(error) => {
+                    self.field_layers.last_error = Some(format!("GetField {field_id}: {error}"));
+                    self.field_layers.mark_requested(field_id, key);
+                    continue;
+                }
+            };
+            match self.bridge.v2_query_field_range(
+                snapshot.clone(),
+                range,
+                FIELD_QUERY_PAGE_LIMIT,
+                None,
+            ) {
+                Ok(request_id) => {
+                    self.field_layers.mark_pending(request_id, field_id);
+                    self.field_layers.mark_requested(field_id, key);
+                }
+                Err(error) => {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: {} — {}",
+                        error.code_name(),
+                        error.detail()
+                    ));
+                    self.field_layers.mark_requested(field_id, key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_field_layer_reply(&mut self, reply: V2Reply) {
+        let Some(field_id) = self.field_layers.take_pending(reply.request_id) else {
+            return;
+        };
+        match reply.result {
+            Ok(V2BridgeResult::FieldTiles(result)) => {
+                if result.field_id != field_id || result.layer != 0 {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: reply field/layer mismatch ({}/{})",
+                        result.field_id, result.layer
+                    ));
+                    return;
+                }
+                if result.next_cursor.is_some() {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: incomplete tiles (next_cursor present)"
+                    ));
+                    return;
+                }
+                match render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS) {
+                    Some(layer) => {
+                        if self.field_layers.apply_layer(field_id, layer) {
+                            self.frames
+                                .set_field_layers(self.field_layers.selected_layers());
+                        }
+                    }
+                    None => {
+                        self.field_layers.last_error =
+                            Some(format!("GetField {field_id}: empty or invalid field tiles"));
+                    }
+                }
+            }
+            Ok(_) => {
+                self.field_layers.last_error =
+                    Some(format!("GetField {field_id}: unexpected reply kind"));
+            }
+            Err(error) => {
+                let transient = error.is_core(SimErrorCode::StaleSnapshot)
+                    || error.is_core(SimErrorCode::StaleEpoch)
+                    || error.is_core(SimErrorCode::RevisionConflict)
+                    || error.is_core(SimErrorCode::Busy);
+                if transient {
+                    // Snapshot moved between request and reply: retry on the
+                    // next accepted frame instead of flashing an error.
+                    self.field_layers.last_requested.remove(&field_id);
+                    self.field_layers.last_error = None;
+                } else {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: {} — {}",
+                        error.code_name(),
+                        error.detail()
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn toggle_field_layer(&mut self, field_id: u16, cx: &mut Context<Self>) {
+        if self.field_layers.toggle(field_id) {
+            self.frames
+                .set_field_layers(self.field_layers.selected_layers());
+            self.poll_requested = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn clear_field_layers(&mut self, cx: &mut Context<Self>) {
+        if self.field_layers.clear() {
+            self.frames.set_field_layers(Vec::new());
+            self.poll_requested = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn accept_delivery(
+        &mut self,
+        delivery: FrameDelivery,
+        was_running: bool,
+        now: Instant,
+    ) {
+        let frame = delivery.frame;
+        let gap = delivery.gap;
+        if let Some(gap_event) = &gap {
+            // A first-ever delivery skipping startup frames (last_frame_id == 0)
+            // snaps silently; gaps relative to displayed history raise a banner.
+            if !(self.frames.current_frame.is_none() && gap_event.last_frame_id == 0) {
+                self.set_gap_banner(
+                    format!(
+                        "FRAME GAP · frames {}..{} skipped · α snapped to 1",
+                        gap_event.last_frame_id, gap_event.next_available_frame_id
+                    ),
+                    now,
+                );
+            }
+        }
+        let first_or_context_changed = self.frames.current_frame.as_ref().is_none_or(|previous| {
+            previous.world_id != frame.world_id
+                || previous.branch_id != frame.branch_id
+                || previous.world_epoch != frame.world_epoch
+        });
+        let selection_context_changed = {
+            let mut shared = self.shared.borrow_mut();
+            let changed = shared
+                .selection
+                .as_ref()
+                .is_some_and(|selection| !selection.reference.matches_context(&frame));
+            if changed {
+                // Epoch/branch/world changed: entity references do not carry over.
+                shared.selection = None;
+                shared.hover = None;
+            }
+            changed
+        };
+        if selection_context_changed || first_or_context_changed {
+            self.reset_cell_query_state();
+            self.reset_genome_view();
+            self.debugger_v2.reset_context();
+            self.sync_trace_for_selection_change(None);
+            self.field_layers.reset_context();
+            self.frames.set_field_layers(Vec::new());
+        }
+        let has_gap = gap.is_some();
+        self.frames
+            .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
+        // Keep a live selection bound to the current committed frame so the
+        // selection ring and inspector follow the cell smoothly instead of
+        // flipping between the click-time snapshot and the live frame every
+        // tick (visible as "STALE SNAPSHOT" flicker and a jumping ring).
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.ecology = Rc::new(ecology::EcologyOverlay::from_frame(&frame));
+            if let Some(selection) = shared.selection.as_mut()
+                && selection.reference.matches_context(frame.as_ref())
+                && let Some(cell) = find_cell(frame.as_ref(), selection.reference.cell_id).copied()
+            {
+                let cell_id = selection.reference.cell_id;
+                selection.reference = SelectionRef::from_frame(frame.as_ref(), cell_id);
+                selection.cell = cell;
+                selection.bond_count = cell_bond_count(frame.as_ref(), cell_id);
+                selection.frame_id = frame.frame_id;
+                selection.frame_state = frame.summary.state;
+            }
+        }
+        self.refresh_selected_genome_slot();
+        self.checkpoints_sync_context();
+        self.summary_history.push_back(SummarySample {
+            tick: frame.tick,
+            cell_count: frame.summary.cell_count,
+            bond_count: frame.summary.bond_count,
+            field_tile_count: frame.summary.field_tile_count,
+        });
+        if self.summary_history.len() > MAX_SUMMARY_HISTORY {
+            self.summary_history.pop_front();
+        }
+        if first_or_context_changed {
+            // Fit the real scheduler world (near-origin 32x32 field units)
+            // instead of the older synthetic demo frame region.
+            self.pending_fit = Some(frame_world_bounds(&frame));
+            let _ = self.apply_pending_fit();
+        }
+    }
+
+    pub(crate) fn on_animation_frame(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.poll_bridge(now);
+        let running = self.bridge.status().state == SimState::Running;
+        self.frames.advance(now, running);
+
+        if let Some(previous) = self.last_animation_at {
+            let dt_ms = now.saturating_duration_since(previous).as_secs_f32() * 1000.0;
+            if running && (0.1..1000.0).contains(&dt_ms) {
+                if self.stats.frame_ema_ms <= 0.0 {
+                    self.stats.frame_ema_ms = dt_ms;
+                } else {
+                    self.stats.frame_ema_ms += (dt_ms - self.stats.frame_ema_ms) * 0.08;
+                }
+                self.stats.fps = if self.stats.frame_ema_ms > 0.0 {
+                    1000.0 / self.stats.frame_ema_ms
+                } else {
+                    0.0
+                };
+            }
+        }
+        self.last_animation_at = Some(now);
+        if !running {
+            self.stats.fps = 0.0;
+            self.stats.frame_ema_ms = 0.0;
+        }
+        {
+            let shared = self.shared.borrow();
+            self.stats.viewport_cpu_ms = shared.last_cpu_ms;
+            self.stats.breakdown_ms = shared.last_breakdown_ms;
+        }
+        self.stats.frames += 1;
+        self.poll_requested = false;
+        if self.pending_cell_query.is_some()
+            || self.pending_cell_query_retry.is_some()
+            || self.pending_fit.is_some()
+            || self.has_pending_debug_work()
+            || self.checkpoints_has_pending_work()
+            || self.timeline_has_pending_work()
+            || self.world_browser_has_pending_work()
+            || self.ai_activity_has_pending_work()
+            || self.v2_has_pending_work()
+        {
+            self.poll_requested = true;
+        }
+
+        if self.stats.frames.is_multiple_of(LOG_EVERY_FRAMES) {
+            self.log_perf();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn log_perf(&self) {
+        let status = self.bridge.status();
+        let shared = self.shared.borrow();
+        let (visible, near, mid, far, rendered_bonds, view_alpha) = shared
+            .frame
+            .as_ref()
+            .map(|frame| {
+                (
+                    frame.visible_cell_count(),
+                    frame.lod_counts.near,
+                    frame.lod_counts.mid,
+                    frame.lod_counts.far,
+                    frame.bonds.len(),
+                    frame.alpha,
+                )
+            })
+            .unwrap_or((0, 0, 0, 0, 0, self.frames.alpha));
+        let zoom = shared.camera.zoom();
+        let [build_ms, grid_ms, bonds_ms, cells_ms] = self.stats.breakdown_ms;
+        let cells = self
+            .frames
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.summary.cell_count)
+            .unwrap_or(0);
+        let bond_count = self
+            .frames
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.summary.bond_count)
+            .unwrap_or(0);
+        let current_tick = self
+            .frames
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.tick)
+            .unwrap_or(0);
+        let previous_tick = self
+            .frames
+            .previous_frame
+            .as_ref()
+            .map(|frame| frame.tick)
+            .unwrap_or(current_tick);
+        eprintln!(
+            "[vitagene-desktop] simbridge source=\"{}\" state={} speed={}/{} tick={} frame_id={} cells={} bonds={} visible={} lod_near/mid/far={}/{}/{} rendered_bonds={} alpha={:.2} interp_tick={}→{} zoom={:.2} fps={:.1} frame_ms={:.2} viewport_cpu_ms={:.2} [build={:.2} grid={:.2} bonds={:.2} cells={:.2}] gaps={} coalesced={} stale={} delivered={} notices_errors={}",
+            status.source_label,
+            status.state_label(),
+            status.speed_numerator,
+            status.speed_denominator,
+            status.tick,
+            status
+                .last_frame_id
+                .map(|id| format!("#{id}"))
+                .unwrap_or_else(|| "—".to_string()),
+            cells,
+            bond_count,
+            visible,
+            near,
+            mid,
+            far,
+            rendered_bonds,
+            view_alpha,
+            previous_tick,
+            current_tick,
+            zoom,
+            self.stats.fps,
+            self.stats.frame_ema_ms,
+            self.stats.viewport_cpu_ms,
+            build_ms,
+            grid_ms,
+            bonds_ms,
+            cells_ms,
+            status.frame_gap_count,
+            status.coalesced_frames,
+            status.stale_frames,
+            status.frames_delivered,
+            status.command_errors,
+        );
+    }
+}
