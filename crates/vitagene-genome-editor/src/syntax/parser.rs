@@ -614,7 +614,24 @@ fn parse_noncoding_directive(
         None,
         RelExtra::None,
     );
-    if asm.len() > 2 {
+    if asm.len() >= 2 && asm[1].text.eq_ignore_ascii_case("PHN1") {
+        // `NONCODING PHN1 <field value>...` (VIT-85): the assembler owns
+        // field/range validation; the parser only checks pair structure so
+        // lossless CST/SourceMap mapping works for reference genomes.
+        if !(asm.len() - 2).is_multiple_of(2) {
+            let error_start = asm.last().map(|tok| tok.start).unwrap_or(asm[0].start);
+            let error_end = asm.last().map(|tok| tok.end).unwrap_or(error_start);
+            push_error_node(
+                nodes,
+                errors,
+                error_start,
+                error_end,
+                Some(directive),
+                SyntaxErrorCode::InvalidDirective,
+                "NONCODING PHN1 expects field value pairs",
+            );
+        }
+    } else if asm.len() > 2 {
         let error_start = asm[2].start;
         let error_end = asm.last().map(|tok| tok.end).unwrap_or(error_start);
         push_error_node(

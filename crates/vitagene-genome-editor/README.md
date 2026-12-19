@@ -192,7 +192,9 @@ toggle, auto-pairs и 4096 инструкций.
 - `SourceMap` верифицирует расширение псевдоинструкций по длинам генов
   скомпилированного `Genome`; при несовпадении mapping помечается
   `unverified` (reverse lookup возвращает `None`, без угадывания).
-- Отдельный mapping `CONST`/`NONCODING` в слова/байты не вводился.
+- Отдельный mapping `CONST`/`NONCODING` в слова/байты не вводился:
+  `NONCODING` принимает `<hex>` или `PHN1 <field value>...` (VIT-85), а
+  семантическая проверка PHN1-полей остаётся за ассемблером `vitagene-genome`.
 - Графемы — dependency-free подмножество UAX #29; multi-cursor пока только
   модель `SelectionSet` (операции с primary selection).
 - Desktop, `GenomeLabState`, `state_hash`, RNG, VGEN и ISA не изменяются;
