@@ -169,6 +169,9 @@ impl VitageneDesktop {
             PaletteAction::OpenAiActivity => {
                 self.open_ai_activity(cx);
             }
+            PaletteAction::OpenHelp => {
+                self.open_help(cx);
+            }
             PaletteAction::FocusInspectorSection(section) => {
                 self.ui.focus.set(FocusRegion::Inspector);
                 self.ui.set_inspector_section_collapsed(section, false);
@@ -180,6 +183,7 @@ impl VitageneDesktop {
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
                 self.ui.close_overlay();
+                self.sync_ui_session_file();
                 cx.notify();
             }
             PaletteAction::TogglePanel(panel) => {
@@ -273,6 +277,7 @@ impl VitageneDesktop {
 
     pub(crate) fn reset_onboarding(&mut self, cx: &mut Context<Self>) {
         self.ui.reset_onboarding();
+        self.ui.help.clear();
         self.sync_ui_session_file();
         cx.notify();
     }

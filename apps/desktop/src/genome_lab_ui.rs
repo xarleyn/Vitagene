@@ -9,9 +9,7 @@
 use super::*;
 
 use vitagene_genome::Opcode;
-use vitagene_genome_lab::{
-    ConstantDiffKind, GeneDiffKind, InstructionChangeKind, SandboxStopReason,
-};
+use vitagene_genome_lab::{ConstantDiffKind, GeneDiffKind, InstructionChangeKind};
 use vitagene_protocol::sim::SimErrorCode;
 use vitagene_protocol::sim_v2::{
     ActorId, SelectionOriginV1, SimV2ErrorCode, SimV2ExtensionCode, SimV2ReplyBodyV1,

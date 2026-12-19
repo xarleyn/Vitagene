@@ -1,6 +1,17 @@
 #[allow(unused_imports)]
 use crate::*;
 
+fn palette_shortcut_label(lang: Language, shortcut: Option<&str>) -> String {
+    match shortcut {
+        Some("Inspector focus · Right") => tr(lang, "palette.shortcut.inspector_right"),
+        Some("Inspector focus · Left") => tr(lang, "palette.shortcut.inspector_left"),
+        Some("Timeline focus · Down") => tr(lang, "palette.shortcut.timeline_down"),
+        Some("Timeline focus · Up") => tr(lang, "palette.shortcut.timeline_up"),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    }
+}
+
 impl VitageneDesktop {
     /// Full-screen modal backdrop. Clicking the dimmed area outside the card
     /// dismisses the modal via `on_dismiss`; clicks inside the card are
@@ -93,6 +104,7 @@ impl VitageneDesktop {
                 };
                 let action = entry.action;
                 let executable = entry.is_executable();
+                let row_tooltip = tooltips::palette_entry_tooltip(lang, &entry);
                 let mut row = div()
                     .id(SharedString::from(format!("palette-row-{index}")))
                     .flex()
@@ -154,7 +166,7 @@ impl VitageneDesktop {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(CYAN))
-                                            .child(entry.shortcut.unwrap_or("").to_string()),
+                                            .child(palette_shortcut_label(lang, entry.shortcut)),
                                     ),
                             ),
                     );
@@ -171,7 +183,7 @@ impl VitageneDesktop {
                             .child(detail),
                     );
                 }
-                row
+                attach_tooltip(row, row_tooltip)
             })
             .collect::<Vec<_>>();
         let list = if go_to_cell {
@@ -199,12 +211,11 @@ impl VitageneDesktop {
         } else {
             let mut list = div().flex().flex_col().gap_1().children(rows);
             if count > row_count {
-                list = list.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(format!("… {} total", count)),
-                );
+                list = list.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                    lang,
+                    "palette.total_count",
+                    &[&count.to_string()],
+                )));
             }
             list
         };

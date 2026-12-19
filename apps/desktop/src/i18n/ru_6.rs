@@ -402,4 +402,1156 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "navigation.notice.follow_stopped_kept_selection",
         "Слежение остановлено · выбор сохранён",
     ),
+    // VIT-119: onboarding events / Help / tooltips / runtime localization.
+    ("btn.help", "СПРАВКА"),
+    ("palette.action.open_help", "Открыть справку / ISA v1"),
+    ("palette.total_count", "… всего {}"),
+    ("onboarding.show_me", "ПОКАЗАТЬ"),
+    ("onboarding.status.completed", "ГОТОВО"),
+    ("onboarding.status.in_progress", "В ПРОЦЕССЕ"),
+    ("onboarding.status.blocked", "ЗАБЛОКИРОВАНО · {}"),
+    ("onboarding.requirements", "УСЛОВИЯ {}/{}"),
+    ("onboarding.blocked.no_frame", "Недоступно — кадра ещё нет"),
+    (
+        "onboarding.blocked.select_cell",
+        "Заблокировано — сначала выберите клетку во вьюпорте",
+    ),
+    (
+        "onboarding.blocked.checkpoint_unavailable",
+        "Недоступно — у хоста нет репозитория чекпоинтов",
+    ),
+    (
+        "onboarding.blocked.v2_unavailable",
+        "Недоступно — этот хост/источник не поддерживает v2-запросы и интервенции",
+    ),
+    ("tooltip.btn.help", "Открыть справку / ISA v1 [F1]"),
+    ("tooltip.btn.guide", "Показать или скрыть обучение"),
+    (
+        "tooltip.btn.palette",
+        "Открыть палитру команд [Ctrl+Shift+P]",
+    ),
+    ("tooltip.btn.settings", "Открыть настройки [Ctrl+,]"),
+    (
+        "tooltip.btn.new_world",
+        "Открыть мастер нового мира [Ctrl+Shift+W]",
+    ),
+    (
+        "tooltip.btn.play_pause",
+        "Запустить или поставить на паузу реальную симуляцию [Space]",
+    ),
+    ("tooltip.btn.step", "Сделать один подтверждённый тик"),
+    ("tooltip.btn.onboarding_prev", "Предыдущий шаг обучения"),
+    ("tooltip.btn.onboarding_next", "Следующий шаг обучения"),
+    (
+        "tooltip.btn.onboarding_show_me",
+        "Показать нужную панель или окно",
+    ),
+    ("tooltip.btn.onboarding_dismiss", "Скрыть баннер обучения"),
+    (
+        "tooltip.btn.help_genome_viewer",
+        "Перейти к Genome Viewer (только чтение)",
+    ),
+    ("tooltip.btn.close", "Закрыть окно [Esc]"),
+    // Help overlay
+    (
+        "help.title",
+        "СПРАВКА · УПРАВЛЕНИЕ · ЕДИНИЦЫ · СЕМАНТИКА · ISA v1",
+    ),
+    (
+        "help.subtitle",
+        "Локальная справка интерфейса: здесь описаны реальные элементы управления и словарь протокола; она не изменяет мир.",
+    ),
+    (
+        "help.keyboard_hint",
+        "F1 открыть/закрыть · Esc закрыть · ↑/↓ выбрать опкод · Home/End первый/последний · g к Genome Viewer",
+    ),
+    ("help.section.shortcuts", "КЛАВИАТУРА И МЫШЬ"),
+    ("help.section.mouse", "Мышь:"),
+    ("help.section.units", "ЕДИНИЦЫ И Q16.16"),
+    (
+        "help.section.semantics",
+        "UNAVAILABLE · ИНТЕРВЕНЦИЯ · REPLAY",
+    ),
+    ("help.section.isa", "ОПКОДЫ ISA v1 · ИЗ OPCODE_DESCRIPTORS"),
+    ("help.open_genome_viewer", "ОТКРЫТЬ GENOME VIEWER"),
+    (
+        "help.shortcut.play_pause",
+        "Запуск / пауза симуляции (Space)",
+    ),
+    ("help.shortcut.help", "Открыть или закрыть эту справку"),
+    ("help.shortcut.palette", "Открыть палитру команд"),
+    ("help.shortcut.settings", "Открыть настройки"),
+    ("help.shortcut.language", "Переключить язык EN / RU"),
+    ("help.shortcut.genome_lab", "Открыть Genome Lab"),
+    (
+        "help.shortcut.checkpoints",
+        "Открыть Checkpoints / Save / Restore / Fork",
+    ),
+    (
+        "help.shortcut.timeline",
+        "Открыть Timeline / Analytics / Milestones / Event Log",
+    ),
+    (
+        "help.shortcut.world_browser",
+        "Открыть World Browser / Lineage / Species",
+    ),
+    (
+        "help.shortcut.interventions",
+        "Открыть Interventions / согласования",
+    ),
+    (
+        "help.shortcut.goto_cell",
+        "Перейти к клетке по десятичному или 0x hex ID",
+    ),
+    ("help.shortcut.minimap", "Показать или скрыть миникарту"),
+    (
+        "help.shortcut.follow",
+        "Включить или выключить слежение камеры за выбранной клеткой",
+    ),
+    (
+        "help.shortcut.viewport",
+        "Вписать мир / сбросить масштаб / фокус на выбор / снять выбор",
+    ),
+    (
+        "help.shortcut.focus",
+        "Переключение областей фокуса / секций инспектора",
+    ),
+    (
+        "help.units.q16_16",
+        "Фиксированная точка Q16.16: 1.0 = 65536 raw; всё состояние симуляции — целочисленная фиксированная точка.",
+    ),
+    (
+        "help.units.u",
+        "u: 1 u = 256 raw (только для удобства отображения).",
+    ),
+    (
+        "help.units.e",
+        "E: 1 E = 65536 raw = 1.0 Q16.16 (отображение энергии).",
+    ),
+    (
+        "help.units.raw",
+        "raw: целое поле из DTO протокола; оно никогда не округляется.",
+    ),
+    (
+        "help.units.hz",
+        "Hz: единица частоты тиков/кадров протокола, а не ускорение симуляции.",
+    ),
+    ("help.semantics.unavailable.title", "UNAVAILABLE"),
+    (
+        "help.semantics.unavailable.body",
+        "Нет данных, поля DTO или возможности хоста. Показывается с ◇ и пунктирными рамками/пустыми состояниями — никогда не подменяется нулём или догадкой.",
+    ),
+    ("help.semantics.intervention.title", "ИНТЕРВЕНЦИЯ"),
+    (
+        "help.semantics.intervention.body",
+        "Явный политико-ограниченный поток v2.1 proposal → approval → execute для действий с геномом/средой; каждое применённое изменение записывается с provenance и новой ревизией.",
+    ),
+    ("help.semantics.replay.title", "REPLAY"),
+    (
+        "help.semantics.replay.body",
+        "Обозначено ↺ и честно оставлено Unavailable: в этой сборке нет команды replay или API сегментов журнала; показывается только совместимость метаданных.",
+    ),
+    ("help.isa.count", "{} опкодов · ISA v1"),
+    (
+        "help.isa.keyboard_hint",
+        "Наведитесь или сфокусируйте строку для подсказки; ↑/↓ перемещает фокус и показывает операнды/эффект ниже.",
+    ),
+    (
+        "help.isa.no_selection_hint",
+        "Выберите строку опкода (↑/↓ или клик), чтобы закрепить здесь операнды, encoding, флаги и описание.",
+    ),
+    (
+        "help.isa.tooltip_empty",
+        "Нет дескриптора опкода для этого индекса",
+    ),
+    ("help.isa.col.mnemonic", "МНЕМОНИКА"),
+    ("help.isa.col.operands", "ОПЕРАНДЫ"),
+    ("help.isa.col.encoding", "ENCODING"),
+    ("help.isa.col.flags", "ФЛАГИ"),
+    ("help.isa.col.memory", "ПАМЯТЬ"),
+    ("help.isa.col.control", "ПОТОК"),
+    ("help.isa.col.category", "КАТЕГОРИЯ"),
+    ("help.isa.col.description", "ОПИСАНИЕ"),
+    ("help.isa.category.arithmetic", "арифметика"),
+    ("help.isa.category.logic", "логика"),
+    ("help.isa.category.control", "управление"),
+    ("help.isa.category.memory", "память"),
+    ("help.isa.category.perception", "восприятие"),
+    ("help.isa.category.movement", "движение"),
+    ("help.isa.category.metabolism", "метаболизм"),
+    ("help.isa.category.signal", "сигнал"),
+    ("help.isa.category.cooperation", "кооперация"),
+    ("help.isa.category.reproduction", "размножение"),
+    ("help.isa.category.regulation", "регуляция"),
+    ("help.isa.category.defense", "защита"),
+    ("help.isa.category.attack", "атака"),
+    ("help.isa.category.genetics", "генетика"),
+    ("help.isa.flag.none", "нет"),
+    ("help.isa.flag.reads", "читает"),
+    ("help.isa.flag.writes", "пишет"),
+    ("help.isa.memory.none", "нет"),
+    ("help.isa.memory.internal_read", "внутреннее чтение"),
+    ("help.isa.memory.internal_write", "внутренняя запись"),
+    ("help.isa.memory.constant_pool_read", "пул констант"),
+    ("help.isa.memory.immediate", "непосредственное"),
+    ("help.isa.memory.load_modes", "RAM / константы / immediate"),
+    ("help.isa.memory.sense_input", "сенсорный вход"),
+    ("help.isa.control.none", "по порядку"),
+    ("help.isa.control.jump", "переход"),
+    ("help.isa.control.conditional_jump", "условный переход"),
+    ("help.isa.control.skip_next", "пропуск следующей"),
+    ("help.isa.control.halt_gene", "останов гена"),
+    (
+        "help.isa.desc.add",
+        "Насыщающее сложение Q16.16: rd = ra + rb.",
+    ),
+    (
+        "help.isa.desc.sub",
+        "Насыщающее вычитание Q16.16: rd = ra - rb.",
+    ),
+    (
+        "help.isa.desc.mul",
+        "Умножение Q16.16 с округлением к ближайшему, половины от нуля, с насыщением.",
+    ),
+    (
+        "help.isa.desc.div",
+        "Деление Q16.16 с усечением к нулю и насыщением; делитель 0 пишет 0 и вызывает fault.",
+    ),
+    (
+        "help.isa.desc.min",
+        "Знаковый минимум сырых значений Q16.16: rd = min(ra, rb).",
+    ),
+    (
+        "help.isa.desc.max",
+        "Знаковый максимум сырых значений Q16.16: rd = max(ra, rb).",
+    ),
+    (
+        "help.isa.desc.cmp",
+        "Знаковое сравнение сырых Q16.16; записывает флаги eq, lt и gt.",
+    ),
+    (
+        "help.isa.desc.and",
+        "Побитовое И сырых 32-битных регистров: rd = ra & rb.",
+    ),
+    (
+        "help.isa.desc.or",
+        "Побитовое ИЛИ сырых 32-битных регистров: rd = ra | rb.",
+    ),
+    (
+        "help.isa.desc.not",
+        "Побитовое НЕ сырого 32-битного регистра: rd = !ra.",
+    ),
+    (
+        "help.isa.desc.jmp",
+        "Безусловный относительный переход: target = pc + 1 + знаковый imm14.",
+    ),
+    (
+        "help.isa.desc.jeq",
+        "Переход при флаге eq; target = pc + 1 + знаковый imm14.",
+    ),
+    (
+        "help.isa.desc.jne",
+        "Переход при флаге gt или lt (не равно); target = pc + 1 + imm14.",
+    ),
+    (
+        "help.isa.desc.jlt",
+        "Переход при флаге lt (меньше); target = pc + 1 + знаковый imm14.",
+    ),
+    (
+        "help.isa.desc.jge",
+        "Переход при флаге gt или eq (больше или равно); target = pc + 1 + imm14.",
+    ),
+    (
+        "help.isa.desc.skip",
+        "Пропустить следующую инструкцию (pc += 2, не выходя за конец гена).",
+    ),
+    (
+        "help.isa.desc.halt",
+        "Остановить исполнение текущего гена; другие гены могут работать в бюджете тика.",
+    ),
+    (
+        "help.isa.desc.load",
+        "Загрузить rd по режиму rb: 0 = RAM[(ra >> 16) + знаковый imm14], 1 = constants[imm14 unsigned], 2 = знаковый imm14 << 16.",
+    ),
+    (
+        "help.isa.desc.store",
+        "Записать rd в RAM[(ra >> 16) + знаковый imm14]; rb должен быть 0.",
+    ),
+    (
+        "help.isa.desc.inc",
+        "Насыщающее прибавление Q16_ONE (1.0) к ra в rd; однооперандная форма использует rd как ra.",
+    ),
+    (
+        "help.isa.desc.dec",
+        "Насыщающее вычитание Q16_ONE (1.0) из ra в rd; однооперандная форма использует rd как ra.",
+    ),
+    (
+        "help.isa.desc.sense",
+        "Прочитать сенсорный канал ra из SenseInputs::channels в rd.",
+    ),
+    (
+        "help.isa.desc.scan",
+        "Прочитать результат сканирования ra из SenseInputs::scan в rd (виды 8..15 — резерв).",
+    ),
+    (
+        "help.isa.desc.gradient",
+        "Прочитать градиент поля для канала ra из SenseInputs::gradients в rd.",
+    ),
+    (
+        "help.isa.desc.move",
+        "Сформировать намерение Move { heading: ra, distance: rb }.",
+    ),
+    (
+        "help.isa.desc.rotate",
+        "Сформировать намерение Rotate { delta: ra }.",
+    ),
+    (
+        "help.isa.desc.thrust",
+        "Сформировать намерение Thrust { force: ra }.",
+    ),
+    (
+        "help.isa.desc.absorb",
+        "Сформировать намерение Absorb { channel: ra, amount: rb }.",
+    ),
+    (
+        "help.isa.desc.synthesize",
+        "Сформировать намерение Synthesize { product: ra, amount: rb }.",
+    ),
+    (
+        "help.isa.desc.convert",
+        "Сформировать намерение Convert { amount: rd, from: ra, to: rb }.",
+    ),
+    (
+        "help.isa.desc.emit",
+        "Сформировать намерение Emit { channel: ra, strength: rb }.",
+    ),
+    (
+        "help.isa.desc.receive",
+        "Записать inputs.received_signals[ra] в rd и сформировать Receive { slot: ra }.",
+    ),
+    (
+        "help.isa.desc.attach",
+        "Сформировать намерение Attach { target: ra }.",
+    ),
+    (
+        "help.isa.desc.detach",
+        "Сформировать намерение Detach { target: ra }.",
+    ),
+    (
+        "help.isa.desc.transfer",
+        "Сформировать намерение Transfer { substance: rb, amount: rd, target: ra }.",
+    ),
+    (
+        "help.isa.desc.replicate",
+        "Сформировать намерение Replicate (копия генома выделяется отдельно).",
+    ),
+    (
+        "help.isa.desc.divide",
+        "Сформировать намерение Divide (деление клетки разрешает планировщик).",
+    ),
+    (
+        "help.isa.desc.express",
+        "Установить активный бит эпигенома гена imm14 и сформировать Express { gene }, если индекс в диапазоне.",
+    ),
+    (
+        "help.isa.desc.silence",
+        "Снять активный бит эпигенома гена imm14 и сформировать Silence { gene }, если индекс в диапазоне.",
+    ),
+    (
+        "help.isa.desc.repair",
+        "Сформировать намерение Repair { amount: ra }.",
+    ),
+    (
+        "help.isa.desc.reinforce",
+        "Сформировать намерение Reinforce { amount: ra }.",
+    ),
+    (
+        "help.isa.desc.digest",
+        "Сформировать намерение Digest { target: ra, amount: rb }.",
+    ),
+    (
+        "help.isa.desc.puncture",
+        "Сформировать намерение Puncture { target: ra }.",
+    ),
+    (
+        "help.isa.desc.exchange",
+        "Сформировать намерение Exchange { partner: ra }.",
+    ),
+    (
+        "help.isa.desc.integrate",
+        "Сформировать намерение Integrate { locus: imm14 unsigned }.",
+    ),
+    // Status / source / selection cues
+    ("status.pending.pausing", "ПАУЗА…"),
+    ("status.pending.starting", "ЗАПУСК…"),
+    ("status.pending.stepping", "ШАГ…"),
+    ("status.pending.resyncing", "РЕСИНХРОНИЗАЦИЯ…"),
+    (
+        "status.source.synthetic",
+        "СИНТЕТИЧЕСКОЕ ДЕМО · НЕ ЯДРО СИМУЛЯЦИИ",
+    ),
+    ("status.source.live", "{} · В ЖИВОМ РЕЖИМЕ"),
+    ("status.selection.dead", "ПОГИБЛА / НЕТ В ТЕКУЩЕМ КАДРЕ"),
+    (
+        "status.selection.stale",
+        "УСТАРЕВШИЙ СНИМОК · показаны данные выбора",
+    ),
+    ("status.selection.live", "LIVE · текущий кадр"),
+    ("status.error.retryable", "можно повторить"),
+    ("status.error.non_retryable", "повтор невозможен"),
+    ("status.bridge.error", "⚠ ОШИБКА · {} · {} · {}"),
+    (
+        "status.bridge.no_connection",
+        "⚠ НЕТ СВЯЗИ · воркер SimBridge остановлен · последний валидный кадр остаётся видимым",
+    ),
+    (
+        "status.bridge.error_state",
+        "⚠ ОШИБКА · симуляция перешла в состояние ошибки · последний валидный кадр остаётся видимым",
+    ),
+    (
+        "a11y.accesskit.platform_tree",
+        "Unavailable: мост GPUI 0.3 AccessKit не проверен в этой сборке",
+    ),
+    // GetCell notes/errors and field/bond HUD
+    (
+        "getcell.note.live",
+        "GetCell · живой подтверждённый снимок (CellDetailsV1)",
+    ),
+    (
+        "getcell.note.snapshot_running",
+        "GetCell · снимок tick {} rev {} (периодическое обновление приостановлено во время запуска; только данные кадра)",
+    ),
+    (
+        "getcell.note.snapshot_periodic",
+        "GetCell · снимок tick {} rev {} (периодическое обновление)",
+    ),
+    (
+        "getcell.note.running_paused",
+        "GetCell · приостановлено во время запуска · поставьте паузу или шагните для деталей (только данные кадра)",
+    ),
+    (
+        "getcell.note.in_flight",
+        "GetCell · запрос в полёте (попытка {}/{})…",
+    ),
+    (
+        "getcell.note.retry_scheduled",
+        "GetCell · {} · повтор {}/{} запланирован · только данные кадра",
+    ),
+    ("getcell.note.retry_limit", "лимит повторов достигнут"),
+    ("getcell.note.non_retryable", "повтор невозможен"),
+    (
+        "getcell.note.error",
+        "Ошибка GetCell · {} · {} · только данные кадра",
+    ),
+    (
+        "getcell.note.not_available",
+        "GetCell · недоступно · только данные кадра",
+    ),
+    (
+        "getcell.error.retry",
+        "⚠ ПОВТОР GETCELL · {} · попытка {}/{} через {} мс · {}",
+    ),
+    (
+        "getcell.error.limit",
+        "⚠ ОШИБКА GETCELL · {} · лимит повторов после {} попыток · {}",
+    ),
+    (
+        "getcell.error.non_retryable",
+        "⚠ ОШИБКА GETCELL · {} · повтор невозможен · {}",
+    ),
+    (
+        "field.hud.cpu_note",
+        "CPU RenderImage heatmap · макс. слоёв {}-{} · шкала ABSOLUTE · палитра v{}",
+    ),
+    (
+        "field.hud.unavailable.no_frame",
+        "FIELD OVERLAY UNAVAILABLE · ожидание первого кадра SimFrameV1",
+    ),
+    (
+        "field.hud.no_fabricated",
+        "Полевые данные не выдумываются — значения никогда не заменяются нулём",
+    ),
+    (
+        "field.hud.unavailable.waiting_getfield",
+        "FIELD OVERLAY UNAVAILABLE · ожидание живого ответа GetField v2 (SimFrameV1.field_tiles пуст, {} тайлов)",
+    ),
+    (
+        "field.hud.source_note.live",
+        "Живые слои приходят из SimHost GetField v2.1 (Light/Nutrients/...); полевые данные не выдумываются — значения никогда не заменяются нулём",
+    ),
+    (
+        "field.hud.unavailable.tiles_no_metadata",
+        "FIELD OVERLAY UNAVAILABLE · присутствует {} полевых тайл(ов), но SimFrameV1 wire v1 не содержит units/range/scale/derived; используйте GetField v2",
+    ),
+    (
+        "field.hud.source_note.no_metadata",
+        "Значения тайлов нельзя нормализовать или подписать без метаданных",
+    ),
+    (
+        "field.skipped_limit",
+        "◇ {} валидных слоёв не отрисовано — лимит {}/{}",
+    ),
+    (
+        "field.gap.frame",
+        "РАЗРЫВ КАДРОВ · кадры {}..{} пропущены · α зафиксирована на 1",
+    ),
+    (
+        "field.gap.stale",
+        "УСТАРЕВШИЙ КАДР #{} ОТБРОШЕН · {} · запрошен keyframe",
+    ),
+    ("field.gap.invalid", "НЕВАЛИДНЫЙ КАДР #{} ОТБРОШЕН · {}"),
+    ("field.gap.resync", "РЕСИНХРОНИЗАЦИЯ #{} · {}"),
+    ("field.bridge.range_error", "GetField {}: {}"),
+    ("field.bridge.error", "GetField {}: {} — {}"),
+    (
+        "field.bridge.mismatch",
+        "GetField {}: несоответствие поля/слоя в ответе ({}/{})",
+    ),
+    (
+        "field.bridge.incomplete",
+        "GetField {}: неполные тайлы (присутствует next_cursor)",
+    ),
+    (
+        "field.bridge.empty",
+        "GetField {}: пустые или невалидные полевые тайлы",
+    ),
+    (
+        "field.bridge.unexpected",
+        "GetField {}: неожиданный вид ответа",
+    ),
+    // Render-provided labels mapped to localized catalog strings.
+    (
+        "visual.mode.genome_hash.desc",
+        "Детерминированный хеш digest + palette_version; клетки кадра без digest остаются неопределёнными (GetCell несёт digest только для выбранной клетки).",
+    ),
+    (
+        "visual.mode.energy_raw_emax.desc",
+        "Сырая энергия и доля raw/Emax при наличии ёмкости; Emax отсутствует в SimFrameV1/CellDetailsV1, поэтому нормализация Unavailable.",
+    ),
+    (
+        "visual.mode.damage_vs_mutation.desc",
+        "Повреждение целостности и мутация генома используют раздельные каналы глифа/цвета/текста; DTO мутации недоступен в v1.",
+    ),
+    (
+        "visual.mode.observed_behavior.desc",
+        "Недавние действия и текущие связи из кадра симуляции. Клетка может менять цвет при смене поведения.",
+    ),
+    ("visual.pattern.solid", "сплошной"),
+    ("visual.pattern.ring", "кольцо"),
+    ("visual.pattern.segmented_ring", "сегментное кольцо"),
+    ("visual.pattern.dashed_ring", "пунктирное кольцо"),
+    ("visual.pattern.double_outline", "двойной контур"),
+    ("visual.pattern.hatch", "штриховка"),
+    ("visual.pattern.cross_glyph", "крест"),
+    ("visual.pattern_label", "шаблон"),
+    ("visual.behavior.quiescent", "покой"),
+    ("visual.behavior.motile", "движение"),
+    ("visual.behavior.dividing", "деление"),
+    ("visual.behavior.signaling", "сигнализация"),
+    ("visual.behavior.transporting", "транспорт"),
+    ("visual.behavior.repairing", "ремонт"),
+    ("visual.behavior.photosynthesis", "фотосинтез"),
+    ("visual.behavior.feeding", "контактное питание"),
+    ("visual.behavior.striking", "атака"),
+    ("visual.behavior.recycling", "переработка детрита"),
+    ("visual.behavior.bonded", "в связи"),
+    ("visual.behavior.newborn", "новорождённая"),
+    ("visual.lifecycle.alive", "ЖИВА"),
+    ("visual.lifecycle.dividing", "ДЕЛИТСЯ"),
+    ("visual.lifecycle.dead", "ПОГИБЛА / НЕТ В ТЕКУЩЕМ КАДРЕ"),
+    ("visual.lifecycle.quiescent", "ПОКОЙ"),
+    (
+        "visual.lifecycle.unknown",
+        "СТАТУС недоступен (нет lifecycle DTO в v1)",
+    ),
+    ("visual.damage.none", "нет"),
+    ("visual.damage.mild", "слабое"),
+    ("visual.damage.pronounced", "выраженное"),
+    ("visual.damage.critical", "критическое"),
+    (
+        "visual.label.genome",
+        "ГЕНОМ {}… · слот {}/{} · палитра v{}",
+    ),
+    (
+        "visual.label.genome_unavailable",
+        "ГЕНОМ недоступен — digest отсутствует в SimFrameV1 (только GetCell) · палитра v{}",
+    ),
+    ("visual.label.energy", "ЭНЕРГИЯ raw {} / E_max {} raw · {}%"),
+    (
+        "visual.label.energy_invalid",
+        "ЭНЕРГИЯ raw {} · E_max некорректен (capacity raw {} <= 0) · нормализация недоступна",
+    ),
+    (
+        "visual.label.energy_no_capacity",
+        "ЭНЕРГИЯ raw {} · E_max недоступен (capacity отсутствует в DTO) — показан raw, без нормализации",
+    ),
+    (
+        "visual.label.energy_absent",
+        "ЭНЕРГИЯ недоступна — сырая энергия отсутствует",
+    ),
+    (
+        "visual.label.damage",
+        "ПОВРЕЖДЕНИЕ {}% · тяжесть {} · integrity raw {}",
+    ),
+    (
+        "visual.label.damage_unavailable",
+        "ПОВРЕЖДЕНИЕ недоступно (integrity отсутствует в SimFrameV1; только GetCell)",
+    ),
+    ("visual.label.behavior", "ПОВЕДЕНИЕ {} {}"),
+    (
+        "visual.label.behavior_unavailable",
+        "ПОВЕДЕНИЕ недоступно — нет observed-behavior DTO в v1; роли никогда не выводятся",
+    ),
+    (
+        "visual.label.mutation_marker",
+        "МАРКЕР МУТАЦИИ · изменение генома (не повреждение)",
+    ),
+    ("visual.label.no_mutation_marker", "НЕТ МАРКЕРА МУТАЦИИ"),
+    (
+        "visual.label.mutation_unavailable",
+        "МУТАЦИЯ недоступна (нет mutation DTO в v1)",
+    ),
+    (
+        "visual.reason.genome_digest_unavailable",
+        "Digest генома недоступен в кадре",
+    ),
+    (
+        "visual.reason.energy_capacity_invalid",
+        "Ёмкость энергии (E_max) некорректна",
+    ),
+    (
+        "visual.reason.energy_capacity_unavailable",
+        "Ёмкость энергии (E_max) недоступна",
+    ),
+    (
+        "visual.reason.energy_raw_unavailable",
+        "Сырая энергия недоступна",
+    ),
+    (
+        "visual.reason.integrity_unavailable",
+        "Integrity/повреждение недоступны",
+    ),
+    (
+        "visual.reason.integrity_and_mutation_unavailable",
+        "Данные integrity/повреждения и мутации недоступны в v1 DTO",
+    ),
+    (
+        "visual.reason.observed_behavior_unavailable",
+        "Наблюдаемое поведение недоступно",
+    ),
+    ("field_scale.absolute", "ABSOLUTE"),
+    (
+        "field_scale.relative_reserved",
+        "RELATIVE (зарезервировано)",
+    ),
+    ("field_scale.log_reserved", "LOG (зарезервировано)"),
+    ("field.units_unavailable", "Недоступно (raw Q16.16)"),
+    ("field.range_invalid", "НЕВАЛИДНЫЙ raw {}..{} (min > max)"),
+    ("field.range_valid", "raw {}..{} (Q16.16 {}..{})"),
+    ("field.legend.title", "ПОЛЕ {}/{} · CH {} · ПАЛИТРА v{}"),
+    (
+        "field.legend.metadata",
+        "ЕДИНИЦЫ {} · ШКАЛА {} · ДИАПАЗОН {} · ПРОИЗВОДНОЕ {} · TICK {}{} · {}x{} · НЕПРОЗРАЧНОСТЬ {}",
+    ),
+    (
+        "field.legend.stale",
+        " (УСТАРЕЛО: тик кадра отличается от тика слоя {})",
+    ),
+    ("field.legend.yes", "ДА"),
+    ("field.legend.no", "НЕТ"),
+    (
+        "field.unavailable.invalid_bounds",
+        "некорректные границы мира",
+    ),
+    (
+        "field.unavailable.invalid_dimensions",
+        "ширина/высота равны нулю",
+    ),
+    (
+        "field.unavailable.too_large",
+        "heatmap {}x{} превышает CPU-лимит {}x{}",
+    ),
+    (
+        "field.unavailable.value_count_mismatch",
+        "число значений {} не совпадает с width*height {}",
+    ),
+    (
+        "field.unavailable.invalid_range",
+        "некорректный диапазон min {} > max {}",
+    ),
+    (
+        "field.unavailable.reserved_scale",
+        "шкала {} зарезервирована и не реализована",
+    ),
+    (
+        "field.unavailable.invalid_opacity",
+        "opacity не конечна или <= 0",
+    ),
+    ("field.unavailable.message", "ПОЛЕ {}/{} НЕДОСТУПНО · {}"),
+    (
+        "field.plan.no_layers",
+        "FIELD OVERLAY UNAVAILABLE · полевые слои не переданы",
+    ),
+    (
+        "field.plan.active",
+        "FIELD OVERLAY ACTIVE · показано {}/{} слой(ев) · лимит {}/{} · {} unavailable · {} сверх лимита",
+    ),
+    (
+        "bond.strain_note",
+        "strength = clamp(1/(1+|strain|), 0.25, 1.0) — только визуальная оценка, не физическое натяжение",
+    ),
+    (
+        "bond.availability.endpoints_points",
+        "концы: точки прикрепления переданы DTO кадра",
+    ),
+    (
+        "bond.availability.endpoints_centers",
+        "концы: центры клеток (точки прикрепления недоступны в v1 FrameBondV1)",
+    ),
+    (
+        "bond.availability.tension_available",
+        "натяжение: |F| / F_break доступно из DTO силы",
+    ),
+    (
+        "bond.availability.tension_unavailable",
+        "натяжение: недоступно (нет силы F / F_break; оценка по strain — визуальная, не натяжение)",
+    ),
+    (
+        "bond.availability.signal_available",
+        "сигнал: направленное событие EMIT/RECEIVE доступно",
+    ),
+    (
+        "bond.availability.signal_unavailable",
+        "сигнал: недоступно (нет DTO события EMIT/RECEIVE в v1)",
+    ),
+    (
+        "bond.availability.transport_available",
+        "транспорт: направленное событие TRANSFER доступно",
+    ),
+    (
+        "bond.availability.transport_unavailable",
+        "транспорт: недоступно (нет DTO события TRANSFER в v1)",
+    ),
+    // Inspector / frame source / status bar
+    (
+        "framesource.title.synthetic",
+        "ИСТОЧНИК КАДРА · СИНТЕТИЧЕСКИЙ DEMO-FALLBACK",
+    ),
+    (
+        "framesource.title.real",
+        "ИСТОЧНИК КАДРА · РЕАЛЬНЫЙ SCHEDULER HOST",
+    ),
+    (
+        "framesource.desc.synthetic",
+        "DemoFrameBackend шлёт детерминированные синтетические полные кадры SimFrameV1 через SimBridge. Это явный резервный источник, а не ядро симуляции.",
+    ),
+    (
+        "framesource.desc.real",
+        "vitagene-scheduler SimHost исполняет реальное детерминированное headless-ядро (встроенный G0-фототроф, seed 42, 8 основателей, базовые тики 60 Hz) и передаёт полные кадры SimFrameV1 30 Hz. Запросы GetCell читают подтверждённые снимки через протокол.",
+    ),
+    ("framesource.source", "Источник"),
+    ("framesource.live_cells", "Живые клетки"),
+    ("framesource.subscription", "Подписка"),
+    ("framesource.subscription_value", "id {} · {} Hz · {}"),
+    ("framesource.pending", "ожидание"),
+    ("framesource.query_replies", "Ответы на запросы"),
+    ("framesource.in_flight", "{} в полёте"),
+    ("statusbar.fps", "{} FPS"),
+    ("statusbar.idle", "ПРОСТОЙ"),
+    (
+        "statusbar.right",
+        "СОСТОЯНИЕ {} · СКОРОСТЬ {}/{} · TICK {} · КАДР {} · ЦЕЛЬ {} Hz · {} · РАЗРЫВЫ {} (ОБЪЕДИНЕНО {}) · УСТАРЕЛО {} · КАДРОВ {} · КЛЕТОК {} · ВИДИМО {} · СВЯЗЕЙ {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} мс",
+    ),
+    ("statusbar.source", "{} {} · SIMBRIDGE · SimFrameV1 FULL{}"),
+    ("statusbar.fallback", " · РЕЗЕРВ"),
+    ("viewport.visible_lod", "{} {} · LOD N {} / M {} / F {}"),
+    ("viewport.visual_palette", "{} {} {} · палитра v{}"),
+    ("timeline.waiting_summary", "ОЖИДАНИЕ СВОДКИ SimFrameV1…"),
+    (
+        "timeline.summary",
+        "TICK {} · КЛЕТОК {} · СВЯЗЕЙ {} · ПОЛЕВЫХ ТАЙЛОВ {} · α {} · СКОРОСТЬ {} · {}",
+    ),
+    (
+        "timeline.summary_no_frame",
+        "TICK {} · КАДРА ЕЩЁ НЕТ · СКОРОСТЬ {} · {}",
+    ),
+    (
+        "inspector.omitted.value",
+        "Регистры/трасса VM, ресурсы, сенсоры, организм",
+    ),
+    ("inspector.kind_flags.value", "kind {} · flags 0x{}"),
+    ("inspector.phenotype_render.value", "idx {} · render_id {}"),
+    ("inspector.lod_visible", "{} · видима"),
+    ("inspector.lod_culled", "отсечена / вне экрана"),
+    (
+        "inspector.unavailable_gaps.value",
+        "Ресурсы N/F/B/M/X · VM/трасса · Сенсоры · Организм",
+    ),
+    (
+        "inspector.snapshot.getcell",
+        "GetCell #{} · tick {} · rev {} · epoch {} · {}",
+    ),
+    (
+        "inspector.snapshot.frame",
+        "кадр #{} · tick {} · rev {} · epoch {} · {}",
+    ),
+    ("inspector.identity", "мир {} · ветка {} · клетка {}"),
+    ("inspector.current_line", "tick {} · rev {} · {}"),
+    (
+        "inspector.snapshot_bound",
+        "SelectionRef, привязанный к снимку · GetCell + SimFrameV1",
+    ),
+    ("inspector.unavailable.resources", "Ресурсы N/F/B/M/X"),
+    ("inspector.unavailable.vm", "VM / регистры / трасса"),
+    (
+        "inspector.unavailable.sensors",
+        "Сенсоры / ActionResolution",
+    ),
+    ("inspector.unavailable.organism", "Организм"),
+    ("genome.label", "Геном"),
+    ("genome.isa_vgen_value", "ISA v{} · VGEN v1"),
+    ("genome.instructions_count", "{} инструкций"),
+    ("debugger.trace_mode.off", "ВЫКЛ"),
+    ("debugger.trace_mode.summary", "СВОДКА"),
+    ("debugger.trace_mode.instructions", "ИНСТРУКЦИИ"),
+    ("debugger.trace_mode.state_changes", "ИЗМЕНЕНИЯ СОСТОЯНИЯ"),
+    ("debugger.trace_mode.full", "ПОЛНАЯ"),
+    (
+        "debugger.subscription_value",
+        "id {} · кольцо {} · отброшено {}",
+    ),
+    ("debugger.bp.add.gene", "+ ГЕН 0"),
+    ("debugger.bp.add.ip", "+ IP 0"),
+    ("debugger.bp.add.opcode", "+ ОПКОД 0"),
+    ("debugger.bp.add.register", "+ R0 ИЗМЕНЕНИЕ"),
+    ("debugger.bp.add.fault", "+ СБОЙ"),
+    ("debugger.bp.add.intent", "+ НАМЕРЕНИЕ"),
+    ("debugger.bp.add.division", "+ ДЕЛ/СМЕРТЬ"),
+    ("debugger.breakpoint_row", "#{} {} · {}"),
+    ("debugger.bp.enabled", "включён"),
+    ("debugger.bp.disabled", "выключен"),
+    ("debugger.bp.gene_entry", "GeneEntry клетка {} ген {}"),
+    ("debugger.bp.ip", "Ip клетка {} ip {}"),
+    ("debugger.bp.opcode", "Opcode клетка {} опкод {}"),
+    ("debugger.bp.register", "RegisterChange клетка {} R{}"),
+    ("debugger.bp.fault", "Fault клетка {}"),
+    ("debugger.bp.intent", "IntentFormed клетка {}"),
+    ("debugger.bp.division", "DivisionOrDeath клетка {}"),
+    ("debugger.unavailable.v1", "Недоступно в v1"),
+    (
+        "debugger.unavailable.getcellvm",
+        "GetCellVm · регистры/память/флаги/IP/топливо/сбои",
+    ),
+    (
+        "debugger.unavailable.sensors",
+        "Сенсоры · Observer / Cell Perspective",
+    ),
+    (
+        "debugger.unavailable.action_resolution",
+        "ActionResolution · успех/причина/резервы намерений",
+    ),
+    (
+        "debugger.unavailable.regulation",
+        "Regulation Inspector · состояние промотера/эпигенома",
+    ),
+    (
+        "debugger.unavailable.extra_fields",
+        "ip_after / budget_before·after / счётчик попаданий",
+    ),
+    (
+        "debugger.v2.snapshot_line",
+        "клетка {} · tick {} · rev {} · epoch {}",
+    ),
+    (
+        "debugger.v2.showing_genes",
+        "показаны первые {} из {} генов",
+    ),
+    ("genome.debugger.genome_error", "GetGenome: {} · {}"),
+    (
+        "genome.debugger.disassembly_error",
+        "DisassembleGenome: {} · {}",
+    ),
+    (
+        "genome.debugger.unexpected_reply",
+        "GetGenome вернул неожиданный ответ",
+    ),
+    (
+        "genome.debugger.disassembly_unexpected_reply",
+        "DisassembleGenome вернул неожиданный ответ",
+    ),
+    ("debugger.trace.error", "GetTrace: {} · {}"),
+    (
+        "debugger.trace.unexpected_reply",
+        "GetTrace вернул неожиданный ответ",
+    ),
+    ("debugger.subscribe_error", "SubscribeTrace: {} · {}"),
+    ("debugger.unsubscribe_error", "UnsubscribeTrace: {} · {}"),
+    ("debugger.breakpoint.set_error", "SetBreakpoint: {} · {}"),
+    (
+        "debugger.breakpoint.set_select_cell",
+        "SetBreakpoint: сначала выберите клетку",
+    ),
+    (
+        "debugger.breakpoint.remove_error",
+        "RemoveBreakpoint: {} · {}",
+    ),
+    (
+        "debugger.action.unexpected_reply",
+        "{}: неожиданный payload ответа",
+    ),
+    ("debugger.action.error", "{}: {} · {}"),
+    ("wizard.scope.ui_local", "локально в UI"),
+    ("wizard.scope.world", "мир"),
+    (
+        "wizard.launch_unavailable_hint",
+        "Создание мира недоступно в этой сборке; мастер сохраняет только локальное намерение UI.",
+    ),
+    ("timeline.chunks", "{}x{} чанков"),
+    (
+        "timeline.branch_meta",
+        "branch_id={} · parent={} · fork_checkpoint={} · head_checkpoint={}",
+    ),
+    ("timeline.preview_mark", " ◉ ПРОСМОТР"),
+    ("timeline.checkpoint_row", "{} тик {} · {}{}"),
+    (
+        "timeline.context_line",
+        "мир={} · ветка={} · эпоха={} · тик {} · рев {} · состояние={}",
+    ),
+    ("timeline.snapshot_line", "тик {} · рев {} · эпоха {}"),
+    ("timeline.field_total_label", "{} field_id={}"),
+    (
+        "timeline.field_total_value",
+        "raw {} Q16.16 · отображено {}",
+    ),
+    ("timeline.milestone_row", "◆ {} · тик {} · seq {}"),
+    (
+        "timeline.events.identity_value",
+        "world_epoch={} · branch_id={} · tick={} · rev={}",
+    ),
+    ("wb.checkpoints.row", "{} {} · {} · тик {} · {}"),
+    (
+        "interventions.keyboard_hint",
+        "Tab: секция · ↑/↓: поле черновика · Enter: подготовить · Esc: закрыть",
+    ),
+    (
+        "lab.sandbox_trace_showing",
+        "… показаны последние {} из {} событий трассы",
+    ),
+    ("lab.apply.review_ready", "Просмотр готов."),
+    (
+        "lab.apply.propose_unavailable",
+        "Недоступно: транспорт интервенций не подключён.",
+    ),
+    (
+        "lab.apply.approval_unavailable",
+        "Одобрения ApprovalV1 от хоста ещё нет.",
+    ),
+    (
+        "lab.apply.approval_received",
+        "Одобрение хоста получено (одноразовое, с истечением).",
+    ),
+    ("lab.apply.proposal_expires", "ИСТЕКАЕТ НА ТИКЕ"),
+    (
+        "lab.apply.proposal_verified",
+        "Квитанция ProposalReceipt хоста подтверждена · предложение {}…",
+    ),
+    (
+        "lab.apply.execute_unavailable",
+        "ExecuteInterventionV1 требует действующее одобрение хоста и остановленный хост.",
+    ),
+    (
+        "lab.apply.execute_dispatched",
+        "ExecuteInterventionV1 отправлен; ожидание InterventionApplied от хоста.",
+    ),
+    (
+        "lab.apply.applied",
+        "ПРИМЕНЕНО (подтверждено хостом) · чекпоинт до {}…",
+    ),
+    (
+        "interventions.review_ready",
+        "Просмотр готов; можно отправить propose.",
+    ),
+    (
+        "interventions.proposal_received",
+        "Квитанция предложения хоста подтверждена.",
+    ),
+    (
+        "interventions.approval_prepared",
+        "Запрос одобрения подготовлен (доверенный локальный UI).",
+    ),
+    (
+        "interventions.approval_received",
+        "Одобрение хоста получено (одноразовое, с истечением).",
+    ),
+    (
+        "interventions.execute_prepared",
+        "Запрос выполнения подготовлен.",
+    ),
+    (
+        "interventions.host_error",
+        "Хост отклонил запрос или завершил ошибкой; мир не изменён.",
+    ),
+    ("interventions.granted", "Выдача capability сохранена."),
+    ("interventions.revoked", "Отзыв сохранён."),
+    ("interventions.cap_revoked", "Capability отозвана."),
+    ("error.class.policy_denied", "ОТКАЗ ПОЛИТИКИ"),
+    ("error.class.unavailable", "НЕДОСТУПНО"),
+    ("error.class.retryable", "МОЖНО ПОВТОРИТЬ"),
+    ("error.class.terminal", "ОКОНЧАТЕЛЬНАЯ"),
+    ("a11y.pattern.solid", "сплошной"),
+    ("a11y.pattern.dashed", "пунктир"),
+    ("a11y.pattern.double", "двойной"),
+    ("a11y.pattern.dotted", "точечный"),
+    ("lab.library.title", "Геномы · отдельные черновики"),
+    ("lab.library.my_draft", "Мой черновик"),
+    ("lab.library.g0_phototroph", "Солнцеед"),
+    ("lab.library.g1_dark_response", "Светочувствительная"),
+    ("lab.library.g2_detritivore", "Детритофаг"),
+    ("lab.library.g3_sunseed", "Семечко"),
+    ("lab.library.g4_drifter", "Спираль"),
+    ("lab.library.g5_skittish", "Беглянка"),
+    ("lab.library.g6_filament", "Нить"),
+    ("lab.library.g7_rosette", "Розетка"),
+    ("lab.library.g8_recycler", "Сборщик"),
+    ("lab.library.g9_reservoir", "Запасливая"),
+    ("lab.library.g10_stalker", "Следопыт"),
+    ("lab.library.g11_ambush", "Засада"),
+    ("lab.library.g12_lancer", "Ночное копьё"),
+    ("lab.library.g13_reef", "Риф"),
+    ("lab.library.g14_tide", "Прилив"),
+    ("lab.library.g15_siphon", "Сифон"),
+    ("lab.state.editing", "РЕДАКТИРОВАНИЕ"),
+    ("lab.state.valid", "ВАЛИДЕН"),
+    ("lab.state.invalid", "НЕВАЛИДЕН"),
+    ("lab.source_line", "{} · {} · {} инструкций"),
+    ("lab.raw_unknown", "RAW/неизвестно"),
+    ("lab.showing_lines", "… показаны первые {} из {} строк"),
+    (
+        "lab.sandbox.config",
+        "только VM · топливо {} E ({} raw) · макс. шагов {} · бюджет {}/тик · кольцо трассы {} · лимит сбоев {}",
+    ),
+    ("lab.sandbox.stopped", "Остановлена"),
+    ("lab.sandbox.running_fallback", "выполняется"),
+    ("lab.sandbox.fault_fallback", "Сбой"),
+    ("lab.sandbox.fault_line", " ⚠ СБОЙ {}"),
+    (
+        "lab.sandbox.unavailable_line",
+        "{}: мир={} · action_resolution={} · live_sensors={}",
+    ),
+    (
+        "lab.apply.context_line",
+        "мир {} · эпоха {} · тик {} · рев {} · state_hash {}",
+    ),
+    ("lab.apply.cell_genome", "клетка {} · {}"),
+    (
+        "lab.apply.genome_summary",
+        "~ {} · {} · гены {} · инструкций {} · констант {}",
+    ),
+    ("lab.apply.warnings", "✓ {} · {} предупреждений"),
+    ("lab.apply.errors", "⚠ {} · {} ошибок"),
+    (
+        "lab.apply.sandbox_steps",
+        "шагов {} · остановка {} · сбоев {} · топливо {} E",
+    ),
+    ("lab.apply.applied_cell", "✓ {} · клетка {}"),
+    ("lab.apply.matter_energy", "материя {} raw · энергия {} raw"),
+    ("lab.compare.vs", "{} против {}"),
+    (
+        "lab.compare.genome_summary",
+        "гены {} · инструкций {} · констант {} · не кодирующих байт {}",
+    ),
+    ("lab.compare.meta_name", "имя"),
+    ("lab.compare.meta_promoter", "промотер"),
+    ("lab.compare.meta_priority", "приоритет"),
+    ("lab.compare.meta_cost", "стоимость"),
+    ("lab.compare.metadata", "метаданные: {}"),
+    (
+        "lab.compare.noncoding",
+        "{}: отличий {} · добавлено {} · удалено {} · длина {} → {}",
+    ),
+    (
+        "checkpoint.save.unexpected_payload",
+        "Save вернул неожиданный payload ответа: {}",
+    ),
+    (
+        "checkpoint.save.empty_reply",
+        "Save вернул пустой ответ без JobStatusV1",
+    ),
+    (
+        "checkpoint.restore.job_shape",
+        "Restore вернул JobStatusV1; эта форма хоста/протокола не несёт восстановленные branch/epoch/tick без RestoreResultV1",
+    ),
+    (
+        "checkpoint.restore.unexpected",
+        "Restore вернул неожиданный payload ответа",
+    ),
+    ("checkpoint.restore.empty", "Restore вернул пустой ответ"),
+    (
+        "checkpoint.fork.job_shape",
+        "Fork вернул JobStatusV1; эта форма хоста/протокола не несёт новую branch/epoch/tick без ForkResultV1",
+    ),
+    (
+        "checkpoint.fork.unexpected",
+        "Fork вернул неожиданный payload ответа",
+    ),
+    ("checkpoint.fork.empty", "Fork вернул пустой ответ"),
+    (
+        "checkpoint.list.unexpected",
+        "GetCheckpoints вернул неожиданный payload ответа: {}",
+    ),
+    (
+        "checkpoint.detail.unexpected",
+        "GetCheckpoint вернул неожиданный payload ответа: {}",
+    ),
+    (
+        "checkpoint.job.unexpected",
+        "GetJob вернул неожиданный payload ответа: {}",
+    ),
+    (
+        "lab.action.propose_missing_receipt",
+        "Propose не вернул ProposalReceipt",
+    ),
+    (
+        "lab.action.propose_unexpected_payload",
+        "Propose вернул неожиданный payload",
+    ),
+    (
+        "lab.action.approve_missing_approval",
+        "Approve не вернул ApprovalV1",
+    ),
+    (
+        "lab.action.approve_unexpected_payload",
+        "Approve вернул неожиданный payload",
+    ),
+    (
+        "lab.action.execute_missing_applied",
+        "Execute не вернул InterventionApplied",
+    ),
+    (
+        "lab.action.execute_unexpected_payload",
+        "Execute вернул неожиданный payload",
+    ),
+    (
+        "ai.input.unexpected_reply_payload",
+        "неожиданный payload v2-ответа для AI Activity",
+    ),
+    (
+        "interventions.unexpected_reply_payload",
+        "неожиданный payload v2-ответа для {}",
+    ),
+    ("wb.chunks", "{}x{} чанков"),
+    (
+        "palette.shortcut.inspector_right",
+        "Фокус на инспекторе · Вправо",
+    ),
+    (
+        "palette.shortcut.inspector_left",
+        "Фокус на инспекторе · Влево",
+    ),
+    (
+        "palette.shortcut.timeline_down",
+        "Фокус на таймлайне · Вниз",
+    ),
+    ("palette.shortcut.timeline_up", "Фокус на таймлайне · Вверх"),
+    ("ai.error.invalid_actor", "некорректный выбранный ID актора"),
 ];

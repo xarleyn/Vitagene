@@ -507,20 +507,20 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("onboarding.step.observe.title", "1 · Launch & observe"),
     (
         "onboarding.step.observe.body",
-        "Open genesis_phototroph.json (headless CLI today; desktop attaches to the default Genesis G0 host). Play/Pause/Step/SetSpeed only schedule real time. Select a cell for GetCell/GetGenome; observation never changes the world.",
+        "The desktop attaches to the default Genesis G0 scheduler host (or the labelled synthetic fallback). Play/Pause/Step issue real protocol commands; this step completes after a real Play, Pause or Step. SetSpeed only changes scheduling, and observation never changes the world.",
     ),
     (
         "onboarding.step.control.title",
-        "2 · Control experiment: starvation",
+        "2 · Inspect a cell (GetCell / GetGenome)",
     ),
     (
         "onboarding.step.control.body",
-        "dark_starvation.json demonstrates MaintenanceUnpaid, detritus return and a closed mass audit at the CLI. Launching a new world from this desktop shell is unavailable until a world-creation command exists; the UI shows that honestly.",
+        "Select a cell in the viewport. The inspector fetches GetCell (genome, integrity, age) and the read-only Genome Viewer loads GetGenome/DisassembleGenome. This step completes after a real GetCell or genome reply; Show me focuses the inspector.",
     ),
     ("onboarding.step.trace.title", "3 · Trace & breakpoints"),
     (
         "onboarding.step.trace.body",
-        "Open Live Debugger for the selected cell, enable Trace (Off by default), add one of the 7 cell-scoped breakpoint kinds. Breakpoints pause only at a completed tick boundary; missing v1 DTO rows are shown as Unavailable.",
+        "In the Live Debugger for the selected cell, enable a trace mode and add one of the 7 cell-scoped breakpoint kinds. This step completes when the trace subscription is confirmed and a breakpoint is set; breakpoints pause only at a completed tick boundary and missing v1 DTO rows are shown as Unavailable.",
     ),
     (
         "onboarding.step.checkpoint.title",
@@ -528,12 +528,12 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ),
     (
         "onboarding.step.checkpoint.body",
-        "Protocol v1 defines Save/Restore/Fork. Open the Checkpoints / Timeline panel (left rail C, Ctrl+Shift+K, or command palette) to save, restore and fork through the host repository; unavailable persistence is reported honestly.",
+        "Open Checkpoints (Ctrl+Shift+K, left rail or Timeline). Save a checkpoint and wait for the host to report Committed, then Fork a new branch. This step completes after Save → Committed and Fork; when the host has no checkpoint repository the step is shown as Blocked with the reason.",
     ),
     ("onboarding.step.genome_lab.title", "5 · Genome Lab"),
     (
         "onboarding.step.genome_lab.body",
-        "Genome Viewer is read-only (GetGenome/DisassembleGenome). Genome Lab (Ctrl+Shift+G) provides a local draft editor, validation report, inferred compare and isolated VM-only sandbox; live world apply stays unavailable until protocol v2 transport/host execution (VIT-65). Nothing edits a live genome from this UI.",
+        "Open Genome Lab (Ctrl+Shift+G) to edit a local draft, run validation, compare genomes and use the isolated VM-only sandbox. Apply uses the explicit v2.1 proposal → approval → execute flow; this step completes after a real validation run.",
     ),
     (
         "onboarding.step.environment.title",
@@ -541,7 +541,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ),
     (
         "onboarding.step.environment.body",
-        "God Mode environment edits and genome injection are not in wire v1 (reserved commands) and v2 intervention execution/sidecar is still pending. They stay Unavailable; there are no hidden mutation hooks.",
+        "Toggle field layers in the inspector (GetField v2.1) or review Interventions (Ctrl+Shift+I). Edits stay explicit and policy-gated; on a host without v2 query/intervention support this step is shown as Blocked with the reason.",
     ),
     // Modes
     (

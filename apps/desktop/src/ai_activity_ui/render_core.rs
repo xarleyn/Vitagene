@@ -43,15 +43,16 @@ impl VitageneDesktop {
         let mut banner = None;
         if let Some(error) = &state.error {
             let class = if error.is_core(SimErrorCode::CheckpointUnavailable) {
-                "UNAVAILABLE"
+                tr(lang, "error.class.unavailable")
             } else if error.retryable() {
-                "RETRYABLE"
+                tr(lang, "error.class.retryable")
             } else {
-                "TERMINAL"
+                tr(lang, "error.class.terminal")
             };
             banner = Some(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                "⚠ {} · {class} · {} · {}",
+                "⚠ {} · {} · {} · {}",
                 tr(lang, "ai.error"),
+                class,
                 error.code_name(),
                 sanitize_display(error.detail())
             )));

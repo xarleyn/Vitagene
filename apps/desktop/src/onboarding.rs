@@ -3,9 +3,10 @@
 //!
 //! State is owned by the UI session only. Every method here is pure UI state
 //! mutation: no bridge, host or world access is possible from this module.
+//! Steps complete only from real UI events recorded by the desktop shell;
+//! Next/Back navigate without marking anything completed.
 
-/// Steps mirror the practical onboarding route in `docs/16` §16.5, including
-/// honest mentions of features that are not wired yet.
+/// Steps mirror the practical onboarding route in `docs/16` §16.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OnboardingStep {
     LaunchObserve,
@@ -60,6 +61,92 @@ impl OnboardingStep {
     }
 }
 
+/// Real UI events that complete onboarding steps. They are recorded only
+/// after the corresponding UI action/reply actually happened (no simulated
+/// or self-reported completion).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OnboardingEvent {
+    Play,
+    Pause,
+    Step,
+    CellDetailsLoaded,
+    GenomeLoaded,
+    TraceEnabled,
+    BreakpointAdded,
+    CheckpointCommitted,
+    Forked,
+    GenomeLabValidated,
+    EnvironmentExperiment,
+}
+
+impl OnboardingEvent {
+    pub const fn bit(self) -> u32 {
+        match self {
+            OnboardingEvent::Play => 1 << 0,
+            OnboardingEvent::Pause => 1 << 1,
+            OnboardingEvent::Step => 1 << 2,
+            OnboardingEvent::CellDetailsLoaded => 1 << 3,
+            OnboardingEvent::GenomeLoaded => 1 << 4,
+            OnboardingEvent::TraceEnabled => 1 << 5,
+            OnboardingEvent::BreakpointAdded => 1 << 6,
+            OnboardingEvent::CheckpointCommitted => 1 << 7,
+            OnboardingEvent::Forked => 1 << 8,
+            OnboardingEvent::GenomeLabValidated => 1 << 9,
+            OnboardingEvent::EnvironmentExperiment => 1 << 10,
+        }
+    }
+}
+
+/// Reason a step's Show-me target is currently blocked/unavailable. The
+/// desktop computes this from honest bridge/selection state; the reason is
+/// shown to the user and never hides the missing prerequisite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OnboardingBlock {
+    NoFrame,
+    SelectCell,
+    CheckpointUnavailable,
+    V2Unavailable,
+}
+
+impl OnboardingBlock {
+    pub const fn reason_key(self) -> &'static str {
+        match self {
+            OnboardingBlock::NoFrame => "onboarding.blocked.no_frame",
+            OnboardingBlock::SelectCell => "onboarding.blocked.select_cell",
+            OnboardingBlock::CheckpointUnavailable => "onboarding.blocked.checkpoint_unavailable",
+            OnboardingBlock::V2Unavailable => "onboarding.blocked.v2_unavailable",
+        }
+    }
+}
+
+const PLAY_PAUSE_STEP: u32 =
+    OnboardingEvent::Play.bit() | OnboardingEvent::Pause.bit() | OnboardingEvent::Step.bit();
+const CELL_OR_GENOME: u32 =
+    OnboardingEvent::CellDetailsLoaded.bit() | OnboardingEvent::GenomeLoaded.bit();
+const TRACE_AND_BREAKPOINT: u32 =
+    OnboardingEvent::TraceEnabled.bit() | OnboardingEvent::BreakpointAdded.bit();
+const SAVE_AND_FORK: u32 =
+    OnboardingEvent::CheckpointCommitted.bit() | OnboardingEvent::Forked.bit();
+
+/// Requirements per step: `(mask, require_all)`.
+const STEP_REQUIREMENTS: [(u32, bool); 6] = [
+    (PLAY_PAUSE_STEP, false),
+    (CELL_OR_GENOME, false),
+    (TRACE_AND_BREAKPOINT, true),
+    (SAVE_AND_FORK, true),
+    (OnboardingEvent::GenomeLabValidated.bit(), true),
+    (OnboardingEvent::EnvironmentExperiment.bit(), true),
+];
+
+fn requirements_met(mask: u32, step: OnboardingStep) -> bool {
+    let (required, all) = STEP_REQUIREMENTS[step as usize];
+    if all {
+        mask & required == required
+    } else {
+        mask & required != 0
+    }
+}
+
 /// Onboarding session state: current step, completed flags, dismissal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnboardingState {
@@ -67,6 +154,10 @@ pub struct OnboardingState {
     pub completed: [bool; 6],
     pub dismissed: bool,
     pub finished: bool,
+    /// Transient in-session event mask used to require both trace+breakpoint
+    /// and save+fork before completing those steps. Completed flags themselves
+    /// are persisted through the UI session.
+    pub event_mask: u32,
 }
 
 impl Default for OnboardingState {
@@ -82,6 +173,7 @@ impl OnboardingState {
             completed: [false; 6],
             dismissed: false,
             finished: false,
+            event_mask: 0,
         }
     }
 
@@ -104,17 +196,12 @@ impl OnboardingState {
         !self.dismissed && !panel_collapsed
     }
 
-    /// Marks the current step completed and moves to the next step, or marks
-    /// the tour finished on the last step.
+    /// Navigation only: moves to the next step without changing completion.
     pub fn advance(&mut self) {
-        if self.current < OnboardingStep::ALL.len() {
-            self.completed[self.current] = true;
-        }
         if self.current + 1 < OnboardingStep::ALL.len() {
             self.current += 1;
-        } else {
-            self.finished = true;
         }
+        // Never mark a step completed from navigation.
     }
 
     /// Moves back one step without clearing completed flags.
@@ -135,6 +222,50 @@ impl OnboardingState {
         self.current = index;
         self.finished = false;
         true
+    }
+
+    /// Records one real UI event, sets its bit and completes any step whose
+    /// requirements are now satisfied. Returns true if completion changed.
+    pub fn record_event(&mut self, event: OnboardingEvent) -> bool {
+        self.event_mask |= event.bit();
+        let mut changed = false;
+        for (index, step) in OnboardingStep::ALL.into_iter().enumerate() {
+            if !self.completed[index] && requirements_met(self.event_mask, step) {
+                self.completed[index] = true;
+                changed = true;
+            }
+        }
+        let all_done = self.completed.iter().all(|done| *done);
+        if all_done && !self.finished {
+            self.finished = true;
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn is_completed(&self, step: OnboardingStep) -> bool {
+        self.completed[step as usize]
+    }
+
+    /// Requirement progress `(satisfied, total)` for a step, derived from real
+    /// recorded events (or the persisted completed flag).
+    pub fn requirement_progress(&self, step: OnboardingStep) -> (u8, u8) {
+        if self.is_completed(step) {
+            return (1, 1);
+        }
+        let (required, all) = STEP_REQUIREMENTS[step as usize];
+        let total = required.count_ones() as u8;
+        if all {
+            let done = (self.event_mask & required).count_ones() as u8;
+            (done, total)
+        } else {
+            let done = if self.event_mask & required != 0 {
+                1
+            } else {
+                0
+            };
+            (done, 1)
+        }
     }
 
     pub fn dismiss(&mut self) {
@@ -161,3 +292,7 @@ impl OnboardingState {
         self.completed.iter().filter(|done| **done).count()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/onboarding_tests.rs"]
+mod onboarding_tests;

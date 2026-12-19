@@ -150,7 +150,14 @@ impl VitageneDesktop {
                 ("wb.world.chunk_size", world.chunk_size.to_string()),
                 (
                     "wb.world.dimensions",
-                    format!("{}x{} chunks", world.width_chunks, world.height_chunks),
+                    tr_fmt(
+                        lang,
+                        "wb.chunks",
+                        &[
+                            &world.width_chunks.to_string(),
+                            &world.height_chunks.to_string(),
+                        ],
+                    ),
                 ),
                 ("wb.world.topology", format!("{:?}", world.topology)),
                 ("wb.world.isa", world.isa_version.to_string()),
@@ -319,13 +326,16 @@ impl VitageneDesktop {
                     window.focus(&this.focus_handle, cx);
                     this.world_browser_select_checkpoint_action(id, cx);
                 }))
-                .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
-                    "{} {} · {} · tick {} · {}",
-                    if row.is_selected { "▸" } else { "·" },
-                    row.id_short,
-                    row.branch_name,
-                    row.tick,
-                    row.status_line
+                .child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
+                    lang,
+                    "wb.checkpoints.row",
+                    &[
+                        if row.is_selected { "▸" } else { "·" },
+                        &row.id_short,
+                        &row.branch_name,
+                        &row.tick.to_string(),
+                        &row.status_line,
+                    ],
                 )))
                 .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
                     "{}: {} · {}: {} · {}",

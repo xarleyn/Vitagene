@@ -58,21 +58,47 @@ impl VitageneDesktop {
             .revision()
             .map(|rev| rev.to_string())
             .unwrap_or_else(|| "—".to_string());
-        let state_badge = match self.genome_lab.draft_state() {
-            Some(vitagene_genome_lab::DraftState::Editing) => ("✎ EDITING", AMBER, true),
-            Some(vitagene_genome_lab::DraftState::Valid) => ("✓ VALID", TEAL, false),
-            Some(vitagene_genome_lab::DraftState::Invalid) => ("⚠ INVALID", AMBER, true),
-            None => ("—", MUTED, false),
+        let (state_glyph, state_text, state_color, state_dashed) =
+            match self.genome_lab.draft_state() {
+                Some(vitagene_genome_lab::DraftState::Editing) => {
+                    ("✎", tr(lang, "lab.state.editing"), AMBER, true)
+                }
+                Some(vitagene_genome_lab::DraftState::Valid) => {
+                    ("✓", tr(lang, "lab.state.valid"), TEAL, false)
+                }
+                Some(vitagene_genome_lab::DraftState::Invalid) => {
+                    ("⚠", tr(lang, "lab.state.invalid"), AMBER, true)
+                }
+                None => ("—", "—".to_string(), MUTED, false),
+            };
+        let state_badge = (
+            format!("{state_glyph} {state_text}"),
+            state_color,
+            state_dashed,
+        );
+        let state_name = match self.genome_lab.draft_state() {
+            Some(vitagene_genome_lab::DraftState::Editing) => tr(lang, "lab.state.editing"),
+            Some(vitagene_genome_lab::DraftState::Valid) => tr(lang, "lab.state.valid"),
+            Some(vitagene_genome_lab::DraftState::Invalid) => tr(lang, "lab.state.invalid"),
+            None => "—".to_string(),
         };
         let source_line = match (self.genome_lab.base(), self.genome_lab.draft()) {
-            (Some(base), Some(draft)) => format!(
-                "{} · {} · {} instructions",
-                base.genome_ref
-                    .as_ref()
-                    .map(|genome| short_hex(&genome.digest.to_hex(), 16))
-                    .unwrap_or_else(|| short_hex(&format!("{:02X?}", &base.digest[..4]), 16)),
-                tr(lang, "lab.digest"),
-                draft.compile().map(|c| c.instruction_count()).unwrap_or(0)
+            (Some(base), Some(draft)) => tr_fmt(
+                lang,
+                "lab.source_line",
+                &[
+                    &base
+                        .genome_ref
+                        .as_ref()
+                        .map(|genome| short_hex(&genome.digest.to_hex(), 16))
+                        .unwrap_or_else(|| short_hex(&format!("{:02X?}", &base.digest[..4]), 16)),
+                    &tr(lang, "lab.digest"),
+                    &draft
+                        .compile()
+                        .map(|c| c.instruction_count())
+                        .unwrap_or(0)
+                        .to_string(),
+                ],
             ),
             _ => tr(lang, "lab.load_hint"),
         };
@@ -92,14 +118,7 @@ impl VitageneDesktop {
                     .gap_2()
                     .child(Self::metric_row(
                         tr(lang, "lab.state"),
-                        format!(
-                            "{} {}",
-                            state_badge.0,
-                            self.genome_lab
-                                .draft_state()
-                                .map(|s| s.name())
-                                .unwrap_or("—")
-                        ),
+                        format!("{} {}", state_badge.0, state_name),
                     ))
                     .child(Self::lab_badge(state_badge.0, state_badge.1, state_badge.2)),
             );
@@ -226,16 +245,16 @@ impl VitageneDesktop {
                     None
                 };
                 let mapping_text = match mapped {
-                    Some(instruction) => format!(
-                        "G{}:PC{} · 0x{:08X} · {}",
-                        instruction.gene,
-                        instruction.pc,
-                        instruction.word,
-                        instruction
+                    Some(instruction) => {
+                        let mnemonic = instruction
                             .opcode
-                            .map(|op| op.mnemonic())
-                            .unwrap_or("RAW/unknown")
-                    ),
+                            .map(|op| op.mnemonic().to_string())
+                            .unwrap_or_else(|| tr(lang, "lab.raw_unknown"));
+                        format!(
+                            "G{}:PC{} · 0x{:08X} · {mnemonic}",
+                            instruction.gene, instruction.pc, instruction.word,
+                        )
+                    }
                     None => tr(lang, "lab.no_instruction"),
                 };
                 let active = number == active_line;
@@ -257,10 +276,13 @@ impl VitageneDesktop {
             .collect::<Vec<_>>();
         editor = editor.child(div().flex().flex_col().gap_1().children(rows));
         if buffer_lines.len() > MAX_LAB_EDITOR_LINES {
-            editor = editor.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "… showing first {} of {} lines",
-                MAX_LAB_EDITOR_LINES,
-                buffer_lines.len()
+            editor = editor.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                lang,
+                "lab.showing_lines",
+                &[
+                    &MAX_LAB_EDITOR_LINES.to_string(),
+                    &buffer_lines.len().to_string(),
+                ],
             )));
         }
         body = body.child(editor);
@@ -327,7 +349,7 @@ impl VitageneDesktop {
                     div()
                         .text_xs()
                         .text_color(rgb(AMBER))
-                        .child(fault_line(fault))
+                        .child(fault_line(lang, fault))
                 })
                 .collect::<Vec<_>>();
             validation = validation.child(div().flex().flex_col().gap_1().children(rows));

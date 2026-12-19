@@ -88,9 +88,14 @@ impl VitageneDesktop {
                 .child(Self::timeline_metadata_row(
                     lang,
                     "timeline.field.snapshot",
-                    format!(
-                        "tick {} · rev {} · epoch {}",
-                        view.snapshot.tick, view.snapshot.revision, view.snapshot.world_epoch
+                    tr_fmt(
+                        lang,
+                        "timeline.snapshot_line",
+                        &[
+                            &view.snapshot.tick.to_string(),
+                            &view.snapshot.revision.to_string(),
+                            &view.snapshot.world_epoch.to_string(),
+                        ],
                     ),
                 ))
                 .child(Self::timeline_metadata_row(
@@ -142,15 +147,24 @@ impl VitageneDesktop {
                 Some(totals_vec) if !totals_vec.is_empty() => {
                     for total in totals_vec {
                         totals = totals.child(Self::metric_row(
-                            format!(
-                                "{} field_id={}",
-                                tr(lang, "timeline.analytics.field_total"),
-                                total.field_id
+                            tr_fmt(
+                                lang,
+                                "timeline.field_total_label",
+                                &[
+                                    &tr(lang, "timeline.analytics.field_total"),
+                                    &total.field_id.to_string(),
+                                ],
                             ),
-                            format!(
-                                "raw {} Q16.16 · displayed {}",
-                                total.total_q16_16,
-                                crate::timeline::format_q16_16(i64::from(total.total_q16_16), 3)
+                            tr_fmt(
+                                lang,
+                                "timeline.field_total_value",
+                                &[
+                                    &total.total_q16_16.to_string(),
+                                    &crate::timeline::format_q16_16(
+                                        i64::from(total.total_q16_16),
+                                        3,
+                                    ),
+                                ],
                             ),
                         ));
                     }
@@ -308,11 +322,14 @@ impl VitageneDesktop {
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(CYAN))
-                                .child(format!(
-                                    "◆ {} · tick {} · seq {}",
-                                    card.categories.join(" + "),
-                                    card.tick,
-                                    card.sequence
+                                .child(tr_fmt(
+                                    lang,
+                                    "timeline.milestone_row",
+                                    &[
+                                        &card.categories.join(" + "),
+                                        &card.tick.to_string(),
+                                        &card.sequence.to_string(),
+                                    ],
                                 )),
                         );
                     for reason in &card.reasons {
@@ -447,12 +464,15 @@ impl VitageneDesktop {
                 .child(Self::timeline_metadata_row(
                     lang,
                     "timeline.events.identity",
-                    format!(
-                        "world_epoch={} · branch_id={} · tick={} · rev={}",
-                        snapshot.world_epoch,
-                        snapshot.branch_id.to_hex(),
-                        snapshot.tick,
-                        snapshot.revision
+                    tr_fmt(
+                        lang,
+                        "timeline.events.identity_value",
+                        &[
+                            &snapshot.world_epoch.to_string(),
+                            &snapshot.branch_id.to_hex(),
+                            &snapshot.tick.to_string(),
+                            &snapshot.revision.to_string(),
+                        ],
                     ),
                 ))
                 .child(Self::timeline_metadata_row(

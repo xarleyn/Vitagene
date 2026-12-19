@@ -217,27 +217,39 @@ impl VitageneDesktop {
             ))
             .child(Self::metric_row(
                 tr(lang, "lab.apply_preconditions"),
-                format!(
-                    "world {}… · epoch {} · tick {} · rev {} · state_hash {}",
-                    short_hex(&preview.preconditions.world_id.to_hex(), 8),
-                    preview.preconditions.world_epoch,
-                    preview.preconditions.expected_tick,
-                    preview.preconditions.expected_revision,
-                    preview
-                        .preconditions
-                        .expected_state_hash
-                        .map(|digest| short_hex(&digest.to_hex(), 12))
-                        .unwrap_or_else(|| "Unavailable".to_string())
+                tr_fmt(
+                    lang,
+                    "lab.apply.context_line",
+                    &[
+                        &format!(
+                            "{}…",
+                            short_hex(&preview.preconditions.world_id.to_hex(), 8)
+                        ),
+                        &preview.preconditions.world_epoch.to_string(),
+                        &preview.preconditions.expected_tick.to_string(),
+                        &preview.preconditions.expected_revision.to_string(),
+                        &preview
+                            .preconditions
+                            .expected_state_hash
+                            .map(|digest| short_hex(&digest.to_hex(), 12))
+                            .unwrap_or_else(|| tr(lang, "inspector.unavailable_short")),
+                    ],
                 ),
             ));
             match &preview.intervention {
                 vitagene_protocol::sim_v2::InterventionKindV1::ReplaceGenomeResetVm(params) => {
                     review = review.child(Self::metric_row(
                         tr(lang, "lab.apply_expected_cell"),
-                        format!(
-                            "cell {} · {}…",
-                            params.cell_id,
-                            short_hex(&params.expected_current_genome.digest.to_hex(), 16)
+                        tr_fmt(
+                            lang,
+                            "lab.apply.cell_genome",
+                            &[
+                                &params.cell_id.to_string(),
+                                &format!(
+                                    "{}…",
+                                    short_hex(&params.expected_current_genome.digest.to_hex(), 16)
+                                ),
+                            ],
                         ),
                     ));
                 }
@@ -261,31 +273,40 @@ impl VitageneDesktop {
                 Some(report) if report.is_identical() => {
                     format!("✓ {} (0)", tr(lang, "lab.compare_identical"))
                 }
-                Some(report) => format!(
-                    "~ {} · {} · genes {} · instr {} · const {}",
-                    tr(lang, "lab.compare_changed"),
-                    tr_fmt(
-                        lang,
-                        "lab.compare_distance",
-                        &[&report.summary.distance.total_feature_changes().to_string()]
-                    ),
-                    report.summary.gene_diffs,
-                    report.summary.instruction_diffs,
-                    report.summary.constant_diffs
+                Some(report) => tr_fmt(
+                    lang,
+                    "lab.apply.genome_summary",
+                    &[
+                        &tr(lang, "lab.compare_changed"),
+                        &tr_fmt(
+                            lang,
+                            "lab.compare_distance",
+                            &[&report.summary.distance.total_feature_changes().to_string()],
+                        ),
+                        &report.summary.gene_diffs.to_string(),
+                        &report.summary.instruction_diffs.to_string(),
+                        &report.summary.constant_diffs.to_string(),
+                    ],
                 ),
                 None => "—".to_string(),
             };
             review = review.child(Self::metric_row(tr(lang, "lab.apply_diff"), diff_text));
             let validation_text = match self.genome_lab.validation_view() {
-                Some(view) if view.valid => format!(
-                    "✓ {} · {} warnings",
-                    tr(lang, "lab.validation_valid"),
-                    view.warnings.len()
+                Some(view) if view.valid => tr_fmt(
+                    lang,
+                    "lab.apply.warnings",
+                    &[
+                        &tr(lang, "lab.validation_valid"),
+                        &view.warnings.len().to_string(),
+                    ],
                 ),
-                Some(view) => format!(
-                    "⚠ {} · {} errors",
-                    tr(lang, "lab.validation_invalid"),
-                    view.errors.len()
+                Some(view) => tr_fmt(
+                    lang,
+                    "lab.apply.errors",
+                    &[
+                        &tr(lang, "lab.validation_invalid"),
+                        &view.errors.len().to_string(),
+                    ],
                 ),
                 None => tr(lang, "lab.validation_not_run"),
             };
@@ -299,15 +320,18 @@ impl VitageneDesktop {
                     .last_snapshot
                     .as_ref()
                     .map(|snapshot| {
-                        format!(
-                            "steps {} · stop {} · faults {} · fuel {} E",
-                            snapshot.steps_taken,
-                            snapshot
-                                .stop_reason
-                                .map(SandboxStopReason::name)
-                                .unwrap_or("running"),
-                            snapshot.state.faults,
-                            format_raw_energy(snapshot.fuel_raw)
+                        tr_fmt(
+                            lang,
+                            "lab.apply.sandbox_steps",
+                            &[
+                                &snapshot.steps_taken.to_string(),
+                                &snapshot
+                                    .stop_reason
+                                    .map(|reason| reason.name().to_string())
+                                    .unwrap_or_else(|| tr(lang, "lab.sandbox.running_fallback")),
+                                &snapshot.state.faults.to_string(),
+                                &format_raw_energy(snapshot.fuel_raw),
+                            ],
                         )
                     })
                     .unwrap_or_else(|| tr(lang, "lab.apply_sandbox_not_run"))
@@ -457,14 +481,17 @@ impl VitageneDesktop {
             } else {
                 "lab.apply.applied"
             };
-            format!(
-                "✓ {} · cell {}",
-                tr_fmt(
-                    lang,
-                    key,
-                    &[&short_hex(&applied.checkpoint_before.to_hex(), 12)]
-                ),
-                outcome_cell_id(&applied.outcome)
+            tr_fmt(
+                lang,
+                "lab.apply.applied_cell",
+                &[
+                    &tr_fmt(
+                        lang,
+                        key,
+                        &[&short_hex(&applied.checkpoint_before.to_hex(), 12)],
+                    ),
+                    &outcome_cell_id(&applied.outcome).to_string(),
+                ],
             )
         } else if execute_in_flight {
             format!("◇ {}", tr(lang, "lab.apply.execute_dispatched"))
@@ -513,9 +540,13 @@ impl VitageneDesktop {
                 ))
                 .child(Self::metric_row(
                     tr(lang, "interventions.applied_delta"),
-                    format!(
-                        "matter {} raw · energy {} raw",
-                        applied.external_delta.matter_raw, applied.external_delta.energy_raw
+                    tr_fmt(
+                        lang,
+                        "lab.apply.matter_energy",
+                        &[
+                            &applied.external_delta.matter_raw.to_string(),
+                            &applied.external_delta.energy_raw.to_string(),
+                        ],
                     ),
                 ));
         }

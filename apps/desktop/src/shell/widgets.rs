@@ -1,6 +1,36 @@
 #[allow(unused_imports)]
 use crate::*;
 
+/// Small tooltip view used by GPUI's hover tooltip builder for buttons,
+/// palette rows and ISA opcode rows. Text is already localized at call time.
+struct TooltipView {
+    text: SharedString,
+}
+
+impl Render for TooltipView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .max_w(px(420.0))
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(PANEL_ALT))
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(self.text.clone())
+    }
+}
+
+pub(crate) fn attach_tooltip(
+    element: Stateful<Div>,
+    text: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let text = text.into();
+    element.tooltip(move |_window, cx| cx.new(|_| TooltipView { text: text.clone() }).into())
+}
+
 impl VitageneDesktop {
     // ----------------------------------------------------------------------
     // Reusable UI pieces
@@ -15,7 +45,9 @@ impl VitageneDesktop {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut VitageneDesktop, &mut Window, &mut Context<VitageneDesktop>) + 'static,
     ) -> Stateful<Div> {
-        div()
+        let label: SharedString = label.into();
+        let tooltip = label.clone();
+        let button = div()
             .id(id)
             .flex()
             .items_center()
@@ -35,7 +67,8 @@ impl VitageneDesktop {
                 window.focus(&this.focus_handle, cx);
                 on_click(this, window, cx);
             }))
-            .child(label.into())
+            .child(label);
+        attach_tooltip(button, tooltip)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -47,7 +80,22 @@ impl VitageneDesktop {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut VitageneDesktop, &mut Window, &mut Context<VitageneDesktop>) + 'static,
     ) -> Stateful<Div> {
-        div()
+        let label: SharedString = label.into();
+        let tooltip = label.clone();
+        Self::compact_button_with_hint(id, label, tooltip, active, accent, cx, on_click)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compact_button_with_hint(
+        id: &'static str,
+        label: impl Into<SharedString>,
+        hint: impl Into<SharedString>,
+        active: bool,
+        accent: u32,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut VitageneDesktop, &mut Window, &mut Context<VitageneDesktop>) + 'static,
+    ) -> Stateful<Div> {
+        let button = div()
             .id(id)
             .flex()
             .items_center()
@@ -66,7 +114,8 @@ impl VitageneDesktop {
                 window.focus(&this.focus_handle, cx);
                 on_click(this, window, cx);
             }))
-            .child(label.into())
+            .child(label.into());
+        attach_tooltip(button, hint)
     }
 
     pub(crate) fn metric_row(
@@ -165,10 +214,30 @@ impl VitageneDesktop {
             .bg(rgba(0x060C14E6))
     }
 
+    pub(crate) fn status_state_label(lang: Language, status: &BridgeStatus) -> String {
+        if status.pending.pausing {
+            tr(lang, "status.pending.pausing")
+        } else if status.pending.starting {
+            tr(lang, "status.pending.starting")
+        } else if status.pending.stepping {
+            tr(lang, "status.pending.stepping")
+        } else if status.pending.resyncing {
+            tr(lang, "status.pending.resyncing")
+        } else {
+            tr(lang, cue_for_sim_state(status.state).label_key)
+        }
+    }
+
     /// Visual status cue duplicated by glyph, text and border style so state is
-    /// never communicated by color alone (docs/06 §6.6, T17).
+    /// never communicated by color alone (docs/06 §6.6, T17). Legacy EN entry
+    /// kept for existing headless tests; UI uses `state_visual_for(lang, ..)`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn state_visual(status: &BridgeStatus) -> StateVisual {
-        let label = status.state_label();
+        Self::state_visual_for(Language::En, status)
+    }
+
+    pub(crate) fn state_visual_for(lang: Language, status: &BridgeStatus) -> StateVisual {
+        let label = Self::status_state_label(lang, status);
         if status.pending_any() {
             return StateVisual {
                 label,
@@ -192,11 +261,16 @@ impl VitageneDesktop {
 
     /// Source badge with an explicit glyph and label; synthetic fallback also
     /// uses a dashed border instead of amber color alone.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn source_visual(status: &BridgeStatus) -> SourceVisual {
+        Self::source_visual_for(Language::En, status)
+    }
+
+    pub(crate) fn source_visual_for(lang: Language, status: &BridgeStatus) -> SourceVisual {
         if Self::is_synthetic_source(status) {
             SourceVisual {
                 glyph: "◇",
-                text: "SYNTHETIC DEMO · NOT SIM CORE".to_string(),
+                text: tr(lang, "status.source.synthetic"),
                 color: AMBER,
                 border: 0x4A3A1A,
                 bg: 0x1A1408,
@@ -205,7 +279,7 @@ impl VitageneDesktop {
         } else {
             SourceVisual {
                 glyph: "◆",
-                text: format!("{} · LIVE", status.source_label),
+                text: tr_fmt(lang, "status.source.live", &[status.source_label]),
                 color: TEAL,
                 border: 0x1C4A3A,
                 bg: 0x0A1A16,
@@ -214,55 +288,67 @@ impl VitageneDesktop {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn selection_visual(current_present: bool, stale: bool) -> SelectionVisual {
+        Self::selection_visual_for(Language::En, current_present, stale)
+    }
+
+    pub(crate) fn selection_visual_for(
+        lang: Language,
+        current_present: bool,
+        stale: bool,
+    ) -> SelectionVisual {
         if !current_present {
             SelectionVisual {
                 glyph: "✖",
-                label: "DEAD / NOT IN CURRENT FRAME",
+                label: tr(lang, "status.selection.dead"),
                 color: AMBER,
                 dashed: true,
             }
         } else if stale {
             SelectionVisual {
                 glyph: "◐",
-                label: "STALE SNAPSHOT · showing selection data",
+                label: tr(lang, "status.selection.stale"),
                 color: AMBER,
                 dashed: true,
             }
         } else {
             SelectionVisual {
                 glyph: "✓",
-                label: "LIVE · current frame",
+                label: tr(lang, "status.selection.live"),
                 color: TEAL,
                 dashed: false,
             }
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn bridge_error_notice(status: &BridgeStatus) -> Option<String> {
+        Self::bridge_error_notice_for(Language::En, status)
+    }
+
+    pub(crate) fn bridge_error_notice_for(lang: Language, status: &BridgeStatus) -> Option<String> {
         if let Some(error) = &status.last_error {
             let retry = if error.retryable {
-                "retryable"
+                tr(lang, "status.error.retryable")
             } else {
-                "non-retryable"
+                tr(lang, "status.error.non_retryable")
             };
-            return Some(format!(
-                "⚠ ERROR · {} · {} · {retry}",
-                error.code.name(),
-                i18n::sanitize_display(&error.detail)
+            return Some(tr_fmt(
+                lang,
+                "status.bridge.error",
+                &[
+                    error.code.name(),
+                    &i18n::sanitize_display(&error.detail),
+                    &retry,
+                ],
             ));
         }
         if status.worker_stopped {
-            return Some(
-                "⚠ NO CONNECTION · SimBridge worker stopped · last valid frame stays visible"
-                    .to_string(),
-            );
+            return Some(tr(lang, "status.bridge.no_connection"));
         }
         if status.state == SimState::Error {
-            return Some(
-                "⚠ ERROR · simulation entered error state · last valid frame stays visible"
-                    .to_string(),
-            );
+            return Some(tr(lang, "status.bridge.error_state"));
         }
         None
     }

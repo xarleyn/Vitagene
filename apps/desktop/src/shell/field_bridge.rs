@@ -7,6 +7,7 @@ impl VitageneDesktop {
     // ----------------------------------------------------------------------
 
     pub(crate) fn poll_bridge(&mut self, now: Instant) {
+        let lang = self.ui.language;
         if gap_banner_expired(self.gap_banner_at, now) {
             self.gap_banner = None;
             self.gap_banner_at = None;
@@ -23,9 +24,13 @@ impl VitageneDesktop {
             match notice {
                 BridgeNotice::FrameGap(gap) => {
                     self.set_gap_banner(
-                        format!(
-                            "FRAME GAP · frames {}..{} skipped · α snapped to 1",
-                            gap.last_frame_id, gap.next_available_frame_id
+                        tr_fmt(
+                            lang,
+                            "field.gap.frame",
+                            &[
+                                &gap.last_frame_id.to_string(),
+                                &gap.next_available_frame_id.to_string(),
+                            ],
                         ),
                         now,
                     );
@@ -35,9 +40,10 @@ impl VitageneDesktop {
                     reason, frame_id, ..
                 } => {
                     self.set_gap_banner(
-                        format!(
-                            "STALE FRAME #{frame_id} DROPPED · {} · keyframe requested",
-                            reason.label()
+                        tr_fmt(
+                            lang,
+                            "field.gap.stale",
+                            &[&frame_id.to_string(), reason.label()],
                         ),
                         now,
                     );
@@ -45,13 +51,16 @@ impl VitageneDesktop {
                 }
                 BridgeNotice::InvalidFrame { frame_id, detail } => {
                     self.set_gap_banner(
-                        format!("INVALID FRAME #{frame_id} DROPPED · {detail}"),
+                        tr_fmt(lang, "field.gap.invalid", &[&frame_id.to_string(), &detail]),
                         now,
                     );
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::Resync { reason, count } => {
-                    self.set_gap_banner(format!("RESYNC #{count} · {reason}"), now);
+                    self.set_gap_banner(
+                        tr_fmt(lang, "field.gap.resync", &[&count.to_string(), &reason]),
+                        now,
+                    );
                     self.frames.snap_for_resync();
                 }
                 BridgeNotice::CommandError(_) | BridgeNotice::SourceError(_) => {
@@ -127,7 +136,11 @@ impl VitageneDesktop {
             let range = match field_tile_range_for_world(DESKTOP_LIVING_WORLD_CELLS, field_id, 0) {
                 Ok(range) => range,
                 Err(error) => {
-                    self.field_layers.last_error = Some(format!("GetField {field_id}: {error}"));
+                    self.field_layers.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "field.bridge.range_error",
+                        &[&field_id.to_string(), &error],
+                    ));
                     self.field_layers.mark_requested(field_id, key);
                     continue;
                 }
@@ -143,10 +156,10 @@ impl VitageneDesktop {
                     self.field_layers.mark_requested(field_id, key);
                 }
                 Err(error) => {
-                    self.field_layers.last_error = Some(format!(
-                        "GetField {field_id}: {} — {}",
-                        error.code_name(),
-                        error.detail()
+                    self.field_layers.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "field.bridge.error",
+                        &[&field_id.to_string(), &error.code_name(), error.detail()],
                     ));
                     self.field_layers.mark_requested(field_id, key);
                 }
@@ -161,15 +174,22 @@ impl VitageneDesktop {
         match reply.result {
             Ok(V2BridgeResult::FieldTiles(result)) => {
                 if result.field_id != field_id || result.layer != 0 {
-                    self.field_layers.last_error = Some(format!(
-                        "GetField {field_id}: reply field/layer mismatch ({}/{})",
-                        result.field_id, result.layer
+                    self.field_layers.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "field.bridge.mismatch",
+                        &[
+                            &field_id.to_string(),
+                            &result.field_id.to_string(),
+                            &result.layer.to_string(),
+                        ],
                     ));
                     return;
                 }
                 if result.next_cursor.is_some() {
-                    self.field_layers.last_error = Some(format!(
-                        "GetField {field_id}: incomplete tiles (next_cursor present)"
+                    self.field_layers.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "field.bridge.incomplete",
+                        &[&field_id.to_string()],
                     ));
                     return;
                 }
@@ -181,14 +201,20 @@ impl VitageneDesktop {
                         }
                     }
                     None => {
-                        self.field_layers.last_error =
-                            Some(format!("GetField {field_id}: empty or invalid field tiles"));
+                        self.field_layers.last_error = Some(tr_fmt(
+                            self.ui.language,
+                            "field.bridge.empty",
+                            &[&field_id.to_string()],
+                        ));
                     }
                 }
             }
             Ok(_) => {
-                self.field_layers.last_error =
-                    Some(format!("GetField {field_id}: unexpected reply kind"));
+                self.field_layers.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "field.bridge.unexpected",
+                    &[&field_id.to_string()],
+                ));
             }
             Err(error) => {
                 let transient = error.is_core(SimErrorCode::StaleSnapshot)
@@ -201,10 +227,10 @@ impl VitageneDesktop {
                     self.field_layers.last_requested.remove(&field_id);
                     self.field_layers.last_error = None;
                 } else {
-                    self.field_layers.last_error = Some(format!(
-                        "GetField {field_id}: {} — {}",
-                        error.code_name(),
-                        error.detail()
+                    self.field_layers.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "field.bridge.error",
+                        &[&field_id.to_string(), &error.code_name(), error.detail()],
                     ));
                 }
             }
@@ -215,6 +241,7 @@ impl VitageneDesktop {
         if self.field_layers.toggle(field_id) {
             self.frames
                 .set_field_layers(self.field_layers.selected_layers());
+            self.record_onboarding_event(OnboardingEvent::EnvironmentExperiment);
             self.poll_requested = true;
         }
         cx.notify();
@@ -240,10 +267,15 @@ impl VitageneDesktop {
             // A first-ever delivery skipping startup frames (last_frame_id == 0)
             // snaps silently; gaps relative to displayed history raise a banner.
             if !(self.frames.current_frame.is_none() && gap_event.last_frame_id == 0) {
+                let lang = self.ui.language;
                 self.set_gap_banner(
-                    format!(
-                        "FRAME GAP · frames {}..{} skipped · α snapped to 1",
-                        gap_event.last_frame_id, gap_event.next_available_frame_id
+                    tr_fmt(
+                        lang,
+                        "field.gap.frame",
+                        &[
+                            &gap_event.last_frame_id.to_string(),
+                            &gap_event.next_available_frame_id.to_string(),
+                        ],
                     ),
                     now,
                 );

@@ -94,6 +94,7 @@ impl VitageneDesktop {
                     self.last_cell_query_error = None;
                     self.pending_cell_query_retry = None;
                     self.cell_query_attempt = 0;
+                    self.record_onboarding_event(OnboardingEvent::CellDetailsLoaded);
                 }
             }
             Ok(_) => {}

@@ -283,12 +283,15 @@ impl VitageneDesktop {
             if let Some(view) = self.debugger_v2.vm_for_cell(cell_id) {
                 body = body.child(Self::metric_row(
                     tr(lang, "debugger.v2.snapshot"),
-                    format!(
-                        "cell {} · tick {} · rev {} · epoch {}",
-                        view.cell_id,
-                        view.snapshot.tick,
-                        view.snapshot.revision,
-                        view.snapshot.world_epoch
+                    tr_fmt(
+                        lang,
+                        "debugger.v2.snapshot_line",
+                        &[
+                            &view.cell_id.to_string(),
+                            &view.snapshot.tick.to_string(),
+                            &view.snapshot.revision.to_string(),
+                            &view.snapshot.world_epoch.to_string(),
+                        ],
                     ),
                 ));
                 body = body
@@ -517,8 +520,10 @@ impl VitageneDesktop {
                     );
                 }
                 if genes > MAX_GENE_STATE_ROWS_SHOWN {
-                    body = body.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "showing first {MAX_GENE_STATE_ROWS_SHOWN} of {genes} genes"
+                    body = body.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                        lang,
+                        "debugger.v2.showing_genes",
+                        &[&MAX_GENE_STATE_ROWS_SHOWN.to_string(), &genes.to_string()],
                     )));
                 }
             }

@@ -109,8 +109,7 @@ impl VitageneDesktop {
             return;
         }
         if key == "f1" {
-            self.ui.onboarding.toggle();
-            cx.notify();
+            self.toggle_help(cx);
             cx.stop_propagation();
             return;
         }
@@ -220,6 +219,27 @@ impl VitageneDesktop {
                 Overlay::AiActivity => {
                     self.ai_activity_handle_key(event, cx);
                 }
+                Overlay::Help => match key {
+                    "escape" => self.close_overlay(cx),
+                    "up" => {
+                        self.ui.help.select_prev();
+                        cx.notify();
+                    }
+                    "down" => {
+                        self.ui.help.select_next();
+                        cx.notify();
+                    }
+                    "home" => {
+                        self.ui.help.select_first();
+                        cx.notify();
+                    }
+                    "end" => {
+                        self.ui.help.select_last();
+                        cx.notify();
+                    }
+                    "g" => self.help_jump_to_genome_viewer(cx),
+                    _ => {}
+                },
                 Overlay::None => {}
             }
             cx.stop_propagation();

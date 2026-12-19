@@ -9,8 +9,8 @@ impl VitageneDesktop {
     pub(crate) fn top_bar(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.ui.language;
         let status = &hud.status;
-        let state_visual = Self::state_visual(status);
-        let source_visual = Self::source_visual(status);
+        let state_visual = Self::state_visual_for(lang, status);
+        let source_visual = Self::source_visual_for(lang, status);
         let mode = self
             .ui
             .session_intent
@@ -123,38 +123,52 @@ impl VitageneDesktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(Self::compact_button(
+                    .child(Self::compact_button_with_hint(
                         "open-world-wizard",
                         tr(lang, "btn.new_world"),
+                        tooltips::button_tooltip(lang, "open-world-wizard"),
                         false,
                         CYAN,
                         cx,
                         |this, _window, cx| this.open_world_wizard(cx),
                     ))
-                    .child(Self::compact_button(
+                    .child(Self::compact_button_with_hint(
                         "open-command-palette",
                         tr(lang, "btn.palette"),
+                        tooltips::button_tooltip(lang, "open-command-palette"),
                         false,
                         CYAN,
                         cx,
                         |this, _window, cx| this.toggle_command_palette(cx),
                     ))
-                    .child(Self::compact_button(
+                    .child(Self::compact_button_with_hint(
                         "open-settings",
                         tr(lang, "btn.settings"),
+                        tooltips::button_tooltip(lang, "open-settings"),
                         self.ui.overlay == Overlay::Settings,
                         CYAN,
                         cx,
                         |this, _window, cx| this.open_settings(cx),
                     ))
-                    .child(Self::compact_button(
+                    .child(Self::compact_button_with_hint(
+                        "open-help",
+                        tr(lang, "btn.help"),
+                        tooltips::button_tooltip(lang, "open-help"),
+                        self.ui.overlay == Overlay::Help,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.toggle_help(cx),
+                    ))
+                    .child(Self::compact_button_with_hint(
                         "toggle-onboarding",
                         tr(lang, "btn.guide"),
+                        tooltips::button_tooltip(lang, "toggle-onboarding"),
                         !self.ui.onboarding.dismissed,
                         CYAN,
                         cx,
                         |this, _window, cx| {
                             this.ui.onboarding.toggle();
+                            this.sync_ui_session_file();
                             cx.notify();
                         },
                     ))
@@ -422,7 +436,7 @@ impl VitageneDesktop {
         let far = fmt_count(hud.far);
 
         let synthetic = Self::is_synthetic_source(&hud.status);
-        let source_visual = Self::source_visual(&hud.status);
+        let source_visual = Self::source_visual_for(lang, &hud.status);
         let source_line = if synthetic {
             format!(
                 "{} {}",
@@ -483,7 +497,7 @@ impl VitageneDesktop {
         {
             top_left = top_left.child(self.ecology_panel(cx));
         }
-        if let Some(error) = Self::bridge_error_notice(&hud.status) {
+        if let Some(error) = Self::bridge_error_notice_for(lang, &hud.status) {
             top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
         }
         if hud.has_frame && hud.total_cells == 0 {
@@ -522,16 +536,26 @@ impl VitageneDesktop {
                 tr(lang, "viewport.zoom"),
                 hud.zoom
             )))
-            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "{} {visible} · LOD N {near} / M {mid} / F {far}",
-                tr(lang, "viewport.visible")
+            .child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                lang,
+                "viewport.visible_lod",
+                &[
+                    &tr(lang, "viewport.visible"),
+                    &visible.to_string(),
+                    &near.to_string(),
+                    &mid.to_string(),
+                    &far.to_string(),
+                ],
             )))
-            .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
-                "{} {} {} · palette v{}",
-                tr(lang, "viewport.visual"),
-                hud.color_mode.glyph(),
-                tr(lang, visual_mode_key(hud.color_mode)),
-                CELL_PALETTE_VERSION
+            .child(div().text_xs().text_color(rgb(CYAN)).child(tr_fmt(
+                lang,
+                "viewport.visual_palette",
+                &[
+                    &tr(lang, "viewport.visual"),
+                    hud.color_mode.glyph(),
+                    &tr(lang, visual_mode_key(hud.color_mode)),
+                    &CELL_PALETTE_VERSION.to_string(),
+                ],
             )))
             .child(
                 div()

@@ -34,13 +34,13 @@ impl VitageneDesktop {
         }
         if let Some(error) = &state.error {
             let class = if error.is_policy_denied() {
-                "POLICY DENIED"
+                tr(lang, "error.class.policy_denied")
             } else if error.is_core(SimErrorCode::CheckpointUnavailable) {
-                "UNAVAILABLE"
+                tr(lang, "error.class.unavailable")
             } else if error.retryable() {
-                "RETRYABLE"
+                tr(lang, "error.class.retryable")
             } else {
-                "TERMINAL"
+                tr(lang, "error.class.terminal")
             };
             body = body.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
                 "⚠ {} · {class} · {} · {}",
@@ -83,7 +83,7 @@ impl VitageneDesktop {
             div()
                 .text_xs()
                 .text_color(rgb(MUTED))
-                .child("Tab: focus section · ↑/↓: draft field · Enter: prepare · Esc: close"),
+                .child(tr(lang, "interventions.keyboard_hint")),
         );
 
         let card = div()

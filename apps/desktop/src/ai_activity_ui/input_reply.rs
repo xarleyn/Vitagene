@@ -1,18 +1,21 @@
 #[allow(unused_imports)]
 use super::*;
 
+fn ai_unexpected_v2(lang: Language) -> V2BridgeError {
+    V2BridgeError::Sim(SimErrorV1 {
+        code: SimErrorCode::Internal,
+        retryable: false,
+        detail: tr(lang, "ai.input.unexpected_reply_payload"),
+    })
+}
+
 impl VitageneDesktop {
     pub(crate) fn ai_activity_on_reply(&mut self, reply: V2Reply, _now: Instant) {
         let Some(pending) = self.ai_activity.take_pending(reply.request_id) else {
             return;
         };
-        let unexpected = || {
-            V2BridgeError::Sim(vitagene_protocol::sim::SimErrorV1 {
-                code: SimErrorCode::Internal,
-                retryable: false,
-                detail: "unexpected v2 reply payload for AI Activity".to_owned(),
-            })
-        };
+        let lang = self.ui.language;
+        let unexpected = || ai_unexpected_v2(lang);
         match pending {
             AiActivityPending::LoadProvenance => {
                 let mapped = match reply.result {

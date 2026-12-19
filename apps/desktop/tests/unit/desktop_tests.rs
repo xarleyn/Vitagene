@@ -942,11 +942,22 @@ fn world_rect_constant_is_still_valid_for_empty_frame_bounds() {
 #[test]
 fn genome_viewer_and_live_debugger_state_are_headless_and_honest() {
     assert!(DEBUGGER_UNAVAILABLE_ROWS.len() >= 4);
-    for (label, value) in DEBUGGER_UNAVAILABLE_ROWS {
-        assert_eq!(*value, "Unavailable in v1");
-        assert!(label.to_ascii_lowercase().contains("unavailable") || !label.is_empty());
+    for (label_key, value_key) in DEBUGGER_UNAVAILABLE_ROWS {
+        for language in Language::ALL {
+            let value = tr(language, value_key);
+            let label = tr(language, label_key);
+            assert!(!value.contains("⟦missing:"));
+            assert!(!value.contains("⟦EN fallback:"));
+            assert!(!label.contains("⟦missing:"));
+            assert!(!label.contains("⟦EN fallback:"));
+            assert!(!label.is_empty());
+        }
+        assert_eq!(tr(Language::En, value_key), "Unavailable in v1");
     }
-    let labels: Vec<&str> = DEBUGGER_UNAVAILABLE_ROWS.iter().map(|(l, _)| *l).collect();
+    let labels: Vec<String> = DEBUGGER_UNAVAILABLE_ROWS
+        .iter()
+        .map(|(label_key, _)| tr(Language::En, label_key))
+        .collect();
     assert!(labels.iter().any(|l| l.contains("GetCellVm")));
     assert!(labels.iter().any(|l| l.contains("Sensors")));
     assert!(labels.iter().any(|l| l.contains("ActionResolution")));

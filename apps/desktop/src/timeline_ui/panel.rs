@@ -123,7 +123,14 @@ impl VitageneDesktop {
                 .child(Self::timeline_metadata_row(
                     lang,
                     "timeline.timeline.dimensions",
-                    format!("{}x{} chunks", world.width_chunks, world.height_chunks),
+                    tr_fmt(
+                        lang,
+                        "timeline.chunks",
+                        &[
+                            &world.width_chunks.to_string(),
+                            &world.height_chunks.to_string(),
+                        ],
+                    ),
                 ))
                 .child(Self::timeline_metadata_row(
                     lang,
@@ -198,22 +205,27 @@ impl VitageneDesktop {
                             current,
                             forked
                         )))
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                            "branch_id={}… · parent={} · fork_checkpoint={} · head_checkpoint={}",
-                            short_hex(&branch.branch_id.to_hex(), 12),
-                            branch
-                                .parent_branch_id
-                                .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
-                                .unwrap_or_else(|| tr(lang, "timeline.none")),
-                            branch
-                                .fork_checkpoint_id
-                                .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
-                                .unwrap_or_else(|| tr(lang, "timeline.none")),
-                            branch
-                                .head_checkpoint_id
-                                .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
-                                .unwrap_or_else(|| tr(lang, "timeline.none")),
-                        )))
+                        .child(
+                            div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                                lang,
+                                "timeline.branch_meta",
+                                &[
+                                    &format!("{}…", short_hex(&branch.branch_id.to_hex(), 12)),
+                                    &branch
+                                        .parent_branch_id
+                                        .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
+                                        .unwrap_or_else(|| tr(lang, "timeline.none")),
+                                    &branch
+                                        .fork_checkpoint_id
+                                        .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
+                                        .unwrap_or_else(|| tr(lang, "timeline.none")),
+                                    &branch
+                                        .head_checkpoint_id
+                                        .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
+                                        .unwrap_or_else(|| tr(lang, "timeline.none")),
+                                ],
+                            )),
+                        )
                 })
                 .collect::<Vec<_>>();
             let mut branches_box =
@@ -308,7 +320,11 @@ impl VitageneDesktop {
                         format!("{}…", short_hex(&summary.checkpoint_id.to_hex(), 16))
                     });
                 let glyph = if selected { "▸" } else { "·" };
-                let inspect_mark = if inspect_selected { " ◉ PREVIEW" } else { "" };
+                let inspect_mark = if inspect_selected {
+                    tr(lang, "timeline.preview_mark")
+                } else {
+                    String::new()
+                };
                 let id = summary.checkpoint_id;
                 div()
                     .id(SharedString::from(format!(
@@ -330,9 +346,10 @@ impl VitageneDesktop {
                         window.focus(&this.focus_handle, cx);
                         this.timeline_select_checkpoint_action(id, cx);
                     }))
-                    .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
-                        "{glyph} tick {} · {}{}",
-                        summary.tick, label, inspect_mark
+                    .child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
+                        lang,
+                        "timeline.checkpoint_row",
+                        &[glyph, &summary.tick.to_string(), &label, &inspect_mark],
                     )))
                     .child(div().text_xs().text_color(rgb(AMBER)).child(format!(
                         "{} · {}",
@@ -555,23 +572,26 @@ impl VitageneDesktop {
         let lang = self.ui.language;
         let state = &self.timeline;
         let status = self.bridge.status();
-        let context_line = format!(
-            "world={} · branch={} · epoch={} · tick {} · rev {} · state={}",
-            state
-                .active_world
-                .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
-                .unwrap_or_else(|| "—".to_owned()),
-            state
-                .active_branch
-                .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
-                .unwrap_or_else(|| "—".to_owned()),
-            state
-                .active_epoch
-                .map(|epoch| epoch.to_string())
-                .unwrap_or_else(|| "—".to_owned()),
-            status.tick,
-            status.revision,
-            status.state_label(),
+        let context_line = tr_fmt(
+            lang,
+            "timeline.context_line",
+            &[
+                &state
+                    .active_world
+                    .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
+                    .unwrap_or_else(|| "—".to_owned()),
+                &state
+                    .active_branch
+                    .map(|id| format!("{}…", short_hex(&id.to_hex(), 12)))
+                    .unwrap_or_else(|| "—".to_owned()),
+                &state
+                    .active_epoch
+                    .map(|epoch| epoch.to_string())
+                    .unwrap_or_else(|| "—".to_owned()),
+                &status.tick.to_string(),
+                &status.revision.to_string(),
+                &Self::status_state_label(lang, &status),
+            ],
         );
         let tabs = TimelineTab::ALL
             .into_iter()

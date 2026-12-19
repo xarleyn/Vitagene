@@ -4,6 +4,7 @@ mod chrome_top;
 mod construct;
 mod field_bridge;
 mod genome_debugger;
+mod help;
 mod hud;
 mod inspector;
 mod inspector_chrome;
@@ -13,6 +14,7 @@ mod keyboard;
 mod minimap;
 mod mouse;
 mod navigation;
+mod onboarding;
 mod overlays_palette;
 mod overlays_settings;
 mod overlays_wizard;
@@ -34,6 +36,8 @@ use field_bridge::*;
 #[allow(unused_imports)]
 use genome_debugger::*;
 #[allow(unused_imports)]
+pub(crate) use help::*;
+#[allow(unused_imports)]
 use hud::*;
 #[allow(unused_imports)]
 use inspector::*;
@@ -51,6 +55,8 @@ pub(crate) use minimap::*;
 use mouse::*;
 #[allow(unused_imports)]
 pub(crate) use navigation::*;
+#[allow(unused_imports)]
+use onboarding::*;
 #[allow(unused_imports)]
 use overlays_palette::*;
 #[allow(unused_imports)]
@@ -71,5 +77,7 @@ use render::*;
 use selection::*;
 #[allow(unused_imports)]
 use session_actions::*;
+#[allow(unused_imports)]
+pub(crate) use widgets::attach_tooltip;
 #[allow(unused_imports)]
 use widgets::*;

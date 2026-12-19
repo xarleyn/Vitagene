@@ -34,10 +34,10 @@ impl VitageneDesktop {
                 self.poll_requested = true;
             }
             Err(error) => {
-                self.genome_view.last_error = Some(format!(
-                    "GetGenome: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.genome_view.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "genome.debugger.genome_error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -47,10 +47,10 @@ impl VitageneDesktop {
                 self.poll_requested = true;
             }
             Err(error) => {
-                self.genome_view.last_error = Some(format!(
-                    "DisassembleGenome: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.genome_view.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "genome.debugger.disassembly_error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -63,6 +63,7 @@ impl VitageneDesktop {
         self.genome_view.raw_bytes = Some(result.genome_bytes.clone());
         self.genome_view.genome = Some(result.genome.clone());
         self.genome_view.last_error = None;
+        self.record_onboarding_event(OnboardingEvent::GenomeLoaded);
         // Keep a visible applied result in the safe-apply dialog while the
         // post-apply GetCell/GetGenome refresh brings in the replacement
         // genome; a fresh genome selection still reloads the local draft.
@@ -117,13 +118,13 @@ impl VitageneDesktop {
                 }
                 Ok(_) => {
                     self.genome_view.last_error =
-                        Some("GetGenome returned an unexpected reply".to_string());
+                        Some(tr(self.ui.language, "genome.debugger.unexpected_reply"));
                 }
                 Err(error) => {
-                    self.genome_view.last_error = Some(format!(
-                        "GetGenome: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.genome_view.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "genome.debugger.genome_error",
+                        &[error.code.name(), &error.detail],
                     ));
                 }
             }
@@ -139,14 +140,16 @@ impl VitageneDesktop {
                     );
                 }
                 Ok(_) => {
-                    self.genome_view.last_error =
-                        Some("DisassembleGenome returned an unexpected reply".to_string());
+                    self.genome_view.last_error = Some(tr(
+                        self.ui.language,
+                        "genome.debugger.disassembly_unexpected_reply",
+                    ));
                 }
                 Err(error) => {
-                    self.genome_view.last_error = Some(format!(
-                        "DisassembleGenome: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.genome_view.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "genome.debugger.disassembly_error",
+                        &[error.code.name(), &error.detail],
                     ));
                 }
             }
@@ -160,14 +163,14 @@ impl VitageneDesktop {
                 }
                 Ok(_) => {
                     self.live_debugger.last_error =
-                        Some("GetTrace returned an unexpected reply".to_string());
+                        Some(tr(self.ui.language, "debugger.trace.unexpected_reply"));
                     self.live_debugger.pages_in_refresh = 0;
                 }
                 Err(error) => {
-                    self.live_debugger.last_error = Some(format!(
-                        "GetTrace: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.live_debugger.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "debugger.trace.error",
+                        &[error.code.name(), &error.detail],
                     ));
                     self.live_debugger.pages_in_refresh = 0;
                 }
@@ -192,10 +195,10 @@ impl VitageneDesktop {
             }
             Err(error) => {
                 self.live_debugger.pages_in_refresh = 0;
-                self.live_debugger.last_error = Some(format!(
-                    "GetTrace: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.trace.error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -238,10 +241,10 @@ impl VitageneDesktop {
                 }
                 Err(error) => {
                     self.live_debugger.pages_in_refresh = 0;
-                    self.live_debugger.last_error = Some(format!(
-                        "GetTrace: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.live_debugger.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "debugger.trace.error",
+                        &[error.code.name(), &error.detail],
                     ));
                 }
             }
@@ -273,10 +276,10 @@ impl VitageneDesktop {
                     .pending_debug
                     .push((request_id, PendingDebugAction::UnsubscribeTrace)),
                 Err(error) => {
-                    self.live_debugger.last_error = Some(format!(
-                        "UnsubscribeTrace: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.live_debugger.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "debugger.unsubscribe_error",
+                        &[error.code.name(), &error.detail],
                     ));
                 }
             }
@@ -307,10 +310,10 @@ impl VitageneDesktop {
                 self.poll_requested = true;
             }
             Err(error) => {
-                self.live_debugger.last_error = Some(format!(
-                    "SubscribeTrace: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.subscribe_error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -373,10 +376,10 @@ impl VitageneDesktop {
                 self.poll_requested = true;
             }
             Err(error) => {
-                self.live_debugger.last_error = Some(format!(
-                    "SetBreakpoint: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.breakpoint.set_error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -388,7 +391,8 @@ impl VitageneDesktop {
         cx: &mut Context<Self>,
     ) {
         let Some(cell_id) = self.selected_cell_id() else {
-            self.live_debugger.last_error = Some("SetBreakpoint: select a cell first".to_string());
+            self.live_debugger.last_error =
+                Some(tr(self.ui.language, "debugger.breakpoint.set_select_cell"));
             cx.notify();
             return;
         };
@@ -411,10 +415,10 @@ impl VitageneDesktop {
                 self.poll_requested = true;
             }
             Err(error) => {
-                self.live_debugger.last_error = Some(format!(
-                    "RemoveBreakpoint: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.breakpoint.remove_error",
+                    &[error.code.name(), &error.detail],
                 ));
             }
         }
@@ -438,10 +442,10 @@ impl VitageneDesktop {
                     self.poll_requested = true;
                 }
                 Err(error) => {
-                    self.live_debugger.last_error = Some(format!(
-                        "RemoveBreakpoint: {} · {}",
-                        error.code.name(),
-                        error.detail
+                    self.live_debugger.last_error = Some(tr_fmt(
+                        self.ui.language,
+                        "debugger.breakpoint.remove_error",
+                        &[error.code.name(), &error.detail],
                     ));
                 }
             }
@@ -483,6 +487,7 @@ impl VitageneDesktop {
                     self.live_debugger.last_error = None;
                     self.debugger_v2.reset_trace_v2();
                     self.maybe_refresh_trace();
+                    self.record_onboarding_event(OnboardingEvent::TraceEnabled);
                     self.poll_requested = true;
                 } else {
                     // Stale subscription from a superseded selection/mode.
@@ -500,6 +505,7 @@ impl VitageneDesktop {
                     enabled,
                 });
                 self.live_debugger.last_error = None;
+                self.record_onboarding_event(OnboardingEvent::BreakpointAdded);
             }
             (PendingDebugAction::RemoveBreakpoint { breakpoint_id }, Ok(_)) => {
                 self.live_debugger
@@ -508,14 +514,17 @@ impl VitageneDesktop {
                 self.live_debugger.last_error = None;
             }
             (_, Ok(_)) => {
-                self.live_debugger.last_error =
-                    Some(format!("{action_label}: unexpected reply payload"));
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.action.unexpected_reply",
+                    &[action_label],
+                ));
             }
             (_, Err(error)) => {
-                self.live_debugger.last_error = Some(format!(
-                    "{action_label}: {} · {}",
-                    error.code.name(),
-                    error.detail
+                self.live_debugger.last_error = Some(tr_fmt(
+                    self.ui.language,
+                    "debugger.action.error",
+                    &[action_label, error.code.name(), &error.detail],
                 ));
             }
         }

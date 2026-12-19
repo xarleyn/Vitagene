@@ -153,12 +153,11 @@ impl VitageneDesktop {
                         cx.notify();
                     },
                 ))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(format!("{} vs {}", compare.left_label, compare.right_label)),
-                ),
+                .child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                    lang,
+                    "lab.compare.vs",
+                    &[&compare.left_label, &compare.right_label],
+                ))),
         );
         if let Some(error) = &compare.error {
             body = body.child(div().text_xs().text_color(rgb(AMBER)).child(tr_fmt(
@@ -210,12 +209,15 @@ impl VitageneDesktop {
             "lab.compare_distance",
             &[&report.summary.distance.total_feature_changes().to_string()],
         )));
-        section = section.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-            "genes {} · instructions {} · constants {} · noncoding {}",
-            report.left.gene_count,
-            report.left.instruction_count,
-            report.left.constant_count,
-            report.left.noncoding_bytes
+        section = section.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+            lang,
+            "lab.compare.genome_summary",
+            &[
+                &report.left.gene_count.to_string(),
+                &report.left.instruction_count.to_string(),
+                &report.left.constant_count.to_string(),
+                &report.left.noncoding_bytes.to_string(),
+            ],
         )));
         if !report.genes.is_empty() {
             section = section.child(div().text_xs().text_color(rgb(CYAN)).child(tr_fmt(
@@ -246,24 +248,24 @@ impl VitageneDesktop {
                     )));
                 let mut meta = Vec::new();
                 if gene.name_changed {
-                    meta.push("name");
+                    meta.push(tr(lang, "lab.compare.meta_name"));
                 }
                 if gene.promoter_changed {
-                    meta.push("promoter");
+                    meta.push(tr(lang, "lab.compare.meta_promoter"));
                 }
                 if gene.priority_changed {
-                    meta.push("priority");
+                    meta.push(tr(lang, "lab.compare.meta_priority"));
                 }
                 if gene.expression_cost_changed {
-                    meta.push("cost");
+                    meta.push(tr(lang, "lab.compare.meta_cost"));
                 }
                 if !meta.is_empty() {
-                    gene_row = gene_row.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(format!("metadata: {}", meta.join(", "))),
-                    );
+                    gene_row =
+                        gene_row.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                            lang,
+                            "lab.compare.metadata",
+                            &[&meta.join(", ")],
+                        )));
                 }
                 for diff in gene.instruction_diffs.iter().take(MAX_LAB_DIFF_ROWS) {
                     let (diff_glyph, diff_label) = match diff.kind {
@@ -281,8 +283,8 @@ impl VitageneDesktop {
                         gene_row.child(div().text_xs().text_color(rgb(TEXT)).child(format!(
                             "  PC{} {diff_glyph} {diff_label} · {} → {}",
                             diff.pc,
-                            word_and_opcode(diff.left, diff.left_opcode),
-                            word_and_opcode(diff.right, diff.right_opcode)
+                            word_and_opcode(lang, diff.left, diff.left_opcode),
+                            word_and_opcode(lang, diff.right, diff.right_opcode)
                         )));
                 }
                 section = section.child(gene_row);
@@ -307,14 +309,17 @@ impl VitageneDesktop {
             }
         }
         if report.noncoding.changed {
-            section = section.child(div().text_xs().text_color(rgb(TEXT)).child(format!(
-                "{}: differing {} · added {} · removed {} · len {} → {}",
-                tr(lang, "lab.compare_noncoding"),
-                report.noncoding.differing_bytes,
-                report.noncoding.bytes_added,
-                report.noncoding.bytes_removed,
-                report.noncoding.left_len,
-                report.noncoding.right_len
+            section = section.child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
+                lang,
+                "lab.compare.noncoding",
+                &[
+                    &tr(lang, "lab.compare_noncoding"),
+                    &report.noncoding.differing_bytes.to_string(),
+                    &report.noncoding.bytes_added.to_string(),
+                    &report.noncoding.bytes_removed.to_string(),
+                    &report.noncoding.left_len.to_string(),
+                    &report.noncoding.right_len.to_string(),
+                ],
             )));
         }
         section.child(

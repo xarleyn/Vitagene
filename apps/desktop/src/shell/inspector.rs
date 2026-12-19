@@ -155,30 +155,34 @@ impl VitageneDesktop {
         ));
 
         let status = &hud.status;
-        let synthetic = status.source_label == "SYNTHETIC DEMO";
+        let synthetic = Self::is_synthetic_source(status);
         let source_color = if synthetic { AMBER } else { TEAL };
-        let source_description = if synthetic {
-            "DemoFrameBackend emits deterministic synthetic SimFrameV1 Full frames through SimBridge. This is an explicit fallback source, not the simulation core."
-        } else {
-            "vitagene-scheduler SimHost runs the real deterministic headless core (embedded G0 phototroph, seed 42, 8 founders, 60 Hz base ticks) and streams 30 Hz Full SimFrameV1 frames. GetCell queries read committed snapshots through the protocol."
-        };
+        let source_description = tr(
+            lang,
+            if synthetic {
+                "framesource.desc.synthetic"
+            } else {
+                "framesource.desc.real"
+            },
+        );
         let frame_source_body = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(source_color))
-                    .child(if synthetic {
-                        "FRAME SOURCE · SYNTHETIC DEMO FALLBACK"
-                    } else {
-                        "FRAME SOURCE · REAL SCHEDULER HOST"
-                    }),
-            )
-            .child(Self::metric_row("Source", self.bridge.source_label()))
+            .child(div().text_xs().text_color(rgb(source_color)).child(tr(
+                lang,
+                if synthetic {
+                    "framesource.title.synthetic"
+                } else {
+                    "framesource.title.real"
+                },
+            )))
             .child(Self::metric_row(
-                "Live cells",
+                tr(lang, "framesource.source"),
+                self.bridge.source_label(),
+            ))
+            .child(Self::metric_row(
+                tr(lang, "framesource.live_cells"),
                 fmt_count(
                     self.frames
                         .current_frame
@@ -188,24 +192,28 @@ impl VitageneDesktop {
                 ),
             ))
             .child(Self::metric_row(
-                "Subscription",
+                tr(lang, "framesource.subscription"),
                 status
                     .subscription
                     .map(|sub| {
-                        format!(
-                            "id {} · {} Hz · {}",
-                            sub.subscription_id.as_u64(),
-                            sub.max_rate_hz,
-                            sub.frame_kind.name()
+                        tr_fmt(
+                            lang,
+                            "framesource.subscription_value",
+                            &[
+                                &sub.subscription_id.as_u64().to_string(),
+                                &sub.max_rate_hz.to_string(),
+                                sub.frame_kind.name(),
+                            ],
                         )
                     })
-                    .unwrap_or_else(|| "pending".to_string()),
+                    .unwrap_or_else(|| tr(lang, "framesource.pending")),
             ))
             .child(Self::metric_row(
-                "Query replies",
-                format!(
-                    "{} in flight",
-                    usize::from(self.pending_cell_query.is_some())
+                tr(lang, "framesource.query_replies"),
+                tr_fmt(
+                    lang,
+                    "framesource.in_flight",
+                    &[&usize::from(self.pending_cell_query.is_some()).to_string()],
                 ),
             ))
             .child(
@@ -243,45 +251,48 @@ impl VitageneDesktop {
     }
 
     pub(crate) fn status_bar(&self, hud: &Hud) -> impl IntoElement {
+        let lang = self.ui.language;
         let status = &hud.status;
         let running = status.state == SimState::Running;
-        let state_visual = Self::state_visual(status);
+        let state_visual = Self::state_visual_for(lang, status);
         let state_color = state_visual.color;
         let state_glyph = state_visual.glyph;
-        let source_visual = Self::source_visual(status);
+        let source_visual = Self::source_visual_for(lang, status);
         let fps_text = if running && self.stats.fps > 0.0 {
-            format!("{:.1} FPS", self.stats.fps)
+            tr_fmt(lang, "statusbar.fps", &[&format!("{:.1}", self.stats.fps)])
         } else {
-            "IDLE".to_string()
+            tr(lang, "statusbar.idle")
         };
         let frame_id = status
             .last_frame_id
             .map(|id| format!("#{id}"))
             .unwrap_or_else(|| "—".to_string());
-        let right_text = format!(
-            "STATE {} · SPEED {}/{} · TICK {} · FRAME {} · TARGET {} Hz · {} · GAPS {} (COALESCED {}) · STALE {} · FRAMES {} · CELLS {} · VISIBLE {} · BONDS {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {:.2} ms",
-            status.state_label(),
-            status.speed_numerator,
-            status.speed_denominator,
-            status.tick,
-            frame_id,
-            DEFAULT_FRAME_RATE_HZ,
-            fps_text,
-            status.frame_gap_count,
-            status.coalesced_frames,
-            status.stale_frames,
-            status.frames_delivered,
-            fmt_count(hud.total_cells),
-            fmt_count(hud.visible),
-            fmt_count(hud.total_bonds),
-            fmt_count(hud.near),
-            fmt_count(hud.mid),
-            fmt_count(hud.far),
-            self.stats.viewport_cpu_ms,
+        let right_text = tr_fmt(
+            lang,
+            "statusbar.right",
+            &[
+                &Self::status_state_label(lang, status),
+                &status.speed_numerator.to_string(),
+                &status.speed_denominator.to_string(),
+                &status.tick.to_string(),
+                &frame_id,
+                &DEFAULT_FRAME_RATE_HZ.to_string(),
+                &fps_text,
+                &status.frame_gap_count.to_string(),
+                &status.coalesced_frames.to_string(),
+                &status.stale_frames.to_string(),
+                &status.frames_delivered.to_string(),
+                &fmt_count(hud.total_cells),
+                &fmt_count(hud.visible),
+                &fmt_count(hud.total_bonds),
+                &fmt_count(hud.near),
+                &fmt_count(hud.mid),
+                &fmt_count(hud.far),
+                &format!("{:.2}", self.stats.viewport_cpu_ms),
+            ],
         );
         let focus = self.focus_indicator();
         let metrics = self.metrics();
-        let lang = self.ui.language;
         let layout_mode = tr(
             lang,
             if self.last_effective.compact {
@@ -315,15 +326,18 @@ impl VitageneDesktop {
                             .text_color(rgb(state_color))
                             .child(state_glyph),
                     )
-                    .child(div().text_color(rgb(source_visual.color)).child(format!(
-                        "{} {} · SIMBRIDGE · SimFrameV1 FULL{}",
-                        source_visual.glyph,
-                        source_visual.text,
-                        if Self::is_synthetic_source(status) {
-                            " · FALLBACK"
-                        } else {
-                            ""
-                        }
+                    .child(div().text_color(rgb(source_visual.color)).child(tr_fmt(
+                        lang,
+                        "statusbar.source",
+                        &[
+                            source_visual.glyph,
+                            &source_visual.text,
+                            &if Self::is_synthetic_source(status) {
+                                tr(lang, "statusbar.fallback")
+                            } else {
+                                String::new()
+                            },
+                        ],
                     )))
                     .child(
                         div()

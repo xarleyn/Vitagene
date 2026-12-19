@@ -14,7 +14,7 @@ impl VitageneDesktop {
                 .text_xs()
                 .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                 .text_color(rgb(MUTED))
-                .child(mode.description()),
+                .child(localize::cell_color_mode_description(lang, mode)),
         );
 
         let mut mode_row = div().flex().flex_wrap().items_center().gap_2();
@@ -38,6 +38,12 @@ impl VitageneDesktop {
         body = body.child(mode_row);
 
         if let Some(style) = &hud.selected_visual {
+            let visual_input = hud
+                .selected
+                .as_ref()
+                .map(Self::selected_visual_input)
+                .unwrap_or_default();
+            let style_label = localize::cell_visual_label(lang, style, &visual_input);
             let status_color = if style.available { TEAL } else { AMBER };
             let status_label = if style.available {
                 tr(lang, "visual.available")
@@ -76,12 +82,7 @@ impl VitageneDesktop {
                                 .rounded_sm()
                                 .bg(rgb(style.color.to_rgb_hex())),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT))
-                                .child(style.label.clone()),
-                        ),
+                        .child(div().text_xs().text_color(rgb(TEXT)).child(style_label)),
                 )
                 .child(style_chip)
                 .child(Self::metric_row(
@@ -90,9 +91,15 @@ impl VitageneDesktop {
                 ))
                 .child(Self::metric_row(
                     tr(lang, "visual.palette_pattern"),
-                    format!("v{} · {}", style.palette_version, style.pattern.label()),
+                    format!(
+                        "v{} · {}",
+                        style.palette_version,
+                        localize::visual_pattern_label(lang, style.pattern)
+                    ),
                 ));
-            if let Some(secondary_label) = &style.secondary_label {
+            if let Some(secondary_label) =
+                localize::cell_visual_secondary_label(lang, style.mode, &visual_input)
+            {
                 body = body.child(Self::metric_row(
                     tr(lang, "visual.secondary"),
                     format!(
@@ -102,7 +109,9 @@ impl VitageneDesktop {
                     ),
                 ));
             }
-            if let Some(reason) = style.unavailable_reason {
+            if let Some(reason) =
+                localize::cell_visual_unavailable_reason(lang, style, &visual_input)
+            {
                 body = body.child(Self::metric_row(
                     tr(lang, "visual.unavailable_reason"),
                     reason,
@@ -119,10 +128,11 @@ impl VitageneDesktop {
         body = body.child(Self::metric_row(
             tr(lang, "visual.lifecycle"),
             format!(
-                "{} {} · pattern {}",
+                "{} {} · {} {}",
                 lifecycle.glyph(),
-                lifecycle.label(),
-                lifecycle.pattern().label()
+                localize::cell_lifecycle_label(lang, lifecycle),
+                tr(lang, "visual.pattern_label"),
+                localize::visual_pattern_label(lang, lifecycle.pattern())
             ),
         ));
         let summary = self.inspector_section_summary(hud, InspectorSection::VisualEncoding);
@@ -274,24 +284,27 @@ impl VitageneDesktop {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT))
-                                .child(legend.format_title()),
+                                .child(localize::field_legend_title(lang, legend)),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                                 .text_color(rgb(MUTED))
-                                .child(legend.format_metadata()),
+                                .child(localize::field_legend_metadata(lang, legend)),
                         ),
                 );
             }
         }
         if hud.field_overlay.skipped_due_to_limit > 0 {
-            body = body.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "◇ {} valid layer(s) not rendered — limit {}/{}",
-                hud.field_overlay.skipped_due_to_limit,
-                hud.field_overlay.max_layers,
-                MAX_FIELD_OVERLAY_LAYERS
+            body = body.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                lang,
+                "field.skipped_limit",
+                &[
+                    &hud.field_overlay.skipped_due_to_limit.to_string(),
+                    &hud.field_overlay.max_layers.to_string(),
+                    &MAX_FIELD_OVERLAY_LAYERS.to_string(),
+                ],
             )));
         }
         for reason in &hud.field_overlay.unavailable {
@@ -307,16 +320,18 @@ impl VitageneDesktop {
     }
 
     pub(crate) fn inspector_bonds_section(&self, hud: &Hud, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         // Bonds/signals/transport availability (no fake flow from strain).
         let mut body = div().flex().flex_col().gap_2().child(
             div()
                 .text_xs()
                 .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                 .text_color(rgb(MUTED))
-                .child(hud.bond_overlay.strain_note),
+                .child(hud.bond_overlay.strain_note.clone()),
         );
-        for line in hud.bond_overlay.availability.lines() {
-            let available = !line.contains("Unavailable");
+        for (available, line) in
+            localize::bond_availability_lines(lang, &hud.bond_overlay.availability)
+        {
             body = body.child(
                 div()
                     .text_xs()
@@ -341,11 +356,15 @@ impl VitageneDesktop {
                 ))
                 .child(Self::metric_row(
                     tr(lang, "genome.isa_vgen"),
-                    format!("ISA v{} · VGEN v1", genome.isa_version),
+                    tr_fmt(
+                        lang,
+                        "genome.isa_vgen_value",
+                        &[&genome.isa_version.to_string()],
+                    ),
                 ));
         } else {
             panel = panel.child(Self::metric_row(
-                "Genome",
+                tr(lang, "genome.label"),
                 tr(lang, "inspector.unavailable_short"),
             ));
 
@@ -390,7 +409,11 @@ impl VitageneDesktop {
         } else {
             panel = panel.child(Self::metric_row(
                 tr(lang, "genome.disassembly"),
-                format!("{} instructions", state.instructions.len()),
+                tr_fmt(
+                    lang,
+                    "genome.instructions_count",
+                    &[&state.instructions.len().to_string()],
+                ),
             ));
             let shown = state
                 .instructions
@@ -450,9 +473,16 @@ impl VitageneDesktop {
                     TraceMode::StateChanges => "trace-mode-state-changes",
                     TraceMode::Full => "trace-mode-full",
                 };
-                Self::compact_button(id, mode.label(), active, CYAN, cx, move |this, _w, cx| {
-                    this.set_trace_mode(mode, cx);
-                })
+                Self::compact_button(
+                    id,
+                    tr(lang, mode.label_key()),
+                    active,
+                    CYAN,
+                    cx,
+                    move |this, _w, cx| {
+                        this.set_trace_mode(mode, cx);
+                    },
+                )
             })
             .collect::<Vec<_>>();
         panel = panel.child(
@@ -478,11 +508,14 @@ impl VitageneDesktop {
                 )),
         );
         let subscription_text = match (&debug.subscription, debug.mode) {
-            (Some(sub), _) => format!(
-                "id {} · ring {} · dropped {}",
-                sub.subscription_id.as_u64(),
-                sub.capacity,
-                debug.dropped_count
+            (Some(sub), _) => tr_fmt(
+                lang,
+                "debugger.subscription_value",
+                &[
+                    &sub.subscription_id.as_u64().to_string(),
+                    &sub.capacity.to_string(),
+                    &debug.dropped_count.to_string(),
+                ],
             ),
             (None, TraceMode::Off) => tr(lang, "debugger.subscription_off"),
             (None, _) => tr(lang, "debugger.subscription_pending"),
@@ -601,32 +634,51 @@ impl VitageneDesktop {
         );
 
         let bp_kinds: [(BreakpointSpecKindV1, &'static str, &'static str); 7] = [
-            (BreakpointSpecKindV1::GeneEntry, "bp-add-gene", "+ GENE 0"),
-            (BreakpointSpecKindV1::Ip, "bp-add-ip", "+ IP 0"),
-            (BreakpointSpecKindV1::Opcode, "bp-add-opcode", "+ OPCODE 0"),
+            (
+                BreakpointSpecKindV1::GeneEntry,
+                "bp-add-gene",
+                "debugger.bp.add.gene",
+            ),
+            (BreakpointSpecKindV1::Ip, "bp-add-ip", "debugger.bp.add.ip"),
+            (
+                BreakpointSpecKindV1::Opcode,
+                "bp-add-opcode",
+                "debugger.bp.add.opcode",
+            ),
             (
                 BreakpointSpecKindV1::RegisterChange,
                 "bp-add-reg",
-                "+ R0 CHANGE",
+                "debugger.bp.add.register",
             ),
-            (BreakpointSpecKindV1::Fault, "bp-add-fault", "+ FAULT"),
+            (
+                BreakpointSpecKindV1::Fault,
+                "bp-add-fault",
+                "debugger.bp.add.fault",
+            ),
             (
                 BreakpointSpecKindV1::IntentFormed,
                 "bp-add-intent",
-                "+ INTENT",
+                "debugger.bp.add.intent",
             ),
             (
                 BreakpointSpecKindV1::DivisionOrDeath,
                 "bp-add-division",
-                "+ DIV/DEATH",
+                "debugger.bp.add.division",
             ),
         ];
         let bp_buttons = bp_kinds
             .into_iter()
-            .map(|(kind, id, label)| {
-                Self::compact_button(id, label, false, CYAN, cx, move |this, _w, cx| {
-                    this.add_breakpoint_for_selected(kind, cx);
-                })
+            .map(|(kind, id, label_key)| {
+                Self::compact_button(
+                    id,
+                    tr(lang, label_key),
+                    false,
+                    CYAN,
+                    cx,
+                    move |this, _w, cx| {
+                        this.add_breakpoint_for_selected(kind, cx);
+                    },
+                )
             })
             .collect::<Vec<_>>();
         panel = panel.child(
@@ -669,11 +721,21 @@ impl VitageneDesktop {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().text_xs().text_color(rgb(TEXT)).child(format!(
-                            "#{} {} · {}",
-                            entry.id.as_u64(),
-                            format_breakpoint_spec(&entry.spec),
-                            if entry.enabled { "enabled" } else { "disabled" }
+                        .child(div().text_xs().text_color(rgb(TEXT)).child(tr_fmt(
+                            lang,
+                            "debugger.breakpoint_row",
+                            &[
+                                &entry.id.as_u64().to_string(),
+                                &format_breakpoint_spec_localized(lang, &entry.spec),
+                                &tr(
+                                    lang,
+                                    if entry.enabled {
+                                        "debugger.bp.enabled"
+                                    } else {
+                                        "debugger.bp.disabled"
+                                    },
+                                ),
+                            ],
                         )))
                         .child(Self::compact_button(
                             "bp-remove-row",
@@ -704,8 +766,9 @@ impl VitageneDesktop {
                     .text_color(rgb(CYAN))
                     .child(tr(lang, "debugger.unavailable_v1")),
             );
-            for &(label, value) in DEBUGGER_UNAVAILABLE_ROWS {
-                debugger_unavailable = debugger_unavailable.child(Self::metric_row(label, value));
+            for &(label_key, value_key) in DEBUGGER_UNAVAILABLE_ROWS {
+                debugger_unavailable = debugger_unavailable
+                    .child(Self::metric_row(tr(lang, label_key), tr(lang, value_key)));
             }
             debugger_unavailable = debugger_unavailable.child(
                 div()

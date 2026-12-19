@@ -221,6 +221,19 @@ pub fn tr(lang: Language, key: &str) -> String {
     resolve_from(CATALOG_EN, CATALOG_RU, lang, key)
 }
 
+/// Fills `{}` placeholders in a localized catalog string from left to right.
+pub fn tr_fmt(lang: Language, key: &str, args: &[&str]) -> String {
+    let mut out = tr(lang, key);
+    for arg in args {
+        out = out.replacen("{}", arg, 1);
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/i18n_coverage_tests.rs"]
+mod i18n_coverage_tests;
+
 /// Returns true when both catalogs contain exactly the same key set and no
 /// duplicate keys. Kept public for headless catalog-integrity tests and UI
 /// diagnostics.

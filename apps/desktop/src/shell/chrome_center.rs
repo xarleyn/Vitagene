@@ -30,7 +30,7 @@ impl VitageneDesktop {
                 .items_center()
                 .text_xs()
                 .text_color(rgb(MUTED))
-                .child("WAITING FOR SimFrameV1 SUMMARY…");
+                .child(tr(self.ui.language, "timeline.waiting_summary"));
         } else {
             for (index, sample) in samples.iter().enumerate() {
                 let ratio = (sample.cell_count as f32 / peak).clamp(0.0, 1.0);
@@ -56,25 +56,29 @@ impl VitageneDesktop {
         };
         let speed_label = format_speed(status.speed_numerator, status.speed_denominator);
         let summary = samples.last().copied();
+        let lang = self.ui.language;
+        let state_label = Self::status_state_label(lang, status);
         let summary_text = summary
             .map(|sample| {
-                format!(
-                    "TICK {} · CELLS {} · BONDS {} · FIELD TILES {} · α {:.2} · SPEED {} · {}",
-                    sample.tick,
-                    fmt_count(sample.cell_count as usize),
-                    fmt_count(sample.bond_count as usize),
-                    sample.field_tile_count,
-                    hud.alpha,
-                    speed_label,
-                    status.state_label()
+                tr_fmt(
+                    lang,
+                    "timeline.summary",
+                    &[
+                        &sample.tick.to_string(),
+                        &fmt_count(sample.cell_count as usize),
+                        &fmt_count(sample.bond_count as usize),
+                        &sample.field_tile_count.to_string(),
+                        &format!("{:.2}", hud.alpha),
+                        &speed_label,
+                        &state_label,
+                    ],
                 )
             })
             .unwrap_or_else(|| {
-                format!(
-                    "TICK {} · NO FRAME YET · SPEED {} · {}",
-                    status.tick,
-                    speed_label,
-                    status.state_label()
+                tr_fmt(
+                    lang,
+                    "timeline.summary_no_frame",
+                    &[&status.tick.to_string(), &speed_label, &state_label],
                 )
             });
 
@@ -101,7 +105,6 @@ impl VitageneDesktop {
             })
             .collect();
 
-        let lang = self.ui.language;
         div()
             .h(px(timeline_height))
             .flex_none()
@@ -253,36 +256,53 @@ impl VitageneDesktop {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(Self::compact_button(
+                            .child(Self::compact_button_with_hint(
                                 "onboarding-prev",
                                 tr(lang, "onboarding.prev"),
+                                tooltips::button_tooltip(lang, "onboarding-prev"),
                                 false,
                                 CYAN,
                                 cx,
                                 |this, _window, cx| {
                                     this.ui.onboarding.back();
+                                    this.sync_ui_session_file();
                                     cx.notify();
                                 },
                             ))
-                            .child(Self::compact_button(
+                            .child(Self::compact_button_with_hint(
+                                "onboarding-show-me",
+                                tr(lang, "onboarding.show_me"),
+                                tooltips::button_tooltip(lang, "onboarding-show-me"),
+                                false,
+                                CYAN,
+                                cx,
+                                move |this, _window, cx| {
+                                    this.show_onboarding_step(step, cx);
+                                },
+                            ))
+                            .child(Self::compact_button_with_hint(
                                 "onboarding-next",
                                 tr(lang, "onboarding.next"),
+                                tooltips::button_tooltip(lang, "onboarding-next"),
                                 false,
                                 CYAN,
                                 cx,
                                 |this, _window, cx| {
                                     this.ui.onboarding.advance();
+                                    this.sync_ui_session_file();
                                     cx.notify();
                                 },
                             ))
-                            .child(Self::compact_button(
+                            .child(Self::compact_button_with_hint(
                                 "onboarding-dismiss",
                                 tr(lang, "onboarding.dismiss"),
+                                tooltips::button_tooltip(lang, "onboarding-dismiss"),
                                 false,
                                 AMBER,
                                 cx,
                                 |this, _window, cx| {
                                     this.ui.onboarding.dismiss();
+                                    this.sync_ui_session_file();
                                     cx.notify();
                                 },
                             )),
@@ -301,13 +321,56 @@ impl VitageneDesktop {
                     .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
                     .text_color(rgb(TEXT))
                     .child(tr(lang, step.body_key())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(tr(lang, "onboarding.note")),
             );
+        let (status_glyph, status_text, status_color) = if state.is_completed(step) {
+            ("✓", tr(lang, "onboarding.status.completed"), TEAL)
+        } else if let Some(block_text) = self.onboarding_block_text(step) {
+            (
+                "◇",
+                tr_fmt(lang, "onboarding.status.blocked", &[&block_text]),
+                AMBER,
+            )
+        } else {
+            let (done, total) = state.requirement_progress(step);
+            (
+                "○",
+                format!(
+                    "{} · {}",
+                    tr(lang, "onboarding.status.in_progress"),
+                    tr_fmt(
+                        lang,
+                        "onboarding.requirements",
+                        &[&done.to_string(), &total.to_string()],
+                    )
+                ),
+                MUTED,
+            )
+        };
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(status_color))
+                        .child(status_glyph),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(status_color))
+                        .child(status_text),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(tr(lang, "onboarding.note")),
+                ),
+        );
         if state.finished {
             panel = panel.child(
                 div()

@@ -1,6 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
+use crate::help::HelpState;
+
 /// Modal/overlay currently shown above the workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
@@ -14,6 +16,7 @@ pub enum Overlay {
     Timeline,
     WorldBrowser,
     AiActivity,
+    Help,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).
@@ -140,6 +143,8 @@ pub struct UiSession {
     pub session_intent: Option<SessionIntent>,
     pub overlay: Overlay,
     pub palette: CommandPaletteState,
+    /// UI-local Help overlay focus state (ISA row selection).
+    pub help: HelpState,
     pub focus: FocusModel,
     /// Last save-dialog reason/pin choice (UI-local preference only; never
     /// checkpoint IDs or world identity).
@@ -181,6 +186,7 @@ impl UiSession {
             session_intent: None,
             overlay: Overlay::None,
             palette: CommandPaletteState::new(),
+            help: HelpState::default(),
             focus: FocusModel::default(),
             checkpoint_reason: CheckpointReason::Manual,
             checkpoint_pin: true,

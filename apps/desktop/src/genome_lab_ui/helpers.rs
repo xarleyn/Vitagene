@@ -9,23 +9,25 @@ pub(super) fn format_raw_energy(raw: i32) -> String {
     format!("{}{}.{:04}", if negative { "-" } else { "" }, whole, frac)
 }
 
-pub(super) fn fault_line(fault: &SandboxFaultView) -> String {
+pub(super) fn fault_line(lang: Language, fault: &SandboxFaultView) -> String {
+    let kind = fault
+        .kind
+        .map(|kind| kind.name().to_string())
+        .unwrap_or_else(|| tr(lang, "lab.sandbox.fault_fallback"));
     format!(
-        "⚠ t{} G{}:PC{} word 0x{:08X} · {}",
-        fault.tick,
-        fault.gene,
-        fault.ip,
-        fault.word,
-        fault.kind.map(|kind| kind.name()).unwrap_or("Fault")
+        "⚠ t{} G{}:PC{} word 0x{:08X} · {kind}",
+        fault.tick, fault.gene, fault.ip, fault.word,
     )
 }
 
-pub(super) fn word_and_opcode(word: Option<u32>, opcode: Option<Opcode>) -> String {
+pub(super) fn word_and_opcode(lang: Language, word: Option<u32>, opcode: Option<Opcode>) -> String {
     match word {
-        Some(word) => format!(
-            "0x{word:08X} [{}]",
-            opcode.map(|op| op.mnemonic()).unwrap_or("RAW/unknown")
-        ),
+        Some(word) => {
+            let name = opcode
+                .map(|op| op.mnemonic().to_string())
+                .unwrap_or_else(|| tr(lang, "lab.raw_unknown"));
+            format!("0x{word:08X} [{name}]")
+        }
         None => "—".to_string(),
     }
 }

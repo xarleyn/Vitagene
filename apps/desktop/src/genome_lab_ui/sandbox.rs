@@ -35,17 +35,20 @@ impl VitageneDesktop {
             })
             .collect::<Vec<_>>();
         let config = sandbox.options.config();
-        let config_text = format!(
-            "VM-only · fuel {} E ({} raw) · max steps {} · budget {}/tick · trace ring {} · fault limit {}",
-            format_raw_energy(config.initial_fuel_raw),
-            config.initial_fuel_raw,
-            config.max_steps,
-            config.vm_config.instructions_per_tick,
-            config.vm_config.trace_capacity,
-            config
-                .fault_limit
-                .map(|limit| limit.to_string())
-                .unwrap_or_else(|| "—".to_string())
+        let config_text = tr_fmt(
+            lang,
+            "lab.sandbox.config",
+            &[
+                &format_raw_energy(config.initial_fuel_raw),
+                &config.initial_fuel_raw.to_string(),
+                &config.max_steps.to_string(),
+                &config.vm_config.instructions_per_tick.to_string(),
+                &config.vm_config.trace_capacity.to_string(),
+                &config
+                    .fault_limit
+                    .map(|limit| limit.to_string())
+                    .unwrap_or_else(|| "—".to_string()),
+            ],
         );
         body = body.child(
             Self::lab_section(tr(lang, "lab.sandbox"), CYAN)
@@ -144,9 +147,9 @@ impl VitageneDesktop {
         let (glyph, color, status) = if stopped {
             let reason = snapshot
                 .stop_reason
-                .map(SandboxStopReason::name)
-                .unwrap_or("Stopped");
-            ("■", AMBER, tr_fmt(lang, "lab.sandbox_stopped", &[reason]))
+                .map(|reason| reason.name().to_string())
+                .unwrap_or_else(|| tr(lang, "lab.sandbox.stopped"));
+            ("■", AMBER, tr_fmt(lang, "lab.sandbox_stopped", &[&reason]))
         } else {
             ("▶", TEAL, tr(lang, "lab.sandbox_running"))
         };
@@ -183,12 +186,15 @@ impl VitageneDesktop {
                         .text_color(rgb(MUTED))
                         .child(tr(lang, "lab.sandbox_unavailable")),
                 )
-                .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                    "{}: world={} · action_resolution={} · live_sensors={}",
-                    tr(lang, "lab.sandbox_unavailable"),
-                    snapshot.unavailable.world_state.reason,
-                    snapshot.unavailable.action_resolution.reason,
-                    snapshot.unavailable.live_sensors.reason
+                .child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                    lang,
+                    "lab.sandbox.unavailable_line",
+                    &[
+                        &tr(lang, "lab.sandbox_unavailable"),
+                        snapshot.unavailable.world_state.reason,
+                        snapshot.unavailable.action_resolution.reason,
+                        snapshot.unavailable.live_sensors.reason,
+                    ],
                 ))),
         );
         if let Some(step) = &sandbox.last_step {
@@ -229,7 +235,9 @@ impl VitageneDesktop {
                         event.opcode.map(|op| op.mnemonic()).unwrap_or("RAW"),
                         event
                             .fault_kind
-                            .map(|kind| format!(" ⚠ FAULT {}", kind.name()))
+                            .map(|kind| {
+                                tr_fmt(lang, "lab.sandbox.fault_line", &[kind.name()])
+                            })
                             .unwrap_or_default(),
                         event.fuel_delta,
                         event
@@ -239,10 +247,13 @@ impl VitageneDesktop {
                     )));
             }
             if snapshot.trace.len() > MAX_LAB_TRACE_ROWS {
-                trace = trace.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                    "… showing last {} of {} trace events",
-                    MAX_LAB_TRACE_ROWS,
-                    snapshot.trace.len()
+                trace = trace.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                    lang,
+                    "lab.sandbox_trace_showing",
+                    &[
+                        &MAX_LAB_TRACE_ROWS.to_string(),
+                        &snapshot.trace.len().to_string(),
+                    ],
                 )));
             }
         }

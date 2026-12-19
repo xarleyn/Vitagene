@@ -22,7 +22,7 @@ use crate::i18n::{
     CATALOG_EN, CATALOG_RU, ISA_V1_MNEMONICS, Language, catalog_parity_report, resolve_from,
     sanitize_display, tr,
 };
-use crate::onboarding::{OnboardingState, OnboardingStep};
+use crate::onboarding::{OnboardingEvent, OnboardingState, OnboardingStep};
 use crate::ui_session::{
     COMPACT_WORKSPACE_WIDTH, FocusRegion, InspectorSection, InspectorSectionState,
     MAX_INSPECTOR_WIDTH, MAX_TIMELINE_HEIGHT, MIN_INSPECTOR_WIDTH, MIN_TIMELINE_HEIGHT,
@@ -347,19 +347,51 @@ fn onboarding_is_dismissible_persisted_ui_only_and_honest() {
         }
     }
 
+    // Next/Back only navigate: they never mark a step completed.
     onboarding.advance();
     assert_eq!(onboarding.step(), OnboardingStep::ControlExperiment);
     assert_eq!(onboarding.step_index(), 1);
-    assert_eq!(onboarding.completed_count(), 1);
+    assert_eq!(onboarding.completed_count(), 0);
+    assert!(!onboarding.finished);
     for _ in 0..5 {
         onboarding.advance();
     }
-    assert!(onboarding.finished);
-    assert_eq!(onboarding.completed_count(), 6);
+    assert_eq!(onboarding.step(), OnboardingStep::EnvironmentExperiment);
+    assert!(!onboarding.finished);
+    assert_eq!(onboarding.completed_count(), 0);
     assert!(onboarding.back());
+    assert_eq!(onboarding.step(), OnboardingStep::GenomeLab);
     assert!(!onboarding.finished);
     assert!(onboarding.goto(0));
     assert!(!onboarding.goto(99));
+
+    // Real UI events complete steps automatically.
+    assert!(onboarding.record_event(OnboardingEvent::Play));
+    assert!(onboarding.is_completed(OnboardingStep::LaunchObserve));
+    assert_eq!(onboarding.completed_count(), 1);
+    assert!(onboarding.record_event(OnboardingEvent::CellDetailsLoaded));
+    assert!(onboarding.is_completed(OnboardingStep::ControlExperiment));
+    assert!(!onboarding.record_event(OnboardingEvent::TraceEnabled));
+    assert!(!onboarding.is_completed(OnboardingStep::TraceDebug));
+    assert_eq!(
+        onboarding.requirement_progress(OnboardingStep::TraceDebug),
+        (1, 2)
+    );
+    assert!(onboarding.record_event(OnboardingEvent::BreakpointAdded));
+    assert!(onboarding.is_completed(OnboardingStep::TraceDebug));
+    assert!(!onboarding.record_event(OnboardingEvent::CheckpointCommitted));
+    assert!(!onboarding.is_completed(OnboardingStep::CheckpointBranch));
+    assert!(onboarding.record_event(OnboardingEvent::Forked));
+    assert!(onboarding.is_completed(OnboardingStep::CheckpointBranch));
+    assert!(onboarding.record_event(OnboardingEvent::GenomeLabValidated));
+    assert!(onboarding.is_completed(OnboardingStep::GenomeLab));
+    assert!(!onboarding.finished);
+    assert!(onboarding.record_event(OnboardingEvent::EnvironmentExperiment));
+    assert!(onboarding.is_completed(OnboardingStep::EnvironmentExperiment));
+    assert!(onboarding.finished);
+    assert_eq!(onboarding.completed_count(), 6);
+    // A second event is idempotent.
+    assert!(!onboarding.record_event(OnboardingEvent::Play));
 
     onboarding.dismiss();
     assert!(!onboarding.is_visible(false));
@@ -914,11 +946,11 @@ fn desktop_keyboard_palette_settings_wizard_onboarding_and_layout_wiring() {
         assert_eq!(view.ui.overlay, Overlay::None);
         assert_eq!(view.bridge.status().pending_any(), before_pending);
 
-        // Onboarding F1 toggles UI state only; no bridge mutation.
+        // F1 toggles the Help overlay (UI state only; no bridge mutation).
         send_key(view, window, cx, "f1", Modifiers::none());
-        assert!(view.ui.onboarding.dismissed);
+        assert_eq!(view.ui.overlay, Overlay::Help);
         send_key(view, window, cx, "f1", Modifiers::none());
-        assert!(!view.ui.onboarding.dismissed);
+        assert_eq!(view.ui.overlay, Overlay::None);
         assert_eq!(view.bridge.status().pending_any(), before_pending);
         assert_eq!(view.bridge.status().state, before.state);
 

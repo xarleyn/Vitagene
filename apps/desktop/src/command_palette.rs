@@ -60,6 +60,7 @@ pub enum PaletteAction {
     OpenTimeline,
     OpenWorldBrowser,
     OpenAiActivity,
+    OpenHelp,
     FocusInspectorSection(InspectorSection),
     ToggleOnboarding,
     TogglePanel(PanelId),
@@ -376,9 +377,15 @@ pub fn build_palette_entries(
             PaletteAction::OpenAiActivity,
         ),
         (
+            "settings.help",
+            "palette.action.open_help",
+            Some("F1"),
+            PaletteAction::OpenHelp,
+        ),
+        (
             "settings.toggle_onboarding",
             "palette.action.toggle_onboarding",
-            Some("F1"),
+            None,
             PaletteAction::ToggleOnboarding,
         ),
         (
@@ -484,14 +491,15 @@ pub fn build_palette_entries(
         ));
     }
 
-    // ISA v1 reference entries: mnemonics stay untranslated in all languages.
+    // ISA v1 reference entries: mnemonics stay untranslated in all languages;
+    // the detail line exposes descriptor operands/encoding/description.
     for mnemonic in ISA_V1_MNEMONICS {
         let label = format!("ISA v1 · {mnemonic}");
         entries.push(entry(
             &format!("isa.{}", mnemonic.to_ascii_lowercase()),
             PaletteGroup::Reference,
             label,
-            tr(lang, "palette.reference_detail"),
+            crate::help::palette_opcode_detail(lang, mnemonic),
             None,
             None,
             PaletteAvailability::Reference("palette.reason.reference_only"),
@@ -589,6 +597,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.interventions" => &["palette.action.open_interventions"],
         "settings.timeline" => &["palette.action.open_timeline"],
         "settings.ai_activity" => &["palette.action.open_ai_activity"],
+        "settings.help" => &["palette.action.open_help"],
         "settings.toggle_onboarding" => &["palette.action.toggle_onboarding"],
         "settings.reset_layout" => &["palette.action.reset_layout"],
         "settings.reset_onboarding" => &["palette.action.reset_onboarding"],

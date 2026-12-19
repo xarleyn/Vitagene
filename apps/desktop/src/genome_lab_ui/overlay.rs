@@ -140,20 +140,12 @@ impl VitageneDesktop {
 
     pub(super) fn reference_library(&self, cx: &mut Context<Self>) -> Div {
         use vitagene_scheduler::host::REFERENCE_GENOMES;
-        let ru = self.ui.language == Language::Ru;
-        let title = if ru {
-            "Геномы · отдельные черновики"
-        } else {
-            "Genomes · independent drafts"
-        };
+        let lang = self.ui.language;
+        let title = tr(lang, "lab.library.title");
         let mut buttons = div().flex().flex_wrap().gap_1();
         buttons = buttons.child(Self::compact_button(
             "lab-original",
-            if ru {
-                "Мой черновик"
-            } else {
-                "My draft"
-            },
+            tr(lang, "lab.library.my_draft"),
             self.library.active().is_none(),
             CYAN,
             cx,
@@ -166,26 +158,28 @@ impl VitageneDesktop {
             },
         ));
         for (index, &(name, _)) in REFERENCE_GENOMES.iter().enumerate() {
-            let (en, ru_name) = match name {
-                "g0_phototroph" => ("Sun eater", "Солнцеед"),
-                "g1_dark_response" => ("Light sensor", "Светочувствительная"),
-                "g2_detritivore" => ("Detritus control", "Детритофаг"),
-                "g3_sunseed" => ("Sunseed", "Семечко"),
-                "g4_drifter" => ("Drifter", "Спираль"),
-                "g5_skittish" => ("Escape", "Беглянка"),
-                "g6_filament" => ("Filament", "Нить"),
-                "g7_rosette" => ("Rosette", "Розетка"),
-                "g8_recycler" => ("Recycler", "Сборщик"),
-                "g9_reservoir" => ("Fuel reserve", "Запасливая"),
-                "g10_stalker" => ("Pursuit", "Следопыт"),
-                "g11_ambush" => ("Ambush", "Засада"),
-                "g12_lancer" => ("Night lance", "Ночное копьё"),
-                "g13_reef" => ("Reef", "Риф"),
-                "g14_tide" => ("Tide", "Прилив"),
-                "g15_siphon" => ("Siphon", "Сифон"),
-                _ => (name, name),
+            let key = match name {
+                "g0_phototroph" => Some("lab.library.g0_phototroph"),
+                "g1_dark_response" => Some("lab.library.g1_dark_response"),
+                "g2_detritivore" => Some("lab.library.g2_detritivore"),
+                "g3_sunseed" => Some("lab.library.g3_sunseed"),
+                "g4_drifter" => Some("lab.library.g4_drifter"),
+                "g5_skittish" => Some("lab.library.g5_skittish"),
+                "g6_filament" => Some("lab.library.g6_filament"),
+                "g7_rosette" => Some("lab.library.g7_rosette"),
+                "g8_recycler" => Some("lab.library.g8_recycler"),
+                "g9_reservoir" => Some("lab.library.g9_reservoir"),
+                "g10_stalker" => Some("lab.library.g10_stalker"),
+                "g11_ambush" => Some("lab.library.g11_ambush"),
+                "g12_lancer" => Some("lab.library.g12_lancer"),
+                "g13_reef" => Some("lab.library.g13_reef"),
+                "g14_tide" => Some("lab.library.g14_tide"),
+                "g15_siphon" => Some("lab.library.g15_siphon"),
+                _ => None,
             };
-            let text = if ru { ru_name } else { en };
+            let text = key
+                .map(|key| tr(lang, key))
+                .unwrap_or_else(|| name.to_string());
             buttons = buttons.child(Self::compact_button(
                 name,
                 format!("G{index} {text}"),

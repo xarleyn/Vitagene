@@ -28,6 +28,13 @@ impl VitageneDesktop {
 
     pub(crate) fn toggle_play_inner(&mut self, cx: &mut Context<Self>) {
         let status = self.bridge.status();
+        let event = if status.can_pause() {
+            Some(OnboardingEvent::Pause)
+        } else if status.can_play() || status.state == SimState::Error {
+            Some(OnboardingEvent::Play)
+        } else {
+            None
+        };
         let result = if status.can_pause() {
             self.bridge.pause()
         } else if status.can_play() || status.state == SimState::Error {
@@ -35,7 +42,11 @@ impl VitageneDesktop {
         } else {
             Ok(CommandOutcome::IgnoredNoOp)
         };
-        let _ = result;
+        if matches!(result, Ok(CommandOutcome::Queued))
+            && let Some(event) = event
+        {
+            self.record_onboarding_event(event);
+        }
         self.poll_requested = true;
         self.last_animation_at = None;
         cx.notify();
@@ -45,7 +56,10 @@ impl VitageneDesktop {
         if !self.bridge.status().can_step() {
             return;
         }
-        let _ = self.bridge.step(count);
+        let result = self.bridge.step(count);
+        if matches!(result, Ok(CommandOutcome::Queued)) {
+            self.record_onboarding_event(OnboardingEvent::Step);
+        }
         self.poll_requested = true;
         cx.notify();
     }

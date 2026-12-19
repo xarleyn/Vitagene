@@ -258,34 +258,36 @@ impl VitageneDesktop {
         let Some(operation) = self.checkpoints.pending_command_operation(reply.request_id) else {
             return;
         };
+        let lang = self.ui.language;
         match operation {
             CheckpointOperation::Save => {
                 let result = match reply.result {
                     Ok(Some(SimReplyResultV1::Job(job))) => Ok(job),
-                    Ok(Some(other)) => Err(unexpected_error(format!(
-                        "Save returned an unexpected reply payload: {other:?}"
+                    Ok(Some(other)) => Err(unexpected_error(tr_fmt(
+                        lang,
+                        "checkpoint.save.unexpected_payload",
+                        &[&format!("{other:?}")],
                     ))),
-                    Ok(None) => Err(unexpected_error(
-                        "Save returned an Empty reply without a JobStatusV1".to_owned(),
-                    )),
+                    Ok(None) => Err(unexpected_error(tr(lang, "checkpoint.save.empty_reply"))),
                     Err(error) => Err(error),
                 };
                 self.checkpoints
                     .on_save_reply(reply.request_id, result, now);
+                if matches!(
+                    self.checkpoints.last_action,
+                    LastCheckpointAction::Saved { .. }
+                ) {
+                    self.record_onboarding_event(OnboardingEvent::CheckpointCommitted);
+                }
             }
             CheckpointOperation::Restore => {
                 let result = match reply.result {
                     Ok(Some(SimReplyResultV1::Restore(restore))) => Ok(restore),
-                    Ok(Some(SimReplyResultV1::Job(_))) => Err(unexpected_error(
-                        "Restore returned JobStatusV1; this host/protocol shape does not carry the restored branch/epoch/tick without a RestoreResultV1"
-                            .to_owned(),
-                    )),
-                    Ok(Some(_)) => Err(unexpected_error(
-                        "Restore returned an unexpected reply payload".to_owned(),
-                    )),
-                    Ok(None) => Err(unexpected_error(
-                        "Restore returned an Empty reply".to_owned(),
-                    )),
+                    Ok(Some(SimReplyResultV1::Job(_))) => {
+                        Err(unexpected_error(tr(lang, "checkpoint.restore.job_shape")))
+                    }
+                    Ok(Some(_)) => Err(unexpected_error(tr(lang, "checkpoint.restore.unexpected"))),
+                    Ok(None) => Err(unexpected_error(tr(lang, "checkpoint.restore.empty"))),
                     Err(error) => Err(error),
                 };
                 self.checkpoints.on_restore_reply(reply.request_id, result);
@@ -293,16 +295,11 @@ impl VitageneDesktop {
             CheckpointOperation::Fork => {
                 let result = match reply.result {
                     Ok(Some(SimReplyResultV1::Fork(fork))) => Ok(fork),
-                    Ok(Some(SimReplyResultV1::Job(_))) => Err(unexpected_error(
-                        "Fork returned JobStatusV1; this host/protocol shape does not carry the forked branch/epoch/tick without a ForkResultV1"
-                            .to_owned(),
-                    )),
-                    Ok(Some(_)) => Err(unexpected_error(
-                        "Fork returned an unexpected reply payload".to_owned(),
-                    )),
-                    Ok(None) => Err(unexpected_error(
-                        "Fork returned an Empty reply".to_owned(),
-                    )),
+                    Ok(Some(SimReplyResultV1::Job(_))) => {
+                        Err(unexpected_error(tr(lang, "checkpoint.fork.job_shape")))
+                    }
+                    Ok(Some(_)) => Err(unexpected_error(tr(lang, "checkpoint.fork.unexpected"))),
+                    Ok(None) => Err(unexpected_error(tr(lang, "checkpoint.fork.empty"))),
                     Err(error) => Err(error),
                 };
                 self.checkpoints.on_fork_reply(reply.request_id, result);
@@ -310,6 +307,7 @@ impl VitageneDesktop {
                     self.checkpoints.last_action,
                     LastCheckpointAction::Forked { .. }
                 ) {
+                    self.record_onboarding_event(OnboardingEvent::Forked);
                     // A fork creates a new branch: refresh Timeline/World
                     // Browser branch + lineage views even if the frame context
                     // has not changed yet.
@@ -331,11 +329,14 @@ impl VitageneDesktop {
         reply: &QueryReply,
         now: Instant,
     ) -> bool {
+        let lang = self.ui.language;
         if let Some(append) = self.checkpoints.list_request_append(reply.request_id) {
             let result = match &reply.result {
                 Ok(SimReplyResultV1::Checkpoints(list)) => Ok(list.clone()),
-                Ok(other) => Err(unexpected_error(format!(
-                    "GetCheckpoints returned an unexpected reply payload: {other:?}"
+                Ok(other) => Err(unexpected_error(tr_fmt(
+                    lang,
+                    "checkpoint.list.unexpected",
+                    &[&format!("{other:?}")],
                 ))),
                 Err(error) => Err(error.clone()),
             };
@@ -349,8 +350,10 @@ impl VitageneDesktop {
         if self.checkpoints.detail_request_matches(reply.request_id) {
             let result = match &reply.result {
                 Ok(SimReplyResultV1::Checkpoint(summary)) => Ok((**summary).clone()),
-                Ok(other) => Err(unexpected_error(format!(
-                    "GetCheckpoint returned an unexpected reply payload: {other:?}"
+                Ok(other) => Err(unexpected_error(tr_fmt(
+                    lang,
+                    "checkpoint.detail.unexpected",
+                    &[&format!("{other:?}")],
                 ))),
                 Err(error) => Err(error.clone()),
             };
@@ -361,12 +364,20 @@ impl VitageneDesktop {
         if self.checkpoints.job_request_matches(reply.request_id) {
             let result = match &reply.result {
                 Ok(SimReplyResultV1::Job(job)) => Ok(job.clone()),
-                Ok(other) => Err(unexpected_error(format!(
-                    "GetJob returned an unexpected reply payload: {other:?}"
+                Ok(other) => Err(unexpected_error(tr_fmt(
+                    lang,
+                    "checkpoint.job.unexpected",
+                    &[&format!("{other:?}")],
                 ))),
                 Err(error) => Err(error.clone()),
             };
             self.checkpoints.on_job_reply(reply.request_id, result, now);
+            if matches!(
+                self.checkpoints.last_action,
+                LastCheckpointAction::Saved { .. }
+            ) {
+                self.record_onboarding_event(OnboardingEvent::CheckpointCommitted);
+            }
             if self.checkpoints.take_refresh_needed() {
                 self.checkpoints_request_refresh(false);
             }

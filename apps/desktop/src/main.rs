@@ -56,6 +56,8 @@ mod genome_lab;
 mod genome_lab_tests;
 mod genome_lab_ui;
 #[cfg_attr(not(test), allow(dead_code))]
+mod help;
+#[cfg_attr(not(test), allow(dead_code))]
 mod i18n;
 #[cfg(test)]
 #[path = "../tests/unit/intervention_tests.rs"]
@@ -64,6 +66,7 @@ mod intervention_tests;
 mod interventions;
 #[cfg_attr(not(test), allow(dead_code))]
 mod interventions_ui;
+mod localize;
 #[cfg(test)]
 #[path = "../tests/unit/navigation_tests.rs"]
 mod navigation_tests;
@@ -75,6 +78,7 @@ mod timeline;
 #[path = "../tests/unit/timeline_tests.rs"]
 mod timeline_tests;
 mod timeline_ui;
+mod tooltips;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ui_session;
 #[cfg(test)]
@@ -137,6 +141,7 @@ use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, W
 use genome_lab::GenomeLabState;
 use i18n::{Language, tr};
 use interventions::InterventionsState;
+use onboarding::{OnboardingBlock, OnboardingEvent, OnboardingStep};
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, V2BridgeResult, V2Reply, format_speed,
@@ -480,13 +485,13 @@ impl TraceMode {
         TraceMode::Full,
     ];
 
-    fn label(self) -> &'static str {
+    const fn label_key(self) -> &'static str {
         match self {
-            TraceMode::Off => "OFF",
-            TraceMode::Summary => "SUMMARY",
-            TraceMode::Instructions => "INSTRUCTIONS",
-            TraceMode::StateChanges => "STATE CHANGES",
-            TraceMode::Full => "FULL",
+            TraceMode::Off => "debugger.trace_mode.off",
+            TraceMode::Summary => "debugger.trace_mode.summary",
+            TraceMode::Instructions => "debugger.trace_mode.instructions",
+            TraceMode::StateChanges => "debugger.trace_mode.state_changes",
+            TraceMode::Full => "debugger.trace_mode.full",
         }
     }
 
@@ -614,23 +619,18 @@ impl Default for LiveDebuggerState {
 }
 
 /// Honest v1 debugger gaps (`docs/13-debugger-contract.md` §13.13).
+/// Entries are catalog keys so the inspector row is localized at render time.
 const DEBUGGER_UNAVAILABLE_ROWS: &[(&str, &str)] = &[
+    ("debugger.unavailable.getcellvm", "debugger.unavailable.v1"),
+    ("debugger.unavailable.sensors", "debugger.unavailable.v1"),
     (
-        "GetCellVm · registers/memory/flags/IP/fuel/faults",
-        "Unavailable in v1",
+        "debugger.unavailable.action_resolution",
+        "debugger.unavailable.v1",
     ),
-    ("Sensors · Observer / Cell Perspective", "Unavailable in v1"),
+    ("debugger.unavailable.regulation", "debugger.unavailable.v1"),
     (
-        "ActionResolution · intents success/reason/reserves",
-        "Unavailable in v1",
-    ),
-    (
-        "Regulation Inspector · promoter/epigenome state",
-        "Unavailable in v1",
-    ),
-    (
-        "ip_after / budget_before·after / hit count",
-        "Unavailable in v1",
+        "debugger.unavailable.extra_fields",
+        "debugger.unavailable.v1",
     ),
 ];
 
@@ -662,26 +662,47 @@ fn genome_preview_hex(bytes: &[u8], max_bytes: usize) -> String {
     out
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn format_breakpoint_spec(spec: &BreakpointSpecV1) -> String {
+    format_breakpoint_spec_localized(Language::En, spec)
+}
+
+fn format_breakpoint_spec_localized(lang: Language, spec: &BreakpointSpecV1) -> String {
     match spec {
         BreakpointSpecV1::GeneEntry {
             cell_id,
             gene_index,
-        } => {
-            format!("GeneEntry cell {cell_id} gene {gene_index}")
-        }
-        BreakpointSpecV1::Ip { cell_id, ip } => format!("Ip cell {cell_id} ip {ip}"),
-        BreakpointSpecV1::Opcode { cell_id, opcode } => {
-            format!("Opcode cell {cell_id} opcode {opcode}")
-        }
+        } => tr_fmt(
+            lang,
+            "debugger.bp.gene_entry",
+            &[&cell_id.to_string(), &gene_index.to_string()],
+        ),
+        BreakpointSpecV1::Ip { cell_id, ip } => tr_fmt(
+            lang,
+            "debugger.bp.ip",
+            &[&cell_id.to_string(), &ip.to_string()],
+        ),
+        BreakpointSpecV1::Opcode { cell_id, opcode } => tr_fmt(
+            lang,
+            "debugger.bp.opcode",
+            &[&cell_id.to_string(), &opcode.to_string()],
+        ),
         BreakpointSpecV1::RegisterChange {
             cell_id,
             register_index,
-        } => format!("RegisterChange cell {cell_id} R{register_index}"),
-        BreakpointSpecV1::Fault { cell_id } => format!("Fault cell {cell_id}"),
-        BreakpointSpecV1::IntentFormed { cell_id } => format!("IntentFormed cell {cell_id}"),
+        } => tr_fmt(
+            lang,
+            "debugger.bp.register",
+            &[&cell_id.to_string(), &register_index.to_string()],
+        ),
+        BreakpointSpecV1::Fault { cell_id } => {
+            tr_fmt(lang, "debugger.bp.fault", &[&cell_id.to_string()])
+        }
+        BreakpointSpecV1::IntentFormed { cell_id } => {
+            tr_fmt(lang, "debugger.bp.intent", &[&cell_id.to_string()])
+        }
         BreakpointSpecV1::DivisionOrDeath { cell_id } => {
-            format!("DivisionOrDeath cell {cell_id}")
+            tr_fmt(lang, "debugger.bp.division", &[&cell_id.to_string()])
         }
     }
 }
@@ -706,9 +727,9 @@ fn breakpoint_spec_for_kind(kind: BreakpointSpecKindV1, cell_id: u64) -> Breakpo
 }
 
 /// Non-color status cue: glyph + text + border style accompany color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct StateVisual {
-    label: &'static str,
+    label: String,
     glyph: &'static str,
     color: u32,
     dashed: bool,
@@ -726,10 +747,10 @@ struct SourceVisual {
 }
 
 /// Selection/liveness cue with glyph, label and border style in addition to color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SelectionVisual {
     glyph: &'static str,
-    label: &'static str,
+    label: String,
     color: u32,
     dashed: bool,
 }
@@ -768,7 +789,7 @@ struct FieldOverlayHud {
 struct BondOverlayHud {
     bond_count: usize,
     availability: BondOverlayAvailability,
-    strain_note: &'static str,
+    strain_note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

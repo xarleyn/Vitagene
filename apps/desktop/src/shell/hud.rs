@@ -11,6 +11,7 @@ impl VitageneDesktop {
     }
 
     pub(crate) fn hud(&self) -> Hud {
+        let lang = self.ui.language;
         let status = self.bridge.status();
         let shared = self.shared.borrow();
         let view_frame = shared.frame.as_deref();
@@ -76,25 +77,36 @@ impl VitageneDesktop {
                 });
             let query_note = if let Some(details) = &details {
                 if details.matches_current {
-                    "GetCell · live committed snapshot (CellDetailsV1)".to_string()
+                    tr(lang, "getcell.note.live")
                 } else if running {
-                    format!(
-                        "GetCell · snapshot tick {} rev {} (periodic refresh pauses while running; frame data only)",
-                        details.snapshot.tick, details.snapshot.revision
+                    tr_fmt(
+                        lang,
+                        "getcell.note.snapshot_running",
+                        &[
+                            &details.snapshot.tick.to_string(),
+                            &details.snapshot.revision.to_string(),
+                        ],
                     )
                 } else {
-                    format!(
-                        "GetCell · snapshot tick {} rev {} (periodic refresh)",
-                        details.snapshot.tick, details.snapshot.revision
+                    tr_fmt(
+                        lang,
+                        "getcell.note.snapshot_periodic",
+                        &[
+                            &details.snapshot.tick.to_string(),
+                            &details.snapshot.revision.to_string(),
+                        ],
                     )
                 }
             } else if running {
-                "GetCell · paused while running · pause or step to fetch details (frame data only)"
-                    .to_string()
+                tr(lang, "getcell.note.running_paused")
             } else if let Some(pending) = &self.pending_cell_query {
-                format!(
-                    "GetCell · query in flight (attempt {}/{})…",
-                    pending.attempt, MAX_CELL_QUERY_ATTEMPTS
+                tr_fmt(
+                    lang,
+                    "getcell.note.in_flight",
+                    &[
+                        &pending.attempt.to_string(),
+                        &MAX_CELL_QUERY_ATTEMPTS.to_string(),
+                    ],
                 )
             } else if let Some(retry) = &self.pending_cell_query_retry {
                 let code = self
@@ -102,56 +114,67 @@ impl VitageneDesktop {
                     .as_ref()
                     .map(|error| error.code.name())
                     .unwrap_or("retryable");
-                format!(
-                    "GetCell · {code} · retry {}/{} scheduled · frame data only",
-                    retry.next_attempt, MAX_CELL_QUERY_ATTEMPTS
+                tr_fmt(
+                    lang,
+                    "getcell.note.retry_scheduled",
+                    &[
+                        code,
+                        &retry.next_attempt.to_string(),
+                        &MAX_CELL_QUERY_ATTEMPTS.to_string(),
+                    ],
                 )
             } else if let Some(error) = &self.last_cell_query_error {
                 let retry_state = if error.retryable {
-                    "retry limit reached"
+                    tr(lang, "getcell.note.retry_limit")
                 } else {
-                    "non-retryable"
+                    tr(lang, "getcell.note.non_retryable")
                 };
-                format!(
-                    "GetCell error · {} · {retry_state} · frame data only",
-                    error.code.name()
+                tr_fmt(
+                    lang,
+                    "getcell.note.error",
+                    &[error.code.name(), &retry_state],
                 )
             } else {
-                "GetCell · not available · frame data only".to_string()
+                tr(lang, "getcell.note.not_available")
             };
             let query_error = self.last_cell_query_error.as_ref().and_then(|error| {
-                if running
-                    && (error.code == SimErrorCode::StaleSnapshot || error.retryable)
-                {
+                if running && (error.code == SimErrorCode::StaleSnapshot || error.retryable) {
                     // A running world advances between the delivered frame and
                     // the host query; never flash a transient stale-retry
                     // banner (it jitters the inspector while playing).
                     return None;
                 }
                 Some(if let Some(retry) = &self.pending_cell_query_retry {
-                    format!(
-                        "⚠ GETCELL RETRY · {} · attempt {}/{} in {} ms · {}",
-                        error.code.name(),
-                        retry.next_attempt,
-                        MAX_CELL_QUERY_ATTEMPTS,
-                        retry
-                            .not_before
-                            .saturating_duration_since(Instant::now())
-                            .as_millis(),
-                        error.detail
+                    tr_fmt(
+                        lang,
+                        "getcell.error.retry",
+                        &[
+                            error.code.name(),
+                            &retry.next_attempt.to_string(),
+                            &MAX_CELL_QUERY_ATTEMPTS.to_string(),
+                            &retry
+                                .not_before
+                                .saturating_duration_since(Instant::now())
+                                .as_millis()
+                                .to_string(),
+                            &error.detail,
+                        ],
                     )
                 } else if error.retryable {
-                    format!(
-                        "⚠ GETCELL ERROR · {} · retry limit reached after {} attempts · {}",
-                        error.code.name(),
-                        MAX_CELL_QUERY_ATTEMPTS,
-                        error.detail
+                    tr_fmt(
+                        lang,
+                        "getcell.error.limit",
+                        &[
+                            error.code.name(),
+                            &MAX_CELL_QUERY_ATTEMPTS.to_string(),
+                            &error.detail,
+                        ],
                     )
                 } else {
-                    format!(
-                        "⚠ GETCELL ERROR · {} · non-retryable · {}",
-                        error.code.name(),
-                        error.detail
+                    tr_fmt(
+                        lang,
+                        "getcell.error.non_retryable",
+                        &[error.code.name(), &error.detail],
                     )
                 })
             });
@@ -173,11 +196,12 @@ impl VitageneDesktop {
         let selected_visual = selected
             .as_ref()
             .map(|view| Self::selected_cell_visual(view, self.color_mode));
-        let field_overlay = Self::field_overlay_hud(
+        let field_overlay = Self::field_overlay_hud_for(
+            lang,
             current.map(|frame| frame.as_ref()),
             Some(self.frames.current_snapshot.as_ref()),
         );
-        let bond_overlay = Self::bond_overlay_hud(current.map(|frame| frame.as_ref()));
+        let bond_overlay = Self::bond_overlay_hud_for(lang, current.map(|frame| frame.as_ref()));
         Hud {
             status,
             alpha: if self.ui.visual.reduced_motion {
@@ -236,7 +260,16 @@ impl VitageneDesktop {
     /// Absolute scale, max 2 layers). `SimFrameV1` wire v1 has no field
     /// metadata and the scheduler emits no tiles, so the v1 path reports the
     /// exact `Unavailable` reason instead of inventing pixels.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn field_overlay_hud(
+        frame: Option<&SimFrameV1>,
+        snapshot: Option<&WorldSnapshot>,
+    ) -> FieldOverlayHud {
+        Self::field_overlay_hud_for(Language::En, frame, snapshot)
+    }
+
+    pub(crate) fn field_overlay_hud_for(
+        lang: Language,
         frame: Option<&SimFrameV1>,
         snapshot: Option<&WorldSnapshot>,
     ) -> FieldOverlayHud {
@@ -250,7 +283,7 @@ impl VitageneDesktop {
             );
             return FieldOverlayHud {
                 available: plan.has_active(),
-                status: plan.summary(),
+                status: localize::field_plan_summary(lang, &plan),
                 legends: plan
                     .active
                     .iter()
@@ -259,37 +292,41 @@ impl VitageneDesktop {
                 unavailable: plan
                     .unavailable
                     .iter()
-                    .map(vitagene_render::FieldUnavailable::message)
+                    .map(|unavailable| localize::field_unavailable_message(lang, unavailable))
                     .collect(),
                 skipped_due_to_limit: plan.skipped_due_to_limit.len(),
                 max_layers: plan.max_layers,
-                source_note: format!(
-                    "CPU RenderImage heatmap · {}-{} layers max · ABSOLUTE scale · palette v{}",
-                    vitagene_render::MIN_FIELD_OVERLAY_LAYERS,
-                    MAX_FIELD_OVERLAY_LAYERS,
-                    FIELD_PALETTE_VERSION
+                source_note: tr_fmt(
+                    lang,
+                    "field.hud.cpu_note",
+                    &[
+                        &vitagene_render::MIN_FIELD_OVERLAY_LAYERS.to_string(),
+                        &MAX_FIELD_OVERLAY_LAYERS.to_string(),
+                        &FIELD_PALETTE_VERSION.to_string(),
+                    ],
                 ),
             };
         }
         let (status, source_note) = match frame {
             None => (
-                "FIELD OVERLAY UNAVAILABLE · waiting for the first SimFrameV1 frame"
-                    .to_string(),
-                "No fabricated field data — values are never replaced with zero".to_string(),
+                tr(lang, "field.hud.unavailable.no_frame"),
+                tr(lang, "field.hud.no_fabricated"),
             ),
             Some(frame) if frame.field_tiles.is_empty() => (
-                format!(
-                    "FIELD OVERLAY UNAVAILABLE · waiting for live GetField v2 reply (SimFrameV1.field_tiles is empty, {} tiles)",
-                    frame.field_tiles.len()
+                tr_fmt(
+                    lang,
+                    "field.hud.unavailable.waiting_getfield",
+                    &[&frame.field_tiles.len().to_string()],
                 ),
-                "Live layers come from SimHost GetField v2.1 (Light/Nutrients/...); no fabricated field data — values are never replaced with zero".to_string(),
+                tr(lang, "field.hud.source_note.live"),
             ),
             Some(frame) => (
-                format!(
-                    "FIELD OVERLAY UNAVAILABLE · {} field tile(s) present, but SimFrameV1 wire v1 lacks units/range/scale/derived metadata; use GetField v2",
-                    frame.field_tiles.len()
+                tr_fmt(
+                    lang,
+                    "field.hud.unavailable.tiles_no_metadata",
+                    &[&frame.field_tiles.len().to_string()],
                 ),
-                "Tile values cannot be normalized or labelled without metadata".to_string(),
+                tr(lang, "field.hud.source_note.no_metadata"),
             ),
         };
         FieldOverlayHud {
@@ -303,13 +340,21 @@ impl VitageneDesktop {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn bond_overlay_hud(frame: Option<&SimFrameV1>) -> BondOverlayHud {
+        Self::bond_overlay_hud_for(Language::En, frame)
+    }
+
+    pub(crate) fn bond_overlay_hud_for(
+        lang: Language,
+        frame: Option<&SimFrameV1>,
+    ) -> BondOverlayHud {
         BondOverlayHud {
             bond_count: frame.map(|frame| frame.bonds.len()).unwrap_or(0),
             // SimFrameV1 v1: endpoints are cell centers, no force/F_break,
             // no EMIT/RECEIVE or TRANSFER event DTOs.
             availability: bond_overlay_availability(false, None, None, false, false),
-            strain_note: "strength = clamp(1/(1+|strain|), 0.25, 1.0) is a visual estimate only, not physical tension",
+            strain_note: localize::bond_strain_note(lang),
         }
     }
 

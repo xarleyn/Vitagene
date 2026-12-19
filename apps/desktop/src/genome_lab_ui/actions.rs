@@ -41,8 +41,10 @@ impl VitageneDesktop {
     }
 
     pub(super) fn genome_lab_validate_action(&mut self, cx: &mut Context<Self>) {
-        if let Some(revision) = self.genome_lab.revision() {
-            let _ = self.genome_lab.save_and_validate(revision);
+        if let Some(revision) = self.genome_lab.revision()
+            && self.genome_lab.save_and_validate(revision).is_ok()
+        {
+            self.record_onboarding_event(OnboardingEvent::GenomeLabValidated);
         }
         cx.notify();
     }
@@ -237,6 +239,7 @@ impl VitageneDesktop {
     }
 
     pub(crate) fn handle_genome_lab_v2_reply(&mut self, reply: V2Reply, _now: Instant) -> bool {
+        let lang = self.ui.language;
         let Some(pending) = self.genome_lab_apply_pending else {
             return false;
         };
@@ -268,12 +271,12 @@ impl VitageneDesktop {
                     }
                     _ => self.genome_lab.apply_propose_failed(ApplyBlock::HostError {
                         code: "UnexpectedReply".to_owned(),
-                        detail: "Propose did not return ProposalReceipt".to_owned(),
+                        detail: tr(lang, "lab.action.propose_missing_receipt"),
                     }),
                 },
                 Ok(_) => self.genome_lab.apply_propose_failed(ApplyBlock::HostError {
                     code: "UnexpectedReply".to_owned(),
-                    detail: "Propose returned an unexpected payload".to_owned(),
+                    detail: tr(lang, "lab.action.propose_unexpected_payload"),
                 }),
                 Err(error) => {
                     let block = apply_block_from_v2_error(error);
@@ -289,12 +292,12 @@ impl VitageneDesktop {
                     }
                     _ => self.genome_lab.apply_approve_failed(ApplyBlock::HostError {
                         code: "UnexpectedReply".to_owned(),
-                        detail: "Approve did not return ApprovalV1".to_owned(),
+                        detail: tr(lang, "lab.action.approve_missing_approval"),
                     }),
                 },
                 Ok(_) => self.genome_lab.apply_approve_failed(ApplyBlock::HostError {
                     code: "UnexpectedReply".to_owned(),
-                    detail: "Approve returned an unexpected payload".to_owned(),
+                    detail: tr(lang, "lab.action.approve_unexpected_payload"),
                 }),
                 Err(error) => {
                     let block = apply_block_from_v2_error(error);
@@ -316,12 +319,12 @@ impl VitageneDesktop {
                     }
                     _ => self.genome_lab.apply_execute_failed(ApplyBlock::HostError {
                         code: "UnexpectedReply".to_owned(),
-                        detail: "Execute did not return InterventionApplied".to_owned(),
+                        detail: tr(lang, "lab.action.execute_missing_applied"),
                     }),
                 },
                 Ok(_) => self.genome_lab.apply_execute_failed(ApplyBlock::HostError {
                     code: "UnexpectedReply".to_owned(),
-                    detail: "Execute returned an unexpected payload".to_owned(),
+                    detail: tr(lang, "lab.action.execute_unexpected_payload"),
                 }),
                 Err(error) => {
                     let block = apply_block_from_v2_error(error);

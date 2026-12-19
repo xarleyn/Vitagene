@@ -1,6 +1,16 @@
 #[allow(unused_imports)]
 use crate::*;
 
+fn a11y_pattern_key(pattern: &str) -> &'static str {
+    match pattern {
+        "solid" => "a11y.pattern.solid",
+        "dashed" => "a11y.pattern.dashed",
+        "double" => "a11y.pattern.double",
+        "dotted" => "a11y.pattern.dotted",
+        _ => "a11y.pattern.solid",
+    }
+}
+
 impl VitageneDesktop {
     pub(crate) fn settings_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
@@ -41,7 +51,7 @@ impl VitageneDesktop {
                         "{} {} ({})",
                         cue.glyph,
                         tr(lang, cue.label_key),
-                        cue.pattern
+                        tr(lang, a11y_pattern_key(cue.pattern))
                     ))
             })
             .collect::<Vec<_>>();
@@ -350,7 +360,7 @@ impl VitageneDesktop {
                     .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
                         "{} · {}",
                         tr(lang, "a11y.focus_ring"),
-                        ACCESSIBILITY_SPIKE.platform_tree
+                        tr(lang, "a11y.accesskit.platform_tree")
                     )))
                     .child(div().flex().flex_wrap().gap_1().children(status_legend)),
             );

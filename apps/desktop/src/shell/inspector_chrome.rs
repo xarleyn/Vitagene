@@ -157,7 +157,7 @@ impl VitageneDesktop {
                 ],
             ),
             InspectorSection::FrameSource => {
-                let synthetic = hud.status.source_label == "SYNTHETIC DEMO";
+                let synthetic = Self::is_synthetic_source(&hud.status);
                 let host = if synthetic {
                     tr(lang, "inspector.host.synthetic")
                 } else {
@@ -207,11 +207,8 @@ impl VitageneDesktop {
             }
             InspectorSection::Bonds => {
                 let bonds = &hud.bond_overlay;
-                let lines = bonds.availability.lines();
-                let available = lines
-                    .iter()
-                    .filter(|line| !line.contains("Unavailable"))
-                    .count();
+                let lines = localize::bond_availability_lines(lang, &bonds.availability);
+                let available = lines.iter().filter(|(available, _)| *available).count();
                 tr_fmt(
                     lang,
                     "inspector.summary.bonds",
@@ -252,7 +249,7 @@ impl VitageneDesktop {
                     lang,
                     "inspector.summary.live_debugger",
                     &[
-                        debug.mode.label(),
+                        &tr(lang, debug.mode.label_key()),
                         &entry_count.to_string(),
                         &debug.breakpoints.len().to_string(),
                     ],
@@ -272,8 +269,9 @@ impl VitageneDesktop {
     /// Critical notices are always rendered above the collapsible sections so
     /// collapsing (or collapsing all) can never hide an active error.
     pub(crate) fn inspector_critical_notices(&self, hud: &Hud) -> Vec<String> {
+        let lang = self.ui.language;
         let mut notices = Vec::new();
-        if let Some(notice) = Self::bridge_error_notice(&hud.status) {
+        if let Some(notice) = Self::bridge_error_notice_for(lang, &hud.status) {
             notices.push(notice);
         }
         if let Some(view) = &hud.selected
@@ -386,7 +384,7 @@ impl VitageneDesktop {
         if focused {
             header = header.border_2();
         }
-        header
+        attach_tooltip(header, tr(lang, "inspector.section.keyboard_hint"))
     }
 
     pub(crate) fn inspector_section_with_body(

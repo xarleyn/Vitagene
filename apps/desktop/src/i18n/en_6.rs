@@ -335,4 +335,1138 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "navigation.notice.follow_stopped_kept_selection",
         "Follow stopped · selection kept",
     ),
+    // VIT-119: onboarding events / Help / tooltips / runtime localization.
+    ("btn.help", "HELP"),
+    ("palette.action.open_help", "Open Help / ISA v1 reference"),
+    ("palette.total_count", "… {} total"),
+    ("onboarding.show_me", "SHOW ME"),
+    ("onboarding.status.completed", "DONE"),
+    ("onboarding.status.in_progress", "IN PROGRESS"),
+    ("onboarding.status.blocked", "BLOCKED · {}"),
+    ("onboarding.requirements", "REQUIREMENTS {}/{}"),
+    ("onboarding.blocked.no_frame", "Unavailable — no frame yet"),
+    (
+        "onboarding.blocked.select_cell",
+        "Blocked — select a cell in the viewport first",
+    ),
+    (
+        "onboarding.blocked.checkpoint_unavailable",
+        "Unavailable — host has no checkpoint repository",
+    ),
+    (
+        "onboarding.blocked.v2_unavailable",
+        "Unavailable — this host/source has no v2 query/intervention support",
+    ),
+    ("tooltip.btn.help", "Open Help / ISA v1 reference [F1]"),
+    ("tooltip.btn.guide", "Toggle guided tour"),
+    ("tooltip.btn.palette", "Open command palette [Ctrl+Shift+P]"),
+    ("tooltip.btn.settings", "Open settings [Ctrl+,]"),
+    (
+        "tooltip.btn.new_world",
+        "Open new-world wizard [Ctrl+Shift+W]",
+    ),
+    (
+        "tooltip.btn.play_pause",
+        "Play or pause the real simulation [Space]",
+    ),
+    ("tooltip.btn.step", "Step one committed tick"),
+    ("tooltip.btn.onboarding_prev", "Previous onboarding step"),
+    ("tooltip.btn.onboarding_next", "Next onboarding step"),
+    (
+        "tooltip.btn.onboarding_show_me",
+        "Show the relevant panel or overlay",
+    ),
+    (
+        "tooltip.btn.onboarding_dismiss",
+        "Hide the onboarding banner",
+    ),
+    (
+        "tooltip.btn.help_genome_viewer",
+        "Jump to the read-only Genome Viewer",
+    ),
+    ("tooltip.btn.close", "Close this overlay [Esc]"),
+    // Help overlay
+    (
+        "help.title",
+        "HELP · CONTROLS · UNITS · SEMANTICS · ISA v1 REFERENCE",
+    ),
+    (
+        "help.subtitle",
+        "Local UI reference only: every entry documents real desktop controls and protocol vocabulary; nothing here mutates the world.",
+    ),
+    (
+        "help.keyboard_hint",
+        "F1 open/close · Esc close · ↑/↓ focus opcode row · Home/End first/last · g jump to Genome Viewer",
+    ),
+    ("help.section.shortcuts", "KEYBOARD & MOUSE"),
+    ("help.section.mouse", "Mouse:"),
+    ("help.section.units", "UNITS & Q16.16"),
+    (
+        "help.section.semantics",
+        "UNAVAILABLE · INTERVENTION · REPLAY",
+    ),
+    (
+        "help.section.isa",
+        "ISA v1 OPCODES · FROM OPCODE_DESCRIPTORS",
+    ),
+    ("help.open_genome_viewer", "OPEN GENOME VIEWER"),
+    (
+        "help.shortcut.play_pause",
+        "Play / pause the simulation (Space)",
+    ),
+    ("help.shortcut.help", "Open or close this Help overlay"),
+    ("help.shortcut.palette", "Open the command palette"),
+    ("help.shortcut.settings", "Open settings"),
+    ("help.shortcut.language", "Toggle EN / RU language"),
+    ("help.shortcut.genome_lab", "Open Genome Lab"),
+    (
+        "help.shortcut.checkpoints",
+        "Open Checkpoints / Save / Restore / Fork",
+    ),
+    (
+        "help.shortcut.timeline",
+        "Open Timeline / Analytics / Milestones / Event Log",
+    ),
+    (
+        "help.shortcut.world_browser",
+        "Open World Browser / Lineage / Species",
+    ),
+    (
+        "help.shortcut.interventions",
+        "Open Interventions / approvals",
+    ),
+    (
+        "help.shortcut.goto_cell",
+        "Go to cell by decimal or 0x hex ID",
+    ),
+    ("help.shortcut.minimap", "Toggle the overview minimap"),
+    (
+        "help.shortcut.follow",
+        "Toggle camera follow for the selected cell",
+    ),
+    (
+        "help.shortcut.viewport",
+        "Fit world / reset zoom / focus selection / clear selection",
+    ),
+    (
+        "help.shortcut.focus",
+        "Cycle focus regions / move inspector section focus",
+    ),
+    (
+        "help.units.q16_16",
+        "Q16.16 fixed point: 1.0 = 65536 raw; all simulation state is integer fixed point.",
+    ),
+    (
+        "help.units.u",
+        "u: 1 u = 256 raw (display convenience only).",
+    ),
+    (
+        "help.units.e",
+        "E: 1 E = 65536 raw = 1.0 Q16.16 (energy display).",
+    ),
+    (
+        "help.units.raw",
+        "raw: the integer field carried by protocol DTOs; never rounded away.",
+    ),
+    (
+        "help.units.hz",
+        "Hz: protocol tick/frame rate unit, not a simulation speed-up.",
+    ),
+    ("help.semantics.unavailable.title", "UNAVAILABLE"),
+    (
+        "help.semantics.unavailable.body",
+        "No data, DTO field or host capability. Shown with ◇ and dashed borders/empty states — never replaced with zero or a guessed value.",
+    ),
+    ("help.semantics.intervention.title", "INTERVENTION"),
+    (
+        "help.semantics.intervention.body",
+        "Explicit policy-gated v2.1 proposal → approval → execute flow for genome/environment actions; every applied change is recorded with provenance and a new revision.",
+    ),
+    ("help.semantics.replay.title", "REPLAY"),
+    (
+        "help.semantics.replay.body",
+        "Registered as ↺ and kept explicitly Unavailable: no replay command/journal segment API is exposed in this build; only metadata compatibility is shown.",
+    ),
+    ("help.isa.count", "{} opcodes · ISA v1"),
+    (
+        "help.isa.keyboard_hint",
+        "Hover or focus a row for its tooltip; ↑/↓ moves the focused row and shows full operands/effect below.",
+    ),
+    (
+        "help.isa.no_selection_hint",
+        "Select an opcode row (↑/↓ or click) to pin its operands, encoding, flags and description here.",
+    ),
+    (
+        "help.isa.tooltip_empty",
+        "No opcode descriptor at this index",
+    ),
+    ("help.isa.col.mnemonic", "MNEMONIC"),
+    ("help.isa.col.operands", "OPERANDS"),
+    ("help.isa.col.encoding", "ENCODING"),
+    ("help.isa.col.flags", "FLAGS"),
+    ("help.isa.col.memory", "MEMORY"),
+    ("help.isa.col.control", "CONTROL FLOW"),
+    ("help.isa.col.category", "CATEGORY"),
+    ("help.isa.col.description", "DESCRIPTION"),
+    ("help.isa.category.arithmetic", "arithmetic"),
+    ("help.isa.category.logic", "logic"),
+    ("help.isa.category.control", "control"),
+    ("help.isa.category.memory", "memory"),
+    ("help.isa.category.perception", "perception"),
+    ("help.isa.category.movement", "movement"),
+    ("help.isa.category.metabolism", "metabolism"),
+    ("help.isa.category.signal", "signal"),
+    ("help.isa.category.cooperation", "cooperation"),
+    ("help.isa.category.reproduction", "reproduction"),
+    ("help.isa.category.regulation", "regulation"),
+    ("help.isa.category.defense", "defense"),
+    ("help.isa.category.attack", "attack"),
+    ("help.isa.category.genetics", "genetics"),
+    ("help.isa.flag.none", "none"),
+    ("help.isa.flag.reads", "reads"),
+    ("help.isa.flag.writes", "writes"),
+    ("help.isa.memory.none", "none"),
+    ("help.isa.memory.internal_read", "internal read"),
+    ("help.isa.memory.internal_write", "internal write"),
+    ("help.isa.memory.constant_pool_read", "constant pool"),
+    ("help.isa.memory.immediate", "immediate"),
+    ("help.isa.memory.load_modes", "RAM / constants / immediate"),
+    ("help.isa.memory.sense_input", "sense input"),
+    ("help.isa.control.none", "fallthrough"),
+    ("help.isa.control.jump", "jump"),
+    ("help.isa.control.conditional_jump", "conditional jump"),
+    ("help.isa.control.skip_next", "skip next"),
+    ("help.isa.control.halt_gene", "halt gene"),
+    (
+        "help.isa.desc.add",
+        "Saturating Q16.16 addition: rd = ra + rb.",
+    ),
+    (
+        "help.isa.desc.sub",
+        "Saturating Q16.16 subtraction: rd = ra - rb.",
+    ),
+    (
+        "help.isa.desc.mul",
+        "Q16.16 multiply, rounded to nearest with ties away from zero and saturated.",
+    ),
+    (
+        "help.isa.desc.div",
+        "Q16.16 divide truncated toward zero and saturated; divisor 0 writes 0 and faults.",
+    ),
+    (
+        "help.isa.desc.min",
+        "Signed minimum of raw Q16.16 values: rd = min(ra, rb).",
+    ),
+    (
+        "help.isa.desc.max",
+        "Signed maximum of raw Q16.16 values: rd = max(ra, rb).",
+    ),
+    (
+        "help.isa.desc.cmp",
+        "Signed comparison of raw Q16.16 values; writes flags eq, lt and gt.",
+    ),
+    (
+        "help.isa.desc.and",
+        "Bitwise AND of raw 32-bit register values: rd = ra & rb.",
+    ),
+    (
+        "help.isa.desc.or",
+        "Bitwise OR of raw 32-bit register values: rd = ra | rb.",
+    ),
+    (
+        "help.isa.desc.not",
+        "Bitwise NOT of the raw 32-bit register value: rd = !ra.",
+    ),
+    (
+        "help.isa.desc.jmp",
+        "Unconditional relative jump: target = pc + 1 + signed imm14.",
+    ),
+    (
+        "help.isa.desc.jeq",
+        "Jump when flags.eq is set; target = pc + 1 + signed imm14.",
+    ),
+    (
+        "help.isa.desc.jne",
+        "Jump when flags.gt or flags.lt is set (not equal); target = pc + 1 + imm14.",
+    ),
+    (
+        "help.isa.desc.jlt",
+        "Jump when flags.lt is set (less than); target = pc + 1 + signed imm14.",
+    ),
+    (
+        "help.isa.desc.jge",
+        "Jump when flags.gt or flags.eq is set (greater or equal); target = pc + 1 + imm14.",
+    ),
+    (
+        "help.isa.desc.skip",
+        "Skip the next instruction (advance pc by 2, clamped to the gene end).",
+    ),
+    (
+        "help.isa.desc.halt",
+        "Stop executing the current gene; other genes may still run within the tick budget.",
+    ),
+    (
+        "help.isa.desc.load",
+        "Load rd by rb mode: 0 = RAM[(ra >> 16) + signed imm14], 1 = constants[imm14 unsigned], 2 = signed imm14 << 16.",
+    ),
+    (
+        "help.isa.desc.store",
+        "Store rd into RAM[(ra >> 16) + signed imm14]; rb must be 0.",
+    ),
+    (
+        "help.isa.desc.inc",
+        "Saturating add of Q16_ONE (1.0) to ra into rd; one-operand form uses rd as ra.",
+    ),
+    (
+        "help.isa.desc.dec",
+        "Saturating subtract of Q16_ONE (1.0) from ra into rd; one-operand form uses rd as ra.",
+    ),
+    (
+        "help.isa.desc.sense",
+        "Read the sensory channel ra from SenseInputs::channels into rd.",
+    ),
+    (
+        "help.isa.desc.scan",
+        "Read scan result ra from SenseInputs::scan into rd (kinds 8..15 are reserved slots).",
+    ),
+    (
+        "help.isa.desc.gradient",
+        "Read the field gradient for channel ra from SenseInputs::gradients into rd.",
+    ),
+    (
+        "help.isa.desc.move",
+        "Emit Move { heading: ra, distance: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.rotate",
+        "Emit Rotate { delta: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.thrust",
+        "Emit Thrust { force: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.absorb",
+        "Emit Absorb { channel: ra, amount: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.synthesize",
+        "Emit Synthesize { product: ra, amount: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.convert",
+        "Emit Convert { amount: rd, from: ra, to: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.emit",
+        "Emit Emit { channel: ra, strength: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.receive",
+        "Write inputs.received_signals[ra] to rd and emit Receive { slot: ra }.",
+    ),
+    (
+        "help.isa.desc.attach",
+        "Emit Attach { target: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.detach",
+        "Emit Detach { target: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.transfer",
+        "Emit Transfer { substance: rb, amount: rd, target: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.replicate",
+        "Emit the Replicate action intent (genome copy is provisioned separately).",
+    ),
+    (
+        "help.isa.desc.divide",
+        "Emit the Divide action intent (cell division is resolved by the scheduler).",
+    ),
+    (
+        "help.isa.desc.express",
+        "Set the epigenome active bit for gene imm14 and emit Express { gene } when in range.",
+    ),
+    (
+        "help.isa.desc.silence",
+        "Clear the epigenome active bit for gene imm14 and emit Silence { gene } when in range.",
+    ),
+    (
+        "help.isa.desc.repair",
+        "Emit Repair { amount: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.reinforce",
+        "Emit Reinforce { amount: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.digest",
+        "Emit Digest { target: ra, amount: rb } action intent.",
+    ),
+    (
+        "help.isa.desc.puncture",
+        "Emit Puncture { target: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.exchange",
+        "Emit Exchange { partner: ra } action intent.",
+    ),
+    (
+        "help.isa.desc.integrate",
+        "Emit Integrate { locus: imm14 unsigned } action intent.",
+    ),
+    // Status / source / selection cues
+    ("status.pending.pausing", "PAUSING…"),
+    ("status.pending.starting", "STARTING…"),
+    ("status.pending.stepping", "STEPPING…"),
+    ("status.pending.resyncing", "RESYNCING…"),
+    ("status.source.synthetic", "SYNTHETIC DEMO · NOT SIM CORE"),
+    ("status.source.live", "{} · LIVE"),
+    ("status.selection.dead", "DEAD / NOT IN CURRENT FRAME"),
+    (
+        "status.selection.stale",
+        "STALE SNAPSHOT · showing selection data",
+    ),
+    ("status.selection.live", "LIVE · current frame"),
+    ("status.error.retryable", "retryable"),
+    ("status.error.non_retryable", "non-retryable"),
+    ("status.bridge.error", "⚠ ERROR · {} · {} · {}"),
+    (
+        "status.bridge.no_connection",
+        "⚠ NO CONNECTION · SimBridge worker stopped · last valid frame stays visible",
+    ),
+    (
+        "status.bridge.error_state",
+        "⚠ ERROR · simulation entered error state · last valid frame stays visible",
+    ),
+    (
+        "a11y.accesskit.platform_tree",
+        "Unavailable: GPUI 0.3 AccessKit bridge is not verified in this build",
+    ),
+    // GetCell notes/errors and field/bond HUD
+    (
+        "getcell.note.live",
+        "GetCell · live committed snapshot (CellDetailsV1)",
+    ),
+    (
+        "getcell.note.snapshot_running",
+        "GetCell · snapshot tick {} rev {} (periodic refresh pauses while running; frame data only)",
+    ),
+    (
+        "getcell.note.snapshot_periodic",
+        "GetCell · snapshot tick {} rev {} (periodic refresh)",
+    ),
+    (
+        "getcell.note.running_paused",
+        "GetCell · paused while running · pause or step to fetch details (frame data only)",
+    ),
+    (
+        "getcell.note.in_flight",
+        "GetCell · query in flight (attempt {}/{})…",
+    ),
+    (
+        "getcell.note.retry_scheduled",
+        "GetCell · {} · retry {}/{} scheduled · frame data only",
+    ),
+    ("getcell.note.retry_limit", "retry limit reached"),
+    ("getcell.note.non_retryable", "non-retryable"),
+    (
+        "getcell.note.error",
+        "GetCell error · {} · {} · frame data only",
+    ),
+    (
+        "getcell.note.not_available",
+        "GetCell · not available · frame data only",
+    ),
+    (
+        "getcell.error.retry",
+        "⚠ GETCELL RETRY · {} · attempt {}/{} in {} ms · {}",
+    ),
+    (
+        "getcell.error.limit",
+        "⚠ GETCELL ERROR · {} · retry limit reached after {} attempts · {}",
+    ),
+    (
+        "getcell.error.non_retryable",
+        "⚠ GETCELL ERROR · {} · non-retryable · {}",
+    ),
+    (
+        "field.hud.cpu_note",
+        "CPU RenderImage heatmap · {}-{} layers max · ABSOLUTE scale · palette v{}",
+    ),
+    (
+        "field.hud.unavailable.no_frame",
+        "FIELD OVERLAY UNAVAILABLE · waiting for the first SimFrameV1 frame",
+    ),
+    (
+        "field.hud.no_fabricated",
+        "No fabricated field data — values are never replaced with zero",
+    ),
+    (
+        "field.hud.unavailable.waiting_getfield",
+        "FIELD OVERLAY UNAVAILABLE · waiting for live GetField v2 reply (SimFrameV1.field_tiles is empty, {} tiles)",
+    ),
+    (
+        "field.hud.source_note.live",
+        "Live layers come from SimHost GetField v2.1 (Light/Nutrients/...); no fabricated field data — values are never replaced with zero",
+    ),
+    (
+        "field.hud.unavailable.tiles_no_metadata",
+        "FIELD OVERLAY UNAVAILABLE · {} field tile(s) present, but SimFrameV1 wire v1 lacks units/range/scale/derived metadata; use GetField v2",
+    ),
+    (
+        "field.hud.source_note.no_metadata",
+        "Tile values cannot be normalized or labelled without metadata",
+    ),
+    (
+        "field.skipped_limit",
+        "◇ {} valid layer(s) not rendered — limit {}/{}",
+    ),
+    (
+        "field.gap.frame",
+        "FRAME GAP · frames {}..{} skipped · α snapped to 1",
+    ),
+    (
+        "field.gap.stale",
+        "STALE FRAME #{} DROPPED · {} · keyframe requested",
+    ),
+    ("field.gap.invalid", "INVALID FRAME #{} DROPPED · {}"),
+    ("field.gap.resync", "RESYNC #{} · {}"),
+    ("field.bridge.range_error", "GetField {}: {}"),
+    ("field.bridge.error", "GetField {}: {} — {}"),
+    (
+        "field.bridge.mismatch",
+        "GetField {}: reply field/layer mismatch ({}/{})",
+    ),
+    (
+        "field.bridge.incomplete",
+        "GetField {}: incomplete tiles (next_cursor present)",
+    ),
+    (
+        "field.bridge.empty",
+        "GetField {}: empty or invalid field tiles",
+    ),
+    (
+        "field.bridge.unexpected",
+        "GetField {}: unexpected reply kind",
+    ),
+    // Render-provided labels mapped to localized catalog strings.
+    (
+        "visual.mode.genome_hash.desc",
+        "Deterministic digest hash + palette_version; frame cells without a digest stay unresolved (GetCell carries digest for the selected cell only).",
+    ),
+    (
+        "visual.mode.energy_raw_emax.desc",
+        "Raw energy and raw/Emax fraction when capacity is supplied; Emax is absent from SimFrameV1/CellDetailsV1 so normalization is Unavailable.",
+    ),
+    (
+        "visual.mode.damage_vs_mutation.desc",
+        "Integrity damage and genome mutation use separate glyph/colour/text channels; mutation DTO is not available in v1.",
+    ),
+    (
+        "visual.mode.observed_behavior.desc",
+        "Recent actions and current bonds from the simulation frame. A cell can change colour as it changes behaviour.",
+    ),
+    ("visual.pattern.solid", "solid"),
+    ("visual.pattern.ring", "ring"),
+    ("visual.pattern.segmented_ring", "segmented ring"),
+    ("visual.pattern.dashed_ring", "dashed ring"),
+    ("visual.pattern.double_outline", "double outline"),
+    ("visual.pattern.hatch", "hatch"),
+    ("visual.pattern.cross_glyph", "cross glyph"),
+    ("visual.pattern_label", "pattern"),
+    ("visual.behavior.quiescent", "quiescent"),
+    ("visual.behavior.motile", "motile"),
+    ("visual.behavior.dividing", "dividing"),
+    ("visual.behavior.signaling", "signaling"),
+    ("visual.behavior.transporting", "transporting"),
+    ("visual.behavior.repairing", "repairing"),
+    ("visual.behavior.photosynthesis", "photosynthesis"),
+    ("visual.behavior.feeding", "contact feeding"),
+    ("visual.behavior.striking", "attack"),
+    ("visual.behavior.recycling", "detritus digestion"),
+    ("visual.behavior.bonded", "bonded"),
+    ("visual.behavior.newborn", "newborn"),
+    ("visual.lifecycle.alive", "ALIVE"),
+    ("visual.lifecycle.dividing", "DIVIDING"),
+    ("visual.lifecycle.dead", "DEAD / NOT IN CURRENT FRAME"),
+    ("visual.lifecycle.quiescent", "QUIESCENT"),
+    (
+        "visual.lifecycle.unknown",
+        "STATUS Unavailable (no lifecycle DTO in v1)",
+    ),
+    ("visual.damage.none", "none"),
+    ("visual.damage.mild", "mild"),
+    ("visual.damage.pronounced", "pronounced"),
+    ("visual.damage.critical", "critical"),
+    (
+        "visual.label.genome",
+        "GENOME {}… · slot {}/{} · palette v{}",
+    ),
+    (
+        "visual.label.genome_unavailable",
+        "GENOME Unavailable — digest absent in SimFrameV1 (GetCell only) · palette v{}",
+    ),
+    ("visual.label.energy", "ENERGY raw {} / E_max {} raw · {}%"),
+    (
+        "visual.label.energy_invalid",
+        "ENERGY raw {} · E_max invalid (capacity raw {} <= 0) · normalization Unavailable",
+    ),
+    (
+        "visual.label.energy_no_capacity",
+        "ENERGY raw {} · E_max Unavailable (capacity absent from DTO) — raw shown, no normalization",
+    ),
+    (
+        "visual.label.energy_absent",
+        "ENERGY Unavailable — raw energy absent",
+    ),
+    (
+        "visual.label.damage",
+        "DAMAGE {}% · severity {} · integrity raw {}",
+    ),
+    (
+        "visual.label.damage_unavailable",
+        "DAMAGE Unavailable (integrity absent in SimFrameV1; GetCell only)",
+    ),
+    ("visual.label.behavior", "BEHAVIOR {} {}"),
+    (
+        "visual.label.behavior_unavailable",
+        "BEHAVIOR Unavailable — no observed-behavior DTO in v1; roles are never inferred",
+    ),
+    (
+        "visual.label.mutation_marker",
+        "MUTATION MARKER · genome change (not damage)",
+    ),
+    ("visual.label.no_mutation_marker", "NO MUTATION MARKER"),
+    (
+        "visual.label.mutation_unavailable",
+        "MUTATION Unavailable (no mutation DTO in v1)",
+    ),
+    (
+        "visual.reason.genome_digest_unavailable",
+        "Genome digest unavailable in frame",
+    ),
+    (
+        "visual.reason.energy_capacity_invalid",
+        "Energy capacity (E_max) invalid",
+    ),
+    (
+        "visual.reason.energy_capacity_unavailable",
+        "Energy capacity (E_max) unavailable",
+    ),
+    (
+        "visual.reason.energy_raw_unavailable",
+        "Energy raw unavailable",
+    ),
+    (
+        "visual.reason.integrity_unavailable",
+        "Integrity/damage unavailable",
+    ),
+    (
+        "visual.reason.integrity_and_mutation_unavailable",
+        "Integrity/damage and mutation data unavailable in v1 DTOs",
+    ),
+    (
+        "visual.reason.observed_behavior_unavailable",
+        "Observed behavior unavailable",
+    ),
+    ("field_scale.absolute", "ABSOLUTE"),
+    ("field_scale.relative_reserved", "RELATIVE (reserved)"),
+    ("field_scale.log_reserved", "LOG (reserved)"),
+    ("field.units_unavailable", "Unavailable (raw Q16.16)"),
+    ("field.range_invalid", "INVALID raw {}..{} (min > max)"),
+    ("field.range_valid", "raw {}..{} (Q16.16 {}..{})"),
+    ("field.legend.title", "FIELD {}/{} · CH {} · PALETTE v{}"),
+    (
+        "field.legend.metadata",
+        "UNITS {} · SCALE {} · RANGE {} · DERIVED {} · TICK {}{} · {}x{} · OPACITY {}",
+    ),
+    (
+        "field.legend.stale",
+        " (STALE: frame tick differs from layer tick {})",
+    ),
+    ("field.legend.yes", "YES"),
+    ("field.legend.no", "NO"),
+    ("field.unavailable.invalid_bounds", "invalid world bounds"),
+    (
+        "field.unavailable.invalid_dimensions",
+        "width/height is zero",
+    ),
+    (
+        "field.unavailable.too_large",
+        "heatmap {}x{} exceeds {}x{} CPU limit",
+    ),
+    (
+        "field.unavailable.value_count_mismatch",
+        "value count {} does not match width*height {}",
+    ),
+    (
+        "field.unavailable.invalid_range",
+        "invalid range min {} > max {}",
+    ),
+    (
+        "field.unavailable.reserved_scale",
+        "scale {} is reserved and not implemented",
+    ),
+    (
+        "field.unavailable.invalid_opacity",
+        "opacity is non-finite or <= 0",
+    ),
+    ("field.unavailable.message", "FIELD {}/{} UNAVAILABLE · {}"),
+    (
+        "field.plan.no_layers",
+        "FIELD OVERLAY UNAVAILABLE · no field layers supplied",
+    ),
+    (
+        "field.plan.active",
+        "FIELD OVERLAY ACTIVE · {}/{} layer(s) shown · limit {}/{} · {} unavailable · {} over limit",
+    ),
+    (
+        "bond.strain_note",
+        "strength = clamp(1/(1+|strain|), 0.25, 1.0) is a visual estimate only, not physical tension",
+    ),
+    (
+        "bond.availability.endpoints_points",
+        "endpoints: attachment points supplied by frame DTO",
+    ),
+    (
+        "bond.availability.endpoints_centers",
+        "endpoints: cell centers (attachment points Unavailable in v1 FrameBondV1)",
+    ),
+    (
+        "bond.availability.tension_available",
+        "tension: |F| / F_break available from force DTO",
+    ),
+    (
+        "bond.availability.tension_unavailable",
+        "tension: Unavailable (no force F / F_break; strain-based strength is a visual estimate, not tension)",
+    ),
+    (
+        "bond.availability.signal_available",
+        "signal: directional EMIT/RECEIVE event available",
+    ),
+    (
+        "bond.availability.signal_unavailable",
+        "signal: Unavailable (no EMIT/RECEIVE event DTO in v1)",
+    ),
+    (
+        "bond.availability.transport_available",
+        "transport: directional TRANSFER event available",
+    ),
+    (
+        "bond.availability.transport_unavailable",
+        "transport: Unavailable (no TRANSFER event DTO in v1)",
+    ),
+    // Inspector / frame source / status bar
+    (
+        "framesource.title.synthetic",
+        "FRAME SOURCE · SYNTHETIC DEMO FALLBACK",
+    ),
+    (
+        "framesource.title.real",
+        "FRAME SOURCE · REAL SCHEDULER HOST",
+    ),
+    (
+        "framesource.desc.synthetic",
+        "DemoFrameBackend emits deterministic synthetic SimFrameV1 Full frames through SimBridge. This is an explicit fallback source, not the simulation core.",
+    ),
+    (
+        "framesource.desc.real",
+        "vitagene-scheduler SimHost runs the real deterministic headless core (embedded G0 phototroph, seed 42, 8 founders, 60 Hz base ticks) and streams 30 Hz Full SimFrameV1 frames. GetCell queries read committed snapshots through the protocol.",
+    ),
+    ("framesource.source", "Source"),
+    ("framesource.live_cells", "Live cells"),
+    ("framesource.subscription", "Subscription"),
+    ("framesource.subscription_value", "id {} · {} Hz · {}"),
+    ("framesource.pending", "pending"),
+    ("framesource.query_replies", "Query replies"),
+    ("framesource.in_flight", "{} in flight"),
+    ("statusbar.fps", "{} FPS"),
+    ("statusbar.idle", "IDLE"),
+    (
+        "statusbar.right",
+        "STATE {} · SPEED {}/{} · TICK {} · FRAME {} · TARGET {} Hz · {} · GAPS {} (COALESCED {}) · STALE {} · FRAMES {} · CELLS {} · VISIBLE {} · BONDS {} · LOD N/M/F {}/{}/{} · VIEWPORT CPU {} ms",
+    ),
+    ("statusbar.source", "{} {} · SIMBRIDGE · SimFrameV1 FULL{}"),
+    ("statusbar.fallback", " · FALLBACK"),
+    ("viewport.visible_lod", "{} {} · LOD N {} / M {} / F {}"),
+    ("viewport.visual_palette", "{} {} {} · palette v{}"),
+    (
+        "timeline.waiting_summary",
+        "WAITING FOR SimFrameV1 SUMMARY…",
+    ),
+    (
+        "timeline.summary",
+        "TICK {} · CELLS {} · BONDS {} · FIELD TILES {} · α {} · SPEED {} · {}",
+    ),
+    (
+        "timeline.summary_no_frame",
+        "TICK {} · NO FRAME YET · SPEED {} · {}",
+    ),
+    (
+        "inspector.omitted.value",
+        "VM registers/trace, resources, sensors, organism",
+    ),
+    ("inspector.kind_flags.value", "kind {} · flags 0x{}"),
+    ("inspector.phenotype_render.value", "idx {} · render_id {}"),
+    ("inspector.lod_visible", "{} · visible"),
+    ("inspector.lod_culled", "culled / off-screen"),
+    (
+        "inspector.unavailable_gaps.value",
+        "Resources N/F/B/M/X · VM/trace · Sensors · Organism",
+    ),
+    (
+        "inspector.snapshot.getcell",
+        "GetCell #{} · tick {} · rev {} · epoch {} · {}",
+    ),
+    (
+        "inspector.snapshot.frame",
+        "frame #{} · tick {} · rev {} · epoch {} · {}",
+    ),
+    ("inspector.identity", "world {} · branch {} · cell {}"),
+    ("inspector.current_line", "tick {} · rev {} · {}"),
+    (
+        "inspector.snapshot_bound",
+        "snapshot-bound SelectionRef · GetCell + SimFrameV1",
+    ),
+    ("inspector.unavailable.resources", "Resources N/F/B/M/X"),
+    ("inspector.unavailable.vm", "VM / registers / trace"),
+    (
+        "inspector.unavailable.sensors",
+        "Sensors / ActionResolution",
+    ),
+    ("inspector.unavailable.organism", "Organism"),
+    ("genome.label", "Genome"),
+    ("genome.isa_vgen_value", "ISA v{} · VGEN v1"),
+    ("genome.instructions_count", "{} instructions"),
+    ("debugger.trace_mode.off", "OFF"),
+    ("debugger.trace_mode.summary", "SUMMARY"),
+    ("debugger.trace_mode.instructions", "INSTRUCTIONS"),
+    ("debugger.trace_mode.state_changes", "STATE CHANGES"),
+    ("debugger.trace_mode.full", "FULL"),
+    (
+        "debugger.subscription_value",
+        "id {} · ring {} · dropped {}",
+    ),
+    ("debugger.bp.add.gene", "+ GENE 0"),
+    ("debugger.bp.add.ip", "+ IP 0"),
+    ("debugger.bp.add.opcode", "+ OPCODE 0"),
+    ("debugger.bp.add.register", "+ R0 CHANGE"),
+    ("debugger.bp.add.fault", "+ FAULT"),
+    ("debugger.bp.add.intent", "+ INTENT"),
+    ("debugger.bp.add.division", "+ DIV/DEATH"),
+    ("debugger.breakpoint_row", "#{} {} · {}"),
+    ("debugger.bp.enabled", "enabled"),
+    ("debugger.bp.disabled", "disabled"),
+    ("debugger.bp.gene_entry", "GeneEntry cell {} gene {}"),
+    ("debugger.bp.ip", "Ip cell {} ip {}"),
+    ("debugger.bp.opcode", "Opcode cell {} opcode {}"),
+    ("debugger.bp.register", "RegisterChange cell {} R{}"),
+    ("debugger.bp.fault", "Fault cell {}"),
+    ("debugger.bp.intent", "IntentFormed cell {}"),
+    ("debugger.bp.division", "DivisionOrDeath cell {}"),
+    ("debugger.unavailable.v1", "Unavailable in v1"),
+    (
+        "debugger.unavailable.getcellvm",
+        "GetCellVm · registers/memory/flags/IP/fuel/faults",
+    ),
+    (
+        "debugger.unavailable.sensors",
+        "Sensors · Observer / Cell Perspective",
+    ),
+    (
+        "debugger.unavailable.action_resolution",
+        "ActionResolution · intents success/reason/reserves",
+    ),
+    (
+        "debugger.unavailable.regulation",
+        "Regulation Inspector · promoter/epigenome state",
+    ),
+    (
+        "debugger.unavailable.extra_fields",
+        "ip_after / budget_before·after / hit count",
+    ),
+    (
+        "debugger.v2.snapshot_line",
+        "cell {} · tick {} · rev {} · epoch {}",
+    ),
+    ("debugger.v2.showing_genes", "showing first {} of {} genes"),
+    ("genome.debugger.genome_error", "GetGenome: {} · {}"),
+    (
+        "genome.debugger.disassembly_error",
+        "DisassembleGenome: {} · {}",
+    ),
+    (
+        "genome.debugger.unexpected_reply",
+        "GetGenome returned an unexpected reply",
+    ),
+    (
+        "genome.debugger.disassembly_unexpected_reply",
+        "DisassembleGenome returned an unexpected reply",
+    ),
+    ("debugger.trace.error", "GetTrace: {} · {}"),
+    (
+        "debugger.trace.unexpected_reply",
+        "GetTrace returned an unexpected reply",
+    ),
+    ("debugger.subscribe_error", "SubscribeTrace: {} · {}"),
+    ("debugger.unsubscribe_error", "UnsubscribeTrace: {} · {}"),
+    ("debugger.breakpoint.set_error", "SetBreakpoint: {} · {}"),
+    (
+        "debugger.breakpoint.set_select_cell",
+        "SetBreakpoint: select a cell first",
+    ),
+    (
+        "debugger.breakpoint.remove_error",
+        "RemoveBreakpoint: {} · {}",
+    ),
+    (
+        "debugger.action.unexpected_reply",
+        "{}: unexpected reply payload",
+    ),
+    ("debugger.action.error", "{}: {} · {}"),
+    ("wizard.scope.ui_local", "UI-local"),
+    ("wizard.scope.world", "world"),
+    (
+        "wizard.launch_unavailable_hint",
+        "World creation is unavailable in this build; the wizard stores a UI-local intent only.",
+    ),
+    ("timeline.chunks", "{}x{} chunks"),
+    (
+        "timeline.branch_meta",
+        "branch_id={} · parent={} · fork_checkpoint={} · head_checkpoint={}",
+    ),
+    ("timeline.preview_mark", " ◉ PREVIEW"),
+    ("timeline.checkpoint_row", "{} tick {} · {}{}"),
+    (
+        "timeline.context_line",
+        "world={} · branch={} · epoch={} · tick {} · rev {} · state={}",
+    ),
+    ("timeline.snapshot_line", "tick {} · rev {} · epoch {}"),
+    ("timeline.field_total_label", "{} field_id={}"),
+    ("timeline.field_total_value", "raw {} Q16.16 · displayed {}"),
+    ("timeline.milestone_row", "◆ {} · tick {} · seq {}"),
+    (
+        "timeline.events.identity_value",
+        "world_epoch={} · branch_id={} · tick={} · rev={}",
+    ),
+    ("wb.checkpoints.row", "{} {} · {} · tick {} · {}"),
+    (
+        "interventions.keyboard_hint",
+        "Tab: focus section · ↑/↓: draft field · Enter: prepare · Esc: close",
+    ),
+    (
+        "lab.sandbox_trace_showing",
+        "… showing last {} of {} trace events",
+    ),
+    ("lab.apply.review_ready", "Review ready."),
+    (
+        "lab.apply.propose_unavailable",
+        "Unavailable: intervention transport is not attached.",
+    ),
+    ("lab.apply.approval_unavailable", "No host ApprovalV1 yet."),
+    (
+        "lab.apply.approval_received",
+        "Host approval received (single-use, expiring).",
+    ),
+    ("lab.apply.proposal_expires", "EXPIRES AT TICK"),
+    (
+        "lab.apply.proposal_verified",
+        "Host ProposalReceipt verified · proposal {}…",
+    ),
+    (
+        "lab.apply.execute_unavailable",
+        "ExecuteInterventionV1 requires a valid host approval and paused host.",
+    ),
+    (
+        "lab.apply.execute_dispatched",
+        "ExecuteInterventionV1 dispatched; awaiting host InterventionApplied.",
+    ),
+    (
+        "lab.apply.applied",
+        "APPLIED (host acknowledged) · checkpoint before {}…",
+    ),
+    ("interventions.review_ready", "Review ready; send propose."),
+    (
+        "interventions.proposal_received",
+        "Host proposal receipt verified.",
+    ),
+    (
+        "interventions.approval_prepared",
+        "Approval request prepared (trusted local UI).",
+    ),
+    (
+        "interventions.approval_received",
+        "Host approval received (single-use, expiring).",
+    ),
+    (
+        "interventions.execute_prepared",
+        "Execute request prepared.",
+    ),
+    (
+        "interventions.host_error",
+        "Host rejected/failed the request; world unchanged.",
+    ),
+    ("interventions.granted", "Capability grant stored."),
+    ("interventions.revoked", "Revocation stored."),
+    ("interventions.cap_revoked", "Capability revoked."),
+    ("error.class.policy_denied", "POLICY DENIED"),
+    ("error.class.unavailable", "UNAVAILABLE"),
+    ("error.class.retryable", "RETRYABLE"),
+    ("error.class.terminal", "TERMINAL"),
+    ("a11y.pattern.solid", "solid"),
+    ("a11y.pattern.dashed", "dashed"),
+    ("a11y.pattern.double", "double"),
+    ("a11y.pattern.dotted", "dotted"),
+    ("lab.library.title", "Genomes · independent drafts"),
+    ("lab.library.my_draft", "My draft"),
+    ("lab.library.g0_phototroph", "Sun eater"),
+    ("lab.library.g1_dark_response", "Light sensor"),
+    ("lab.library.g2_detritivore", "Detritus control"),
+    ("lab.library.g3_sunseed", "Sunseed"),
+    ("lab.library.g4_drifter", "Drifter"),
+    ("lab.library.g5_skittish", "Escape"),
+    ("lab.library.g6_filament", "Filament"),
+    ("lab.library.g7_rosette", "Rosette"),
+    ("lab.library.g8_recycler", "Recycler"),
+    ("lab.library.g9_reservoir", "Fuel reserve"),
+    ("lab.library.g10_stalker", "Pursuit"),
+    ("lab.library.g11_ambush", "Ambush"),
+    ("lab.library.g12_lancer", "Night lance"),
+    ("lab.library.g13_reef", "Reef"),
+    ("lab.library.g14_tide", "Tide"),
+    ("lab.library.g15_siphon", "Siphon"),
+    ("lab.state.editing", "EDITING"),
+    ("lab.state.valid", "VALID"),
+    ("lab.state.invalid", "INVALID"),
+    ("lab.source_line", "{} · {} · {} instructions"),
+    ("lab.raw_unknown", "RAW/unknown"),
+    ("lab.showing_lines", "… showing first {} of {} lines"),
+    (
+        "lab.sandbox.config",
+        "VM-only · fuel {} E ({} raw) · max steps {} · budget {}/tick · trace ring {} · fault limit {}",
+    ),
+    ("lab.sandbox.stopped", "Stopped"),
+    ("lab.sandbox.running_fallback", "running"),
+    ("lab.sandbox.fault_fallback", "Fault"),
+    ("lab.sandbox.fault_line", " ⚠ FAULT {}"),
+    (
+        "lab.sandbox.unavailable_line",
+        "{}: world={} · action_resolution={} · live_sensors={}",
+    ),
+    (
+        "lab.apply.context_line",
+        "world {} · epoch {} · tick {} · rev {} · state_hash {}",
+    ),
+    ("lab.apply.cell_genome", "cell {} · {}"),
+    (
+        "lab.apply.genome_summary",
+        "~ {} · {} · genes {} · instr {} · const {}",
+    ),
+    ("lab.apply.warnings", "✓ {} · {} warnings"),
+    ("lab.apply.errors", "⚠ {} · {} errors"),
+    (
+        "lab.apply.sandbox_steps",
+        "steps {} · stop {} · faults {} · fuel {} E",
+    ),
+    ("lab.apply.applied_cell", "✓ {} · cell {}"),
+    ("lab.apply.matter_energy", "matter {} raw · energy {} raw"),
+    ("lab.compare.vs", "{} vs {}"),
+    (
+        "lab.compare.genome_summary",
+        "genes {} · instructions {} · constants {} · noncoding {}",
+    ),
+    ("lab.compare.meta_name", "name"),
+    ("lab.compare.meta_promoter", "promoter"),
+    ("lab.compare.meta_priority", "priority"),
+    ("lab.compare.meta_cost", "cost"),
+    ("lab.compare.metadata", "metadata: {}"),
+    (
+        "lab.compare.noncoding",
+        "{}: differing {} · added {} · removed {} · len {} → {}",
+    ),
+    (
+        "checkpoint.save.unexpected_payload",
+        "Save returned an unexpected reply payload: {}",
+    ),
+    (
+        "checkpoint.save.empty_reply",
+        "Save returned an Empty reply without a JobStatusV1",
+    ),
+    (
+        "checkpoint.restore.job_shape",
+        "Restore returned JobStatusV1; this host/protocol shape does not carry the restored branch/epoch/tick without a RestoreResultV1",
+    ),
+    (
+        "checkpoint.restore.unexpected",
+        "Restore returned an unexpected reply payload",
+    ),
+    (
+        "checkpoint.restore.empty",
+        "Restore returned an Empty reply",
+    ),
+    (
+        "checkpoint.fork.job_shape",
+        "Fork returned JobStatusV1; this host/protocol shape does not carry the forked branch/epoch/tick without a ForkResultV1",
+    ),
+    (
+        "checkpoint.fork.unexpected",
+        "Fork returned an unexpected reply payload",
+    ),
+    ("checkpoint.fork.empty", "Fork returned an Empty reply"),
+    (
+        "checkpoint.list.unexpected",
+        "GetCheckpoints returned an unexpected reply payload: {}",
+    ),
+    (
+        "checkpoint.detail.unexpected",
+        "GetCheckpoint returned an unexpected reply payload: {}",
+    ),
+    (
+        "checkpoint.job.unexpected",
+        "GetJob returned an unexpected reply payload: {}",
+    ),
+    (
+        "lab.action.propose_missing_receipt",
+        "Propose did not return ProposalReceipt",
+    ),
+    (
+        "lab.action.propose_unexpected_payload",
+        "Propose returned an unexpected payload",
+    ),
+    (
+        "lab.action.approve_missing_approval",
+        "Approve did not return ApprovalV1",
+    ),
+    (
+        "lab.action.approve_unexpected_payload",
+        "Approve returned an unexpected payload",
+    ),
+    (
+        "lab.action.execute_missing_applied",
+        "Execute did not return InterventionApplied",
+    ),
+    (
+        "lab.action.execute_unexpected_payload",
+        "Execute returned an unexpected payload",
+    ),
+    (
+        "ai.input.unexpected_reply_payload",
+        "unexpected v2 reply payload for AI Activity",
+    ),
+    (
+        "interventions.unexpected_reply_payload",
+        "unexpected v2 reply payload for {}",
+    ),
+    ("wb.chunks", "{}x{} chunks"),
+    (
+        "palette.shortcut.inspector_right",
+        "Inspector focus · Right",
+    ),
+    ("palette.shortcut.inspector_left", "Inspector focus · Left"),
+    ("palette.shortcut.timeline_down", "Timeline focus · Down"),
+    ("palette.shortcut.timeline_up", "Timeline focus · Up"),
+    ("ai.error.invalid_actor", "invalid selected actor id"),
 ];

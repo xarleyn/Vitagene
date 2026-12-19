@@ -465,7 +465,7 @@ impl VitageneDesktop {
                 .record_error(V2BridgeError::Sim(vitagene_protocol::sim::SimErrorV1 {
                     code: SimErrorCode::InvalidArgument,
                     retryable: false,
-                    detail: "invalid selected actor id".to_owned(),
+                    detail: tr(self.ui.language, "ai.error.invalid_actor"),
                 }));
             cx.notify();
             return;

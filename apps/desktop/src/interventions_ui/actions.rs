@@ -1,11 +1,11 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) fn unexpected_v2(what: &str) -> V2BridgeError {
+pub(super) fn unexpected_v2(lang: Language, what: &str) -> V2BridgeError {
     V2BridgeError::Sim(SimErrorV1 {
         code: SimErrorCode::Internal,
         retryable: false,
-        detail: format!("unexpected v2 reply payload for {what}"),
+        detail: tr_fmt(lang, "interventions.unexpected_reply_payload", &[what]),
     })
 }
 
@@ -462,11 +462,12 @@ impl VitageneDesktop {
         op: InterventionOp,
         result: Result<V2BridgeResult, V2BridgeError>,
     ) {
+        let lang = self.ui.language;
         match op {
             InterventionOp::LoadCapabilities => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Capabilities(grants)) => Ok(grants),
-                    Ok(_) => Err(unexpected_v2("list_capabilities")),
+                    Ok(_) => Err(unexpected_v2(lang, "list_capabilities")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_capabilities_result(mapped);
@@ -474,7 +475,7 @@ impl VitageneDesktop {
             InterventionOp::LoadQuota => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Quota(account)) => Ok(*account),
-                    Ok(_) => Err(unexpected_v2("get_quota_account")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_quota_account")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_quota_result(mapped);
@@ -482,7 +483,7 @@ impl VitageneDesktop {
             InterventionOp::LoadProposals => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Proposals(list)) => Ok(list),
-                    Ok(_) => Err(unexpected_v2("list_proposals")),
+                    Ok(_) => Err(unexpected_v2(lang, "list_proposals")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_proposals_result(mapped);
@@ -490,7 +491,7 @@ impl VitageneDesktop {
             InterventionOp::LoadProvenance => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Provenance(rows)) => Ok(rows),
-                    Ok(_) => Err(unexpected_v2("query_provenance")),
+                    Ok(_) => Err(unexpected_v2(lang, "query_provenance")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_provenance_result(mapped);
@@ -498,7 +499,7 @@ impl VitageneDesktop {
             InterventionOp::GrantCapability { .. } => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Grant(grant)) => Ok(*grant),
-                    Ok(_) => Err(unexpected_v2("grant_capability")),
+                    Ok(_) => Err(unexpected_v2(lang, "grant_capability")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_grant_result(mapped);
@@ -506,7 +507,7 @@ impl VitageneDesktop {
             InterventionOp::RevokeCapability { .. } => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Ack) => Ok(()),
-                    Ok(_) => Err(unexpected_v2("revoke_capability")),
+                    Ok(_) => Err(unexpected_v2(lang, "revoke_capability")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_revoke_result(&op, mapped);
@@ -539,11 +540,11 @@ impl VitageneDesktop {
                     }
                     _ => self
                         .interventions
-                        .record_transport_error(unexpected_v2("propose")),
+                        .record_transport_error(unexpected_v2(lang, "propose")),
                 },
                 Ok(_) => self
                     .interventions
-                    .record_transport_error(unexpected_v2("propose")),
+                    .record_transport_error(unexpected_v2(lang, "propose")),
                 Err(error) => self.interventions.record_transport_error(error),
             },
             InterventionOp::Approve => match result {
@@ -575,11 +576,11 @@ impl VitageneDesktop {
                     }
                     _ => self
                         .interventions
-                        .record_transport_error(unexpected_v2("approve")),
+                        .record_transport_error(unexpected_v2(lang, "approve")),
                 },
                 Ok(_) => self
                     .interventions
-                    .record_transport_error(unexpected_v2("approve")),
+                    .record_transport_error(unexpected_v2(lang, "approve")),
                 Err(error) => self.interventions.record_transport_error(error),
             },
             InterventionOp::Execute | InterventionOp::ReplayExecute => match result {
@@ -621,17 +622,17 @@ impl VitageneDesktop {
                     }
                     _ => self
                         .interventions
-                        .record_transport_error(unexpected_v2("execute")),
+                        .record_transport_error(unexpected_v2(lang, "execute")),
                 },
                 Ok(_) => self
                     .interventions
-                    .record_transport_error(unexpected_v2("execute")),
+                    .record_transport_error(unexpected_v2(lang, "execute")),
                 Err(error) => self.interventions.record_transport_error(error),
             },
             InterventionOp::RevokeProposal(proposal_id) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Ack) => Ok(()),
-                    Ok(_) => Err(unexpected_v2("revoke_proposal")),
+                    Ok(_) => Err(unexpected_v2(lang, "revoke_proposal")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_revoke_result(&op, mapped);
@@ -647,7 +648,7 @@ impl VitageneDesktop {
             InterventionOp::RevokeApproval(approval_id) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Ack) => Ok(()),
-                    Ok(_) => Err(unexpected_v2("revoke_approval")),
+                    Ok(_) => Err(unexpected_v2(lang, "revoke_approval")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_revoke_result(&op, mapped);
@@ -663,7 +664,7 @@ impl VitageneDesktop {
             InterventionOp::GetProposal(_) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Proposal(meta)) => Ok(*meta),
-                    Ok(_) => Err(unexpected_v2("get_proposal")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_proposal")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_proposal_meta_result(mapped);
@@ -671,7 +672,7 @@ impl VitageneDesktop {
             InterventionOp::GetProposalPayload(_) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::ProposalPayload(payload)) => Ok(*payload),
-                    Ok(_) => Err(unexpected_v2("get_proposal_payload")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_proposal_payload")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_proposal_payload_result(mapped);
@@ -679,7 +680,7 @@ impl VitageneDesktop {
             InterventionOp::GetApproval(_) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Approval(meta)) => Ok(*meta),
-                    Ok(_) => Err(unexpected_v2("get_approval")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_approval")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_approval_meta_result(mapped);
@@ -687,7 +688,7 @@ impl VitageneDesktop {
             InterventionOp::GetProvenance(_) => {
                 let mapped = match result {
                     Ok(V2BridgeResult::ProvenanceRow(row)) => Ok(*row),
-                    Ok(_) => Err(unexpected_v2("get_provenance")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_provenance")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_provenance_row_result(mapped);
@@ -695,7 +696,7 @@ impl VitageneDesktop {
             InterventionOp::GetIdempotency => {
                 let mapped = match result {
                     Ok(V2BridgeResult::Idempotency(record)) => Ok(record.map(|row| *row)),
-                    Ok(_) => Err(unexpected_v2("get_idempotency")),
+                    Ok(_) => Err(unexpected_v2(lang, "get_idempotency")),
                     Err(error) => Err(error),
                 };
                 self.interventions.apply_idempotency_result(mapped);

@@ -487,9 +487,10 @@ impl VitageneDesktop {
                             cx.notify();
                         },
                     ))
-                    .child(Self::compact_button(
+                    .child(Self::compact_button_with_hint(
                         "wizard-launch-unavailable",
                         tr(lang, "wizard.launch"),
+                        tr(lang, "wizard.launch_unavailable_hint"),
                         false,
                         AMBER,
                         cx,
@@ -505,9 +506,9 @@ impl VitageneDesktop {
                         saved.mode.canonical_name(),
                         saved.scenario.id(),
                         if saved.ui_local_only {
-                            "UI-local"
+                            tr(lang, "wizard.scope.ui_local")
                         } else {
-                            "world"
+                            tr(lang, "wizard.scope.world")
                         }
                     )));
                 }
@@ -625,6 +626,7 @@ impl VitageneDesktop {
             Overlay::Timeline => Some(self.timeline_overlay(cx)),
             Overlay::WorldBrowser => Some(self.world_browser_overlay(cx)),
             Overlay::AiActivity => Some(self.ai_activity_overlay(cx)),
+            Overlay::Help => Some(self.help_overlay(cx)),
         }
     }
 }

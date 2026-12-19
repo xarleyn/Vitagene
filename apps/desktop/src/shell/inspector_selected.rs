@@ -16,8 +16,8 @@ impl VitageneDesktop {
         let details = view.details.as_ref();
         let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
         let palette_color = rgb(GLOW_PALETTE[palette_index].to_rgb_hex());
-        let status_visual = Self::selection_visual(view.current_present, view.stale);
-        let status_text = status_visual.label;
+        let status_visual = Self::selection_visual_for(lang, view.current_present, view.stale);
+        let status_text = status_visual.label.clone();
         let status_color = status_visual.color;
         let status_glyph = status_visual.glyph;
         let mut status_chip = div()
@@ -183,7 +183,7 @@ impl VitageneDesktop {
             ))
             .child(Self::metric_row(
                 tr(lang, "inspector.omitted"),
-                "VM registers/trace, resources, sensors, organism",
+                tr(lang, "inspector.omitted.value"),
             ));
 
         let mut frame_metrics = div()
@@ -192,13 +192,24 @@ impl VitageneDesktop {
             .flex_none()
             .child(Self::metric_row(
                 tr(lang, "inspector.kind_flags"),
-                format!("kind {} · flags 0x{:04X}", cell.kind, cell.visual_flags),
+                tr_fmt(
+                    lang,
+                    "inspector.kind_flags.value",
+                    &[
+                        &cell.kind.to_string(),
+                        &format!("{:04X}", cell.visual_flags),
+                    ],
+                ),
             ))
             .child(Self::metric_row(
                 tr(lang, "inspector.phenotype_render"),
-                format!(
-                    "idx {} · render_id {}",
-                    cell.phenotype_color_index, cell.render_id
+                tr_fmt(
+                    lang,
+                    "inspector.phenotype_render.value",
+                    &[
+                        &cell.phenotype_color_index.to_string(),
+                        &cell.render_id.to_string(),
+                    ],
                 ),
             ))
             .child(Self::metric_row(
@@ -206,14 +217,14 @@ impl VitageneDesktop {
                 format!("{}", view.bond_count),
             ));
         let lod_text = match (view.view_tier, view.view_visible) {
-            (Some(tier), true) => format!("{} · visible", tier.label()),
-            _ => "culled / off-screen".to_string(),
+            (Some(tier), true) => tr_fmt(lang, "inspector.lod_visible", &[tier.label()]),
+            _ => tr(lang, "inspector.lod_culled"),
         };
         frame_metrics =
             frame_metrics.child(Self::metric_row(tr(lang, "inspector.view_lod"), lod_text));
         frame_metrics = frame_metrics.child(Self::metric_row(
             tr(lang, "inspector.unavailable_gaps"),
-            "Resources N/F/B/M/X · VM/trace · Sensors · Organism",
+            tr(lang, "inspector.unavailable_gaps.value"),
         ));
 
         let snapshot_line = if let Some(d) = details {
@@ -222,29 +233,38 @@ impl VitageneDesktop {
             } else {
                 tr(lang, "inspector.cached")
             };
-            format!(
-                "GetCell #{} · tick {} · rev {} · epoch {} · {}",
-                d.details.cell_id,
-                d.snapshot.tick,
-                d.snapshot.revision,
-                d.snapshot.world_epoch,
-                relation
+            tr_fmt(
+                lang,
+                "inspector.snapshot.getcell",
+                &[
+                    &d.details.cell_id.to_string(),
+                    &d.snapshot.tick.to_string(),
+                    &d.snapshot.revision.to_string(),
+                    &d.snapshot.world_epoch.to_string(),
+                    &relation,
+                ],
             )
         } else {
-            format!(
-                "frame #{} · tick {} · rev {} · epoch {} · {}",
-                view.state.frame_id,
-                reference.tick,
-                reference.revision,
-                reference.world_epoch,
-                view.state.frame_state.name()
+            tr_fmt(
+                lang,
+                "inspector.snapshot.frame",
+                &[
+                    &view.state.frame_id.to_string(),
+                    &reference.tick.to_string(),
+                    &reference.revision.to_string(),
+                    &reference.world_epoch.to_string(),
+                    view.state.frame_state.name(),
+                ],
             )
         };
-        let identity_line = format!(
-            "world {}… · branch {}… · cell {}",
-            short_hex(&reference.world_id.to_hex(), 8),
-            short_hex(&reference.branch_id.to_hex(), 8),
-            reference.cell_id
+        let identity_line = tr_fmt(
+            lang,
+            "inspector.identity",
+            &[
+                &format!("{}…", short_hex(&reference.world_id.to_hex(), 8)),
+                &format!("{}…", short_hex(&reference.branch_id.to_hex(), 8)),
+                &reference.cell_id.to_string(),
+            ],
         );
         let current_line = match (view.current_tick, view.current_revision) {
             (Some(tick), Some(revision)) => {
@@ -253,7 +273,11 @@ impl VitageneDesktop {
                 } else {
                     tr(lang, "inspector.not_present")
                 };
-                format!("tick {tick} · rev {revision} · {presence}")
+                tr_fmt(
+                    lang,
+                    "inspector.current_line",
+                    &[&tick.to_string(), &revision.to_string(), &presence],
+                )
             }
             _ => tr(lang, "inspector.no_current_frame"),
         };
@@ -292,7 +316,7 @@ impl VitageneDesktop {
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child("snapshot-bound SelectionRef · GetCell + SimFrameV1"),
+                    .child(tr(lang, "inspector.snapshot_bound")),
             );
         let selection_section = self.inspector_section_with_body(
             InspectorSection::Selection,
@@ -390,16 +414,22 @@ impl VitageneDesktop {
                     .text_color(rgb(CYAN))
                     .child(tr(lang, "inspector.unavailable_title")),
             )
-            .child(Self::metric_row("Resources N/F/B/M/X", unavailable.clone()))
             .child(Self::metric_row(
-                "VM / registers / trace",
+                tr(lang, "inspector.unavailable.resources"),
                 unavailable.clone(),
             ))
             .child(Self::metric_row(
-                "Sensors / ActionResolution",
+                tr(lang, "inspector.unavailable.vm"),
                 unavailable.clone(),
             ))
-            .child(Self::metric_row("Organism", unavailable))
+            .child(Self::metric_row(
+                tr(lang, "inspector.unavailable.sensors"),
+                unavailable.clone(),
+            ))
+            .child(Self::metric_row(
+                tr(lang, "inspector.unavailable.organism"),
+                unavailable,
+            ))
             .child(
                 div()
                     .text_xs()
