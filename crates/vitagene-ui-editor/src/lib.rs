@@ -16,9 +16,13 @@
 //! follow-up cards.
 #![forbid(unsafe_code)]
 
+pub mod find;
+pub mod folding;
 pub mod highlight;
 pub mod measure;
 pub mod model;
+pub mod outline;
+pub mod power_tools;
 pub mod problems;
 pub mod theme;
 pub mod viewport;
@@ -28,11 +32,22 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div};
 
 use vitagene_genome_editor::EditorDocument;
 
+pub use crate::find::{FIND_BAR_HEIGHT_PX, FindBar, FindReplaceModel, FindStatus, FindStrings};
+pub use crate::folding::FoldingProjection;
 pub use crate::highlight::{HighlightKind, StyledSpan, classify_token};
 pub use crate::measure::{EditorTextMeasurer, FixedAdvanceMeasurer, GpuiTextMeasurer};
 pub use crate::model::{
     CursorMotion, EditorHit, EditorPoint, EditorViewModel, EditorViewportGeometry, GutterMarker,
     VisibleLine,
+};
+pub use crate::outline::{
+    MAX_OUTLINE_PANEL_ROWS, OUTLINE_HEADER_HEIGHT_PX, OUTLINE_ROW_HEIGHT_PX,
+    OUTLINE_SELECTED_MARKER, OutlinePanel, OutlinePanelModel, OutlineStrings,
+    reveal_outline_target_in_view_model,
+};
+pub use crate::power_tools::{
+    CommandDescriptor, CommandKind, POWER_TOOLS_COMMANDS, bracket_highlight_for_offset,
+    bracket_match_for_offset, command_by_id, commands_of_kind, power_tools_commands,
 };
 pub use crate::problems::{
     PROBLEM_ROW_HEIGHT_PX, PROBLEMS_HEADER_HEIGHT_PX, ProblemCounts, ProblemEntry,

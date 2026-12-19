@@ -19,6 +19,7 @@
 pub mod buffer;
 pub mod document;
 pub mod language;
+pub mod navigation;
 pub mod syntax;
 
 pub use buffer::{EditHistory, Selection, TextBuffer, TextChange};
@@ -31,6 +32,12 @@ pub use language::{
     QuickFixProvider, QuickFixSafety, QuickFixTarget, TextEdit, apply_quick_fix,
     diagnostic_category, quick_fixes, quick_fixes_at, quick_fixes_for_diagnostic,
     quick_fixes_for_document, quick_fixes_for_source, quick_fixes_in_range, validate_assembly,
+};
+pub use navigation::{
+    BracketMatch, FindMatch, FindOptions, FoldId, FoldKind, FoldRange, FoldVisibleLine,
+    FoldingModel, GoToError, GoToTarget, OutlineFilter, OutlineModel, OutlineRow, OutlineSymbol,
+    OutlineSymbolKind, OutlineTarget, ReplaceResult, ResolvedGoTo, find_matches, goto_line,
+    matching_bracket, parse_goto_input, replace_all, replace_current,
 };
 pub use syntax::{Cst, CstNode, CstNodeKind, Lexer, Parser, SourceSpan, Token, TokenKind};
 

@@ -245,3 +245,122 @@ cargo clippy -p vitagene-ui-editor --all-targets -- -D warnings
   мира, `SimBridge`, RNG и `state_hash` не затрагивается.
 - `EditorViewShell` оставлен как совместимая обёртка каркаса VIT-123; новый
   код должен использовать `EditorViewport`.
+
+## Поиск, структура, сворачивание и power tools (VIT-131)
+
+Новые модули `find`, `outline`, `folding`, `power_tools` и их реэкспорты в
+`lib.rs` аддитивны: существующие `EditorViewModel`/`EditorViewport`/
+`ProblemsPanel` API не изменены.
+
+- **Find/Replace (`find`).** `FindReplaceModel` — headless-состояние:
+  `query()/set_query`, `replace_text()/set_replace_text`,
+  `options()/set_options`, `set_case_sensitive`/`set_whole_word` (и toggle),
+  `replace_mode()/set_replace_mode/toggle_replace_mode`, `refresh(source,
+  caret)`, `matches()/match_count/current_index/current_match/
+  current_selection`, `status()` → `FindStatus::{Idle, NoMatches, Match}`,
+  `status_text(EditorLanguage)` (`"No matches"`/`"Нет совпадений"`,
+  `"1 of 2 matches"`/`"1 из 2 совпадений"`), `next/previous(source, caret)`,
+  `step_next/step_previous()`, `select_current_in_document`,
+  `replace_current(&mut EditorDocument)`, `replace_all(&mut EditorDocument)`
+  (замены одной undo-транзакцией, возвращают `ReplaceResult`).
+  `FindStrings::for_language` — EN/RU подписи. `FindBar` — минимальный
+  GPUI-entity (`Render`, `Focusable`, `FIND_BAR_HEIGHT_PX = 28`): рисует
+  title/query/replace/status/подписи действий; хост владеет текстовым вводом
+  и клавишами, обновляет модель через `refresh`/`replace_*`.
+- **Outline (`outline`).** `OutlinePanelModel` поверх
+  `vitagene_genome_editor::navigation::OutlineModel`: `new(source)`,
+  `from_document`, `from_outline`, `refresh(source)`, `outline()`, `filter()/
+  set_filter`, `set_query`, `set_kind`, `clear_filter`, `visible_rows()` →
+  `Vec<OutlineRow>`, `visible_row_count`, `visible_symbols`,
+  `selected_symbol_index/selected_symbol/selected_row_index`,
+  `select_row(row) -> Option<OutlineTarget>`, `activate_row(row)`,
+  `navigate_selected()`, `navigate_symbol(index)`, `move_selection(delta)`
+  (clamp); при смене фильтра selection нормализуется к первому видимому
+  символу. `reveal_outline_target_in_view_model(target, &mut EditorViewModel)`
+  выставляет caret на offset и прокручивает `scroll_into_view`. `OutlinePanel`
+  — минимальный GPUI-entity (`OutlineStrings` EN/RU, до
+  `MAX_OUTLINE_PANEL_ROWS = 64` строк, non-color маркер `›`).
+- **Folding (`folding`).** `FoldingProjection` оборачивает core
+  `FoldingModel` и даёт UI-проекцию без изменения вьюпорта:
+  `from_source/from_document/new`, `model()/model_mut()`, `visible_lines(),
+  visible_row_count, row_for_source_line, source_line_for_row,
+  max_scroll_top(line_height, viewport_height), visible_window(viewport,
+  line_height), scroll_top_for_source_line(...), ensure_source_line_visible(
+  line, current_scroll, line_height, viewport_height)`. Интеграция в painter
+  `EditorViewport` намеренно не выполнялась (сохранение существующего
+  поведения/тестов); handoff ниже.
+- **Команды (`power_tools`).** `CommandDescriptor { id, title_key, title_en,
+  title_ru, shortcut, kind: CommandKind::{Find, Navigation, Edit, View} }`,
+  `POWER_TOOLS_COMMANDS`/`power_tools_commands()`, `command_by_id(id)`,
+  `commands_of_kind(kind)`; хелперы `bracket_match_for_offset` /
+  `bracket_highlight_for_offset` поверх core bracket matching.
+
+### Handoff для desktop (command palette / shortcuts / окно)
+
+Descriptor id и shortcut — для подключения в command palette/keybindings
+`apps/desktop` (в этой карточке desktop не редактировался):
+
+| id | EN / RU title | shortcut | kind |
+| --- | --- | --- | --- |
+| `editor.find` | Find / Найти | `Ctrl+F` | Find |
+| `editor.replace` | Replace / Заменить | `Ctrl+H` | Find |
+| `editor.findNext` | Find next / Найти далее | `F3` | Find |
+| `editor.findPrevious` | Find previous / Найти назад | `Shift+F3` | Find |
+| `editor.replaceAll` | Replace all / Заменить всё | `Ctrl+Alt+Enter` | Find |
+| `editor.gotoLine` | Go to line / Перейти к строке | `Ctrl+G` | Navigation |
+| `editor.outline` | Toggle outline / Показать структуру | `Ctrl+Shift+O` | View |
+| `editor.toggleFold` | Toggle fold / Свернуть/развернуть | `Ctrl+Shift+[` | View |
+| `editor.foldAll` | Fold all / Свернуть всё | `Ctrl+K Ctrl+0` | View |
+| `editor.unfoldAll` | Unfold all / Развернуть всё | `Ctrl+K Ctrl+J` | View |
+| `editor.duplicateLine` | Duplicate line / Дублировать строку | `Shift+Alt+Down` | Edit |
+| `editor.duplicateSelection` | Duplicate selection / Дублировать выделение | `Ctrl+Shift+D` | Edit |
+| `editor.moveLineUp` | Move line up / Переместить строку вверх | `Alt+Up` | Edit |
+| `editor.moveLineDown` | Move line down / Переместить строку вниз | `Alt+Down` | Edit |
+| `editor.deleteLine` | Delete line / Удалить строку | `Ctrl+Shift+K` | Edit |
+| `editor.toggleLineComment` | Toggle line comment / Комментировать/раскомментировать | `Ctrl+/` | Edit |
+| `editor.matchBracket` | Match bracket / Перейти к парной скобке | `Ctrl+Shift+\` | Navigation |
+
+Соответствие команд core-API:
+
+- find/replace → `FindReplaceModel`/`FindBar` + `navigation::find`;
+  `editor.findNext`/`Previous` → `FindReplaceModel::{next, previous,
+  step_next, step_previous}` и `select_current_in_document`.
+- `editor.gotoLine` → `navigation::goto::{apply_goto_line, goto_line}`.
+- `editor.outline` → `OutlinePanelModel`/`OutlinePanel` +
+  `reveal_outline_target_in_view_model`.
+- folding → `FoldingProjection::model_mut()` (`fold_at_line`,
+  `toggle_at_line`, `fold_all`, `unfold_all`) + `visible_window`;
+  для вьюпорта нужен отдельный шаг: painter/`EditorViewModel` пока рисует все
+  строки, поэтому desktop должен либо отфильтровать видимые строки через
+  `FoldingProjection`, либо ждать отдельной интеграции вьюпорта.
+- line ops/comment → `navigation::power_tools::{duplicate_line,
+  duplicate_selection, move_lines_up, move_lines_down, delete_current_line,
+  toggle_line_comment}` поверх `EditorDocument`.
+- auto-pairs → `navigation::power_tools::{handle_auto_pair,
+  handle_auto_backspace}` (применить `edits` к документу одной транзакцией и
+  выставить `selection`); `editor.matchBracket` →
+  `bracket_match_for_offset`/`bracket_highlight_for_offset`.
+
+Ограничения VIT-131:
+
+- `FindBar`/`OutlinePanel` — минимальные render-панели без собственных
+  text-input виджетов и keybindings; desktop владеет вводом/фокусом и
+  раскладкой, вызывает методы моделей и применяет результаты к документу.
+- `FindReplaceModel` не хранит документ и не следит за его ревизиями: после
+  внешних правок нужен `refresh(source, caret)`.
+- Folding не встроен в `EditorViewport`/`EditorViewModel` (аддитивность и
+  обратная совместимость существующих тестов сохранены); доступна модель,
+  проекция видимых строк и scroll-хелперы.
+- `OutlinePanel` рисует максимум `MAX_OUTLINE_PANEL_ROWS` строк; полный
+  список доступен через `OutlinePanelModel::visible_rows()` (для будущей
+  виртуализации).
+- Bracket matching — только `[`/`]` (грамматика ISA v1), без `()`/`{}`.
+- Desktop, `SimBridge`, мир, RNG и `state_hash` не затрагиваются.
+
+Тесты VIT-131: `tests/power_tools.rs` — модели Find/Replace (статусы EN/RU,
+опции, next/prev/step, замены одной транзакцией), OutlinePanelModel
+(фильтр/выбор/move/navigate/reveal во вьюпорте), `FoldingProjection`
+(visible rows/scroll/placeholder), дескрипторы команд (уникальность EN/RU,
+shortcuts, kinds, bracket helpers) и GPUI smoke `FindBar`/`OutlinePanel`;
+существующие `viewport_model` (11), `gpui_smoke` (6) и `problems_panel` (8)
+остаются зелёными.
