@@ -67,7 +67,9 @@ const BRANCHES_CURSOR_LEN: usize = CURSOR_HEADER_LEN + 16;
 const TRACE_V2_CURSOR_LEN: usize = CURSOR_HEADER_LEN + 16;
 
 /// Field display scale default copied from the protocol contract.
-const HOST_FIELD_OPACITY_Q16_16: u32 = 65_536;
+/// Default layer opacity (0.5): lets two overlay layers blend visibly under
+/// the cells instead of the top layer fully hiding the lower one.
+const HOST_FIELD_OPACITY_Q16_16: u32 = 32_768;
 /// Host default scenario identifier (SimConfig has no scenario field).
 const HOST_SCENARIO_ID: &str = "default";
 
