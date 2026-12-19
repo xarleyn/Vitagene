@@ -15,9 +15,9 @@ use vitagene_protocol::sim::SimFrameV1;
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_world::{FieldChannel, World, WorldConfig};
 
-const G0_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
-const G1_ASM: &str = include_str!("../../../genomes/reference/g1_dark_response.asm");
-const G2_ASM: &str = include_str!("../../../genomes/reference/g2_detritivore.asm");
+const G0_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
+const G1_ASM: &str = include_str!("../../../../genomes/reference/g1_dark_response.asm");
+const G2_ASM: &str = include_str!("../../../../genomes/reference/g2_detritivore.asm");
 const IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 
 fn idle_sim(mut config: SimConfig) -> Simulation {

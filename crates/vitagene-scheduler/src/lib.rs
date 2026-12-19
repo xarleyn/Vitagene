@@ -38,6 +38,7 @@ mod audit;
 mod capture;
 mod config;
 #[cfg(test)]
+#[path = "../tests/unit/ecology_tests.rs"]
 mod ecology_tests;
 mod env;
 mod error;
@@ -51,12 +52,16 @@ mod sim;
 pub mod snapshot_v2;
 
 #[cfg(test)]
+#[path = "../tests/unit/mechanics_tests.rs"]
 mod mechanics_tests;
 #[cfg(test)]
+#[path = "../tests/unit/signaling_tests.rs"]
 mod signaling_tests;
 #[cfg(test)]
+#[path = "../tests/unit/snapshot_v2_tests.rs"]
 mod snapshot_v2_tests;
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 pub use actions::{

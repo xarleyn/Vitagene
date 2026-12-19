@@ -1,0 +1,411 @@
+use super::*;
+
+impl Simulation {
+    pub(super) fn vm_and_actions_phase(&mut self) -> Result<(), SimError> {
+        if self.capture_plan.instruction_cells.is_empty() {
+            if self.runtime.is_parallel() {
+                return self.vm_and_actions_phase_parallel();
+            }
+            return self.vm_and_actions_phase_fast();
+        }
+        let tick = self.tick;
+        let ids: Vec<CellId> = self.cells.ids().collect();
+        let mut outgoing_metabolic: Vec<ActionEnvelope> = Vec::new();
+        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+
+        for id in ids {
+            let Some(cell) = self.cells.get(id) else {
+                continue;
+            };
+            if !cell.is_alive() {
+                continue;
+            }
+            let genome_id = cell.genome;
+            let energy_before = cell.energy_raw.max(0);
+            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
+            let capture_instructions = self.capture_plan.needs_instructions(id);
+            let mut vm = self
+                .vm_slot
+                .take()
+                .ok_or(SimError::Invariant("VM scratch slot missing"))?;
+            vm.clear_trace();
+            let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
+            std::mem::swap(&mut vm.state, state_slot);
+            vm.state.fuel = energy_before;
+            let (executed_instructions, faults, fuel_after) = {
+                let Some(genome) = self.genomes.get(genome_id) else {
+                    std::mem::swap(&mut vm.state, state_slot);
+                    self.vm_slot = Some(vm);
+                    return Err(SimError::MissingGenome(genome_id));
+                };
+                let (executed, faults) = if capture_instructions {
+                    // Only subscribed cells (and cells targeted by active
+                    // breakpoints) run through single-instruction stepping so
+                    // debugger capture can compute per-instruction deltas. The
+                    // VM tick still runs to its natural completed boundary.
+                    let mut executed = 0u32;
+                    let mut faults = 0u32;
+                    let instruction_budget = self.config.vm.instructions_per_tick;
+                    let mut last_promoter_reason: Option<SimV2PromoterReason> = None;
+                    loop {
+                        let before = vm.state.clone();
+                        let executed_before = executed;
+                        let outcome = vm.step_instruction(genome, &inputs, &mut self.action_buf);
+                        if let Some(gene) = outcome.gene_activated {
+                            last_promoter_reason =
+                                Some(promoter_reason_for_activation(genome, gene));
+                            self.tick_capture.activations.push(CapturedActivation {
+                                cell_id: id.raw(),
+                                gene_index: gene,
+                            });
+                        }
+                        if outcome.executed {
+                            executed = executed.saturating_add(1);
+                            if outcome.fault {
+                                faults = faults.saturating_add(1);
+                            }
+                            let budget_before = instruction_budget.saturating_sub(executed_before);
+                            let budget_after = instruction_budget.saturating_sub(executed);
+                            let entry = entry_from_step(
+                                tick.get(),
+                                id,
+                                genome_id,
+                                &before,
+                                &vm.state,
+                                &outcome,
+                                budget_before,
+                                budget_after,
+                                last_promoter_reason.unwrap_or(SimV2PromoterReason::NotEvaluated),
+                            );
+                            self.tick_capture.entries.push(entry);
+                        }
+                        if outcome.tick_finished {
+                            break;
+                        }
+                    }
+                    (executed, faults)
+                } else {
+                    let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
+                    (report.executed_instructions, report.faults)
+                };
+                let fuel_after = vm.state.fuel.max(0);
+                std::mem::swap(&mut vm.state, state_slot);
+                (executed, faults, fuel_after)
+            };
+            self.vm_slot = Some(vm);
+            if let Some(cell) = self.cells.get_mut(id) {
+                cell.energy_raw = fuel_after;
+            }
+            let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
+            if spent > 0 {
+                self.heat_raw = self
+                    .heat_raw
+                    .checked_add(spent)
+                    .ok_or(SimError::Overflow("heat"))?;
+                self.counters.vm_energy_spent_raw =
+                    self.counters.vm_energy_spent_raw.saturating_add(spent);
+            }
+            self.counters.vm_ticks += 1;
+            self.counters.vm_instructions = self
+                .counters
+                .vm_instructions
+                .saturating_add(u64::from(executed_instructions));
+            self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
+
+            for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
+                let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
+                if is_metabolic_intent(intent) {
+                    outgoing_metabolic.push(envelope);
+                } else {
+                    resolved.push(envelope);
+                }
+            }
+        }
+
+        for envelope in outgoing_metabolic {
+            let entry = self
+                .pending_metabolic
+                .entry(envelope.source_cell)
+                .or_default();
+            if entry.len() < PENDING_METABOLIC_LIMIT {
+                entry.push(envelope);
+            } else {
+                self.counters.metabolic_rejected += 1;
+            }
+        }
+        order_action_envelopes(&mut resolved);
+        for envelope in &resolved {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+
+    /// Deterministic multi-threaded VM hot path without debugger capture.
+    ///
+    /// Each chunk of canonically ordered live cells computes sensory inputs
+    /// and executes its own GeneVM lanes against immutable world/genome/cell
+    /// snapshots on a worker thread. Results are merged sequentially in
+    /// canonical `CellId` order (chunk index, then lane order), so worker and
+    /// chunk counts cannot affect state, counters, action order or hash.
+    pub(super) fn vm_and_actions_phase_parallel(&mut self) -> Result<(), SimError> {
+        let tick = self.tick;
+        let live_cells: Vec<&Cell> = self.cells.iter().filter(|cell| cell.is_alive()).collect();
+        if live_cells.is_empty() {
+            return Ok(());
+        }
+        for cell in &live_cells {
+            if !self.genomes.contains(cell.genome) {
+                return Err(SimError::MissingGenome(cell.genome));
+            }
+        }
+        let live_ids: Vec<CellId> = live_cells.iter().map(|cell| cell.id).collect();
+
+        // Extract VM states for live cells while preserving any extra entries
+        // for non-live cells untouched, matching the sequential path.
+        let old_states = std::mem::take(&mut self.vm_states);
+        let mut states: Vec<VmState> = Vec::with_capacity(live_ids.len());
+        let mut extras: Vec<(CellId, VmState)> = Vec::new();
+        let mut live_pos = 0usize;
+        for (id, state) in old_states {
+            while live_pos < live_ids.len() && live_ids[live_pos] < id {
+                states.push(VmState::new(0));
+                live_pos += 1;
+            }
+            if live_pos < live_ids.len() && live_ids[live_pos] == id {
+                states.push(state);
+                live_pos += 1;
+            } else {
+                extras.push((id, state));
+            }
+        }
+        while live_pos < live_ids.len() {
+            states.push(VmState::new(0));
+            live_pos += 1;
+        }
+
+        let chunk_size = self.runtime.chunk_size.max(1) as usize;
+        let workers = self.runtime.workers.max(1) as usize;
+        let chunk_count = live_ids.len().div_ceil(chunk_size);
+        let effective_workers = workers.min(chunk_count.max(1));
+        let mut buckets: Vec<Vec<VmChunkTask<'_>>> =
+            (0..effective_workers).map(|_| Vec::new()).collect();
+        {
+            let mut cell_chunks = live_cells.chunks(chunk_size);
+            let mut state_chunks = states.chunks_mut(chunk_size);
+            for chunk_index in 0..chunk_count {
+                let cells = cell_chunks.next().expect("cell chunk present");
+                let state_slice = state_chunks.next().expect("state chunk present");
+                buckets[chunk_index % effective_workers].push(VmChunkTask {
+                    index: chunk_index,
+                    cells,
+                    states: state_slice,
+                });
+            }
+        }
+
+        let world = &self.world;
+        let genomes = &self.genomes;
+        let vm_config = &self.config.vm;
+        let ruleset = self.config.ruleset;
+        let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
+            let mut handles = Vec::with_capacity(effective_workers);
+            for bucket in buckets {
+                handles.push(scope.spawn(move || {
+                    run_vm_chunk_tasks(bucket, world, genomes, vm_config, ruleset, tick)
+                }));
+            }
+            let mut all = Vec::new();
+            for handle in handles {
+                match handle.join() {
+                    Ok(mut chunk_outputs) => all.append(&mut chunk_outputs),
+                    Err(_) => return Err(SimError::Invariant("parallel VM worker panicked")),
+                }
+            }
+            Ok(all)
+        })?;
+        drop(live_cells);
+        outputs.sort_by_key(|output| output.chunk_index);
+
+        // Rebuild the VM-state map in canonical CellId order from extras and
+        // processed live states.
+        let mut merged: Vec<(CellId, VmState)> = Vec::with_capacity(live_ids.len() + extras.len());
+        let mut extras_iter = extras.into_iter().peekable();
+        for (id, state) in live_ids.iter().copied().zip(states) {
+            while let Some((extra_id, _)) = extras_iter.peek() {
+                if *extra_id < id {
+                    let (extra_id, extra_state) = extras_iter.next().expect("peeked extra");
+                    merged.push((extra_id, extra_state));
+                } else {
+                    break;
+                }
+            }
+            merged.push((id, state));
+        }
+        for (id, state) in extras_iter {
+            merged.push((id, state));
+        }
+        self.vm_states = merged.into_iter().collect();
+
+        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+        for output in outputs {
+            let base = output.chunk_index * chunk_size;
+            let mut action_cursor = 0usize;
+            for (local, lane) in output.lanes.iter().enumerate() {
+                let global_index = base + local;
+                let id = live_ids[global_index];
+                let energy_before = {
+                    let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
+                    let energy_before = cell.energy_raw.max(0);
+                    cell.energy_raw = lane.fuel_after;
+                    energy_before
+                };
+                let spent = i64::from(energy_before).saturating_sub(i64::from(lane.fuel_after));
+                if spent > 0 {
+                    self.heat_raw = self
+                        .heat_raw
+                        .checked_add(spent)
+                        .ok_or(SimError::Overflow("heat"))?;
+                    self.counters.vm_energy_spent_raw =
+                        self.counters.vm_energy_spent_raw.saturating_add(spent);
+                }
+                self.counters.vm_ticks += 1;
+                self.counters.vm_instructions = self
+                    .counters
+                    .vm_instructions
+                    .saturating_add(u64::from(lane.executed_instructions));
+                self.counters.vm_faults = self
+                    .counters
+                    .vm_faults
+                    .saturating_add(u64::from(lane.faults));
+
+                let count = lane.action_count as usize;
+                let action_slice = &output.actions[action_cursor..action_cursor + count];
+                action_cursor += count;
+                let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
+                for (ordinal, intent) in action_slice.iter().enumerate() {
+                    let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                    let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                    self.counters.action_envelopes =
+                        self.counters.action_envelopes.saturating_add(1);
+                    if is_metabolic_intent(intent) {
+                        let entry = match pending_entry {
+                            Some(ref mut existing) => &mut **existing,
+                            None => {
+                                let inserted =
+                                    self.pending_metabolic.entry(id).or_insert_with(|| {
+                                        Vec::with_capacity(PENDING_METABOLIC_LIMIT.min(12))
+                                    });
+                                pending_entry = Some(inserted);
+                                pending_entry.as_mut().expect("entry just inserted")
+                            }
+                        };
+                        if entry.len() < PENDING_METABOLIC_LIMIT {
+                            entry.push(envelope);
+                        } else {
+                            self.counters.metabolic_rejected += 1;
+                        }
+                    } else {
+                        resolved.push(envelope);
+                    }
+                }
+            }
+        }
+
+        order_action_envelopes(&mut resolved);
+        for envelope in &resolved {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+
+    /// Sequential VM hot path without debugger capture. Iterates the cell
+    /// store directly in canonical `CellId` order, avoiding per-cell map
+    /// lookups for cell fields and energy write-back.
+    pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
+        let tick = self.tick;
+        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+
+        for cell in self.cells.iter_mut() {
+            if !cell.is_alive() {
+                continue;
+            }
+            let id = cell.id;
+            let genome_id = cell.genome;
+            let energy_before = cell.energy_raw.max(0);
+            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
+            let mut vm = self
+                .vm_slot
+                .take()
+                .ok_or(SimError::Invariant("VM scratch slot missing"))?;
+            vm.clear_trace();
+            let (executed_instructions, faults, fuel_after) = {
+                let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
+                std::mem::swap(&mut vm.state, state_slot);
+                vm.state.fuel = energy_before;
+                let Some(genome) = self.genomes.get(genome_id) else {
+                    std::mem::swap(&mut vm.state, state_slot);
+                    self.vm_slot = Some(vm);
+                    return Err(SimError::MissingGenome(genome_id));
+                };
+                let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
+                let fuel_after = vm.state.fuel.max(0);
+                std::mem::swap(&mut vm.state, state_slot);
+                (report.executed_instructions, report.faults, fuel_after)
+            };
+            self.vm_slot = Some(vm);
+            cell.energy_raw = fuel_after;
+            let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
+            if spent > 0 {
+                self.heat_raw = self
+                    .heat_raw
+                    .checked_add(spent)
+                    .ok_or(SimError::Overflow("heat"))?;
+                self.counters.vm_energy_spent_raw =
+                    self.counters.vm_energy_spent_raw.saturating_add(spent);
+            }
+            self.counters.vm_ticks += 1;
+            self.counters.vm_instructions = self
+                .counters
+                .vm_instructions
+                .saturating_add(u64::from(executed_instructions));
+            self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
+
+            let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
+            for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
+                let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
+                if is_metabolic_intent(intent) {
+                    let entry = match pending_entry {
+                        Some(ref mut existing) => &mut **existing,
+                        None => {
+                            let inserted = self.pending_metabolic.entry(id).or_insert_with(|| {
+                                Vec::with_capacity(PENDING_METABOLIC_LIMIT.min(12))
+                            });
+                            pending_entry = Some(inserted);
+                            pending_entry.as_mut().expect("entry just inserted")
+                        }
+                    };
+                    if entry.len() < PENDING_METABOLIC_LIMIT {
+                        entry.push(envelope);
+                    } else {
+                        self.counters.metabolic_rejected += 1;
+                    }
+                } else {
+                    resolved.push(envelope);
+                }
+            }
+        }
+
+        order_action_envelopes(&mut resolved);
+        for envelope in &resolved {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+}

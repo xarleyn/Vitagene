@@ -1,0 +1,235 @@
+use super::*;
+
+impl Simulation {
+    pub(super) fn evolution_phase(&mut self) -> Result<(), SimError> {
+        self.counters.evolution_steps += 1;
+        let cell_cfg = self.config.cell.clone();
+        let ids: Vec<CellId> = self.cells.ids().collect();
+        let mut to_divide: Vec<CellId> = Vec::new();
+        for id in ids {
+            let Some(cell) = self.cells.get(id) else {
+                continue;
+            };
+            if !cell.is_alive() {
+                continue;
+            }
+            match self.cells.advance_replication(id, self.tick, &cell_cfg) {
+                Ok(ReplicationAdvance::Ready { .. }) => {
+                    if self.divide_requests.contains(&id) {
+                        to_divide.push(id);
+                    }
+                }
+                Ok(_) => {}
+                Err(vitagene_cell::CellError::CellNotFound(_))
+                | Err(vitagene_cell::CellError::CellDead(_)) => {}
+                Err(error) => return Err(SimError::Cell(error)),
+            }
+        }
+        // Radius upper bound for spatial broadphase queries during this phase;
+        // daughters never exceed their parent's radius, so the start-of-phase
+        // maximum remains valid while new children are appended.
+        let max_body_radius = self
+            .bodies
+            .iter()
+            .filter(|body| body.alive)
+            .map(|body| body.radius)
+            .max()
+            .unwrap_or(Fx::ZERO);
+        let body_index = BodyIndex::build(&self.bodies);
+        for id in to_divide {
+            self.try_divide_cell(id, max_body_radius, &body_index)?;
+        }
+        self.divide_requests.clear();
+        Ok(())
+    }
+
+    pub(super) fn try_divide_cell(
+        &mut self,
+        parent_id: CellId,
+        max_body_radius: Fx,
+        body_index: &BodyIndex,
+    ) -> Result<(), SimError> {
+        let Some(parent) = self.cells.get(parent_id).cloned() else {
+            return Ok(());
+        };
+        if !parent.is_alive() || !parent.is_ready_to_divide() {
+            return Ok(());
+        }
+        self.counters.division_attempts += 1;
+        let physics = self.config.physics;
+        let morpho = self.config.morphogenesis_config();
+        let reserve_b = parent.reserved_b_raw().max(0);
+        let reserve_m = parent.reserved_m_raw().max(0);
+        let parent_b_after = (parent.b_raw - reserve_b).max(0);
+        let parent_m_after = (parent.m_raw - reserve_m).max(0);
+        let parent_radius_after = radius_from_components(
+            Fx::from_raw(parent_b_after),
+            Fx::from_raw(parent_m_after),
+            &physics,
+        );
+        let daughter_radius =
+            radius_from_components(Fx::from_raw(reserve_b), Fx::from_raw(reserve_m), &physics);
+        let placement = plan_division_spawn_indexed(
+            &self.world,
+            &self.bodies,
+            body_index,
+            parent_id,
+            parent_radius_after,
+            daughter_radius,
+            &morpho,
+            max_body_radius,
+        )?;
+        let position = match placement {
+            DivisionPlacement::Ready { position, .. } => position,
+            DivisionPlacement::NoSpace => {
+                self.counters.division_rejections += 1;
+                return Ok(());
+            }
+        };
+        let division_cost = i64::from(self.config.cell.division_cost_raw.max(0));
+        let min_daughter = i64::from(self.config.cell.min_daughter_energy_raw.max(0));
+        if i64::from(parent.energy_raw) < division_cost + 2 * min_daughter {
+            self.counters.division_rejections += 1;
+            return Ok(());
+        }
+        if self.cells.len() as u64 >= u64::from(self.config.max_cells) {
+            self.counters.division_rejections += 1;
+            return Ok(());
+        }
+        let offspring = reproduce_genome(
+            &mut self.genomes,
+            parent.genome,
+            &self.config.offspring,
+            &mut self.rng_mutation,
+        )?;
+        let world_ref = &self.world;
+        let bodies_ref = &self.bodies;
+        let has_space = |candidate: &Cell| -> bool {
+            if candidate.position != position {
+                return false;
+            }
+            let candidate_radius = radius_from_components(
+                Fx::from_raw(candidate.b_raw.max(0)),
+                Fx::from_raw(candidate.m_raw.max(0)),
+                &physics,
+            );
+            if candidate_radius <= Fx::ZERO {
+                return false;
+            }
+            let query_radius = candidate_radius.saturating_add(max_body_radius);
+            !world_ref.any_cell_within_radius(
+                candidate.position,
+                query_radius,
+                Some(parent_id),
+                |other_id, dist_sq| {
+                    let Some(body) = body_index.get(bodies_ref, other_id) else {
+                        return false;
+                    };
+                    if !body.alive || body.id == parent_id {
+                        return false;
+                    }
+                    let min_r = body.radius.saturating_add(candidate_radius);
+                    let r = i128::from(min_r.raw());
+                    r > 0 && dist_sq < r * r
+                },
+            )
+        };
+        let outcome = self.cells.divide(
+            parent_id,
+            self.tick,
+            offspring.genome_id,
+            position,
+            has_space,
+            &self.config.cell,
+        );
+        match outcome {
+            Ok(outcome) => {
+                self.heat_raw = self
+                    .heat_raw
+                    .checked_add(division_cost)
+                    .ok_or(SimError::Overflow("heat"))?;
+                self.counters.division_energy_spent_raw = self
+                    .counters
+                    .division_energy_spent_raw
+                    .saturating_add(division_cost);
+                self.counters.births += 1;
+                self.counters.last_birth_tick = Some(self.tick);
+                self.tick_capture.dividing_cells.insert(parent_id.raw());
+                if offspring.mutated {
+                    self.counters.mutation_events += 1;
+                }
+                let child = outcome.child;
+                self.tick_capture.divisions.push(CapturedDivision {
+                    tick: self.tick.get(),
+                    parent_cell_id: parent_id.raw(),
+                    child_cell_id: child.id.raw(),
+                    parent_genome_id: parent.genome,
+                    child_genome_id: child.genome,
+                });
+                if let Some(cell) = self.cells.get_mut(parent_id) {
+                    cell.radius = parent_radius_after;
+                }
+                if let Some(cell) = self.cells.get_mut(child.id) {
+                    cell.radius = daughter_radius;
+                    cell.position = position;
+                }
+                let child_mass = mass_for_components(
+                    Fx::from_raw(child.b_raw.max(0)),
+                    Fx::from_raw(child.m_raw.max(0)),
+                    Fx::from_raw(child.f_raw.max(0)),
+                    Fx::from_raw(child.n_raw.max(0)),
+                    Fx::from_raw(child.x_raw.max(0)),
+                    &physics,
+                );
+                let body = spawn_daughter_body(child.id, position, daughter_radius, child_mass);
+                self.insert_body_sorted(body);
+                self.world
+                    .insert_cell(child.id, position)
+                    .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
+                self.vm_states.insert(child.id, VmState::new(0));
+                self.pending_metabolic.remove(&child.id);
+                let inherited_heading = self.heading_of(parent_id);
+                self.headings.insert(child.id, inherited_heading);
+                let _ = self.components.add_cell(child.id, self.tick);
+                if offspring.mutated {
+                    if !self.lineage.contains(offspring.genome_id) {
+                        if !self.lineage.contains(parent.genome) {
+                            let digest = self.genomes.get_digest(parent.genome);
+                            self.lineage.add_root(
+                                parent.genome,
+                                Tick::ZERO,
+                                parent_id,
+                                FOUNDER_LINEAGE_ID,
+                                digest,
+                            )?;
+                        }
+                        let kind = offspring
+                            .mutation_kind
+                            .map(lineage_mutation_kind)
+                            .unwrap_or(LineageMutationKind::Point);
+                        let digest = self.genomes.get_digest(offspring.genome_id);
+                        let lineage = self
+                            .lineage
+                            .record(parent.genome)
+                            .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
+                        self.lineage.add_mutation(
+                            offspring.genome_id,
+                            &[parent.genome],
+                            kind,
+                            self.tick,
+                            child.id,
+                            lineage,
+                            digest,
+                        )?;
+                    }
+                } else {
+                    let _ = self.lineage.mark_extant(offspring.genome_id);
+                }
+            }
+            Err(_) => {
+                self.counters.division_rejections += 1;
+            }
+        }
+        Ok(())
+    }
+}
