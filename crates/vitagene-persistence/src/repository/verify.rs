@@ -2,12 +2,40 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use vitagene_protocol::{
-    CheckpointId, Digest, ManifestV1, ObjectKind, ProtocolError, VersionRegistry,
+    CheckpointId, Digest, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1,
+    V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VersionRegistry, WorldSnapshot, WorldSnapshotV2,
 };
 
 use super::helpers::header_mismatch;
 use super::{CheckpointHealth, CorruptObject, VerifyReport, WorldRepository};
 use crate::error::PersistenceError;
+
+#[derive(Debug, Default)]
+struct DeepVerifyResult {
+    sections_checked: u64,
+    issues: Vec<String>,
+    missing: BTreeSet<Digest>,
+    corrupt: BTreeMap<Digest, String>,
+}
+
+fn descriptor_signature(desc: &SectionDescriptorV1) -> (u16, u16, Vec<u8>, Digest, bool) {
+    (
+        desc.kind,
+        desc.schema_version,
+        desc.logical_key.clone(),
+        desc.object_digest,
+        desc.required,
+    )
+}
+
+impl DeepVerifyResult {
+    fn issue(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if !self.issues.contains(&message) {
+            self.issues.push(message);
+        }
+    }
+}
 
 impl WorldRepository {
     /// Verify catalog and CAS objects.
@@ -48,6 +76,8 @@ impl WorldRepository {
         let mut missing: BTreeSet<Digest> = BTreeSet::new();
         let mut corrupt: BTreeMap<Digest, String> = BTreeMap::new();
         let mut closure_issues: Vec<String> = Vec::new();
+        let mut snapshot_issues: Vec<String> = Vec::new();
+        let mut sections_checked = 0u64;
 
         for row in &object_rows {
             let digest = row.digest;
@@ -223,6 +253,18 @@ impl WorldRepository {
                     }
                 }
             }
+
+            // Deep verify: decode every v1/v2 section payload and validate
+            // snapshot-level invariants against the manifest/catalog.
+            let deep = self.deep_verify_manifest(cp.id, &manifest, cp.state_hash)?;
+            sections_checked += deep.sections_checked;
+            for digest in deep.missing {
+                missing.insert(digest);
+            }
+            for (digest, reason) in deep.corrupt {
+                corrupt.entry(digest).or_insert(reason);
+            }
+            snapshot_issues.extend(deep.issues);
         }
 
         // A branch head must reference an existing catalog checkpoint.
@@ -241,6 +283,7 @@ impl WorldRepository {
             full,
             objects_checked: object_rows.len() as u64,
             checkpoints_checked: checkpoints.len() as u64,
+            sections_checked,
             missing_objects: missing.into_iter().collect(),
             corrupt_objects: corrupt
                 .into_iter()
@@ -248,7 +291,238 @@ impl WorldRepository {
                 .collect(),
             catalog_issues,
             closure_issues,
+            snapshot_issues,
         })
+    }
+
+    /// Decode all v1/v2 section payloads for one manifest and validate:
+    /// per-section CAS content verification (hash/decompression errors are
+    /// classified as CAS corruption), full snapshot DTO decoding via the
+    /// schema-selected decoder, manifest/snapshot identity (world_id, tick),
+    /// canonical re-encoding descriptor equality and state-hash agreement.
+    fn deep_verify_manifest(
+        &self,
+        id: CheckpointId,
+        manifest: &ManifestV1,
+        expected_state_hash: Digest,
+    ) -> Result<DeepVerifyResult, PersistenceError> {
+        let mut result = DeepVerifyResult::default();
+        let mut payloads: BTreeMap<(u16, Vec<u8>), Vec<u8>> = BTreeMap::new();
+        let mut skipped_optional = 0usize;
+        let mut object_failure = false;
+
+        for desc in &manifest.sections {
+            let kind = match desc.object_kind() {
+                Ok(kind) => kind,
+                Err(_) => {
+                    if desc.required {
+                        result.issue(format!(
+                            "checkpoint {id}: required section kind {} is unknown",
+                            desc.kind
+                        ));
+                    } else {
+                        skipped_optional += 1;
+                    }
+                    continue;
+                }
+            };
+            if kind == ObjectKind::Manifest {
+                result.issue(format!(
+                    "checkpoint {id}: manifest kind is not allowed as a snapshot section"
+                ));
+                continue;
+            }
+            let registry_ok = match manifest.snapshot_schema_version {
+                V1_SCHEMA_VERSION => VersionRegistry::V1.check(kind, desc.schema_version).is_ok(),
+                V2_SCHEMA_VERSION => {
+                    VersionRegistry::V2.check(kind, desc.schema_version).is_ok()
+                        && desc.schema_version == V2_SCHEMA_VERSION
+                }
+                _ => false,
+            };
+            if !registry_ok {
+                if desc.required {
+                    result.issue(format!(
+                        "checkpoint {id}: required section {} v{} is unsupported",
+                        desc.kind, desc.schema_version
+                    ));
+                } else {
+                    skipped_optional += 1;
+                }
+                continue;
+            }
+            match self
+                .cas
+                .get_checked(&desc.object_digest, kind, desc.schema_version)
+            {
+                Ok(object) => {
+                    result.sections_checked += 1;
+                    payloads.insert((desc.kind, desc.logical_key.clone()), object.payload);
+                }
+                Err(PersistenceError::ObjectNotFound { digest }) => {
+                    object_failure = true;
+                    result.missing.insert(digest);
+                }
+                Err(PersistenceError::CorruptObject { digest, reason }) => {
+                    object_failure = true;
+                    result.corrupt.insert(digest, reason);
+                }
+                Err(err) => {
+                    object_failure = true;
+                    result.corrupt.insert(desc.object_digest, err.to_string());
+                }
+            }
+        }
+
+        if object_failure || (payloads.is_empty() && !manifest.sections.is_empty()) {
+            // Section objects were missing/corrupt; those are already reported
+            // in missing/corrupt. No additional snapshot decode issue needed.
+            return Ok(result);
+        }
+
+        match manifest.snapshot_schema_version {
+            V1_SCHEMA_VERSION => {
+                let snapshot = match WorldSnapshot::from_manifest_sections(manifest, &payloads) {
+                    Ok(snapshot) => snapshot,
+                    Err(err) => {
+                        result.issue(format!(
+                            "checkpoint {id}: section payload decode failed (snapshot schema v1): {err}"
+                        ));
+                        return Ok(result);
+                    }
+                };
+                if snapshot.world_config.world_id != manifest.world_id {
+                    result.issue(format!(
+                        "checkpoint {id}: snapshot world_id {} disagrees with manifest {}",
+                        snapshot.world_config.world_id.to_hex(),
+                        manifest.world_id.to_hex()
+                    ));
+                }
+                if snapshot.scheduler.tick != manifest.tick {
+                    result.issue(format!(
+                        "checkpoint {id}: snapshot tick {} disagrees with manifest tick {}",
+                        snapshot.scheduler.tick, manifest.tick
+                    ));
+                }
+                match snapshot.encode_sections() {
+                    Ok(encoded) => {
+                        self.compare_reencoded_sections(
+                            id,
+                            manifest,
+                            encoded.iter().map(|section| section.descriptor()).collect(),
+                            skipped_optional,
+                            &mut result,
+                        )?;
+                    }
+                    Err(err) => result.issue(format!(
+                        "checkpoint {id}: re-encoding decoded v1 snapshot failed: {err}"
+                    )),
+                }
+                match snapshot.state_hash() {
+                    Ok(actual) => {
+                        if actual != manifest.state_hash || actual != expected_state_hash {
+                            result.issue(format!(
+                                "checkpoint {id}: decoded v1 snapshot state_hash {actual} disagrees with manifest {} / catalog {expected_state_hash}",
+                                manifest.state_hash
+                            ));
+                        }
+                    }
+                    Err(err) => result.issue(format!(
+                        "checkpoint {id}: computing decoded v1 snapshot state_hash failed: {err}"
+                    )),
+                }
+            }
+            V2_SCHEMA_VERSION => {
+                let snapshot = match WorldSnapshotV2::from_manifest_sections(manifest, &payloads) {
+                    Ok(snapshot) => snapshot,
+                    Err(err) => {
+                        result.issue(format!(
+                            "checkpoint {id}: section payload decode failed (snapshot schema v2): {err}"
+                        ));
+                        return Ok(result);
+                    }
+                };
+                if snapshot.world_config.world_id != manifest.world_id {
+                    result.issue(format!(
+                        "checkpoint {id}: snapshot world_id {} disagrees with manifest {}",
+                        snapshot.world_config.world_id.to_hex(),
+                        manifest.world_id.to_hex()
+                    ));
+                }
+                if snapshot.scheduler.tick != manifest.tick {
+                    result.issue(format!(
+                        "checkpoint {id}: snapshot tick {} disagrees with manifest tick {}",
+                        snapshot.scheduler.tick, manifest.tick
+                    ));
+                }
+                match snapshot.encode_sections() {
+                    Ok(encoded) => {
+                        self.compare_reencoded_sections(
+                            id,
+                            manifest,
+                            encoded.iter().map(|section| section.descriptor()).collect(),
+                            skipped_optional,
+                            &mut result,
+                        )?;
+                    }
+                    Err(err) => result.issue(format!(
+                        "checkpoint {id}: re-encoding decoded v2 snapshot failed: {err}"
+                    )),
+                }
+                match snapshot.state_hash() {
+                    Ok(actual) => {
+                        if actual != manifest.state_hash || actual != expected_state_hash {
+                            result.issue(format!(
+                                "checkpoint {id}: decoded v2 snapshot state_hash {actual} disagrees with manifest {} / catalog {expected_state_hash}",
+                                manifest.state_hash
+                            ));
+                        }
+                    }
+                    Err(err) => result.issue(format!(
+                        "checkpoint {id}: computing decoded v2 snapshot state_hash failed: {err}"
+                    )),
+                }
+            }
+            other => result.issue(format!(
+                "checkpoint {id}: unsupported snapshot schema version {other}"
+            )),
+        }
+        Ok(result)
+    }
+
+    fn compare_reencoded_sections(
+        &self,
+        id: CheckpointId,
+        manifest: &ManifestV1,
+        encoded: Vec<SectionDescriptorV1>,
+        skipped_optional: usize,
+        result: &mut DeepVerifyResult,
+    ) -> Result<(), PersistenceError> {
+        let mut manifest_sigs: BTreeSet<(u16, u16, Vec<u8>, Digest, bool)> =
+            manifest.sections.iter().map(descriptor_signature).collect();
+        if skipped_optional == 0 {
+            let encoded_sigs: BTreeSet<_> = encoded.iter().map(descriptor_signature).collect();
+            if encoded_sigs != manifest_sigs {
+                result.issue(format!(
+                    "checkpoint {id}: re-encoded snapshot sections differ from manifest descriptors"
+                ));
+            }
+        } else {
+            for desc in &encoded {
+                let sig = descriptor_signature(desc);
+                if !manifest_sigs.remove(&sig) {
+                    result.issue(format!(
+                        "checkpoint {id}: re-encoded section {} v{} key={} digest {} is absent from manifest",
+                        desc.kind,
+                        desc.schema_version,
+                        crate::fsck::hex_bytes(&desc.logical_key),
+                        desc.object_digest
+                    ));
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Verify a single checkpoint: catalog status, manifest integrity, state
@@ -413,6 +687,18 @@ impl WorldRepository {
                                 Err(err) => {
                                     corrupt.insert(desc.object_digest, err.to_string());
                                 }
+                            }
+                        }
+                        let deep = self.deep_verify_manifest(id, &manifest, row.state_hash)?;
+                        for digest in deep.missing {
+                            missing.insert(digest);
+                        }
+                        for (digest, reason) in deep.corrupt {
+                            corrupt.entry(digest).or_insert(reason);
+                        }
+                        for issue in deep.issues {
+                            if !issues.contains(&issue) {
+                                issues.push(issue);
                             }
                         }
                     }

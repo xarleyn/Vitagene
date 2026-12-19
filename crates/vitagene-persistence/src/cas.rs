@@ -120,6 +120,28 @@ impl CasStore {
         Ok(store)
     }
 
+    /// Open an existing world directory without creating any directories or
+    /// files. Used by read-only maintenance operations (fsck dry-run).
+    pub fn open_existing(world_dir: impl AsRef<Path>) -> Result<Self, PersistenceError> {
+        Self::open_existing_with_limits(world_dir, CasLimits::default())
+    }
+
+    /// Open an existing world directory without creating directories, with
+    /// explicit CAS limits.
+    pub fn open_existing_with_limits(
+        world_dir: impl AsRef<Path>,
+        limits: CasLimits,
+    ) -> Result<Self, PersistenceError> {
+        let world_dir = world_dir.as_ref().to_path_buf();
+        if !world_dir.is_dir() {
+            return Err(PersistenceError::InvalidRequest(format!(
+                "world directory does not exist: {}",
+                world_dir.display()
+            )));
+        }
+        Ok(Self { world_dir, limits })
+    }
+
     pub fn world_dir(&self) -> &Path {
         &self.world_dir
     }

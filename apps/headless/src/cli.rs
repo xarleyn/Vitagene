@@ -252,6 +252,10 @@ OPTIONS:\n\
   --help, -h              show this help\n\
   --version, -V           print version\n\
 \n\
+MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
+  worlds, checkpoints, verify, fsck, gc, retention, backup, restore,\n\
+  quota, research, pin, tag, export, import, migrate\n\
+\n\
 Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
         env!("CARGO_PKG_VERSION")
     );

@@ -114,6 +114,18 @@ impl ResearchArtifactStore {
         Self::with_limits(root_dir, ResearchArtifactLimits::default())
     }
 
+    /// Open an existing store root without creating directories or files
+    /// (used by read-only maintenance previews).
+    pub fn open_existing(root_dir: impl AsRef<Path>) -> Result<Self, PersistenceError> {
+        let limits = ResearchArtifactLimits::default();
+        validate_label(&limits.quota_scope, "research_artifact.quota_scope")?;
+        validate_label(&limits.quota_unit, "research_artifact.quota_unit")?;
+        Ok(Self {
+            root_dir: root_dir.as_ref().to_path_buf(),
+            limits,
+        })
+    }
+
     /// Open or create a store with explicit per-artifact size and quota
     /// account labels.
     pub fn with_limits(
@@ -385,6 +397,48 @@ impl ResearchArtifactStore {
                 Err(error) => report.corrupt_objects.push((digest, error.to_string())),
             }
         }
+        Ok(report)
+    }
+
+    /// Read-only preview of [`ResearchArtifactStore::prune_expired`]: predicts
+    /// metadata/blob removal counts, freed bytes and quota refund without
+    /// mutating the catalog or filesystem.
+    pub fn preview_prune_expired(
+        &self,
+        catalog: &Catalog,
+        at_tick: u64,
+    ) -> Result<ResearchArtifactPruneReport, PersistenceError> {
+        let metadata = catalog.preview_prune_expired_research(at_tick)?;
+        let referenced: BTreeSet<Digest> = catalog
+            .list_all_research_artifacts()?
+            .into_iter()
+            .filter(|artifact| {
+                !(!artifact.pinned && artifact.expires_at_tick.is_some_and(|e| e <= at_tick))
+            })
+            .map(|artifact| artifact.content_hash)
+            .collect();
+        let mut files = Vec::new();
+        collect_blob_files(&self.objects_dir(), &mut files)?;
+        files.sort();
+        let mut report = ResearchArtifactPruneReport {
+            metadata,
+            ..Default::default()
+        };
+        for (digest, path) in files {
+            if referenced.contains(&digest) {
+                report.objects_retained += 1;
+                continue;
+            }
+            let len = match fs::metadata(&path) {
+                Ok(meta) => meta.len(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(PersistenceError::io(&path, error)),
+            };
+            report.objects_removed += 1;
+            report.bytes_freed = report.bytes_freed.saturating_add(len);
+        }
+        let account = self.quota_account(catalog)?;
+        report.quota_refunded = report.bytes_freed.min(account.consumed);
         Ok(report)
     }
 

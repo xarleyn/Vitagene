@@ -259,10 +259,17 @@ pub struct VerifyReport {
     pub full: bool,
     pub objects_checked: u64,
     pub checkpoints_checked: u64,
+    /// Number of section objects decoded while deep-verifying snapshots
+    /// (zero for quick verify).
+    pub sections_checked: u64,
     pub missing_objects: Vec<Digest>,
     pub corrupt_objects: Vec<CorruptObject>,
     pub catalog_issues: Vec<String>,
     pub closure_issues: Vec<String>,
+    /// Deep snapshot issues: validly-hashed section payloads that failed
+    /// decoding or snapshot/manifest invariant checks (distinct from CAS object
+    /// hash/decompression corruption reported in `corrupt_objects`).
+    pub snapshot_issues: Vec<String>,
 }
 
 impl VerifyReport {
@@ -271,6 +278,7 @@ impl VerifyReport {
             && self.corrupt_objects.is_empty()
             && self.catalog_issues.is_empty()
             && self.closure_issues.is_empty()
+            && self.snapshot_issues.is_empty()
     }
 }
 

@@ -26,6 +26,7 @@ mod artifacts;
 mod bundle;
 mod cli;
 mod export;
+mod maintenance;
 mod manifest;
 mod metrics;
 mod run;
@@ -64,7 +65,21 @@ const HEADLESS_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-head001");
 const HEADLESS_BRANCH_ID: BranchId = BranchId::from_bytes(*b"vitagene-br-0001");
 
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if maintenance::is_command(raw_args.first().map(String::as_str)) {
+        return match maintenance::run(raw_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(maintenance::MaintenanceError::Usage(message)) => {
+                eprintln!("error: {message}");
+                ExitCode::from(2)
+            }
+            Err(maintenance::MaintenanceError::Failed(message)) => {
+                eprintln!("error: {message}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let args = match parse_args(raw_args) {
         Ok(args) => args,
         Err(message) => {
             eprintln!("error: {message}");

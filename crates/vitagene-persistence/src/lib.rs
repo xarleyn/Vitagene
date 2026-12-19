@@ -11,6 +11,7 @@ pub mod cas;
 pub mod catalog;
 pub mod diff;
 pub mod error;
+pub mod fsck;
 pub mod gc;
 pub mod migration;
 pub mod repository;
@@ -39,6 +40,7 @@ pub use diff::{
     FieldChange, MAX_DIFF_LIMIT,
 };
 pub use error::PersistenceError;
+pub use fsck::{FsckAction, FsckIssue, FsckOptions, FsckReport, fsck_repository};
 pub use gc::{
     BranchRecovery, DEFAULT_GC_GRACE_PERIOD_SECS, DEFAULT_STAGING_MAX_AGE_SECS, GC_LOCK_FILENAME,
     GcObjectCandidate, GcOptions, GcPlan, GcReport, RecoveryOptions, RecoveryReport,

@@ -347,11 +347,17 @@ opaque-поля — только канонические protocol/result bytes 
   непредставимые v1-поля (scenario_id, accumulators/events, resources/phenotype,
   transport_state/pending_signals, detectors, analytics, не-PCG RNG state и т.п.)
   дают типизированный `MigrationError::LosslessImpossible`; CLI-команда миграции
-  в этот крейт не входит.
+  живёт в `vitagene-headless migrate`.
 - XOR-дельты (опциональная фаза 2) не реализованы — только полные `.vgo`.
 - Полностью потоковый импорт без материализации payload-ов в памяти не сделан.
 - `recover()` сообщает и предлагает последний здоровый checkpoint, но не
-  перестраивает каталог из манифестов и не исправляет head автоматически.
+  перестраивает каталог; для офлайн-пересборки из CAS-манифестов есть
+  `fsck_repository` / `WorldRepository::fsck` (`FsckOptions { dry_run, repair,
+  repair_heads }`, `FsckReport`): catalog/objects/checkpoint_objects/branches
+  пересобираются атомарно и идемпотентно, head меняется только с
+  `repair_heads`, CAS-порча не стирается, а corrupt catalog quarantine-ится
+  перед пересборкой. Теги/pins/sidecar-таблицы не восстанавливаются из CAS
+  манифестов (они сохраняются, если каталог читаем).
   Backup каталога использует `VACUUM INTO` (SQLite backup API feature не
   включён в workspace `rusqlite`), не поддерживает инкрементальный/расписательный
   backup и требует, чтобы staging и destination были на одной ФС (атомарный

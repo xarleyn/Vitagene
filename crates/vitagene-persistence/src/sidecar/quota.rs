@@ -258,6 +258,44 @@ impl Catalog {
         )
     }
 
+    /// List all quota accounts ordered deterministically by `(scope, unit)`.
+    pub fn list_quota_accounts(&self) -> Result<Vec<QuotaAccount>, PersistenceError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT scope, unit, consumed, reserved, soft_limit, hard_limit, updated_at \
+             FROM sidecar_quota_accounts ORDER BY scope ASC, unit ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (scope, unit, consumed, reserved, soft, hard, updated_at) = row?;
+            out.push(QuotaAccount {
+                scope,
+                unit,
+                consumed: i64_to_u64(consumed, "quota.consumed")?,
+                reserved: i64_to_u64(reserved, "quota.reserved")?,
+                soft_limit: soft
+                    .map(|value| i64_to_u64(value, "quota.soft_limit"))
+                    .transpose()?,
+                hard_limit: hard
+                    .map(|value| i64_to_u64(value, "quota.hard_limit"))
+                    .transpose()?,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
     /// List quota ledger entries for an account in append order.
     pub fn list_quota_ledger(
         &self,

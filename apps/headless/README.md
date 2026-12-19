@@ -341,6 +341,36 @@ cargo run -q -p vitagene-headless -- --verify-artifacts out/artifacts.json
 cargo run -q -p vitagene-headless -- --verify-bundle out/bundle.json
 ```
 
+## Offline store maintenance CLI (VIT-105)
+
+Отдельные подкоманды для офлайн-обслуживания каталога/CAS (не меняют legacy
+флаги симулятора; `--json` даёт стабильный структурированный вывод, ошибки
+аргументов — код 2, провал проверки/операции — код 1):
+
+```sh
+vitagene-headless worlds list [--data-dir <dir>] --json
+vitagene-headless worlds show|manifest --world <id|dir> --json
+vitagene-headless checkpoints list|show|manifest --world <id|dir> [filters] --json
+vitagene-headless verify --world <id|dir> --full --json
+vitagene-headless fsck --world <id|dir> [--repair [--dry-run] [--repair-head]] --json
+vitagene-headless gc --world <id|dir> --dry-run|--apply [--json]
+vitagene-headless retention --world <id|dir> --dry-run|--apply [--json]
+vitagene-headless backup --world <id|dir> --output <new-file> --json
+vitagene-headless restore --backup <file> (--target <new-file>|--target-dir <new-dir>|--world <new-dir>) --json
+vitagene-headless quota show|set|ledger --world <id|dir> --json
+vitagene-headless research prune --world <id|dir> --tick <n> [--dry-run] --json
+vitagene-headless pin|tag --world <id|dir> --checkpoint <id> ... --json
+vitagene-headless export --world <id|dir> --checkpoint <id>... --output <file.vgs> --json
+vitagene-headless import --vgs <file.vgs> --world <id|dir> --json
+vitagene-headless migrate --world <id|dir> --checkpoint <id> --target-branch <hex> [--dry-run] --json
+```
+
+`verify --full` декодирует все v1/v2 секции и проверяет инварианты snapshot ↔
+manifest; `fsck` пересобирает catalog/objects/checkpoint_objects/branches из
+CAS-манифестов, меняет head только с `--repair-head`, не удаляет повреждённые
+CAS-объекты, а `--dry-run` не создаёт и не меняет файлы. Тесты —
+`tests/maintenance.rs`.
+
 ## Тесты
 
 `cargo test -p vitagene-headless` — юнит-тесты парсинга аргументов, сценария

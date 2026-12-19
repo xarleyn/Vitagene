@@ -315,6 +315,49 @@ impl Catalog {
         })
     }
 
+    /// Read-only preview of [`Catalog::prune_expired_research`] at `at_tick`:
+    /// returns the same counts without deleting any row.
+    pub fn preview_prune_expired_research(
+        &self,
+        at_tick: u64,
+    ) -> Result<ResearchPruneReport, PersistenceError> {
+        let at_tick_i64 = u64_to_i64(at_tick, "research.prune_tick")?;
+        let conn = self.conn()?;
+        let artifacts_removed: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sidecar_research_artifacts \
+             WHERE pinned = 0 AND expires_at_tick IS NOT NULL AND expires_at_tick <= ?1",
+            [at_tick_i64],
+            |row| row.get(0),
+        )?;
+        let jobs_removed: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sidecar_research_jobs j \
+             WHERE j.pinned = 0 AND j.expires_at_tick IS NOT NULL AND j.expires_at_tick <= ?1 \
+               AND NOT EXISTS (SELECT 1 FROM sidecar_research_artifacts a \
+                               WHERE a.job_id = j.job_id \
+                                 AND NOT (a.pinned = 0 AND a.expires_at_tick IS NOT NULL \
+                                          AND a.expires_at_tick <= ?1))",
+            [at_tick_i64],
+            |row| row.get(0),
+        )?;
+        let pinned_artifacts: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sidecar_research_artifacts \
+             WHERE pinned = 1 AND expires_at_tick IS NOT NULL AND expires_at_tick <= ?1",
+            [at_tick_i64],
+            |row| row.get(0),
+        )?;
+        let pinned_jobs: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sidecar_research_jobs \
+             WHERE pinned = 1 AND expires_at_tick IS NOT NULL AND expires_at_tick <= ?1",
+            [at_tick_i64],
+            |row| row.get(0),
+        )?;
+        Ok(ResearchPruneReport {
+            jobs_removed: jobs_removed as u64,
+            artifacts_removed: artifacts_removed as u64,
+            pinned_retained: (pinned_artifacts + pinned_jobs) as u64,
+        })
+    }
+
     /// Revoke/archive a research job label by changing its state to `revoked`.
     pub fn revoke_research_job(&self, job_id: &str) -> Result<(), PersistenceError> {
         let conn = self.conn()?;
