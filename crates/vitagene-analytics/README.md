@@ -1,6 +1,6 @@
 # vitagene-analytics
 
-**Слой:** L5 · **Статус:** реализовано (foundation + target detectors + derived metrics, 38 тестов)
+**Слой:** L5 · **Статус:** реализовано (foundation + target detectors + derived metrics + fitness scorecards/Pareto)
 
 Метрики и исторические агрегаты.
 
@@ -29,6 +29,14 @@
   - `LifespanObservation` / `lifespan_stats(&[LifespanObservation])` —
     `L = (death_tick - birth_tick) / 60` в секундах с явным разделением
     умерших (uncensored) и живых (right-censored) наблюдений.
+- Scorecards и двумерный фронт Парето (модуль `fitness`, `FitnessMetricsV1`
+  по `CellCareerSummary`/`CareerCounters`, ADR-0021): `metrics_for_career`,
+  `metrics_for_group`, `ParetoAxes` (по умолчанию `Efficiency` ×
+  `Reproduction`), `pareto_keys`, `pareto_flags`, `pareto_flags_metrics`,
+  `pareto_flags_from_keys`, `career_age_ticks` / `career_observed_ticks`.
+  Только целочисленные/Q16.16/raw значения, `Option`/`None` при
+  неопределённых знаменателях и недостаточных наблюдениях, без составного
+  балла с весами.
 - Milestone-детекторы (`MilestoneDetector`, `DetectorState`):
   - **Generation:** пороги по умолчанию каждые 100 шагов медианы глубины
     рождения; состояние хранит `next_generation_threshold`,
@@ -90,6 +98,48 @@
     цензурированные (смещено вниз, помечено явно);
   - `max_observed_ticks` и `censored_fraction = censored / observed`.
   Оценка кривой выживаемости (Kaplan-Meier) в v1 не реализована.
+- **Scorecard-метрики (`fitness`).** Запись считается полной, если
+  `observed_from == birth_tick` (не `partial()`). Частичные записи исключаются
+  из всех метрик и из завершённой продолжительности жизни (их число отдельно
+  отдаёт `ScorecardV1.partial`). Живая полная запись right-censored: её
+  счётчики и наблюдённое время входят в отношения/скорости, но не в
+  `lifespan_ticks`/`seconds_q16`; живой возраст доступен отдельно через
+  `career_age_ticks` и не смешивается с завершённой жизнью. Завершённая
+  продолжительность считается только по полным записям с наблюдённой смертью.
+  Групповые значения — отношение сумм по всем полным записям (не среднее
+  индивидуальных отношений), порядок записей не влияет на результат:
+  - `lifespan_ticks` — floor-среднее `death_tick - birth_tick` по полным
+    умершим записям; `seconds_q16` — `sum(ticks) / (dead_count * base_hz)` или
+    `ticks / base_hz` для одной клетки (Q16.16); при `dead_count == 0` или
+    `base_hz == 0` — `None`;
+  - `efficiency_q16 = useful_raw / (external_raw + chemical_raw)` (η);
+  - `matter_efficiency_q16 = built_raw / converted_raw`;
+  - `energy_per_child_raw = spent_raw() / offspring`,
+    `matter_per_child_raw = converted_raw / offspring` (floor, raw; `None`
+    при `offspring == 0`);
+  - `energy_rate_q16 = (useful_raw + prey_energy_raw) / observed_seconds`,
+    `matter_rate_q16 = built_raw / observed_seconds`,
+    `reproduction_q16 = offspring / observed_seconds`,
+    `innovation_q16 = (mutations + hgt_integrations) / observed_seconds`
+    (Q16.16; `None` при нулевом наблюдённом времени или `base_hz == 0`);
+  - `foraging_q16 = (useful_raw + prey_energy_raw) /
+    (external_raw + chemical_raw + spent_raw())`;
+  - `defense_q16 = mitigated_raw / (mitigated_raw + damage_taken_raw)`
+    (`None`, если урона не наблюдалось);
+  - `absorption_success_q16`, `attack_success_q16`, `repair_success_q16`,
+    `transfer_success_q16` — успешные действия / попытки своей категории
+    (`None` при нуле попыток; spam попыток снижает отношение).
+  Q16.16-отношения обрезаются к нулю и насыщаются на `Fx::MAX` raw
+  (`i32::MAX`); raw-значения — на `u64::MAX`; суммы групп насыщаются в
+  `u128`. Положительный знаменатель при нулевом числителе даёт честный
+  `Some(0)`, нулевой знаменатель — `None`.
+- **Парето-фронт (`fitness`).** Две настраиваемые оси
+  (`ParetoAxes { x, y }`, по умолчанию `Efficiency` и `Reproduction`), обе
+  максимизируются; никакого составного балла с весами нет. Точка доминирует
+  другую, если `x >= x'`, `y >= y'` и хотя бы одна ось строже. Равные точки
+  остаются на фронте все; `None` по любой оси не считается нулём (не входит
+  во фронт и никого не доминирует). Фронт строится сортировкой за
+  `O(n log n)` детерминированно, независимо от порядка строк.
 
 ## Границы
 

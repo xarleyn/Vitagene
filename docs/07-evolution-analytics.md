@@ -134,6 +134,48 @@ checkpoint-е, чтобы не дублировать события после 
 и цензурирования описаны в
 [`crates/vitagene-analytics/README.md`](../crates/vitagene-analytics/README.md).
 
+Scorecards лидерборда (модуль `fitness`, ADR-0021) считаются по
+`CellCareerSummary` / `CareerCounters` теми же целочисленными и Q16.16
+средствами, без составного балла с весами и без выдуманных нулей:
+
+- полная запись начинается с рождения (`observed_from == birth_tick`);
+  частичные записи исключаются из метрик и из завершённой продолжительности
+  жизни (их число отдаётся отдельно `ScorecardV1.partial`);
+- завершённая продолжительность жизни (`lifespan_ticks`, `seconds_q16`)
+  считается только по полным записям с наблюдённой смертью; живая клетка
+  right-censored, её возраст показывается отдельно (`career_age_ticks`) и не
+  смешивается с продолжительностью жизни;
+- `efficiency_q16 = useful_raw / (external_raw + chemical_raw)` (η);
+  `matter_efficiency_q16 = built_raw / converted_raw`;
+  `energy_per_child_raw = spent_raw() / offspring`,
+  `matter_per_child_raw = converted_raw / offspring`;
+  `energy_rate_q16 = (useful_raw + prey_energy_raw) / observed_seconds`,
+  `matter_rate_q16 = built_raw / observed_seconds`,
+  `reproduction_q16 = offspring / observed_seconds`,
+  `innovation_q16 = (mutations + hgt_integrations) / observed_seconds`;
+  `foraging_q16 = (useful_raw + prey_energy_raw) /
+  (external_raw + chemical_raw + spent_raw())`;
+  `defense_q16 = mitigated_raw / (mitigated_raw + damage_taken_raw)`;
+  `absorption_success_q16`, `attack_success_q16`, `repair_success_q16`,
+  `transfer_success_q16` — успехи / попытки соответствующей категории;
+- групповые значения — отношение сумм по всем полным записям (не среднее
+  отношений), с `Option`/`None` при нулевом знаменателе, нулевом наблюдённом
+  времени или отсутствии нужных наблюдений; положительный знаменатель и
+  нулевой числитель дают честный `0`;
+- Q16.16-отношения обрезаются к нулю и насыщаются на `Fx::MAX`, raw-значения —
+  на `u64::MAX`, групповые суммы — в `u128`;
+- фронт Парето двумерный по двум настраиваемым осям
+  (`ParetoAxes { x, y }`, по умолчанию `Efficiency` × `Reproduction`), обе
+  оси максимизируются, равные точки остаются на фронте, а `None` не
+  трактуется как ноль; фронт строится сортировкой за `O(n log n)`
+  детерминированно. Anti-Goodhart: долгоживущая неактивная клетка не получает
+  высокую Efficiency/Reproduction, а спам попыток действий не повышает
+  success-ratio.
+
+Детали формул, границ насыщения и API (`metrics_for_career`,
+`metrics_for_group`, `pareto_flags*`) — в `crates/vitagene-analytics/README.md`
+и модуле `fitness`.
+
 Наблюдаемые профили метрик для рейтингов/политик отбора (цензурирование,
 `partial`/`evicted`, единицы и Парето-фронт без композитного балла) описаны в
 [research/selection-experiments.md](research/selection-experiments.md); они не

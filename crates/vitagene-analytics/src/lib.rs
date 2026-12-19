@@ -2,7 +2,7 @@
 //! metrics, bounded time series, analytical species clustering and stateful
 //! milestone detectors.
 //!
-//! The crate depends only on `vitagene-core` identifiers and Q16.16
+//! The crate uses core identifiers, protocol observation DTOs and Q16.16
 //! fixed-point arithmetic. It is a pure library with no I/O and no floating
 //! point in stored metrics; all deterministic outputs use sorted vectors or
 //! `BTreeMap`s.
@@ -11,6 +11,7 @@
 
 mod derived;
 mod differentiation;
+pub mod fitness;
 mod metrics;
 mod milestones;
 mod observation;
@@ -22,6 +23,11 @@ pub use derived::{
     shannon_entropy_bits,
 };
 pub use differentiation::{DifferentiationMarker, differentiation_marker};
+pub use fitness::{
+    DEFAULT_PARETO_AXES, ParetoAxes, career_age_ticks, career_observed_ticks, metric_key,
+    metrics_for_career, metrics_for_group, pareto_flags, pareto_flags_from_keys,
+    pareto_flags_metrics, pareto_keys, scorecard_pareto_keys,
+};
 pub use metrics::{
     DEFAULT_SAMPLE_INTERVAL_TICKS, MetricRow, MetricsTimeSeries, OrganismSizeStats,
     PopulationMetrics,
