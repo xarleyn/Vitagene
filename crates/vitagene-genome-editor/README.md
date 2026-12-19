@@ -36,19 +36,17 @@ Headless-ядро редактора генома Vitagene: единый ист�
 каркас только импортирует `vitagene_genome::ISA_VERSION` и вызывает
 `vitagene_genome_lab::validate_source` как минимальный адаптер.
 
-## Модули (каркас VIT-123)
+## Модули
 
-| Модуль | Назначение | Карточка наполнения |
+| Модуль | Назначение | Статус |
 | --- | --- | --- |
-| `syntax` (`token`, `lexer`, `cst`, `parser`) | `SourceSpan`, `TokenKind`/`Token`, `Lexer`, `CstNode`/`Cst`, `Parser` | VIT-124 |
-| `buffer` (`text`, `selection`, `history`) | `TextBuffer`, `Selection`, `EditHistory`/`TextChange` | VIT-125 |
-| `language` (`completion`, `hover`, `diagnostics`, `formatter`) | `CompletionProvider`, `HoverProvider`, `Diagnostic::new`, `validate_assembly`, `Formatter` | VIT-124 |
-| `document` | `EditorDocument` — источник + выделение; граница document/edit API | VIT-125 |
+| `syntax` (`token`, `lexer`, `cst`, `parser`, `line_index`, `incremental`, `mapping`) | Lossless лексер/CST/парсер ассемблера, error recovery, байты + line/col + UTF-16, `IncrementalParser`, `SourceMap` source↔compiled word | VIT-124 Done |
+| `buffer` (`text`, `selection`, `history`, `grapheme`) | UTF-8 `TextBuffer` с инкрементальным line index, selection/`SelectionSet`, клавиатура/мышь/clipboard/IME (data-level), `EditHistory` с атомарными `EditTransaction` | VIT-125 Done |
+| `language` (`completion`, `hover`, `diagnostics`, `formatter`) | Структурированные `Diagnostic` (маппинг `AsmError`/`ValidationReport`, structural Error vs runtime Warning), `validate_assembly`; completion/hover/formatter — заготовки под VIT-127/128/135 | VIT-124 Done (частично) |
+| `document` | `EditorDocument`: revision/dirty/commit/rollback, привязка к `DraftId`/`DraftRevision`, stale guard валидации | VIT-125 Done |
 
-Сейчас это компилируемый scaffold: типы, конструкторы и минимальные рабочие
-значения (пустые токены/CST/кандидаты, форма типа identity, диагностический
-адаптер к `vitagene-genome-lab`). Публичные сигнатуры — заготовки для
-последующих карточек; поведение desktop-редактора они пока не заменяют.
+Поведение desktop-редактора (`GenomeLabState`, `genome_lab_ui/editor.rs`) эти
+крейты пока не заменяют — миграция выполняется в VIT-126+.
 
 ## Как будут развиваться карточки
 
@@ -73,13 +71,26 @@ cargo test -p vitagene-genome-editor
 cargo clippy -p vitagene-genome-editor --all-targets -- -D warnings
 ```
 
-`tests/scaffold_smoke.rs` проверяет компиляцию каркаса, `EditorDocument`/
-`TextBuffer`/`Selection`, форматтер-заглушку, пустые lexer/parser и
-диагностический адаптер через `vitagene-genome-lab`.
+`tests/scaffold_smoke.rs` — минимальный smoke (`EditorDocument`/`TextBuffer`/
+`Selection`, lossless lexer/CST, адаптер валидации);
 
-## Ограничения VIT-123
+`tests/language_service.rs` (VIT-124) — lossless round-trip, UTF-16/CRLF spans,
+error recovery, маппинг `AsmError`/`ValidationReport`, `SourceMap`,
+инкрементальный reparse == полный, 4096 инструкций;
 
-- Реальной лексики/парсинга/CST, истории правок, completion/hover и
-  форматирования пока нет — это следующие карточки.
-- Desktop, `GenomeLabState`, `state_hash`, RNG, VGEN и ISA не изменяются.
-- Новые wire-команды/DTO и режимы песочницы не добавляются.
+`tests/editing_core.rs` (VIT-125) — операции буфера/selection, undo/redo-
+транзакции, clipboard/IME/auto-indent, stale revision guard, property-style и
+perf smoke 4096 строк.
+
+## Текущие ограничения
+
+- Completion/hover/formatter ещё заготовки (VIT-127/128/135); вьюпорт и
+  миграция desktop-редактора — VIT-126+.
+- `SourceMap` верифицирует расширение псевдоинструкций по длинам генов
+  скомпилированного `Genome`; при несовпадении mapping помечается
+  `unverified` (reverse lookup возвращает `None`, без угадывания).
+- Отдельный mapping `CONST`/`NONCODING` в слова/байты не вводился.
+- Графемы — dependency-free подмножество UAX #29; multi-cursor пока только
+  модель `SelectionSet` (операции с primary selection).
+- Desktop, `GenomeLabState`, `state_hash`, RNG, VGEN и ISA не изменяются;
+  wire-команды/DTO и режимы песочницы не добавляются.

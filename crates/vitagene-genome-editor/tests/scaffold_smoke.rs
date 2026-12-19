@@ -38,8 +38,19 @@ fn scaffold_document_and_language_adapters_smoke() {
             .expect("formatter scaffold is identity"),
         MINIMAL_GENOME
     );
-    assert!(Parser::new().parse(MINIMAL_GENOME).is_empty());
-    assert!(Lexer::new(MINIMAL_GENOME).tokenize().is_empty());
+    let cst = Parser::new().parse(MINIMAL_GENOME);
+    assert!(!cst.is_empty());
+    assert!(cst.is_lossless());
+    assert_eq!(cst.lossless_text(), MINIMAL_GENOME);
+    let tokens = Lexer::new(MINIMAL_GENOME).tokenize();
+    assert!(!tokens.is_empty());
+    assert_eq!(
+        tokens
+            .iter()
+            .map(|token| token.text(MINIMAL_GENOME))
+            .collect::<String>(),
+        MINIMAL_GENOME
+    );
     assert!(CompletionProvider::new().complete(&document, 0).is_empty());
     let diagnostic = vitagene_genome_editor::Diagnostic::new(
         DiagnosticSeverity::Warning,
