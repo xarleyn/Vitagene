@@ -134,6 +134,11 @@ checkpoint-е, чтобы не дублировать события после 
 и цензурирования описаны в
 [`crates/vitagene-analytics/README.md`](../crates/vitagene-analytics/README.md).
 
+Наблюдаемые профили метрик для рейтингов/политик отбора (цензурирование,
+`partial`/`evicted`, единицы и Парето-фронт без композитного балла) описаны в
+[research/selection-experiments.md](research/selection-experiments.md); они не
+влияют на симуляцию и не являются fitness-функцией ядра.
+
 Детекторы milestone-ов (целевое поведение; текущая реализация в
 `vitagene-analytics` упрощена до сверки):
 
