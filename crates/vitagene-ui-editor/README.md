@@ -475,3 +475,53 @@ patch_bitfield`, `pending_patch/take_pending_patch/apply_pending_patch`,
 apply/undo) и `crates/vitagene-ui-editor/tests/explorer_panel.rs` (7 тестов:
 модель/раскладка/форматы/локализация, inline-edit/patch/apply, partial map,
 large genome, GPUI smoke рендера и взаимодействия).
+
+## Ввод, IME, clipboard и события вьюпорта (VIT-136)
+
+`EditorViewport` дополнен (аддитивно) полноценным вводом поверх core
+`TextBuffer`/`EditorDocument`:
+
+- **`EditorViewModel` editing API.** `edit_document(|doc| ...)` (обновляет
+  CST/диагностики и selection-set после правки), `replace_range`,
+  `insert_text/insert_char`, `backspace/delete_forward`, `insert_newline`
+  (auto-indent), `indent/dedent`, `paste`, `cut`, `undo/redo`,
+  `apply_text_edits(edits, selection)` (одна undo-транзакция, кандидат-клон
+  без частичных правок), `set_document_keep_scroll`.
+- **`EditorViewport` ввод.** Обрабатывает символы (`key_char`), Enter,
+  Backspace/Delete (auto-backspace пустой пары `[]`), Tab/Shift+Tab,
+  стрелки/Home/End/PageUp/PageDown/Ctrl+стрелки, Shift-выделение,
+  Ctrl+A/C/X/V (`ClipboardItem`, `App::read_from_clipboard/write_to_clipboard`),
+  Ctrl+Z/Y/Shift+Z, multi-line paste; auto-pairs `[`/`]` через
+  `navigation::power_tools::handle_auto_pair`.
+- **`EntityInputHandler`.** Реализованы `text_for_range`,
+  `selected_text_range`, `marked_text_range`, `unmark_text`,
+  `replace_text_in_range`, `replace_and_mark_text_in_range` (preedit через
+  core `TextBuffer::{start_composition,update_composition,commit_composition}`),
+  пустой preedit отменяет композицию, `paste`, `bounds_for_range`,
+  `character_index_for_point`, `set_selected_text_range`,
+  `text_length_utf16`; `window.handle_input(ElementInputHandler)` регистрируется
+  в canvas-paint вьюпорта. `UTF-16 ↔ UTF-8` конверсия учитывает surrogate
+  pairs и кириллицу.
+- **События хоста.** `EditorViewportEvent::{DocumentChanged{revision},
+  SelectionChanged{anchor,head}, Shortcut(EditorShortcut)}`;
+  `EditorViewport` реализует `EventEmitter<EditorViewportEvent>`. Хост
+  `apps/desktop` подписывается, зеркалирует source/selection в draft и
+  маршрутизирует `EditorShortcut` (Find/Replace/FindNext/FindPrevious/
+  ReplaceAll/GoToLine/Outline/ToggleFold/FoldAll/UnfoldAll/DuplicateLine/
+  DuplicateSelection/MoveLineUp/MoveLineDown/DeleteLine/ToggleLineComment/
+  MatchBracket/FormatDocument/Save/SaveAs/Open/NewTab/CloseTab/NextTab/
+  PreviousTab). Шорткаты-строки и UI-фокус остаются у хоста; вьюпорт не
+  генерирует draft-ревизии и не знает о мире.
+- **Фокус/контекст.** `key_context("GenomeEditor")`, `focus_self(window, cx)`
+  и `focus_handle_ref()` для per-window постановки фокуса хостом.
+- **Тесты.** `tests/gpui_input.rs` — GPUI `simulate_input`/`simulate_keystroke`
+  (typing, auto-indent, Tab/Shift+Tab, auto-pairs, undo/redo, clipboard
+  copy/cut/paste, multi-line paste, IME preedit/commit/cancel/undo, platform
+  paste). Существующие тесты вьюпорта и панелей не изменены.
+
+Ограничения этого шага: визуальный preedit-оверлей в painter не рисуется
+(композиция живёт в core `Composition` и корректно коммитится/отменяется);
+хост-команды не исполняются вьюпортом сами; folding-рендер/placeholder и
+bracket-highlight по-прежнему вне painter; `FindBar`/`OutlinePanel` остаются
+минимальными render-панелями, desktop использует их модели с собственными
+inline-полями.

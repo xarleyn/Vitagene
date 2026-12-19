@@ -9,6 +9,7 @@ impl GenomeLabState {
             draft_id: None,
             committed_source: String::new(),
             edit_buffer: String::new(),
+            editor_document: EditorDocument::new(""),
             cursor: 0,
             compiled: None,
             validation: None,
@@ -62,10 +63,49 @@ impl GenomeLabState {
         &self.edit_buffer
     }
 
+    /// Editor-core document mirror for the active draft.
+    pub fn editor_document(&self) -> &EditorDocument {
+        &self.editor_document
+    }
+
+    /// Synchronize the editor-core document and text buffer from a viewport
+    /// edit (document content, undo history and selection stay in `document`).
+    pub fn sync_from_editor_document(&mut self, document: EditorDocument, cursor: usize) {
+        self.edit_buffer = document.source().to_string();
+        self.editor_document = document;
+        self.cursor = cursor.min(self.edit_buffer.chars().count());
+        self.last_dirty_edit = false;
+    }
+
+    fn rebuild_editor_document_from_buffer(&mut self) {
+        let mut document = EditorDocument::new(self.edit_buffer.clone());
+        if self.edit_buffer == self.committed_source
+            && let (Some(id), Some(revision)) = (self.draft_id, self.revision())
+        {
+            document.bind_draft(id, revision);
+        }
+        self.editor_document = document;
+        self.cursor = self.cursor.min(self.edit_buffer.chars().count());
+    }
+
+    /// Accept a validation response only when it matches the bound draft and
+    /// unchanged buffer; a stale response leaves the document untouched.
+    pub fn accept_editor_validation(
+        &mut self,
+        validation: &DraftValidation,
+    ) -> Result<(), vitagene_genome_editor::document::DocumentError> {
+        self.editor_document
+            .accept_validation_revision(validation)?;
+        self.validation = Some(validation.clone());
+        self.validation_error = None;
+        Ok(())
+    }
+
     /// Replace the unsaved edit buffer (UI-local text editing only).
     pub fn set_edit_buffer(&mut self, text: impl Into<String>) {
         self.edit_buffer = text.into();
         self.cursor = self.edit_buffer.chars().count();
+        self.editor_document = EditorDocument::new(self.edit_buffer.clone());
         self.last_dirty_edit = false;
     }
 
@@ -152,6 +192,8 @@ impl GenomeLabState {
             .lab
             .create_draft(DraftSource::Assembly(source.to_string()))
             .map_err(|error| error.to_string())?;
+        let draft_id = draft.id();
+        let draft_revision = draft.revision();
         let compiled = compile_draft_source(&DraftSource::Assembly(source.to_string())).ok();
         next.base = compiled.as_ref().map(|assembled| BaseGenome {
             genome_ref: None,
@@ -159,9 +201,14 @@ impl GenomeLabState {
             bytes: assembled.bytes.clone(),
             text: source.to_string(),
         });
-        next.draft_id = Some(draft.id());
+        next.draft_id = Some(draft_id);
         next.committed_source = source.to_string();
         next.edit_buffer = source.to_string();
+        next.editor_document = {
+            let mut document = EditorDocument::new(source.to_string());
+            document.bind_draft(draft_id, draft_revision);
+            document
+        };
         next.cursor = next.edit_buffer.chars().count();
         next.line_map = analyze_source(&next.committed_source, compiled.as_ref());
         next.compiled = compiled;
@@ -209,15 +256,22 @@ impl GenomeLabState {
             .lab
             .create_draft(DraftSource::Assembly(text.clone()))
             .map_err(|error| error.to_string())?;
+        let draft_id = draft.id();
+        let draft_revision = draft.revision();
         self.base = Some(BaseGenome {
             genome_ref,
             digest,
             bytes: assembled.bytes.clone(),
             text: text.clone(),
         });
-        self.draft_id = Some(draft.id());
+        self.draft_id = Some(draft_id);
         self.committed_source = text.clone();
-        self.edit_buffer = text;
+        self.edit_buffer = text.clone();
+        self.editor_document = {
+            let mut document = EditorDocument::new(text);
+            document.bind_draft(draft_id, draft_revision);
+            document
+        };
         self.cursor = self.edit_buffer.chars().count();
         self.compiled = Some(assembled);
         self.validation = None;
@@ -240,6 +294,7 @@ impl GenomeLabState {
         chars.insert(index, ch);
         self.edit_buffer = chars.into_iter().collect();
         self.cursor = index + 1;
+        self.rebuild_editor_document_from_buffer();
         self.last_dirty_edit = false;
     }
 
@@ -252,6 +307,7 @@ impl GenomeLabState {
         chars.remove(index - 1);
         self.edit_buffer = chars.into_iter().collect();
         self.cursor = index - 1;
+        self.rebuild_editor_document_from_buffer();
         self.last_dirty_edit = false;
     }
 
@@ -263,6 +319,7 @@ impl GenomeLabState {
         }
         chars.remove(index);
         self.edit_buffer = chars.into_iter().collect();
+        self.rebuild_editor_document_from_buffer();
         self.last_dirty_edit = false;
     }
 
@@ -326,6 +383,7 @@ impl GenomeLabState {
     }
 
     /// Cursor line (1-based) in the edit buffer.
+    #[allow(dead_code)]
     pub fn cursor_line(&self) -> usize {
         self.edit_buffer
             .chars()
@@ -338,6 +396,7 @@ impl GenomeLabState {
     pub fn revert_edit_buffer(&mut self) {
         self.edit_buffer = self.committed_source.clone();
         self.cursor = self.edit_buffer.chars().count();
+        self.rebuild_editor_document_from_buffer();
         self.last_error = None;
         self.last_message_key = Some("lab.reverted");
         self.last_dirty_edit = false;
@@ -347,6 +406,14 @@ impl GenomeLabState {
         self.committed_source = source;
         self.edit_buffer = self.committed_source.clone();
         self.cursor = self.edit_buffer.chars().count();
+        if self.editor_document.source() != self.committed_source {
+            self.editor_document = EditorDocument::new(self.committed_source.clone());
+        } else {
+            self.editor_document.commit();
+        }
+        if let Some(id) = self.draft_id {
+            self.editor_document.bind_draft(id, revision);
+        }
         self.validation = None;
         self.validation_error = None;
         self.compiled =
@@ -357,7 +424,6 @@ impl GenomeLabState {
         self.last_error = None;
         self.last_dirty_edit = false;
         self.last_message_key = Some("lab.saved_revision");
-        let _ = revision;
     }
 
     /// Commit the edit buffer as a new immutable draft revision.
@@ -406,6 +472,14 @@ impl GenomeLabState {
     pub(super) fn rollback_stale(&mut self, error: DraftEditError) {
         self.edit_buffer = self.committed_source.clone();
         self.cursor = self.edit_buffer.chars().count();
+        if self.editor_document.source() != self.committed_source {
+            self.editor_document = EditorDocument::new(self.committed_source.clone());
+            if let (Some(id), Some(revision)) = (self.draft_id, self.revision()) {
+                self.editor_document.bind_draft(id, revision);
+            }
+        } else {
+            self.editor_document.rollback();
+        }
         self.last_error = Some(error.to_string());
         self.last_message_key = Some("lab.edit_rollback");
         self.last_dirty_edit = true;
@@ -538,6 +612,7 @@ impl GenomeLabState {
             compile_draft_source(&DraftSource::Assembly(self.committed_source.clone())).ok();
         self.line_map = analyze_source(&self.committed_source, self.compiled.as_ref());
         self.validation = Some(validation.clone());
+        let _ = self.editor_document.accept_validation_revision(&validation);
         self.last_error = None;
         self.last_message_key = Some("lab.validated");
         Ok(validation)

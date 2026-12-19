@@ -327,11 +327,11 @@ impl DesktopRuntime {
 
     /// Commits the unsaved edit buffer as a new draft revision and validates
     /// the current revision. Returns the committed source text.
-    fn lab_commit_and_validate(&mut self) -> Result<String, LabNotice> {
+    fn lab_commit_and_validate(&mut self, force_commit: bool) -> Result<String, LabNotice> {
         let Some(revision) = self.genome_lab.revision() else {
             return Err(LabNotice::message("lab.doc.err.no_draft"));
         };
-        if self.genome_lab.is_dirty()
+        if (force_commit || self.genome_lab.is_dirty())
             && let Err(error) = self.genome_lab.commit_buffer(revision)
         {
             return Err(LabNotice::error(
@@ -363,7 +363,11 @@ impl DesktopRuntime {
             cx.notify();
             return false;
         }
-        let source = match self.lab_commit_and_validate() {
+        self.sync_lab_editor(cx);
+        let was_dirty = self.genome_lab.is_dirty();
+        self.lab_editor_format_on_save(cx);
+        self.sync_lab_editor(cx);
+        let source = match self.lab_commit_and_validate(was_dirty) {
             Ok(source) => source,
             Err(notice) => {
                 self.lab_notice = Some(notice);
@@ -476,7 +480,11 @@ impl DesktopRuntime {
         }
         // Synchronously advance the draft revision/validation even before the
         // asynchronous native Save As prompt resolves (old Ctrl+S contract).
-        let committed = self.lab_commit_and_validate();
+        self.sync_lab_editor(cx);
+        let was_dirty = self.genome_lab.is_dirty();
+        self.lab_editor_format_on_save(cx);
+        self.sync_lab_editor(cx);
+        let committed = self.lab_commit_and_validate(was_dirty);
         if let Err(notice) = committed {
             self.lab_notice = Some(notice);
             cx.notify();
@@ -513,7 +521,11 @@ impl DesktopRuntime {
             cx.notify();
             return false;
         }
-        let source = match self.lab_commit_and_validate() {
+        self.sync_lab_editor(cx);
+        let was_dirty = self.genome_lab.is_dirty();
+        self.lab_editor_format_on_save(cx);
+        self.sync_lab_editor(cx);
+        let source = match self.lab_commit_and_validate(was_dirty) {
             Ok(source) => source,
             Err(notice) => {
                 self.lab_notice = Some(notice);

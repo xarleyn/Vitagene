@@ -59,6 +59,7 @@ impl DesktopRuntime {
         let shared = Rc::new(RefCell::new(SharedViewport::new()));
         shared.borrow_mut().color_mode = color_mode;
         let ui_detached = ui.genome_editor_detached;
+        let language = ui.language;
         let untitled_label = tr(ui.language, "lab.doc.untitled");
         let genome_lab = GenomeLabWorkspace::new_with_active_id(
             &untitled_label,
@@ -82,6 +83,7 @@ impl DesktopRuntime {
             runtime.sync_ui_session_file();
             async {}
         }));
+        let lab_editor = crate::genome_lab_ui::LabEditorState::new(cx, language);
 
         let mut view = Self {
             bridge,
@@ -119,6 +121,7 @@ impl DesktopRuntime {
             lab_template_picker_open: false,
             lab_pending_cell_import: None,
             lab_pending_close_after_save: None,
+            lab_editor,
             color_mode,
             ui,
             session_path,
@@ -148,6 +151,7 @@ impl DesktopRuntime {
             should_close_registered_main: None,
         };
         view.bind_main_window(window, cx);
+        view.sync_lab_editor(cx);
         view
     }
 }

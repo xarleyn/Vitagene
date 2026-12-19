@@ -6,6 +6,8 @@ impl Render for DesktopRuntime {
         self.bind_main_window(window, cx);
         self.publish_runtime_global(cx);
         self.maybe_restore_detached_editor(cx);
+        self.sync_lab_editor(cx);
+        self.apply_lab_pending_focus(window, cx);
         let _ = self.apply_pending_fit();
         if self.pending_fit.is_some() {
             self.poll_requested = true;

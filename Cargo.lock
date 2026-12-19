@@ -5583,11 +5583,13 @@ dependencies = [
  "gpui_platform",
  "vitagene-genevm",
  "vitagene-genome",
+ "vitagene-genome-editor",
  "vitagene-genome-lab",
  "vitagene-persistence",
  "vitagene-protocol",
  "vitagene-render",
  "vitagene-scheduler",
+ "vitagene-ui-editor",
 ]
 
 [[package]]

@@ -65,7 +65,7 @@ pub use crate::theme::{
     DiagnosticUnderline, EditorLanguage, EditorStrings, EditorTheme, MnemonicPalette, TokenPalette,
     TokenStyle,
 };
-pub use crate::viewport::EditorViewport;
+pub use crate::viewport::{EditorShortcut, EditorViewport, EditorViewportEvent};
 /// GPUI platform launcher re-export for standalone editor harnesses and tests,
 /// without pulling `apps/desktop` into the widget crate.
 pub use gpui_platform;

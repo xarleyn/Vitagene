@@ -60,6 +60,9 @@ mod game_ux_tests;
 #[path = "../tests/unit/genome_editor_documents_tests.rs"]
 mod genome_editor_documents_tests;
 #[cfg(test)]
+#[path = "../tests/unit/genome_editor_integration_tests.rs"]
+mod genome_editor_integration_tests;
+#[cfg(test)]
 #[path = "../tests/unit/genome_editor_window_tests.rs"]
 mod genome_editor_window_tests;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -982,6 +985,9 @@ struct DesktopRuntime {
     lab_pending_cell_import: Option<u64>,
     /// Tab to close after a successful Save As invoked from the dirty guard.
     lab_pending_close_after_save: Option<DocumentTabId>,
+    /// Editor viewport, live diagnostics, Problems, Find/Replace, outline and
+    /// power-tools integration (VIT-136); never sent to the world.
+    lab_editor: genome_lab_ui::LabEditorState,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
     /// UI-local session state: language, layout, onboarding, wizard, palette,

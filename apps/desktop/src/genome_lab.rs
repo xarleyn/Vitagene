@@ -26,6 +26,7 @@ use std::fmt;
 
 use vitagene_genevm::{FaultKind, SenseInputs, TraceEvent, VmConfig};
 use vitagene_genome::{Channel, Instruction, Opcode, Q16_ONE};
+use vitagene_genome_editor::EditorDocument;
 use vitagene_genome_lab::{
     ApplyGate, AssembledGenome, CompareReport, Draft, DraftId, DraftRevision, DraftSource,
     DraftState, DraftValidation, GenomeLab, LabError, Sandbox, SandboxConfig, SandboxError,

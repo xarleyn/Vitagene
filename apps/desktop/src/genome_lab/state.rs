@@ -318,6 +318,9 @@ pub struct GenomeLabState {
     pub(super) draft_id: Option<DraftId>,
     pub(super) committed_source: String,
     pub(super) edit_buffer: String,
+    /// Editor-core document mirror (buffer, selection, undo history, draft
+    /// binding). Authoritative draft revisions still live in `lab`.
+    pub(super) editor_document: EditorDocument,
     pub(super) cursor: usize,
     pub(super) compiled: Option<AssembledGenome>,
     pub(super) validation: Option<DraftValidation>,

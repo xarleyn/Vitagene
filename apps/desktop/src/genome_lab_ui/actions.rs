@@ -1,8 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_LAB_EDITOR_LINES: usize = 160;
-
 pub(super) const MAX_LAB_TRACE_ROWS: usize = 24;
 
 pub(super) const MAX_LAB_DIFF_ROWS: usize = 96;
@@ -39,21 +37,28 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn genome_lab_save_draft(&mut self, cx: &mut Context<Self>) {
+        self.sync_lab_editor(cx);
+        let was_dirty = self.genome_lab.is_dirty();
+        self.lab_editor_format_on_save(cx);
+        self.sync_lab_editor(cx);
         if let Some(revision) = self.genome_lab.revision()
-            && self.genome_lab.is_dirty()
+            && (was_dirty || self.genome_lab.is_dirty())
         {
             let _ = self.genome_lab.commit_buffer(revision);
         }
+        self.sync_lab_editor(cx);
         self.sync_ui_session_file();
         cx.notify();
     }
 
     pub(super) fn genome_lab_validate_action(&mut self, cx: &mut Context<Self>) {
+        self.sync_lab_editor(cx);
         if let Some(revision) = self.genome_lab.revision()
             && self.genome_lab.save_and_validate(revision).is_ok()
         {
             self.record_onboarding_event(OnboardingEvent::GenomeLabValidated);
         }
+        self.sync_lab_editor(cx);
         cx.notify();
     }
 

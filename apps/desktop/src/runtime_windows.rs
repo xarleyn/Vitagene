@@ -261,6 +261,7 @@ impl DesktopRuntime {
             || self.v2_has_pending_work()
             || self.gap_banner.is_some()
             || self.navigation.notice.is_some()
+            || self.lab_editor.diagnostics.is_pending()
             || self.poll_requested
     }
 
@@ -302,6 +303,7 @@ impl DesktopRuntime {
             return;
         }
         self.try_load_selected_genome_into_lab();
+        self.sync_lab_editor(cx);
         self.capture_active_tab_view_state();
         self.genome_lab.set_tab(tab);
         self.ui.genome_editor_tab = tab;

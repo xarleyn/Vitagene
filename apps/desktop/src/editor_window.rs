@@ -465,6 +465,10 @@ fn event_selection_range(
 impl Render for GenomeEditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let runtime = self.runtime.clone();
+        runtime.update(cx, |rt, cx| {
+            rt.sync_lab_editor(cx);
+            rt.apply_lab_pending_focus(window, cx);
+        });
         let metrics = runtime.read_with(cx, |rt, _| rt.ui.metrics());
         window.set_rem_size(px(metrics.rem_size_px()));
         let should_schedule = runtime.read_with(cx, |rt, _| rt.should_schedule_frame());

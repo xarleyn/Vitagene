@@ -361,6 +361,7 @@ impl DesktopRuntime {
 
     pub(crate) fn on_animation_frame(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        self.lab_editor_on_frame(now, cx);
         self.poll_bridge(now);
         let running = self.bridge.status().state == SimState::Running;
         self.frames.advance(now, running);

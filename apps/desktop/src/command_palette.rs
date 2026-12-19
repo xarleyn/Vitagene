@@ -8,6 +8,7 @@
 
 use vitagene_protocol::sim::SimState;
 use vitagene_render::CellColorMode;
+use vitagene_ui_editor::POWER_TOOLS_COMMANDS;
 
 use crate::i18n::{ISA_V1_MNEMONICS, Language, tr};
 use crate::ui_session::{InspectorSection, PanelId};
@@ -84,6 +85,77 @@ pub enum PaletteAction {
     TimelineShorter,
     TimelineTaller,
     ToggleReducedMotion,
+    EditorFind,
+    EditorReplace,
+    EditorFindNext,
+    EditorFindPrevious,
+    EditorReplaceAll,
+    EditorGoToLine,
+    EditorOutline,
+    EditorToggleFold,
+    EditorFoldAll,
+    EditorUnfoldAll,
+    EditorDuplicateLine,
+    EditorDuplicateSelection,
+    EditorMoveLineUp,
+    EditorMoveLineDown,
+    EditorDeleteLine,
+    EditorToggleLineComment,
+    EditorMatchBracket,
+    EditorFormatDocument,
+}
+
+impl PaletteAction {
+    /// Localization key for editor command entries (both catalog languages
+    /// are indexed in palette search).
+    pub const fn editor_title_key(self) -> Option<&'static str> {
+        match self {
+            PaletteAction::EditorFind => Some("command.editor.find"),
+            PaletteAction::EditorReplace => Some("command.editor.replace"),
+            PaletteAction::EditorFindNext => Some("command.editor.findNext"),
+            PaletteAction::EditorFindPrevious => Some("command.editor.findPrevious"),
+            PaletteAction::EditorReplaceAll => Some("command.editor.replaceAll"),
+            PaletteAction::EditorGoToLine => Some("command.editor.gotoLine"),
+            PaletteAction::EditorOutline => Some("command.editor.outline"),
+            PaletteAction::EditorToggleFold => Some("command.editor.toggleFold"),
+            PaletteAction::EditorFoldAll => Some("command.editor.foldAll"),
+            PaletteAction::EditorUnfoldAll => Some("command.editor.unfoldAll"),
+            PaletteAction::EditorDuplicateLine => Some("command.editor.duplicateLine"),
+            PaletteAction::EditorDuplicateSelection => Some("command.editor.duplicateSelection"),
+            PaletteAction::EditorMoveLineUp => Some("command.editor.moveLineUp"),
+            PaletteAction::EditorMoveLineDown => Some("command.editor.moveLineDown"),
+            PaletteAction::EditorDeleteLine => Some("command.editor.deleteLine"),
+            PaletteAction::EditorToggleLineComment => Some("command.editor.toggleLineComment"),
+            PaletteAction::EditorMatchBracket => Some("command.editor.matchBracket"),
+            PaletteAction::EditorFormatDocument => Some("command.editor.formatDocument"),
+            _ => None,
+        }
+    }
+}
+
+/// Map a stable power-tools command id to its palette action.
+pub fn editor_command_action(id: &str) -> Option<PaletteAction> {
+    match id {
+        "editor.find" => Some(PaletteAction::EditorFind),
+        "editor.replace" => Some(PaletteAction::EditorReplace),
+        "editor.findNext" => Some(PaletteAction::EditorFindNext),
+        "editor.findPrevious" => Some(PaletteAction::EditorFindPrevious),
+        "editor.replaceAll" => Some(PaletteAction::EditorReplaceAll),
+        "editor.gotoLine" => Some(PaletteAction::EditorGoToLine),
+        "editor.outline" => Some(PaletteAction::EditorOutline),
+        "editor.toggleFold" => Some(PaletteAction::EditorToggleFold),
+        "editor.foldAll" => Some(PaletteAction::EditorFoldAll),
+        "editor.unfoldAll" => Some(PaletteAction::EditorUnfoldAll),
+        "editor.duplicateLine" => Some(PaletteAction::EditorDuplicateLine),
+        "editor.duplicateSelection" => Some(PaletteAction::EditorDuplicateSelection),
+        "editor.moveLineUp" => Some(PaletteAction::EditorMoveLineUp),
+        "editor.moveLineDown" => Some(PaletteAction::EditorMoveLineDown),
+        "editor.deleteLine" => Some(PaletteAction::EditorDeleteLine),
+        "editor.toggleLineComment" => Some(PaletteAction::EditorToggleLineComment),
+        "editor.matchBracket" => Some(PaletteAction::EditorMatchBracket),
+        "editor.formatDocument" => Some(PaletteAction::EditorFormatDocument),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -592,6 +664,34 @@ pub fn build_palette_entries(
         ));
     }
 
+    // Genome editor power tools (VIT-136): descriptors come from the
+    // vitagene-ui-editor crate; format-document is desktop-specific. Appended
+    // after ISA reference entries so existing palette selection order is kept.
+    for descriptor in POWER_TOOLS_COMMANDS {
+        if let Some(action) = editor_command_action(descriptor.id) {
+            entries.push(entry(
+                descriptor.id,
+                PaletteGroup::Action,
+                tr(lang, descriptor.title_key).to_string(),
+                tr(lang, descriptor.title_key).to_string(),
+                Some(descriptor.shortcut),
+                Some(action),
+                PaletteAvailability::Available,
+                lang,
+            ));
+        }
+    }
+    entries.push(entry(
+        "editor.formatDocument",
+        PaletteGroup::Action,
+        tr(lang, "command.editor.formatDocument").to_string(),
+        tr(lang, "command.editor.formatDocument").to_string(),
+        Some("Shift+Alt+F"),
+        Some(PaletteAction::EditorFormatDocument),
+        PaletteAvailability::Available,
+        lang,
+    ));
+
     entries
 }
 
@@ -635,6 +735,12 @@ fn entry(
         haystack.push_str(&tr(Language::En, panel.label_key()));
         haystack.push(' ');
         haystack.push_str(&tr(Language::Ru, panel.label_key()));
+    }
+    if let Some(key) = action.and_then(PaletteAction::editor_title_key) {
+        haystack.push(' ');
+        haystack.push_str(&tr(Language::En, key));
+        haystack.push(' ');
+        haystack.push_str(&tr(Language::Ru, key));
     }
     PaletteEntry {
         id: id.to_string(),

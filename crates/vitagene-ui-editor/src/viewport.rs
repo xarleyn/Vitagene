@@ -12,12 +12,16 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, Font, FontWeight, Hsla, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollEvent, SharedString, Task, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill,
-    point, size, underline_y_offset,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, Font, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString,
+    Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point,
+    size, underline_y_offset,
 };
-use vitagene_genome_editor::{DiagnosticSeverity, EditorDocument};
+use vitagene_genome_editor::navigation::power_tools::{
+    AutoPairResult, handle_auto_backspace, handle_auto_pair, is_auto_pair_close, is_auto_pair_open,
+};
+use vitagene_genome_editor::{DiagnosticSeverity, EditorDocument, Selection, SourceSpan};
 
 use crate::highlight::StyledSpan;
 use crate::measure::{EditorTextMeasurer, GpuiTextMeasurer, floor_char_boundary};
@@ -30,6 +34,102 @@ use crate::theme::{EditorTheme, TokenStyle};
 const CURSOR_BLINK_INTERVAL_MS: u64 = 530;
 /// Text probe used to obtain fallback ascent/descent for empty lines.
 const METRICS_PROBE_TEXT: &str = "Mg";
+
+/// Keyboard shortcuts emitted by the viewport that belong to the host
+/// application (command dispatch is owned by `apps/desktop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EditorShortcut {
+    /// Open find bar (`Ctrl+F`).
+    Find,
+    /// Open replace bar (`Ctrl+H`).
+    Replace,
+    /// Find next (`F3`).
+    FindNext,
+    /// Find previous (`Shift+F3`).
+    FindPrevious,
+    /// Replace every match (`Ctrl+Alt+Enter`).
+    ReplaceAll,
+    /// Go to line (`Ctrl+G`).
+    GoToLine,
+    /// Toggle outline panel (`Ctrl+Shift+O`).
+    Outline,
+    /// Toggle fold at caret (`Ctrl+Shift+[`).
+    ToggleFold,
+    /// Fold all ranges (`Ctrl+K Ctrl+0`).
+    FoldAll,
+    /// Unfold all ranges (`Ctrl+K Ctrl+J`).
+    UnfoldAll,
+    /// Duplicate current line (`Shift+Alt+Down`).
+    DuplicateLine,
+    /// Duplicate selection (`Ctrl+Shift+D`).
+    DuplicateSelection,
+    /// Move lines up (`Alt+Up`).
+    MoveLineUp,
+    /// Move lines down (`Alt+Down`).
+    MoveLineDown,
+    /// Delete current line (`Ctrl+Shift+K`).
+    DeleteLine,
+    /// Toggle line comment (`Ctrl+/`).
+    ToggleLineComment,
+    /// Move to matching bracket (`Ctrl+Shift+\`).
+    MatchBracket,
+    /// Format document (`Shift+Alt+F`).
+    FormatDocument,
+    /// Save file (`Ctrl+S`).
+    Save,
+    /// Save file as (`Ctrl+Shift+S`).
+    SaveAs,
+    /// Open file (`Ctrl+O`).
+    Open,
+    /// New document tab (`Ctrl+N`).
+    NewTab,
+    /// Close tab (`Ctrl+W`).
+    CloseTab,
+    /// Next document tab (`Ctrl+Tab`).
+    NextTab,
+    /// Previous document tab (`Ctrl+Shift+Tab`).
+    PreviousTab,
+}
+
+/// Events emitted by [`EditorViewport`] for host synchronization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorViewportEvent {
+    /// Document text changed (typing, paste, undo, IME commit, ...).
+    DocumentChanged {
+        /// New document revision.
+        revision: u64,
+    },
+    /// Selection moved without changing the text.
+    SelectionChanged {
+        /// Fixed selection side in UTF-8 bytes.
+        anchor: usize,
+        /// Moving caret side in UTF-8 bytes.
+        head: usize,
+    },
+    /// Host-owned shortcut was pressed while the viewport was focused.
+    Shortcut(EditorShortcut),
+}
+
+impl EventEmitter<EditorViewportEvent> for EditorViewport {}
+
+fn utf16_to_byte(source: &str, utf16_offset: usize) -> usize {
+    let mut utf16 = 0usize;
+    for (byte, ch) in source.char_indices() {
+        if utf16 >= utf16_offset {
+            return byte;
+        }
+        utf16 += ch.len_utf16();
+    }
+    source.len()
+}
+
+fn byte_to_utf16(source: &str, byte_offset: usize) -> usize {
+    let mut boundary = byte_offset.min(source.len());
+    while boundary > 0 && !source.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    source[..boundary].encode_utf16().count()
+}
 
 #[derive(Clone)]
 struct RenderInputs {
@@ -553,6 +653,7 @@ pub struct EditorViewport {
     blink_task: Option<Task<()>>,
     blink_visible: bool,
     dragging: Option<usize>,
+    pending_fold_chord: bool,
 }
 
 impl EditorViewport {
@@ -565,7 +666,18 @@ impl EditorViewport {
             blink_task: None,
             blink_visible: true,
             dragging: None,
+            pending_fold_chord: false,
         }
+    }
+
+    /// Move keyboard focus to this viewport in `window`.
+    pub fn focus_self(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Clone of this viewport's focus handle for host focus bookkeeping.
+    pub fn focus_handle_ref(&self) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     /// Create a viewport over an editor document with the default theme.
@@ -631,6 +743,66 @@ impl EditorViewport {
         ((self.model.viewport_size().height / line_height).floor() as usize).max(1)
     }
 
+    fn emit_document_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.blink_visible = true;
+        window.notify_text_input_changed(&self.focus_handle);
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.emit(EditorViewportEvent::DocumentChanged {
+            revision: self.model.document().revision(),
+        });
+        cx.notify();
+    }
+
+    fn emit_selection_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.model.selection();
+        self.blink_visible = true;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.emit(EditorViewportEvent::SelectionChanged {
+            anchor: selection.anchor(),
+            head: selection.head(),
+        });
+        cx.notify();
+    }
+
+    fn emit_shortcut(&mut self, shortcut: EditorShortcut, cx: &mut Context<Self>) {
+        cx.emit(EditorViewportEvent::Shortcut(shortcut));
+        cx.notify();
+        cx.stop_propagation();
+    }
+
+    fn apply_auto_pair_result(
+        &mut self,
+        result: &AutoPairResult,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if result.edits.is_empty() {
+            self.model.set_selection(result.selection);
+            self.emit_selection_changed(window, cx);
+            return;
+        }
+        if self.model.apply_text_edits(&result.edits, result.selection) {
+            self.emit_document_changed(window, cx);
+        }
+    }
+
+    fn insert_typed_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if text.chars().count() == 1
+            && let Some(ch) = text.chars().next()
+            && (is_auto_pair_open(ch) || is_auto_pair_close(ch))
+        {
+            let source = self.model.source().to_string();
+            let selection = self.model.selection();
+            if let Some(result) = handle_auto_pair(&source, selection, ch) {
+                self.apply_auto_pair_result(&result, window, cx);
+                return;
+            }
+        }
+        if self.model.insert_text(text) {
+            self.emit_document_changed(window, cx);
+        }
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -648,8 +820,7 @@ impl EditorViewport {
             _ => self.model.click_at(hit.byte_offset),
         };
         self.dragging = Some(selection.anchor());
-        self.blink_visible = true;
-        cx.notify();
+        self.emit_selection_changed(window, cx);
     }
 
     fn on_mouse_move(
@@ -668,8 +839,7 @@ impl EditorViewport {
         let local = self.local_point(event.position);
         let hit = self.hit_at(local, window);
         self.model.drag_selection(anchor, hit.byte_offset);
-        self.blink_visible = true;
-        cx.notify();
+        self.emit_selection_changed(window, cx);
     }
 
     fn on_mouse_up(
@@ -695,62 +865,466 @@ impl EditorViewport {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_from_bounds(window);
         let key = event.keystroke.key.as_str();
+        let lower = key.to_ascii_lowercase();
         let modifiers = event.keystroke.modifiers;
         let extend = modifiers.shift;
         let secondary = modifiers.secondary(cx);
         let page_lines = self.page_lines();
-        let handled = if secondary && key.eq_ignore_ascii_case("a") {
-            self.model.select_all();
-            true
-        } else {
-            let motion = match key {
-                "left" => Some(if secondary {
-                    CursorMotion::WordLeft
+
+        if self.pending_fold_chord {
+            self.pending_fold_chord = false;
+            if secondary && !modifiers.alt && !modifiers.shift && (lower == "0" || lower == "j") {
+                let shortcut = if lower == "0" {
+                    EditorShortcut::FoldAll
                 } else {
-                    CursorMotion::Left
-                }),
-                "right" => Some(if secondary {
-                    CursorMotion::WordRight
-                } else {
-                    CursorMotion::Right
-                }),
-                "up" => Some(if secondary {
-                    CursorMotion::DocumentStart
-                } else {
-                    CursorMotion::Up
-                }),
-                "down" => Some(if secondary {
-                    CursorMotion::DocumentEnd
-                } else {
-                    CursorMotion::Down
-                }),
-                "home" => Some(if secondary {
-                    CursorMotion::DocumentStart
-                } else {
-                    CursorMotion::LineStart
-                }),
-                "end" => Some(if secondary {
-                    CursorMotion::DocumentEnd
-                } else {
-                    CursorMotion::LineEnd
-                }),
-                "pageup" | "page_up" => Some(CursorMotion::PageUp),
-                "pagedown" | "page_down" => Some(CursorMotion::PageDown),
+                    EditorShortcut::UnfoldAll
+                };
+                self.emit_shortcut(shortcut, cx);
+                return;
+            }
+        }
+        if secondary && !modifiers.alt && !modifiers.shift && lower == "k" {
+            self.pending_fold_chord = true;
+            cx.stop_propagation();
+            return;
+        }
+        if secondary && modifiers.alt && !modifiers.platform && lower == "enter" {
+            self.emit_shortcut(EditorShortcut::ReplaceAll, cx);
+            return;
+        }
+        if secondary && !modifiers.alt && !modifiers.platform {
+            let shortcut = match (lower.as_str(), modifiers.shift) {
+                ("f", false) => Some(EditorShortcut::Find),
+                ("h", false) => Some(EditorShortcut::Replace),
+                ("g", false) => Some(EditorShortcut::GoToLine),
+                ("o", true) => Some(EditorShortcut::Outline),
+                ("[", true) => Some(EditorShortcut::ToggleFold),
+                ("d", true) => Some(EditorShortcut::DuplicateSelection),
+                ("k", true) => Some(EditorShortcut::DeleteLine),
+                ("/", false) => Some(EditorShortcut::ToggleLineComment),
+                ("\\", true) | ("|", true) => Some(EditorShortcut::MatchBracket),
+                ("s", true) => Some(EditorShortcut::SaveAs),
+                ("s", false) => Some(EditorShortcut::Save),
+                ("o", false) => Some(EditorShortcut::Open),
+                ("n", false) => Some(EditorShortcut::NewTab),
+                ("w", false) => Some(EditorShortcut::CloseTab),
+                ("tab", false) => Some(EditorShortcut::NextTab),
+                ("tab", true) => Some(EditorShortcut::PreviousTab),
                 _ => None,
             };
-            if let Some(motion) = motion {
-                let selection = self.model.move_cursor(motion, extend, page_lines);
-                self.model.scroll_into_view(selection.head());
-                true
+            if let Some(shortcut) = shortcut {
+                self.emit_shortcut(shortcut, cx);
+                return;
+            }
+        }
+        if modifiers.shift && modifiers.alt && !secondary && !modifiers.platform {
+            match lower.as_str() {
+                "down" => {
+                    self.emit_shortcut(EditorShortcut::DuplicateLine, cx);
+                    return;
+                }
+                "f" => {
+                    self.emit_shortcut(EditorShortcut::FormatDocument, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if modifiers.alt && !secondary && !modifiers.platform && !modifiers.shift {
+            match lower.as_str() {
+                "up" => {
+                    self.emit_shortcut(EditorShortcut::MoveLineUp, cx);
+                    return;
+                }
+                "down" => {
+                    self.emit_shortcut(EditorShortcut::MoveLineDown, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !secondary && !modifiers.alt && !modifiers.platform && lower == "f3" {
+            let shortcut = if modifiers.shift {
+                EditorShortcut::FindPrevious
             } else {
-                false
+                EditorShortcut::FindNext
+            };
+            self.emit_shortcut(shortcut, cx);
+            return;
+        }
+
+        if secondary && !modifiers.alt && !modifiers.platform {
+            match lower.as_str() {
+                "a" if !modifiers.shift => {
+                    self.model.select_all();
+                    self.emit_selection_changed(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "c" if !modifiers.shift => {
+                    if let Some(text) = self.model.document().copy() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "x" if !modifiers.shift => {
+                    if let Some(text) = self.model.cut() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "v" if !modifiers.shift => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                        && self.model.paste(&text)
+                    {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "z" => {
+                    let changed = if modifiers.shift {
+                        self.model.redo()
+                    } else {
+                        self.model.undo()
+                    };
+                    if changed {
+                        self.emit_document_changed(window, cx);
+                    } else {
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "y" if !modifiers.shift => {
+                    if self.model.redo() {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        let motion = match lower.as_str() {
+            "left" => Some(if secondary {
+                CursorMotion::WordLeft
+            } else {
+                CursorMotion::Left
+            }),
+            "right" => Some(if secondary {
+                CursorMotion::WordRight
+            } else {
+                CursorMotion::Right
+            }),
+            "up" => Some(if secondary {
+                CursorMotion::DocumentStart
+            } else {
+                CursorMotion::Up
+            }),
+            "down" => Some(if secondary {
+                CursorMotion::DocumentEnd
+            } else {
+                CursorMotion::Down
+            }),
+            "home" => Some(if secondary {
+                CursorMotion::DocumentStart
+            } else {
+                CursorMotion::LineStart
+            }),
+            "end" => Some(if secondary {
+                CursorMotion::DocumentEnd
+            } else {
+                CursorMotion::LineEnd
+            }),
+            "pageup" | "page_up" => Some(CursorMotion::PageUp),
+            "pagedown" | "page_down" => Some(CursorMotion::PageDown),
+            _ => None,
+        };
+        if let Some(motion) = motion
+            && !secondary
+            && !modifiers.alt
+            && !modifiers.platform
+        {
+            let selection = self.model.move_cursor(motion, extend, page_lines);
+            self.model.scroll_into_view(selection.head());
+            self.emit_selection_changed(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        if !secondary && !modifiers.alt && !modifiers.platform {
+            match lower.as_str() {
+                "enter" => {
+                    if self.model.insert_newline() {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "backspace" => {
+                    let handled = if let Some(result) =
+                        handle_auto_backspace(self.model.source(), self.model.selection())
+                    {
+                        self.apply_auto_pair_result(&result, window, cx);
+                        true
+                    } else {
+                        false
+                    };
+                    if !handled && self.model.backspace() {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "delete" => {
+                    if self.model.delete_forward() {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "tab" => {
+                    let changed = if modifiers.shift {
+                        self.model.dedent()
+                    } else {
+                        self.model.indent()
+                    };
+                    if changed {
+                        self.emit_document_changed(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" | "esc" if self.model.document().buffer().is_composing() => {
+                    let changed = self
+                        .model
+                        .edit_document(|document| document.buffer_mut().cancel_composition());
+                    if changed {
+                        window.notify_text_input_changed(&self.focus_handle);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "space" => {
+                    self.insert_typed_text(" ", window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if !modifiers.control && !modifiers.alt && !modifiers.platform {
+            let text = event
+                .keystroke
+                .key_char
+                .as_deref()
+                .filter(|text| !text.is_empty())
+                .or_else(|| {
+                    (key.chars().count() == 1 && !key.chars().next().is_some_and(char::is_control))
+                        .then_some(key)
+                });
+            if let Some(text) = text
+                && !text.chars().any(char::is_control)
+            {
+                self.insert_typed_text(text, window, cx);
+                cx.stop_propagation();
+            }
+        }
+    }
+}
+
+impl EntityInputHandler for EditorViewport {
+    fn text_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let source = self.model.source().to_string();
+        let start = utf16_to_byte(&source, range_utf16.start);
+        let end = utf16_to_byte(&source, range_utf16.end).max(start);
+        adjusted_range.replace(byte_to_utf16(&source, start)..byte_to_utf16(&source, end));
+        source.get(start..end).map(str::to_string)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let source = self.model.source().to_string();
+        let selection = self.model.selection();
+        let anchor = byte_to_utf16(&source, selection.anchor());
+        let head = byte_to_utf16(&source, selection.head());
+        Some(UTF16Selection {
+            range: anchor.min(head)..anchor.max(head),
+            reversed: head < anchor,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        let composition = self.model.document().buffer().composition()?;
+        let source = self.model.source();
+        let start = byte_to_utf16(source, composition.start());
+        let end = start + composition.preedit().encode_utf16().count();
+        Some(start..end)
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.document().buffer().is_composing() {
+            let changed = self
+                .model
+                .edit_document(|document| document.buffer_mut().commit_preedit());
+            if changed {
+                self.emit_document_changed(window, cx);
+            } else {
+                window.notify_text_input_changed(&self.focus_handle);
+                cx.notify();
+            }
+        }
+    }
+
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.text()
+            && self.model.paste(&text)
+        {
+            self.emit_document_changed(window, cx);
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = self.model.source().to_string();
+        let changed = if self.model.document().buffer().is_composing() {
+            self.model
+                .edit_document(|document| document.buffer_mut().commit_composition(text))
+        } else {
+            match range {
+                Some(range) => {
+                    let start = utf16_to_byte(&source, range.start);
+                    let end = utf16_to_byte(&source, range.end).max(start);
+                    self.model.replace_range(SourceSpan::new(start, end), text)
+                }
+                None => self.model.insert_text(text),
             }
         };
-        if handled {
-            self.blink_visible = true;
-            cx.notify();
-            cx.stop_propagation();
+        if changed {
+            self.emit_document_changed(window, cx);
+        } else {
+            self.emit_selection_changed(window, cx);
         }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if new_text.is_empty() {
+            let cancelled = self
+                .model
+                .edit_document(|document| document.buffer_mut().cancel_composition());
+            if cancelled {
+                window.notify_text_input_changed(&self.focus_handle);
+                cx.notify();
+            }
+            return;
+        }
+        let source = self.model.source().to_string();
+        let changed = self.model.edit_document(|document| {
+            let buffer = document.buffer_mut();
+            if !buffer.is_composing() {
+                if let Some(range) = range {
+                    let start = utf16_to_byte(&source, range.start);
+                    let end = utf16_to_byte(&source, range.end).max(start);
+                    buffer.set_selection(Selection::new(start, end));
+                }
+                if !buffer.start_composition() {
+                    return false;
+                }
+            }
+            buffer.update_composition(new_text)
+        });
+        if changed {
+            window.notify_text_input_changed(&self.focus_handle);
+            cx.notify();
+        }
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let source = self.model.source().to_string();
+        let start_byte = utf16_to_byte(&source, range_utf16.start);
+        let end_byte = utf16_to_byte(&source, range_utf16.end).max(start_byte);
+        let measurer =
+            GpuiTextMeasurer::new(window.text_system(), self.model.theme().font_family.clone());
+        let geometry = self.model.geometry();
+        let start = self.model.offset_to_point(start_byte, geometry, &measurer);
+        let end = self.model.offset_to_point(end_byte, geometry, &measurer);
+        let top = element_bounds.origin.y + start.y;
+        let bottom = top + self.model.line_height();
+        Some(Bounds::from_corners(
+            point(element_bounds.origin.x + start.x, top),
+            point(element_bounds.origin.x + end.x.max(start.x), bottom),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let local = self.local_point(point);
+        let hit = self.hit_at(local, window);
+        Some(byte_to_utf16(self.model.source(), hit.byte_offset))
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = self.model.source().to_string();
+        let start = utf16_to_byte(&source, range_utf16.start);
+        let end = utf16_to_byte(&source, range_utf16.end).max(start);
+        self.model.set_selection(Selection::new(start, end));
+        self.emit_selection_changed(window, cx);
+    }
+
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.model.source().encode_utf16().count())
     }
 }
 
@@ -778,18 +1352,28 @@ impl Render for EditorViewport {
             focused,
         };
         let bounds_cell = self.bounds.clone();
+        let focus_handle = self.focus_handle.clone();
+        let entity = cx.entity();
 
         let canvas = canvas(
             move |bounds, window, _cx| {
                 bounds_cell.set(bounds);
                 prepare_frame(bounds, &inputs, window)
             },
-            paint_frame,
+            move |bounds, frame, window, cx| {
+                window.handle_input(
+                    &focus_handle,
+                    ElementInputHandler::new(bounds, entity.clone()),
+                    cx,
+                );
+                paint_frame(bounds, frame, window, cx);
+            },
         )
         .size_full();
 
         div()
             .id("vitagene-genome-editor-viewport")
+            .key_context("GenomeEditor")
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)

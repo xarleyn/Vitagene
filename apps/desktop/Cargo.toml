@@ -11,8 +11,10 @@ description = "Vitagene desktop shell (GPUI) over the deterministic headless cor
 gpui.workspace = true
 gpui_platform.workspace = true
 vitagene-genome = { path = "../../crates/vitagene-genome" }
+vitagene-genome-editor = { path = "../../crates/vitagene-genome-editor" }
 vitagene-genome-lab = { path = "../../crates/vitagene-genome-lab" }
 vitagene-genevm = { path = "../../crates/vitagene-genevm" }
+vitagene-ui-editor = { path = "../../crates/vitagene-ui-editor" }
 vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true

@@ -12,14 +12,25 @@ impl DesktopRuntime {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Never intercept keys when focus is not the lab root (e.g. a future
-        // text input / gene editor focused inside the workspace).
-        if !self.focus_handle.is_focused(window) {
-            return;
-        }
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
+        // Never intercept keys when focus is not the lab root (e.g. the editor
+        // viewport focused inside Genome Lab). Only the command palette global
+        // shortcut stays reachable from a focused editor text field.
+        if !self.focus_handle.is_focused(window) {
+            if self.lab_editor_focused(window, cx)
+                && modifiers.control
+                && !modifiers.alt
+                && !modifiers.platform
+                && modifiers.shift
+                && lower == "p"
+            {
+                self.toggle_command_palette(cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         // Global UI shortcuts (explicitly whitelisted; other Ctrl shortcuts
         // remain ignored by the root handler, see desktop_tests).
         if modifiers.control && !modifiers.alt && !modifiers.platform {

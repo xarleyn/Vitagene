@@ -1,6 +1,8 @@
 #[allow(unused_imports)]
 use crate::*;
 
+use vitagene_ui_editor::EditorShortcut;
+
 impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // UI session: localization, overlays, palette, onboarding, wizard
@@ -287,6 +289,51 @@ impl DesktopRuntime {
                 self.ui.toggle_reduced_motion();
                 self.ui.close_overlay();
                 self.sync_ui_session_file();
+                cx.notify();
+            }
+            PaletteAction::EditorFind
+            | PaletteAction::EditorReplace
+            | PaletteAction::EditorFindNext
+            | PaletteAction::EditorFindPrevious
+            | PaletteAction::EditorReplaceAll
+            | PaletteAction::EditorGoToLine
+            | PaletteAction::EditorOutline
+            | PaletteAction::EditorToggleFold
+            | PaletteAction::EditorFoldAll
+            | PaletteAction::EditorUnfoldAll
+            | PaletteAction::EditorDuplicateLine
+            | PaletteAction::EditorDuplicateSelection
+            | PaletteAction::EditorMoveLineUp
+            | PaletteAction::EditorMoveLineDown
+            | PaletteAction::EditorDeleteLine
+            | PaletteAction::EditorToggleLineComment
+            | PaletteAction::EditorMatchBracket
+            | PaletteAction::EditorFormatDocument => {
+                let shortcut = match action {
+                    PaletteAction::EditorFind => EditorShortcut::Find,
+                    PaletteAction::EditorReplace => EditorShortcut::Replace,
+                    PaletteAction::EditorFindNext => EditorShortcut::FindNext,
+                    PaletteAction::EditorFindPrevious => EditorShortcut::FindPrevious,
+                    PaletteAction::EditorReplaceAll => EditorShortcut::ReplaceAll,
+                    PaletteAction::EditorGoToLine => EditorShortcut::GoToLine,
+                    PaletteAction::EditorOutline => EditorShortcut::Outline,
+                    PaletteAction::EditorToggleFold => EditorShortcut::ToggleFold,
+                    PaletteAction::EditorFoldAll => EditorShortcut::FoldAll,
+                    PaletteAction::EditorUnfoldAll => EditorShortcut::UnfoldAll,
+                    PaletteAction::EditorDuplicateLine => EditorShortcut::DuplicateLine,
+                    PaletteAction::EditorDuplicateSelection => EditorShortcut::DuplicateSelection,
+                    PaletteAction::EditorMoveLineUp => EditorShortcut::MoveLineUp,
+                    PaletteAction::EditorMoveLineDown => EditorShortcut::MoveLineDown,
+                    PaletteAction::EditorDeleteLine => EditorShortcut::DeleteLine,
+                    PaletteAction::EditorToggleLineComment => EditorShortcut::ToggleLineComment,
+                    PaletteAction::EditorMatchBracket => EditorShortcut::MatchBracket,
+                    PaletteAction::EditorFormatDocument => EditorShortcut::FormatDocument,
+                    _ => EditorShortcut::FormatDocument,
+                };
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.sync_lab_editor(cx);
+                self.handle_lab_editor_shortcut(shortcut, cx);
                 cx.notify();
             }
         }

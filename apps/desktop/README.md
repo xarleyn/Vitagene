@@ -348,3 +348,133 @@ workspace с общим для обоих окон состоянием в `Desk
 
 Спецификация: [`docs/06-interface-gpui.md`](../../docs/06-interface-gpui.md),
 решение: [`ADR-0001`](../../docs/adr/0001-gpui-as-visual-shell.md).
+
+## Genome Lab Editor integration (VIT-136)
+
+Genome Lab (overlay и detached `GenomeEditorWindow`) использует общий
+GPUI-viewport `EditorViewport` из `vitagene-ui-editor` поверх headless
+`EditorDocument`/`EditorViewModel` из `vitagene-genome-editor`; legacy
+плоский текст в `genome_lab_ui/editor.rs` заменён на реальный редактор.
+Один `Entity<EditorViewport>` и integration-state (`LabEditorState` в
+`genome_lab_ui/editor_surface.rs`) живут в общем `DesktopRuntime`, поэтому
+правки, выделение, undo-история и вкладки синхронизированы между overlay и
+detached-окном (v1 показывает одну поверхность за раз по ADR-0016).
+Авторитетные draft-ревизии, validation, compare, sandbox и apply остаются в
+`GenomeLabState`/`vitagene-genome-lab`; редактор только зеркалирует
+`edit_buffer`/`editor_document` и коммитит через существующий
+`commit_buffer`/`save_and_validate`/safe-apply flow. Мир, `SimBridge`, RNG и
+`state_hash` не затрагиваются.
+
+### Что подключено
+
+- **Viewport/editing pipeline.** `EditorViewport` (`vitagene-ui-editor`)
+  рендерит только видимые строки (canvas + shaped text), поддерживает
+  click/drag/double/triple-click, колесо, focus ring и key context
+  `GenomeEditor`. Ввод идёт через core `TextBuffer`/`EditorDocument`:
+  символы, Backspace/Delete, Enter с auto-indent, Tab/Shift+Tab, стрелки/
+  Home/End/PageUp/PageDown/Ctrl+стрелки, Shift-выделение, Ctrl+A/C/X/V через
+  GPUI `ClipboardItem`/`read_from_clipboard`/`write_to_clipboard`,
+  multi-line paste, Ctrl+Z/Y/Shift+Z. Реализован `EntityInputHandler`:
+  `text_for_range`, `selected_text_range`, `marked_text_range`,
+  `replace_text_in_range`, `replace_and_mark_text_in_range` (preedit),
+  `unmark_text` (commit), cancel preedit пустым preedit, bounds/point.
+  Undo/redo, auto-indent, auto-pairs `[`/`]` и skip-over идут одной
+  транзакцией core. Редактор синхронизирует `GenomeLabState.edit_buffer`,
+  cursor/selection/scroll и `EditorDocument` (revision/dirty/binding), а
+  stale validation отклоняется через `EditorDocument::accept_validation_revision`
+  без отката буфера. `Ctrl+S`/validate коммитят viewport-правки как новую
+  draft-ревизию.
+- **Live diagnostics и Problems.** `DiagnosticsEngine` наблюдает ревизию
+  документа и валидирует по debounce (150 мс core; тики по кадрам runtime,
+  `should_schedule_frame` учитывает pending, плюс явный `lab_editor_flush_diagnostics`
+  для тестов/repair-действий). Снимок раскладывается в `ProblemsModel` в
+  секции Problems: счётчики errors/warnings/info и отдельно structural/runtime,
+  non-color глифы `✕/⚠/✎` + EN/RU подписи severity/category, пустые
+  состояния `Проблем нет`/`Нет подходящих проблем`. Клик/Enter/стрелки
+  выбирают диагностику и переходят к span (`reveal_in_view_model` +
+  `scroll_to_diagnostic`); quick-fix picker показывает guard-verified
+  `QuickFix` и применяет выбранный через `apply_quick_fix` одной
+  undo-транзакцией, после чего обновляются live diagnostics, validation и
+  draft (undo возвращает исходник). Structural errors и runtime warnings не
+  смешиваются.
+- **Find/Replace и навигация.** `FindReplaceModel` + inline-поля ввода:
+  `Ctrl+F` найти, `Ctrl+H` заменить, `F3`/`Shift+F3` следующий/предыдущий,
+  `Ctrl+Alt+Enter` заменить всё (одна undo-транзакция), кнопки
+  prev/next/replace/replace-all/close. Go-to-line `Ctrl+G` (`N`/`N:M`,
+  `N : M`, `N M`, ошибки Empty/InvalidSyntax/InvalidNumber показываются
+  честно). Outline `Ctrl+Shift+O` на `OutlinePanelModel`/core outline:
+  список символов с non-color маркером `›`, выбор/Enter/клик переходят к
+  символу. Line ops/comment/brackets из core `navigation::power_tools`:
+  `Shift+Alt+Down` duplicate line, `Ctrl+Shift+D` duplicate selection,
+  `Alt+Up/Down` move line, `Ctrl+Shift+K` delete line, `Ctrl+/` toggle
+  comment, `Ctrl+Shift+\` match bracket; auto-pairs на вводе `[`/`]` и
+  auto-backspace пустой пары. Folding-команды (`Ctrl+Shift+[`,
+  `Ctrl+K Ctrl+0`, `Ctrl+K Ctrl+J`) обновляют `FoldingModel` и показывают
+  non-color статус количества свёрнутых диапазонов; отрисовка свёрнутых строк
+  честно помечена как integration B.
+- **Formatter.** `Shift+Alt+F` / кнопка FORMAT / пункт палитры вызывают
+  `Formatter::apply_to_document` (одна undo-транзакция). Format on Save
+  (`format_on_save = true`) выполняется перед коммитом/сохранением `.asm`,
+  export `.vgen` и no-path Save: guard `assemble_to_bytes` проверяет
+  байтовую эквивалентность; при `InvalidSource`/semantic mismatch документ не
+  меняется, показывается честное EN/RU-уведомление, а сохранение продолжается
+  с исходным текстом. При успехе канонический текст сохраняется/экспортируется
+  без изменения bytes генома.
+- **Палитра и шорткаты.** Для всех записей `POWER_TOOLS_COMMANDS` и
+  дополнительного `editor.formatDocument` (`Shift+Alt+F`) добавлены
+  `PaletteAction`-варианты и пункты command palette (EN/RU, поиск по обоим
+  языкам, shortcut-подсказки); все исполняемы и маршрутизируются в
+  `handle_lab_editor_shortcut` с открытием поверхности Genome Lab. В
+  viewport-фокусе шорткаты обрабатываются до главного окна и не утекают в
+  него; `Space`, `F`, `Home`, `0`, `Esc` главного окна не перехватываются,
+  когда фокус в текстовом поле редактора (единое исключение — глобальный
+  `Ctrl+Shift+P` палитры). `Ctrl+S/Shift+S`, `Ctrl+O/N/W`, `Ctrl+Tab` из
+  редактора вызывают существующие file/tab операции. EN/RU ключи добавлены в
+  `i18n/en_6.rs`/`ru_6.rs` с полным паритетом.
+
+### Шорткаты редактора (фокус в viewport)
+
+| Команда | Шорткат |
+| --- | --- |
+| Find / Replace | `Ctrl+F` / `Ctrl+H` |
+| Find next / previous | `F3` / `Shift+F3` |
+| Replace all | `Ctrl+Alt+Enter` |
+| Go to line | `Ctrl+G` |
+| Outline | `Ctrl+Shift+O` |
+| Toggle fold / fold all / unfold all | `Ctrl+Shift+[` / `Ctrl+K Ctrl+0` / `Ctrl+K Ctrl+J` |
+| Duplicate line / selection | `Shift+Alt+Down` / `Ctrl+Shift+D` |
+| Move line up / down | `Alt+Up` / `Alt+Down` |
+| Delete line | `Ctrl+Shift+K` |
+| Toggle line comment | `Ctrl+/` |
+| Match bracket | `Ctrl+Shift+\` |
+| Format document | `Shift+Alt+F` |
+| Save / Save As / Open / New tab / Close tab / cycle tabs | `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+O` / `Ctrl+N` / `Ctrl+W` / `Ctrl+Tab`,`Ctrl+Shift+Tab` |
+| Undo / redo / cut / copy / paste / select all | `Ctrl+Z` / `Ctrl+Y`,`Ctrl+Shift+Z` / `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+A` |
+
+### Ограничения и handoff для VIT-137 (integration B)
+
+- Folding подключён к `FoldingModel`/командам/статусу, но painter
+  `EditorViewport` пока рисует все строки без скрытия свёрнутых диапазонов и
+  placeholder-строк; визуальный рендер свёрток и folding-gutter — в
+  integration B. Bracket highlight при caret-visual также остаётся на B
+  (сейчас `matchBracket` переводит курсор к парной скобке).
+- Problems-панель и quick-fix picker отрисованы в desktop поверх
+  `ProblemsModel` (не встроен отдельный `ProblemsPanel` entity) ради
+  интеграции с focus/jump/quick-fix применением к общему viewport; виджет
+  `ProblemsPanel` остаётся доступен в `vitagene-ui-editor`.
+- Find/Replace и go-to-line используют лёгкие inline-поля (`LabInput`) с
+  append/Backspace/Enter/Escape/Ctrl+V; курсор-навигация внутри поля и
+  IME-композиция в этих полях не реализованы (в самом viewport IME работает).
+  Визуальный preedit-оверлей в viewport не рисуется (preedit хранится в core
+  `Composition`, commit/cancel/undo корректны); UI-отрисовка preedit — B.
+- `Format on Save` работает для валидного ассемблера; невалидный/неэквивалентный
+  исходник не переписывается и только получает уведомление. Режим toggle
+  format-on-save в настройках UI пока не вынесен (политика включена).
+- Не реализованы IntelliSense-попапы (completion/hover/signature/goto),
+  Genome Explorer, multi-cursor, горизонтальный скролл/soft-wrap и
+  виртуализация Problems-списка сверх лимита `MAX_LAB_PROBLEM_ROWS = 96`.
+  Это handoff для VIT-137 (integration B) и последующих карточек.
+- Тесты `test-support` offscreen не проверяют реальное платформенное IME-
+  окно ОС и системный clipboard вне GPUI test-support; data-level
+  `EntityInputHandler`/clipboard покрыты `crates/vitagene-ui-editor/tests/gpui_input.rs`
+  и desktop-тестами через `TestApp`.

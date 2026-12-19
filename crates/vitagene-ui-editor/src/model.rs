@@ -10,11 +10,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{Pixels, Point, Size};
-use vitagene_genome_editor::buffer::{SelectionSet, TextPosition};
+use vitagene_genome_editor::buffer::{SelectionSet, TextPosition, TransactionKind};
 use vitagene_genome_editor::language::diagnostics::syntax_diagnostics;
 use vitagene_genome_editor::syntax::LineIndex;
 use vitagene_genome_editor::{
-    Cst, Diagnostic, DiagnosticSeverity, EditorDocument, Parser, Selection, SourceSpan,
+    Cst, Diagnostic, DiagnosticSeverity, EditorDocument, Parser, Selection, SourceSpan, TextEdit,
     validate_assembly,
 };
 
@@ -814,6 +814,122 @@ impl EditorViewModel {
     /// Replace the document from assembly source.
     pub fn set_source(&mut self, source: impl Into<String>) {
         self.set_document(EditorDocument::new(source));
+    }
+
+    /// Replace the document while keeping the current vertical scroll offset.
+    pub fn set_document_keep_scroll(&mut self, document: EditorDocument) {
+        let scroll = self.state.scroll_top;
+        self.set_document(document);
+        self.state.scroll_top = scroll;
+    }
+
+    /// Rebuild cached syntax/diagnostics when the source changed and sync the
+    /// primary selection from the attached document.
+    fn refresh_after_edit(&mut self) {
+        if self.state.semantics.source() != self.document.source() {
+            self.state.semantics = Rc::new(SemanticData::new(self.document.source()));
+        }
+        self.state
+            .selection_set
+            .set_primary(self.document.selection());
+    }
+
+    /// Mutate the attached document through editor-core APIs and refresh cached
+    /// syntax/diagnostics and selection.
+    pub fn edit_document<R>(&mut self, edit: impl FnOnce(&mut EditorDocument) -> R) -> R {
+        let result = edit(&mut self.document);
+        self.refresh_after_edit();
+        result
+    }
+
+    /// Replace a source span with `text` as one undo transaction.
+    pub fn replace_range(&mut self, span: SourceSpan, text: &str) -> bool {
+        self.edit_document(|document| document.replace(span, text).unwrap_or(false))
+    }
+
+    /// Insert text at the primary selection.
+    pub fn insert_text(&mut self, text: &str) -> bool {
+        self.edit_document(|document| document.insert_text(text))
+    }
+
+    /// Insert one character at the primary selection.
+    pub fn insert_char(&mut self, ch: char) -> bool {
+        self.edit_document(|document| document.insert_char(ch))
+    }
+
+    /// Delete one grapheme before the caret or the current selection.
+    pub fn backspace(&mut self) -> bool {
+        self.edit_document(|document| document.backspace())
+    }
+
+    /// Delete one grapheme after the caret or the current selection.
+    pub fn delete_forward(&mut self) -> bool {
+        self.edit_document(|document| document.delete_forward())
+    }
+
+    /// Insert a newline with auto-indent.
+    pub fn insert_newline(&mut self) -> bool {
+        self.edit_document(|document| document.insert_newline())
+    }
+
+    /// Insert indentation at the caret or indent selected lines.
+    pub fn indent(&mut self) -> bool {
+        self.edit_document(|document| document.indent())
+    }
+
+    /// Remove one indentation level from the current/selected lines.
+    pub fn dedent(&mut self) -> bool {
+        self.edit_document(|document| document.dedent())
+    }
+
+    /// Paste text at the primary selection as one undo transaction.
+    pub fn paste(&mut self, text: &str) -> bool {
+        self.edit_document(|document| document.paste(text))
+    }
+
+    /// Cut the selected text.
+    pub fn cut(&mut self) -> Option<String> {
+        self.edit_document(|document| document.cut())
+    }
+
+    /// Undo the latest transaction.
+    pub fn undo(&mut self) -> bool {
+        self.edit_document(|document| document.undo())
+    }
+
+    /// Redo the latest undone transaction.
+    pub fn redo(&mut self) -> bool {
+        self.edit_document(|document| document.redo())
+    }
+
+    /// Apply core text edits (in original source coordinates) as one undo
+    /// transaction and set `selection`. Returns false when nothing changed or
+    /// an edit failed (the document is left untouched).
+    pub fn apply_text_edits(&mut self, edits: &[TextEdit], selection: Selection) -> bool {
+        let original = self.document.source().to_string();
+        let mut candidate = self.document.clone();
+        candidate
+            .buffer_mut()
+            .begin_transaction(TransactionKind::Other);
+        for edit in edits.iter().rev() {
+            if candidate
+                .buffer_mut()
+                .replace(edit.range, &edit.replacement)
+                .is_err()
+            {
+                candidate.buffer_mut().end_transaction();
+                return false;
+            }
+        }
+        if candidate.source() == original {
+            candidate.buffer_mut().end_transaction();
+            return false;
+        }
+        candidate.set_selection(selection);
+        candidate.buffer_mut().end_transaction();
+        self.document = candidate;
+        self.refresh_after_edit();
+        true
     }
 
     /// Normalized source text.

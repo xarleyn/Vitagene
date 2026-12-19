@@ -422,6 +422,11 @@ impl SchedulerBackend {
                     SimV2QueryResultV1::TraceV2(view) => {
                         Ok(V2BridgeResult::TraceV2(Box::new((**view).clone())))
                     }
+                    other => Err(V2BridgeError::Sim(sim_error(
+                        SimErrorCode::Internal,
+                        false,
+                        format!("unsupported v2 query result: {other:?}"),
+                    ))),
                 },
             },
         }
