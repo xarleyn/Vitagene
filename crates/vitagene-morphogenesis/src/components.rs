@@ -577,8 +577,9 @@ impl ComponentTracker {
 
     /// Restores a tracker from a snapshot, preserving IDs, creation ticks,
     /// predecessors and allocator state. The snapshot is validated for
-    /// duplicate IDs/cells, live predecessors, allocator collisions and
-    /// component/edge connectivity consistency.
+    /// duplicate IDs/cells, self-predecessors, allocator collisions and
+    /// component/edge connectivity consistency. A live predecessor is valid:
+    /// split fragments record the still-live kept source organism ID.
     pub fn from_snapshot(snapshot: ComponentTrackerSnapshot) -> Result<Self, MorphogenesisError> {
         if snapshot.next_organism_id == 0 {
             return Err(MorphogenesisError::InvalidSnapshot(
@@ -590,8 +591,6 @@ impl ComponentTracker {
         if components.windows(2).any(|pair| pair[0].id == pair[1].id) {
             return Err(MorphogenesisError::InvalidSnapshot("duplicate organism id"));
         }
-        let live_ids: BTreeSet<OrganismId> =
-            components.iter().map(|component| component.id).collect();
         let mut max_live_raw = 0u64;
         for component in &components {
             max_live_raw = max_live_raw.max(component.id.raw());
@@ -626,11 +625,9 @@ impl ComponentTracker {
                 ));
             }
             for &predecessor in &component.predecessors {
-                if live_ids.contains(&predecessor) {
-                    return Err(MorphogenesisError::InvalidSnapshot(
-                        "predecessor is still a live component",
-                    ));
-                }
+                // A live predecessor is expected after a split: the new
+                // fragment records the kept source OrganismId while that
+                // component remains live.
                 max_predecessor_raw = max_predecessor_raw.max(predecessor.raw());
             }
             for &cell in &component.cells {
@@ -755,6 +752,9 @@ impl ComponentTracker {
         let mut predecessors = kept.predecessors.clone();
         predecessors.extend(absorbed.predecessors.iter().copied());
         predecessors.push(absorbed.id);
+        // Re-merging split remnants must not leave the surviving component's
+        // own ID in its historical predecessor list.
+        predecessors.retain(|&id| id != kept_id);
         predecessors.sort_unstable();
         predecessors.dedup();
         for &cell in &cells {

@@ -65,24 +65,9 @@ proptest! {
             prop_assert_eq!(seen.len(), n as usize);
 
             let snapshot = tracker.snapshot();
-            let live_ids: BTreeSet<vitagene_core::OrganismId> =
-                tracker.component_ids().into_iter().collect();
-            let has_live_predecessor = snapshot
-                .components
-                .iter()
-                .any(|component| component.predecessors.iter().any(|p| live_ids.contains(p)));
-            if !has_live_predecessor {
-                let restored = ComponentTracker::from_snapshot(snapshot.clone()).unwrap();
-                prop_assert_eq!(&restored, &tracker);
-                prop_assert_eq!(restored.snapshot(), snapshot);
-            } else {
-                // Known VIT-100 finding: a split fragment records the kept old
-                // OrganismId as a predecessor while that component is still
-                // live, and `from_snapshot` rejects live predecessors. Keep
-                // exercising the partition invariants; the dedicated test
-                // below pins the current rejection until it is fixed.
-                prop_assert!(ComponentTracker::from_snapshot(snapshot).is_err());
-            }
+            let restored = ComponentTracker::from_snapshot(snapshot.clone()).unwrap();
+            prop_assert_eq!(&restored, &tracker);
+            prop_assert_eq!(restored.snapshot(), snapshot);
         }
 
         // Neighbor lists are symmetric and reference only tracked cells.
@@ -98,14 +83,11 @@ proptest! {
     }
 }
 
-/// Known VIT-100 finding (no src edits in this card): snapshotting a tracker
-/// right after a bond split cannot be restored because the new fragment lists
-/// the still-live kept `OrganismId` in `predecessors`, which
-/// `ComponentTracker::from_snapshot` rejects with "predecessor is still a live
-/// component". This regression test documents the reproducer; update it to
-/// expect `Ok` once the morphogenesis snapshot rule is fixed.
+/// Regression (VIT-100 finding): snapshotting a tracker right after a bond
+/// split must roundtrip even though the new fragment lists the still-live kept
+/// `OrganismId` in `predecessors`.
 #[test]
-fn component_tracker_snapshot_after_split_reproducer() {
+fn component_tracker_snapshot_after_split_roundtrips() {
     let mut tracker = ComponentTracker::new();
     for (a, b) in [(1, 2), (2, 3), (3, 4)] {
         tracker.add_bond(CellId(a), CellId(b), Tick(1));
@@ -118,12 +100,15 @@ fn component_tracker_snapshot_after_split_reproducer() {
             .any(|event| matches!(event, vitagene_morphogenesis::ComponentEvent::Split { .. }))
     );
     let snapshot = tracker.snapshot();
-    let error = ComponentTracker::from_snapshot(snapshot)
-        .expect_err("current behavior: split snapshot is rejected");
-    assert!(
-        format!("{error}").contains("predecessor is still a live component"),
-        "unexpected error: {error}"
-    );
+    assert!(snapshot.components.iter().any(|component| {
+        component
+            .predecessors
+            .contains(&vitagene_core::OrganismId(1))
+    }));
+    let restored =
+        ComponentTracker::from_snapshot(snapshot.clone()).expect("split snapshot must roundtrip");
+    assert_eq!(restored, tracker);
+    assert_eq!(restored.snapshot(), snapshot);
 }
 
 proptest! {
