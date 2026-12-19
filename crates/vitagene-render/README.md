@@ -57,6 +57,79 @@
   `leaderboard_row` (24 px), `inspector` (64 px), сетка
   `cell_rect`/`sheet_size_px`, hit-target не меньше 24 px.
 
+## Cell VFX FX model (`vitagene_render::fx`, VIT-163)
+
+Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
+`fx` is dependency-free like the rest of the crate: no `gpui`, no
+`vitagene-protocol`, no OS timers, no simulation RNG or persistence.
+
+- **Events:** `FxEvent` carries `FxEventId { world_id, world_epoch, branch_id,
+  tick, sequence }` plus `FxEventKind`:
+  `Attack(FxAttackEvent)` (`Puncture`/`Digest`, applied/mitigated raw,
+  `energy_received_raw`/`biomass_raw`/`membrane_raw`, `ruptured`),
+  `Damage(FxDamageEvent)` (`Contact`/`Toxin`/`Photo`/`Thermal`/`Other`,
+  requested + envelope/pigment/reinforcement mitigated + applied),
+  `Death(FxDeathEvent)` (7 `FxDeathCause` values + `Unknown(u16)`, optional
+  ghost pose/genome/colour), `Transfer(FxTransferEvent)` (`bond_id:
+  Option<u64>`, `substance: u8` `N/F/B/M/D/X`, `amount_raw`),
+  `TransmissionImpulse`/`TransmissionFire`/`TransmissionPlasticity`, and
+  `SignalEmit`. Each payload implements `Default`, constructors,
+  `FxEvent::validate` and `FxEvent::sanitize` (negative/unknown/huge values
+  never panic; structural rejects become `Unavailable` records).
+- **Config/palette:** `FxConfig { palette, style, reduced_motion,
+  max_active_effects, coalesce_window_ms, keep_selected_death_marker }`,
+  `FxStyle` (timing defaults from docs/18 §4), `FxPalette::v1` with
+  `palette_version = FX_PALETTE_VERSION (1)`, `FxLodTier::{Near, Mid, Far}`.
+  Default active budget is `FX_DEFAULT_ACTIVE_BUDGET = 384` (recommended range
+  256–512; sanitization allows `1..=4096` for constrained hosts/tests).
+- **Timeline:** `FxTimeline::ingest`/`ingest_batch` deduplicates identical
+  event ids and coalesces transfers by `(bond_id, substance, source, target)`
+  in `~100 ms`, damage by `(target, kind)`, and impulses by
+  `(bond_id, source, target, due_tick)`. `update(FxClock { now_ms, tick,
+  paused }, scene, FxUpdateOptions)` accepts a `ViewFrame` or the lightweight
+  `FxSceneMap`; it returns sorted `FxInstance` descriptors, explicit
+  `FxUnavailableEffect` entries, and `FxFrameStats` (expired/evicted/
+  coalesced/culled offscreen/suppressed LOD/unavailable).
+  `set_clock`, `clear_active` (gap/reset without forgetting dedup ids) and
+  `reset` (full reset) cover pause/`FrameGap`/restore/fork handling. Pausing
+  freezes both UI afterglow time and tick-based `due_tick` progress.
+- **Descriptors:** every `FxInstance` has event id, rich `FxEffectKind`,
+  linear `progress` + `eased_progress` + `easing`, `alpha`, `severity`
+  (`FxSeverityBucket`), `lod`, `reduced_motion`, `frozen`, `glyph`, `label`,
+  `short_description`, `aria_text`, colour and `palette_version`, plus a typed
+  `FxDescriptor::{Attack, Damage, Death, Transfer, TransmissionImpulse,
+  TransmissionFire, TransmissionPlasticity, SignalEmit}` with screen/world
+  anchors, radii, wedge/ring/arc/segment/cross/packet/shard geometry, glyphs
+  and directions ready for desktop painting.
+- **Two-layer damage:** `mitigated_arc` exists only when summed mitigation
+  `> 0`; `applied_arc` exists only when `applied_raw > 0`; severity buckets
+  use raw thresholds `16_384`/`49_152` (`0.25`/`0.75` Q16.16) and never invent
+  a zero layer.
+- **Transfers/attacks/death:** `TRANSFER` uses one deterministic shape+glyph
+  per `N/F/B/M/D/X` (`F` is a fuel substance labelled `F (fuel)`, not
+  `energy_raw`), 1–3 intensity steps/packets from `amount_raw`, and a fixed
+  baseline + arrival ring. `PUNCTURE`/`DIGEST` render a wedge, impact ring,
+  Near-only notches and `DIGEST` reverse `B/M/F` packets only for nonzero
+  resources; toroidal contact vectors use `toroidal_wrap_delta`/
+  `toroidal_contact_vector` with `FxWorldSize`. Death supports the four
+  animation groups (rupture, damage/toxin, starvation/biomass,
+  environmental/user command), ghost pose, 4–6 hash-derived rupture shards
+  (deterministic from `fx_visual_hash`, no simulation RNG), and a persistent
+  static dashed ring + `×` with `DEAD / NOT IN CURRENT FRAME` for selected
+  ghosts. Signals cover tick-bound impulses with `due_tick` freeze/late
+  arrival marker, fire threshold rings, plasticity `↑`/`↓`, and broadcast
+  `SignalEmit` rings.
+- **LOD/culling/budget:** viewport early cull skips geometry for offscreen
+  effects; `Near` is full geometry, `Mid` drops small notches/rays/droplets
+  and caps packets/shards (one packet, up to 3 shards), and `Far` suppresses
+  flows and particles completely while keeping a short death/selected
+  ring/point. Deterministic recency eviction keeps the active set within the
+  budget.
+- **Reduced motion / pause:** `FxConfig::reduced_motion = true` returns
+  static descriptors with fixed progress/alpha (no movement or fade) for all
+  effects; `clock.paused` freezes transient afterglows and tick-bound
+  impulses.
+
 ## LOD и совместимость
 
 - Текущие 3 уровня (`LodTier::Far`/`Mid`/`Near`) и пороги `LodConfig`
@@ -71,6 +144,9 @@
   без метаданных используйте `..RenderFieldLayer::default()`.
 
 ## Ответственность
+- Headless VFX-модель `vitagene_render::fx`: нормализация событий, тайминги,
+  коалесценция, LOD/reduced motion, детерминированные дескрипторы
+  (`tests/fx_descriptors.rs`), без влияния на `state_hash`, RNG и мир.
 
 - Камера и преобразование мир → экран; pan/zoom (включая zoom-to-cursor).
 - LOD, culling, упаковка видимых клеток, связей и полей в `ViewFrame`.

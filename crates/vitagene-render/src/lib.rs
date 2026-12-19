@@ -22,6 +22,7 @@ pub mod bond_visual;
 pub mod camera;
 pub mod field_overlay;
 pub mod frame;
+pub mod fx;
 pub mod math;
 pub mod phenotype_visual;
 pub mod picking;
