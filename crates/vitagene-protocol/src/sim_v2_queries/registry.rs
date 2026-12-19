@@ -1,0 +1,286 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Permanent v2 query registries
+// ---------------------------------------------------------------------------
+
+macro_rules! v2_query_u16_registry {
+    (
+        $(#[$enum_meta:meta])*
+        pub enum $name:ident {
+            $(
+                $(#[$variant_meta:meta])*
+                $variant:ident = $value:literal
+            ),+ $(,)?
+        }
+    ) => {
+        $(#[$enum_meta])*
+        #[repr(u16)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $name {
+            $(
+                $(#[$variant_meta])*
+                $variant = $value,
+            )+
+        }
+
+        impl $name {
+            /// All defined values of this registry.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// Numeric wire/registry ID.
+            pub const fn as_u16(self) -> u16 {
+                self as u16
+            }
+
+            /// Permanent registry name for diagnostics/spec tables.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant),)+
+                }
+            }
+
+            /// Resolve a numeric ID; unknown IDs are a typed decode error.
+            pub fn from_u16(value: u16) -> Result<Self, ProtocolError> {
+                match value {
+                    $($value => Ok(Self::$variant),)+
+                    other => Err(ProtocolError::InvalidEnumValue {
+                        name: stringify!($name),
+                        value: other as u64,
+                    }),
+                }
+            }
+        }
+
+        impl TryFrom<u16> for $name {
+            type Error = ProtocolError;
+
+            fn try_from(value: u16) -> Result<Self, ProtocolError> {
+                Self::from_u16(value)
+            }
+        }
+
+        impl From<$name> for u16 {
+            fn from(value: $name) -> Self {
+                value.as_u16()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.name())
+            }
+        }
+    };
+}
+
+v2_query_u16_registry! {
+    /// Top-level framed message kinds for the v2 query namespace.
+    ///
+    /// Permanently disjoint from v1 [`crate::sim::SimMessageKindV1`]
+    /// (`1..=4`) and from v2 intervention kinds (`0x0201`, `0x0202`).
+    pub enum SimV2QueryMessageKind {
+        Request = 0x0203,
+        Reply = 0x0204,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Read-only observation query IDs (`0x4001..=0x4FFF`;
+    /// `0x4009..=0x4FFF` reserved, never reused).
+    pub enum SimV2QueryId {
+        GetCellVm = 0x4001,
+        GetField = 0x4002,
+        GetOrganism = 0x4003,
+        GetLineage = 0x4004,
+        GetAnalytics = 0x4005,
+        GetMilestones = 0x4006,
+        GetBranches = 0x4007,
+        GetTraceV2 = 0x4008,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Typed query result IDs (`0x5001..=0x5FFF`;
+    /// `0x5009..=0x5FFF` reserved, never reused).
+    pub enum SimV2QueryResultType {
+        CellVm = 0x5001,
+        FieldTiles = 0x5002,
+        Organism = 0x5003,
+        Lineage = 0x5004,
+        Analytics = 0x5005,
+        Milestones = 0x5006,
+        Branches = 0x5007,
+        TraceV2 = 0x5008,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Typed GeneVM fault reasons (mirrors `FaultKind` in `vitagene-genevm`).
+    pub enum SimV2VmFault {
+        DivisionByZero = 1,
+        UnknownOpcode = 2,
+        InvalidAddress = 3,
+        InvalidJump = 4,
+        InvalidOperand = 5,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Per-gene execution state within a tick (docs/13 §13.6).
+    pub enum SimV2GeneState {
+        Silenced = 1,
+        PromoterFalse = 2,
+        NotReached = 3,
+        Executing = 4,
+        Halted = 5,
+        CutOff = 6,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Why a gene's promoter/epigenome gate passed or failed.
+    pub enum SimV2PromoterReason {
+        AllConditionsSatisfied = 1,
+        AnyConditionSatisfied = 2,
+        NoConditions = 3,
+        ConditionsUnsatisfied = 4,
+        SilencedByEpigenome = 5,
+        NotEvaluated = 6,
+    }
+}
+
+v2_query_u16_registry! {
+    /// All 21 `ActionIntent` kinds in ISA v1 / docs order.
+    pub enum SimV2IntentKind {
+        Move = 1,
+        Rotate = 2,
+        Thrust = 3,
+        Absorb = 4,
+        Synthesize = 5,
+        Convert = 6,
+        Emit = 7,
+        Receive = 8,
+        Attach = 9,
+        Detach = 10,
+        Transfer = 11,
+        Replicate = 12,
+        Divide = 13,
+        Express = 14,
+        Silence = 15,
+        Repair = 16,
+        Reinforce = 17,
+        Digest = 18,
+        Puncture = 19,
+        Exchange = 20,
+        Integrate = 21,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Scalar field channels (mirrors `FieldChannel` in `vitagene-world`).
+    pub enum SimV2FieldChannel {
+        Light = 1,
+        Nutrients = 2,
+        Temperature = 3,
+        Toxins = 4,
+        Oxygen = 5,
+        CarbonDioxide = 6,
+        Signal = 7,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Field display scale (mirrors `FieldScale` in `vitagene-render`).
+    pub enum SimV2FieldScale {
+        Absolute = 1,
+        Relative = 2,
+        Log = 3,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Milestone detector categories (mirrors `MilestoneCategory` in
+    /// `vitagene-analytics`).
+    pub enum SimV2MilestoneCategory {
+        Generation = 1,
+        PopulationCrash = 2,
+        Extinction = 3,
+        Multicellular = 4,
+        NewLineage = 5,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Structured milestone reason kinds (mirrors `MilestoneReason` in
+    /// `vitagene-analytics`).
+    pub enum SimV2MilestoneReasonKind {
+        GenerationThreshold = 1,
+        PopulationCrash = 2,
+        Extinction = 3,
+        FirstStableMulticellularLineage = 4,
+        NewLineage = 5,
+    }
+}
+
+v2_query_u16_registry! {
+    /// GeneVM tick stop reasons (mirrors `StopReason` in `vitagene-genevm`).
+    pub enum SimV2StopReason {
+        BudgetExhausted = 1,
+        OutOfFuel = 2,
+        AllGenesDone = 3,
+        NoActiveGenes = 4,
+        Breakpoint = 5,
+    }
+}
+
+v2_query_u16_registry! {
+    /// Typed lineage event tags for [`LineageEventPayloadV1`].
+    pub enum SimV2LineageEventKind {
+        Birth = 1,
+        Division = 2,
+        Death = 3,
+        Mutation = 4,
+        HorizontalTransfer = 5,
+    }
+}
+
+v2_query_u16_registry! {
+    /// World topology (mirrors `TopologyV1` in `crate::dto`).
+    pub enum SimV2Topology {
+        Toroidal = 1,
+        Bounded = 2,
+    }
+}
+
+impl SimV2QueryId {
+    /// Typed result kind that may answer this query.
+    pub const fn expected_result_type(self) -> SimV2QueryResultType {
+        match self {
+            Self::GetCellVm => SimV2QueryResultType::CellVm,
+            Self::GetField => SimV2QueryResultType::FieldTiles,
+            Self::GetOrganism => SimV2QueryResultType::Organism,
+            Self::GetLineage => SimV2QueryResultType::Lineage,
+            Self::GetAnalytics => SimV2QueryResultType::Analytics,
+            Self::GetMilestones => SimV2QueryResultType::Milestones,
+            Self::GetBranches => SimV2QueryResultType::Branches,
+            Self::GetTraceV2 => SimV2QueryResultType::TraceV2,
+        }
+    }
+}
+
+impl SimV2QueryResultType {
+    /// Query ID this result kind answers.
+    pub const fn query_id(self) -> SimV2QueryId {
+        match self {
+            Self::CellVm => SimV2QueryId::GetCellVm,
+            Self::FieldTiles => SimV2QueryId::GetField,
+            Self::Organism => SimV2QueryId::GetOrganism,
+            Self::Lineage => SimV2QueryId::GetLineage,
+            Self::Analytics => SimV2QueryId::GetAnalytics,
+            Self::Milestones => SimV2QueryId::GetMilestones,
+            Self::Branches => SimV2QueryId::GetBranches,
+            Self::TraceV2 => SimV2QueryId::GetTraceV2,
+        }
+    }
+}

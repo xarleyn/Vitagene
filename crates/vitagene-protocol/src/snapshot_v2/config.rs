@@ -1,0 +1,829 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Configuration DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightGradientV2 {
+    pub min_raw: i32,
+    pub max_raw: i32,
+    pub axis: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightCycleV2 {
+    pub period_ticks: u64,
+    pub on_ticks: u64,
+    pub on_level_raw: i32,
+    pub off_level_raw: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NutrientPatchPatternV2 {
+    pub seed: u64,
+    pub count: u32,
+    pub radius: u32,
+    pub inside_raw: i32,
+    pub outside_raw: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldGeometryV2 {
+    pub width_cells: u32,
+    pub height_cells: u32,
+    pub cell_size_raw: i32,
+    pub chunk_size: u32,
+    pub boundary_toroidal: bool,
+    pub spatial_cell_size_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChemistryConfigV2 {
+    pub diffusion_rates_raw: Vec<i32>,
+    pub decay_rates_raw: Vec<i32>,
+    pub advection_strength_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CadenceConfigV2 {
+    pub base_hz: u32,
+    pub environment_hz: u32,
+    pub perception_hz: u32,
+    pub genevm_hz: u32,
+    pub metabolism_hz: u32,
+    pub physics_hz: u32,
+    pub evolution_hz: u32,
+    pub statistics_hz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellConfigV2 {
+    pub initial_energy_raw: i32,
+    pub initial_biomass_raw: i32,
+    pub initial_membrane_raw: i32,
+    pub default_radius_raw: i32,
+    pub maintenance_cost_raw: i32,
+    pub replication_copy_base_cost_raw: i32,
+    pub replication_copy_cost_per_instruction_raw: i32,
+    pub replication_min_energy_raw: i32,
+    pub replication_min_biomass_raw: i32,
+    pub replication_min_membrane_raw: i32,
+    pub replication_reserve_biomass_raw: i32,
+    pub replication_reserve_membrane_raw: i32,
+    pub replication_min_instructions: u32,
+    pub replication_max_instructions: u32,
+    pub replication_duration_instruction_divisor: u32,
+    pub replication_duration_factor: u32,
+    pub replication_timeout_ticks: u64,
+    pub division_cost_raw: i32,
+    pub min_daughter_energy_raw: i32,
+    pub max_membrane_integrity_raw: i32,
+    pub max_damage_raw: i32,
+    pub repair_cost_per_unit_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetabolismConfigV2 {
+    pub max_energy_raw: i64,
+    pub max_nutrients_raw: i64,
+    pub max_fuel_raw: i64,
+    pub max_biomass_raw: i64,
+    pub max_membrane_raw: i64,
+    pub max_detritus_raw: i64,
+    pub max_toxin_raw: i64,
+    pub start_energy_raw: i64,
+    pub start_nutrients_raw: i64,
+    pub start_fuel_raw: i64,
+    pub start_biomass_raw: i64,
+    pub start_membrane_raw: i64,
+    pub start_detritus_raw: i64,
+    pub start_toxin_raw: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmConfigV2 {
+    pub instructions_per_tick: u32,
+    pub max_actions_per_tick: u32,
+    pub gene_activation_base_cost: i32,
+    pub fault_cost: i32,
+    pub costs: Vec<i32>,
+    pub trace_capacity: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhysicsConfigV2 {
+    pub version: u16,
+    pub solver_version: u16,
+    pub tick_hz: u32,
+    pub base_radius_raw: i32,
+    pub base_structural_mass_raw: i32,
+    pub min_radius_raw: i32,
+    pub max_radius_raw: i32,
+    pub min_mass_raw: i32,
+    pub structural_mass_divisor_raw: i32,
+    pub contact_stiffness_raw: i32,
+    pub contact_damping_raw: i32,
+    pub bond_stiffness_raw: i32,
+    pub bond_damping_raw: i32,
+    pub drag_raw: i32,
+    pub max_speed_raw: i32,
+    pub max_acceleration_raw: i32,
+    pub max_bonds_per_cell: u8,
+    pub neighbor_search_radius_raw: i32,
+    pub bond_overstrain_ratio_raw: i32,
+    pub bond_overstrain_ticks: u32,
+    pub bond_rupture_ratio_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphogenesisConfigV2 {
+    pub version: u16,
+    pub physics: PhysicsConfigV2,
+    pub attach_max_distance_factor_raw: i32,
+    pub attach_intent_window_ticks: u64,
+    pub bond_creation_energy_per_side_raw: i32,
+    pub bond_creation_matter_per_side_raw: i32,
+    pub bond_upkeep_energy_per_side_raw: i32,
+    pub bond_upkeep_interval_ticks: u64,
+    pub division_spawn_gap_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MechanicsConfigV2 {
+    pub move_base_cost_raw: i32,
+    pub move_per_unit_cost_raw: i32,
+    pub move_max_distance_raw: i32,
+    pub rotate_cost_raw: i32,
+    pub thrust_base_cost_raw: i32,
+    pub thrust_per_force_cost_raw: i32,
+    pub thrust_max_force_raw: i32,
+    pub emit_base_cost_raw: i32,
+    pub emit_per_strength_cost_raw: i32,
+    pub emit_max_strength_raw: i32,
+    pub transfer_cost_raw: i32,
+    pub hgt_exchange_cost_raw: i32,
+    pub hgt_integrate_cost_raw: i32,
+    pub hgt_contact_factor_raw: i32,
+    pub partner_search_radius_raw: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffspringConfigV2 {
+    pub mutation_enabled: bool,
+    pub mutation_rate_ppm: u32,
+}
+
+/// Explicit diffusion/decay override for one chemical signal species.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalChannelRateV2 {
+    pub diffusion_rate_raw: i32,
+    pub decay_rate_raw: i32,
+}
+
+/// Additive v2 signaling configuration extension (encoded only when the
+/// signaling configuration is non-legacy, so legacy snapshots keep their exact
+/// canonical bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalingConfigV2 {
+    /// Number of signal species `1..=16`.
+    pub channel_count: u8,
+    /// Per-species rate overrides in `0..channel_count` order.
+    pub channel_rates: Vec<Option<SignalChannelRateV2>>,
+    /// `EMIT` channel `0..16` -> species index or `V2_UNMAPPED_SIGNAL_ID`.
+    pub emit_routes: Vec<u8>,
+    /// `RECEIVE` slot `0..16` -> species index or `V2_UNMAPPED_SIGNAL_ID`.
+    pub receive_slots: Vec<u8>,
+}
+
+impl SignalingConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.channel_count == 0 || usize::from(self.channel_count) > V2_MAX_SIGNAL_CHANNELS {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel count must be in 1..=16".to_owned(),
+            ));
+        }
+        if self.channel_rates.len() != usize::from(self.channel_count) {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel rate count mismatch".to_owned(),
+            ));
+        }
+        for (index, rate) in self.channel_rates.iter().enumerate() {
+            if let Some(rate) = rate {
+                for (name, raw) in [
+                    ("diffusion", rate.diffusion_rate_raw),
+                    ("decay", rate.decay_rate_raw),
+                ] {
+                    if !(0..=65_536).contains(&raw) {
+                        return Err(ProtocolError::InvalidPayload(format!(
+                            "v2 signaling channel {index} {name} rate {raw} out of Q16.16 [0,1]"
+                        )));
+                    }
+                }
+            }
+        }
+        if self.emit_routes.len() != V2_SIGNAL_ID_COUNT
+            || self.receive_slots.len() != V2_SIGNAL_ID_COUNT
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling route table length mismatch".to_owned(),
+            ));
+        }
+        for (channel, &target) in self.emit_routes.iter().enumerate() {
+            if target != V2_UNMAPPED_SIGNAL_ID && target >= self.channel_count {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 signaling emit route {channel} target {target} out of range"
+                )));
+            }
+        }
+        for (slot, &target) in self.receive_slots.iter().enumerate() {
+            if target != V2_UNMAPPED_SIGNAL_ID && target >= self.channel_count {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 signaling receive slot {slot} target {target} out of range"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u8(self.channel_count);
+        for rate in &self.channel_rates {
+            match rate {
+                Some(rate) => {
+                    enc.write_option_tag(true);
+                    enc.write_i32(rate.diffusion_rate_raw);
+                    enc.write_i32(rate.decay_rate_raw);
+                }
+                None => enc.write_option_tag(false),
+            }
+        }
+        enc.write_count_u32(self.emit_routes.len(), V2_SIGNAL_ID_COUNT, "signaling.emit")?;
+        for &route in &self.emit_routes {
+            enc.write_u8(route);
+        }
+        enc.write_count_u32(
+            self.receive_slots.len(),
+            V2_SIGNAL_ID_COUNT,
+            "signaling.receive",
+        )?;
+        for &slot in &self.receive_slots {
+            enc.write_u8(slot);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let channel_count = dec.read_u8()?;
+        if channel_count == 0 || usize::from(channel_count) > V2_MAX_SIGNAL_CHANNELS {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 signaling channel count must be in 1..=16".to_owned(),
+            ));
+        }
+        let mut channel_rates = Vec::with_capacity(usize::from(channel_count));
+        for _ in 0..channel_count {
+            if dec.read_option_tag()? {
+                channel_rates.push(Some(SignalChannelRateV2 {
+                    diffusion_rate_raw: dec.read_i32()?,
+                    decay_rate_raw: dec.read_i32()?,
+                }));
+            } else {
+                channel_rates.push(None);
+            }
+        }
+        let emit_count = dec.read_count_u32(V2_SIGNAL_ID_COUNT, "signaling.emit")?;
+        let mut emit_routes = Vec::with_capacity(emit_count);
+        for _ in 0..emit_count {
+            emit_routes.push(dec.read_u8()?);
+        }
+        let receive_count = dec.read_count_u32(V2_SIGNAL_ID_COUNT, "signaling.receive")?;
+        let mut receive_slots = Vec::with_capacity(receive_count);
+        for _ in 0..receive_count {
+            receive_slots.push(dec.read_u8()?);
+        }
+        let value = Self {
+            channel_count,
+            channel_rates,
+            emit_routes,
+            receive_slots,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldConfigV2 {
+    pub world_id: WorldId,
+    pub isa_version: u32,
+    pub ruleset_version: u32,
+    pub ruleset_hash: Digest,
+    pub determinism_profile: String,
+    pub geometry: WorldGeometryV2,
+    pub seed: u64,
+    pub initial_cells: u32,
+    pub max_cells: u32,
+    pub initial_spacing_raw: i32,
+    pub light_uniform_raw: i32,
+    pub light_gradient_raw_per_cell: i32,
+    pub light_gradient: Option<LightGradientV2>,
+    pub light_cycle: Option<LightCycleV2>,
+    pub nutrients_uniform_raw: i32,
+    pub nutrient_patches: Option<NutrientPatchPatternV2>,
+    pub toxins_uniform_raw: i32,
+    pub temperature_uniform_raw: i32,
+    pub initial_fuel_raw_per_cell: i64,
+    pub initial_detritus_raw_per_cell: i64,
+    pub chemistry: ChemistryConfigV2,
+    pub cadence: CadenceConfigV2,
+    pub cell: CellConfigV2,
+    pub metabolism: MetabolismConfigV2,
+    pub vm: VmConfigV2,
+    pub physics: PhysicsConfigV2,
+    pub morphogenesis: MorphogenesisConfigV2,
+    pub mechanics: MechanicsConfigV2,
+    pub offspring: OffspringConfigV2,
+    pub metrics_max_rows: Option<u64>,
+    /// Optional additive signaling extension; `None` is the legacy
+    /// single-channel configuration and omits the trailing extension bytes.
+    pub signaling: Option<SignalingConfigV2>,
+}
+
+impl WorldConfigV2 {
+    pub const fn kind() -> ObjectKind {
+        ObjectKind::WorldConfig
+    }
+
+    pub fn logical_key(&self) -> Vec<u8> {
+        self.world_id.as_bytes().to_vec()
+    }
+
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.determinism_profile.len() > V2_MAX_STRING_BYTES {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "determinism_profile",
+                actual: self.determinism_profile.len() as u64,
+                limit: V2_MAX_STRING_BYTES as u64,
+            });
+        }
+        if self.geometry.width_cells == 0
+            || self.geometry.height_cells == 0
+            || self.geometry.chunk_size == 0
+            || self.cadence.base_hz == 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 world config contains zero dimensions/rates".to_owned(),
+            ));
+        }
+        if self.chemistry.diffusion_rates_raw.len() != V2_FIELD_CHANNEL_COUNT
+            || self.chemistry.decay_rates_raw.len() != V2_FIELD_CHANNEL_COUNT
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 chemistry config channel count mismatch".to_owned(),
+            ));
+        }
+        if self.vm.costs.len() != V2_VM_COST_COUNT {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 vm config opcode cost count mismatch".to_owned(),
+            ));
+        }
+        if let Some(gradient) = self.light_gradient
+            && gradient.axis > 1
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 light gradient axis must be 0 or 1".to_owned(),
+            ));
+        }
+        if let Some(signaling) = &self.signaling {
+            signaling.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.validate()?;
+        let mut enc = Encoder::with_capacity(512);
+        write_version(&mut enc);
+        enc.write_raw(self.world_id.as_bytes());
+        enc.write_u32(self.isa_version);
+        enc.write_u32(self.ruleset_version);
+        enc.write_digest(&self.ruleset_hash);
+        enc.write_str_u32(
+            &self.determinism_profile,
+            V2_MAX_STRING_BYTES,
+            "determinism_profile",
+        )?;
+        enc.write_u32(self.geometry.width_cells);
+        enc.write_u32(self.geometry.height_cells);
+        enc.write_i32(self.geometry.cell_size_raw);
+        enc.write_u32(self.geometry.chunk_size);
+        enc.write_bool(self.geometry.boundary_toroidal);
+        enc.write_i32(self.geometry.spatial_cell_size_raw);
+        enc.write_u64(self.seed);
+        enc.write_u32(self.initial_cells);
+        enc.write_u32(self.max_cells);
+        enc.write_i32(self.initial_spacing_raw);
+        enc.write_i32(self.light_uniform_raw);
+        enc.write_i32(self.light_gradient_raw_per_cell);
+        match self.light_gradient {
+            Some(g) => {
+                enc.write_option_tag(true);
+                enc.write_i32(g.min_raw);
+                enc.write_i32(g.max_raw);
+                enc.write_u8(g.axis);
+            }
+            None => enc.write_option_tag(false),
+        }
+        match self.light_cycle {
+            Some(c) => {
+                enc.write_option_tag(true);
+                enc.write_u64(c.period_ticks);
+                enc.write_u64(c.on_ticks);
+                enc.write_i32(c.on_level_raw);
+                enc.write_i32(c.off_level_raw);
+            }
+            None => enc.write_option_tag(false),
+        }
+        enc.write_i32(self.nutrients_uniform_raw);
+        match self.nutrient_patches {
+            Some(p) => {
+                enc.write_option_tag(true);
+                enc.write_u64(p.seed);
+                enc.write_u32(p.count);
+                enc.write_u32(p.radius);
+                enc.write_i32(p.inside_raw);
+                enc.write_i32(p.outside_raw);
+            }
+            None => enc.write_option_tag(false),
+        }
+        enc.write_i32(self.toxins_uniform_raw);
+        enc.write_i32(self.temperature_uniform_raw);
+        enc.write_i64(self.initial_fuel_raw_per_cell);
+        enc.write_i64(self.initial_detritus_raw_per_cell);
+        write_i32_vec(
+            &mut enc,
+            &self.chemistry.diffusion_rates_raw,
+            "chemistry.diffusion",
+        )?;
+        write_i32_vec(&mut enc, &self.chemistry.decay_rates_raw, "chemistry.decay")?;
+        enc.write_i32(self.chemistry.advection_strength_raw);
+        let cadence = &self.cadence;
+        enc.write_u32(cadence.base_hz);
+        enc.write_u32(cadence.environment_hz);
+        enc.write_u32(cadence.perception_hz);
+        enc.write_u32(cadence.genevm_hz);
+        enc.write_u32(cadence.metabolism_hz);
+        enc.write_u32(cadence.physics_hz);
+        enc.write_u32(cadence.evolution_hz);
+        enc.write_u32(cadence.statistics_hz);
+        let cell = &self.cell;
+        enc.write_i32(cell.initial_energy_raw);
+        enc.write_i32(cell.initial_biomass_raw);
+        enc.write_i32(cell.initial_membrane_raw);
+        enc.write_i32(cell.default_radius_raw);
+        enc.write_i32(cell.maintenance_cost_raw);
+        enc.write_i32(cell.replication_copy_base_cost_raw);
+        enc.write_i32(cell.replication_copy_cost_per_instruction_raw);
+        enc.write_i32(cell.replication_min_energy_raw);
+        enc.write_i32(cell.replication_min_biomass_raw);
+        enc.write_i32(cell.replication_min_membrane_raw);
+        enc.write_i32(cell.replication_reserve_biomass_raw);
+        enc.write_i32(cell.replication_reserve_membrane_raw);
+        enc.write_u32(cell.replication_min_instructions);
+        enc.write_u32(cell.replication_max_instructions);
+        enc.write_u32(cell.replication_duration_instruction_divisor);
+        enc.write_u32(cell.replication_duration_factor);
+        enc.write_u64(cell.replication_timeout_ticks);
+        enc.write_i32(cell.division_cost_raw);
+        enc.write_i32(cell.min_daughter_energy_raw);
+        enc.write_i32(cell.max_membrane_integrity_raw);
+        enc.write_i32(cell.max_damage_raw);
+        enc.write_i32(cell.repair_cost_per_unit_raw);
+        let m = &self.metabolism;
+        enc.write_i64(m.max_energy_raw);
+        enc.write_i64(m.max_nutrients_raw);
+        enc.write_i64(m.max_fuel_raw);
+        enc.write_i64(m.max_biomass_raw);
+        enc.write_i64(m.max_membrane_raw);
+        enc.write_i64(m.max_detritus_raw);
+        enc.write_i64(m.max_toxin_raw);
+        enc.write_i64(m.start_energy_raw);
+        enc.write_i64(m.start_nutrients_raw);
+        enc.write_i64(m.start_fuel_raw);
+        enc.write_i64(m.start_biomass_raw);
+        enc.write_i64(m.start_membrane_raw);
+        enc.write_i64(m.start_detritus_raw);
+        enc.write_i64(m.start_toxin_raw);
+        let vm = &self.vm;
+        enc.write_u32(vm.instructions_per_tick);
+        enc.write_u32(vm.max_actions_per_tick);
+        enc.write_i32(vm.gene_activation_base_cost);
+        enc.write_i32(vm.fault_cost);
+        write_i32_vec(&mut enc, &vm.costs, "vm.costs")?;
+        enc.write_u32(vm.trace_capacity);
+        encode_physics_config(&mut enc, &self.physics);
+        let morph = &self.morphogenesis;
+        enc.write_u16(morph.version);
+        encode_physics_config(&mut enc, &morph.physics);
+        enc.write_i32(morph.attach_max_distance_factor_raw);
+        enc.write_u64(morph.attach_intent_window_ticks);
+        enc.write_i32(morph.bond_creation_energy_per_side_raw);
+        enc.write_i32(morph.bond_creation_matter_per_side_raw);
+        enc.write_i32(morph.bond_upkeep_energy_per_side_raw);
+        enc.write_u64(morph.bond_upkeep_interval_ticks);
+        enc.write_i32(morph.division_spawn_gap_raw);
+        let mech = &self.mechanics;
+        enc.write_i32(mech.move_base_cost_raw);
+        enc.write_i32(mech.move_per_unit_cost_raw);
+        enc.write_i32(mech.move_max_distance_raw);
+        enc.write_i32(mech.rotate_cost_raw);
+        enc.write_i32(mech.thrust_base_cost_raw);
+        enc.write_i32(mech.thrust_per_force_cost_raw);
+        enc.write_i32(mech.thrust_max_force_raw);
+        enc.write_i32(mech.emit_base_cost_raw);
+        enc.write_i32(mech.emit_per_strength_cost_raw);
+        enc.write_i32(mech.emit_max_strength_raw);
+        enc.write_i32(mech.transfer_cost_raw);
+        enc.write_i32(mech.hgt_exchange_cost_raw);
+        enc.write_i32(mech.hgt_integrate_cost_raw);
+        enc.write_i32(mech.hgt_contact_factor_raw);
+        enc.write_i32(mech.partner_search_radius_raw);
+        enc.write_bool(self.offspring.mutation_enabled);
+        enc.write_u32(self.offspring.mutation_rate_ppm);
+        write_opt_u64(&mut enc, self.metrics_max_rows);
+        if let Some(signaling) = &self.signaling {
+            // Additive extension: one version byte followed by the signaling
+            // config. Legacy (`None`) payloads remain byte-identical to v2.
+            enc.write_u8(1);
+            signaling.encode_into(&mut enc)?;
+        }
+        Ok(enc.into_bytes())
+    }
+
+    pub fn decode_payload(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let mut dec = Decoder::new(bytes);
+        read_version(&mut dec)?;
+        let mut wb = [0u8; 16];
+        wb.copy_from_slice(dec.read_bytes(16)?);
+        let world_id = WorldId::from_bytes(wb);
+        let isa_version = dec.read_u32()?;
+        let ruleset_version = dec.read_u32()?;
+        let ruleset_hash = dec.read_digest()?;
+        let determinism_profile =
+            dec.read_string_u32(V2_MAX_STRING_BYTES, "determinism_profile")?;
+        let geometry = WorldGeometryV2 {
+            width_cells: dec.read_u32()?,
+            height_cells: dec.read_u32()?,
+            cell_size_raw: dec.read_i32()?,
+            chunk_size: dec.read_u32()?,
+            boundary_toroidal: dec.read_bool()?,
+            spatial_cell_size_raw: dec.read_i32()?,
+        };
+        let seed = dec.read_u64()?;
+        let initial_cells = dec.read_u32()?;
+        let max_cells = dec.read_u32()?;
+        let initial_spacing_raw = dec.read_i32()?;
+        let light_uniform_raw = dec.read_i32()?;
+        let light_gradient_raw_per_cell = dec.read_i32()?;
+        let light_gradient = if dec.read_option_tag()? {
+            Some(LightGradientV2 {
+                min_raw: dec.read_i32()?,
+                max_raw: dec.read_i32()?,
+                axis: dec.read_u8()?,
+            })
+        } else {
+            None
+        };
+        let light_cycle = if dec.read_option_tag()? {
+            Some(LightCycleV2 {
+                period_ticks: dec.read_u64()?,
+                on_ticks: dec.read_u64()?,
+                on_level_raw: dec.read_i32()?,
+                off_level_raw: dec.read_i32()?,
+            })
+        } else {
+            None
+        };
+        let nutrients_uniform_raw = dec.read_i32()?;
+        let nutrient_patches = if dec.read_option_tag()? {
+            Some(NutrientPatchPatternV2 {
+                seed: dec.read_u64()?,
+                count: dec.read_u32()?,
+                radius: dec.read_u32()?,
+                inside_raw: dec.read_i32()?,
+                outside_raw: dec.read_i32()?,
+            })
+        } else {
+            None
+        };
+        let toxins_uniform_raw = dec.read_i32()?;
+        let temperature_uniform_raw = dec.read_i32()?;
+        let initial_fuel_raw_per_cell = dec.read_i64()?;
+        let initial_detritus_raw_per_cell = dec.read_i64()?;
+        let chemistry = ChemistryConfigV2 {
+            diffusion_rates_raw: read_i32_vec(
+                &mut dec,
+                V2_FIELD_CHANNEL_COUNT,
+                "chemistry.diffusion",
+            )?,
+            decay_rates_raw: read_i32_vec(&mut dec, V2_FIELD_CHANNEL_COUNT, "chemistry.decay")?,
+            advection_strength_raw: dec.read_i32()?,
+        };
+        let cadence = CadenceConfigV2 {
+            base_hz: dec.read_u32()?,
+            environment_hz: dec.read_u32()?,
+            perception_hz: dec.read_u32()?,
+            genevm_hz: dec.read_u32()?,
+            metabolism_hz: dec.read_u32()?,
+            physics_hz: dec.read_u32()?,
+            evolution_hz: dec.read_u32()?,
+            statistics_hz: dec.read_u32()?,
+        };
+        let cell = CellConfigV2 {
+            initial_energy_raw: dec.read_i32()?,
+            initial_biomass_raw: dec.read_i32()?,
+            initial_membrane_raw: dec.read_i32()?,
+            default_radius_raw: dec.read_i32()?,
+            maintenance_cost_raw: dec.read_i32()?,
+            replication_copy_base_cost_raw: dec.read_i32()?,
+            replication_copy_cost_per_instruction_raw: dec.read_i32()?,
+            replication_min_energy_raw: dec.read_i32()?,
+            replication_min_biomass_raw: dec.read_i32()?,
+            replication_min_membrane_raw: dec.read_i32()?,
+            replication_reserve_biomass_raw: dec.read_i32()?,
+            replication_reserve_membrane_raw: dec.read_i32()?,
+            replication_min_instructions: dec.read_u32()?,
+            replication_max_instructions: dec.read_u32()?,
+            replication_duration_instruction_divisor: dec.read_u32()?,
+            replication_duration_factor: dec.read_u32()?,
+            replication_timeout_ticks: dec.read_u64()?,
+            division_cost_raw: dec.read_i32()?,
+            min_daughter_energy_raw: dec.read_i32()?,
+            max_membrane_integrity_raw: dec.read_i32()?,
+            max_damage_raw: dec.read_i32()?,
+            repair_cost_per_unit_raw: dec.read_i32()?,
+        };
+        let metabolism = MetabolismConfigV2 {
+            max_energy_raw: dec.read_i64()?,
+            max_nutrients_raw: dec.read_i64()?,
+            max_fuel_raw: dec.read_i64()?,
+            max_biomass_raw: dec.read_i64()?,
+            max_membrane_raw: dec.read_i64()?,
+            max_detritus_raw: dec.read_i64()?,
+            max_toxin_raw: dec.read_i64()?,
+            start_energy_raw: dec.read_i64()?,
+            start_nutrients_raw: dec.read_i64()?,
+            start_fuel_raw: dec.read_i64()?,
+            start_biomass_raw: dec.read_i64()?,
+            start_membrane_raw: dec.read_i64()?,
+            start_detritus_raw: dec.read_i64()?,
+            start_toxin_raw: dec.read_i64()?,
+        };
+        let vm = VmConfigV2 {
+            instructions_per_tick: dec.read_u32()?,
+            max_actions_per_tick: dec.read_u32()?,
+            gene_activation_base_cost: dec.read_i32()?,
+            fault_cost: dec.read_i32()?,
+            costs: read_i32_vec(&mut dec, V2_VM_COST_COUNT, "vm.costs")?,
+            trace_capacity: dec.read_u32()?,
+        };
+        let physics = decode_physics_config(&mut dec)?;
+        let morphogenesis = MorphogenesisConfigV2 {
+            version: dec.read_u16()?,
+            physics: decode_physics_config(&mut dec)?,
+            attach_max_distance_factor_raw: dec.read_i32()?,
+            attach_intent_window_ticks: dec.read_u64()?,
+            bond_creation_energy_per_side_raw: dec.read_i32()?,
+            bond_creation_matter_per_side_raw: dec.read_i32()?,
+            bond_upkeep_energy_per_side_raw: dec.read_i32()?,
+            bond_upkeep_interval_ticks: dec.read_u64()?,
+            division_spawn_gap_raw: dec.read_i32()?,
+        };
+        let mechanics = MechanicsConfigV2 {
+            move_base_cost_raw: dec.read_i32()?,
+            move_per_unit_cost_raw: dec.read_i32()?,
+            move_max_distance_raw: dec.read_i32()?,
+            rotate_cost_raw: dec.read_i32()?,
+            thrust_base_cost_raw: dec.read_i32()?,
+            thrust_per_force_cost_raw: dec.read_i32()?,
+            thrust_max_force_raw: dec.read_i32()?,
+            emit_base_cost_raw: dec.read_i32()?,
+            emit_per_strength_cost_raw: dec.read_i32()?,
+            emit_max_strength_raw: dec.read_i32()?,
+            transfer_cost_raw: dec.read_i32()?,
+            hgt_exchange_cost_raw: dec.read_i32()?,
+            hgt_integrate_cost_raw: dec.read_i32()?,
+            hgt_contact_factor_raw: dec.read_i32()?,
+            partner_search_radius_raw: dec.read_i32()?,
+        };
+        let offspring = OffspringConfigV2 {
+            mutation_enabled: dec.read_bool()?,
+            mutation_rate_ppm: dec.read_u32()?,
+        };
+        let metrics_max_rows = read_opt_u64(&mut dec)?;
+        let signaling = if dec.remaining() > 0 {
+            let extension_version = dec.read_u8()?;
+            if extension_version == 0 {
+                // Preserve strict trailing-byte rejection for legacy/unknown
+                // payload padding (zero is never a valid extension marker).
+                return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
+            }
+            if extension_version != 1 {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "unsupported v2 world config extension version {extension_version}"
+                )));
+            }
+            Some(SignalingConfigV2::decode_from(&mut dec)?)
+        } else {
+            None
+        };
+        dec.finish()?;
+        let value = Self {
+            world_id,
+            isa_version,
+            ruleset_version,
+            ruleset_hash,
+            determinism_profile,
+            geometry,
+            seed,
+            initial_cells,
+            max_cells,
+            initial_spacing_raw,
+            light_uniform_raw,
+            light_gradient_raw_per_cell,
+            light_gradient,
+            light_cycle,
+            nutrients_uniform_raw,
+            nutrient_patches,
+            toxins_uniform_raw,
+            temperature_uniform_raw,
+            initial_fuel_raw_per_cell,
+            initial_detritus_raw_per_cell,
+            chemistry,
+            cadence,
+            cell,
+            metabolism,
+            vm,
+            physics,
+            morphogenesis,
+            mechanics,
+            offspring,
+            metrics_max_rows,
+            signaling,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+fn encode_physics_config(enc: &mut Encoder, p: &PhysicsConfigV2) {
+    enc.write_u16(p.version);
+    enc.write_u16(p.solver_version);
+    enc.write_u32(p.tick_hz);
+    enc.write_i32(p.base_radius_raw);
+    enc.write_i32(p.base_structural_mass_raw);
+    enc.write_i32(p.min_radius_raw);
+    enc.write_i32(p.max_radius_raw);
+    enc.write_i32(p.min_mass_raw);
+    enc.write_i32(p.structural_mass_divisor_raw);
+    enc.write_i32(p.contact_stiffness_raw);
+    enc.write_i32(p.contact_damping_raw);
+    enc.write_i32(p.bond_stiffness_raw);
+    enc.write_i32(p.bond_damping_raw);
+    enc.write_i32(p.drag_raw);
+    enc.write_i32(p.max_speed_raw);
+    enc.write_i32(p.max_acceleration_raw);
+    enc.write_u8(p.max_bonds_per_cell);
+    enc.write_i32(p.neighbor_search_radius_raw);
+    enc.write_i32(p.bond_overstrain_ratio_raw);
+    enc.write_u32(p.bond_overstrain_ticks);
+    enc.write_i32(p.bond_rupture_ratio_raw);
+}
+
+fn decode_physics_config(dec: &mut Decoder<'_>) -> Result<PhysicsConfigV2, ProtocolError> {
+    Ok(PhysicsConfigV2 {
+        version: dec.read_u16()?,
+        solver_version: dec.read_u16()?,
+        tick_hz: dec.read_u32()?,
+        base_radius_raw: dec.read_i32()?,
+        base_structural_mass_raw: dec.read_i32()?,
+        min_radius_raw: dec.read_i32()?,
+        max_radius_raw: dec.read_i32()?,
+        min_mass_raw: dec.read_i32()?,
+        structural_mass_divisor_raw: dec.read_i32()?,
+        contact_stiffness_raw: dec.read_i32()?,
+        contact_damping_raw: dec.read_i32()?,
+        bond_stiffness_raw: dec.read_i32()?,
+        bond_damping_raw: dec.read_i32()?,
+        drag_raw: dec.read_i32()?,
+        max_speed_raw: dec.read_i32()?,
+        max_acceleration_raw: dec.read_i32()?,
+        max_bonds_per_cell: dec.read_u8()?,
+        neighbor_search_radius_raw: dec.read_i32()?,
+        bond_overstrain_ratio_raw: dec.read_i32()?,
+        bond_overstrain_ticks: dec.read_u32()?,
+        bond_rupture_ratio_raw: dec.read_i32()?,
+    })
+}

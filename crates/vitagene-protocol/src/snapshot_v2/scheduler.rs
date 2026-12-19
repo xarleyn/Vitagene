@@ -1,0 +1,679 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Scheduler / runtime queue DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimCountersV2 {
+    pub ticks_stepped: u64,
+    pub births: u64,
+    pub deaths: u64,
+    pub replication_starts: u64,
+    pub replication_rejections: u64,
+    pub division_attempts: u64,
+    pub division_rejections: u64,
+    pub mutation_events: u64,
+    pub last_birth_tick: Option<u64>,
+    pub last_death_tick: Option<u64>,
+    pub vm_ticks: u64,
+    pub vm_instructions: u64,
+    pub vm_faults: u64,
+    pub vm_energy_spent_raw: i64,
+    pub action_envelopes: u64,
+    pub action_rejected: u64,
+    pub replication_energy_spent_raw: i64,
+    pub division_energy_spent_raw: i64,
+    pub maintenance_paid_raw: i64,
+    pub metabolic_applied: u64,
+    pub metabolic_rejected: u64,
+    pub metabolic_deduplicated: u64,
+    pub unsupported_actions: u64,
+    pub moves: u64,
+    pub rotates: u64,
+    pub thrusts: u64,
+    pub attach_requests: u64,
+    pub attaches: u64,
+    pub attach_rejections: u64,
+    pub detaches: u64,
+    pub transfers: u64,
+    pub emits: u64,
+    pub receives: u64,
+    pub repairs: u64,
+    pub hgt_exchanges: u64,
+    pub hgt_integrations: u64,
+    pub hgt_rejections: u64,
+    pub bond_upkeep_charged: u64,
+    pub bond_upkeep_ruptures: u64,
+    pub move_energy_spent_raw: i64,
+    pub rotate_energy_spent_raw: i64,
+    pub thrust_energy_spent_raw: i64,
+    pub attach_energy_spent_raw: i64,
+    pub transfer_energy_spent_raw: i64,
+    pub emit_energy_spent_raw: i64,
+    pub repair_energy_spent_raw: i64,
+    pub hgt_energy_spent_raw: i64,
+    pub bond_upkeep_energy_spent_raw: i64,
+    pub chemistry_steps: u64,
+    pub metabolism_steps: u64,
+    pub evolution_steps: u64,
+    pub physics_steps: u64,
+    pub stats_samples: u64,
+    pub physics_heat_raw: i64,
+}
+
+impl SimCountersV2 {
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) {
+        enc.write_u64(self.ticks_stepped);
+        enc.write_u64(self.births);
+        enc.write_u64(self.deaths);
+        enc.write_u64(self.replication_starts);
+        enc.write_u64(self.replication_rejections);
+        enc.write_u64(self.division_attempts);
+        enc.write_u64(self.division_rejections);
+        enc.write_u64(self.mutation_events);
+        write_opt_u64(enc, self.last_birth_tick);
+        write_opt_u64(enc, self.last_death_tick);
+        enc.write_u64(self.vm_ticks);
+        enc.write_u64(self.vm_instructions);
+        enc.write_u64(self.vm_faults);
+        enc.write_i64(self.vm_energy_spent_raw);
+        enc.write_u64(self.action_envelopes);
+        enc.write_u64(self.action_rejected);
+        enc.write_i64(self.replication_energy_spent_raw);
+        enc.write_i64(self.division_energy_spent_raw);
+        enc.write_i64(self.maintenance_paid_raw);
+        enc.write_u64(self.metabolic_applied);
+        enc.write_u64(self.metabolic_rejected);
+        enc.write_u64(self.metabolic_deduplicated);
+        enc.write_u64(self.unsupported_actions);
+        enc.write_u64(self.moves);
+        enc.write_u64(self.rotates);
+        enc.write_u64(self.thrusts);
+        enc.write_u64(self.attach_requests);
+        enc.write_u64(self.attaches);
+        enc.write_u64(self.attach_rejections);
+        enc.write_u64(self.detaches);
+        enc.write_u64(self.transfers);
+        enc.write_u64(self.emits);
+        enc.write_u64(self.receives);
+        enc.write_u64(self.repairs);
+        enc.write_u64(self.hgt_exchanges);
+        enc.write_u64(self.hgt_integrations);
+        enc.write_u64(self.hgt_rejections);
+        enc.write_u64(self.bond_upkeep_charged);
+        enc.write_u64(self.bond_upkeep_ruptures);
+        enc.write_i64(self.move_energy_spent_raw);
+        enc.write_i64(self.rotate_energy_spent_raw);
+        enc.write_i64(self.thrust_energy_spent_raw);
+        enc.write_i64(self.attach_energy_spent_raw);
+        enc.write_i64(self.transfer_energy_spent_raw);
+        enc.write_i64(self.emit_energy_spent_raw);
+        enc.write_i64(self.repair_energy_spent_raw);
+        enc.write_i64(self.hgt_energy_spent_raw);
+        enc.write_i64(self.bond_upkeep_energy_spent_raw);
+        enc.write_u64(self.chemistry_steps);
+        enc.write_u64(self.metabolism_steps);
+        enc.write_u64(self.evolution_steps);
+        enc.write_u64(self.physics_steps);
+        enc.write_u64(self.stats_samples);
+        enc.write_i64(self.physics_heat_raw);
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            ticks_stepped: dec.read_u64()?,
+            births: dec.read_u64()?,
+            deaths: dec.read_u64()?,
+            replication_starts: dec.read_u64()?,
+            replication_rejections: dec.read_u64()?,
+            division_attempts: dec.read_u64()?,
+            division_rejections: dec.read_u64()?,
+            mutation_events: dec.read_u64()?,
+            last_birth_tick: read_opt_u64(dec)?,
+            last_death_tick: read_opt_u64(dec)?,
+            vm_ticks: dec.read_u64()?,
+            vm_instructions: dec.read_u64()?,
+            vm_faults: dec.read_u64()?,
+            vm_energy_spent_raw: dec.read_i64()?,
+            action_envelopes: dec.read_u64()?,
+            action_rejected: dec.read_u64()?,
+            replication_energy_spent_raw: dec.read_i64()?,
+            division_energy_spent_raw: dec.read_i64()?,
+            maintenance_paid_raw: dec.read_i64()?,
+            metabolic_applied: dec.read_u64()?,
+            metabolic_rejected: dec.read_u64()?,
+            metabolic_deduplicated: dec.read_u64()?,
+            unsupported_actions: dec.read_u64()?,
+            moves: dec.read_u64()?,
+            rotates: dec.read_u64()?,
+            thrusts: dec.read_u64()?,
+            attach_requests: dec.read_u64()?,
+            attaches: dec.read_u64()?,
+            attach_rejections: dec.read_u64()?,
+            detaches: dec.read_u64()?,
+            transfers: dec.read_u64()?,
+            emits: dec.read_u64()?,
+            receives: dec.read_u64()?,
+            repairs: dec.read_u64()?,
+            hgt_exchanges: dec.read_u64()?,
+            hgt_integrations: dec.read_u64()?,
+            hgt_rejections: dec.read_u64()?,
+            bond_upkeep_charged: dec.read_u64()?,
+            bond_upkeep_ruptures: dec.read_u64()?,
+            move_energy_spent_raw: dec.read_i64()?,
+            rotate_energy_spent_raw: dec.read_i64()?,
+            thrust_energy_spent_raw: dec.read_i64()?,
+            attach_energy_spent_raw: dec.read_i64()?,
+            transfer_energy_spent_raw: dec.read_i64()?,
+            emit_energy_spent_raw: dec.read_i64()?,
+            repair_energy_spent_raw: dec.read_i64()?,
+            hgt_energy_spent_raw: dec.read_i64()?,
+            bond_upkeep_energy_spent_raw: dec.read_i64()?,
+            chemistry_steps: dec.read_u64()?,
+            metabolism_steps: dec.read_u64()?,
+            evolution_steps: dec.read_u64()?,
+            physics_steps: dec.read_u64()?,
+            stats_samples: dec.read_u64()?,
+            physics_heat_raw: dec.read_i64()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionIntentV2 {
+    Move {
+        heading: i32,
+        distance: i32,
+    },
+    Rotate {
+        delta: i32,
+    },
+    Thrust {
+        force: i32,
+    },
+    Absorb {
+        channel: u8,
+        amount: i32,
+    },
+    Synthesize {
+        product: u8,
+        amount: i32,
+    },
+    Convert {
+        from: u8,
+        to: u8,
+        amount: i32,
+    },
+    Emit {
+        channel: u8,
+        strength: i32,
+    },
+    Receive {
+        slot: u8,
+    },
+    Attach {
+        target: i32,
+    },
+    Detach {
+        target: i32,
+    },
+    Transfer {
+        substance: u8,
+        amount: i32,
+        target: i32,
+    },
+    Replicate,
+    Divide,
+    Express {
+        gene: u16,
+    },
+    Silence {
+        gene: u16,
+    },
+    Repair {
+        amount: i32,
+    },
+    Reinforce {
+        amount: i32,
+    },
+    Digest {
+        target: i32,
+        amount: i32,
+    },
+    Puncture {
+        target: i32,
+    },
+    Exchange {
+        partner: i32,
+    },
+    Integrate {
+        locus: u16,
+    },
+}
+
+impl ActionIntentV2 {
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) {
+        match *self {
+            Self::Move { heading, distance } => {
+                enc.write_u8(0);
+                enc.write_i32(heading);
+                enc.write_i32(distance);
+            }
+            Self::Rotate { delta } => {
+                enc.write_u8(1);
+                enc.write_i32(delta);
+            }
+            Self::Thrust { force } => {
+                enc.write_u8(2);
+                enc.write_i32(force);
+            }
+            Self::Absorb { channel, amount } => {
+                enc.write_u8(3);
+                enc.write_u8(channel);
+                enc.write_i32(amount);
+            }
+            Self::Synthesize { product, amount } => {
+                enc.write_u8(4);
+                enc.write_u8(product);
+                enc.write_i32(amount);
+            }
+            Self::Convert { from, to, amount } => {
+                enc.write_u8(5);
+                enc.write_u8(from);
+                enc.write_u8(to);
+                enc.write_i32(amount);
+            }
+            Self::Emit { channel, strength } => {
+                enc.write_u8(6);
+                enc.write_u8(channel);
+                enc.write_i32(strength);
+            }
+            Self::Receive { slot } => {
+                enc.write_u8(7);
+                enc.write_u8(slot);
+            }
+            Self::Attach { target } => {
+                enc.write_u8(8);
+                enc.write_i32(target);
+            }
+            Self::Detach { target } => {
+                enc.write_u8(9);
+                enc.write_i32(target);
+            }
+            Self::Transfer {
+                substance,
+                amount,
+                target,
+            } => {
+                enc.write_u8(10);
+                enc.write_u8(substance);
+                enc.write_i32(amount);
+                enc.write_i32(target);
+            }
+            Self::Replicate => enc.write_u8(11),
+            Self::Divide => enc.write_u8(12),
+            Self::Express { gene } => {
+                enc.write_u8(13);
+                enc.write_u16(gene);
+            }
+            Self::Silence { gene } => {
+                enc.write_u8(14);
+                enc.write_u16(gene);
+            }
+            Self::Repair { amount } => {
+                enc.write_u8(15);
+                enc.write_i32(amount);
+            }
+            Self::Reinforce { amount } => {
+                enc.write_u8(16);
+                enc.write_i32(amount);
+            }
+            Self::Digest { target, amount } => {
+                enc.write_u8(17);
+                enc.write_i32(target);
+                enc.write_i32(amount);
+            }
+            Self::Puncture { target } => {
+                enc.write_u8(18);
+                enc.write_i32(target);
+            }
+            Self::Exchange { partner } => {
+                enc.write_u8(19);
+                enc.write_i32(partner);
+            }
+            Self::Integrate { locus } => {
+                enc.write_u8(20);
+                enc.write_u16(locus);
+            }
+        }
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        Ok(match dec.read_u8()? {
+            0 => Self::Move {
+                heading: dec.read_i32()?,
+                distance: dec.read_i32()?,
+            },
+            1 => Self::Rotate {
+                delta: dec.read_i32()?,
+            },
+            2 => Self::Thrust {
+                force: dec.read_i32()?,
+            },
+            3 => Self::Absorb {
+                channel: dec.read_u8()?,
+                amount: dec.read_i32()?,
+            },
+            4 => Self::Synthesize {
+                product: dec.read_u8()?,
+                amount: dec.read_i32()?,
+            },
+            5 => Self::Convert {
+                from: dec.read_u8()?,
+                to: dec.read_u8()?,
+                amount: dec.read_i32()?,
+            },
+            6 => Self::Emit {
+                channel: dec.read_u8()?,
+                strength: dec.read_i32()?,
+            },
+            7 => Self::Receive {
+                slot: dec.read_u8()?,
+            },
+            8 => Self::Attach {
+                target: dec.read_i32()?,
+            },
+            9 => Self::Detach {
+                target: dec.read_i32()?,
+            },
+            10 => Self::Transfer {
+                substance: dec.read_u8()?,
+                amount: dec.read_i32()?,
+                target: dec.read_i32()?,
+            },
+            11 => Self::Replicate,
+            12 => Self::Divide,
+            13 => Self::Express {
+                gene: dec.read_u16()?,
+            },
+            14 => Self::Silence {
+                gene: dec.read_u16()?,
+            },
+            15 => Self::Repair {
+                amount: dec.read_i32()?,
+            },
+            16 => Self::Reinforce {
+                amount: dec.read_i32()?,
+            },
+            17 => Self::Digest {
+                target: dec.read_i32()?,
+                amount: dec.read_i32()?,
+            },
+            18 => Self::Puncture {
+                target: dec.read_i32()?,
+            },
+            19 => Self::Exchange {
+                partner: dec.read_i32()?,
+            },
+            20 => Self::Integrate {
+                locus: dec.read_u16()?,
+            },
+            other => {
+                return Err(ProtocolError::InvalidEnumValue {
+                    name: "ActionIntentV2",
+                    value: other as u64,
+                });
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionEnvelopeV2 {
+    pub tick: u64,
+    pub phase: u8,
+    pub source_cell: u64,
+    pub source_gene_reference: Option<u16>,
+    pub source_instruction_address: Option<u16>,
+    pub action_ordinal: u16,
+    pub intent: ActionIntentV2,
+    pub reservation_ref: Option<u64>,
+}
+
+impl ActionEnvelopeV2 {
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) {
+        enc.write_u64(self.tick);
+        enc.write_u8(self.phase);
+        enc.write_u64(self.source_cell);
+        write_opt_u16(enc, self.source_gene_reference);
+        write_opt_u16(enc, self.source_instruction_address);
+        enc.write_u16(self.action_ordinal);
+        self.intent.encode_into(enc);
+        write_opt_u64(enc, self.reservation_ref);
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            tick: dec.read_u64()?,
+            phase: dec.read_u8()?,
+            source_cell: dec.read_u64()?,
+            source_gene_reference: read_opt_u16(dec)?,
+            source_instruction_address: read_opt_u16(dec)?,
+            action_ordinal: dec.read_u16()?,
+            intent: ActionIntentV2::decode_from(dec)?,
+            reservation_ref: read_opt_u64(dec)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingActionsV2 {
+    pub cell_id: u64,
+    pub envelopes: Vec<ActionEnvelopeV2>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingAttachV2 {
+    pub cell_id: u64,
+    pub partner_cell_id: u64,
+    pub tick: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingHgtV2 {
+    pub cell_id: u64,
+    pub donor_genome_id: u64,
+    pub donor_cell_id: u64,
+    pub tick: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadingV2 {
+    pub cell_id: u64,
+    pub heading_raw: i32,
+}
+
+/// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
+/// (kind `SchedulerState`, v2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerStateV2 {
+    pub tick: u64,
+    pub sim_time_q32_32: i64,
+    pub sim_state_hash: Digest,
+    pub counters: SimCountersV2,
+    pub initial_matter_raw: i64,
+    pub initial_energy_pool_raw: i64,
+    pub heat_raw: i64,
+    pub external_energy_input_raw: i64,
+    pub matter_decay_sink_raw: i64,
+    pub pending_metabolic: Vec<PendingActionsV2>,
+    pub divide_requests: Vec<u64>,
+    pub headings: Vec<HeadingV2>,
+    pub pending_attach: Vec<PendingAttachV2>,
+    pub pending_hgt: Vec<PendingHgtV2>,
+}
+
+impl SchedulerStateV2 {
+    pub const fn kind() -> ObjectKind {
+        ObjectKind::SchedulerState
+    }
+
+    pub fn logical_key(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn validate(&self) -> Result<(), ProtocolError> {
+        ensure_strictly_sorted_by(&self.pending_metabolic, |p| p.cell_id, "pending_metabolic")?;
+        for pending in &self.pending_metabolic {
+            if pending.envelopes.len() > V2_MAX_ACTIONS_PER_CELL {
+                return Err(ProtocolError::LengthLimitExceeded {
+                    field: "pending_metabolic.envelopes",
+                    actual: pending.envelopes.len() as u64,
+                    limit: V2_MAX_ACTIONS_PER_CELL as u64,
+                });
+            }
+        }
+        ensure_strictly_sorted_by(&self.divide_requests, |id| *id, "divide_requests")?;
+        ensure_strictly_sorted_by(&self.headings, |h| h.cell_id, "headings")?;
+        ensure_strictly_sorted_by(&self.pending_attach, |p| p.cell_id, "pending_attach")?;
+        ensure_strictly_sorted_by(&self.pending_hgt, |p| p.cell_id, "pending_hgt")?;
+        Ok(())
+    }
+
+    pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.validate()?;
+        let mut enc = Encoder::with_capacity(512);
+        write_version(&mut enc);
+        enc.write_u64(self.tick);
+        enc.write_i64(self.sim_time_q32_32);
+        enc.write_digest(&self.sim_state_hash);
+        self.counters.encode_into(&mut enc);
+        enc.write_i64(self.initial_matter_raw);
+        enc.write_i64(self.initial_energy_pool_raw);
+        enc.write_i64(self.heat_raw);
+        enc.write_i64(self.external_energy_input_raw);
+        enc.write_i64(self.matter_decay_sink_raw);
+        enc.write_count_u32(
+            self.pending_metabolic.len(),
+            V2_MAX_PENDING_CELLS,
+            "pending_metabolic",
+        )?;
+        for pending in &self.pending_metabolic {
+            enc.write_u64(pending.cell_id);
+            enc.write_count_u32(
+                pending.envelopes.len(),
+                V2_MAX_ACTIONS_PER_CELL,
+                "pending_metabolic.envelopes",
+            )?;
+            for envelope in &pending.envelopes {
+                envelope.encode_into(&mut enc);
+            }
+        }
+        write_u64_vec(&mut enc, &self.divide_requests, "divide_requests")?;
+        enc.write_count_u32(self.headings.len(), V2_MAX_PENDING_ENTRIES, "headings")?;
+        for heading in &self.headings {
+            enc.write_u64(heading.cell_id);
+            enc.write_i32(heading.heading_raw);
+        }
+        enc.write_count_u32(
+            self.pending_attach.len(),
+            V2_MAX_PENDING_ENTRIES,
+            "pending_attach",
+        )?;
+        for attach in &self.pending_attach {
+            enc.write_u64(attach.cell_id);
+            enc.write_u64(attach.partner_cell_id);
+            enc.write_u64(attach.tick);
+        }
+        enc.write_count_u32(
+            self.pending_hgt.len(),
+            V2_MAX_PENDING_ENTRIES,
+            "pending_hgt",
+        )?;
+        for hgt in &self.pending_hgt {
+            enc.write_u64(hgt.cell_id);
+            enc.write_u64(hgt.donor_genome_id);
+            enc.write_u64(hgt.donor_cell_id);
+            enc.write_u64(hgt.tick);
+        }
+        Ok(enc.into_bytes())
+    }
+
+    pub fn decode_payload(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let mut dec = Decoder::new(bytes);
+        read_version(&mut dec)?;
+        let tick = dec.read_u64()?;
+        let sim_time_q32_32 = dec.read_i64()?;
+        let sim_state_hash = dec.read_digest()?;
+        let counters = SimCountersV2::decode_from(&mut dec)?;
+        let initial_matter_raw = dec.read_i64()?;
+        let initial_energy_pool_raw = dec.read_i64()?;
+        let heat_raw = dec.read_i64()?;
+        let external_energy_input_raw = dec.read_i64()?;
+        let matter_decay_sink_raw = dec.read_i64()?;
+        let pending_count = dec.read_count_u32(V2_MAX_PENDING_CELLS, "pending_metabolic")?;
+        dec.ensure_remaining(pending_count.saturating_mul(8))?;
+        let mut pending_metabolic = Vec::with_capacity(pending_count);
+        for _ in 0..pending_count {
+            let cell_id = dec.read_u64()?;
+            let env_count = dec.read_count_u32(V2_MAX_ACTIONS_PER_CELL, "pending_envelopes")?;
+            dec.ensure_remaining(env_count.saturating_mul(8))?;
+            let mut envelopes = Vec::with_capacity(env_count);
+            for _ in 0..env_count {
+                envelopes.push(ActionEnvelopeV2::decode_from(&mut dec)?);
+            }
+            pending_metabolic.push(PendingActionsV2 { cell_id, envelopes });
+        }
+        let divide_requests = read_u64_vec(&mut dec, V2_MAX_PENDING_ENTRIES, "divide_requests")?;
+        let heading_count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "headings")?;
+        dec.ensure_remaining(heading_count.saturating_mul(12))?;
+        let mut headings = Vec::with_capacity(heading_count);
+        for _ in 0..heading_count {
+            headings.push(HeadingV2 {
+                cell_id: dec.read_u64()?,
+                heading_raw: dec.read_i32()?,
+            });
+        }
+        let attach_count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "pending_attach")?;
+        dec.ensure_remaining(attach_count.saturating_mul(24))?;
+        let mut pending_attach = Vec::with_capacity(attach_count);
+        for _ in 0..attach_count {
+            pending_attach.push(PendingAttachV2 {
+                cell_id: dec.read_u64()?,
+                partner_cell_id: dec.read_u64()?,
+                tick: dec.read_u64()?,
+            });
+        }
+        let hgt_count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "pending_hgt")?;
+        dec.ensure_remaining(hgt_count.saturating_mul(32))?;
+        let mut pending_hgt = Vec::with_capacity(hgt_count);
+        for _ in 0..hgt_count {
+            pending_hgt.push(PendingHgtV2 {
+                cell_id: dec.read_u64()?,
+                donor_genome_id: dec.read_u64()?,
+                donor_cell_id: dec.read_u64()?,
+                tick: dec.read_u64()?,
+            });
+        }
+        dec.finish()?;
+        let value = Self {
+            tick,
+            sim_time_q32_32,
+            sim_state_hash,
+            counters,
+            initial_matter_raw,
+            initial_energy_pool_raw,
+            heat_raw,
+            external_energy_input_raw,
+            matter_decay_sink_raw,
+            pending_metabolic,
+            divide_requests,
+            headings,
+            pending_attach,
+            pending_hgt,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
