@@ -1,13 +1,13 @@
 {
   "name": "desktop_living",
-  "description": "Desktop startup living-world preset: 128x128 G0 phototroph world with 600-tick periodic light (480 bright/120 dark), default nutrients and max 512 cells; maintains bloom/bust dynamics for ~18,000 ticks (~5 min at 60 Hz).",
+  "description": "Desktop startup living-world preset: 256x256 G0 phototroph world with 600-tick periodic light (480 bright/120 dark), default nutrients, mutation enabled at 2% per division (20,000 ppm) and max 1024 cells; sustains multi-generation bloom/bust/evolution dynamics for 24,000+ ticks (~7 min at 60 Hz).",
   "genome": "../genomes/reference/g0_phototroph.asm",
   "seed": 42,
   "ticks": 36000,
-  "initial_cells": 8,
-  "max_cells": 512,
-  "world_width_cells": 128,
-  "world_height_cells": 128,
+  "initial_cells": 12,
+  "max_cells": 1024,
+  "world_width_cells": 256,
+  "world_height_cells": 256,
   "cell_size_q16": 65536,
   "chunk_size": 16,
   "founder_spacing_q16": 262144,
@@ -24,7 +24,7 @@
   "temperature_q16": 0,
   "initial_fuel_raw": 0,
   "initial_detritus_raw": 0,
-  "mutation_enabled": false,
-  "mutation_rate_ppm": 0,
+  "mutation_enabled": true,
+  "mutation_rate_ppm": 20000,
   "summary_every": 600
 }

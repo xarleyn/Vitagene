@@ -2193,6 +2193,7 @@ fn bridge_result_name(result: &V2BridgeResult) -> &'static str {
         V2BridgeResult::Lineage(_) => "Lineage",
         V2BridgeResult::Branches(_) => "Branches",
         V2BridgeResult::Organism(_) => "Organism",
+        V2BridgeResult::FieldTiles(_) => "FieldTiles",
         V2BridgeResult::V2Query(_) => "V2Query",
         V2BridgeResult::WorldCatalog(_) => "WorldCatalog",
         V2BridgeResult::WorldVerify(_) => "WorldVerify",

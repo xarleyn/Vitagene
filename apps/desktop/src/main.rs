@@ -29,6 +29,7 @@ mod command_palette;
 mod demo_world;
 #[cfg(test)]
 mod desktop_tests;
+mod field_layers;
 #[cfg_attr(not(test), allow(dead_code))]
 mod game_modes;
 #[cfg(test)]
@@ -78,16 +79,23 @@ use gpui_platform::application;
 use vitagene_protocol::sim::{
     BreakpointHitEventV1, BreakpointId, BreakpointSpecKindV1, BreakpointSpecV1, CellDetailsV1,
     DisassemblyInstructionV1, FrameCellV1, GenomeRefV1, GenomeResultV1,
-    SIM_DEFAULT_TRACE_RING_CAPACITY, SimErrorV1, SimEventPayloadV1, SimEventV1, SimFrameV1,
-    SimReplyResultV1, SimState, SnapshotRefV1, TraceDroppedEventV1, TraceEntryV1, TraceFilterV1,
-    TracePageV1, TraceSubscriptionV1,
+    SIM_DEFAULT_TRACE_RING_CAPACITY, SimErrorCode, SimErrorV1, SimEventPayloadV1, SimEventV1,
+    SimFrameV1, SimReplyResultV1, SimState, SnapshotRefV1, TraceDroppedEventV1, TraceEntryV1,
+    TraceFilterV1, TracePageV1, TraceSubscriptionV1,
 };
 use vitagene_render::{
     BondOverlayAvailability, CELL_PALETTE_VERSION, CellColorMode, CellLifecycleStatus,
     CellVisualInput, CellVisualStyle, FIELD_PALETTE_VERSION, FieldLegend, GLOW_PALETTE,
-    GlowAtlasSpec, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, RenderBond, RenderCell, Vec2,
-    WorldRect, WorldSnapshot, bond_overlay_availability, build_field_overlays_from_render_layers,
-    compute_cell_visual, fixed_to_f32, genome_palette_slot, glow_atlas_png,
+    GlowAtlasSpec, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, RenderBond, RenderCell,
+    RenderFieldLayer, Vec2, WorldRect, WorldSnapshot, bond_overlay_availability,
+    build_field_overlays_from_render_layers, compute_cell_visual, fixed_to_f32,
+    genome_palette_slot, glow_atlas_png,
+};
+use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
+
+use field_layers::{
+    FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldLayerState, FieldRequestKey,
+    render_field_layer_from_tiles,
 };
 
 use accessibility::{
@@ -106,7 +114,7 @@ use i18n::{Language, tr};
 use interventions::InterventionsState;
 use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
-    QueryReply, SPEED_PRESETS, SimBridge, format_speed,
+    QueryReply, SPEED_PRESETS, SimBridge, V2BridgeResult, V2Reply, format_speed,
 };
 use timeline::TimelineState;
 use ui_session::{FocusIndicator, FocusRegion, InspectorSection, Overlay, PanelId, UiSession};
@@ -197,13 +205,28 @@ impl FramePipeline {
         self.snap_next = true;
     }
 
+    /// Replaces the live `GetField` overlay layers carried by both snapshots.
+    /// Frames arriving later keep the same layers (with their original tick,
+    /// which the legend marks `STALE` when it differs from the frame tick)
+    /// until the next `GetField` reply replaces them.
+    fn set_field_layers(&mut self, layers: Vec<RenderFieldLayer>) {
+        Arc::make_mut(&mut self.current_snapshot).field_layers = layers.clone();
+        Arc::make_mut(&mut self.previous_snapshot).field_layers = layers;
+    }
+
     fn accept(&mut self, frame: Arc<SimFrameV1>, gap: bool, running: bool, now: Instant) {
-        let snapshot = Arc::new(snapshot_from_sim_frame(&frame));
+        let mut snapshot = snapshot_from_sim_frame(&frame);
         let same_context = self.current_frame.as_ref().is_some_and(|previous| {
             previous.world_id == frame.world_id
                 && previous.branch_id == frame.branch_id
                 && previous.world_epoch == frame.world_epoch
         });
+        if same_context {
+            snapshot.field_layers = self.current_snapshot.field_layers.clone();
+        } else {
+            snapshot.field_layers.clear();
+        }
+        let snapshot = Arc::new(snapshot);
         let same_committed_state = self.current_frame.as_ref().is_some_and(|previous| {
             previous.tick == frame.tick && previous.revision == frame.revision
         });
@@ -774,6 +797,7 @@ struct VitageneDesktop {
     pending_fit: Option<WorldRect>,
     genome_view: GenomeViewerState,
     live_debugger: LiveDebuggerState,
+    field_layers: FieldLayerState,
     /// Local Genome Lab state (VIT-70): draft editor, validation, compare,
     /// VM-only sandbox and safe apply dialog. Never sent to the world.
     genome_lab: GenomeLabState,
@@ -869,6 +893,7 @@ impl VitageneDesktop {
             pending_fit: None,
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
+            field_layers: FieldLayerState::default(),
             genome_lab: GenomeLabState::new(),
             color_mode,
             ui,
@@ -1141,14 +1166,14 @@ impl VitageneDesktop {
             ),
             Some(frame) if frame.field_tiles.is_empty() => (
                 format!(
-                    "FIELD OVERLAY UNAVAILABLE · SimFrameV1.field_tiles is empty ({} tiles) — scheduler emits none; GetField host execution deferred",
+                    "FIELD OVERLAY UNAVAILABLE · waiting for live GetField v2 reply (SimFrameV1.field_tiles is empty, {} tiles)",
                     frame.field_tiles.len()
                 ),
-                "Frame ticks carry FieldTileV1 without units/range/scale/derived metadata; nothing to draw honestly".to_string(),
+                "Live layers come from SimHost GetField v2.1 (Light/Nutrients/...); no fabricated field data — values are never replaced with zero".to_string(),
             ),
             Some(frame) => (
                 format!(
-                    "FIELD OVERLAY UNAVAILABLE · {} field tile(s) present, but SimFrameV1 wire v1 lacks units/range/scale/derived metadata; GetField host execution deferred",
+                    "FIELD OVERLAY UNAVAILABLE · {} field tile(s) present, but SimFrameV1 wire v1 lacks units/range/scale/derived metadata; use GetField v2",
                     frame.field_tiles.len()
                 ),
                 "Tile values cannot be normalized or labelled without metadata".to_string(),
@@ -2728,10 +2753,139 @@ impl VitageneDesktop {
             self.maybe_refresh_trace();
         }
         self.maybe_query_cell_details(now);
+        self.maybe_query_field_layers();
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
             self.frames.snap();
         }
+    }
+
+    /// Issues read-only `GetField` v2.1 queries for the selected overlay layers.
+    /// Deduplicated/throttled per snapshot (`FIELD_LAYER_REFRESH_TICKS_RUNNING`
+    /// while running; immediate on selection toggle, pause/step and context
+    /// change). Queries never mutate simulation state.
+    fn maybe_query_field_layers(&mut self) {
+        let Some(frame) = self.frames.current_frame.clone() else {
+            return;
+        };
+        let status = self.bridge.status();
+        if status.pending_any() || matches!(status.state, SimState::Restoring) {
+            return;
+        }
+        let running = status.state == SimState::Running;
+        let fields = self.field_layers.fields_to_request(
+            frame.world_epoch,
+            frame.branch_id,
+            frame.tick,
+            frame.revision,
+            running,
+            frame.tick,
+        );
+        if fields.is_empty() {
+            return;
+        }
+        let snapshot = SnapshotRefV1 {
+            world_epoch: frame.world_epoch,
+            branch_id: frame.branch_id,
+            tick: frame.tick,
+            revision: frame.revision,
+            snapshot_token: None,
+        };
+        let last_chunk = DESKTOP_LIVING_WORLD_CELLS.div_ceil(64).saturating_sub(1) as i32;
+        for field_id in fields {
+            let key = FieldRequestKey {
+                world_epoch: frame.world_epoch,
+                branch_id: frame.branch_id,
+                tick: frame.tick,
+                revision: frame.revision,
+                field_id,
+            };
+            match self.bridge.v2_query_field(
+                snapshot.clone(),
+                field_id,
+                0,
+                0,
+                0,
+                last_chunk,
+                last_chunk,
+                FIELD_QUERY_PAGE_LIMIT,
+                None,
+            ) {
+                Ok(request_id) => {
+                    self.field_layers.mark_pending(request_id, field_id);
+                    self.field_layers.mark_requested(field_id, key);
+                }
+                Err(error) => {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: {} — {}",
+                        error.code_name(),
+                        error.detail()
+                    ));
+                    self.field_layers.mark_requested(field_id, key);
+                }
+            }
+        }
+    }
+
+    fn handle_field_layer_reply(&mut self, reply: V2Reply) {
+        let Some(field_id) = self.field_layers.take_pending(reply.request_id) else {
+            return;
+        };
+        match reply.result {
+            Ok(V2BridgeResult::FieldTiles(result)) => {
+                match render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS) {
+                    Some(layer) => {
+                        if self.field_layers.apply_layer(field_id, layer) {
+                            self.frames
+                                .set_field_layers(self.field_layers.selected_layers());
+                        }
+                    }
+                    None => {
+                        self.field_layers.last_error =
+                            Some(format!("GetField {field_id}: empty or invalid field tiles"));
+                    }
+                }
+            }
+            Ok(_) => {
+                self.field_layers.last_error =
+                    Some(format!("GetField {field_id}: unexpected reply kind"));
+            }
+            Err(error) => {
+                let transient = error.is_core(SimErrorCode::StaleSnapshot)
+                    || error.is_core(SimErrorCode::StaleEpoch)
+                    || error.is_core(SimErrorCode::RevisionConflict)
+                    || error.is_core(SimErrorCode::Busy);
+                if transient {
+                    // Snapshot moved between request and reply: retry on the
+                    // next accepted frame instead of flashing an error.
+                    self.field_layers.last_requested.remove(&field_id);
+                    self.field_layers.last_error = None;
+                } else {
+                    self.field_layers.last_error = Some(format!(
+                        "GetField {field_id}: {} — {}",
+                        error.code_name(),
+                        error.detail()
+                    ));
+                }
+            }
+        }
+    }
+
+    fn toggle_field_layer(&mut self, field_id: u16, cx: &mut Context<Self>) {
+        if self.field_layers.toggle(field_id) {
+            self.frames
+                .set_field_layers(self.field_layers.selected_layers());
+            self.poll_requested = true;
+        }
+        cx.notify();
+    }
+
+    fn clear_field_layers(&mut self, cx: &mut Context<Self>) {
+        if self.field_layers.clear() {
+            self.frames.set_field_layers(Vec::new());
+            self.poll_requested = true;
+        }
+        cx.notify();
     }
 
     fn accept_delivery(&mut self, delivery: FrameDelivery, was_running: bool, now: Instant) {
@@ -2772,6 +2926,8 @@ impl VitageneDesktop {
             self.reset_cell_query_state();
             self.reset_genome_view();
             self.sync_trace_for_selection_change(None);
+            self.field_layers.reset_context();
+            self.frames.set_field_layers(Vec::new());
         }
         let has_gap = gap.is_some();
         self.frames
@@ -5423,12 +5579,89 @@ impl VitageneDesktop {
         if !hud.field_overlay.available {
             field_chip = field_chip.border_dashed();
         }
+        let lang = self.ui.language;
         let mut body = div().flex().flex_col().gap_2().child(field_chip).child(
             div()
                 .text_xs()
                 .text_color(rgb(MUTED))
                 .child(hud.field_overlay.source_note.clone()),
         );
+        let mut layer_buttons = div().flex().flex_wrap().gap_1();
+        for (field_id, label_key) in FIELD_LAYER_CHANNELS {
+            let active = self.field_layers.is_selected(field_id);
+            let color = if active { TEAL } else { MUTED };
+            let border = if active { TEAL } else { LINE };
+            let label = format!("{} {}", if active { "●" } else { "○" }, tr(lang, label_key));
+            layer_buttons = layer_buttons.child(
+                div()
+                    .id(SharedString::from(format!("field-layer-{field_id}")))
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.toggle_field_layer(field_id, cx);
+                    }))
+                    .child(div().text_xs().text_color(rgb(color)).child(label)),
+            );
+        }
+        let mut picker = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "field_layers.pick")),
+            )
+            .child(layer_buttons)
+            .child(
+                div()
+                    .id("field-layer-clear")
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.clear_field_layers(cx);
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "field_layers.clear")),
+                    ),
+            );
+        if self.field_layers.limit_notice {
+            picker = picker.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(tr(lang, "field_layers.limit")),
+            );
+        }
+        if self.field_layers.loading {
+            picker = picker.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "field_layers.loading")),
+            );
+        }
+        if let Some(error) = &self.field_layers.last_error {
+            picker = picker.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(format!("◇ {error}")),
+            );
+        }
+        body = body.child(picker);
         if !hud.field_overlay.legends.is_empty() {
             let mut ramp = div()
                 .flex()
@@ -6220,6 +6453,14 @@ impl VitageneDesktop {
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_dismiss(this, cx);
             }))
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
+                // Modals own the wheel/pinch: never let the world viewport behind
+                // zoom while a modal is open.
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
+                cx.stop_propagation();
+            }))
             .child(
                 div()
                     .id("modal-card-shield")
@@ -6235,6 +6476,12 @@ impl VitageneDesktop {
                             cx.stop_propagation();
                         }),
                     )
+                    .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }))
                     .child(content),
             )
             .into_any_element()
@@ -6367,8 +6614,9 @@ impl VitageneDesktop {
             list
         };
         let card = div()
-            .w(px(760.0))
-            .max_h(px(620.0))
+            .w(relative(0.72))
+            .max_w(px(980.0))
+            .max_h(px(860.0))
             .flex()
             .flex_col()
             .gap_2()
@@ -6475,8 +6723,9 @@ impl VitageneDesktop {
         let scale = self.ui.visual.ui_scale_percent;
         let card = div()
             .id("settings-overlay")
-            .w(px(760.0))
-            .max_h(px(660.0))
+            .w(relative(0.76))
+            .max_w(px(1040.0))
+            .max_h(px(880.0))
             .flex()
             .flex_col()
             .gap_3()
@@ -7297,8 +7546,9 @@ impl VitageneDesktop {
 
         let card = div()
             .id("wizard-overlay")
-            .w(px(820.0))
-            .max_h(px(680.0))
+            .w(relative(0.82))
+            .max_w(px(1120.0))
+            .max_h(px(880.0))
             .flex()
             .flex_col()
             .gap_3()
@@ -7448,7 +7698,7 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1320.0), px(820.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1680.0), px(1000.0)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),

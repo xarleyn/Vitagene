@@ -506,26 +506,42 @@ impl Default for SimConfig {
     }
 }
 
-/// Desktop "living world" preset: a 128x128 G0 world with periodic light
-/// (600-tick cycle, 480 bright), default nutrients and a 512-cell population
-/// cap. Under the deterministic core this sustains alternating bloom/bust
-/// dynamics for ~18,000 ticks (~5 minutes at 60 Hz) before nutrient exhaustion,
-/// while staying light enough for the live desktop renderer. Mirrored by
-/// `scenarios/desktop_living.json`.
+/// Desktop "living world" preset dimensions (256x256 field cells).
+pub const DESKTOP_LIVING_WORLD_CELLS: u32 = 256;
+/// Desktop living preset initial founder count.
+pub const DESKTOP_LIVING_INITIAL_CELLS: u32 = 12;
+/// Desktop living preset population cap (keeps the live UI responsive).
+pub const DESKTOP_LIVING_MAX_CELLS: u32 = 1024;
+/// Desktop living preset mutation probability per division (2% = 20,000 ppm).
+pub const DESKTOP_LIVING_MUTATION_RATE_PPM: u32 = 20_000;
+
+/// Desktop "living world" preset: a 256x256 G0 world with periodic light
+/// (600-tick cycle, 480 bright), default nutrients, mutation enabled at
+/// 2% per division (so lineages accumulate heritable genomes over multiple
+/// generations) and a 1024-cell population cap. Under the deterministic core
+/// this sustains multi-generation bloom/bust/evolution dynamics for 24,000+
+/// ticks (~7 minutes at 60 Hz) while staying light enough for the desktop
+/// renderer. Mirrored by `scenarios/desktop_living.json`.
 pub fn desktop_living_config() -> SimConfig {
     let mut config = SimConfig {
         seed: 42,
-        initial_cells: 8,
-        max_cells: 512,
+        initial_cells: DESKTOP_LIVING_INITIAL_CELLS,
+        max_cells: DESKTOP_LIVING_MAX_CELLS,
         light_cycle: Some(LightCycle {
             period_ticks: 600,
             on_ticks: 480,
             on_level_raw: LIGHT_FULL_RAW,
             off_level_raw: 0,
         }),
+        offspring: OffspringConfig::with_mutation(DESKTOP_LIVING_MUTATION_RATE_PPM),
         ..SimConfig::default()
     };
-    config.world = WorldConfig::new(128, 128, Fx::ONE).with_chunk_size(16);
+    config.world = WorldConfig::new(
+        DESKTOP_LIVING_WORLD_CELLS,
+        DESKTOP_LIVING_WORLD_CELLS,
+        Fx::ONE,
+    )
+    .with_chunk_size(16);
     config
 }
 

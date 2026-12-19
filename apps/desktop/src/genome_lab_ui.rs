@@ -450,8 +450,9 @@ impl VitageneDesktop {
         };
         let card = div()
             .id("genome-lab-overlay")
-            .w(px(1080.0))
-            .max_h(px(760.0))
+            .w(relative(0.9))
+            .max_w(px(1320.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()
@@ -2097,8 +2098,9 @@ impl VitageneDesktop {
 
         let card = div()
             .id("genome-lab-apply-overlay")
-            .w(px(1040.0))
-            .max_h(px(760.0))
+            .w(relative(0.88))
+            .max_w(px(1280.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()

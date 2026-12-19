@@ -1200,8 +1200,9 @@ impl VitageneDesktop {
         }
         let card = div()
             .id("checkpoints-overlay")
-            .w(px(1040.0))
-            .max_h(px(760.0))
+            .w(relative(0.9))
+            .max_w(px(1320.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()

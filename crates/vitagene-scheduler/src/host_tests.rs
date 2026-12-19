@@ -1997,11 +1997,13 @@ fn host_running_breakpoint_pauses_at_boundary_and_trace_preserves_determinism() 
 fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
     let config = crate::config::desktop_living_config();
     config.validate().expect("desktop living config validates");
-    assert_eq!(config.world.width_cells, 128);
-    assert_eq!(config.world.height_cells, 128);
-    assert_eq!(config.initial_cells, 8);
-    assert_eq!(config.max_cells, 512);
+    assert_eq!(config.world.width_cells, 256);
+    assert_eq!(config.world.height_cells, 256);
+    assert_eq!(config.initial_cells, 12);
+    assert_eq!(config.max_cells, 1024);
     assert!(config.light_cycle.is_some());
+    assert!(config.offspring.mutation_enabled);
+    assert_eq!(config.offspring.mutation_rate_ppm, 20_000);
 
     let mut sim = crate::desktop_living_simulation().expect("living simulation builds");
     // 700 base ticks at 60 Hz == 11.67 s: the startup must still have a live,
@@ -2015,5 +2017,9 @@ fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
     assert!(
         summary.births > 0,
         "living world never divided: {summary:?}"
+    );
+    assert!(
+        summary.genomes > 1,
+        "mutations should intern multiple genomes: {summary:?}"
     );
 }

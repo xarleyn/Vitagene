@@ -19,7 +19,7 @@ use vitagene_protocol::sim::{
 use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use crate::demo_world::{DemoWorld, WORLD_BOUNDS};
-use crate::sim_bridge::{PendingFlags, QueryReply};
+use crate::sim_bridge::{BridgeConfig, PendingFlags, QueryReply};
 use vitagene_render::{
     CellColorMode, CellLifecycleStatus, FieldRange, FieldScale, RenderFieldLayer, ViewSize,
     WorldRect, contains_role_class_label, genome_palette_slot,
@@ -1171,12 +1171,12 @@ fn field_overlay_hud_reports_unavailable_and_limits_metadata_layers() {
     let frame = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
     let empty_snapshot = WorldSnapshot::new(0);
 
-    // Current SimFrameV1 v1 has no field tiles: honest Unavailable, no pixels.
+    // Current SimFrameV1 v1 has no field tiles: honest Unavailable, no pixels
+    // while the live GetField v2 reply is pending/absent.
     let empty = VitageneDesktop::field_overlay_hud(Some(&frame), Some(&empty_snapshot));
     assert!(!empty.available);
     assert!(empty.legends.is_empty());
-    assert!(empty.status.contains("field_tiles is empty"));
-    assert!(empty.status.contains("GetField host execution deferred"));
+    assert!(empty.status.contains("GetField"));
     assert!(empty.source_note.contains("metadata") || empty.source_note.contains("zero"));
 
     // Tiles present without metadata are still unavailable (no fabricated range/units).
@@ -1856,6 +1856,154 @@ fn modal_backdrop_click_outside_dismisses_and_inside_stays_open() {
     window.update(|view, _, _| assert_eq!(view.ui.overlay, Overlay::None));
 
     close_desktop(&mut app, window);
+}
+
+#[test]
+fn modal_blocks_viewport_scroll_zoom_until_dismissed() {
+    let (mut app, mut window) = open_desktop(2);
+    window.update(|view, _, cx| {
+        set_test_bounds(view);
+        view.ui.open_overlay(Overlay::Settings);
+        cx.notify();
+    });
+    window.draw();
+    let scroll_pos = point(px(400.0), px(300.0));
+    let delta = point(px(0.0), px(-120.0));
+
+    let zoom_before = window.update(|view, _, _| view.shared.borrow().camera.zoom());
+    window.simulate_scroll(scroll_pos, delta);
+    window.draw();
+    let zoom_with_modal = window.update(|view, _, _| view.shared.borrow().camera.zoom());
+    assert!(
+        (zoom_with_modal - zoom_before).abs() < 1e-6,
+        "modal must block viewport zoom (before {zoom_before}, after {zoom_with_modal})"
+    );
+
+    // Same position after closing the modal zooms the world (proves the
+    // scroll path itself is live and the guard is what suppressed it).
+    window.update(|view, _, cx| {
+        view.close_overlay(cx);
+    });
+    window.draw();
+    window.simulate_scroll(scroll_pos, delta);
+    window.draw();
+    let zoom_after = window.update(|view, _, _| view.shared.borrow().camera.zoom());
+    assert!(
+        (zoom_after - zoom_with_modal).abs() > 1e-4,
+        "viewport should zoom once modal is closed (before {zoom_with_modal}, after {zoom_after})"
+    );
+
+    close_desktop(&mut app, window);
+}
+
+#[test]
+fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
+    let dir = std::env::temp_dir().join(format!("vitagene-field-layer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp repo dir");
+    let bridge = SimBridge::spawn_living_scenario_with_config(BridgeConfig {
+        repository_path: Some(dir.clone()),
+        ..BridgeConfig::default()
+    })
+    .expect("living bridge spawns");
+
+    let mut initial = None;
+    for _ in 0..400 {
+        if let Some(delivery) = bridge.poll_frame() {
+            initial = Some(delivery.frame);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let frame = initial.expect("initial living frame");
+    let snapshot = SnapshotRefV1 {
+        world_epoch: frame.world_epoch,
+        branch_id: frame.branch_id,
+        tick: frame.tick,
+        revision: frame.revision,
+        snapshot_token: None,
+    };
+    let last_chunk = DESKTOP_LIVING_WORLD_CELLS.div_ceil(64).saturating_sub(1) as i32;
+    let req_light = bridge
+        .v2_query_field(
+            snapshot.clone(),
+            0,
+            0,
+            0,
+            0,
+            last_chunk,
+            last_chunk,
+            FIELD_QUERY_PAGE_LIMIT,
+            None,
+        )
+        .expect("enqueue GetField light");
+    let req_nutrients = bridge
+        .v2_query_field(
+            snapshot,
+            1,
+            0,
+            0,
+            0,
+            last_chunk,
+            last_chunk,
+            FIELD_QUERY_PAGE_LIMIT,
+            None,
+        )
+        .expect("enqueue GetField nutrients");
+
+    let mut collected: Vec<V2Reply> = Vec::new();
+    for _ in 0..800 {
+        collected.extend(bridge.take_v2_results());
+        let have_both = [req_light, req_nutrients]
+            .iter()
+            .all(|id| collected.iter().any(|reply| reply.request_id == *id));
+        if have_both {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    for (request_id, field_id) in [(req_light, 0u16), (req_nutrients, 1u16)] {
+        let reply = collected
+            .iter()
+            .find(|reply| reply.request_id == request_id)
+            .expect("field reply correlated");
+        let result = match &reply.result {
+            Ok(V2BridgeResult::FieldTiles(result)) => (**result).clone(),
+            other => panic!("unexpected GetField reply: {other:?}"),
+        };
+        assert_eq!(result.field_id, field_id);
+        assert_eq!(result.tiles.len(), 16, "256x256 world = 4x4 64px tiles");
+        assert!(!result.catalog.is_empty(), "field catalog attached");
+        assert!(
+            result
+                .catalog
+                .iter()
+                .any(|entry| entry.field_id == field_id),
+            "catalog contains requested layer"
+        );
+        let layer = render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS)
+            .expect("tiles convert to render layer");
+        assert_eq!(layer.width, 256);
+        assert_eq!(layer.height, 256);
+        assert_eq!(layer.values.len(), 256 * 256);
+        assert_eq!(layer.field_id, field_id);
+        assert_eq!(layer.tick, frame.tick);
+        let plan = build_field_overlays_from_render_layers(&[layer], frame.tick, 2);
+        assert!(
+            plan.has_active(),
+            "heatmap plan active for field {field_id}"
+        );
+        assert_eq!(plan.active[0].legend.field_id, field_id);
+        assert_eq!(
+            plan.active[0].rgba.len(),
+            256 * 256 * 4,
+            "CPU RGBA8 heatmap generated"
+        );
+    }
+
+    drop(bridge);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

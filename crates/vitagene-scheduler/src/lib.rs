@@ -73,9 +73,11 @@ pub use config::{
     DEFAULT_MOVE_MAX_DISTANCE_RAW, DEFAULT_MOVE_PER_UNIT_COST_RAW, DEFAULT_NUTRIENTS_RAW,
     DEFAULT_PARTNER_SEARCH_RADIUS_RAW, DEFAULT_ROTATE_COST_RAW, DEFAULT_SPACING_RAW,
     DEFAULT_THRUST_BASE_COST_RAW, DEFAULT_THRUST_MAX_FORCE_RAW, DEFAULT_THRUST_PER_FORCE_COST_RAW,
-    DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW,
-    LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient, MechanicsConfig, NUTRIENT_PATCH_STREAM,
-    NutrientPatchPattern, SimConfig, SimConfigError, light_gradient_raw_at, nutrient_patch_centers,
+    DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, DESKTOP_LIVING_INITIAL_CELLS,
+    DESKTOP_LIVING_MAX_CELLS, DESKTOP_LIVING_MUTATION_RATE_PPM, DESKTOP_LIVING_WORLD_CELLS,
+    EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient,
+    MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern, SimConfig, SimConfigError,
+    light_gradient_raw_at, nutrient_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;

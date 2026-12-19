@@ -1909,8 +1909,9 @@ impl VitageneDesktop {
         };
         let mut card = div()
             .id("ai-activity-overlay")
-            .w(px(1240.0))
-            .max_h(px(820.0))
+            .w(relative(0.92))
+            .max_w(px(1480.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()

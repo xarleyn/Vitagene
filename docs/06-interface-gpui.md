@@ -476,12 +476,17 @@ overlay (VIT-73: read-only track агентских действий/interventio
 metadata, approval inbox с пересчётом content hash и trusted approve,
 policy-гранты и двухшаговый pause/revoke действий агента, честный локальный
 статус без fake online). Desktop стартует на «живом» preset
-`desktop_living` (`desktop_living_config`: 128×128, периодический свет,
-8 основателей, cap 512 клеток), который держит развивающуюся популяцию
-минуты, а не короткий дефолтный bloom; модалки закрываются кликом по
-затемнённому backdrop вне карточки (клики внутри карточки защищены от
-всплытия). Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO,
-durable полная история Division/Death и MCP/remote транспорт.
+`desktop_living` (`desktop_living_config`: 256×256, периодический свет,
+12 основателей, мутации 2%/деление, cap 1024 клетки), который держит
+много поколений и эволюцию минуты, а не короткий дефолтный bloom; полевые
+слои (`Light/Sun`, `Nutrients`, `Temperature`, `Toxins`, `Oxygen`,
+`Carbon Dioxide`, `Signal`) запрашиваются через `GetField` v2.1 и рисуются
+CPU `RenderImage` heatmap (1–2 слоя, переключатель в Inspector → Field
+Overlays, throttle 30 тиков при Running, stale-легенды честные); модалки
+закрываются кликом по затемнённому backdrop вне карточки (клики внутри
+карточки защищены от всплытия), а скролл/pinch под модалкой не зумит мир.
+Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO, durable
+полная история Division/Death и MCP/remote транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с

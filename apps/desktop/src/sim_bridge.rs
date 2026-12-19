@@ -53,8 +53,9 @@ use vitagene_protocol::sim_v2::{
     SimV2ReplyBodyV1, SimV2Request, SimV2RequestPayloadV1, SkillRefV1,
 };
 use vitagene_protocol::sim_v2_queries::{
-    AnalyticsViewV1, BranchesViewV1, GetAnalyticsQueryV1, GetBranchesQueryV1, GetLineageQueryV1,
-    GetMilestonesQueryV1, GetOrganismQueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
+    AnalyticsViewV1, BranchesViewV1, FieldTileRangeV1, FieldTilesResultV1, GetAnalyticsQueryV1,
+    GetBranchesQueryV1, GetFieldQueryV1, GetLineageQueryV1, GetMilestonesQueryV1,
+    GetOrganismQueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
     SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage,
     SimV2QueryPayloadV1, SimV2QueryReply, SimV2QueryReplyBodyV1, SimV2QueryRequest,
     SimV2QueryResultV1,
@@ -665,6 +666,7 @@ pub enum V2BridgeResult {
     Lineage(Box<LineageViewV1>),
     Branches(Box<BranchesViewV1>),
     Organism(Box<OrganismViewV1>),
+    FieldTiles(Box<FieldTilesResultV1>),
     /// Raw validated v2.1 query reply for result variants without a dedicated
     /// bridge projection (or an empty successful body).
     V2Query(Box<SimV2QueryReply>),
@@ -1683,6 +1685,9 @@ impl SchedulerBackend {
                     }
                     SimV2QueryResultV1::Organism(view) => {
                         Ok(V2BridgeResult::Organism(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::FieldTiles(view) => {
+                        Ok(V2BridgeResult::FieldTiles(Box::new((**view).clone())))
                     }
                     _ => Ok(V2BridgeResult::V2Query(Box::new(reply))),
                 },
@@ -4361,6 +4366,35 @@ impl SimBridge {
                 page: PageRequestV1 { limit, cursor },
             },
         )))
+    }
+
+    /// `GetField` (0x4002): paginated 64x64 field tiles + catalog metadata
+    /// for one field/layer range (desktop overlay layers: Light, Nutrients...).
+    #[allow(clippy::too_many_arguments)]
+    pub fn v2_query_field(
+        &self,
+        snapshot: SnapshotRefV1,
+        field_id: u16,
+        layer: u16,
+        min_chunk_x: i32,
+        min_chunk_y: i32,
+        max_chunk_x: i32,
+        max_chunk_y: i32,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+            snapshot,
+            range: FieldTileRangeV1 {
+                field_id,
+                layer,
+                min_chunk_x,
+                min_chunk_y,
+                max_chunk_x,
+                max_chunk_y,
+            },
+            page: PageRequestV1 { limit, cursor },
+        })))
     }
 
     fn send_world_diagnostics(&self, op: WorldDiagnosticsOp) -> Result<u128, V2BridgeError> {

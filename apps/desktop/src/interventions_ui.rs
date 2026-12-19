@@ -434,6 +434,11 @@ impl VitageneDesktop {
     }
 
     pub(super) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.field_layers.has_pending(reply.request_id) {
+            self.handle_field_layer_reply(reply);
+            self.poll_requested = true;
+            return;
+        }
         if self.ai_activity.is_pending(reply.request_id) {
             self.ai_activity_on_reply(reply, now);
             self.poll_requested = true;
@@ -2012,8 +2017,9 @@ impl VitageneDesktop {
 
         let card = div()
             .id("interventions-overlay")
-            .w(px(1120.0))
-            .max_h(px(780.0))
+            .w(relative(0.92))
+            .max_w(px(1380.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()

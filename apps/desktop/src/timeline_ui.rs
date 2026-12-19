@@ -1852,8 +1852,9 @@ impl VitageneDesktop {
         };
         let card = div()
             .id("timeline-overlay")
-            .w(px(1180.0))
-            .max_h(px(800.0))
+            .w(relative(0.92))
+            .max_w(px(1420.0))
+            .max_h(px(920.0))
             .flex()
             .flex_col()
             .gap_2()
