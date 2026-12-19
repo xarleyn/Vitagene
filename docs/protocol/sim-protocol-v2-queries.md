@@ -471,28 +471,30 @@ hit_count: u32
 ## 6. Соответствие «экран/инструмент → query → статус»
 
 Статусы: **DTO определён** — типизированные запрос/результат и кодек есть в
-`vitagene-protocol::sim_v2_queries`; **исполнение хостом отложено** — сборка
-ответа из состояния ядра, подписки и UI-панели относятся к следующей волне
-(сейчас UI обязан показывать `Unavailable`, а не реконструировать данные).
+`vitagene-protocol::sim_v2_queries`; **host execution реализован в SimHost**
+(VIT-81: `request_v2_query`/`request_v2_query_message`/`request_v2_query_bytes`)
+— сборка ответа из committed-состояния ядра/аналитики/линии; UI-панели
+подключаются отдельными задачами и обязаны показывать `Unavailable`/честные
+пропуски там, где данных нет.
 **Не определён в этой волне** — отдельного запроса/DTO нет, панель остаётся
 `Unavailable`.
 
 | Экран / инструмент | Query / DTO | Статус |
 | --- | --- | --- |
-| Inspector клетки → вкладка VM (регистры, память, флаги, IP, fuel, faults, эпигеном, активный ген, состояния генов) | `GetCellVm` (`0x4001`) → `CellVmViewV1` | DTO определён; исполнение хостом отложено |
+| Inspector клетки → вкладка VM (регистры, память, флаги, IP, fuel, faults, эпигеном, активный ген, состояния генов) | `GetCellVm` (`0x4001`) → `CellVmViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
 | Inspector клетки → Sensors (Observer / Cell Perspective) | отдельный `Sensors` query/DTO | Не определён в этой волне; `Unavailable` (см. [13-debugger-contract.md, §13.7](../13-debugger-contract.md)) |
 | Inspector клетки → Action Inspector / `ActionResolution` | отдельный запрос результатов/причин/резервов намерений | Не определён в этой волне; `Unavailable` (см. [13-debugger-contract.md, §13.8](../13-debugger-contract.md)) |
-| Viewport → слои полей (значения тайлов + метаданные `units/range/scale/derived/opacity/tick/catalog`) | `GetField` (`0x4002`) → `FieldTilesResultV1` | DTO определён; исполнение хостом отложено; кадры v1 `SimFrameV1` не изменены |
-| Organism Inspector | `GetOrganism` (`0x4003`) → `OrganismViewV1` | DTO определён; исполнение хостом отложено |
-| Lineage Explorer (DAG и типизированные события, HGT отдельно) | `GetLineage` (`0x4004`) → `LineageViewV1` | DTO определён; исполнение хостом отложено |
-| Timeline / Analytics (графики, единицы, окно, пропуски) | `GetAnalytics` (`0x4005`) → `AnalyticsViewV1` | DTO определён; исполнение хостом отложено |
-| Milestones / Flywheel (события + canonical `DetectorState`) | `GetMilestones` (`0x4006`) → `MilestonesResultV1` / `DetectorStateV1` | DTO определён; исполнение хостом отложено |
-| World Browser / метаданные мира и веток | `GetBranches` (`0x4007`) → `BranchesViewV1` | DTO определён; исполнение хостом отложено; `.vgs` staged import — вне этой волны |
-| Debugger / трасса (поля, которых нет в `TraceEntryV1`) | `GetTraceV2` (`0x4008`) → `TracePageV2` / `TraceEntryV2` | DTO определён; исполнение хостом отложено; существующие v1 `SubscribeTrace`/`GetTrace` не изменены |
+| Viewport → слои полей (значения тайлов + метаданные `units/range/scale/derived/opacity/tick/catalog`) | `GetField` (`0x4002`) → `FieldTilesResultV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; кадры v1 `SimFrameV1` не изменены |
+| Organism Inspector | `GetOrganism` (`0x4003`) → `OrganismViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
+| Lineage Explorer (DAG и типизированные события, HGT отдельно) | `GetLineage` (`0x4004`) → `LineageViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
+| Timeline / Analytics (графики, единицы, окно, пропуски) | `GetAnalytics` (`0x4005`) → `AnalyticsViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
+| Milestones / Flywheel (события + canonical `DetectorState`) | `GetMilestones` (`0x4006`) → `MilestonesResultV1` / `DetectorStateV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
+| World Browser / метаданные мира и веток | `GetBranches` (`0x4007`) → `BranchesViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; `.vgs` staged import — вне этой волны |
+| Debugger / трасса (поля, которых нет в `TraceEntryV1`) | `GetTraceV2` (`0x4008`) → `TracePageV2` / `TraceEntryV2` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; существующие v1 `SubscribeTrace`/`GetTrace` не изменены |
 | Debugger / трасса v1 (уже доступные поля) | v1 `SubscribeTrace`/`UnsubscribeTrace`/`GetTrace` (`0x000B`/`0x000C`/`0x100A`) | Работает в v1 без изменений |
 | Genome Lab / Editor / Compare / Sandbox | v1 `GetGenome`/`DisassembleGenome`; `InstructionDescriptor`, валидация/apply/сравнение/песочница | Вне этой волны (без изменений v1) |
 | Верхняя полоса, статус, скорость, команды | v1 `GetWorldSummary`/`GetCapabilities`/`Play`/`Pause`/`Step`/`CancelStep`/`SetSpeed` | Без изменений v1 |
-| Будущие интервенции | v2.0 `sim_v2` (`0x3001..=0x3003`) | DTO/кодек v2.0 без изменений; исполнение хостом отложено |
+| Будущие интервенции | v2.0 `sim_v2` (`0x3001..=0x3003`) | DTO/кодек v2.0 без изменений; host core исполнен (VIT-65: policy/approval/idempotency/checkpoints/provenance), desktop UI-поток — VIT-65 follow-up |
 | Игровые режимы (Genesis, God Mode, Evolution Lab, Survival, Arena, Directed Evolution, Ecosystem, Observer, Multiverse) | read-only наблюдение через запросы выше; режим — политика сессии/UI, не правило мира | DTO определены; исполнение хостом и UI-режимы отложены ([16-game-modes-and-scenarios.md](../16-game-modes-and-scenarios.md)) |
 
 ## 7. Каноническое кодирование и порядок
@@ -611,25 +613,38 @@ limit }`; никакие длинные поля не читаются/не ал
 - v1- и v2.0-тесты, фикстуры и исходники не изменены (`sim_v2.rs` не
   редактировался, `TraceEntryV1` остался прежним).
 
+**Реализовано хостом (VIT-81, `vitagene-scheduler`):**
+
+- additive API `SimHost::request_v2_query` / `request_v2_query_message` /
+  `request_v2_query_bytes` (отдельно от v1 `request` и v2 interventions
+  `request_v2`); все 8 запросов строятся из committed-состояния ядра;
+- `GetCellVm` из `VmState`+genome store (`stop_reason=None`, т.к. не хранится);
+  `GetField` из реальных буферов 7 каналов (64×64 чанки, metadata/range/units);
+  `GetOrganism` — component-derived; `GetLineage` из `LineageGraph` +
+  session-scoped host Division/Death capture; `GetAnalytics` — `MetricRow` time
+  series + latest field totals; `GetMilestones` + canonical `DetectorStateV1`
+  детерминированным replay `DetectorConfig`; `GetBranches`/world metadata +
+  repository branches; `GetTraceV2` ring из расширенного VIT-44 capture
+  (`ip_after`, `budget_before/after`, полный `ActionIntentPayloadV1`,
+  `promoter_reason`, `hit_count`), v1 trace не изменён;
+- limits/pagination/cursors/staleness: `Busy`, `InvalidState`, `NotFound`,
+  `StaleEpoch`, `StaleSnapshot`, `RevisionConflict`, `RequestIdConflict`,
+  `InvalidPayload`; read-only запросы не мутируют состояние.
+
 **Отложено (следующая волна; не протокол):**
 
-- исполнение запросов хостом в `vitagene-scheduler`/`SimHost`/`SimBridge`:
-  сборка `CellVmViewV1`, field metadata/tiles, organism-компонент, lineage
-  DAG/events, analytics/milestones/`DetectorState`, branches/world metadata и
-  trace-v2 записей из состояния ядра и аналитики; привязка `snapshot_token`,
-  cursor-ов и проверка stale epoch/revision/snapshot; кэширование/бюджеты
-  времени ответа;
-- кольцевой буфер/trace-v2 подписка и наполнение `ip_after`, `budget_*`,
-  полного `ActionIntent`, `promoter_reason`, `hit_count` в планировщике/GeneVM;
+- UI-панели Inspector/Debugger/Lineage/Analytics/Field/World Browser,
+  переключение с `Unavailable` на новые DTO, визуализация field layers/
+  timeline; desktop `SimBridge`-транспорт для v2 query-запросов;
 - отдельные запросы `Sensors` (Observer/Cell Perspective) и
   `ActionResolution` (успех/причина/резервы намерений), tidy/внутренние
   resource-запросы клетки;
-- UI-панели Inspector/Debugger/Lineage/Analytics/Field/World Browser,
-  переключение с `Unavailable` на новые DTO, визуализация field layers/
-  timeline; read-only MCP-адаптер; удалённый транспорт/аутентификация;
-- любые изменения интервенций v2.0, песочница, редактор генома/apply/compare,
-  staged `.vgs` import и сохранение производных DTO в checkpoint/`state_hash`
-  (не планируется по дизайну).
+- честные пробелы данных: `stop_reason` (не хранится в `VmState`), исторические
+  field totals в analytics, pre-host/restored Division/Death в lineage,
+  untracked multicellular/new-lineage детекторы;
+- read-only MCP-адаптер; удалённый транспорт/аутентификация; staged `.vgs`
+  import и сохранение производных DTO в checkpoint/`state_hash` (не планируется
+  по дизайну).
 
 Проверка:
 
