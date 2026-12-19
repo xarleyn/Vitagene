@@ -1,9 +1,9 @@
 # Протокол Simulation Gateway v2.1/v2.2: read-only queries и производные DTO
 
-- **Статус:** принятая спецификация аддитивных раундов v2.1 и v2.2 (DTO/кодек
-  реализованы в `vitagene-protocol::sim_v2_queries`; исполнение v2.1-запросов
-  хостом реализовано в VIT-81/VIT-83, v2.2-запросов рейтингов — в VIT-140,
-  см. §10)
+- **Статус:** принятая спецификация аддитивных раундов v2.1, v2.2 и v2.3
+  (DTO/кодек реализованы в `vitagene-protocol::sim_v2_queries`; исполнение
+  v2.1-запросов хостом реализовано в VIT-81/VIT-83, v2.2-запросов рейтингов —
+  в VIT-140, v2.3-запроса `GetEnergyLedger` — в VIT-29, см. §10)
 - **Связанные документы:**
   [sim-protocol-v1.md](sim-protocol-v1.md),
   [sim-protocol-v2-extensions.md](sim-protocol-v2-extensions.md),
@@ -47,6 +47,12 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
   входят в `WorldSnapshot`, `ManifestV1`, `state_hash`, `ObjectKind`,
   checkpoint-ы, replay-журнал или `.vgo`/`.vgs` (как `SimFrameV1`), не
   меняют правила мира и не дают UI управлять миром напрямую.
+- **v2.3-расширение Energy ledger (VIT-29, ADR-0023):** аддитивный
+  read-only запрос `GetEnergyLedger` (`0x400E`) и результат `EnergyLedger`
+  (`0x500E`) используют отдельный protocol minor `3` (`ENERGY_LEDGER_MINOR`).
+  Они не меняют байты, версии и golden-фикстуры v1/v2.0/v2.1/v2.2; DTO
+  строятся из авторитетного `BalanceAudit` и `SimCounters` committed-тика,
+  не входят в `state_hash`/снапшоты и не потребляют RNG/`revision`.
 - **v2.2-расширение рейтингов (VIT-140, ADR-0021):** аддитивные запросы
   `GetCellScorecard` (`0x400B`), `GetGenomeLeaderboard` (`0x400C`),
   `GetGenomeScorecard` (`0x400D`) и результаты `0x500B..=0x500D` используют
@@ -61,7 +67,9 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | Версия | Значение |
 | --- | --- |
 | `SIM_V2_QUERY_PROTOCOL_MAJOR` | `2` |
-| `SIM_V2_QUERY_PROTOCOL_MINOR` | `1` |
+| `SIM_V2_QUERY_PROTOCOL_MINOR` | `1` (v2.1 queries) |
+| `LEADERBOARD_MINOR` | `2` (v2.2 ranking queries) |
+| `ENERGY_LEDGER_MINOR` | `3` (v2.3 energy ledger query) |
 | `SIM_V2_QUERY_MESSAGE_SCHEMA_VERSION` | `1` |
 | `SIM_V2_QUERY_DETECTOR_STATE_SCHEMA_VERSION` | `1` |
 
@@ -90,7 +98,8 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryId` | `0x400B` | `GetCellScorecard` | VIT-140 (minor 2) |
 | `SimV2QueryId` | `0x400C` | `GetGenomeLeaderboard` | VIT-140 (minor 2) |
 | `SimV2QueryId` | `0x400D` | `GetGenomeScorecard` | VIT-140 (minor 2) |
-| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500E..=0x5FFF` |
+| `SimV2QueryId` | `0x400E` | `GetEnergyLedger` | VIT-29 (minor 3) |
+| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500F..=0x5FFF` |
 | `SimV2QueryResultType` | `0x5002` | `FieldTiles` | |
 | `SimV2QueryResultType` | `0x5003` | `Organism` | |
 | `SimV2QueryResultType` | `0x5004` | `Lineage` | |
@@ -103,6 +112,7 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryResultType` | `0x500B` | `CellScorecard` | VIT-140 (minor 2) |
 | `SimV2QueryResultType` | `0x500C` | `GenomeLeaderboard` | VIT-140 (minor 2) |
 | `SimV2QueryResultType` | `0x500D` | `GenomeScorecard` | VIT-140 (minor 2) |
+| `SimV2QueryResultType` | `0x500E` | `EnergyLedger` | VIT-29 (minor 3) |
 
 Диапазоны `0x4001..=0x4FFF` (queries) и `0x5001..=0x5FFF` (results) не
 пересекаются с v1 (`CommandId 0x0001..=0x0FFF`, `QueryId 0x1001..=0x1FFF`,
@@ -116,15 +126,17 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 `GetAnalytics→Analytics`, `GetMilestones→Milestones`, `GetBranches→Branches`,
 `GetTraceV2→TraceV2`, `GetPhenotype→Phenotype`,
 `GetPhenotypeTable→PhenotypeTable`, `GetCellScorecard→CellScorecard`,
-`GetGenomeLeaderboard→GenomeLeaderboard`, `GetGenomeScorecard→GenomeScorecard`.
+`GetGenomeLeaderboard→GenomeLeaderboard`, `GetGenomeScorecard→GenomeScorecard`,
+`GetEnergyLedger→EnergyLedger`.
 Аддитивные ID `0x4009/0x400A` и `0x5009/0x500A` закреплены за визуальным
 фенотипом (VIT-83), `0x400B..=0x400D`/`0x500B..=0x500D` — за рейтингами
-(VIT-140); прежние
+(VIT-140), `0x400E`/`0x500E` — за energy ledger (VIT-29); прежние
 `SIM_V2_QUERY_ID_V1_END=0x4008`/`SIM_V2_QUERY_RESULT_ID_V1_END=0x5008`
-сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400D` и
-`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500D`. `SimV2QueryId::protocol_minor()`
-равен `1` для `0x4001..=0x400A` и `2` (`LEADERBOARD_MINOR`) для
-`0x400B..=0x400D`; конверт запроса обязан нести именно этот minor.
+сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400E` и
+`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500E`. `SimV2QueryId::protocol_minor()`
+равен `1` для `0x4001..=0x400A`, `2` (`LEADERBOARD_MINOR`) для
+`0x400B..=0x400D` и `3` (`ENERGY_LEDGER_MINOR`) для `0x400E`; конверт запроса
+обязан нести именно этот minor.
 
 ### 2.2. Семантические enum-реестры (permanent `u16`, теги в wire)
 
@@ -173,7 +185,7 @@ body                  // SimV2QueryRequest | SimV2QueryReply
 
 ```text
 protocol_major: u16 = 2
-protocol_minor: u16   // 1 для SimV2QueryId 0x4001..=0x400A; 2 (LEADERBOARD_MINOR) для 0x400B..=0x400D
+protocol_minor: u16   // 1 для 0x4001..=0x400A; 2 (LEADERBOARD_MINOR) для 0x400B..=0x400D; 3 (ENERGY_LEDGER_MINOR) для 0x400E
 request_id: u128
 session_id: u128
 world_id: [u8; 16]
@@ -243,6 +255,7 @@ body
 | `0x400B GetCellScorecard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
 | `0x400C GetGenomeLeaderboard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
 | `0x400D GetGenomeScorecard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
+| `0x400E GetEnergyLedger` | `GetEnergyLedgerQueryV1` | — (только `snapshot`; minor 3) |
 
 `LeaderboardQueryV1` (VIT-140, после `snapshot`): `group: u8` (`RankingGroup`),
 `life: u8` (`LifeFilter`), `cell_id: option<u64>`,
@@ -681,6 +694,44 @@ total_ticks`, запрет `lifespan_ticks=Some` при `dead=0`, коррект
   просканированных записей) и `MAX_LEADERBOARD_SCAN` (превышение —
   `QuotaExceeded`).
 
+### 5.11. `EnergyLedgerViewV1` (`0x500E EnergyLedger`, ответ на `GetEnergyLedger`, VIT-29)
+
+Поля в порядке wire-кодирования: `snapshot: SnapshotRefV1`,
+`live_cells: u32`; затем плотный список `matter_by_resource`: `u32 count = 6`
++ `EnergyLedgerResourceV1 { resource_id: u8, raw_q: i64 }` (строго
+`resource_id = 0..=5` в порядке N, F, B, M, D, X); далее поля материального
+аудита `matter_cells_raw: i64`, `matter_fields_raw: i64`,
+`matter_organic_raw: i64`, `matter_detritus_pool_raw: i64`,
+`matter_total_raw: i64`, `matter_initial_raw: i64`,
+`external_matter_input_raw: i64`, `matter_decay_sink_raw: i64`,
+`matter_residual_raw: i64`; поля энергетического аудита
+`cell_free_energy_raw: i64`, `potential_raw: i64`, `energy_pool_raw: i64`,
+`initial_energy_pool_raw: i64`, `external_energy_input_raw: i64`,
+`heat_raw: i64`, `energy_residual_raw: i64`, `balanced: bool`; затем
+`spend_by_category`: `u32 count ≤ 32` + `EnergyLedgerCostEntryV1 { category:
+SimV2EnergyCostCategory (u16), spent_raw: i64 ≥ 0 }`.
+
+Единицы: matter `raw_q` — `q` (`1q = 65536 raw`), energy/heat/spend —
+raw Q16.16 (`1E = 65536 raw`, `1u = 256 raw`). `balanced` обязан совпадать с
+`matter_residual_raw == 0 && energy_residual_raw == 0`. `spend_by_category`
+содержит только ненулевые категории, строго возрастает по `category.as_u16()`
+(стабильные ID `SimV2EnergyCostCategory`: 1 `VmFuel`, 2 `Replication`,
+3 `Division`, 4 `Maintenance`, 5 `Move`, 6 `Rotate`, 7 `Thrust`, 8 `Attach`,
+9 `Transfer`, 10 `Emit`, 11 `Repair`, 12 `Hgt`, 13 `BondUpkeep`,
+14 `Transmission`, 15 `TransmissionMaintenance`, 16 `Plasticity`,
+17 `Puncture`, 18 `Digest`, 19 `Reinforce`, 20 `ToxinExcretion`,
+21 `Fidelity`, 22 `Conjugation`, 23 `EpigenomeInheritance`,
+24 `EnvelopeBuild`, 25 `EnvelopeMaint`, 26 `EnvelopeRepair`,
+27 `PigmentMaint`, 28 `PhysicsHeat`). `PhysicsHeat` — диагностический
+счётчик физики и не входит в химический баланс `energy_residual_raw`.
+
+Семантика хоста: запрос исполняется из committed `Simulation::audit()` и
+`Simulation::counters()` без мутации мира/RNG/`revision`/`state_hash`;
+`stop`/ошибки не меняют состояние, stale snapshot →
+`StaleSnapshot`/`StaleEpoch`, `query_work_budget` расходуется на `live_cells + 1`.
+Отсутствующие/неприменимые данные не выдумываются: DTO отражает ровно то, что
+есть в авторитетном аудите; категории с нулевым расходом опускаются.
+
 ## 6. Соответствие «экран/инструмент → query → статус»
 
 Статусы: **DTO определён** — типизированные запрос/результат и кодек есть в
@@ -709,6 +760,7 @@ total_ticks`, запрет `lifespan_ticks=Some` при `dead=0`, коррект
 | Scorecard клетки (жизнь, агрегаты, метрики, Pareto, portrait) | `GetCellScorecard` (`0x400B`) → `LeaderboardPageV1` (1 строка) | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
 | Рейтинг геномов/линий/клеток с фильтрами и пагинацией | `GetGenomeLeaderboard` (`0x400C`) → `LeaderboardPageV1` | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
 | Scorecard генома/линии | `GetGenomeScorecard` (`0x400D`) → `LeaderboardPageV1` (1 строка) | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
+| Energy Debugger / энергетический ledger и разбивка расходов | `GetEnergyLedger` (`0x400E`) → `EnergyLedgerViewV1` | DTO определён и исполнен хостом (VIT-29/ADR-0023, protocol minor 3); UI-панель — следующий шаг |
 | Debugger / трасса v1 (уже доступные поля) | v1 `SubscribeTrace`/`UnsubscribeTrace`/`GetTrace` (`0x000B`/`0x000C`/`0x100A`) | Работает в v1 без изменений |
 | Genome Lab / Editor / Compare / Sandbox | v1 `GetGenome`/`DisassembleGenome`; `InstructionDescriptor`, валидация/apply/сравнение/песочница | Вне этой волны (без изменений v1) |
 | Верхняя полоса, статус, скорость, команды | v1 `GetWorldSummary`/`GetCapabilities`/`Play`/`Pause`/`Step`/`CancelStep`/`SetSpeed` | Без изменений v1 |
@@ -742,7 +794,8 @@ total_ticks`, запрет `lifespan_ticks=Some` при `dead=0`, коррект
   - `trace.entries` — `sequence`;
   - `trace.register_deltas` — `register_index`; `trace.memory_deltas` — `address`;
   - `cell_vm.epigenome` — фиксированная длина, неиспользуемые биты нулевые;
-  - `leaderboard.rows` — `rank` (строго последовательно `+1`); `leaderboard.previews` — `GenomeRefV1` (строгое возрастание, без дублей; `preview`-индексы ссылаются на тот же геном).
+  - `leaderboard.rows` — `rank` (строго последовательно `+1`); `leaderboard.previews` — `GenomeRefV1` (строгое возрастание, без дублей; `preview`-индексы ссылаются на тот же геном);
+  - `energy_ledger.matter_by_resource` — ровно 6 элементов с `resource_id = 0..=5` по порядку; `energy_ledger.spend_by_category` — `category.as_u16()` (строгое возрастание).
 
 ## 8. Явные лимиты
 
@@ -784,6 +837,9 @@ total_ticks`, запрет `lifespan_ticks=Some` при `dead=0`, коррект
 | `LeaderboardQueryV1` / `ScorecardV1` enum-теги осей/фильтров | значения `RankingGroup`/`LifeFilter`/`RankingMetric` §2.2 (`<`, иначе `InvalidEnumValue`/`InvalidPayload`) |
 | `LeaderboardQueryV1.page.cursor` / `next_cursor` | `option<bytes(1..=512)>`; для лидерборда токен ровно 36 Б (offset `u32` + hash 32) |
 | `LeaderboardPageV1.base_hz` | `u32 > 0` (иначе `InvalidPayload`) |
+| `EnergyLedgerViewV1.matter_by_resource` | ровно 6 записей (`0..=5`, порядок обязателен) |
+| `EnergyLedgerViewV1.spend_by_category` | `≤32` записей; `spent_raw ≥ 0`; строго по `category` |
+| `EnergyLedgerViewV1.balanced` | обязан равняться `residuals == 0` |
 | `SimV2ErrorV1.detail` | `≤512` Б (v1) |
 
 Лимиты — часть контракта: превышение даёт `LengthLimitExceeded { field, actual,
@@ -795,7 +851,7 @@ limit }`; никакие длинные поля не читаются/не ал
 | --- | --- |
 | Неизвестный верхний kind (включая v1 `1..4` и v2.0 `0x0201/0x0202`) | `UnknownMessageKind(raw)` |
 | Иная `schema_version` верхнего кадра (`!= 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.message", version }` |
-| Иные `protocol_major/minor` (`!= 2.1` для `0x4001..=0x400A` или `!= 2.2` для `0x400B..=0x400D`) | `UnsupportedProtocolVersion { major, minor }` |
+| Иные `protocol_major/minor` (`!= 2.1` для `0x4001..=0x400A`, `!= 2.2` для `0x400B..=0x400D` или `!= 2.3` для `0x400E`) | `UnsupportedProtocolVersion { major, minor }` |
 | Неизвестный/зарезервированный/чужой `query_id` или эхо `message_type` | `UnknownMessageType(raw)` |
 | Неизвестный `result_type` в теле ответа | `InvalidEnumValue { name: "SimV2QueryResultType", value }` |
 | Несовпадение типа результата и `query_id`; нарушение инвариантов DTO; неверная связка `status`/`body`; несовпадение `world_epoch`/`branch_id` с `SnapshotRefV1` | `InvalidPayload(detail)` |
@@ -806,6 +862,7 @@ limit }`; никакие длинные поля не читаются/не ал
 | Неподдерживаемая версия `DetectorStateV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.detector_state", version }` |
 | Неподдерживаемая версия `VisualPhenotypeV1` / `PhenotypeTableV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.visual_phenotype" \| "sim_v2_queries.phenotype_table", version }` |
 | Неизвестный тег `PhenotypeTargetV1` | `InvalidEnumValue { name: "PhenotypeTargetTag", value }` |
+| Неизвестный тег `SimV2EnergyCostCategory`; неверное число/порядок ресурсов, `spent_raw<0`, несогласованный `balanced` | `InvalidEnumValue` / `InvalidPayload` |
 | Неизвестный тег `RankingGroup`/`LifeFilter`/`RankingMetric`; невалидная связка `LeaderboardQueryV1`/`LeaderboardPageV1`; испорченный/нулевой/несоответствующий запросу курсор лидерборда; `page.limit > 256` | `InvalidPayload` (для лимита страницы — `LengthLimitExceeded { field: "leaderboard.page", .. }` на валидации DTO) |
 | Превышение `MAX_LEADERBOARD_SCAN` (число записей/групп лидерборда) | доменная `SimV2ErrorV1` `QuotaExceeded` (не retryable); бюджет работы запроса — `QuotaExceeded` (retryable) |
 | Scorecard-цель не найдена/отфильтрована; курсор вне `total` | доменная `NotFound` / `StaleSnapshot` (retryable); устаревший snapshot — `StaleSnapshot`/`StaleEpoch` |
@@ -816,8 +873,14 @@ limit }`; никакие длинные поля не читаются/не ал
 **Реализовано в `vitagene-protocol::sim_v2_queries`:**
 
 - реестры `SimV2QueryMessageKind` (`0x0203/0x0204`), `SimV2QueryId`
-  (`0x4001..=0x400D`), `SimV2QueryResultType` (`0x5001..=0x500D`) и
+  (`0x4001..=0x400E`), `SimV2QueryResultType` (`0x5001..=0x500E`) и
   семантические enum-реестры §2.2; диапазоны не пересекаются с v1 и v2.0;
+  v2.3-запрос/результат `GetEnergyLedger=0x400E`/`EnergyLedger=0x500E`
+  (`ENERGY_LEDGER_MINOR=3`, `SimV2EnergyCostCategory`, `EnergyLedgerViewV1`,
+  `EnergyLedgerResourceV1`, `EnergyLedgerCostEntryV1`) добавлен аддитивно
+  (VIT-29, ADR-0023) и покрыт `tests/energy_ledger_extension.rs` (5 тестов:
+  регистры/minor 3, roundtrip query/reply/message, валидация, malformed/
+  trailing/неизвестная категория); прежние golden v2.1/v2.2 не изменены;
 - `SimV2QueryMessage`, `SimV2QueryRequest`, `SimV2QueryReply`,
   `SimV2QueryReplyBodyV1`, `SimV2QueryResultV1`, 10 запросов/результатов
   v2.1 (`CellVmViewV1`, `FieldTilesResultV1` + `FieldCatalogEntryV1`/
@@ -905,6 +968,11 @@ limit }`; никакие длинные поля не читаются/не ал
 - limits/pagination/cursors/staleness: `Busy`, `InvalidState`, `NotFound`,
   `StaleEpoch`, `StaleSnapshot`, `RevisionConflict`, `RequestIdConflict`,
   `InvalidPayload`, `QuotaExceeded`; read-only запросы не мутируют состояние.
+- VIT-29 (ADR-0023): `GetEnergyLedger` исполняется хостом (`HostCore::query_energy_ledger`)
+  поверх `Simulation::audit()`/`Simulation::counters()`; host-тесты в
+  `vitagene-scheduler` (`vit_29_tests::host_energy_ledger_query_is_read_only_and_matches_conservation_audit`)
+  проверяют read-only поведение, детерминизм, `balanced`, 6 ресурсов, `VmFuel`
+  spend и stale snapshot; v1/v2/v2.1/v2.2 golden не перегенерированы.
 
 **Отложено (следующая волна; не протокол):**
 

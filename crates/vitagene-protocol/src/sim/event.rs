@@ -17,16 +17,18 @@
 //! cell actions, and losses are signalled explicitly (`FrameGap`,
 //! `TraceDropped`) with resynchronization via a full frame/snapshot.
 //!
-//! `EventType::Mutation` (`0x2003`) is a registered but reserved ID in v1;
-//! its payload codec is deferred and decoding it returns
-//! `ProtocolError::UnsupportedMessageType`.
+//! `EventType::Mutation` (`0x2003`) is registered in v1 but its payload
+//! requires the additive `event_schema_version = 2` ([`MutationEventV2`]).
+//! Decoding `Mutation` with the legacy schema version `1` still returns
+//! `ProtocolError::UnsupportedMessageType`, preserving v1 bytes/semantics;
+//! every other event keeps schema version `1` and byte-identical encoding.
 
 use crate::canonical::{Decoder, Encoder, validate_strictly_sorted_by};
 use crate::error::ProtocolError;
 use crate::ids::{BranchId, CheckpointId, WorldId};
 use crate::sim::registry::{
-    EventType, SIM_EVENT_SCHEMA_VERSION_V1, SIM_MAX_DETAIL_BYTES, SIM_MAX_EVENT_BATCH,
-    SimErrorCode, SimState,
+    EventType, SIM_EVENT_SCHEMA_VERSION_V1, SIM_EVENT_SCHEMA_VERSION_V2, SIM_MAX_DETAIL_BYTES,
+    SIM_MAX_EVENT_BATCH, SIM_MAX_MUTATION_EVENT_PARENTS, SimErrorCode, SimState,
 };
 use crate::sim::reply::SimErrorV1;
 use crate::sim::request::{BreakpointId, GenomeRefV1, JobId, SubscriptionId};
@@ -342,11 +344,228 @@ impl FrameGapEventV1 {
     }
 }
 
+/// Kind of a mutation event (`MutationEventV2`, tags mirror the stable
+/// declaration order of `vitagene_lineage::MutationKind::ALL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MutationKindV2 {
+    Founder = 1,
+    Root = 2,
+    Point = 3,
+    Substitution = 4,
+    Insertion = 5,
+    Deletion = 6,
+    DuplicationGene = 7,
+    DuplicationSegment = 8,
+    Inversion = 9,
+    Translocation = 10,
+    Crossover = 11,
+    Regulatory = 12,
+    HorizontalTransfer = 13,
+    GenomeDuplication = 14,
+    UserInjection = 15,
+}
+
+impl MutationKindV2 {
+    /// All mutation kinds in numeric tag order.
+    pub const ALL: [Self; 15] = [
+        Self::Founder,
+        Self::Root,
+        Self::Point,
+        Self::Substitution,
+        Self::Insertion,
+        Self::Deletion,
+        Self::DuplicationGene,
+        Self::DuplicationSegment,
+        Self::Inversion,
+        Self::Translocation,
+        Self::Crossover,
+        Self::Regulatory,
+        Self::HorizontalTransfer,
+        Self::GenomeDuplication,
+        Self::UserInjection,
+    ];
+
+    /// Numeric wire tag (permanent, never reused).
+    pub const fn as_u16(self) -> u16 {
+        self as u16
+    }
+
+    /// Stable name for diagnostics/spec tables.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Founder => "Founder",
+            Self::Root => "Root",
+            Self::Point => "Point",
+            Self::Substitution => "Substitution",
+            Self::Insertion => "Insertion",
+            Self::Deletion => "Deletion",
+            Self::DuplicationGene => "DuplicationGene",
+            Self::DuplicationSegment => "DuplicationSegment",
+            Self::Inversion => "Inversion",
+            Self::Translocation => "Translocation",
+            Self::Crossover => "Crossover",
+            Self::Regulatory => "Regulatory",
+            Self::HorizontalTransfer => "HorizontalTransfer",
+            Self::GenomeDuplication => "GenomeDuplication",
+            Self::UserInjection => "UserInjection",
+        }
+    }
+
+    /// True for origin kinds that must not carry parent genomes.
+    pub const fn is_origin(self) -> bool {
+        matches!(self, Self::Founder | Self::Root | Self::UserInjection)
+    }
+
+    /// Resolve a numeric tag; unknown tags are a typed error.
+    pub fn from_u16(value: u16) -> Result<Self, ProtocolError> {
+        match value {
+            1 => Ok(Self::Founder),
+            2 => Ok(Self::Root),
+            3 => Ok(Self::Point),
+            4 => Ok(Self::Substitution),
+            5 => Ok(Self::Insertion),
+            6 => Ok(Self::Deletion),
+            7 => Ok(Self::DuplicationGene),
+            8 => Ok(Self::DuplicationSegment),
+            9 => Ok(Self::Inversion),
+            10 => Ok(Self::Translocation),
+            11 => Ok(Self::Crossover),
+            12 => Ok(Self::Regulatory),
+            13 => Ok(Self::HorizontalTransfer),
+            14 => Ok(Self::GenomeDuplication),
+            15 => Ok(Self::UserInjection),
+            other => Err(ProtocolError::InvalidEnumValue {
+                name: "MutationKindV2",
+                value: u64::from(other),
+            }),
+        }
+    }
+}
+
+impl std::fmt::Display for MutationKindV2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Additive mutation event payload (`event_schema_version = 2`, `event_type =
+/// 0x2003`). Carries mutation kind, produced genome, vertical/provenance
+/// parent genome references and cell/lineage identity. Observational only:
+/// never persisted, not part of `state_hash`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MutationEventV2 {
+    /// Lineage event id of the committed mutation record.
+    pub lineage_event_id: u64,
+    /// Kind of mutation/provenance event.
+    pub mutation_kind: MutationKindV2,
+    /// Cell in which the change occurred (or that received the genome).
+    pub cell_id: u64,
+    /// Parent cell id when known (for example a division mutation); `None`
+    /// when the lineage record does not identify it.
+    pub parent_cell_id: Option<u64>,
+    /// Produced/interned genome reference.
+    pub genome: GenomeRefV1,
+    /// Parent genome references (canonical strictly ascending, at most
+    /// [`SIM_MAX_MUTATION_EVENT_PARENTS`]).
+    pub parent_genomes: Vec<GenomeRefV1>,
+    /// Lineage identifier supplied by the lineage graph.
+    pub lineage_id: u64,
+    /// Vertical birth depth of the produced genome.
+    pub birth_depth: u32,
+}
+
+impl MutationEventV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.parent_cell_id == Some(self.cell_id) {
+            return Err(ProtocolError::InvalidPayload(
+                "mutation cell cannot be its own parent cell".to_owned(),
+            ));
+        }
+        if self.genome.isa_version == 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "mutation genome isa_version must be non-zero".to_owned(),
+            ));
+        }
+        if self.parent_genomes.len() > SIM_MAX_MUTATION_EVENT_PARENTS {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "mutation.parent_genomes",
+                actual: self.parent_genomes.len() as u64,
+                limit: SIM_MAX_MUTATION_EVENT_PARENTS as u64,
+            });
+        }
+        if self.parent_genomes.iter().any(|g| g.isa_version == 0) {
+            return Err(ProtocolError::InvalidPayload(
+                "mutation parent genome isa_version must be non-zero".to_owned(),
+            ));
+        }
+        if self.mutation_kind.is_origin() && !self.parent_genomes.is_empty() {
+            return Err(ProtocolError::InvalidPayload(
+                "origin mutation kind must not carry parent genomes".to_owned(),
+            ));
+        }
+        validate_strictly_sorted_by(
+            &self.parent_genomes,
+            |genome| genome.clone(),
+            "mutation.parent_genomes",
+        )?;
+        Ok(())
+    }
+
+    fn encode_payload(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.lineage_event_id);
+        enc.write_u16(self.mutation_kind.as_u16());
+        enc.write_u64(self.cell_id);
+        write_option_u64(enc, self.parent_cell_id);
+        self.genome.encode_into(enc);
+        enc.write_count_u32(
+            self.parent_genomes.len(),
+            SIM_MAX_MUTATION_EVENT_PARENTS,
+            "mutation.parent_genomes",
+        )?;
+        for parent in &self.parent_genomes {
+            parent.encode_into(enc);
+        }
+        enc.write_u64(self.lineage_id);
+        enc.write_u32(self.birth_depth);
+        Ok(())
+    }
+
+    fn decode_payload(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let lineage_event_id = dec.read_u64()?;
+        let mutation_kind = MutationKindV2::from_u16(dec.read_u16()?)?;
+        let cell_id = dec.read_u64()?;
+        let parent_cell_id = read_option_u64(dec)?;
+        let genome = GenomeRefV1::decode_from(dec)?;
+        let parent_count =
+            dec.read_count_u32(SIM_MAX_MUTATION_EVENT_PARENTS, "mutation.parent_genomes")?;
+        let mut parent_genomes = Vec::with_capacity(parent_count);
+        for _ in 0..parent_count {
+            parent_genomes.push(GenomeRefV1::decode_from(dec)?);
+        }
+        let lineage_id = dec.read_u64()?;
+        let birth_depth = dec.read_u32()?;
+        let value = Self {
+            lineage_event_id,
+            mutation_kind,
+            cell_id,
+            parent_cell_id,
+            genome,
+            parent_genomes,
+            lineage_id,
+            birth_depth,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Typed event payload; the variant determines `event_type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SimEventPayloadV1 {
     CellBorn(CellBornEventV1),
     CellDied(CellDiedEventV1),
+    Mutation(MutationEventV2),
     BreakpointHit(BreakpointHitEventV1),
     CheckpointStarted(CheckpointStartedEventV1),
     CheckpointCompleted(CheckpointCompletedEventV1),
@@ -362,6 +581,7 @@ impl SimEventPayloadV1 {
         match self {
             Self::CellBorn(_) => EventType::CellBorn,
             Self::CellDied(_) => EventType::CellDied,
+            Self::Mutation(_) => EventType::Mutation,
             Self::BreakpointHit(_) => EventType::BreakpointHit,
             Self::CheckpointStarted(_) => EventType::CheckpointStarted,
             Self::CheckpointCompleted(_) => EventType::CheckpointCompleted,
@@ -380,6 +600,7 @@ impl SimEventPayloadV1 {
                 event.encode_into(enc);
                 Ok(())
             }
+            Self::Mutation(event) => event.encode_payload(enc),
             Self::BreakpointHit(event) => {
                 event.encode_into(enc);
                 Ok(())
@@ -407,9 +628,7 @@ impl SimEventPayloadV1 {
         Ok(match event_type {
             EventType::CellBorn => Self::CellBorn(CellBornEventV1::decode_from(dec)?),
             EventType::CellDied => Self::CellDied(CellDiedEventV1::decode_from(dec)?),
-            EventType::Mutation => {
-                return Err(ProtocolError::UnsupportedMessageType(event_type.as_u16()));
-            }
+            EventType::Mutation => Self::Mutation(MutationEventV2::decode_payload(dec)?),
             EventType::BreakpointHit => {
                 Self::BreakpointHit(BreakpointHitEventV1::decode_from(dec)?)
             }
@@ -468,8 +687,12 @@ impl SimEventV1 {
     }
 
     fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        let schema_version = match &self.payload {
+            SimEventPayloadV1::Mutation(_) => SIM_EVENT_SCHEMA_VERSION_V2,
+            _ => SIM_EVENT_SCHEMA_VERSION_V1,
+        };
         enc.write_u16(self.event_type().as_u16());
-        enc.write_u16(SIM_EVENT_SCHEMA_VERSION_V1);
+        enc.write_u16(schema_version);
         enc.write_raw(self.world_id.as_bytes());
         enc.write_raw(self.branch_id.as_bytes());
         enc.write_u64(self.world_epoch);
@@ -481,16 +704,23 @@ impl SimEventV1 {
     fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
         let event_type_raw = dec.read_u16()?;
         let schema_version = dec.read_u16()?;
-        if schema_version != SIM_EVENT_SCHEMA_VERSION_V1 {
+        let event_type = EventType::from_u16(event_type_raw)
+            .map_err(|_| ProtocolError::UnknownMessageType(event_type_raw))?;
+        if event_type == EventType::Mutation {
+            if schema_version == SIM_EVENT_SCHEMA_VERSION_V1 {
+                return Err(ProtocolError::UnsupportedMessageType(event_type_raw));
+            }
+            if schema_version != SIM_EVENT_SCHEMA_VERSION_V2 {
+                return Err(ProtocolError::UnsupportedMessageSchemaVersion {
+                    message: "sim.event",
+                    version: schema_version,
+                });
+            }
+        } else if schema_version != SIM_EVENT_SCHEMA_VERSION_V1 {
             return Err(ProtocolError::UnsupportedMessageSchemaVersion {
                 message: "sim.event",
                 version: schema_version,
             });
-        }
-        let event_type = EventType::from_u16(event_type_raw)
-            .map_err(|_| ProtocolError::UnknownMessageType(event_type_raw))?;
-        if event_type == EventType::Mutation {
-            return Err(ProtocolError::UnsupportedMessageType(event_type_raw));
         }
         let world_id = read_world_id(dec)?;
         let branch_id = read_branch_id(dec)?;

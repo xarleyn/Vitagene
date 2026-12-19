@@ -121,7 +121,7 @@ trailing bytes отклоняются.
 | --- | --- | --- |
 | `2001` | `CellBorn` | `cell_id:u64`, `parent_cell_id?:u64`, `genome:GenomeRefV1`, `birth_depth:u32`, `x_q16_16:i32`, `y_q16_16:i32` |
 | `2002` | `CellDied` | `cell_id:u64`, `cause_code:u16`, `age_ticks:u64`, `returned_matter_raw:u64` |
-| `2003` | `Mutation` | **резерв**: ID закреплён, payload-кодек в v1 отложен (`UnsupportedMessageType`) |
+| `2003` | `Mutation` | **versioned payload**: schema `1` по-прежнему `UnsupportedMessageType`; с `event_schema_version = 2` — `MutationEventV2` (VIT-29/ADR-0023: `lineage_event_id:u64`, `mutation_kind:u16`, `cell_id:u64`, `parent_cell_id?:u64`, `genome:GenomeRefV1`, `parent_genomes:GenomeRefV1[]` ≤4, `lineage_id:u64`, `birth_depth:u32`) |
 | `2004` | `BreakpointHit` | `breakpoint_id:u64`, `cell_id:u64`, `gene_index:u16`, `ip:u32`, `hit_tick:u64` |
 | `2005` | `CheckpointStarted` | `job_id:u64`, `capture_tick:u64` |
 | `2006` | `CheckpointCompleted` | `job_id:u64`, `checkpoint_id:[u8;32]`, `captured_tick:u64` |
@@ -136,7 +136,7 @@ trailing bytes отклоняются.
 `SimState` (`Paused=1, Running=2, Stepping=3, Restoring=4, Error=5`),
 `JobStateV1` (`Queued=1, Writing=2, Committed=3, Failed=4`), `FrameKindV1`
 (`Full=1`; `Delta=2` зарезервирован и отклоняется), `BreakpointSpecKindV1`
-(`GeneEntry=1, Ip=2, Opcode=3, RegisterChange=4, Fault=5, IntentFormed=6, DivisionOrDeath=7`),
+(`GeneEntry=1, Ip=2, Opcode=3, RegisterChange=4, Fault=5, IntentFormed=6, DivisionOrDeath=7, MemoryWrite=8`),
 `StepStopReasonV1` (`Completed=1, Breakpoint=2, Cancelled=3`).
 `SimErrorCode`: `1 InvalidState, 2 InvalidPayload, 3 StaleEpoch, 4 RevisionConflict,
 5 StaleSnapshot, 6 Busy, 7 UnsupportedVersion, 8 NotFound, 9 RequestIdConflict,
@@ -153,7 +153,11 @@ trailing bytes отклоняются.
 - `TraceFilterV1 { cell_ids≤16 (строго возр.), gene_ids≤128 (строго возр.), opcode_mask?:u64,
   only_faults, include_registers, include_memory_writes, include_intents }`.
 - `BreakpointSpecV1`: `GeneEntry{gene_index}`, `Ip{ip}`, `Opcode{opcode}`,
-  `RegisterChange{register_index}`, `Fault`, `IntentFormed`, `DivisionOrDeath` (+`cell_id`).
+  `RegisterChange{register_index}`, `Fault`, `IntentFormed`, `DivisionOrDeath`,
+  `MemoryWrite{address:u8}` (+`cell_id`). `MemoryWrite` — аддитивный
+  memory-watchpoint (VIT-29/ADR-0023): `address` — слово RAM `0..=15`,
+  срабатывание на границе завершённого тика при записи слова; адрес вне
+  `0..=15` никогда не матчится. Прежние specs и их байты не изменены.
 - `JobStatusV1 { job_id, state:JobStateV1, capture_tick?, checkpoint_id?, error? }`:
   `Committed` требует `checkpoint_id` и не имеет `error`; `Failed` требует `error` без
   `checkpoint_id`; `Queued`/`Writing` не имеют ни того, ни другого.
@@ -214,8 +218,12 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 
 ## 7. Идентичность событий, доставка и backpressure
 
-Заголовок `SimEventV1`: `event_type:u16`, `event_schema_version:u16=1`, `world_id`,
-`branch_id`, `world_epoch:u64`, `tick:u64`, `sequence:u64`, payload. Идентичность
+Заголовок `SimEventV1`: `event_type:u16`, `event_schema_version:u16=1`
+(исключение: `Mutation` `0x2003` кодируется с `event_schema_version=2`,
+payload `MutationEventV2`; schema `1` для `Mutation` сохраняет прежний отказ
+`UnsupportedMessageType`, все остальные события остаются schema `1` с
+прежними байтами), `world_id`, `branch_id`, `world_epoch:u64`, `tick:u64`,
+`sequence:u64`, payload. Идентичность
 события — `(world_epoch, branch_id, tick, sequence)` (`sequence` — `u64`, согласован с
 `SchedulerStateV1.next_event_seq` и `JournalRecordV1.sequence`). Пакет `SimEventBatchV1`
 отсортирован строго по `(world_id, world_epoch, branch_id, tick, sequence)`.
@@ -284,17 +292,20 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 
 **Реализовано:** `SimMessageV1` (Request/Reply/EventBatch/Frame), `SimRequestV1`,
 `SimReplyV1` + все результаты/ошибки, 14 команд, 10 запросов, 10 событийных payload-ов
-(`Mutation` зарегистрирован, но отклоняется), `SimFrameV1` (Full, с optional field tiles),
-`SimEventBatchV1`, реестры ID/статусов/ошибок/состояний, `JobStatusV1`,
-`CheckpointSummaryV1`, `CapabilitiesV1`, `TraceEntryV1`/`TracePageV1`, лимиты и
+v1 schema `1` (плюс `Mutation` schema `2`/`MutationEventV2`, VIT-29/ADR-0023),
+`BreakpointSpecKindV1::MemoryWrite=8` (аддитивный watchpoint),
+`SimFrameV1` (Full, с optional field tiles), `SimEventBatchV1`, реестры
+ID/статусов/ошибок/состояний, `JobStatusV1`, `CheckpointSummaryV1`,
+`CapabilitiesV1`, `TraceEntryV1`/`TracePageV1`, лимиты и
 `Encoder/Decoder::write_u128/read_u128`.
 
 **Отложено/зарезервировано:** Delta-кадры; durable-лог событий и `AcknowledgeEvents`;
 команды `0x000F..` (`InjectGenome`, `EditEnvironment`, `ReplaceGenome`, `CancelJob`,
 `Recover` и др.); запросы `0x100B..` (линии, организмы, статистика, события, diff);
-события `0x200C..` (включая payload `Mutation`); `InProgress`-прогресс; удалённый
-транспорт/reconnect; durable `intervention_id`; intra-instruction stepping (отдельный ADR);
-семантика `snapshot_token` и курсоров (непрозрачны, определяются шлюзом).
+события `0x200C..`; `InProgress`-прогресс; удалённый транспорт/reconnect;
+durable `intervention_id`; intra-instruction stepping и произвольные
+условные выражения/watchpoints в live wire (отдельный ADR); семантика
+`snapshot_token` и курсоров (непрозрачны, определяются шлюзом).
 
 ## 10. Golden-фикстуры и тесты
 

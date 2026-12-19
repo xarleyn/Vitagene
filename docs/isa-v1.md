@@ -107,7 +107,9 @@ little-endian; байтового доступа нет.
 
 ## 4. Арифметика, флаги, fault-ы
 `ADD/SUB/INC/DEC/MUL/DIV` насыщают `i32`; переполнение не fault (sticky overflow
-— кандидат ISA v2). `MUL` — Q16.16, округление к ближайшему, ничья от нуля
+— кандидат ISA v2, отложен с планом в
+[ADR-0023](adr/0023-protocol-vm-v2-candidates-disposition.md) и
+[isa-v2.md](isa-v2.md)). `MUL` — Q16.16, округление к ближайшему, ничья от нуля
 (`Fx::saturating_mul`): `1 raw * 0.5 -> 1 raw`, `-3 raw * 0.5 -> -2 raw`,
 `32767 raw * 0.5 -> 0`. `DIV` — Q16.16, усечение к нулю `(a << 16) / b` в `i64` с
 насыщением `i32`; `b == 0` даёт `rd=0` и fault `DivisionByZero`, исполнение
@@ -246,7 +248,10 @@ END
 
 ## 8. Версионирование и известные расхождения
 `ISA_VERSION = 1`, `VGEN` magic + `format_version = 1 или 2` +
-`isa_version = 1`, `OPCODE_COUNT = 45`. VGEN v2 (ADR-0018) сохраняет тело v1 и
+`isa_version = 1`, `OPCODE_COUNT = 45`. ISA v2 (opcode `45..49`) — только
+проект [isa-v2.md](isa-v2.md) и диспозиция
+[ADR-0023](adr/0023-protocol-vm-v2-candidates-disposition.md); в v1 эти номера
+остаются неизвестными (faulting NOP). VGEN v2 (ADR-0018) сохраняет тело v1 и
 добавляет после генов блок `MUT1`: version u16, `fidelity_q16` u32,
 `crossover_weight` u16, `weights[9]` u16. Каноническое кодирование: геном без
 явного локуса (`mutator == None`) пишется как v1 с прежними байтами/хешами;

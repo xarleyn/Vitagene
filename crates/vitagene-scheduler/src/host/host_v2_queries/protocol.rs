@@ -338,6 +338,9 @@ impl HostCore {
             SimV2QueryPayloadV1::GetGenomeScorecard(q) => self
                 .query_leaderboard(q, true)
                 .map(|view| SimV2QueryResultV1::GenomeScorecard(Box::new(view))),
+            SimV2QueryPayloadV1::GetEnergyLedger(query) => self
+                .query_energy_ledger(query)
+                .map(|view| SimV2QueryResultV1::EnergyLedger(Box::new(view))),
         }
     }
 }

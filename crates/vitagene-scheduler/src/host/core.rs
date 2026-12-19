@@ -13,6 +13,7 @@ impl HostCore {
         trusted_ui_token: u64,
         limits: HostLimits,
     ) -> Self {
+        let mutation_event_cursor = sim.lineage().next_event_id().raw().saturating_sub(1);
         Self {
             sim,
             shared,
@@ -37,6 +38,7 @@ impl HostCore {
             v2_query_cache: BTreeMap::new(),
             v2_query_cache_order: VecDeque::new(),
             observed_lineage_events: Vec::new(),
+            mutation_event_cursor,
             sidecar_command_seq: 1,
             trusted_ui_token,
             next_event_seq: 1,
@@ -144,6 +146,7 @@ impl HostCore {
         self.v2_query_cache.clear();
         self.v2_query_cache_order.clear();
         self.observed_lineage_events.clear();
+        self.mutation_event_cursor = self.sim.lineage().next_event_id().raw().saturating_sub(1);
         self.sim.set_capture_plan(TickCapturePlan::default());
     }
 
@@ -444,6 +447,57 @@ impl HostCore {
         if excess > 0 {
             self.observed_lineage_events.drain(..excess);
         }
+        let new_records: Vec<vitagene_lineage::MutationRecord> = self
+            .sim
+            .lineage()
+            .records_sorted()
+            .into_iter()
+            .filter(|record| record.event_id.raw() > self.mutation_event_cursor)
+            .cloned()
+            .collect();
+        let mut mutation_events = Vec::new();
+        for record in new_records {
+            self.mutation_event_cursor = self.mutation_event_cursor.max(record.event_id.raw());
+            let Some(genome) = self.genome_ref(record.genome_id) else {
+                continue;
+            };
+            let mutation_kind = map_mutation_kind(record.mutation_kind);
+            let mut parent_genomes: Vec<GenomeRefV1> = record
+                .all_parent_ids()
+                .into_iter()
+                .filter_map(|id| self.genome_ref(id))
+                .collect();
+            parent_genomes.sort();
+            parent_genomes.dedup();
+            parent_genomes.truncate(SIM_MAX_MUTATION_EVENT_PARENTS);
+            if mutation_kind.is_origin() {
+                parent_genomes.clear();
+            }
+            let mut parent_cell_id = capture
+                .divisions
+                .iter()
+                .find(|division| {
+                    division.child_genome_id == record.genome_id
+                        || division.child_cell_id == record.cell_id.raw()
+                })
+                .map(|division| division.parent_cell_id);
+            if parent_cell_id == Some(record.cell_id.raw()) {
+                parent_cell_id = None;
+            }
+            mutation_events.push(SimEventPayloadV1::Mutation(MutationEventV2 {
+                lineage_event_id: record.event_id.raw(),
+                mutation_kind,
+                cell_id: record.cell_id.raw(),
+                parent_cell_id,
+                genome,
+                parent_genomes,
+                lineage_id: record.lineage_id.raw(),
+                birth_depth: record.birth_depth,
+            }));
+        }
+        for event in mutation_events {
+            self.push_event(event);
+        }
         let needed_genomes: BTreeSet<GenomeId> = capture
             .entries
             .iter()
@@ -511,5 +565,26 @@ impl HostCore {
             self.push_event(SimEventPayloadV1::BreakpointHit(hit));
         }
         hit
+    }
+}
+
+fn map_mutation_kind(kind: vitagene_lineage::MutationKind) -> MutationKindV2 {
+    use vitagene_lineage::MutationKind as Kind;
+    match kind {
+        Kind::Founder => MutationKindV2::Founder,
+        Kind::Root => MutationKindV2::Root,
+        Kind::Point => MutationKindV2::Point,
+        Kind::Substitution => MutationKindV2::Substitution,
+        Kind::Insertion => MutationKindV2::Insertion,
+        Kind::Deletion => MutationKindV2::Deletion,
+        Kind::DuplicationGene => MutationKindV2::DuplicationGene,
+        Kind::DuplicationSegment => MutationKindV2::DuplicationSegment,
+        Kind::Inversion => MutationKindV2::Inversion,
+        Kind::Translocation => MutationKindV2::Translocation,
+        Kind::Crossover => MutationKindV2::Crossover,
+        Kind::Regulatory => MutationKindV2::Regulatory,
+        Kind::HorizontalTransfer => MutationKindV2::HorizontalTransfer,
+        Kind::GenomeDuplication => MutationKindV2::GenomeDuplication,
+        Kind::UserInjection => MutationKindV2::UserInjection,
     }
 }

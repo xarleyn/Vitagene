@@ -20,6 +20,7 @@ pub enum SimV2QueryResultV1 {
     CellScorecard(Box<LeaderboardPageV1>),
     GenomeLeaderboard(Box<LeaderboardPageV1>),
     GenomeScorecard(Box<LeaderboardPageV1>),
+    EnergyLedger(Box<EnergyLedgerViewV1>),
 }
 
 impl SimV2QueryResultV1 {
@@ -39,6 +40,7 @@ impl SimV2QueryResultV1 {
             Self::CellScorecard(_) => SimV2QueryResultType::CellScorecard,
             Self::GenomeLeaderboard(_) => SimV2QueryResultType::GenomeLeaderboard,
             Self::GenomeScorecard(_) => SimV2QueryResultType::GenomeScorecard,
+            Self::EnergyLedger(_) => SimV2QueryResultType::EnergyLedger,
         }
     }
 
@@ -68,6 +70,7 @@ impl SimV2QueryResultV1 {
                 }
                 v.validate()
             }
+            Self::EnergyLedger(v) => v.validate(),
         }
     }
 
@@ -88,6 +91,7 @@ impl SimV2QueryResultV1 {
             Self::CellScorecard(v) | Self::GenomeLeaderboard(v) | Self::GenomeScorecard(v) => {
                 v.encode_into(enc)
             }
+            Self::EnergyLedger(v) => v.encode_into(enc),
         }
     }
 
@@ -134,6 +138,9 @@ impl SimV2QueryResultV1 {
             ))),
             SimV2QueryResultType::GenomeScorecard => Ok(Self::GenomeScorecard(Box::new(
                 LeaderboardPageV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::EnergyLedger => Ok(Self::EnergyLedger(Box::new(
+                EnergyLedgerViewV1::decode_from(dec)?,
             ))),
         }
     }

@@ -269,6 +269,7 @@ fn set_snapshot(payload: &mut SimV2QueryPayloadV1, snapshot: SnapshotRefV1) {
         SimV2QueryPayloadV1::GetCellScorecard(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetGenomeLeaderboard(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetGenomeScorecard(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetEnergyLedger(query) => query.snapshot = snapshot,
     }
 }
 

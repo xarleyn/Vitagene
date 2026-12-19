@@ -38,9 +38,9 @@ use crate::ids::{BranchId, CheckpointId, WorldId};
 
 pub use event::{
     BreakpointHitEventV1, CellBornEventV1, CellDiedEventV1, CheckpointCompletedEventV1,
-    CheckpointFailedEventV1, CheckpointStartedEventV1, FrameGapEventV1, SimEventBatchV1,
-    SimEventIdentityV1, SimEventPayloadV1, SimEventV1, SimulationErrorEventV1, StateChangedEventV1,
-    TraceDroppedEventV1,
+    CheckpointFailedEventV1, CheckpointStartedEventV1, FrameGapEventV1, MutationEventV2,
+    MutationKindV2, SimEventBatchV1, SimEventIdentityV1, SimEventPayloadV1, SimEventV1,
+    SimulationErrorEventV1, StateChangedEventV1, TraceDroppedEventV1,
 };
 pub use frame::{FrameBondV1, FrameCellV1, FrameSummaryV1, SimFrameV1};
 pub use registry::*;

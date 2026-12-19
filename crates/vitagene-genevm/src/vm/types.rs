@@ -110,6 +110,22 @@ pub enum BreakCondition {
     FaultsAtLeast(u32),
     /// The instruction about to execute decodes to this opcode.
     Opcode(Opcode),
+    /// Internal memory word at `address` (`0..16`) equals `value` (raw u32).
+    /// Out-of-range addresses never match.
+    MemoryEquals {
+        /// Word address (`0..16`).
+        address: u8,
+        /// Expected raw little-endian word value.
+        value: u32,
+    },
+    /// Internal memory word at `address` (`0..16`) is at least `value` as an
+    /// unsigned raw u32. Out-of-range addresses never match.
+    MemoryAtLeast {
+        /// Word address (`0..16`).
+        address: u8,
+        /// Inclusive unsigned lower bound.
+        value: u32,
+    },
 }
 
 /// Breakpoint checked before an instruction executes during [`GeneVm::run_tick`](super::GeneVm::run_tick).
@@ -192,6 +208,14 @@ impl BreakCondition {
             BreakCondition::FuelBelow(threshold) => state.fuel < threshold,
             BreakCondition::FaultsAtLeast(count) => state.faults >= count,
             BreakCondition::Opcode(opcode) => Instruction::from_word(word).opcode() == Some(opcode),
+            BreakCondition::MemoryEquals { address, value } => {
+                (address as usize) < state.memory.len() / 4
+                    && state.memory_word(address as usize) == value
+            }
+            BreakCondition::MemoryAtLeast { address, value } => {
+                (address as usize) < state.memory.len() / 4
+                    && state.memory_word(address as usize) >= value
+            }
         }
     }
 }

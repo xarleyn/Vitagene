@@ -2,6 +2,7 @@ use super::*;
 
 mod branches;
 mod cell;
+mod energy;
 mod field;
 mod lineage;
 mod milestones;

@@ -396,6 +396,10 @@ fn all_breakpoint_specs_roundtrip() {
         BreakpointSpecV1::Fault { cell_id: 14 },
         BreakpointSpecV1::IntentFormed { cell_id: 15 },
         BreakpointSpecV1::DivisionOrDeath { cell_id: 16 },
+        BreakpointSpecV1::MemoryWrite {
+            cell_id: 17,
+            address: 15,
+        },
     ];
     for spec in specs {
         assert_roundtrip_request(base_command(SimCommandV1::SetBreakpoint(
@@ -1039,6 +1043,7 @@ fn all_events_and_batches_roundtrip() {
             match event.payload {
                 SimEventPayloadV1::CellBorn(_) => 0x2001,
                 SimEventPayloadV1::CellDied(_) => 0x2002,
+                SimEventPayloadV1::Mutation(_) => 0x2003,
                 SimEventPayloadV1::BreakpointHit(_) => 0x2004,
                 SimEventPayloadV1::CheckpointStarted(_) => 0x2005,
                 SimEventPayloadV1::CheckpointCompleted(_) => 0x2006,

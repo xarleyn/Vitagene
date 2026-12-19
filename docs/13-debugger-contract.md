@@ -46,14 +46,24 @@
 
 - Поддерживаемые `BreakpointSpecKindV1` (все cell-scoped, `cell_id` обязателен):
   `GeneEntry`, `Ip`, `Opcode`, `RegisterChange`, `Fault`, `IntentFormed`,
-  `DivisionOrDeath`.
+  `DivisionOrDeath`, а также аддитивный `MemoryWrite` (kind `8`, VIT-29/ADR-0023):
+  `MemoryWrite { address: u8 }` — memory-watchpoint на запись слова RAM
+  `address = 0..=15` (адрес вне диапазона никогда не матчится). Прежние specs
+  и их wire-байты не изменены.
 - Команды v1: `SetBreakpoint` (0x000D), `RemoveBreakpoint` (0x000E); событие
   `BreakpointHit` (0x2004), payload — `breakpoint_id, cell_id, gene_index, ip,
   hit_tick`.
 - Совпадение фиксируется во время VM, но мир ставится на паузу только после
   завершения базового тика. При `Step` останов даёт `stop_reason = Breakpoint`.
-- В v1 нет условных выражений, watchpoints, genome-scope и точек останова на
-  произвольные фазы: UI не показывает такие контролы как доступные.
+- **Условные breakpoints GeneVM (VIT-29):** `BreakCondition` уже содержит
+  `RegisterEquals`, `RegisterAtLeast`, `FuelBelow`, `FaultsAtLeast`, `Opcode`;
+  добавлены `MemoryEquals { address, value }` и `MemoryAtLeast { address, value }`
+  (word `0..=15`, OOB не матчится). Они проверяются перед инструкцией в
+  `GeneVm::run_tick`; снятие/возобновление не меняет результат, `step_instruction`
+  их игнорирует. Произвольные пользовательские выражения-предикаты в live wire
+  v1 по-прежнему отсутствуют — для них нужен отдельный versioned debugger v2.
+- В v1 нет genome-scope и точек останова на произвольные фазы: UI не
+  показывает такие контролы как доступные.
 - Ограничение частоты срабатываний (hit count) в v1 отсутствует; не выводить
   счётчик как факт.
 
@@ -121,8 +131,23 @@
 
 ## 13.9. Energy Debugger
 
-- Сейчас доступно топливо VM (`fuel` из трассы/будущего VM DTO) в raw/`u`/`E`.
-- Полный энергетический ledger — после появления данных метаболизма по ADR-0009: `U = E_free + P_matter + E_transport + E_reserved + H`; для закрытого мира при выключенных внешних источниках `U` не возрастает. Единицы: `1E = 65536 raw`, `1u = 256 raw`, материя `1q = 65536 raw`.
+- Топливо VM (`fuel`) доступно из трассы/`GetCellVm`; с VIT-29/ADR-0023
+  read-only запрос v2.3 `GetEnergyLedger` (`0x400E`) → `EnergyLedgerViewV1`
+  (`0x500E`, protocol minor `3`) отдаёт авторитетный `BalanceAudit` committed-тика:
+  `matter_by_resource` (6 ресурсов N/F/B/M/D/X), matter-агрегаты/остаток,
+  `cell_free_energy_raw`, `potential_raw`, `energy_pool_raw`, initial/external/
+  heat, `energy_residual_raw`, `balanced` и ненулевые категории
+  `spend_by_category` (`SimV2EnergyCostCategory`, 28 стабильных ID, включая
+  `VmFuel`/`Replication`/`Division`/`Maintenance`/движение/связи/трансмиссию/
+  защиту/точность/эпигеном/конверт/пигменты; `PhysicsHeat` — диагностический).
+  Запрос не меняет мир/RNG/`revision`/`state_hash`, stale snapshot → ошибка
+  `StaleSnapshot`/`StaleEpoch`. UI-панель на этом DTO — следующий шаг.
+- Ledger-формула и единицы (ADR-0009): `U = E_free + P_matter + E_transport + E_reserved + H`;
+  для закрытого мира при выключенных внешних источниках `U` не возрастает.
+  Единицы: `1E = 65536 raw`, `1u = 256 raw`, материя `1q = 65536 raw`.
+  Для полей, которых нет в `EnergyLedgerViewV1` (например, раздельные
+  `E_transport`/`E_reserved` сверх агрегатов аудита), UI показывает
+  `Unavailable`, а не выдуманный ноль.
 - Аудит массы: `M_world = M_fields + M_cells + M_detritus + M_transport + M_pending`; `Light`, `Temperature`, `Oxygen`, `CarbonDioxide`, `Signal` не входят в материальный аудит (ADR-0009 с поправкой VIT-113).
 - Повреждения (`damage`) — не мутации: показывать отдельно, не наследовать и не смешивать с изменениями генома. Без данных ledger — `Unavailable`.
 
@@ -163,8 +188,10 @@
   активный ген, `fuel`, faults, состояния генов), `Sensors` (входы VM — Observer
   и Cell Perspective), `GetOrganism`, `GetLineage`, `GetAnalytics`,
   `GetMilestones`, `GetField`, `ActionResolution` (результаты/причины/резервы
-  намерений). До их появления соответствующие панели показывают `Unavailable`
-  или скрыты, а не заполняются догадками.
+  намерений). Эти запросы определены и исполняются хостом в v2.1 (VIT-81),
+  энергетический ledger — в v2.3 (VIT-29, `GetEnergyLedger`); для `Sensors` и
+  `ActionResolution` панели по-прежнему показывают `Unavailable` или скрыты, а
+  не заполняются догадками.
 - В `TraceEntryV1` не хватает `ip_after`, `budget_before/after`, полного
   `ActionIntent`, причины промотора и hit count; `intent`/`fault` — только id.
   Эти поля добавлены в версионируемые `TraceEntryV2`/`GetTraceV2`
@@ -172,7 +199,10 @@
   v1 остаётся без изменений и показывает `Unavailable` для пробелов.
 - Версионируемые query/DTO v2 (`GetCellVm`, `GetField`, `GetOrganism`,
   `GetLineage`, `GetAnalytics`, `GetMilestones`+`DetectorState`, `GetBranches`)
-  определены (VIT-54) и исполняются `SimHost` (VIT-81); `Sensors`
+  определены (VIT-54) и исполняются `SimHost` (VIT-81); `GetEnergyLedger`
+  (v2.3, VIT-29) отдаёт энергетический ledger и разбивку расходов; Mutation
+  event (`0x2003`, event schema v2: kind/genome/parent info) эмитится хостом
+  на границе завершённого тика (VIT-29/ADR-0023). `Sensors`
   (Observer/Cell Perspective) и `ActionResolution` по-прежнему не определены —
   панели показывают `Unavailable`, а не догадки.
 - `SelectionOrigin`, durable `intervention_id`, песочница, редактор с apply,

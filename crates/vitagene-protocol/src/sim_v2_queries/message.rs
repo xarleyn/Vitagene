@@ -80,7 +80,7 @@ impl SimV2QueryRequest {
         if protocol_major != SIM_V2_QUERY_PROTOCOL_MAJOR
             || !matches!(
                 protocol_minor,
-                SIM_V2_QUERY_PROTOCOL_MINOR | LEADERBOARD_MINOR
+                SIM_V2_QUERY_PROTOCOL_MINOR | LEADERBOARD_MINOR | ENERGY_LEDGER_MINOR
             )
         {
             return Err(ProtocolError::UnsupportedProtocolVersion {

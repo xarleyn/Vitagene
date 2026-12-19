@@ -275,13 +275,38 @@ impl TraceFilterV1 {
 /// boundary (no intra-instruction stepping in v1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakpointSpecV1 {
-    GeneEntry { cell_id: u64, gene_index: u16 },
-    Ip { cell_id: u64, ip: u32 },
-    Opcode { cell_id: u64, opcode: u8 },
-    RegisterChange { cell_id: u64, register_index: u8 },
-    Fault { cell_id: u64 },
-    IntentFormed { cell_id: u64 },
-    DivisionOrDeath { cell_id: u64 },
+    GeneEntry {
+        cell_id: u64,
+        gene_index: u16,
+    },
+    Ip {
+        cell_id: u64,
+        ip: u32,
+    },
+    Opcode {
+        cell_id: u64,
+        opcode: u8,
+    },
+    RegisterChange {
+        cell_id: u64,
+        register_index: u8,
+    },
+    Fault {
+        cell_id: u64,
+    },
+    IntentFormed {
+        cell_id: u64,
+    },
+    DivisionOrDeath {
+        cell_id: u64,
+    },
+    /// Additive memory watchpoint: matches when a completed-tick VM
+    /// instruction writes the `address` word (`0..=15`). Out-of-range
+    /// addresses never match.
+    MemoryWrite {
+        cell_id: u64,
+        address: u8,
+    },
 }
 
 impl BreakpointSpecV1 {
@@ -295,6 +320,7 @@ impl BreakpointSpecV1 {
             Self::Fault { .. } => Kind::Fault,
             Self::IntentFormed { .. } => Kind::IntentFormed,
             Self::DivisionOrDeath { .. } => Kind::DivisionOrDeath,
+            Self::MemoryWrite { .. } => Kind::MemoryWrite,
         }
     }
 
@@ -306,7 +332,8 @@ impl BreakpointSpecV1 {
             | Self::RegisterChange { cell_id, .. }
             | Self::Fault { cell_id }
             | Self::IntentFormed { cell_id }
-            | Self::DivisionOrDeath { cell_id } => *cell_id,
+            | Self::DivisionOrDeath { cell_id }
+            | Self::MemoryWrite { cell_id, .. } => *cell_id,
         }
     }
 
@@ -318,6 +345,7 @@ impl BreakpointSpecV1 {
             Self::Ip { ip, .. } => enc.write_u32(*ip),
             Self::Opcode { opcode, .. } => enc.write_u8(*opcode),
             Self::RegisterChange { register_index, .. } => enc.write_u8(*register_index),
+            Self::MemoryWrite { address, .. } => enc.write_u8(*address),
             Self::Fault { .. } | Self::IntentFormed { .. } | Self::DivisionOrDeath { .. } => {}
         }
     }
@@ -346,6 +374,10 @@ impl BreakpointSpecV1 {
             Kind::Fault => Self::Fault { cell_id },
             Kind::IntentFormed => Self::IntentFormed { cell_id },
             Kind::DivisionOrDeath => Self::DivisionOrDeath { cell_id },
+            Kind::MemoryWrite => Self::MemoryWrite {
+                cell_id,
+                address: dec.read_u8()?,
+            },
         })
     }
 }

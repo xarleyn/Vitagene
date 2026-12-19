@@ -283,6 +283,19 @@ impl TickCapture {
                     None
                 }
             }
+            BreakpointSpecV1::MemoryWrite {
+                cell_id: _,
+                address,
+            } => self
+                .entries
+                .iter()
+                .find(|e| {
+                    e.cell_id == cell_id
+                        && e.memory_deltas
+                            .iter()
+                            .any(|delta| delta.address == u32::from(*address))
+                })
+                .map(|e| (e.gene_index, e.ip_before)),
         }
     }
 }

@@ -103,6 +103,9 @@ mod vit_110_tests;
 #[cfg(test)]
 #[path = "../tests/unit/vit_112_tests.rs"]
 mod vit_112_tests;
+#[cfg(test)]
+#[path = "../tests/unit/vit_29_tests.rs"]
+mod vit_29_tests;
 
 pub use actions::{
     ActionConflictClass, ActionEnvelope, ActionTarget, MetabolicKey, PRIORITY_ABSORB,

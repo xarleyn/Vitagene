@@ -102,6 +102,7 @@ v2_query_u16_registry! {
         GetCellScorecard = 0x400B,
         GetGenomeLeaderboard = 0x400C,
         GetGenomeScorecard = 0x400D,
+        GetEnergyLedger = 0x400E,
     }
 }
 
@@ -122,6 +123,7 @@ v2_query_u16_registry! {
         CellScorecard = 0x500B,
         GenomeLeaderboard = 0x500C,
         GenomeScorecard = 0x500D,
+        EnergyLedger = 0x500E,
     }
 }
 
@@ -269,6 +271,7 @@ impl SimV2QueryId {
             Self::GetCellScorecard | Self::GetGenomeLeaderboard | Self::GetGenomeScorecard => {
                 LEADERBOARD_MINOR
             }
+            Self::GetEnergyLedger => ENERGY_LEDGER_MINOR,
             _ => SIM_V2_QUERY_PROTOCOL_MINOR,
         }
     }
@@ -288,6 +291,7 @@ impl SimV2QueryId {
             Self::GetCellScorecard => SimV2QueryResultType::CellScorecard,
             Self::GetGenomeLeaderboard => SimV2QueryResultType::GenomeLeaderboard,
             Self::GetGenomeScorecard => SimV2QueryResultType::GenomeScorecard,
+            Self::GetEnergyLedger => SimV2QueryResultType::EnergyLedger,
         }
     }
 }
@@ -309,6 +313,7 @@ impl SimV2QueryResultType {
             Self::CellScorecard => SimV2QueryId::GetCellScorecard,
             Self::GenomeLeaderboard => SimV2QueryId::GetGenomeLeaderboard,
             Self::GenomeScorecard => SimV2QueryId::GetGenomeScorecard,
+            Self::EnergyLedger => SimV2QueryId::GetEnergyLedger,
         }
     }
 }

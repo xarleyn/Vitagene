@@ -11,9 +11,9 @@
 //! - `0x1000`: reserved gap;
 //! - `0x1001..=0x1FFF`: [`QueryId`] (v1 implements `0x1001..=0x100A`;
 //!   `0x100B..=0x1FFF` reserved);
-//! - `0x2001..=0x2FFF`: [`EventType`] (v1 implements `0x2001..=0x200B`,
-//!   except `Mutation = 0x2003` which is registered but whose payload codec is
-//!   deferred; `0x200C..=0x2FFF` reserved);
+//! - `0x2001..=0x2FFF`: [`EventType`] (v1 implements `0x2001..=0x200B`;
+//!   `Mutation = 0x2003` carries a schema-v2 payload (`MutationEventV2`) while
+//!   schema 1 stays unsupported; `0x200C..=0x2FFF` reserved);
 //! - other registries ([`SimMessageKindV1`], [`SimStatus`], [`SimErrorCode`],
 //!   [`SimState`], [`JobStateV1`], [`FrameKindV1`], [`BreakpointSpecKindV1`],
 //!   [`StepStopReasonV1`]) are independent small namespaces starting at `1`.
@@ -106,6 +106,9 @@ pub const SIM_MESSAGE_SCHEMA_VERSION_V1: u16 = 1;
 pub const SIM_FRAME_SCHEMA_VERSION_V1: u16 = 1;
 /// Embedded [`crate::sim::SimEventV1`] header/payload schema version.
 pub const SIM_EVENT_SCHEMA_VERSION_V1: u16 = 1;
+/// Additive event payload schema version used only by `EventType::Mutation`
+/// (`0x2003`) [`crate::sim::MutationEventV2`]. All other events stay schema 1.
+pub const SIM_EVENT_SCHEMA_VERSION_V2: u16 = 2;
 
 /// Registry namespace boundaries (documented in `docs/protocol/sim-protocol-v1.md`).
 pub const SIM_COMMAND_ID_START: u16 = 0x0001;
@@ -160,6 +163,8 @@ pub const SIM_MAX_TRACE_REGISTER_DELTAS: usize = 32;
 pub const SIM_MAX_TRACE_MEMORY_DELTAS: usize = 64;
 /// Maximum events in one `SimEventBatchV1`.
 pub const SIM_MAX_EVENT_BATCH: usize = 1024;
+/// Maximum parent genome references in one `MutationEventV2`.
+pub const SIM_MAX_MUTATION_EVENT_PARENTS: usize = 4;
 /// Maximum cells in one `SimFrameV1`.
 pub const SIM_MAX_FRAME_CELLS: usize = 131_072;
 /// Maximum bonds in one `SimFrameV1`.
@@ -235,19 +240,20 @@ u16_registry! {
 }
 
 // ---------------------------------------------------------------------------
-// EventType (0x2001..=0x200B registered in v1; Mutation codec deferred)
+// EventType (0x2001..=0x200B registered in v1; Mutation payload is schema v2)
 // ---------------------------------------------------------------------------
 
 u16_registry! {
     /// Observational and service events (`event_type` in `0x2001..=0x2FFF`).
     ///
-    /// `Mutation` (`0x2003`) is a permanently reserved registry ID whose
-    /// payload codec is not implemented in v1; decoding it returns
-    /// `ProtocolError::UnsupportedMessageType`.
+    /// `Mutation` (`0x2003`) remains registered but its payload requires
+    /// event `event_schema_version = 2` ([`crate::sim::MutationEventV2`]).
+    /// Decoding `Mutation` with legacy schema version `1` still returns
+    /// `ProtocolError::UnsupportedMessageType`; all other events keep schema 1.
     pub enum EventType {
         CellBorn = 0x2001,
         CellDied = 0x2002,
-        /// Registered ID; payload codec deferred beyond v1.
+        /// Registered ID; payload codec is event schema version 2.
         Mutation = 0x2003,
         BreakpointHit = 0x2004,
         CheckpointStarted = 0x2005,
@@ -358,6 +364,8 @@ u16_registry! {
         Fault = 5,
         IntentFormed = 6,
         DivisionOrDeath = 7,
+        /// Additive memory-write watchpoint (`address: u8`, word 0..=15).
+        MemoryWrite = 8,
     }
 }
 

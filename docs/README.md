@@ -27,6 +27,7 @@
 | 16 | [16-game-modes-and-scenarios.md](16-game-modes-and-scenarios.md) | Игровые режимы (9 из `01-vision`), Mode vs Scenario vs WorldConfig, онбординг без подыгрывания, связь с этапами 6–9 |
 | 17 | [17-benchmark-harness.md](17-benchmark-harness.md) | Criterion-харнесс `vitagene-bench`, JSON-схема `vitagene.bench-report` v1, baseline и ограничения |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
+| — | [isa-v2.md](isa-v2.md) | Проект ISA v2 (ADR-0023, не реализовано): зарезервированные opcode 45..49 (`NOP/MOV/XOR/SHIFT/RAND`), version-aware план, открытые вопросы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 | — | [protocol/sim-protocol-v2-extensions.md](protocol/sim-protocol-v2-extensions.md) | Версионируемые расширения v2: внешние вмешательства (InjectGenome/ReplaceGenomeResetVm/EditEnvironment), actor/provenance, approvals, идемпотентность |
@@ -76,8 +77,11 @@
 | [0016](adr/0016-detachable-genome-editor-window.md) | Отсоединяемое окно Genome Editor и единый `DesktopRuntime` / владение сессией | Accepted |
 | [0017](adr/0017-conjugation-crossover-recombination.md) | Конъюгация/crossover через `EXCHANGE`/`INTEGRATE`, ремап HGT-пула, повторные события линии (VIT-112) | Accepted |
 | [0018](adr/0018-vgen-v2-mutator-locus.md) | VGEN v2: наследуемый mutator locus, спектр мутаций и стоимость точности копирования (VIT-111) | Accepted |
+| [0019](adr/0019-heritable-epigenome-and-oriented-division.md) | Наследуемый эпигеном, ориентированное деление и полярность (VIT-110) | Accepted |
 | [0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md) | Масштабирование вьюпорта 100k–1M: bounded capture, версионированные кадры v2, GPU field compute no-go (VIT-101) | Accepted |
+| [0021](adr/0021-cell-careers-and-leaderboards.md) | Карьеры клеток, scorecard-метрики и лидерборды (VIT-138/140/143) | Accepted |
 | [0022](adr/0022-state-root-hash-v2-and-authoritative-schema.md) | StateRootHash v2 и полнота авторитетной схемы: логический корень, extension v12, age u64, u128/scoped instruction counters (VIT-34) | Accepted |
+| [0023](adr/0023-protocol-vm-v2-candidates-disposition.md) | Диспозиция кандидатов Protocol/VM v2: schema-v2 Mutation event, Energy ledger query v2.3, memory watchpoints; ISA v2/VGEN v3/continuation отложены (VIT-29) | Accepted |
 
 ## Соглашения
 

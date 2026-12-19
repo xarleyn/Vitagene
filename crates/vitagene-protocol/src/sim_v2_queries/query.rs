@@ -348,6 +348,7 @@ pub enum SimV2QueryPayloadV1 {
     GetCellScorecard(Box<LeaderboardQueryV1>),
     GetGenomeLeaderboard(Box<LeaderboardQueryV1>),
     GetGenomeScorecard(Box<LeaderboardQueryV1>),
+    GetEnergyLedger(Box<GetEnergyLedgerQueryV1>),
 }
 
 impl SimV2QueryPayloadV1 {
@@ -367,6 +368,7 @@ impl SimV2QueryPayloadV1 {
             Self::GetCellScorecard(_) => SimV2QueryId::GetCellScorecard,
             Self::GetGenomeLeaderboard(_) => SimV2QueryId::GetGenomeLeaderboard,
             Self::GetGenomeScorecard(_) => SimV2QueryId::GetGenomeScorecard,
+            Self::GetEnergyLedger(_) => SimV2QueryId::GetEnergyLedger,
         }
     }
 
@@ -386,6 +388,7 @@ impl SimV2QueryPayloadV1 {
             Self::GetCellScorecard(q)
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => &q.snapshot,
+            Self::GetEnergyLedger(q) => &q.snapshot,
         }
     }
 
@@ -404,6 +407,7 @@ impl SimV2QueryPayloadV1 {
             Self::GetCellScorecard(q)
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => q.validate(self.query_id()),
+            Self::GetEnergyLedger(q) => q.validate(),
         }
     }
 
@@ -422,6 +426,7 @@ impl SimV2QueryPayloadV1 {
             Self::GetCellScorecard(q)
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => q.encode_into(enc),
+            Self::GetEnergyLedger(q) => q.encode_into(enc),
         }
     }
 
@@ -468,6 +473,9 @@ impl SimV2QueryPayloadV1 {
             ))),
             SimV2QueryId::GetGenomeScorecard => Ok(Self::GetGenomeScorecard(Box::new(
                 LeaderboardQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetEnergyLedger => Ok(Self::GetEnergyLedger(Box::new(
+                GetEnergyLedgerQueryV1::decode_from(dec)?,
             ))),
         }
     }
