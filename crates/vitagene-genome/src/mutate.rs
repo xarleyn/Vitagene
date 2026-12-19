@@ -17,6 +17,7 @@ use crate::isa::{
     Instruction, MAX_CONSTANTS, MAX_GENE_NAME_LEN, MAX_GENES, MAX_INSTRUCTIONS,
     MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, Opcode, Q16_ONE,
 };
+use crate::kin::{KIN1_LOCI, KIN1_MUTATION_PPM_SCALE, Kin1Cassette, with_kin1_cassette};
 use crate::mutator::MutationChoice;
 use crate::phenotype::{
     PHENOTYPE_MUTATION_PPM_SCALE, PHN1_CASSETTE_LEN, PHN1_MAGIC, PhenotypeMutationConfig,
@@ -461,11 +462,31 @@ impl Genome {
             remap_gene_refs_in_gene(&mut gene, map, new_idx, gene_total);
             genes.push(gene);
         }
-        let noncoding = if rng.next_bool() {
+        let mut noncoding = if rng.next_bool() {
             self.noncoding.clone()
         } else {
             other.noncoding.clone()
         };
+        // Recombine KIN1 alleles at a single split point when both parents
+        // carry a valid cassette. The non-coding layout (for example PHN1)
+        // still comes from the single parent selected above. Legacy genomes
+        // without KIN1 consume the same RNG stream as before.
+        if let (Some(self_kin), Some(other_kin)) =
+            (Kin1Cassette::decode(self), Kin1Cassette::decode(other))
+        {
+            let split = rng.below(KIN1_LOCI + 1);
+            let self_loci = self_kin.loci();
+            let other_loci = other_kin.loci();
+            let mut loci = [0u16; KIN1_LOCI];
+            for (index, locus) in loci.iter_mut().enumerate() {
+                *locus = if index < split {
+                    self_loci[index]
+                } else {
+                    other_loci[index]
+                };
+            }
+            noncoding = with_kin1_cassette(&noncoding, &Kin1Cassette::from_loci(loci));
+        }
         let genome = Genome {
             genes,
             constants: merged_constants,
@@ -517,7 +538,24 @@ impl Genome {
                 clamp_gene_refs_in_gene(&mut genes[pos], pos, total);
             }
         }
-        let noncoding = self.noncoding.clone();
+        // Horizontal transfer can also move KIN1 identity: with two cassettes
+        // a contiguous block of donor alleles replaces the recipient block at
+        // the same loci; a recipient without KIN1 receives the donor cassette.
+        // Genomes whose donor has no KIN1 keep the old RNG/byte behavior.
+        let noncoding = match Kin1Cassette::decode(donor) {
+            Some(donor_kin) => match Kin1Cassette::decode(self) {
+                Some(recipient_kin) => {
+                    let mut loci = recipient_kin.loci();
+                    let donor_loci = donor_kin.loci();
+                    let start = rng.below(KIN1_LOCI);
+                    let len = 1 + rng.below(KIN1_LOCI - start);
+                    loci[start..start + len].copy_from_slice(&donor_loci[start..start + len]);
+                    with_kin1_cassette(&self.noncoding, &Kin1Cassette::from_loci(loci))
+                }
+                None => with_kin1_cassette(&self.noncoding, &donor_kin),
+            },
+            None => self.noncoding.clone(),
+        };
         let genome = Genome {
             genes,
             constants: merged_constants,
@@ -649,6 +687,95 @@ impl Genome {
         } else {
             self.mutate_random(rng)
         }
+    }
+
+    /// Apply one `KIN1` kin-identity locus mutation unconditionally.
+    ///
+    /// Exactly one of the eight `u16` alleles is replaced with a different
+    /// deterministic random value. Non-coding layout (`PHN1`, tails), genes,
+    /// constants and the mutator locus are preserved. Genomes without a valid
+    /// `KIN1` cassette are returned unchanged: unary mutations never
+    /// spontaneously create a kin identity (use
+    /// [`crate::kin::with_kin1_cassette`] explicitly to establish one).
+    pub fn mutate_kin1_locus(&self, rng: &mut impl MutationRng) -> Genome {
+        let Some(cassette) = Kin1Cassette::decode(self) else {
+            return self.clone();
+        };
+        let mut loci = cassette.loci();
+        let locus = rng.below(KIN1_LOCI);
+        let old_value = loci[locus];
+        let mut new_value = rng.below(u16::MAX as usize + 1) as u16;
+        if new_value == old_value {
+            new_value = old_value.wrapping_add(1);
+        }
+        loci[locus] = new_value;
+        let mut out = self.clone();
+        out.noncoding = with_kin1_cassette(&out.noncoding, &Kin1Cassette::from_loci(loci));
+        finalize(out)
+    }
+
+    /// Apply a `KIN1` locus mutation with a configurable probability in parts
+    /// per million (`0..=1_000_000`).
+    ///
+    /// A genome without a valid `KIN1` cassette, or a probability of zero,
+    /// returns an identical clone without consuming RNG.
+    pub fn mutate_kin1_with_probability(
+        &self,
+        probability_ppm: u32,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        if Kin1Cassette::decode(self).is_none() || !kin1_target_hit(probability_ppm, rng) {
+            self.clone()
+        } else {
+            self.mutate_kin1_locus(rng)
+        }
+    }
+
+    /// Apply a standard unary mutation or, with the configured probability,
+    /// retarget the event to one `KIN1` locus mutation.
+    ///
+    /// With `probability_ppm == 0`, or for a genome without a valid `KIN1`
+    /// cassette, no probability draw is consumed and this is identical to
+    /// [`Genome::mutate`], preserving legacy RNG streams and behavior.
+    pub fn mutate_with_kin1_probability(
+        &self,
+        kind: MutationKind,
+        probability_ppm: u32,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        if Kin1Cassette::decode(self).is_some() && kin1_target_hit(probability_ppm, rng) {
+            self.mutate_kin1_locus(rng)
+        } else {
+            self.mutate(kind, rng)
+        }
+    }
+
+    /// Apply a mutator-locus-sampled mutation or, with the configured
+    /// probability, retarget the event to one `KIN1` locus mutation.
+    ///
+    /// With `probability_ppm == 0`, or for a genome without a valid `KIN1`
+    /// cassette, no probability draw is consumed and this is identical to
+    /// [`Genome::mutate_random`].
+    pub fn mutate_random_with_kin1_probability(
+        &self,
+        probability_ppm: u32,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        if Kin1Cassette::decode(self).is_some() && kin1_target_hit(probability_ppm, rng) {
+            self.mutate_kin1_locus(rng)
+        } else {
+            self.mutate_random(rng)
+        }
+    }
+}
+
+fn kin1_target_hit(probability_ppm: u32, rng: &mut impl MutationRng) -> bool {
+    if probability_ppm == 0 {
+        false
+    } else if probability_ppm >= KIN1_MUTATION_PPM_SCALE {
+        true
+    } else {
+        rng.below(KIN1_MUTATION_PPM_SCALE as usize) < probability_ppm as usize
     }
 }
 

@@ -22,6 +22,9 @@
 //! * [`phenotype`]: deterministic [`PhenotypeV1`] decoder/digest for the
 //!   23-byte `PHN1` cassette at the start of `noncoding` (visual derived data,
 //!   not part of `state_hash`).
+//! * [`kin`]: heritable neutral `KIN1` cassette (8 x `u16` alleles) with
+//!   deterministic Q16.16 similarity and identity digest; coexists with a
+//!   leading `PHN1` cassette.
 //! * [`fixed`]: deterministic Q16.16 literal parsing and formatting.
 //!
 //! Nothing in this crate uses floating point, `unsafe`, filesystem or network
@@ -33,6 +36,7 @@ pub mod descriptor;
 pub mod fixed;
 pub mod genome;
 pub mod isa;
+pub mod kin;
 pub mod mutate;
 pub mod mutator;
 pub mod phenotype;
@@ -54,6 +58,11 @@ pub use isa::{
     Instruction, MAX_CONSTANTS, MAX_GENE_NAME_LEN, MAX_GENES, MAX_GENOME_BYTES, MAX_INSTRUCTIONS,
     MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, MEMORY_BYTES, MEMORY_WORDS, OPCODE_COUNT, Opcode,
     OpcodeCategory, Q16_FRACTIONAL_BITS, Q16_ONE, REGISTER_COUNT, ScanChannel,
+};
+pub use kin::{
+    KIN1_CASSETTE_LEN, KIN1_DEFAULT_LOCI, KIN1_FLAGS_V1, KIN1_IDENTITY_HASH_DOMAIN, KIN1_LOCI,
+    KIN1_MAGIC, KIN1_MUTATION_PPM_SCALE, KIN1_VERSION, Kin1Cassette, decode_from_noncoding,
+    with_kin1_cassette,
 };
 pub use mutate::{
     FnRng, MutationKind, MutationRng, SplitMix64, integrate_donor_gene, remap_donor_gene_at,
