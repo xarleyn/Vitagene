@@ -2,8 +2,9 @@
 
 GPUI-слой представления редактора генома Vitagene: виртуализированный вьюпорт
 ассемблера, подсветка синтаксиса, gutter, выделение/курсор, диагностические
-маркеры и hit-testing. Семантическое состояние (текст, CST/токены, диагностики,
-selection, документ) берёт из headless-ядра
+маркеры, hit-testing и панель **Problems** с quick fixes. Семантическое состояние
+(текст, CST/токены, диагностики, selection, документ, live-валидация и
+quick-fix guard) берёт из headless-ядра
 [`vitagene-genome-editor`](../vitagene-genome-editor/README.md).
 
 Решение и границы —
@@ -91,7 +92,15 @@ EditorViewport (GPUI Render + Focusable + input)
 | `EditorLanguage`, `EditorStrings` | EN/RU подписи для легенды/тултипов хоста (`for_language`) |
 | `EditorViewShell` | Совместимая обёртка каркаса VIT-123 (`new/with_document/document/set_document`, `Render` лениво встраивает `EditorViewport`) |
 | `classify_token` | Токен лексера → `HighlightKind` |
-| Re-exports | `OpcodeCategory`, `Diagnostic`, `DiagnosticSeverity`, `Selection`, `SourceSpan`, `Token`, `TokenKind`, `gpui_platform` |
+| `ProblemsModel` | Детерминированная модель панели: `new(source, diagnostics)`, `from_diagnostics`, `from_view_model`, `update`, `update_from_view_model`, `entries()`, `visible_entries()`, `filter()/set_filter()/clear_filter()`, `counts()`, `selected_index()/selected_entry()/select()/select_next/previous/first/last`, `click_entry()`, `jump_for_selected()`, `take_pending_jump()`, `quick_fixes_for_selected()`, `open_quick_fix_picker()`, `picker()/picker_accept()/picker_cancel()`, `handle_key()`, `empty_message()`, `language()/set_language()` |
+| `ProblemsPanel` | GPUI-виджет (`Render`, `Focusable`): `new(model, cx)`, `model()/model_mut()`, `theme()/set_theme()`, `handle_key()`, `click_entry()`, `take_pending_jump()`, `accept_quick_fix_into_document()` |
+| `ProblemEntry`, `ProblemSelection`, `ProblemCounts` | Строка проблем (`severity/category/line/column/code/message/source/glyph/quick_fix_available`), цель перехода (`diagnostic_index/span/line/column`) и счётчики errors/warnings/info/structural/runtime |
+| `ProblemsFilter` | Фильтр по `severity`, `category` и регистронезависимому `query` (message/code/source/severity/category) |
+| `ProblemsKey`, `ProblemsAction` | Клавиши `Up/Down/Home/End/Enter/Escape` и результат (`SelectionChanged`, `Activate`, `QuickFixSelectionChanged`, `AcceptQuickFix`, `Dismissed`, `None`) |
+| `QuickFixPicker` | Data-level модель выбора фикса для выбранной диагностики: `open/close/select/select_next/select_previous/accept`, `fixes()`, `selected_fix()` |
+| `ProblemsStrings` | EN/RU подписи панели (`for_language`), EN/RU `EditorStrings`-совместимость (`editor_strings`) |
+| `reveal_in_view_model` | Применить `ProblemSelection` к `EditorViewModel`: выделить span и `scroll_to_diagnostic` (fallback `scroll_into_view`) |
+| Re-exports | `OpcodeCategory`, `Diagnostic`, `DiagnosticCategory`, `DiagnosticSeverity`, `DiagnosticsEngine`, `DiagnosticsSnapshot`, `QuickFix`, `QuickFixError`, `QuickFixKind`, `QuickFixSafety`, `TextEdit`, `Selection`, `SourceSpan`, `Token`, `TokenKind`, `gpui_platform` |
 
 Пример интеграции в desktop (VIT-134/130):
 
@@ -105,6 +114,43 @@ div().size_full().child(viewport)
 Модель можно использовать без окна: `EditorViewModel::from_source(src)` +
 `EditorViewportGeometry::new(px(800.0), px(600.0))` +
 `visible_styled_spans`/`hit_test`/`offset_to_point` с `FixedAdvanceMeasurer`.
+
+## Problems panel и quick fixes (VIT-129)
+
+- **Модель.** `ProblemsModel` строит `ProblemEntry` из `Diagnostic` ядра и
+  `LineIndex` (1-based line/column). Сортировка детерминирована: severity
+  (`Error → Warning → Info`), затем location (`line/column/span`), code,
+  message и индекс диагностики; `HashMap` не используется. Записи явно
+  разделены на `DiagnosticCategory::Structural` (ошибки синтаксиса/ассемблера/
+  структурной валидации) и `Runtime` (предупреждения `ValidationReport`), с
+  отдельными счётчиками `errors/warnings/info/structural/runtime`.
+- **Фильтр и выбор.** `ProblemsFilter` фильтрует по severity, category и
+  регистронезависимому тексту (message/code/source/category/severity label).
+  Выбор — индекс в `visible_entries()`; `Up/Down/Home/End` перемещают его без
+  зацикливания, `Enter` возвращает `ProblemsAction::Activate(ProblemSelection)`
+  (span + line/column + `diagnostic_index`) и открывает picker, если для
+  диагностики есть проверенные quick fixes; `Escape` закрывает picker/снимает
+  pending-переход. `click_entry(index)` выбирает строку и возвращает ту же цель
+  перехода. `take_pending_jump()` забирает её для `EditorViewport`.
+- **Quick-fix picker.** `QuickFixPicker` хранит список фиксов выбранной
+  диагностики (только structural/syntax; runtime warnings фиксов не дают),
+  выбранный индекс, `accept()`/`close()`; `ProblemsPanel` рисует его над
+  списком и применяет принятый фикс только через
+  `accept_quick_fix_into_document(&mut EditorDocument)`, не мутируя документ
+  внутри модели. Guard и атомарность даёт editor core (`quick_fixes_for_*`,
+  `apply_quick_fix`).
+- **Рендер.** `ProblemsPanel` — GPUI `Render` + `Focusable` на `uniform_list`
+  (виртуализированный список, только видимые строки), с header-счётчиками,
+  цветом severity из `EditorTheme` и обязательным non-color дублированием:
+  glyph (`✕`/`⚠`/`✎`) + текстовая подпись severity + category label +
+  маркер `✎ quick fix` при наличии фикса. Пустые состояния: `No problems` при
+  отсутствии диагностик и `No matching problems` при пустом результате
+  фильтра; EN/RU — через `EditorLanguage`/`ProblemsStrings`.
+- **Интеграция с view-model.** `ProblemsModel::from_view_model(&model)` и
+  `update_from_view_model(&model)` берут `source()`/`diagnostics()`;
+  `reveal_in_view_model(&selection, &mut model)` выставляет selection на span
+  диагностики и прокручивает через существующий `scroll_to_diagnostic`.
+  Существующие API `EditorViewModel`/`EditorViewport` не изменены.
 
 ## Тема, токены и подсветка
 
@@ -151,6 +197,12 @@ cargo clippy -p vitagene-ui-editor --all-targets -- -D warnings
   виртуализация >160 и 4096 строк (только видимое окно, скролл меняет окно);
   hit-testing на табах/кириллице/эмодзи/UTF-16/скролле/gutter + round-trip
   `offset ↔ point`; `ui_scale`; selection-операции; детерминизм.
+- `tests/problems_panel.rs`: сортировка/category-разделение и non-color
+  glyph/label, фильтры severity/category/query и пустые состояния, навигация
+  Up/Down/Home/End/Enter/Escape + click/jump, quick-fix picker
+  open/accept/cancel и отсутствие фиксов у runtime warnings, EN/RU строки,
+  интеграция с `EditorViewModel`/`reveal_in_view_model`, детерминизм и GPUI
+  рендер списка/пустого состояния через `TestApp`.
 - `tests/gpui_smoke.rs` (GPUI `test-support`, `TestApp`/`TestAppWindow`):
   отрисовка, клик через реальные shaped-метрики, колесо/скролл, resize,
   `simulate_scale_factor_change` → `scale_factor`, multi-range selection,
@@ -178,6 +230,16 @@ cargo clippy -p vitagene-ui-editor --all-targets -- -D warnings
   Unicode-скаляров, а не в пикселях глифов.
 - Хост отвечает за фокус окна/панель, заголовки и легенду (строки
   `EditorStrings`); вьюпорт рисует только gutter/текст/маркеры.
+- **Handoff для desktop (VIT-130/134).** Панель — самостоятельный entity;
+  desktop владеет компоновкой (панель рядом/под вьюпортом), обновляет модель
+  из `EditorViewModel` (`update_from_view_model`) или из `DiagnosticsEngine`
+  snapshot (`DiagnosticsSnapshot::all_diagnostics`), забирает
+  `take_pending_jump()` и применяет его через `reveal_in_view_model`, а
+  принятый quick fix — через `accept_quick_fix_into_document` (или
+  `vitagene_genome_editor::apply_quick_fix`) с последующим commit/validate в
+  `GenomeLabState`. Клик по строке и клавиатура уже работают внутри панели;
+  live debounce и структурный/runtime split — в editor core
+  (`DiagnosticsEngine`/`LiveDiagnostics`), панель лишь отображает снимок.
 - Миграция `GenomeLabState` и `apps/desktop/src/genome_lab_ui/editor.rs` на
   этот крейт, а также detachable-окно — VIT-134/130; поведение desktop,
   мира, `SimBridge`, RNG и `state_hash` не затрагивается.

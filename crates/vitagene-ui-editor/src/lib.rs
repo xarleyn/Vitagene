@@ -19,6 +19,7 @@
 pub mod highlight;
 pub mod measure;
 pub mod model;
+pub mod problems;
 pub mod theme;
 pub mod viewport;
 
@@ -33,6 +34,11 @@ pub use crate::model::{
     CursorMotion, EditorHit, EditorPoint, EditorViewModel, EditorViewportGeometry, GutterMarker,
     VisibleLine,
 };
+pub use crate::problems::{
+    PROBLEM_ROW_HEIGHT_PX, PROBLEMS_HEADER_HEIGHT_PX, ProblemCounts, ProblemEntry,
+    ProblemSelection, ProblemsAction, ProblemsFilter, ProblemsKey, ProblemsModel, ProblemsPanel,
+    ProblemsStrings, QuickFixPicker, reveal_in_view_model,
+};
 pub use crate::theme::{
     DiagnosticUnderline, EditorLanguage, EditorStrings, EditorTheme, MnemonicPalette, TokenPalette,
     TokenStyle,
@@ -43,7 +49,9 @@ pub use crate::viewport::EditorViewport;
 pub use gpui_platform;
 pub use vitagene_genome::OpcodeCategory;
 pub use vitagene_genome_editor::{
-    Diagnostic, DiagnosticSeverity, Selection, SourceSpan, Token, TokenKind,
+    Diagnostic, DiagnosticCategory, DiagnosticSeverity, DiagnosticsEngine, DiagnosticsSnapshot,
+    QuickFix, QuickFixError, QuickFixKind, QuickFixSafety, Selection, SourceSpan, TextEdit, Token,
+    TokenKind,
 };
 
 /// Compatibility wrapper for the VIT-123 presentation shell.

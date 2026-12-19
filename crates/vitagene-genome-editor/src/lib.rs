@@ -24,8 +24,13 @@ pub mod syntax;
 pub use buffer::{EditHistory, Selection, TextBuffer, TextChange};
 pub use document::EditorDocument;
 pub use language::{
-    CompletionItem, CompletionProvider, Diagnostic, DiagnosticSeverity, FormatError, Formatter,
-    Hover, HoverProvider, validate_assembly,
+    CompletionItem, CompletionProvider, DEFAULT_DIAGNOSTICS_DEBOUNCE, Diagnostic,
+    DiagnosticCategory, DiagnosticSeverity, DiagnosticsConfig, DiagnosticsEngine,
+    DiagnosticsSnapshot, FormatError, Formatter, Hover, HoverProvider, LiveDiagnostics,
+    MAX_MNEMONIC_EDIT_DISTANCE, QuickFix, QuickFixConfidence, QuickFixError, QuickFixKind,
+    QuickFixProvider, QuickFixSafety, QuickFixTarget, TextEdit, apply_quick_fix,
+    diagnostic_category, quick_fixes, quick_fixes_at, quick_fixes_for_diagnostic,
+    quick_fixes_for_document, quick_fixes_for_source, quick_fixes_in_range, validate_assembly,
 };
 pub use syntax::{Cst, CstNode, CstNodeKind, Lexer, Parser, SourceSpan, Token, TokenKind};
 
