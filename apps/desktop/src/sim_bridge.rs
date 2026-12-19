@@ -23,24 +23,27 @@
 //! `"SYNTHETIC DEMO"`.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use vitagene_persistence::WorldRepository;
 use vitagene_protocol::sim::{
-    BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, FrameGapEventV1,
-    FrameKindV1, FrameSubscriptionV1, GenomeRefV1, GetCellQueryV1, GetGenomeQueryV1,
-    GetTraceQueryV1, KeyframeResultV1, PageRequestV1, RemoveBreakpointCommandV1,
-    RequestKeyframeCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ,
+    BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, ForkCommandV1,
+    FrameGapEventV1, FrameKindV1, FrameSubscriptionV1, GenomeRefV1, GetCellQueryV1,
+    GetCheckpointQueryV1, GetCheckpointsQueryV1, GetGenomeQueryV1, GetJobQueryV1, GetTraceQueryV1,
+    JobId, KeyframeResultV1, PageRequestV1, RemoveBreakpointCommandV1, RequestKeyframeCommandV1,
+    RestoreCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ, SaveCommandV1,
     SetBreakpointCommandV1, SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventV1,
     SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SimState,
     SimStatus, SnapshotRefV1, SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1,
     SubscribeFramesCommandV1, SubscribeTraceCommandV1, SubscriptionId, TraceFilterV1,
     UnsubscribeTraceCommandV1,
 };
-use vitagene_protocol::{BranchId, WorldId};
+use vitagene_protocol::{BranchId, CheckpointId, WorldId};
 use vitagene_scheduler::SimHost;
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
@@ -130,6 +133,26 @@ pub enum CommandOutcome {
     IgnoredNoOp,
 }
 
+/// Whether the attached frame source has a checkpoint repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckpointSupport {
+    /// Real `WorldRepository` opened for Save/Restore/Fork/checkpoint queries.
+    Available { directory: String },
+    /// No repository attached (synthetic demo, host-without-repo, or catalog
+    /// open failure). The detail is an honest reason shown in the UI.
+    Unavailable(String),
+}
+impl CheckpointSupport {
+    pub fn is_available(&self) -> bool {
+        matches!(self, Self::Available { .. })
+    }
+    pub fn unavailable_reason(&self) -> Option<&str> {
+        match self {
+            Self::Available { .. } => None,
+            Self::Unavailable(reason) => Some(reason),
+        }
+    }
+}
 /// Protocol-typed control commands/queries accepted by [`SimBridge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeCommand {
@@ -149,16 +172,25 @@ pub enum BridgeCommand {
         request_id: u128,
         command: SimCommandV1,
     },
+    /// Checkpoint command (`Save`/`Restore`/`Fork`) correlated by `request_id`.
+    CheckpointCommand {
+        request_id: u128,
+        command: SimCommandV1,
+    },
     Shutdown,
 }
 
 /// Bridge worker configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeConfig {
     /// Subscription frame rate cap (`1..=240`, default 30).
     pub frame_rate_hz: u16,
     /// Bounded UI -> worker command queue capacity (minimum 1).
     pub command_queue_capacity: usize,
+    /// Checkpoint repository directory. `None` uses the per-user default
+    /// ([`default_repository_dir`]); `Some(path)` is used by tests/custom
+    /// launches. The directory is opened as a `WorldRepository`.
+    pub repository_path: Option<PathBuf>,
 }
 
 impl Default for BridgeConfig {
@@ -166,6 +198,7 @@ impl Default for BridgeConfig {
         Self {
             frame_rate_hz: DEFAULT_FRAME_RATE_HZ,
             command_queue_capacity: DEFAULT_COMMAND_QUEUE_CAPACITY,
+            repository_path: None,
         }
     }
 }
@@ -256,6 +289,7 @@ pub enum BridgeNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeStatus {
     pub source_label: &'static str,
+    pub checkpoint_support: CheckpointSupport,
     pub state: SimState,
     pub pending: PendingFlags,
     pub speed_numerator: u32,
@@ -344,6 +378,14 @@ pub struct DebugReply {
     pub request_id: u128,
     pub result: Result<Option<SimReplyResultV1>, SimErrorV1>,
 }
+/// Correlated reply to a queued checkpoint command (`Save`/`Restore`/`Fork`).
+/// `None` represents a protocol `Empty` success body and is surfaced to the
+/// caller instead of being guessed into a success payload.
+#[derive(Debug, Clone)]
+pub struct CheckpointReply {
+    pub request_id: u128,
+    pub result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+}
 
 /// Outputs emitted by a frame source into the bridge worker.
 #[allow(dead_code)] // Full protocol-complete seam; non-demo variants are for the future scheduler adapter.
@@ -419,6 +461,12 @@ pub trait FrameSource: Send {
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
         self.apply_command(command, emit).map(Some)
+    }
+    /// Honest checkpoint repository availability for this source.
+    fn checkpoint_support(&self) -> CheckpointSupport {
+        CheckpointSupport::Unavailable(
+            "checkpoint persistence is not attached to this frame source".to_owned(),
+        )
     }
 }
 
@@ -661,11 +709,49 @@ impl FrameSource for DemoFrameBackend {
     fn attach_subscription(&mut self, subscription: FrameSubscriptionV1) {
         self.subscription = Some(subscription);
     }
+
+    fn checkpoint_support(&self) -> CheckpointSupport {
+        CheckpointSupport::Unavailable(
+            "synthetic demo backend does not expose checkpoint persistence".to_owned(),
+        )
+    }
 }
 
 /// Honest label for the real scheduler-backed source.
 pub const SCHEDULER_SOURCE_LABEL: &str = "VITAGENE SCHEDULER · HEADLESS CORE";
 
+/// Default per-user checkpoint repository directory for the desktop app.
+///
+/// `LOCALAPPDATA/Vitagene/worlds/<world-id-hex>` on Windows, an XDG data-home
+/// variant when `XDG_DATA_HOME` is set, otherwise a directory under the OS
+/// temp dir. No new crates and no hardcoded user paths.
+pub fn default_repository_dir() -> PathBuf {
+    default_repository_dir_from(
+        std::env::var_os("LOCALAPPDATA"),
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::temp_dir(),
+    )
+}
+fn default_repository_dir_from(
+    local_app_data: Option<std::ffi::OsString>,
+    xdg_data_home: Option<std::ffi::OsString>,
+    temp_dir: PathBuf,
+) -> PathBuf {
+    let world = vitagene_scheduler::HOST_WORLD_ID.to_hex();
+    if let Some(base) = local_app_data.filter(|value| !value.is_empty()) {
+        return PathBuf::from(base)
+            .join("Vitagene")
+            .join("worlds")
+            .join(world);
+    }
+    if let Some(base) = xdg_data_home.filter(|value| !value.is_empty()) {
+        return PathBuf::from(base)
+            .join("Vitagene")
+            .join("worlds")
+            .join(world);
+    }
+    temp_dir.join("Vitagene").join("worlds").join(world)
+}
 /// Real frame-source adapter over a [`SimHost`] worker thread.
 ///
 /// Commands and queries are forwarded as protocol [`SimRequestV1`] envelopes;
@@ -681,16 +767,49 @@ pub struct SchedulerBackend {
     revision: u64,
     session_id: u128,
     next_request_id: u128,
+    checkpoint_support: CheckpointSupport,
 }
 
 impl SchedulerBackend {
-    /// Spawns the real scheduler host with the default Genesis G0 world.
+    /// Spawns the real scheduler host with the default Genesis G0 world and
+    /// **no** checkpoint repository (kept for tests/diagnostics; checkpoint
+    /// commands fail honestly with `CheckpointUnavailable`).
+    #[allow(dead_code)]
     pub fn connect() -> Result<Self, SimErrorV1> {
         let host = SimHost::spawn_default()?;
         Ok(Self::from_host(host))
     }
+    /// Spawns the real scheduler host backed by a `WorldRepository` opened at
+    /// `dir`. If the catalog/directory cannot be opened, falls back to the
+    /// same real host without a repository and records an honest
+    /// `CheckpointSupport::Unavailable` reason (never panics).
+    pub fn connect_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
+        match WorldRepository::open(dir) {
+            Ok(repository) => {
+                let host = SimHost::spawn_default_with_repository(repository)?;
+                Ok(
+                    Self::from_host(host).with_checkpoint_support(CheckpointSupport::Available {
+                        directory: dir.display().to_string(),
+                    }),
+                )
+            }
+            Err(error) => {
+                let host = SimHost::spawn_default()?;
+                Ok(
+                    Self::from_host(host).with_checkpoint_support(CheckpointSupport::Unavailable(
+                        format!(
+                            "checkpoint repository open failed at {}: {error}",
+                            dir.display()
+                        ),
+                    )),
+                )
+            }
+        }
+    }
 
-    /// Wraps an already-spawned host (tests/custom worlds).
+    /// Wraps an already-spawned host (tests/custom worlds). Reports
+    /// checkpoint persistence as Unavailable unless overridden with
+    /// [`SchedulerBackend::with_checkpoint_support`].
     pub fn from_host(host: SimHost) -> Self {
         let world_id = host.world_id();
         let branch_id = host.branch_id();
@@ -703,6 +822,27 @@ impl SchedulerBackend {
             revision: 0,
             session_id: 0x5649_5441_4745_4E45,
             next_request_id: 1,
+            checkpoint_support: CheckpointSupport::Unavailable(
+                "scheduler host was started without a checkpoint repository".to_owned(),
+            ),
+        }
+    }
+
+    /// Explicit checkpoint support metadata (for tests that build a host with
+    /// a custom repository configuration).
+    pub fn with_checkpoint_support(mut self, support: CheckpointSupport) -> Self {
+        self.checkpoint_support = support;
+        self
+    }
+
+    fn checkpoint_unavailable_error(&self) -> Option<SimErrorV1> {
+        match &self.checkpoint_support {
+            CheckpointSupport::Available { .. } => None,
+            CheckpointSupport::Unavailable(reason) => Some(sim_error(
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                reason.clone(),
+            )),
         }
     }
 
@@ -805,6 +945,15 @@ impl FrameSource for SchedulerBackend {
         command: SimCommandV1,
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<SimReplyResultV1, SimErrorV1> {
+        let is_checkpoint = matches!(
+            command,
+            SimCommandV1::Save(_) | SimCommandV1::Restore(_) | SimCommandV1::Fork(_)
+        );
+        if is_checkpoint && let Some(error) = self.checkpoint_unavailable_error() {
+            self.drain_frame(emit);
+            self.drain_events(emit);
+            return Err(error);
+        }
         let request_id = self.next_request_id();
         let request = SimRequestV1::command(
             request_id,
@@ -818,14 +967,21 @@ impl FrameSource for SchedulerBackend {
         let reply = self.host.request(request)?;
         let result = self.interpret_reply(reply)?;
         // State-changing commands (SubscribeFrames, RequestKeyframe, Play,
-        // Pause, Step) publish an immediate Full frame on the host; forward it
-        // into the bridge's validation/coalescing pipeline.
+        // Pause, Step, Restore/Fork) publish an immediate Full frame on the
+        // host; forward it into the bridge's validation/coalescing pipeline.
         self.drain_frame(emit);
         self.drain_events(emit);
         Ok(result)
     }
 
     fn apply_query(&mut self, query: SimQueryV1) -> Result<SimReplyResultV1, SimErrorV1> {
+        if matches!(
+            query,
+            SimQueryV1::GetCheckpoints(_) | SimQueryV1::GetCheckpoint(_) | SimQueryV1::GetJob(_)
+        ) && let Some(error) = self.checkpoint_unavailable_error()
+        {
+            return Err(error);
+        }
         let request_id = self.next_request_id();
         let request = SimRequestV1::query(
             request_id,
@@ -877,6 +1033,10 @@ impl FrameSource for SchedulerBackend {
         self.drain_events(emit);
         Ok(result)
     }
+
+    fn checkpoint_support(&self) -> CheckpointSupport {
+        self.checkpoint_support.clone()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -893,6 +1053,7 @@ struct DeliveredMark {
 
 struct BridgeShared {
     source_label: &'static str,
+    checkpoint_support: CheckpointSupport,
     state: SimState,
     pending: PendingFlags,
     speed_numerator: u32,
@@ -919,14 +1080,16 @@ struct BridgeShared {
     notices: VecDeque<BridgeNotice>,
     query_results: VecDeque<QueryReply>,
     debug_results: VecDeque<DebugReply>,
+    checkpoint_results: VecDeque<CheckpointReply>,
     debug_events: VecDeque<SimEventV1>,
     worker_stopped: bool,
 }
 
 impl BridgeShared {
-    fn new(source_label: &'static str) -> Self {
+    fn new(source_label: &'static str, checkpoint_support: CheckpointSupport) -> Self {
         Self {
             source_label,
+            checkpoint_support,
             state: SimState::Paused,
             pending: PendingFlags::default(),
             speed_numerator: 1,
@@ -951,6 +1114,7 @@ impl BridgeShared {
             notices: VecDeque::new(),
             query_results: VecDeque::new(),
             debug_results: VecDeque::new(),
+            checkpoint_results: VecDeque::new(),
             debug_events: VecDeque::new(),
             worker_stopped: false,
         }
@@ -981,6 +1145,36 @@ impl BridgeShared {
         self.debug_results
             .push_back(DebugReply { request_id, result });
     }
+    fn record_checkpoint_result(
+        &mut self,
+        request_id: u128,
+        result: Result<Option<SimReplyResultV1>, SimErrorV1>,
+    ) {
+        const MAX_CHECKPOINT_RESULTS: usize = 64;
+        if self.checkpoint_results.len() >= MAX_CHECKPOINT_RESULTS {
+            self.checkpoint_results.pop_front();
+        }
+        self.checkpoint_results
+            .push_back(CheckpointReply { request_id, result });
+    }
+    fn reset_for_world_activation(&mut self, tick: u64, revision: u64, state: SimState) {
+        // Restore/Fork switch world_epoch (and possibly branch_id): old frames
+        // and the old protocol FrameContext are invalid. The host clears its
+        // subscription; the worker re-subscribes and the next Full frame
+        // establishes the new context. Never keep a pre-restore frame in the
+        // latest slot.
+        self.context = None;
+        self.slot = None;
+        self.slot_coalesced = false;
+        self.last_delivered = None;
+        self.last_frame_id = None;
+        self.tick = tick;
+        self.revision = revision;
+        self.state = state;
+        self.pending = PendingFlags::default();
+        self.subscription = None;
+        self.clear_last_error_nonfatal();
+    }
 
     fn record_event(&mut self, event: SimEventV1) {
         const MAX_DEBUG_EVENTS: usize = 256;
@@ -993,6 +1187,7 @@ impl BridgeShared {
     fn status(&self) -> BridgeStatus {
         BridgeStatus {
             source_label: self.source_label,
+            checkpoint_support: self.checkpoint_support.clone(),
             state: self.state,
             pending: self.pending,
             speed_numerator: self.speed_numerator,
@@ -1033,6 +1228,20 @@ impl BridgeShared {
             BridgeCommand::SetSpeed(speed) => speed
                 .validate()
                 .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+            BridgeCommand::CheckpointCommand { command, .. } => match command {
+                SimCommandV1::Save(save) => save
+                    .validate()
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+                SimCommandV1::Fork(fork) => fork
+                    .validate()
+                    .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
+                SimCommandV1::Restore(_) => Ok(()),
+                other => Err(sim_error(
+                    SimErrorCode::InvalidPayload,
+                    false,
+                    format!("unsupported checkpoint command: {other:?}"),
+                )),
+            },
             _ => Ok(()),
         }
     }
@@ -1093,6 +1302,35 @@ impl BridgeShared {
                     "set speed is unavailable in error state",
                 )),
             },
+            BridgeCommand::CheckpointCommand { command, .. } => match command {
+                SimCommandV1::Save(_) => match self.state {
+                    SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
+                    SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "save is unavailable while restoring",
+                    )),
+                    SimState::Error => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "save is unavailable in error state",
+                    )),
+                },
+                SimCommandV1::Restore(_) | SimCommandV1::Fork(_) => match self.state {
+                    SimState::Paused | SimState::Error => Ok(()),
+                    SimState::Running | SimState::Stepping => Err(sim_error(
+                        SimErrorCode::InvalidState,
+                        false,
+                        "restore/fork requires the paused state",
+                    )),
+                    SimState::Restoring => Err(sim_error(
+                        SimErrorCode::Busy,
+                        true,
+                        "cannot restore/fork while restoring",
+                    )),
+                },
+                _ => Ok(()),
+            },
             BridgeCommand::Query { .. } | BridgeCommand::DebugCommand { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
                 SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
@@ -1119,6 +1357,7 @@ impl BridgeShared {
                 BridgeCommand::SetSpeed(_)
                 | BridgeCommand::Query { .. }
                 | BridgeCommand::DebugCommand { .. }
+                | BridgeCommand::CheckpointCommand { .. }
                 | BridgeCommand::Shutdown => {}
                 _ => return Ok(CommandOutcome::IgnoredPending),
             }
@@ -1145,6 +1384,7 @@ impl BridgeShared {
             BridgeCommand::SetSpeed(_)
             | BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::CheckpointCommand { .. }
             | BridgeCommand::Shutdown => {}
         }
     }
@@ -1163,7 +1403,8 @@ impl BridgeShared {
             BridgeCommand::RequestKeyframe => self.pending.resyncing = false,
             BridgeCommand::SetSpeed(_)
             | BridgeCommand::Query { .. }
-            | BridgeCommand::DebugCommand { .. } => {}
+            | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::CheckpointCommand { .. } => {}
             BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
         }
     }
@@ -1283,7 +1524,12 @@ impl BridgeShared {
                     }
                 }
             }
-            (BridgeCommand::Query { .. } | BridgeCommand::DebugCommand { .. }, _) => {}
+            (
+                BridgeCommand::Query { .. }
+                | BridgeCommand::DebugCommand { .. }
+                | BridgeCommand::CheckpointCommand { .. },
+                _,
+            ) => {}
             _ => {
                 self.clear_pending_for(command);
                 let err = sim_error(
@@ -1571,10 +1817,85 @@ fn finish_outputs(
     let _ = process_outputs(shared, outputs);
 }
 
+fn apply_checkpoint_command(
+    source: &mut dyn FrameSource,
+    shared: &Arc<Mutex<BridgeShared>>,
+    command: SimCommandV1,
+    frame_rate_hz: u16,
+) -> Result<Option<SimReplyResultV1>, SimErrorV1> {
+    {
+        let state = lock(shared);
+        let wrapper = BridgeCommand::CheckpointCommand {
+            request_id: 0,
+            command: command.clone(),
+        };
+        state.validate_state_only(&wrapper)?;
+    }
+    let activates_world = matches!(command, SimCommandV1::Restore(_) | SimCommandV1::Fork(_));
+    let mut outputs = Vec::new();
+    let result = {
+        let mut emit = |output: SourceOutput| outputs.push(output);
+        source.apply_command(command, &mut emit)
+    };
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            finish_outputs(source, shared, outputs, false);
+            return Err(error);
+        }
+    };
+    let activation = match &result {
+        SimReplyResultV1::Restore(restore) => Some((restore.tick, restore.revision)),
+        SimReplyResultV1::Fork(fork) => Some((fork.tick, fork.revision)),
+        _ => None,
+    };
+    if let Some((tick, revision)) = activation {
+        debug_assert!(activates_world);
+        lock(shared).reset_for_world_activation(tick, revision, SimState::Paused);
+        finish_outputs(source, shared, outputs, false);
+        // The host clears its frame subscription on Restore/Fork (epoch
+        // change); re-subscribe so the new world publishes an authoritative
+        // Full frame establishing branch/epoch/tick/revision/state.
+        let subscribe = SubscribeFramesCommandV1 {
+            max_rate_hz: frame_rate_hz.clamp(1, SIM_MAX_FRAME_RATE_HZ),
+            frame_kind: FrameKindV1::Full,
+        };
+        let mut sub_outputs = Vec::new();
+        let sub_reply = {
+            let mut emit = |output: SourceOutput| sub_outputs.push(output);
+            source.apply_command(SimCommandV1::SubscribeFrames(subscribe), &mut emit)
+        };
+        match sub_reply {
+            Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
+                lock(shared).subscription = Some(subscription);
+                source.attach_subscription(subscription);
+                finish_outputs(source, shared, sub_outputs, true);
+            }
+            Ok(_) => {
+                let error = sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    "re-subscribe after restore/fork returned an unexpected reply",
+                );
+                lock(shared).record_source_error(error);
+                finish_outputs(source, shared, sub_outputs, false);
+            }
+            Err(error) => {
+                lock(shared).record_source_error(error);
+                finish_outputs(source, shared, sub_outputs, false);
+            }
+        }
+    } else {
+        finish_outputs(source, shared, outputs, true);
+    }
+    Ok(Some(result))
+}
+
 fn handle_worker_command(
     source: &mut dyn FrameSource,
     shared: &Arc<Mutex<BridgeShared>>,
     command: BridgeCommand,
+    frame_rate_hz: u16,
 ) -> bool {
     if matches!(command, BridgeCommand::Shutdown) {
         let mut state = lock(shared);
@@ -1602,6 +1923,14 @@ fn handle_worker_command(
             };
             lock(shared).record_debug_result(request_id, result);
             finish_outputs(source, shared, outputs, false);
+            return true;
+        }
+        BridgeCommand::CheckpointCommand {
+            request_id,
+            command,
+        } => {
+            let result = apply_checkpoint_command(source, shared, command, frame_rate_hz);
+            lock(shared).record_checkpoint_result(request_id, result);
             return true;
         }
         other => other,
@@ -1632,6 +1961,7 @@ fn handle_worker_command(
             }
             BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
+            | BridgeCommand::CheckpointCommand { .. }
             | BridgeCommand::Shutdown => return false,
         }
     };
@@ -1722,13 +2052,18 @@ fn worker_loop(
         };
 
         if let Some(command) = command {
-            if !handle_worker_command(&mut *source, &shared, command) {
+            if !handle_worker_command(&mut *source, &shared, command, config.frame_rate_hz) {
                 break 'worker;
             }
             loop {
                 match rx.try_recv() {
                     Ok(command) => {
-                        if !handle_worker_command(&mut *source, &shared, command) {
+                        if !handle_worker_command(
+                            &mut *source,
+                            &shared,
+                            command,
+                            config.frame_rate_hz,
+                        ) {
                             break 'worker;
                         }
                     }
@@ -1790,8 +2125,16 @@ impl SimBridge {
     }
 
     /// Spawns the real scheduler bridge with an explicit bridge configuration.
+    /// The host is backed by a `WorldRepository` at `config.repository_path`
+    /// (or [`default_repository_dir`] when `None`); a catalog open failure
+    /// falls back to the real host with an honest `CheckpointUnavailable`
+    /// status instead of panicking.
     pub fn spawn_scheduler_with_config(config: BridgeConfig) -> Result<Self, SimErrorV1> {
-        let backend = SchedulerBackend::connect()?;
+        let repository_dir = config
+            .repository_path
+            .clone()
+            .unwrap_or_else(default_repository_dir);
+        let backend = SchedulerBackend::connect_with_repository_dir(&repository_dir)?;
         Ok(Self::spawn(Box::new(backend), config))
     }
 
@@ -1813,6 +2156,7 @@ impl SimBridge {
     /// scheduler's `SimFrameV1` frames.
     pub fn spawn(source: Box<dyn FrameSource>, config: BridgeConfig) -> Self {
         let source_label = source.label();
+        let checkpoint_support = source.checkpoint_support();
         let frame_rate_hz = if config.frame_rate_hz == 0 {
             DEFAULT_FRAME_RATE_HZ
         } else {
@@ -1822,8 +2166,12 @@ impl SimBridge {
         let config = BridgeConfig {
             frame_rate_hz,
             command_queue_capacity,
+            repository_path: config.repository_path,
         };
-        let shared = Arc::new(Mutex::new(BridgeShared::new(source_label)));
+        let shared = Arc::new(Mutex::new(BridgeShared::new(
+            source_label,
+            checkpoint_support,
+        )));
         let (command_tx, command_rx) = mpsc::sync_channel(command_queue_capacity);
         let worker_shared = Arc::clone(&shared);
         let worker = thread::Builder::new()
@@ -1884,6 +2232,54 @@ impl SimBridge {
         }))
     }
 
+    /// Submits a correlated checkpoint command (`Save`/`Restore`/`Fork`).
+    /// Poll [`SimBridge::take_checkpoint_results`] for the correlated reply.
+    fn checkpoint_command(&self, command: SimCommandV1) -> Result<u128, SimErrorV1> {
+        let request_id = u128::from(self.next_query_id.fetch_add(1, Ordering::Relaxed));
+        self.command(BridgeCommand::CheckpointCommand {
+            request_id,
+            command,
+        })?;
+        Ok(request_id)
+    }
+    /// `Save { reason, label, pin }`: returns the request id; the correlated
+    /// `CheckpointReply` carries `JobStatusV1` (`Queued`/`Writing`/
+    /// `Committed`/`Failed`) once the host accepts the job.
+    pub fn save_checkpoint(&self, command: SaveCommandV1) -> Result<u128, SimErrorV1> {
+        self.checkpoint_command(SimCommandV1::Save(command))
+    }
+    /// `Restore { checkpoint_id }`: returns the request id; the correlated
+    /// reply carries the host `RestoreResultV1` or a typed error.
+    pub fn restore_checkpoint(&self, command: RestoreCommandV1) -> Result<u128, SimErrorV1> {
+        self.checkpoint_command(SimCommandV1::Restore(command))
+    }
+    /// `Fork { checkpoint_id, branch_name }`: returns the request id; the
+    /// correlated reply carries `ForkResultV1` or a typed error.
+    pub fn fork_checkpoint(&self, command: ForkCommandV1) -> Result<u128, SimErrorV1> {
+        self.checkpoint_command(SimCommandV1::Fork(command))
+    }
+    /// `GetJob`: correlated job status query.
+    pub fn get_job(&self, job_id: JobId) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetJob(GetJobQueryV1 { job_id }))
+    }
+    /// `GetCheckpoints`: correlated checkpoint list page for `branch_id`.
+    pub fn get_checkpoints(
+        &self,
+        branch_id: BranchId,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetCheckpoints(GetCheckpointsQueryV1 {
+            branch_id,
+            page: PageRequestV1 { limit, cursor },
+        }))
+    }
+    /// `GetCheckpoint`: correlated checkpoint summary query.
+    pub fn get_checkpoint(&self, checkpoint_id: CheckpointId) -> Result<u128, SimErrorV1> {
+        self.query(SimQueryV1::GetCheckpoint(GetCheckpointQueryV1 {
+            checkpoint_id,
+        }))
+    }
     /// Drains correlated query replies since the previous call.
     pub fn take_query_results(&self) -> Vec<QueryReply> {
         lock(&self.shared).query_results.drain(..).collect()
@@ -1941,6 +2337,10 @@ impl SimBridge {
     /// Drains correlated debugger command replies since the previous call.
     pub fn take_debug_results(&self) -> Vec<DebugReply> {
         lock(&self.shared).debug_results.drain(..).collect()
+    }
+    /// Drains correlated checkpoint command replies since the previous call.
+    pub fn take_checkpoint_results(&self) -> Vec<CheckpointReply> {
+        lock(&self.shared).checkpoint_results.drain(..).collect()
     }
 
     /// Drains observational scheduler events since the previous call.
@@ -2058,6 +2458,30 @@ mod tests {
     use vitagene_protocol::sim::{FrameKindV1, GetCellsQueryV1, SIM_FRAME_SCHEMA_VERSION_V1};
 
     const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+    pub(super) struct TestDir {
+        pub(super) path: PathBuf,
+    }
+
+    impl TestDir {
+        pub(super) fn new(tag: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "vitagene-bridge-test-{tag}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
 
     fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + WAIT_TIMEOUT;
@@ -2274,7 +2698,8 @@ mod tests {
     #[test]
     fn frame_validation_rejects_stale_and_invalid_frames() {
         let world = DemoWorld::new(16);
-        let mut shared = BridgeShared::new("test");
+        let mut shared =
+            BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));
         let frame0 = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);
         assert!(shared.accept_frame(frame0.clone()).is_ok());
         assert_eq!(shared.context, Some(FrameContext::from_frame(&frame0)));
@@ -2393,7 +2818,8 @@ mod tests {
     #[test]
     fn latest_slot_coalesces_without_frame_gap_noise() {
         let world = DemoWorld::new(20);
-        let mut shared = BridgeShared::new("test");
+        let mut shared =
+            BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));
         shared.subscription = Some(FrameSubscriptionV1 {
             subscription_id: SubscriptionId(7),
             frame_kind: FrameKindV1::Full,
@@ -2464,7 +2890,8 @@ mod tests {
 
     #[test]
     fn command_transitions_follow_protocol_matrix() {
-        let mut shared = BridgeShared::new("test");
+        let mut shared =
+            BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));
         assert_eq!(shared.state, SimState::Paused);
         assert_eq!((shared.speed_numerator, shared.speed_denominator), (1, 1));
 
@@ -2721,6 +3148,7 @@ mod tests {
             BridgeConfig {
                 frame_rate_hz: 30,
                 command_queue_capacity: 8,
+                repository_path: None,
             },
         );
         assert_eq!(bridge.source_label(), "SYNTHETIC DEMO");
@@ -2867,6 +3295,43 @@ mod tests {
     }
 
     #[test]
+    fn default_repository_dir_prefers_local_app_data_then_xdg_then_temp() {
+        let world = vitagene_scheduler::HOST_WORLD_ID.to_hex();
+        let local = default_repository_dir_from(
+            Some(std::ffi::OsString::from("C:/Users/test/AppData/Local")),
+            Some(std::ffi::OsString::from("C:/xdg")),
+            PathBuf::from("C:/temp"),
+        );
+        assert_eq!(
+            local,
+            PathBuf::from("C:/Users/test/AppData/Local")
+                .join("Vitagene")
+                .join("worlds")
+                .join(&world)
+        );
+        let xdg = default_repository_dir_from(
+            None,
+            Some(std::ffi::OsString::from("C:/xdg")),
+            PathBuf::from("C:/temp"),
+        );
+        assert_eq!(
+            xdg,
+            PathBuf::from("C:/xdg")
+                .join("Vitagene")
+                .join("worlds")
+                .join(&world)
+        );
+        let temp = default_repository_dir_from(None, None, PathBuf::from("C:/temp"));
+        assert_eq!(
+            temp,
+            PathBuf::from("C:/temp")
+                .join("Vitagene")
+                .join("worlds")
+                .join(&world)
+        );
+    }
+
+    #[test]
     fn scheduler_backend_connects_and_exposes_real_host_metadata() {
         let backend = SchedulerBackend::connect().expect("real scheduler host starts");
         assert_eq!(backend.label(), SCHEDULER_SOURCE_LABEL);
@@ -2881,11 +3346,14 @@ mod tests {
 
     #[test]
     fn bridge_drives_real_scheduler_pause_step_and_get_cell_queries() {
+        let dir = TestDir::new("pause-step");
         let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
             frame_rate_hz: 30,
             command_queue_capacity: 16,
+            repository_path: Some(dir.path.clone()),
         })
         .expect("scheduler bridge spawns");
+        assert!(bridge.status().checkpoint_support.is_available());
         assert_eq!(bridge.source_label(), SCHEDULER_SOURCE_LABEL);
 
         // Initial Full frame emitted on subscription.
@@ -3077,6 +3545,7 @@ mod tests {
 
 #[cfg(test)]
 mod debugger_bridge_tests {
+    use super::tests::TestDir;
     use super::*;
     use vitagene_protocol::sim::{BreakpointSpecV1, SimEventPayloadV1, TraceFilterV1};
 
@@ -3132,8 +3601,12 @@ mod debugger_bridge_tests {
 
     #[test]
     fn scheduler_bridge_roundtrips_trace_breakpoints_and_events() {
-        let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig::default())
-            .expect("scheduler bridge spawns");
+        let dir = TestDir::new("trace-breakpoints");
+        let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
+            repository_path: Some(dir.path.clone()),
+            ..BridgeConfig::default()
+        })
+        .expect("scheduler bridge spawns");
         assert!(wait_until(|| bridge.status().subscription.is_some()));
 
         let caps_id = bridge.query(SimQueryV1::GetCapabilities).unwrap();

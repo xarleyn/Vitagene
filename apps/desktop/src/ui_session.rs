@@ -6,6 +6,7 @@
 //! string for the current app session; it is never stored in the world,
 //! checkpoint or `state_hash` (`docs/06` §6.4 invariant 9).
 
+use vitagene_protocol::CheckpointReason;
 use vitagene_render::CellColorMode;
 
 use crate::accessibility::FOCUS_RING;
@@ -426,6 +427,7 @@ pub enum Overlay {
     Settings,
     WorldWizard,
     GenomeLab,
+    Checkpoints,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).
@@ -553,6 +555,10 @@ pub struct UiSession {
     pub overlay: Overlay,
     pub palette: CommandPaletteState,
     pub focus: FocusModel,
+    /// Last save-dialog reason/pin choice (UI-local preference only; never
+    /// checkpoint IDs or world identity).
+    pub checkpoint_reason: CheckpointReason,
+    pub checkpoint_pin: bool,
 }
 
 impl Default for UiSession {
@@ -575,6 +581,8 @@ impl UiSession {
             overlay: Overlay::None,
             palette: CommandPaletteState::new(),
             focus: FocusModel::default(),
+            checkpoint_reason: CheckpointReason::Manual,
+            checkpoint_pin: true,
         }
     }
 
@@ -720,6 +728,11 @@ impl UiSession {
         ));
         out.push_str(&format!("reduced_motion={}\n", self.visual.reduced_motion));
         out.push_str(&format!("ui_scale={}\n", self.visual.ui_scale_percent));
+        out.push_str(&format!(
+            "checkpoint_reason={}\n",
+            self.checkpoint_reason.name()
+        ));
+        out.push_str(&format!("checkpoint_pin={}\n", self.checkpoint_pin));
         out.push_str(&format!("onboarding_current={}\n", self.onboarding.current));
         out.push_str(&format!("onboarding_completed={completed}\n"));
         out.push_str(&format!(
@@ -792,6 +805,16 @@ impl UiSession {
                         .parse::<u16>()
                         .map_err(|_| format!("invalid ui_scale: {value}"))?;
                     staged.visual.set_scale_percent(percent);
+                }
+                "checkpoint_reason" => {
+                    staged.checkpoint_reason = CheckpointReason::ALL
+                        .into_iter()
+                        .find(|reason| reason.name() == value)
+                        .ok_or_else(|| format!("unknown checkpoint_reason: {value}"))?;
+                }
+                "checkpoint_pin" => {
+                    staged.checkpoint_pin =
+                        parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
                 }
                 "onboarding_current" => {
                     let index = value

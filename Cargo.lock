@@ -5581,6 +5581,7 @@ dependencies = [
  "vitagene-genevm",
  "vitagene-genome",
  "vitagene-genome-lab",
+ "vitagene-persistence",
  "vitagene-protocol",
  "vitagene-render",
  "vitagene-scheduler",

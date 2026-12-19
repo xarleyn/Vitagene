@@ -176,6 +176,9 @@ fn scroll_event(position: Point<Pixels>, lines_y: f32, control: bool) -> ScrollE
 fn base_status(source: &'static str, state: SimState) -> BridgeStatus {
     BridgeStatus {
         source_label: source,
+        checkpoint_support: crate::sim_bridge::CheckpointSupport::Unavailable(
+            "test status".to_owned(),
+        ),
         state,
         pending: PendingFlags::default(),
         speed_numerator: 1,

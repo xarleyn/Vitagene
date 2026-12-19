@@ -14,6 +14,10 @@
 
 #[cfg_attr(not(test), allow(dead_code))]
 mod accessibility;
+#[cfg(test)]
+mod checkpoint_tests;
+mod checkpoints;
+mod checkpoints_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod command_palette;
 mod demo_world;
@@ -68,6 +72,7 @@ use vitagene_render::{
 use accessibility::{
     ACCESSIBILITY_SPIKE, FOCUS_RING, MIN_HIT_AREA_PX, STATUS_CUES, cue_for_sim_state,
 };
+use checkpoints::CheckpointsState;
 use command_palette::{
     PaletteAction, PaletteContext, PaletteEntry, build_palette_entries, filter_entries,
     visual_mode_key,
@@ -752,6 +757,8 @@ struct VitageneDesktop {
     /// UI-local session state: language, layout, onboarding, wizard, palette,
     /// focus model and visual preferences (never sent to the world).
     ui: UiSession,
+    /// Checkpoints / Timeline panel state (VIT-80).
+    checkpoints: CheckpointsState,
 }
 
 impl VitageneDesktop {
@@ -781,6 +788,9 @@ impl VitageneDesktop {
         window.focus(&focus_handle, cx);
         let ui = UiSession::default();
         let color_mode = ui.visual.color_mode;
+        let mut checkpoints = CheckpointsState::new(bridge.status().checkpoint_support);
+        checkpoints.save_draft.reason = ui.checkpoint_reason;
+        checkpoints.save_draft.pin = ui.checkpoint_pin;
         let shared = Rc::new(RefCell::new(SharedViewport::new()));
         shared.borrow_mut().color_mode = color_mode;
 
@@ -813,6 +823,7 @@ impl VitageneDesktop {
             genome_lab: GenomeLabState::new(),
             color_mode,
             ui,
+            checkpoints,
         }
     }
 
@@ -1209,6 +1220,9 @@ impl VitageneDesktop {
             }
             PaletteAction::OpenGenomeLab => {
                 self.open_genome_lab(cx);
+            }
+            PaletteAction::OpenCheckpoints => {
+                self.open_checkpoints(cx);
             }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
@@ -1845,6 +1859,9 @@ impl VitageneDesktop {
     }
 
     fn drain_query_results(&mut self, now: Instant) {
+        for reply in self.bridge.take_checkpoint_results() {
+            self.handle_checkpoint_command_reply(reply, now);
+        }
         for reply in self.bridge.take_query_results() {
             self.handle_query_reply(reply, now);
         }
@@ -1859,7 +1876,7 @@ impl VitageneDesktop {
     /// Correlates one query reply with its in-flight request (`GetCell`,
     /// Genome Viewer or Live Debugger trace page).
     fn handle_query_reply(&mut self, reply: QueryReply, now: Instant) {
-        self.handle_non_cell_query_reply(&reply);
+        self.handle_non_cell_query_reply(&reply, now);
         let Some(pending) = self.pending_cell_query.as_ref() else {
             // Late/unsolicited reply after selection/context reset: ignore.
             return;
@@ -2111,7 +2128,10 @@ impl VitageneDesktop {
         self.genome_view.last_error = None;
     }
 
-    fn handle_non_cell_query_reply(&mut self, reply: &QueryReply) {
+    fn handle_non_cell_query_reply(&mut self, reply: &QueryReply, now: Instant) {
+        if self.handle_checkpoint_query_reply(reply, now) {
+            return;
+        }
         if self.genome_view.pending_genome_request == Some(reply.request_id) {
             self.genome_view.pending_genome_request = None;
             match &reply.result {
@@ -2600,6 +2620,7 @@ impl VitageneDesktop {
             false
         };
         self.drain_query_results(now);
+        self.checkpoints_drive(now);
         if delivered_frame {
             self.maybe_refresh_trace();
         }
@@ -2671,6 +2692,7 @@ impl VitageneDesktop {
             }
         }
         self.refresh_selected_genome_slot();
+        self.checkpoints_sync_context();
         self.summary_history.push_back(SummarySample {
             tick: frame.tick,
             cell_count: frame.summary.cell_count,
@@ -2725,6 +2747,7 @@ impl VitageneDesktop {
             || self.pending_cell_query_retry.is_some()
             || self.pending_fit.is_some()
             || self.has_pending_debug_work()
+            || self.checkpoints_has_pending_work()
         {
             self.poll_requested = true;
         }
@@ -2963,12 +2986,22 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "k" {
+                self.open_checkpoints(cx);
+                cx.stop_propagation();
+                return;
+            }
             if !modifiers.shift
                 && lower == "s"
                 && self.ui.overlay == Overlay::GenomeLab
                 && !self.genome_lab.apply_state().open
             {
                 self.genome_lab_save_draft(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if !modifiers.shift && lower == "s" && self.ui.overlay == Overlay::Checkpoints {
+                self.checkpoints_save_action(cx);
                 cx.stop_propagation();
                 return;
             }
@@ -3044,6 +3077,9 @@ impl VitageneDesktop {
                 }
                 Overlay::GenomeLab => {
                     self.genome_lab_handle_key(event, cx);
+                }
+                Overlay::Checkpoints => {
+                    self.checkpoints_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }
@@ -3959,6 +3995,37 @@ impl VitageneDesktop {
                 this.open_genome_lab(cx);
             }))
             .child("G");
+        let checkpoints_active = self.ui.overlay == Overlay::Checkpoints;
+        let checkpoints_button = div()
+            .id("rail-checkpoints")
+            .size(px(30.0))
+            .flex()
+            .justify_center()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(if checkpoints_active {
+                rgb(CYAN)
+            } else {
+                rgb(LINE)
+            })
+            .bg(if checkpoints_active {
+                rgb(0x0E2635)
+            } else {
+                rgb(0x0B141F)
+            })
+            .text_xs()
+            .text_color(if checkpoints_active {
+                rgb(CYAN)
+            } else {
+                rgb(MUTED)
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.open_checkpoints(cx);
+            }))
+            .child(tr(self.ui.language, "checkpoint.rail"));
         div()
             .w(px(52.0))
             .flex_none()
@@ -3972,6 +4039,7 @@ impl VitageneDesktop {
             .border_color(rgb(LINE))
             .child(Self::rail_button("W", true))
             .child(genome_button)
+            .child(checkpoints_button)
             .child(Self::rail_button("L", false))
             .child(Self::rail_button("A", false))
             .child(Self::rail_button("S", false))
@@ -6979,6 +7047,7 @@ impl VitageneDesktop {
             Overlay::Settings => Some(self.settings_overlay(cx)),
             Overlay::WorldWizard => Some(self.world_wizard_overlay(cx)),
             Overlay::GenomeLab => Some(self.genome_lab_overlay(cx)),
+            Overlay::Checkpoints => Some(self.checkpoints_overlay(cx)),
         }
     }
 }
@@ -6998,6 +7067,7 @@ impl Render for VitageneDesktop {
             || status.pending_any()
             || self.pending_cell_query_retry.is_some()
             || self.has_pending_debug_work()
+            || self.checkpoints_has_pending_work()
             || self.gap_banner.is_some()
             || self.poll_requested;
         if should_schedule && !self.frame_scheduled {
