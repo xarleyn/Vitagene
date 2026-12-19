@@ -57,6 +57,13 @@ pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
 pub const LEADERBOARD_HEADER_HEIGHT_PX: f32 = 40.0;
 const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
 const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
+/// Primary readable UI text size (design token `FONT_UI_SM_PX` = 12 px).
+const TEXT_BODY_PX: f32 = vitagene_ui_kit::theme::FONT_UI_SM_PX;
+/// Smallest allowed meta/caption text size (design token `FONT_MONO_SM_PX` = 11 px).
+const TEXT_META_PX: f32 = vitagene_ui_kit::theme::FONT_MONO_SM_PX;
+/// Panel/table heading text size (design token `FONT_UI_BASE_PX` = 13 px).
+const TEXT_TITLE_PX: f32 = vitagene_ui_kit::theme::FONT_UI_BASE_PX;
+const ROW_HOVER_OPACITY: f32 = 0.45;
 const CANDIDATE_COLUMN_MIN_WIDTH_PX: f32 = 200.0;
 const STATUS_COLUMN_WIDTH_PX: f32 = 80.0;
 const LIFESPAN_COLUMN_WIDTH_PX: f32 = 140.0;
@@ -548,7 +555,7 @@ impl LeaderboardPanel {
             div()
                 .id("leaderboard-title")
                 .debug_selector(|| "leaderboard-title".to_string())
-                .text_size(px(13.0))
+                .text_size(px(TEXT_TITLE_PX))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.cyan)
                 .whitespace_nowrap()
@@ -557,7 +564,7 @@ impl LeaderboardPanel {
         if show_subtitle {
             title_block = title_block.child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(TEXT_META_PX))
                     .text_color(theme.muted)
                     .max_w(px(380.0))
                     .truncate()
@@ -576,7 +583,7 @@ impl LeaderboardPanel {
                 .justify_center()
                 .w(px(12.0))
                 .h(px(12.0))
-                .text_size(px(12.0))
+                .text_size(px(TEXT_BODY_PX))
                 .text_color(status_tone)
                 .with_animation(
                     "leaderboard-status-spinner-anim",
@@ -596,7 +603,7 @@ impl LeaderboardPanel {
                 .items_center()
                 .justify_center()
                 .w(px(12.0))
-                .text_size(px(11.0))
+                .text_size(px(TEXT_BODY_PX))
                 .text_color(status_tone)
                 .child(status_glyph(status))
                 .into_any_element()
@@ -620,7 +627,7 @@ impl LeaderboardPanel {
             .h(px(24.0))
             .px_1()
             .rounded_sm()
-            .text_size(px(11.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.text)
             .tooltip(move |_window, cx| {
                 cx.new(|_| LeaderboardStatusTooltip {
@@ -649,11 +656,9 @@ impl LeaderboardPanel {
             .h(px(24.0))
             .px_2()
             .rounded_sm()
-            .border_1()
-            .border_color(theme.line)
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(11.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.cyan)
             .child(format!("{} {mode_label}", mode_glyph(mode)))
             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -670,11 +675,9 @@ impl LeaderboardPanel {
             .h(px(24.0))
             .px_2()
             .rounded_sm()
-            .border_1()
-            .border_color(theme.line)
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(11.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.teal)
             .child(format!("↻ {}", text(language, LeaderboardTextKey::Refresh)))
             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -691,11 +694,9 @@ impl LeaderboardPanel {
             .h(px(24.0))
             .px_2()
             .rounded_sm()
-            .border_1()
-            .border_color(theme.line)
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(11.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.amber)
             .child(format!(
                 "✕ {}",
@@ -780,10 +781,14 @@ impl LeaderboardPanel {
                 .px_2()
                 .rounded_sm()
                 .border_1()
-                .border_color(if active { theme.cyan } else { theme.line })
+                .border_color(if active {
+                    theme.cyan
+                } else {
+                    theme.line.opacity(0.0)
+                })
                 .bg(if active { theme.selection } else { theme.panel })
                 .cursor_pointer()
-                .text_size(px(11.0))
+                .text_size(px(TEXT_BODY_PX))
                 .text_color(if active { theme.cyan } else { theme.text })
                 .child(format!("{} {label}", if active { "●" } else { "○" }))
                 .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -836,7 +841,7 @@ impl LeaderboardPanel {
             .border_color(if focused {
                 focus_ring_color(theme)
             } else {
-                theme.line
+                theme.line.opacity(0.0)
             })
             .bg(theme.viewport_background)
             .text_color(if is_empty { theme.muted } else { theme.text })
@@ -939,7 +944,7 @@ impl LeaderboardPanel {
             .border_color(if focused_area && focused_filter == FilterControl::Life {
                 focus_ring_color(theme)
             } else {
-                theme.line
+                theme.line.opacity(0.0)
             });
         for life in [LifeFilter::All, LifeFilter::Alive, LifeFilter::Dead] {
             let active = self.model.filters().life == life;
@@ -958,13 +963,17 @@ impl LeaderboardPanel {
                     .px_1()
                     .rounded_sm()
                     .border_1()
-                    .border_color(if active { theme.teal } else { theme.line })
+                    .border_color(if active {
+                        theme.teal
+                    } else {
+                        theme.line.opacity(0.0)
+                    })
                     .bg(if active {
                         theme.selection
                     } else {
                         theme.panel_alt
                     })
-                    .text_size(px(11.0))
+                    .text_size(px(TEXT_BODY_PX))
                     .text_color(if active { theme.teal } else { theme.text })
                     .cursor_pointer()
                     .child(format!("{} {label}", if active { "●" } else { "○" }))
@@ -1009,10 +1018,10 @@ impl LeaderboardPanel {
                 .border_color(if focused {
                     focus_ring_color(theme)
                 } else {
-                    theme.line
+                    theme.line.opacity(0.0)
                 })
                 .bg(theme.panel_alt)
-                .text_size(px(11.0))
+                .text_size(px(TEXT_BODY_PX))
                 .text_color(if focused { theme.cyan } else { theme.text })
                 .cursor_pointer()
                 .child(text)
@@ -1041,7 +1050,7 @@ impl LeaderboardPanel {
                 div()
                     .id("leaderboard-filter-hint")
                     .debug_selector(|| "leaderboard-filter-hint".to_string())
-                    .text_size(px(10.0))
+                    .text_size(px(TEXT_META_PX))
                     .text_color(theme.muted)
                     .child(hint_text),
             );
@@ -1125,9 +1134,13 @@ impl LeaderboardPanel {
                 .px_2()
                 .rounded_sm()
                 .border_1()
-                .border_color(if active { theme.cyan } else { theme.line })
+                .border_color(if active {
+                    theme.cyan
+                } else {
+                    theme.line.opacity(0.0)
+                })
                 .bg(if active { theme.selection } else { theme.panel })
-                .text_size(px(11.0))
+                .text_size(px(TEXT_BODY_PX))
                 .text_color(if active { theme.cyan } else { theme.text })
                 .cursor_pointer()
                 .child(format!("{} {label}", if active { "●" } else { "○" }))
@@ -1265,7 +1278,11 @@ impl LeaderboardPanel {
                 .px_2()
                 .rounded_sm()
                 .border_1()
-                .border_color(if selected { theme.cyan } else { theme.line })
+                .border_color(if selected {
+                    theme.cyan
+                } else {
+                    theme.line.opacity(0.0)
+                })
                 .bg(if selected {
                     theme.selection
                 } else {
@@ -1279,7 +1296,7 @@ impl LeaderboardPanel {
                         .items_center()
                         .gap_1()
                         .flex_none()
-                        .text_size(px(11.0))
+                        .text_size(px(TEXT_BODY_PX))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.cyan)
                         .child(format!("{rank_glyph} #{}", row.score.rank)),
@@ -1294,7 +1311,7 @@ impl LeaderboardPanel {
                         .gap(px(1.0))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(TEXT_BODY_PX))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text)
                                 .truncate()
@@ -1302,8 +1319,8 @@ impl LeaderboardPanel {
                         )
                         .child(
                             div()
-                                .text_size(px(10.0))
-                                .text_color(theme.muted)
+                                .text_size(px(TEXT_META_PX))
+                                .text_color(secondary_text_color(theme, selected))
                                 .truncate()
                                 .child(metrics_summary),
                         ),
@@ -1336,7 +1353,7 @@ impl LeaderboardPanel {
             .border_b_1()
             .border_color(theme.line)
             .bg(theme.panel_alt)
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .text_color(theme.muted)
             .child(
                 div()
@@ -1429,7 +1446,7 @@ impl LeaderboardPanel {
                     } else if active {
                         theme.cyan
                     } else {
-                        theme.line
+                        theme.line.opacity(0.0)
                     })
                     .text_color(if active { theme.cyan } else { theme.text })
                     .cursor_pointer()
@@ -1477,6 +1494,7 @@ impl LeaderboardPanel {
         let table_index = visible_index.saturating_sub(LEADERBOARD_PODIUM_ROWS);
         let row_bg = zebra_row_background(theme, selected, table_index);
         let hover_bg = row_hover_background(theme);
+        let secondary_color = secondary_text_color(theme, selected);
         let label = candidate_label(group, &row.score);
         let aria = candidate_aria_label(language, group, &row.score);
         let life = crate::presentation::life_summary(&row.score);
@@ -1555,11 +1573,9 @@ impl LeaderboardPanel {
             .flex_row()
             .items_center()
             .gap_1()
-            .border_b_1()
-            .border_color(theme.line)
             .bg(row_bg)
             .when(!selected, |row| row.hover(move |style| style.bg(hover_bg)))
-            .text_size(px(11.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.text)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -1598,8 +1614,8 @@ impl LeaderboardPanel {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
-                                    .text_color(theme.muted)
+                                    .text_size(px(TEXT_META_PX))
+                                    .text_color(secondary_color)
                                     .font_family(mono_family)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
@@ -1617,7 +1633,9 @@ impl LeaderboardPanel {
                 div()
                     .w(px(STATUS_COLUMN_WIDTH_PX))
                     .flex_none()
-                    .text_color(if life.state == CandidateLifeState::Dead {
+                    .text_color(if selected {
+                        theme.text
+                    } else if life.state == CandidateLifeState::Dead {
                         theme.amber
                     } else if life.state == CandidateLifeState::Alive {
                         theme.teal
@@ -1681,8 +1699,16 @@ impl LeaderboardPanel {
             .px_1()
             .rounded_sm()
             .border_1()
-            .border_color(if compared { theme.magenta } else { theme.line })
-            .text_color(if compared { theme.magenta } else { theme.muted })
+            .border_color(if compared {
+                theme.magenta
+            } else {
+                theme.line.opacity(0.0)
+            })
+            .text_color(if compared {
+                if selected { theme.text } else { theme.magenta }
+            } else {
+                secondary_color
+            })
             .cursor_pointer()
             .child(if compared { "☑" } else { "☐" })
             .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -1731,7 +1757,7 @@ impl LeaderboardPanel {
             .border_color(if focused_table {
                 focus_ring_color(theme)
             } else {
-                theme.line
+                theme.line.opacity(0.0)
             })
             .bg(theme.panel)
             .child(header);
@@ -1827,7 +1853,7 @@ impl LeaderboardPanel {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .text_color(theme.muted)
             .child(format!(
                 "{} {loaded} {} {total} {} {} {}",
@@ -1855,8 +1881,7 @@ impl LeaderboardPanel {
                 .px_2()
                 .py_1()
                 .rounded_sm()
-                .border_1()
-                .border_color(if enabled { theme.cyan } else { theme.line })
+                .bg(theme.panel_alt)
                 .text_color(if enabled { theme.cyan } else { theme.muted })
                 .when(enabled, |button| {
                     button
@@ -1928,7 +1953,7 @@ impl LeaderboardPanel {
             div()
                 .flex_1()
                 .min_w(px(160.0))
-                .text_size(px(10.0))
+                .text_size(px(TEXT_META_PX))
                 .text_color(theme.muted)
                 .child(text(language, LeaderboardTextKey::KeyHint)),
         )
@@ -2009,7 +2034,7 @@ impl LeaderboardPanel {
             .border_color(if focused_detail {
                 focus_ring_color(theme)
             } else {
-                theme.line
+                theme.line.opacity(0.0)
             })
             .bg(theme.panel)
             .child(
@@ -2020,7 +2045,7 @@ impl LeaderboardPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(TEXT_BODY_PX))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.cyan)
                             .child(text(language, LeaderboardTextKey::DetailTitle)),
@@ -2033,8 +2058,7 @@ impl LeaderboardPanel {
                             .aria_label(text(language, LeaderboardTextKey::CloseHint))
                             .px_1()
                             .rounded_sm()
-                            .border_1()
-                            .border_color(theme.line)
+                            .bg(theme.panel_alt)
                             .cursor_pointer()
                             .text_color(theme.amber)
                             .child(format!(
@@ -2063,7 +2087,7 @@ impl LeaderboardPanel {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(TEXT_TITLE_PX))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text)
                                     .child(candidate_label(
@@ -2071,31 +2095,40 @@ impl LeaderboardPanel {
                                         &self.model.selected_row()?.score,
                                     )),
                             )
-                            .child(div().text_size(px(10.0)).text_color(theme.muted).child(
-                                format!(
-                                    "{}: {}",
-                                    text(language, LeaderboardTextKey::GenomeIdShort),
-                                    detail.identity.genome_short
-                                ),
-                            ))
-                            .child(div().text_size(px(10.0)).text_color(theme.muted).child(
-                                format!(
-                                    "{} #{} · {} #{}",
-                                    text(language, LeaderboardTextKey::CellIdShort),
-                                    detail.identity.cell_id,
-                                    text(language, LeaderboardTextKey::LineageIdShort),
-                                    detail.identity.lineage_id
-                                ),
-                            ))
-                            .child(div().text_size(px(10.0)).text_color(theme.cyan).child(
-                                format!(
-                                    "{} #{} · {}: {}",
-                                    text(language, LeaderboardTextKey::RankLabel),
-                                    detail.rank,
-                                    text(language, LeaderboardTextKey::ParetoFront),
-                                    pareto_text(language, detail.pareto)
-                                ),
-                            )),
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META_PX))
+                                    .text_color(theme.muted)
+                                    .child(format!(
+                                        "{}: {}",
+                                        text(language, LeaderboardTextKey::GenomeIdShort),
+                                        detail.identity.genome_short
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META_PX))
+                                    .text_color(theme.muted)
+                                    .child(format!(
+                                        "{} #{} · {} #{}",
+                                        text(language, LeaderboardTextKey::CellIdShort),
+                                        detail.identity.cell_id,
+                                        text(language, LeaderboardTextKey::LineageIdShort),
+                                        detail.identity.lineage_id
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META_PX))
+                                    .text_color(theme.cyan)
+                                    .child(format!(
+                                        "{} #{} · {}: {}",
+                                        text(language, LeaderboardTextKey::RankLabel),
+                                        detail.rank,
+                                        text(language, LeaderboardTextKey::ParetoFront),
+                                        pareto_text(language, detail.pareto)
+                                    )),
+                            ),
                     ),
             );
 
@@ -2105,13 +2138,12 @@ impl LeaderboardPanel {
             .flex_row()
             .flex_wrap()
             .gap_1()
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .child(
                 div()
                     .px_1()
                     .rounded_sm()
-                    .border_1()
-                    .border_color(theme.line)
+                    .bg(theme.panel_alt)
                     .text_color(theme.text)
                     .child(format!("{life_state_glyph} {life_state_label}")),
             );
@@ -2120,8 +2152,7 @@ impl LeaderboardPanel {
                 div()
                     .px_1()
                     .rounded_sm()
-                    .border_1()
-                    .border_color(theme.amber)
+                    .bg(theme.panel_alt)
                     .text_color(theme.amber)
                     .child(format!(
                         "⧗ {}",
@@ -2134,8 +2165,7 @@ impl LeaderboardPanel {
                 div()
                     .px_1()
                     .rounded_sm()
-                    .border_1()
-                    .border_color(theme.amber)
+                    .bg(theme.panel_alt)
                     .text_color(theme.amber)
                     .child(format!("◌ {}", text(language, LeaderboardTextKey::Partial))),
             );
@@ -2144,7 +2174,7 @@ impl LeaderboardPanel {
         if detail.life.any_censored {
             drawer = drawer.child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(TEXT_META_PX))
                     .text_color(theme.amber)
                     .child(text(language, LeaderboardTextKey::CensoredCaveat)),
             );
@@ -2152,7 +2182,7 @@ impl LeaderboardPanel {
         if detail.life.any_partial {
             drawer = drawer.child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(TEXT_META_PX))
                     .text_color(theme.amber)
                     .child(text(language, LeaderboardTextKey::PartialCaveat)),
             );
@@ -2182,7 +2212,7 @@ impl LeaderboardPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_size(px(10.0))
+                .text_size(px(TEXT_META_PX))
                 .child(section_label(
                     language,
                     LeaderboardTextKey::SampleInfo,
@@ -2224,7 +2254,7 @@ impl LeaderboardPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_size(px(10.0))
+                .text_size(px(TEXT_META_PX))
                 .child(section_label(
                     language,
                     LeaderboardTextKey::GroupSummary,
@@ -2325,7 +2355,7 @@ impl LeaderboardPanel {
                 .border_color(if focused_action {
                     focus_ring_color(theme)
                 } else {
-                    theme.line
+                    theme.line.opacity(0.0)
                 })
                 .bg(theme.panel_alt)
                 .text_color(if enabled { theme.cyan } else { theme.muted })
@@ -2352,7 +2382,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::FitnessMetrics,
@@ -2412,7 +2442,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::EfficiencyBreakdown,
@@ -2502,7 +2532,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::CareerCounters,
@@ -2553,10 +2583,8 @@ impl LeaderboardPanel {
             .gap_2()
             .p_2()
             .rounded_sm()
-            .border_1()
-            .border_color(theme.magenta)
             .bg(theme.panel)
-            .text_size(px(10.0))
+            .text_size(px(TEXT_META_PX))
             .child(
                 div()
                     .flex()
@@ -2565,7 +2593,7 @@ impl LeaderboardPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(TEXT_BODY_PX))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.magenta)
                             .child(text(language, LeaderboardTextKey::CompareTitle)),
@@ -2607,16 +2635,7 @@ impl LeaderboardPanel {
                     div()
                         .px_1()
                         .rounded_sm()
-                        .border_1()
-                        .border_color(
-                            if *caveat == CompareCaveat::Censored
-                                || *caveat == CompareCaveat::Partial
-                            {
-                                theme.amber
-                            } else {
-                                theme.magenta
-                            },
-                        )
+                        .bg(theme.panel_alt)
                         .text_color(
                             if *caveat == CompareCaveat::Censored
                                 || *caveat == CompareCaveat::Partial
@@ -2714,8 +2733,7 @@ impl LeaderboardPanel {
                     .aria_label(text(language, LeaderboardTextKey::CompareRemove))
                     .px_1()
                     .rounded_sm()
-                    .border_1()
-                    .border_color(theme.line)
+                    .bg(theme.panel_alt)
                     .text_color(theme.amber)
                     .cursor_pointer()
                     .child(format!(
@@ -2818,8 +2836,7 @@ impl LeaderboardPanel {
                             .px_2()
                             .py_1()
                             .rounded_sm()
-                            .border_1()
-                            .border_color(theme.line)
+                            .bg(theme.panel_alt)
                             .cursor_pointer()
                             .text_color(theme.cyan)
                             .child(text(language, LeaderboardTextKey::Retry))
@@ -2859,8 +2876,7 @@ impl LeaderboardPanel {
                             .px_2()
                             .py_1()
                             .rounded_sm()
-                            .border_1()
-                            .border_color(theme.line)
+                            .bg(theme.panel_alt)
                             .cursor_pointer()
                             .text_color(theme.cyan)
                             .child(text(language, LeaderboardTextKey::Retry))
@@ -3029,7 +3045,7 @@ impl Render for LeaderboardPanel {
             .flex_col()
             .overflow_hidden()
             .bg(theme.panel)
-            .text_size(px(12.0))
+            .text_size(px(TEXT_BODY_PX))
             .text_color(theme.text)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -3092,10 +3108,8 @@ impl Render for LeaderboardStatusTooltip {
             .px_2()
             .py_1()
             .rounded_sm()
-            .border_1()
-            .border_color(self.theme.line)
             .bg(self.theme.panel_alt)
-            .text_size(px(11.0))
+            .text_size(px(TEXT_META_PX))
             .text_color(self.theme.text)
             .child(
                 div()
@@ -3106,7 +3120,7 @@ impl Render for LeaderboardStatusTooltip {
             .child(div().child(self.status.clone()))
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(TEXT_META_PX))
                     .text_color(self.theme.muted)
                     .child(self.snapshot.clone()),
             )
@@ -3175,7 +3189,15 @@ fn zebra_row_background(theme: &LeaderboardTheme, selected: bool, table_index: u
 }
 
 fn row_hover_background(theme: &LeaderboardTheme) -> Hsla {
-    theme.selection.opacity(0.45)
+    theme.selection.opacity(ROW_HOVER_OPACITY)
+}
+
+/// Secondary/meta text on a selected surface uses the primary text token:
+/// `muted` on `selection` is only 3.21:1 (below WCAG AA), while `text` on
+/// `selection` is 9.86:1. Unselected rows keep `muted` (5.53:1 on `panel`,
+/// 5.46:1 on `panel_alt`).
+fn secondary_text_color(theme: &LeaderboardTheme, selected: bool) -> Hsla {
+    if selected { theme.text } else { theme.muted }
 }
 
 fn compact_ranking_metric_label(
@@ -3336,7 +3358,7 @@ fn section_label(
     theme: &LeaderboardTheme,
 ) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(px(TEXT_META_PX))
         .font_weight(FontWeight::BOLD)
         .text_color(theme.cyan)
         .child(text(language, key))
@@ -3421,6 +3443,41 @@ fn compare_caveats_text(language: LeaderboardLanguage, compare: &CompareModel) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vitagene_ui_kit::theme::{
+        TOKEN_AMBER, TOKEN_BG, TOKEN_CYAN, TOKEN_MAGENTA, TOKEN_MUTED, TOKEN_PANEL,
+        TOKEN_PANEL_ALT, TOKEN_SELECTION, TOKEN_TEAL, TOKEN_TEXT, TOKEN_VIEWPORT_BG,
+    };
+
+    fn srgb_to_linear(channel: u32) -> f64 {
+        let s = f64::from(channel & 0xFF) / 255.0;
+        if s <= 0.040_45 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn relative_luminance(hex: u32) -> f64 {
+        let r = srgb_to_linear(hex >> 16);
+        let g = srgb_to_linear(hex >> 8);
+        let b = srgb_to_linear(hex);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    fn contrast_ratio(fg: u32, bg: u32) -> f64 {
+        let a = relative_luminance(fg);
+        let b = relative_luminance(bg);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    fn blend_hex(fg: u32, bg: u32, alpha: f32) -> u32 {
+        let mix = |shift: u32| -> u32 {
+            let f = f32::from(((fg >> shift) & 0xFF) as u8);
+            let b = f32::from(((bg >> shift) & 0xFF) as u8);
+            (f * alpha + b * (1.0 - alpha)).round().clamp(0.0, 255.0) as u32
+        };
+        (mix(16) << 16) | (mix(8) << 8) | mix(0)
+    }
 
     #[test]
     fn row_surfaces_keep_zebra_selected_and_hover_distinct() {
@@ -3435,5 +3492,90 @@ mod tests {
         assert_ne!(hover, even, "hover differs from even zebra row");
         assert_ne!(hover, odd, "hover differs from odd zebra row");
         assert_ne!(hover, theme.selection, "hover is distinct from selected");
+    }
+
+    #[test]
+    fn leaderboard_text_token_pairs_meet_wcag_aa_including_selection_and_hover() {
+        const AA: f64 = 4.5;
+        // Primary text is high contrast on every surface.
+        for surface in [
+            TOKEN_BG,
+            TOKEN_PANEL,
+            TOKEN_PANEL_ALT,
+            TOKEN_VIEWPORT_BG,
+            TOKEN_SELECTION,
+        ] {
+            let ratio = contrast_ratio(TOKEN_TEXT, surface);
+            assert!(ratio >= AA, "text on {surface:#08x}: {ratio:.2}");
+        }
+        // Muted secondary text passes AA on all unselected surfaces.
+        for surface in [TOKEN_BG, TOKEN_PANEL, TOKEN_PANEL_ALT, TOKEN_VIEWPORT_BG] {
+            let ratio = contrast_ratio(TOKEN_MUTED, surface);
+            assert!(ratio >= AA, "muted on {surface:#08x}: {ratio:.2}");
+        }
+        // Muted on selection is the documented 3.21:1 debt; selected rows use
+        // the primary text token (9.86:1) for secondary/meta text instead.
+        assert!(contrast_ratio(TOKEN_MUTED, TOKEN_SELECTION) < AA);
+        let theme = LeaderboardTheme::default();
+        assert_eq!(secondary_text_color(&theme, true), theme.text);
+        assert_eq!(secondary_text_color(&theme, false), theme.muted);
+        let selected_secondary = contrast_ratio(TOKEN_TEXT, TOKEN_SELECTION);
+        assert!(
+            selected_secondary >= AA,
+            "selected secondary text: {selected_secondary:.2}"
+        );
+
+        // Text accents used on panel/alt/selection; magenta is text-safe on
+        // panel surfaces and only a >=3:1 border/glyph cue on selection.
+        for accent in [TOKEN_CYAN, TOKEN_TEAL, TOKEN_AMBER] {
+            for surface in [TOKEN_BG, TOKEN_PANEL, TOKEN_PANEL_ALT, TOKEN_SELECTION] {
+                let ratio = contrast_ratio(accent, surface);
+                assert!(
+                    ratio >= AA,
+                    "accent {accent:#08x} on {surface:#08x}: {ratio:.2}"
+                );
+            }
+        }
+        for surface in [TOKEN_BG, TOKEN_PANEL, TOKEN_PANEL_ALT] {
+            let ratio = contrast_ratio(TOKEN_MAGENTA, surface);
+            assert!(ratio >= AA, "magenta text on {surface:#08x}: {ratio:.2}");
+        }
+        assert!(contrast_ratio(TOKEN_MAGENTA, TOKEN_SELECTION) >= 3.0);
+
+        // Hover surface blends selection over the zebra base; all text hues
+        // remain AA-readable on hovered rows.
+        let hover_panel = blend_hex(TOKEN_SELECTION, TOKEN_PANEL, ROW_HOVER_OPACITY);
+        let hover_alt = blend_hex(TOKEN_SELECTION, TOKEN_PANEL_ALT, ROW_HOVER_OPACITY);
+        for surface in [hover_panel, hover_alt] {
+            for text_color in [
+                TOKEN_TEXT,
+                TOKEN_MUTED,
+                TOKEN_CYAN,
+                TOKEN_TEAL,
+                TOKEN_AMBER,
+                TOKEN_MAGENTA,
+            ] {
+                let ratio = contrast_ratio(text_color, surface);
+                assert!(
+                    ratio >= AA,
+                    "hover text {text_color:#08x} on {surface:#08x}: {ratio:.2}"
+                );
+            }
+        }
+
+        // Minimum typography floor from the design tokens (meta >=11, body >=12).
+        const { assert!(TEXT_META_PX >= 11.0) };
+        const { assert!(TEXT_BODY_PX >= 12.0) };
+        const { assert!(TEXT_TITLE_PX >= 13.0) };
+    }
+
+    #[test]
+    fn panel_source_has_no_text_below_11px() {
+        let source = include_str!("panel.rs");
+        assert!(
+            !source.contains(concat!("text_size(px(10", ".0))")),
+            "leaderboard panel must not use 10 px text"
+        );
+        assert!(!source.contains(concat!("text_size(px(9", ".0))")));
     }
 }

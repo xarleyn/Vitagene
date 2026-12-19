@@ -118,6 +118,20 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     `selection.opacity(0.45)`, selected `selection`; ширины колонок
     адаптивные (`Candidate` `flex_1`/`min_w 200`, метрики фиксированные, сумма
     помещается в 883 px), row aria по-прежнему перечисляет все 7 метрик;
+  - визуальная иерархия и контраст (VIT-172): `muted` проходит AA на `panel`
+    (5.53:1), `panel_alt` (5.46:1) и `viewport` (5.69:1), но на `selection`
+    даёт 3.21:1 — поэтому вторичный текст выбранных строк/плашек использует
+    `theme.text` (9.86:1 на `selection`), а `muted` на selection не
+    применяется; акценты `cyan`/`teal`/`amber` на `selection` дают 7.77/7.10/
+    7.41:1, `magenta` (4.21:1) остаётся только рамкой/глифом ≥3:1, а текст
+    compared-кнопки на выбранной строке — `text`; hover-смесь
+    `selection.opacity(0.45)` поверх `panel`/`panel_alt` сохраняет ≥4.5:1 для
+    всех текстовых оттенков; типографика — meta ≥11 px (`TEXT_META_PX`),
+    body 12 px (`TEXT_BODY_PX`), title 13 px (`TEXT_TITLE_PX`), текста <11 px
+    нет; декоративные 1 px рамки сняты с кнопок/чипов/табов/полей/поиска/
+    меню/карточек, остались только focus ring, активные таб/сегмент/метрика,
+    выбранная плашка, compared-checkbox, разделители шапки/таблицы/правой
+    колонки и статусные акценты;
   - detail drawer: большой портрет, полная таблица метрик с колонками
     `Metric | Raw | Q16.16 | Value | Units`, все raw-счётчики карьеры,
     efficiency breakdown (`useful/consumed`, `built/converted`, разбор
@@ -248,7 +262,8 @@ cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
 Тесты (`tests/model_tests.rs` — 20 headless-тестов, `tests/gpui_tests.rs` — 12
-GPUI `test-support` тестов + unit-тест поверхностей строк в `panel.rs`):
+GPUI `test-support` тестов + 3 unit-теста в `panel.rs`: поверхности/zebra,
+WCAG-контраст токенов и typography floor):
 состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
@@ -262,9 +277,10 @@ parity, компактная однорядная шапка (`<= 48 px` на 90
 дублирования id/кандидатов, `page_size - 3` строк и load-more, detail из
 strip и таблицы, 7 видимых колонок и 7 `ColumnHeader`, `Metrics` menu и
 сортировка скрытых метрик, отсутствие горизонтального переполнения на 883 px,
-зебра/selected/hover, реальные превью (байты PNG совпадают с
-`render_preview`), PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000
-строк.
+зебра/selected/hover, WCAG AA контраст всех текстовых пар (включая
+selection/hover), отсутствие текста <11 px, реальные превью (байты PNG
+совпадают с `render_preview`), PHN1-подиум, a11y-дерево AccessKit и
+виртуализация 10 000 строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
 (§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)

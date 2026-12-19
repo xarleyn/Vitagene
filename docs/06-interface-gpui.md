@@ -861,7 +861,17 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   и сортируются через `Metrics` menu (`Popover`, `LeaderboardColumn::ALL`);
   зебра `panel`/`panel_alt`, hover `selection.opacity(0.45)`, selected
   `selection`; `Candidate` `flex_1`/`min_w 200`, фиксированные метрики
-  помещаются в 883 px; row aria перечисляет все 7 метрик.
+  помещаются в 883 px; row aria перечисляет все 7 метрик. Иерархия и контраст
+  (VIT-172): `muted` проходит AA на `panel`/`panel_alt`/`viewport`
+  (5.53/5.46/5.69:1), но на `selection` даёт 3.21:1 — вторичный текст
+  выбранных строк/плашек использует `text` (9.86:1), `muted` на selection не
+  применяется; `cyan`/`teal`/`amber` на selection дают 7.77/7.10/7.41:1,
+  `magenta` (4.21:1) остаётся только рамкой/глифом ≥3:1, compared-текст на
+  выбранной строке — `text`; hover-смесь `selection.opacity(0.45)` сохраняет
+  ≥4.5:1; размеры текста — meta ≥11 px, body 12 px, title 13 px (токены
+  `TEXT_META_PX`/`TEXT_BODY_PX`/`TEXT_TITLE_PX`), <11 px нет; декоративные
+  рамки сняты, остались focus ring, активные таб/сегмент/метрика, выбранная
+  плашка, compared checkbox, разделители и статусные акценты.
   Виртуализированная таблица на `uniform_list` (строится только видимый
   диапазон; тест 10 000 строк), detail drawer (портрет 64 px, полная
   career-таблица с raw/Q16.16/
@@ -925,7 +935,7 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   клетки включает follow (или центрирует, если follow уже активен), иначе —
   `leaderboard.notice.follow_unavailable`.
 - **Проверки.** `cargo test -p vitagene-ui-leaderboard` (20 headless + 12 GPUI
-  `test-support` + 1 unit-тест поверхностей строк), `cargo test -p vitagene-desktop` (199 тестов, включая 4
+  `test-support` + 3 unit-теста в `panel.rs`), `cargo test -p vitagene-desktop` (199 тестов, включая 4
   `leaderboard_tests`: палитра/хоткей/help/i18n, overlay+a11y-фокус+trap+EN/RU,
   реальный `SimBridge`/`SimHost` с frozen/live, пагинацией, сортировкой,
   фильтрами, detail/compare, PHN1-превью и роутингом действий, demo-backend →
