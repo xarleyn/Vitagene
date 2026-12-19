@@ -1741,6 +1741,13 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     ("command.editor.matchBracket", "Перейти к парной скобке"),
     ("command.editor.formatDocument", "Форматировать документ"),
+    ("command.editor.completion", "Показать автодополнение"),
+    ("command.editor.gotoDefinition", "Перейти к определению"),
+    ("command.editor.findReferences", "Найти ссылки"),
+    (
+        "palette.action.genome_explorer_tab",
+        "Открыть вкладку «Обозреватель генома»",
+    ),
     ("lab.find.action", "ПОИСК / ЗАМЕНА"),
     ("lab.find.title", "Поиск / замена"),
     ("lab.find.query_placeholder", "Найти..."),
@@ -1783,10 +1790,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "lab.editor.goto.err.number",
         "Строка и столбец должны быть десятичными числами.",
     ),
-    (
-        "lab.editor.folded",
-        "Модель свёрток обновлена: свёрнуто диапазонов: {} (отрисовка — интеграция B).",
-    ),
+    ("lab.editor.folded", "Свёрнуто диапазонов: {}."),
     (
         "lab.editor.unfolded",
         "Все диапазоны развёрнуты (свёрнуто: {}).",
@@ -1795,10 +1799,17 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "lab.editor.no_fold",
         "В позиции курсора нет сворачиваемого диапазона (свёрнуто: {}).",
     ),
+    ("lab.editor.fold_pending", "Свёрнуто диапазонов: {}."),
+    ("lab.explorer", "Обозреватель генома"),
     (
-        "lab.editor.fold_pending",
-        "Свёрнутых диапазонов в модели: {} · отрисовка свёрток запланирована на интеграцию B.",
+        "lab.explorer_help",
+        "Ассемблер, сырые слова и битовые поля синхронизированы с редактором; клик по строке/слову/полю переходит к нему, значок ✎ открывает правку слова.",
     ),
+    (
+        "lab.explorer.patch_applied",
+        "Патч слова применён к буферу черновика.",
+    ),
+    ("lab.explorer.patch_failed", "Патч слова отклонён."),
     (
         "lab.editor.no_bracket",
         "В позиции курсора нет парной скобки.",

@@ -13,6 +13,11 @@ use vitagene_genome_editor::navigation::folding::{FoldVisibleLine, FoldingModel}
 
 use crate::model::EditorViewportGeometry;
 
+/// Non-color gutter glyph for an expandable unfolded range.
+pub const FOLD_EXPANDED_GLYPH: &str = "▾";
+/// Non-color gutter glyph for a folded range.
+pub const FOLD_COLLAPSED_GLYPH: &str = "▸";
+
 /// Projection of a [`FoldingModel`] into display rows and viewport geometry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoldingProjection {

@@ -995,6 +995,7 @@ fn genome_lab_i18n_parity_and_overlay_render_and_editor_keys() {
     }
     for key in [
         "lab.tab.editor",
+        "lab.tab.explorer",
         "lab.tab.compare",
         "lab.tab.sandbox",
         "lab.tab.apply",
@@ -1004,7 +1005,8 @@ fn genome_lab_i18n_parity_and_overlay_render_and_editor_keys() {
         }
     }
     assert_eq!(GenomeLabTab::Editor.id(), "editor");
-    assert_eq!(GenomeLabTab::ALL.len(), 4);
+    assert_eq!(GenomeLabTab::Explorer.id(), "explorer");
+    assert_eq!(GenomeLabTab::ALL.len(), 5);
 
     let mut app = TestApp::new();
     let mut window = app.open_window(|window, cx| {

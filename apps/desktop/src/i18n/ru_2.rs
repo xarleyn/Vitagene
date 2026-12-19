@@ -421,6 +421,7 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ),
     ("lab.close", "ЗАКРЫТЬ"),
     ("lab.tab.editor", "РЕДАКТОР"),
+    ("lab.tab.explorer", "ОБОЗРЕВАТЕЛЬ"),
     ("lab.tab.compare", "СРАВНЕНИЕ"),
     ("lab.tab.sandbox", "ПЕСОЧНИЦА"),
     ("lab.tab.apply", "БЕЗОПАСНОЕ ПРИМЕНЕНИЕ"),

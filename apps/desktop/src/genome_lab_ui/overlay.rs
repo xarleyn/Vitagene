@@ -26,6 +26,7 @@ impl DesktopRuntime {
                 Self::lab_compact_button(
                     match tab {
                         GenomeLabTab::Editor => "lab-tab-editor",
+                        GenomeLabTab::Explorer => "lab-tab-explorer",
                         GenomeLabTab::Compare => "lab-tab-compare",
                         GenomeLabTab::Sandbox => "lab-tab-sandbox",
                         GenomeLabTab::Apply => "lab-tab-apply",
@@ -42,6 +43,7 @@ impl DesktopRuntime {
             .collect::<Vec<_>>();
         let body = match self.genome_lab.tab() {
             GenomeLabTab::Editor => self.genome_lab_editor_tab(cx),
+            GenomeLabTab::Explorer => self.genome_lab_explorer_tab(cx),
             GenomeLabTab::Compare => self.genome_lab_compare_tab(cx),
             GenomeLabTab::Sandbox => self.genome_lab_sandbox_tab(cx),
             GenomeLabTab::Apply => self.genome_lab_apply_tab(cx),

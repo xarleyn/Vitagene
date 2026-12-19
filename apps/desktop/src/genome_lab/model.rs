@@ -17,14 +17,16 @@ pub const LAB_INJECT_DEFAULT_ENERGY_RAW: u64 = 1 << 16;
 pub enum GenomeLabTab {
     #[default]
     Editor,
+    Explorer,
     Compare,
     Sandbox,
     Apply,
 }
 
 impl GenomeLabTab {
-    pub const ALL: [GenomeLabTab; 4] = [
+    pub const ALL: [GenomeLabTab; 5] = [
         GenomeLabTab::Editor,
+        GenomeLabTab::Explorer,
         GenomeLabTab::Compare,
         GenomeLabTab::Sandbox,
         GenomeLabTab::Apply,
@@ -33,6 +35,7 @@ impl GenomeLabTab {
     pub const fn id(self) -> &'static str {
         match self {
             GenomeLabTab::Editor => "editor",
+            GenomeLabTab::Explorer => "explorer",
             GenomeLabTab::Compare => "compare",
             GenomeLabTab::Sandbox => "sandbox",
             GenomeLabTab::Apply => "apply",
@@ -42,6 +45,7 @@ impl GenomeLabTab {
     pub const fn label_key(self) -> &'static str {
         match self {
             GenomeLabTab::Editor => "lab.tab.editor",
+            GenomeLabTab::Explorer => "lab.tab.explorer",
             GenomeLabTab::Compare => "lab.tab.compare",
             GenomeLabTab::Sandbox => "lab.tab.sandbox",
             GenomeLabTab::Apply => "lab.tab.apply",

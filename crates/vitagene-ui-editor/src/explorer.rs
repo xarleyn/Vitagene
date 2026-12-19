@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent,
-    Render, Window, div, px, uniform_list,
+    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
+    KeyDownEvent, Render, Window, div, px, uniform_list,
 };
 use vitagene_genome_editor::{
     AssemblyRow, BitField, BitFieldKind, EditorDocument, ExplorerDocument, ExplorerError,
@@ -782,12 +782,23 @@ fn explorer_section_header(
         .child(subtitle.into())
 }
 
+/// Host-facing events emitted by [`ExplorerPanel`] on user interaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExplorerPanelEvent {
+    /// User selected an assembly row, word or bit field.
+    SelectionChanged(ExplorerSelection),
+    /// Inline edit was committed; the host may apply a pending patch.
+    EditCommitted(Result<PatchResult, ExplorerError>),
+}
+
 /// GPUI panel entity for the Genome Explorer.
 pub struct ExplorerPanel {
     model: ExplorerModel,
     theme: EditorTheme,
     focus_handle: FocusHandle,
 }
+
+impl EventEmitter<ExplorerPanelEvent> for ExplorerPanel {}
 
 impl ExplorerPanel {
     /// Create a panel entity from a model.
@@ -927,7 +938,8 @@ impl ExplorerPanel {
                 cx.stop_propagation();
             }
             "enter" => {
-                let _ = self.model.commit_edit();
+                let result = self.model.commit_edit();
+                cx.emit(ExplorerPanelEvent::EditCommitted(result));
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -1024,8 +1036,11 @@ impl ExplorerPanel {
                             .whitespace_nowrap()
                             .cursor_pointer()
                             .when(is_selected, |line| line.bg(theme.selection_background))
-                            .on_click(cx.listener(move |this, _event, _window, cx| {
-                                this.model.select_assembly_row(index);
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                if let Some(selection) = this.model.select_assembly_row(index) {
+                                    cx.emit(ExplorerPanelEvent::SelectionChanged(selection));
+                                }
                                 cx.notify();
                             }))
                             .child(text);
@@ -1168,8 +1183,11 @@ impl ExplorerPanel {
                             .whitespace_nowrap()
                             .cursor_pointer()
                             .when(is_selected, |line| line.bg(theme.selection_background))
-                            .on_click(cx.listener(move |this, _event, _window, cx| {
-                                this.model.select_word(index);
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                if let Some(selection) = this.model.select_word(index) {
+                                    cx.emit(ExplorerPanelEvent::SelectionChanged(selection));
+                                }
                                 cx.notify();
                             }))
                             .child(format!(
@@ -1202,8 +1220,10 @@ impl ExplorerPanel {
                                 .cursor_pointer()
                                 .text_color(theme.info_color)
                                 .child(EXPLORER_EDIT_GLYPH)
-                                .on_click(cx.listener(move |this, _event, _window, cx| {
+                                .on_click(cx.listener(move |this, _event, window, cx| {
+                                    window.focus(&this.focus_handle, cx);
                                     this.model.begin_word_edit(index);
+                                    cx.stop_propagation();
                                     cx.notify();
                                 })),
                         );
@@ -1419,8 +1439,13 @@ impl ExplorerPanel {
                                 .whitespace_nowrap()
                                 .cursor_pointer()
                                 .when(is_selected, |row| row.bg(theme.selection_background))
-                                .on_click(cx.listener(move |this, _event, _window, cx| {
-                                    this.model.select_bitfield(word_index, field_kind);
+                                .on_click(cx.listener(move |this, _event, window, cx| {
+                                    window.focus(&this.focus_handle, cx);
+                                    if let Some(selection) =
+                                        this.model.select_bitfield(word_index, field_kind)
+                                    {
+                                        cx.emit(ExplorerPanelEvent::SelectionChanged(selection));
+                                    }
                                     cx.notify();
                                 }))
                                 .child(format!(
@@ -1434,8 +1459,10 @@ impl ExplorerPanel {
                                         .cursor_pointer()
                                         .text_color(theme.info_color)
                                         .child(EXPLORER_EDIT_GLYPH)
-                                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        .on_click(cx.listener(move |this, _event, window, cx| {
+                                            window.focus(&this.focus_handle, cx);
                                             this.model.begin_field_edit(word_index, field_kind);
+                                            cx.stop_propagation();
                                             cx.notify();
                                         })),
                                 );
@@ -1602,8 +1629,10 @@ impl Render for ExplorerPanel {
                         .cursor_pointer()
                         .text_color(theme.info_color)
                         .child(strings.apply)
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            let _ = this.model.commit_edit();
+                        .on_click(cx.listener(|this, _event, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            let result = this.model.commit_edit();
+                            cx.emit(ExplorerPanelEvent::EditCommitted(result));
                             cx.notify();
                         })),
                 )

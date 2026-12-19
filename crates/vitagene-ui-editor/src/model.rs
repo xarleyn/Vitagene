@@ -12,14 +12,17 @@ use std::rc::Rc;
 use gpui::{Pixels, Point, Size};
 use vitagene_genome_editor::buffer::{SelectionSet, TextPosition, TransactionKind};
 use vitagene_genome_editor::language::diagnostics::syntax_diagnostics;
+use vitagene_genome_editor::navigation::folding::{FoldKind, FoldVisibleLine, FoldingModel};
 use vitagene_genome_editor::syntax::LineIndex;
 use vitagene_genome_editor::{
     Cst, Diagnostic, DiagnosticSeverity, EditorDocument, Parser, Selection, SourceSpan, TextEdit,
     validate_assembly,
 };
 
+use crate::folding::{FOLD_COLLAPSED_GLYPH, FOLD_EXPANDED_GLYPH};
 use crate::highlight::{StyledSpan, classify_token};
 use crate::measure::{EditorTextMeasurer, ceil_char_boundary, floor_char_boundary};
+use crate::power_tools::bracket_highlight_for_offset;
 use crate::theme::{DEFAULT_TAB_WIDTH, EditorTheme, MAX_TAB_WIDTH, MIN_TAB_WIDTH};
 
 /// Zero-based line cursor motion supported by keyboard navigation.
@@ -311,6 +314,8 @@ fn decimal_digits(mut value: usize) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GutterLayout {
     pub(crate) width: Pixels,
+    pub(crate) fold_x: Pixels,
+    pub(crate) fold_glyph_width: Pixels,
     pub(crate) marker_x: Pixels,
     pub(crate) number_right: Pixels,
     pub(crate) text_x: Pixels,
@@ -336,16 +341,29 @@ pub(crate) fn compute_gutter_layout(
         Pixels::ZERO,
         |max, width| if width > max { width } else { max },
     );
+    let fold_glyph_width = [FOLD_COLLAPSED_GLYPH, FOLD_EXPANDED_GLYPH]
+        .into_iter()
+        .map(|glyph| measurer.measure_width(glyph, font_size))
+        .fold(
+            Pixels::ZERO,
+            |max, width| if width > max { width } else { max },
+        );
     let digits = decimal_digits(line_count.max(1));
     let digits_width = digit_width * digits as f32;
+    let fold_x = theme.gutter_padding_x;
+    let marker_x = fold_x + fold_glyph_width + theme.gutter_glyph_gap;
     let width = theme.gutter_padding_x
+        + fold_glyph_width
+        + theme.gutter_glyph_gap
         + glyph_width
         + theme.gutter_glyph_gap
         + digits_width
         + theme.gutter_padding_x;
     GutterLayout {
         width,
-        marker_x: theme.gutter_padding_x,
+        fold_x,
+        fold_glyph_width,
+        marker_x,
         number_right: width - theme.gutter_padding_x,
         text_x: width + theme.text_padding_left,
         digit_width,
@@ -511,6 +529,8 @@ pub(crate) struct EditorStateCore {
     pub(crate) scroll_top: Pixels,
     pub(crate) viewport_size: Size<Pixels>,
     pub(crate) scale_factor: f32,
+    pub(crate) folding: FoldingModel,
+    pub(crate) bracket_spans: Vec<SourceSpan>,
 }
 
 impl EditorStateCore {
@@ -526,8 +546,12 @@ impl EditorStateCore {
         self.theme.line_height()
     }
 
+    pub(crate) fn visible_row_count(&self) -> usize {
+        self.folding.visible_row_count().max(1)
+    }
+
     pub(crate) fn max_scroll_top_for(&self, viewport_height: Pixels) -> Pixels {
-        let content_height = self.line_height() * self.line_count() as f32;
+        let content_height = self.line_height() * self.visible_row_count() as f32;
         (content_height - viewport_height).max(Pixels::ZERO)
     }
 
@@ -537,8 +561,8 @@ impl EditorStateCore {
             .clamp(Pixels::ZERO, self.max_scroll_top_for(viewport.height))
     }
 
-    pub(crate) fn visible_range(&self, viewport: EditorViewportGeometry) -> Range<usize> {
-        let count = self.line_count();
+    pub(crate) fn visible_row_range(&self, viewport: EditorViewportGeometry) -> Range<usize> {
+        let count = self.folding.visible_lines().len();
         let line_height = self.line_height();
         if viewport.height <= Pixels::ZERO || line_height <= Pixels::ZERO || count == 0 {
             return 0..0;
@@ -551,10 +575,46 @@ impl EditorStateCore {
         first..end
     }
 
+    /// Display row for a source line. Hidden lines map to the row of the
+    /// folded header hiding them, then clamp to the last visible row.
+    pub(crate) fn display_row_for_line(&self, line: usize) -> usize {
+        if let Some(row) = self.folding.row_for_line(line) {
+            return row;
+        }
+        let folded = self
+            .folding
+            .folded_indices()
+            .into_iter()
+            .filter_map(|index| {
+                let range = self.folding.ranges().get(index)?;
+                range.hides_line(line).then_some(range)
+            })
+            .min_by_key(|range| range.end_line.saturating_sub(range.start_line));
+        if let Some(range) = folded
+            && let Some(row) = self.folding.row_for_line(range.start_line)
+        {
+            return row;
+        }
+        let visible = self.folding.visible_lines();
+        match visible.last() {
+            Some(last) if line >= last.line => visible.len().saturating_sub(1),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn visible_rows(&self) -> Vec<FoldVisibleLine> {
+        self.folding.visible_lines()
+    }
+
     pub(crate) fn visible_lines(&self, viewport: EditorViewportGeometry) -> Vec<VisibleLine> {
-        let range = self.visible_range(viewport);
-        let mut lines = Vec::with_capacity(range.len());
-        for line in range {
+        let rows = self.visible_rows();
+        let window = self.visible_row_range(viewport);
+        let mut lines = Vec::with_capacity(window.len());
+        for row in window {
+            let Some(fold_row) = rows.get(row) else {
+                continue;
+            };
+            let line = fold_row.line;
             let Some(expanded) = self.semantics.expanded_line(line, self.tab_width) else {
                 continue;
             };
@@ -566,6 +626,20 @@ impl EditorStateCore {
             });
         }
         lines
+    }
+
+    pub(crate) fn visible_source_range(&self, viewport: EditorViewportGeometry) -> Range<usize> {
+        let rows = self.visible_rows();
+        let window = self.visible_row_range(viewport);
+        let mut iter = window.filter_map(|row| rows.get(row)).map(|row| row.line);
+        let Some(first) = iter.next() else {
+            return 0..0;
+        };
+        let mut end = first + 1;
+        for line in iter {
+            end = end.max(line + 1);
+        }
+        first..end
     }
 
     pub(crate) fn line_bounds(&self, line: usize) -> Option<LineBounds> {
@@ -598,7 +672,82 @@ impl EditorStateCore {
 
     pub(crate) fn line_y(&self, line: usize, viewport: EditorViewportGeometry) -> Pixels {
         let scroll = self.clamped_scroll_top(viewport);
-        self.line_height() * line as f32 - scroll
+        let row = self.display_row_for_line(line);
+        self.line_height() * row as f32 - scroll
+    }
+
+    /// Fold indicator for a source line: `(folded, range_index)` when a range
+    /// starts on this line.
+    pub(crate) fn fold_indicator_for_line(&self, line: usize) -> Option<(bool, usize)> {
+        let index = self
+            .folding
+            .ranges()
+            .iter()
+            .position(|range| range.start_line == line)?;
+        Some((self.folding.is_folded(index), index))
+    }
+
+    /// Source line whose gutter fold indicator contains `point`, if any.
+    pub(crate) fn fold_toggle_line_at(
+        &self,
+        point: Point<Pixels>,
+        viewport: EditorViewportGeometry,
+        measurer: &dyn EditorTextMeasurer,
+    ) -> Option<usize> {
+        if point.y < Pixels::ZERO || point.y >= viewport.height {
+            return None;
+        }
+        let rows = self.visible_rows();
+        if rows.is_empty() {
+            return None;
+        }
+        let scroll = self.clamped_scroll_top(viewport);
+        let content_y = point.y + scroll;
+        let line_height = self.line_height();
+        if line_height <= Pixels::ZERO {
+            return None;
+        }
+        let row = ((content_y.as_f32() / line_height.as_f32()).floor() as usize)
+            .min(rows.len().saturating_sub(1));
+        let line = rows[row].line;
+        self.fold_indicator_for_line(line)?;
+        let font_size = self.theme.font_size();
+        let gutter = compute_gutter_layout(&self.theme, self.line_count(), font_size, measurer);
+        let hit_right = gutter.fold_x + gutter.fold_glyph_width + self.theme.gutter_glyph_gap;
+        (point.x >= gutter.fold_x && point.x <= hit_right).then_some(line)
+    }
+
+    pub(crate) fn bracket_spans_for_line(
+        &self,
+        line: usize,
+        expanded: &ExpandedLine,
+    ) -> Vec<Range<usize>> {
+        if self.bracket_spans.is_empty() {
+            return Vec::new();
+        }
+        let Some(bounds) = self.semantics.line_bounds(line) else {
+            return Vec::new();
+        };
+        let Some(line_text) = self.semantics.line_text(line) else {
+            return Vec::new();
+        };
+        let mut ranges = Vec::new();
+        for span in &self.bracket_spans {
+            if span.end <= bounds.start || span.start >= bounds.content_end {
+                continue;
+            }
+            let start = span.start.max(bounds.start).min(bounds.content_end);
+            let end = span.end.min(bounds.content_end).max(start);
+            if start >= end {
+                continue;
+            }
+            let display =
+                expanded.display_range(line_text, bounds.start, SourceSpan::new(start, end));
+            if !display.is_empty() {
+                ranges.push(display);
+            }
+        }
+        ranges
     }
 
     pub(crate) fn hit_test_line(
@@ -607,23 +756,24 @@ impl EditorStateCore {
         viewport: EditorViewportGeometry,
         measurer: &dyn EditorTextMeasurer,
     ) -> (usize, usize) {
-        let count = self.line_count();
+        let rows = self.visible_rows();
         let line_height = self.line_height();
         let scroll = self.clamped_scroll_top(viewport);
         let content_y = point.y + scroll;
-        let line = if content_y <= Pixels::ZERO || line_height <= Pixels::ZERO {
+        let row = if content_y <= Pixels::ZERO || line_height <= Pixels::ZERO {
             0
         } else {
             ((content_y.as_f32() / line_height.as_f32()).floor() as usize)
-                .min(count.saturating_sub(1))
+                .min(rows.len().saturating_sub(1))
         };
+        let line = rows.get(row).map_or(0, |fold_row| fold_row.line);
         let Some(bounds) = self.semantics.line_bounds(line) else {
             return (line, 0);
         };
         let line_text = self.semantics.line_text(line).unwrap_or("");
         let expanded = expand_line(line_text, self.tab_width);
         let font_size = self.theme.font_size();
-        let gutter = compute_gutter_layout(&self.theme, count, font_size, measurer);
+        let gutter = compute_gutter_layout(&self.theme, self.line_count(), font_size, measurer);
         let text_x = (point.x - gutter.text_x).max(Pixels::ZERO);
         let display_offset = measurer.display_offset_for_x(&expanded.text, text_x, font_size);
         let source_relative = expanded
@@ -751,6 +901,49 @@ impl EditorStateCore {
     }
 }
 
+/// Rebuild folding ranges for new source while preserving folds for ranges
+/// that still match (gene index/name, or identical comment-block bounds).
+fn rebuilt_folding(previous: &FoldingModel, source: &str) -> FoldingModel {
+    let mut next = FoldingModel::from_source(source);
+    let folded: Vec<_> = previous
+        .folded_indices()
+        .into_iter()
+        .filter_map(|index| previous.ranges().get(index))
+        .collect();
+    for old_range in folded {
+        let matched = next.ranges().iter().find(|range| {
+            if range.kind != old_range.kind || range.name != old_range.name {
+                return false;
+            }
+            match range.kind {
+                FoldKind::Gene => range.id.gene_index == old_range.id.gene_index,
+                FoldKind::CommentBlock => {
+                    range.start_line == old_range.start_line && range.end_line == old_range.end_line
+                }
+            }
+        });
+        if let Some(range) = matched {
+            next.fold_at_line(range.start_line);
+        }
+    }
+    next
+}
+
+fn unfold_lines_hiding(folding: &mut FoldingModel, line: usize) -> bool {
+    let mut changed = false;
+    for _ in 0..=folding.folded_count() {
+        if !folding.is_line_hidden(line) {
+            break;
+        }
+        let before = folding.folded_count();
+        if !folding.unfold_at_line(line) || folding.folded_count() == before {
+            break;
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// Headless view model for the virtualized genome editor viewport.
 ///
 /// The model owns the editor-core [`EditorDocument`] and a parsed snapshot
@@ -771,13 +964,17 @@ impl Default for EditorViewModel {
 
 impl EditorViewModel {
     pub(crate) fn core_state(&self) -> EditorStateCore {
-        self.state.clone()
+        let mut state = self.state.clone();
+        state.bracket_spans =
+            bracket_highlight_for_offset(state.source(), state.selection_set.primary().head());
+        state
     }
 
     /// Create a model over an editor document.
     pub fn new(document: EditorDocument) -> Self {
         let semantics = Rc::new(SemanticData::new(document.source()));
         let selection_set = SelectionSet::new(document.selection());
+        let folding = FoldingModel::from_source(document.source());
         Self {
             document,
             state: EditorStateCore {
@@ -788,6 +985,8 @@ impl EditorViewModel {
                 scroll_top: Pixels::ZERO,
                 viewport_size: Size::default(),
                 scale_factor: 1.0,
+                folding,
+                bracket_spans: Vec::new(),
             },
         }
     }
@@ -805,9 +1004,11 @@ impl EditorViewModel {
     /// Replace the document and rebuild syntax/diagnostics semantics.
     pub fn set_document(&mut self, document: EditorDocument) {
         let semantics = Rc::new(SemanticData::new(document.source()));
+        let folding = rebuilt_folding(&self.state.folding, document.source());
         self.document = document;
         self.state.semantics = semantics;
         self.state.selection_set = SelectionSet::new(self.document.selection());
+        self.state.folding = folding;
         self.state.scroll_top = Pixels::ZERO;
     }
 
@@ -828,10 +1029,15 @@ impl EditorViewModel {
     fn refresh_after_edit(&mut self) {
         if self.state.semantics.source() != self.document.source() {
             self.state.semantics = Rc::new(SemanticData::new(self.document.source()));
+            self.state.folding = rebuilt_folding(&self.state.folding, self.document.source());
         }
         self.state
             .selection_set
             .set_primary(self.document.selection());
+        let max_scroll = self
+            .state
+            .max_scroll_top_for(self.state.viewport_size.height);
+        self.state.scroll_top = self.state.scroll_top.clamp(Pixels::ZERO, max_scroll);
     }
 
     /// Mutate the attached document through editor-core APIs and refresh cached
@@ -985,6 +1191,89 @@ impl EditorViewModel {
         self.state.line_count()
     }
 
+    /// Current folding model (ranges + folded state).
+    pub fn folding(&self) -> &FoldingModel {
+        &self.state.folding
+    }
+
+    /// Replace the folding model and clamp the scroll offset.
+    pub fn set_folding(&mut self, folding: FoldingModel) {
+        self.state.folding = folding;
+        let max_scroll = self
+            .state
+            .max_scroll_top_for(self.state.viewport_size.height);
+        self.state.scroll_top = self.state.scroll_top.clamp(Pixels::ZERO, max_scroll);
+    }
+
+    /// Mutable folding model. Callers must clamp scroll via
+    /// [`Self::set_folding`] or mirror the model afterwards.
+    pub fn folding_mut(&mut self) -> &mut FoldingModel {
+        &mut self.state.folding
+    }
+
+    /// Fold every foldable range.
+    pub fn fold_all(&mut self) -> bool {
+        let before = self.state.folding.folded_count();
+        self.state.folding.fold_all();
+        self.clamp_scroll_after_folding();
+        self.state.folding.folded_count() != before
+    }
+
+    /// Unfold every range.
+    pub fn unfold_all(&mut self) -> bool {
+        let before = self.state.folding.folded_count();
+        self.state.folding.unfold_all();
+        self.clamp_scroll_after_folding();
+        self.state.folding.folded_count() != before
+    }
+
+    /// Toggle the fold range at a source line.
+    pub fn toggle_fold_at_line(&mut self, line: usize) -> bool {
+        let changed = self.state.folding.toggle_at_line(line);
+        if changed {
+            self.clamp_scroll_after_folding();
+        }
+        changed
+    }
+
+    /// Toggle the fold range at a source byte offset.
+    pub fn toggle_fold_at_offset(&mut self, offset: usize) -> bool {
+        let changed = self.state.folding.toggle_at_offset(offset);
+        if changed {
+            self.clamp_scroll_after_folding();
+        }
+        changed
+    }
+
+    fn clamp_scroll_after_folding(&mut self) {
+        let max_scroll = self
+            .state
+            .max_scroll_top_for(self.state.viewport_size.height);
+        self.state.scroll_top = self.state.scroll_top.clamp(Pixels::ZERO, max_scroll);
+    }
+
+    /// Current folded display rows (source line, placeholder, hidden count).
+    pub fn visible_display_rows(&self, viewport: EditorViewportGeometry) -> Vec<FoldVisibleLine> {
+        let rows = self.state.visible_rows();
+        let window = self.state.visible_row_range(viewport);
+        window.filter_map(|row| rows.get(row).cloned()).collect()
+    }
+
+    /// Source line whose gutter fold indicator contains `point`, if any.
+    pub fn fold_toggle_line_at(
+        &self,
+        point: Point<Pixels>,
+        viewport: EditorViewportGeometry,
+        measurer: &dyn EditorTextMeasurer,
+    ) -> Option<usize> {
+        self.state.fold_toggle_line_at(point, viewport, measurer)
+    }
+
+    /// Highlight spans of the bracket pair at the primary caret.
+    pub fn bracket_highlight_spans(&self) -> Vec<SourceSpan> {
+        bracket_highlight_for_offset(self.source(), self.selection().head())
+    }
+
     /// Viewport size tracked by the model (updated by the widget during layout).
     pub fn viewport_size(&self) -> Size<Pixels> {
         self.state.viewport_size
@@ -1050,24 +1339,34 @@ impl EditorViewModel {
         self.set_scroll_top(self.state.scroll_top + delta);
     }
 
-    /// Scroll so that `line` is at the top of the viewport.
+    /// Scroll so that `line` is at the top of the viewport. A hidden line is
+    /// unfolded first so navigation never lands inside a collapsed block.
     pub fn scroll_to_line(&mut self, line: usize) {
         let max_line = self.line_count().saturating_sub(1);
         let line = line.min(max_line);
-        let target = self.line_height() * line as f32;
+        if unfold_lines_hiding(&mut self.state.folding, line) {
+            self.clamp_scroll_after_folding();
+        }
+        let row = self.state.display_row_for_line(line);
+        let target = self.line_height() * row as f32;
         self.set_scroll_top(target);
     }
 
     /// Ensure `line` is fully visible, clamping scroll minimal distance.
+    /// Hidden lines are unfolded so the cursor/transition target stays visible.
     pub fn ensure_line_visible(&mut self, line: usize) {
+        let max_line = self.line_count().saturating_sub(1);
+        let line = line.min(max_line);
+        if unfold_lines_hiding(&mut self.state.folding, line) {
+            self.clamp_scroll_after_folding();
+        }
         let height = self.state.viewport_size.height;
         if height <= Pixels::ZERO {
             return;
         }
-        let max_line = self.line_count().saturating_sub(1);
-        let line = line.min(max_line);
+        let row = self.state.display_row_for_line(line);
         let line_height = self.line_height();
-        let top = line_height * line as f32;
+        let top = line_height * row as f32;
         let bottom = top + line_height;
         let scroll = self.state.scroll_top;
         if top < scroll {
@@ -1212,7 +1511,7 @@ impl EditorViewModel {
     /// For a 4096-line document and a viewport showing ~20 rows this returns
     /// only ~20 entries; hidden lines are neither expanded nor shaped.
     pub fn visible_line_range(&self, viewport: EditorViewportGeometry) -> Range<usize> {
-        self.state.visible_range(viewport)
+        self.state.visible_source_range(viewport)
     }
 
     /// Visible lines with expanded text and highlighted spans.
@@ -1237,9 +1536,9 @@ impl EditorViewModel {
 
     /// Non-color gutter markers for visible lines with diagnostics.
     pub fn gutter_markers(&self, viewport: EditorViewportGeometry) -> Vec<GutterMarker> {
-        let range = self.visible_line_range(viewport);
         let mut markers = Vec::new();
-        for line in range {
+        for row in self.visible_display_rows(viewport) {
+            let line = row.line;
             if let Some(severity) = self.state.line_marker(line) {
                 markers.push(GutterMarker {
                     line,

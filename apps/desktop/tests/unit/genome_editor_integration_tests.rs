@@ -9,10 +9,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{EntityInputHandler, TestApp, TestAppWindow};
+use gpui::{EntityInputHandler, Keystroke, TestApp, TestAppWindow};
 use vitagene_genome_editor::Selection;
 use vitagene_genome_editor::navigation::goto;
-use vitagene_ui_editor::{POWER_TOOLS_COMMANDS, command_by_id};
+use vitagene_ui_editor::{
+    AssistantNotice, ExplorerLayout, ExplorerPanelEvent, NumberFormat, POWER_TOOLS_COMMANDS,
+    command_by_id,
+};
 
 use crate::command_palette::{
     PaletteAction, PaletteContext, build_palette_entries, editor_command_action,
@@ -643,4 +646,470 @@ fn palette_and_overlay_detached_editor_sync() {
 
     drop(window);
     app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn folding_render_bracket_highlight_and_fold_shortcuts_in_desktop() {
+    let (mut app, mut window) = open_main();
+    let source = "GENE Main\n    LOAD R0, [R1]\n    HALT\n    HALT\nEND\n";
+    load_source(&mut window, source);
+    focus_lab_editor(&mut window);
+
+    // Bracket highlight spans pair around the caret in the shared viewport.
+    let open = source.find('[').unwrap();
+    set_editor_selection(&mut window, Selection::caret(open));
+    window.draw();
+    window.update(|view, _, cx| {
+        let spans = view
+            .lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().bracket_highlight_spans());
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].start, open);
+        assert_eq!(spans[1].start, source.find(']').unwrap());
+    });
+
+    // Ctrl+Shift+[ folds the block at the caret and actually hides rows.
+    let line_two = source.find("    LOAD").unwrap() + 5;
+    set_editor_selection(&mut window, Selection::caret(line_two));
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("ctrl-shift-[");
+    window.draw();
+    window.update(|view, _, cx| {
+        assert_eq!(view.lab_editor.folding.folded_count(), 1);
+        let (viewport_folded, visible_rows, line_count) =
+            view.lab_editor.viewport.read_with(cx, |vp, _| {
+                let model = vp.model();
+                (
+                    model.folding().folded_count(),
+                    model.visible_display_rows(model.geometry()).len(),
+                    model.line_count(),
+                )
+            });
+        assert_eq!(viewport_folded, 1);
+        assert_eq!(view.lab_editor.folding.folded_count(), viewport_folded);
+        assert!(visible_rows < line_count);
+    });
+
+    // Ctrl+K Ctrl+J (unfold all) restores visible rows; Ctrl+K Ctrl+0 folds all.
+    window.simulate_keystroke("ctrl-k");
+    window.simulate_keystroke("ctrl-j");
+    window.draw();
+    window.update(|view, _, _| {
+        assert_eq!(view.lab_editor.folding.folded_count(), 0);
+    });
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("ctrl-k");
+    window.simulate_keystroke("ctrl-0");
+    window.draw();
+    window.update(|view, _, _| {
+        assert!(view.lab_editor.folding.folded_count() >= 1);
+    });
+
+    // Goto a line hidden by folding: navigation unfolds it and selects it.
+    window.update(|view, _, cx| {
+        view.lab_editor_open_goto(cx);
+    });
+    window.draw();
+    window.simulate_input("3");
+    window.simulate_keystroke("enter");
+    window.draw();
+    window.update(|view, _, _| {
+        assert_eq!(view.lab_editor.folding.folded_count(), 0);
+    });
+    let selection = editor_selection(&window);
+    let line = editor_source(&window)[..selection.head()]
+        .matches('\n')
+        .count();
+    assert_eq!(line, 2);
+
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn intellisense_completion_hover_signature_and_navigation_overlay_and_detached() {
+    let (mut app, mut window) = open_main();
+    let source = "GENE Main\n    \nloop:\n    LOAD R0, [R1]\n    JMP loop\nEND\n";
+    load_source(&mut window, source);
+    focus_lab_editor(&mut window);
+
+    // Completion auto-trigger opens while typing, accepts and keeps draft sync.
+    let blank = source.find("\n    \n").unwrap() + 5;
+    set_editor_selection(&mut window, Selection::caret(blank));
+    focus_lab_editor(&mut window);
+    window.simulate_input("HA");
+    window.draw();
+    window.update(|view, _, cx| {
+        assert!(
+            view.lab_editor
+                .viewport
+                .read_with(cx, |vp, _| vp.completion().is_some_and(|c| c.is_active()))
+        );
+    });
+    window.simulate_keystroke("enter");
+    window.draw();
+    assert!(editor_source(&window).contains("    HALT"));
+    window.update(|view, _, _| {
+        assert!(view.genome_lab.edit_buffer().contains("    HALT"));
+    });
+    focus_lab_editor(&mut window);
+    for _ in 0..3 {
+        window.simulate_keystroke("ctrl-z");
+    }
+    window.draw();
+    assert_eq!(editor_source(&window), source);
+
+    // Hover tooltip and signature help are computed from the shared document.
+    let viewport = window.read(|view, _| view.lab_editor.viewport.clone());
+    let jmp = source.find("JMP").unwrap();
+    window.update(|_, _, cx| {
+        viewport.update(cx, |vp, cx| vp.probe_hover_at_offset(jmp + 1, cx));
+    });
+    window.draw();
+    window.update(|_, _, cx| {
+        let info = viewport.read_with(cx, |vp, _| vp.hover_info().cloned());
+        assert!(info.is_some(), "hover info should appear over JMP");
+        let operand = source.find("LOAD R0").unwrap() + "LOAD R0".len();
+        viewport.update(cx, |vp, vcx| {
+            vp.clear_hover(vcx);
+            vp.model_mut().set_selection(Selection::caret(operand));
+            vp.refresh_signature_help();
+            vcx.notify();
+        });
+    });
+    window.draw();
+    window.update(|_, _, cx| {
+        let signature = viewport
+            .read_with(cx, |vp, _| vp.signature_help().cloned())
+            .expect("signature help");
+        assert!(signature.label.contains("LOAD"));
+        assert!(!signature.parameters.is_empty());
+    });
+
+    // F12 jumps to the label; Shift+F12 opens references; both work in the
+    // overlay first.
+    let reference = source.rfind("loop").unwrap();
+    set_editor_selection(&mut window, Selection::caret(reference));
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("f12");
+    window.draw();
+    assert_eq!(
+        editor_selection(&window).start(),
+        source.find("loop:").unwrap()
+    );
+    window.simulate_keystroke("shift-f12");
+    window.draw();
+    window.update(|_, _, cx| {
+        let picker = viewport
+            .read_with(cx, |vp, _| vp.navigation_picker().cloned())
+            .expect("references picker");
+        assert!(!picker.entries.is_empty());
+    });
+    window.simulate_keystroke("escape");
+    window.draw();
+    window.update(|_, _, cx| {
+        assert!(viewport.read_with(cx, |vp, _| vp.navigation_picker().is_none()));
+    });
+
+    // Honest notice for a symbol without definition/references.
+    let end = editor_source(&window).find("END").unwrap();
+    set_editor_selection(&mut window, Selection::caret(end));
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("f12");
+    window.draw();
+    window.update(|_, _, cx| {
+        assert_eq!(
+            viewport.read_with(cx, |vp, _| vp.navigation_notice()),
+            Some(AssistantNotice::NoDefinition)
+        );
+    });
+
+    // Detached window renders the same shared viewport/assistant state.
+    window.update(|view, _, cx| view.open_detached_genome_editor(cx));
+    window.draw();
+    let editor_handle = app
+        .windows()
+        .into_iter()
+        .find(|handle| handle.downcast::<GenomeEditorWindow>().is_some())
+        .expect("detached editor window");
+    draw_any_window(&mut app, editor_handle);
+
+    window.update(|_, _, cx| {
+        viewport.update(cx, |vp, cx| {
+            vp.model_mut().set_selection(Selection::caret(blank));
+            vp.open_completion_explicit(cx);
+        });
+    });
+    draw_any_window(&mut app, editor_handle);
+    window.update(|_, _, cx| {
+        assert!(viewport.read_with(cx, |vp, _| vp.completion().is_some()));
+    });
+    // Dispatch a keystroke to the detached window with the viewport focused:
+    // Esc cancels completion through the same viewport entity.
+    app.update(|cx| {
+        editor_handle
+            .update(cx, |_, detached_window, cx| {
+                viewport.update(cx, |vp, vcx| vp.focus_self(detached_window, vcx));
+                let _ = detached_window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+            })
+            .unwrap();
+    });
+    draw_any_window(&mut app, editor_handle);
+    window.update(|_, _, cx| {
+        assert!(viewport.read_with(cx, |vp, _| vp.completion().is_none()));
+    });
+
+    // Detached F12 navigation works through the focused shared viewport.
+    app.update(|cx| {
+        editor_handle
+            .update(cx, |_, detached_window, cx| {
+                viewport.update(cx, |vp, vcx| {
+                    vp.model_mut().set_selection(Selection::caret(reference));
+                    vp.focus_self(detached_window, vcx);
+                });
+                let _ = detached_window.dispatch_keystroke(Keystroke::parse("f12").unwrap(), cx);
+            })
+            .unwrap();
+    });
+    window.update(|_, _, cx| {
+        assert_eq!(
+            viewport.read_with(cx, |vp, _| vp.model().selection().start()),
+            source.find("loop:").unwrap()
+        );
+    });
+
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn explorer_tab_views_selection_sync_unknown_opcode_patch_undo_and_guards() {
+    let (mut app, mut window) = open_main();
+    load_draft(&mut window, "GENE Main\n    HALT\n    HALT\nEND\n");
+    let source = editor_source(&window);
+    window.update(|view, _, cx| {
+        view.catalogue_genome_lab_tab(GenomeLabTab::Explorer, cx);
+        view.sync_lab_editor(cx);
+        cx.notify();
+    });
+    window.draw();
+
+    // Views are built from the current draft edit buffer.
+    window.update(|view, _, cx| {
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, pcx| {
+            let model = panel.model();
+            assert_eq!(model.source(), source.as_str());
+            assert_eq!(model.assembly_rows().len(), 4);
+            assert_eq!(model.words().len(), 2);
+            assert!(!model.words()[0].is_unknown_opcode());
+            assert!(model.bitfields_for_word(0).is_some_and(|f| f.len() >= 5));
+            assert_eq!(model.number_format(), NumberFormat::Hex);
+            assert_eq!(panel.cycle_number_format(), NumberFormat::Decimal);
+            panel.cycle_number_format();
+            panel.set_layout(ExplorerLayout::RawWords);
+            pcx.notify();
+        });
+        let _ = view.genome_lab.compare_current_to_base();
+        cx.notify();
+    });
+    window.draw();
+
+    // Explorer row/word selection syncs to editor caret and back without loops.
+    let expected_start = window.update(|view, _, cx| {
+        let panel = view.lab_editor.explorer_panel.clone();
+        let selection = panel.update(cx, |panel, pcx| {
+            let selection = panel.model_mut().select_word(1).expect("word selected");
+            pcx.notify();
+            selection
+        });
+        let start = selection.source_span.expect("word has source span").start;
+        view.on_lab_explorer_event(&ExplorerPanelEvent::SelectionChanged(selection), cx);
+        start
+    });
+    window.draw();
+    assert_eq!(editor_selection(&window).head(), expected_start);
+    window.update(|view, _, cx| {
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, _| {
+            assert!(panel.model().explorer().selected_assembly_row().is_some());
+            assert_eq!(panel.model().selected_word_index(), Some(1));
+        });
+        // Cursor move in the editor updates the Explorer selection.
+        view.set_lab_selection(Selection::caret(source.find("HALT").unwrap()), None, cx);
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, _| {
+            assert_eq!(panel.model().selection().source_line, Some(2));
+            assert_eq!(panel.model().selected_word_index(), Some(0));
+        });
+    });
+
+    // Patch word 0 to an unknown opcode through the Explorer panel event flow.
+    let old_revision = window.read(|view, _| view.genome_lab.revision().unwrap());
+    window.update(|view, _, cx| {
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, pcx| {
+            assert!(panel.begin_word_edit(0));
+            assert!(panel.edit_set_buffer("0xFFFFFFFF"));
+            let result = panel.commit_edit();
+            pcx.emit(ExplorerPanelEvent::EditCommitted(result));
+            pcx.notify();
+        });
+        view.sync_lab_editor(cx);
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        let edited = view.genome_lab.edit_buffer().to_string();
+        assert!(
+            edited.contains(".word 0xFFFFFFFF"),
+            "patched source: {edited}"
+        );
+        assert!(edited.contains("    HALT"));
+        assert_eq!(view.genome_lab.revision().unwrap(), old_revision);
+        assert_eq!(
+            view.lab_editor.notice_key,
+            Some("lab.explorer.patch_applied")
+        );
+        assert!(
+            view.lab_editor
+                .notice_detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("unknown opcode"))
+        );
+        assert!(view.genome_lab.validation().is_none());
+        assert!(view.genome_lab.compare_state().report.is_none());
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, _| {
+            assert_eq!(panel.model().source(), edited.as_str());
+            assert!(panel.model().words()[0].is_unknown_opcode());
+            assert!(panel.model().selection().word_index.is_some());
+        });
+    });
+
+    // Undo restores the source, draft mirror and Explorer views.
+    window.update(|view, _, cx| {
+        view.catalogue_genome_lab_tab(GenomeLabTab::Editor, cx);
+        view.sync_lab_editor(cx);
+    });
+    window.draw();
+    focus_lab_editor(&mut window);
+    window.simulate_keystroke("ctrl-z");
+    window.draw();
+    assert_eq!(editor_source(&window), source);
+    window.update(|view, _, cx| {
+        assert_eq!(view.genome_lab.edit_buffer(), source.as_str());
+        view.catalogue_genome_lab_tab(GenomeLabTab::Explorer, cx);
+        view.sync_lab_editor(cx);
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, _| {
+            assert_eq!(panel.model().source(), source.as_str());
+            assert!(!panel.model().words()[0].is_unknown_opcode());
+        });
+    });
+    window.draw();
+
+    // Detached window renders the same shared Explorer tab and model state.
+    window.update(|view, _, cx| {
+        view.open_detached_genome_editor(cx);
+    });
+    window.draw();
+    let editor_handle = app
+        .windows()
+        .into_iter()
+        .find(|handle| handle.downcast::<GenomeEditorWindow>().is_some())
+        .expect("detached editor window");
+    draw_any_window(&mut app, editor_handle);
+    window.update(|view, _, cx| {
+        assert_eq!(view.ui.genome_editor_tab, GenomeLabTab::Explorer);
+        assert_eq!(
+            view.detached.genome_editor.active_tab,
+            GenomeLabTab::Explorer
+        );
+        let panel = view.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, pcx| {
+            assert_eq!(panel.model().source(), source.as_str());
+            panel.set_layout(ExplorerLayout::All);
+            pcx.notify();
+        });
+    });
+    draw_any_window(&mut app, editor_handle);
+
+    // GenomeLabState::patch_word revision/word guards and stale errors.
+    window.update(|view, _, cx| {
+        let revision = view.genome_lab.revision().unwrap();
+        let panel = view.lab_editor.explorer_panel.clone();
+        let (gene, pc, old_word) = panel.read_with(cx, |panel, _| {
+            let word = &panel.model().words()[0];
+            (word.gene_index as u16, word.pc as u32, word.raw_word)
+        });
+        let patched = view
+            .genome_lab
+            .patch_word(revision, gene, pc, old_word, 0xFFFFFFFF)
+            .expect("guarded patch succeeds");
+        assert_eq!(patched.raw(), revision.raw() + 1);
+        assert!(
+            view.genome_lab
+                .committed_source()
+                .contains(".word 0xFFFFFFFF")
+        );
+        let stale = view
+            .genome_lab
+            .patch_word(revision, gene, pc, old_word, 0xFFFFFFFF)
+            .unwrap_err();
+        assert!(matches!(
+            stale,
+            crate::genome_lab::DraftEditError::StaleRevision { .. }
+        ));
+        let stale_word = view
+            .genome_lab
+            .patch_word(patched, gene, pc, old_word, 0x00000000)
+            .unwrap_err();
+        assert!(matches!(
+            stale_word,
+            crate::genome_lab::DraftEditError::StaleWord { .. }
+        ));
+        cx.notify();
+    });
+
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn palette_covers_new_intellisense_and_explorer_commands() {
+    for language in Language::ALL {
+        let entries = build_palette_entries(
+            PaletteContext::new(SimState::Paused, true, false, false, false),
+            &crate::ui_session::PanelLayout::default(),
+            language,
+        );
+        for id in [
+            "editor.completion",
+            "editor.gotoDefinition",
+            "editor.findReferences",
+        ] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap_or_else(|| panic!("missing palette entry {id}"));
+            assert!(entry.is_executable());
+            assert!(!entry.label.contains("missing:"));
+            assert!(!entry.label.contains("EN fallback"));
+        }
+        let explorer = entries
+            .iter()
+            .find(|entry| entry.id == "settings.genome_explorer_tab")
+            .expect("explorer palette entry");
+        assert_eq!(explorer.action, Some(PaletteAction::GenomeExplorerTab));
+        assert!(explorer.is_executable());
+        assert!(!explorer.label.contains("missing:"));
+        assert!(!explorer.label.contains("EN fallback"));
+        assert!(command_by_id("editor.completion").is_some());
+        assert!(command_by_id("editor.gotoDefinition").is_some());
+        assert!(command_by_id("editor.findReferences").is_some());
+    }
 }

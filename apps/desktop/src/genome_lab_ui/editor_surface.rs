@@ -33,8 +33,8 @@ use vitagene_genome_editor::{
 };
 use vitagene_ui_editor::{
     DiagnosticsEngine, EditorLanguage, EditorShortcut, EditorViewModel, EditorViewport,
-    EditorViewportEvent, FindReplaceModel, OutlinePanelModel, ProblemsAction, ProblemsKey,
-    ProblemsModel, reveal_in_view_model,
+    EditorViewportEvent, ExplorerModel, ExplorerPanel, ExplorerPanelEvent, FindReplaceModel,
+    OutlinePanelModel, ProblemsAction, ProblemsKey, ProblemsModel, reveal_in_view_model,
 };
 
 /// Maximum characters accepted by an inline prompt field.
@@ -290,6 +290,7 @@ pub(crate) enum LabFocusTarget {
     GoToLine,
     Problems,
     Outline,
+    Explorer,
 }
 
 /// Shared desktop editor integration state (one instance per `DesktopRuntime`).
@@ -300,6 +301,11 @@ pub(crate) struct LabEditorState {
     pub(crate) goto_input: Entity<LabInput>,
     pub(crate) problems_focus: FocusHandle,
     pub(crate) outline_focus: FocusHandle,
+    pub(crate) explorer_panel: Entity<ExplorerPanel>,
+    pub(crate) suppress_explorer_sync: bool,
+    pub(crate) explorer_event_active: bool,
+    pub(crate) pending_explorer_source: Option<String>,
+    pub(crate) pending_explorer_clear_patch: bool,
     pub(crate) diagnostics: DiagnosticsEngine,
     pub(crate) problems: ProblemsModel,
     pub(crate) find: FindReplaceModel,
@@ -346,11 +352,22 @@ impl LabEditorState {
                 cx,
             )
         });
+        let explorer_panel = cx.new(|cx| {
+            let mut panel = ExplorerPanel::new(ExplorerModel::new(""), cx);
+            panel.set_language(editor_language(language));
+            panel
+        });
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(
             &viewport,
             |this: &mut DesktopRuntime, _viewport, event: &EditorViewportEvent, cx| {
                 this.on_lab_editor_event(event, cx);
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &explorer_panel,
+            |this: &mut DesktopRuntime, _panel, event: &ExplorerPanelEvent, cx| {
+                this.on_lab_explorer_event(event, cx);
             },
         ));
         for input in [
@@ -374,6 +391,11 @@ impl LabEditorState {
             goto_input,
             problems_focus: cx.focus_handle(),
             outline_focus: cx.focus_handle(),
+            explorer_panel,
+            suppress_explorer_sync: false,
+            explorer_event_active: false,
+            pending_explorer_source: None,
+            pending_explorer_clear_patch: false,
             diagnostics: DiagnosticsEngine::new(),
             problems,
             find: FindReplaceModel::new(),
@@ -426,6 +448,13 @@ impl DesktopRuntime {
             LabFocusTarget::Outline => {
                 window.focus(&self.lab_editor.outline_focus, cx);
             }
+            LabFocusTarget::Explorer => {
+                let handle = self
+                    .lab_editor
+                    .explorer_panel
+                    .read_with(cx, |panel, app| panel.focus_handle(app));
+                window.focus(&handle, cx);
+            }
         }
     }
 
@@ -442,6 +471,14 @@ impl DesktopRuntime {
         }
         self.lab_editor.language = lang;
         self.lab_editor.problems.set_language(editor_language(lang));
+        let editor_lang = editor_language(lang);
+        let viewport = self.lab_editor.viewport.clone();
+        viewport.update(cx, |vp, vcx| {
+            if vp.language() != editor_lang {
+                vp.set_language(editor_lang);
+                vcx.notify();
+            }
+        });
         let query = tr(lang, "lab.find.query_placeholder");
         let replace = tr(lang, "lab.find.replace_placeholder");
         let goto = tr(lang, "lab.editor.goto_placeholder");
@@ -451,6 +488,127 @@ impl DesktopRuntime {
         find_replace.update(cx, |input, cx| input.set_placeholder(replace, cx));
         let goto_input = self.lab_editor.goto_input.clone();
         goto_input.update(cx, |input, cx| input.set_placeholder(goto, cx));
+        let panel = self.lab_editor.explorer_panel.clone();
+        panel.update(cx, |panel, pcx| {
+            if panel.language() != editor_lang {
+                panel.set_language(editor_lang);
+                pcx.notify();
+            }
+        });
+    }
+
+    pub(crate) fn sync_lab_explorer_source(&mut self, source: &str, cx: &mut Context<Self>) {
+        if self.lab_editor.explorer_event_active {
+            self.lab_editor.pending_explorer_source = Some(source.to_string());
+            return;
+        }
+        self.lab_editor.pending_explorer_source = None;
+        let clear_patch = std::mem::take(&mut self.lab_editor.pending_explorer_clear_patch);
+        let lang = editor_language(self.ui.language);
+        let panel = self.lab_editor.explorer_panel.clone();
+        let needs_update = clear_patch
+            || panel.read_with(cx, |panel, _| {
+                panel.model().source() != source || panel.language() != lang
+            });
+        if !needs_update {
+            return;
+        }
+        panel.update(cx, |panel, pcx| {
+            if clear_patch {
+                panel.model_mut().take_pending_patch();
+            }
+            if panel.model().source() != source {
+                panel.refresh(source);
+            }
+            if panel.language() != lang {
+                panel.set_language(lang);
+            }
+            pcx.notify();
+        });
+    }
+
+    pub(crate) fn on_lab_explorer_event(
+        &mut self,
+        event: &ExplorerPanelEvent,
+        cx: &mut Context<Self>,
+    ) {
+        self.lab_editor.explorer_event_active = true;
+        match event {
+            ExplorerPanelEvent::SelectionChanged(selection) => {
+                if let Some(span) = selection.source_span {
+                    self.lab_editor.suppress_explorer_sync = true;
+                    let line = selection.source_line.map(|line| line.saturating_sub(1));
+                    self.set_lab_selection(Selection::caret(span.start), line, cx);
+                    self.lab_editor.suppress_explorer_sync = false;
+                }
+            }
+            ExplorerPanelEvent::EditCommitted(result) => {
+                self.apply_lab_explorer_patch_result(result, cx);
+            }
+        }
+        self.lab_editor.explorer_event_active = false;
+        cx.notify();
+    }
+
+    pub(crate) fn apply_lab_explorer_patch_result(
+        &mut self,
+        result: &Result<vitagene_genome_editor::PatchResult, vitagene_genome_editor::ExplorerError>,
+        cx: &mut Context<Self>,
+    ) {
+        let patch = match result {
+            Ok(patch) => patch.clone(),
+            Err(error) => {
+                self.lab_editor.notice_key = Some("lab.explorer.patch_failed");
+                self.lab_editor.notice_detail = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let viewport = self.lab_editor.viewport.clone();
+        let requested = patch.clone();
+        let outcome = viewport.update(cx, |vp, vcx| {
+            let result = vp
+                .model_mut()
+                .edit_document(|document| requested.apply_to_document(document));
+            vcx.notify();
+            result
+        });
+        match outcome {
+            Ok(changed) => {
+                self.lab_editor.notice_key = Some("lab.explorer.patch_applied");
+                self.lab_editor.notice_detail = Some(if patch.warnings.is_empty() {
+                    format!("0x{:08X}", patch.new_word)
+                } else {
+                    patch
+                        .warnings
+                        .iter()
+                        .map(|warning| warning.message())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                });
+                let source = if changed {
+                    self.pull_lab_editor_document(cx);
+                    self.genome_lab.invalidate_derived_after_buffer_patch();
+                    let source = self.genome_lab.edit_buffer().to_string();
+                    self.lab_editor_flush_diagnostics(cx);
+                    source
+                } else {
+                    self.lab_editor
+                        .viewport
+                        .read_with(cx, |vp, _| vp.model().source().to_string())
+                };
+                self.lab_editor.pending_explorer_source = Some(source);
+                self.lab_editor.pending_explorer_clear_patch = true;
+            }
+            Err(error) => {
+                self.lab_editor.notice_key = Some("lab.explorer.patch_failed");
+                self.lab_editor.notice_detail = Some(error.to_string());
+                self.lab_editor.pending_explorer_source =
+                    Some(self.genome_lab.edit_buffer().to_string());
+                self.lab_editor.pending_explorer_clear_patch = true;
+            }
+        }
+        cx.notify();
     }
 
     /// Synchronize the editor viewport with the active draft and the active
@@ -504,11 +662,16 @@ impl DesktopRuntime {
                     } else {
                         vp.model_mut().set_document(document);
                         vp.model_mut().set_scroll_top(scroll);
+                        vp.dismiss_assistants(vcx);
                         vp.reset_cursor_blink(vcx);
                     }
                 });
                 self.lab_editor.sync_tab_id = Some(active_tab_id);
                 self.lab_editor.last_synced_viewport_revision = revision;
+                self.lab_editor.folding = self
+                    .lab_editor
+                    .viewport
+                    .read_with(cx, |vp, _| vp.model().folding().clone());
                 self.refresh_lab_editor_derived(&state_source);
                 if self.lab_editor.find_open {
                     self.lab_editor.find.refresh(&state_source, byte_cursor);
@@ -519,11 +682,12 @@ impl DesktopRuntime {
         if self.lab_editor.sync_tab_id != Some(active_tab_id) {
             self.lab_editor.sync_tab_id = Some(active_tab_id);
         }
+        let explorer_source = self.genome_lab.edit_buffer().to_string();
+        self.sync_lab_explorer_source(&explorer_source, cx);
     }
 
     fn refresh_lab_editor_derived(&mut self, source: &str) {
         self.lab_editor.outline.refresh(source);
-        self.lab_editor.folding = FoldingModel::from_source(source);
         if self.lab_editor.find_open {
             let query = self.lab_editor.find.query().to_string();
             let replacement = self.lab_editor.find.replace_text().to_string();
@@ -654,12 +818,16 @@ impl DesktopRuntime {
         self.lab_editor.sync_tab_id = Some(self.genome_lab.active_tab_id());
         self.lab_editor.last_synced_viewport_revision = revision;
         self.lab_editor.outline.refresh(&source);
-        self.lab_editor.folding = FoldingModel::from_source(&source);
+        self.lab_editor.folding = self
+            .lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().folding().clone());
         self.lab_editor_observe_diagnostics(&source, revision);
         if self.lab_editor.find_open {
             let caret = selection.head();
             self.lab_editor.find.refresh(&source, caret);
         }
+        self.sync_lab_explorer_source(&source, cx);
         cx.notify();
     }
 
@@ -686,6 +854,24 @@ impl DesktopRuntime {
             tab.scroll_offset = self.genome_lab_scroll_offset;
         }
         self.update_detached_editor_mirror(cursor, selection_chars, self.genome_lab_scroll_offset);
+        self.lab_editor.folding = self
+            .lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().folding().clone());
+        if !self.lab_editor.suppress_explorer_sync {
+            let offset = selector.head();
+            let panel = self.lab_editor.explorer_panel.clone();
+            panel.update(cx, |panel, pcx| {
+                let selection = panel.model().selection().clone();
+                let stays_in_selected = selection
+                    .source_span
+                    .is_some_and(|span| span.contains_inclusive(offset))
+                    && selection.assembly_row.is_some();
+                if !stays_in_selected && panel.model_mut().select_source(offset).is_some() {
+                    pcx.notify();
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -699,6 +885,20 @@ impl DesktopRuntime {
             EditorViewportEvent::SelectionChanged { .. } => self.pull_lab_editor_selection(cx),
             EditorViewportEvent::Shortcut(shortcut) => {
                 self.handle_lab_editor_shortcut(*shortcut, cx);
+            }
+            EditorViewportEvent::FoldingChanged { folded_count } => {
+                self.lab_editor.folding = self
+                    .lab_editor
+                    .viewport
+                    .read_with(cx, |vp, _| vp.model().folding().clone());
+                if self.lab_editor.fold_notice_key.is_none() {
+                    self.lab_editor.fold_notice_key = Some(if *folded_count == 0 {
+                        "lab.editor.unfolded"
+                    } else {
+                        "lab.editor.folded"
+                    });
+                }
+                cx.notify();
             }
         }
     }
@@ -718,7 +918,7 @@ impl DesktopRuntime {
         result
     }
 
-    fn set_lab_selection(
+    pub(crate) fn set_lab_selection(
         &mut self,
         selection: Selection,
         line_index: Option<usize>,
@@ -726,14 +926,17 @@ impl DesktopRuntime {
     ) {
         let viewport = self.lab_editor.viewport.clone();
         viewport.update(cx, |vp, vcx| {
-            let model = vp.model_mut();
-            model.set_selection(selection);
-            if let Some(line) = line_index {
-                model.scroll_to_line(line);
-                model.ensure_line_visible(line);
-            } else {
-                model.scroll_into_view(selection.head());
+            {
+                let model = vp.model_mut();
+                model.set_selection(selection);
+                if let Some(line) = line_index {
+                    model.scroll_to_line(line);
+                    model.ensure_line_visible(line);
+                } else {
+                    model.scroll_into_view(selection.head());
+                }
             }
+            vp.refresh_signature_help();
             vcx.notify();
         });
         self.pull_lab_editor_selection(cx);
@@ -830,24 +1033,48 @@ impl DesktopRuntime {
             EditorShortcut::Outline => self.lab_editor_toggle_outline(cx),
             EditorShortcut::ToggleFold => self.lab_editor_toggle_fold(cx),
             EditorShortcut::FoldAll => {
-                let source = self
+                let viewport = self.lab_editor.viewport.clone();
+                viewport.update(cx, |vp, vcx| {
+                    vp.model_mut().fold_all();
+                    vcx.notify();
+                });
+                self.lab_editor.folding = self
                     .lab_editor
                     .viewport
-                    .read_with(cx, |vp, _| vp.model().source().to_string());
-                self.lab_editor.folding = FoldingModel::from_source(&source);
-                self.lab_editor.folding.fold_all();
+                    .read_with(cx, |vp, _| vp.model().folding().clone());
                 self.lab_editor.fold_notice_key = Some("lab.editor.folded");
                 cx.notify();
             }
             EditorShortcut::UnfoldAll => {
-                let source = self
+                let viewport = self.lab_editor.viewport.clone();
+                viewport.update(cx, |vp, vcx| {
+                    vp.model_mut().unfold_all();
+                    vcx.notify();
+                });
+                self.lab_editor.folding = self
                     .lab_editor
                     .viewport
-                    .read_with(cx, |vp, _| vp.model().source().to_string());
-                self.lab_editor.folding = FoldingModel::from_source(&source);
-                self.lab_editor.folding.unfold_all();
+                    .read_with(cx, |vp, _| vp.model().folding().clone());
                 self.lab_editor.fold_notice_key = Some("lab.editor.unfolded");
                 cx.notify();
+            }
+            EditorShortcut::Completion => {
+                let viewport = self.lab_editor.viewport.clone();
+                viewport.update(cx, |vp, vcx| {
+                    vp.open_completion_explicit(vcx);
+                });
+            }
+            EditorShortcut::GoToDefinition => {
+                let viewport = self.lab_editor.viewport.clone();
+                viewport.update(cx, |vp, vcx| {
+                    vp.go_to_definition_at_caret(vcx);
+                });
+            }
+            EditorShortcut::FindReferences => {
+                let viewport = self.lab_editor.viewport.clone();
+                viewport.update(cx, |vp, vcx| {
+                    vp.find_references_at_caret(vcx);
+                });
             }
             EditorShortcut::DuplicateLine => {
                 self.lab_editor_power_op(duplicate_line, cx);
@@ -1101,14 +1328,17 @@ impl DesktopRuntime {
     }
 
     fn lab_editor_toggle_fold(&mut self, cx: &mut Context<Self>) {
-        let (source, offset) = self.lab_editor.viewport.read_with(cx, |vp, _| {
-            (
-                vp.model().source().to_string(),
-                vp.model().selection().head(),
-            )
+        let viewport = self.lab_editor.viewport.clone();
+        let changed = viewport.update(cx, |vp, vcx| {
+            let offset = vp.model().selection().head();
+            let changed = vp.model_mut().toggle_fold_at_offset(offset);
+            vcx.notify();
+            changed
         });
-        self.lab_editor.folding = FoldingModel::from_source(&source);
-        let changed = self.lab_editor.folding.toggle_at_offset(offset);
+        self.lab_editor.folding = self
+            .lab_editor
+            .viewport
+            .read_with(cx, |vp, _| vp.model().folding().clone());
         self.lab_editor.fold_notice_key = Some(if changed {
             "lab.editor.folded"
         } else {

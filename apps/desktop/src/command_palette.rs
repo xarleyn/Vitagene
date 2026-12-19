@@ -66,6 +66,7 @@ pub enum PaletteAction {
     GenomeExportVgen,
     GenomeImportSelectedCell,
     GenomeCloseTab,
+    GenomeExplorerTab,
     OpenCheckpoints,
     OpenInterventions,
     OpenTimeline,
@@ -103,6 +104,9 @@ pub enum PaletteAction {
     EditorToggleLineComment,
     EditorMatchBracket,
     EditorFormatDocument,
+    EditorCompletion,
+    EditorGoToDefinition,
+    EditorFindReferences,
 }
 
 impl PaletteAction {
@@ -128,6 +132,9 @@ impl PaletteAction {
             PaletteAction::EditorToggleLineComment => Some("command.editor.toggleLineComment"),
             PaletteAction::EditorMatchBracket => Some("command.editor.matchBracket"),
             PaletteAction::EditorFormatDocument => Some("command.editor.formatDocument"),
+            PaletteAction::EditorCompletion => Some("command.editor.completion"),
+            PaletteAction::EditorGoToDefinition => Some("command.editor.gotoDefinition"),
+            PaletteAction::EditorFindReferences => Some("command.editor.findReferences"),
             _ => None,
         }
     }
@@ -154,6 +161,9 @@ pub fn editor_command_action(id: &str) -> Option<PaletteAction> {
         "editor.toggleLineComment" => Some(PaletteAction::EditorToggleLineComment),
         "editor.matchBracket" => Some(PaletteAction::EditorMatchBracket),
         "editor.formatDocument" => Some(PaletteAction::EditorFormatDocument),
+        "editor.completion" => Some(PaletteAction::EditorCompletion),
+        "editor.gotoDefinition" => Some(PaletteAction::EditorGoToDefinition),
+        "editor.findReferences" => Some(PaletteAction::EditorFindReferences),
         _ => None,
     }
 }
@@ -604,6 +614,12 @@ pub fn build_palette_entries(
             "palette.action.genome_close_tab",
             Some("Ctrl+W"),
             PaletteAction::GenomeCloseTab,
+        ),
+        (
+            "settings.genome_explorer_tab",
+            "palette.action.genome_explorer_tab",
+            None,
+            PaletteAction::GenomeExplorerTab,
         ),
     ] {
         entries.push(entry(

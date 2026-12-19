@@ -1,6 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
+use crate::genome_lab_ui::LabFocusTarget;
 use vitagene_ui_editor::EditorShortcut;
 
 impl DesktopRuntime {
@@ -205,6 +206,12 @@ impl DesktopRuntime {
                 self.genome_lab_ensure_surface(cx);
                 self.genome_lab_request_close_active_tab(cx);
             }
+            PaletteAction::GenomeExplorerTab => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.sync_lab_editor(cx);
+                self.catalogue_genome_lab_tab(GenomeLabTab::Explorer, cx);
+            }
             PaletteAction::OpenCheckpoints => {
                 self.open_checkpoints(cx);
             }
@@ -308,7 +315,10 @@ impl DesktopRuntime {
             | PaletteAction::EditorDeleteLine
             | PaletteAction::EditorToggleLineComment
             | PaletteAction::EditorMatchBracket
-            | PaletteAction::EditorFormatDocument => {
+            | PaletteAction::EditorFormatDocument
+            | PaletteAction::EditorCompletion
+            | PaletteAction::EditorGoToDefinition
+            | PaletteAction::EditorFindReferences => {
                 let shortcut = match action {
                     PaletteAction::EditorFind => EditorShortcut::Find,
                     PaletteAction::EditorReplace => EditorShortcut::Replace,
@@ -328,11 +338,22 @@ impl DesktopRuntime {
                     PaletteAction::EditorToggleLineComment => EditorShortcut::ToggleLineComment,
                     PaletteAction::EditorMatchBracket => EditorShortcut::MatchBracket,
                     PaletteAction::EditorFormatDocument => EditorShortcut::FormatDocument,
+                    PaletteAction::EditorCompletion => EditorShortcut::Completion,
+                    PaletteAction::EditorGoToDefinition => EditorShortcut::GoToDefinition,
+                    PaletteAction::EditorFindReferences => EditorShortcut::FindReferences,
                     _ => EditorShortcut::FormatDocument,
                 };
                 self.ui.close_overlay();
                 self.genome_lab_ensure_surface(cx);
                 self.sync_lab_editor(cx);
+                if matches!(
+                    shortcut,
+                    EditorShortcut::Completion
+                        | EditorShortcut::GoToDefinition
+                        | EditorShortcut::FindReferences
+                ) {
+                    self.lab_editor.pending_focus = Some(LabFocusTarget::Editor);
+                }
                 self.handle_lab_editor_shortcut(shortcut, cx);
                 cx.notify();
             }

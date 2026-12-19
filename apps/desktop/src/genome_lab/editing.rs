@@ -102,6 +102,18 @@ impl GenomeLabState {
     }
 
     /// Replace the unsaved edit buffer (UI-local text editing only).
+    /// Clear derived validation/compare/sandbox/apply state after a raw-word
+    /// patch mutated the uncommitted edit buffer (no silent stale data).
+    pub(crate) fn invalidate_derived_after_buffer_patch(&mut self) {
+        self.validation = None;
+        self.validation_error = None;
+        self.compare.report = None;
+        self.compare.error = None;
+        self.sandbox.invalidate();
+        self.apply.reset_all();
+        self.last_error = None;
+    }
+
     pub fn set_edit_buffer(&mut self, text: impl Into<String>) {
         self.edit_buffer = text.into();
         self.cursor = self.edit_buffer.chars().count();

@@ -425,6 +425,11 @@ impl DesktopRuntime {
             self.detached.genome_editor.active_tab = tab;
             self.detached.genome_editor.view_state.tab = tab;
         }
+        if tab == GenomeLabTab::Explorer {
+            let source = self.genome_lab.edit_buffer().to_string();
+            self.sync_lab_explorer_source(&source, cx);
+            self.lab_editor.pending_focus = Some(LabFocusTarget::Explorer);
+        }
         self.sync_ui_session_file();
         cx.notify();
     }

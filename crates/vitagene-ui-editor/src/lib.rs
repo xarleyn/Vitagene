@@ -16,6 +16,7 @@
 //! follow-up cards.
 #![forbid(unsafe_code)]
 
+pub mod assistant;
 pub mod explorer;
 pub mod find;
 pub mod folding;
@@ -33,11 +34,16 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div};
 
 use vitagene_genome_editor::EditorDocument;
 
+pub use crate::assistant::{
+    ASSISTANT_POPUP_WIDTH_PX, AssistantNotice, COMPLETION_POPUP_MAX_ROWS, CompletionPopupState,
+    EditorAssistantStrings, HoverState, NavigationEntry, NavigationEntryKind, NavigationPickerKind,
+    NavigationPickerState, SignatureState,
+};
 pub use crate::explorer::{
     EXPLORER_EDIT_GLYPH, EXPLORER_FOOTER_HEIGHT_PX, EXPLORER_HEADER_HEIGHT_PX,
     EXPLORER_MAX_EDIT_INPUT_LEN, EXPLORER_ROW_HEIGHT_PX, EXPLORER_SECTION_HEADER_HEIGHT_PX,
-    EXPLORER_SELECTED_MARKER, ExplorerLayout, ExplorerModel, ExplorerPanel, ExplorerStrings,
-    WordEditState, WordEditTarget,
+    EXPLORER_SELECTED_MARKER, ExplorerLayout, ExplorerModel, ExplorerPanel, ExplorerPanelEvent,
+    ExplorerStrings, WordEditState, WordEditTarget,
 };
 pub use crate::find::{FIND_BAR_HEIGHT_PX, FindBar, FindReplaceModel, FindStatus, FindStrings};
 pub use crate::folding::FoldingProjection;
@@ -72,8 +78,8 @@ pub use gpui_platform;
 pub use vitagene_genome::OpcodeCategory;
 pub use vitagene_genome_editor::{
     Diagnostic, DiagnosticCategory, DiagnosticSeverity, DiagnosticsEngine, DiagnosticsSnapshot,
-    QuickFix, QuickFixError, QuickFixKind, QuickFixSafety, Selection, SourceSpan, TextEdit, Token,
-    TokenKind,
+    ExplorerSelection, NumberFormat, QuickFix, QuickFixError, QuickFixKind, QuickFixSafety,
+    Selection, SourceSpan, TextEdit, Token, TokenKind,
 };
 
 /// Compatibility wrapper for the VIT-123 presentation shell.

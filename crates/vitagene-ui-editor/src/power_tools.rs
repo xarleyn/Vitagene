@@ -201,6 +201,30 @@ pub const POWER_TOOLS_COMMANDS: &[CommandDescriptor] = &[
         shortcut: "Ctrl+Shift+\\",
         kind: CommandKind::Navigation,
     },
+    CommandDescriptor {
+        id: "editor.completion",
+        title_key: "command.editor.completion",
+        title_en: "Show completions",
+        title_ru: "Показать автодополнение",
+        shortcut: "Ctrl+Space",
+        kind: CommandKind::Navigation,
+    },
+    CommandDescriptor {
+        id: "editor.gotoDefinition",
+        title_key: "command.editor.gotoDefinition",
+        title_en: "Go to definition",
+        title_ru: "Перейти к определению",
+        shortcut: "F12",
+        kind: CommandKind::Navigation,
+    },
+    CommandDescriptor {
+        id: "editor.findReferences",
+        title_key: "command.editor.findReferences",
+        title_en: "Find references",
+        title_ru: "Найти ссылки",
+        shortcut: "Shift+F12",
+        kind: CommandKind::Navigation,
+    },
 ];
 
 /// All power-tools command descriptors.

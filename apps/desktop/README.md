@@ -478,3 +478,124 @@ detached-окном (v1 показывает одну поверхность з�
   окно ОС и системный clipboard вне GPUI test-support; data-level
   `EntityInputHandler`/clipboard покрыты `crates/vitagene-ui-editor/tests/gpui_input.rs`
   и desktop-тестами через `TestApp`.
+
+## VIT-137: IntelliSense, folding-рендер, bracket highlight и Genome Explorer
+
+Вкладка/состояние IntelliSense живут в общем `Entity<EditorViewport>` из
+`vitagene-ui-editor`, поэтому одинаково работают в overlay Genome Lab и в
+отсоединённом `GenomeEditorWindow` (общий `DesktopRuntime`/одна поверхность по
+ADR-0016). `apps/desktop` только передаёт язык (`EditorViewport::set_language`)
+и маршрутизирует новые команды палитры; мир, `SimBridge`, RNG и `state_hash`
+не затрагиваются.
+
+### IntelliSense (`EditorViewport`, оба окна)
+
+- **Completion popup.** `Ctrl+Space` (`EditorShortcut::Completion`, пункт
+  палитры «Show completions») открывает `CompletionSession` через
+  `CompletionProvider::start_session_with_trigger(Explicit)`. Auto-trigger
+  срабатывает при вводе идентификатора/`.`/`:` (Automatic) и не открывается в
+  комментариях/строках (`CompletionContext::{Comment,StringLiteral}`). Popup
+  абсолютно позиционирован у курсора, зажат в границы viewport (`place_popup`),
+  показывает окно из `COMPLETION_POPUP_MAX_ROWS = 8` строк с индикаторами
+  `▲/▼`, non-color глифы kind, выделение `›`, detail и documentation панель
+  (`current_detail`/`current_documentation`). Клавиатура:
+  Up/Down/PageUp/PageDown/Home/End двигают выбор, Tab/Enter принимают, Esc
+  отменяет; клик по строке принимает, клик вне/потеря фокуса/смена вкладки
+  закрывают popup.
+- **Фильтрация и commit_chars.** Символы продолжают вводиться в документ, а
+  сессия пересоздаётся через провайдер по новому префиксу (без дублей);
+  `commit_chars` выбранного элемента принимают элемент и вставляют символ.
+- **Accept и сниппеты.** `CompletionAcceptance::apply` применяется одной
+  undo-транзакцией; selection ставится на первый tab-stop; `Tab`/`Shift+Tab`
+  переходят по tab-stop'ам сниппета. Undo возвращает исходный текст одной
+  транзакцией. IME-композиция подавляет popup/hover; auto-pairs и undo/redo
+  продолжают синхронизировать draft mirror.
+- **Hover.** Движение мыши над токеном (дедупликация по offset без спама)
+  вызывает `HoverProvider::hover_info`; tooltip показывает non-color глиф и
+  локализованный kind + plain/markdown-секции, не перехватывает клики и
+  скрывается при движении на пустое/уходе мыши (`.on_mouse_exit`)/Esc/скролле/
+  drag/редактировании.
+- **Signature help.** При движении курсора/вводе в строке инструкции/директивы
+  вызывается `HoverProvider::signature_help`; компактная панель внизу viewport
+  показывает label, параметры с non-color маркером `▸`, подчёркиванием и
+  явной подписью `active` + `active_hint`/required/optional; в комментарии/
+  пустой строке панель скрывается.
+- **Go-to-definition / references.** `F12` и `Ctrl+Click` вызывают
+  `definitions` (0 — честное уведомление `No definition found`; 1 — переход
+  selection+scroll; несколько/ambiguous — mini-picker выбора). `Shift+F12`
+  вызывает `references` и открывает picker со строкой `line:column`, kind и
+  preview; Up/Down/Home/End/Enter/клик переходят, Esc закрывает. Уведомления
+  и подписи EN/RU через `EditorAssistantStrings`; переход к скрытой fold-строке
+  разворачивает её.
+
+### Folding-рендер и bracket highlight
+
+- `FoldingModel` встроен в `EditorViewModel`/`EditorStateCore`:
+  `visible_display_rows`, `display_row_for_line`, `fold_toggle_line_at`,
+  `fold_all/unfold_all/toggle_fold_at_line/offset`; folding-preserving rebuild
+  сохраняет свёрнутые `GENE`/comment-блоки при правках. `EditorViewport`
+  рисует только видимые display-rows: у свёрнутого заголовка показывается
+  placeholder-summary (`… N lines · GENE Name …`), в gutter — non-color
+  `▾`/`▸` (клик по индикатору переключает fold). Hit-testing, scroll,
+  ensure/goto скрытой строки разворачивают диапазон; диагностики/gutter
+  остаются на видимых строках. `Ctrl+Shift+[`, `Ctrl+K Ctrl+0`,
+  `Ctrl+K Ctrl+J` реально меняют видимые строки и зеркалируют
+  `lab_editor.folding`.
+- Bracket matching подсвечивает пару `[`/`]` (`bracket_highlight_spans` в
+  модели, `bracket_highlight_for_offset`) фоном и сплошным underline в painter,
+  игнорируя комментарии; `Ctrl+Shift+\` по-прежнему переводит курсор к паре.
+
+### Вкладка Genome Explorer (overlay + detached)
+
+- `GenomeLabTab::Explorer` добавлена в `GenomeLabTab::ALL` и рендерится в
+  overlay и `GenomeEditorWindow` через общий `genome_lab_explorer_tab`;
+  `UiSession` сохраняет вкладку `explorer`.
+- `Entity<ExplorerPanel>` (`ExplorerModel`) живёт в общем
+  `LabEditorState`/`DesktopRuntime`; `sync_lab_editor`/`pull_lab_editor_document`
+  перестраивают модель из текущего `edit_buffer` при правках, загрузке и
+  смене вкладок. Доступны три представления (Assembly / Raw words /
+  Bit-fields), `uniform_list`-виртуализация, EN/RU строки, hex/dec/bin
+  (`NumberFormat`), non-color предупреждение unknown opcode, descriptor
+  summary и inline-правка слова/поля (opcode/rd/ra/rb/imm14, signed imm14).
+- **Синхронизация выделения.** Клик по строке/слову/полю эмитит
+  `ExplorerPanelEvent::SelectionChanged`; desktop ставит caret/scroll в общем
+  viewport (с guard `suppress_explorer_sync` без циклов). Движение курсора в
+  редакторе вызывает `select_source(offset)` и обновляет Explorer, не сбрасывая
+  выбранное слово/поле, пока caret остаётся в его span.
+- **Патч слова.** Inline-edit создаёт `PatchResult`; `ExplorerPanelEvent::
+  EditCommitted` применяет edits к общему `EditorDocument` одной
+  undo-транзакцией (`PatchResult::apply_to_document`), затем
+  `pull_lab_editor_document` зеркалирует `edit_buffer`/draft, очищает stale
+  validation/compare/sandbox/apply (`invalidate_derived_after_buffer_patch`),
+  прогоняет diagnostics и пересобирает Explorer. Unknown opcode сохраняется
+  как `.word 0xXXXXXXXX` с предупреждением в статусе/уведомлении; undo/redo
+  возвращают буфер и Explorer в согласованное состояние. Для revision guard
+  сохранён и покрыт тестом `GenomeLabState::patch_word(expected_revision, gene,
+  pc, expected_word, new_word)` (`StaleRevision`/`StaleWord`).
+
+### Команды палитры и тесты
+
+- В `POWER_TOOLS_COMMANDS`/палитру добавлены `editor.completion` (`Ctrl+Space`),
+  `editor.gotoDefinition` (`F12`), `editor.findReferences` (`Shift+F12`) и
+  `settings.genome_explorer_tab`; EN/RU ключи в `i18n/en_6.rs`/`ru_6.rs`.
+- Тесты: `crates/vitagene-ui-editor/tests/assistant_folding.rs` (folding
+  rows/placeholder/hit-test/gutter click, bracket spans/paint, completion
+  open/filter/nav/accept/commit_chars/snippet tab-stops/cancel/comment
+  suppression, hover/signature/F12/Ctrl+Click/Shift+F12, ambiguous picker) и
+  desktop `genome_editor_integration_tests.rs` (folding-шорткаты, IntelliSense
+  overlay↔detached, Explorer views/selection sync/unknown-opcode patch/undo/
+  guards, новые пункты палитры). Полный workspace-gate выполняет
+  оркестратор; целевые команды:
+  `cargo fmt -p vitagene-desktop -- --check`, `cargo check -p vitagene-desktop`,
+  `cargo test -p vitagene-desktop`, `cargo test -p vitagene-ui-editor`,
+  `cargo clippy -p vitagene-ui-editor --all-targets -- -D warnings`,
+  `cargo clippy -p vitagene-desktop --all-targets --no-deps -- -D warnings`.
+
+Ограничения VIT-137: hover срабатывает при смене токена под курсором (без
+отдельного таймера debounce); tooltip рисует упрощённый markdown (заголовки/
+строки, без вложенной разметки); completion popup и picker показывают окно из
+8 строк (прокрутка стрелками/кликом, без wheel-скролла внутри popup);
+signature-панель закреплена внизу viewport, а не следует за курсором;
+Explorer bit-fields показывает поля выбранного слова (не таблицу всех слов);
+inline-редактор Explorer не поддерживает IME/перемещение каретки; горизонтальный
+скролл/soft-wrap и визуальный preedit-оверлей остаются вне объёма.

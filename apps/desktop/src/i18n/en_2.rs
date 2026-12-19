@@ -418,6 +418,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ),
     ("lab.close", "CLOSE"),
     ("lab.tab.editor", "EDITOR"),
+    ("lab.tab.explorer", "EXPLORER"),
     ("lab.tab.compare", "COMPARE"),
     ("lab.tab.sandbox", "SANDBOX"),
     ("lab.tab.apply", "SAFE APPLY"),

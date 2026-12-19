@@ -517,6 +517,7 @@ impl Render for GenomeEditorWindow {
                 let documents_bar = rt.genome_lab_documents_bar(cx).into_any_element();
                 let body = match view_state.tab {
                     GenomeLabTab::Editor => rt.genome_lab_editor_tab(cx).into_any_element(),
+                    GenomeLabTab::Explorer => rt.genome_lab_explorer_tab(cx).into_any_element(),
                     GenomeLabTab::Compare => rt.genome_lab_compare_tab(cx).into_any_element(),
                     GenomeLabTab::Sandbox => rt.genome_lab_sandbox_tab(cx).into_any_element(),
                     GenomeLabTab::Apply => rt.genome_lab_apply_tab(cx).into_any_element(),
@@ -571,6 +572,7 @@ impl Render for GenomeEditorWindow {
                 );
                 let id = match tab {
                     GenomeLabTab::Editor => "lab-tab-editor",
+                    GenomeLabTab::Explorer => "lab-tab-explorer",
                     GenomeLabTab::Compare => "lab-tab-compare",
                     GenomeLabTab::Sandbox => "lab-tab-sandbox",
                     GenomeLabTab::Apply => "lab-tab-apply",

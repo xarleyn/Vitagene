@@ -525,3 +525,74 @@ large genome, GPUI smoke рендера и взаимодействия).
 bracket-highlight по-прежнему вне painter; `FindBar`/`OutlinePanel` остаются
 минимальными render-панелями, desktop использует их модели с собственными
 inline-полями.
+
+## VIT-137: IntelliSense, folding-рендер и bracket highlight
+
+Новый модуль `assistant.rs` (headless UI-state: `CompletionPopupState`,
+`HoverState`, `SignatureState`, `NavigationPickerState`, `AssistantNotice`,
+`EditorAssistantStrings` EN/RU, глифы/маркеры, `hover_markdown_lines`,
+`place_popup`-константы) и расширение `EditorViewModel`/`EditorViewport`
+(аддитивно; существующие API/тесты сохранены).
+
+### Folding и bracket highlight в painter
+
+- `EditorStateCore`/`EditorViewModel` хранят `FoldingModel`:
+  `folding()`, `set_folding`, `folding_mut`, `visible_display_rows`,
+  `fold_toggle_line_at`, `fold_all/unfold_all/toggle_fold_at_line/offset`;
+  `set_document`/`refresh_after_edit` пересобирают диапазоны, сохраняя
+  свёрнутые gene/comment ranges. `line_y/offset_to_point/hit_test/
+  ensure_line_visible/scroll_to_line/visible_lines/gutter_markers/scroll
+  limits` учитывают display-rows; скрытая цель перехода разворачивается.
+- `GutterLayout` получил колонку fold-индикатора (`fold_x`,
+  `fold_glyph_width`, non-color `▾`/`▸`); клик по колонке в `on_mouse_down`
+  переключает fold и эмитит `EditorViewportEvent::FoldingChanged{folded_count}`.
+  Свёрнутый header рисует placeholder summary (`FoldVisibleLine::placeholder`)
+  рядом с текстом; скрытые строки не expanded/shaped/нарисованы.
+- `bracket_highlight_spans()`/`bracket_highlight_for_offset` в модели;
+  painter рисует фон (`theme.info_color.alpha`) и сплошной underline для пары
+  `[`/`]`, игнорируя комментарии. `EditorViewport::folding_projection()`
+  отдаёт `FoldingProjection` для UI-потребителей.
+
+### Completion popup, hover, signature, навигация (оба окна через viewport)
+
+- Публичные методы `EditorViewport`: `completion`, `open_completion_explicit`,
+  `completion_select_index`, `hover_info`, `probe_hover_at_offset`,
+  `clear_hover`, `signature_help`, `refresh_signature_help`,
+  `navigation_picker`, `navigation_notice`, `snippet_tab_stops`,
+  `go_to_definition_at_caret`, `find_references_at_caret`,
+  `dismiss_assistants`, `language/set_language`.
+- `EditorViewportEvent` аддитивно получил `FoldingChanged`; `EditorShortcut`
+  — `Completion`, `GoToDefinition`, `FindReferences` (и соответствующие
+  `POWER_TOOLS_COMMANDS` c EN/RU title_key/shortcut).
+- Completion: `Ctrl+Space` (Explicit) и auto-trigger при вводе
+  идентификатора/`.`/`:`; подавление в `Comment`/`StringLiteral`/IME; popup
+  позиционируется у caret и зажимается в viewport, окно
+  `COMPLETION_POPUP_MAX_ROWS = 8` с `▲/▼`, kind-глиф/подпись/detail/docs;
+  клавиатура Up/Down/PageUp/PageDown/Home/End/Tab/Enter/Esc, клик по строке,
+  клик вне/потеря фокуса/смена вкладки закрывают; `commit_chars`; accept
+  применяет `CompletionAcceptance::apply` одной undo-транзакцией и ставит
+  selection на первый tab-stop; `Tab`/`Shift+Tab` ходят по tab-stop'ам
+  сниппета.
+- Hover: `probe_hover_at_offset` (дедупликация по offset; mouse move вызывает
+  его только при смене токена), tooltip с non-color глифом kind + заголовком и
+  markdown/plain строками; скрывается на пустом/уходе мыши/Esc/скролле/drag/
+  правке.
+- Signature: `refresh_signature_help` после selection/document изменений;
+  панель внизу viewport с label, параметрами (active отмечен `▸`, bold,
+  underline и словом `active`) и `active_hint`/required/optional.
+- Navigation: `F12`/Ctrl+Click -> `definitions` (0 — notice, 1 — jump, >1 —
+  picker), `Shift+F12` -> `references` picker с line:column/kind/preview;
+  Enter/клик прыгают (selection+scroll), Esc закрывает; `AssistantNotice`
+  EN/RU (`NoDefinition`/`NoReferences`).
+- `ExplorerPanel` аддитивно реализует `EventEmitter<ExplorerPanelEvent>`:
+  `SelectionChanged(ExplorerSelection)` на клик по строке/слову/полю и
+  `EditCommitted(Result<PatchResult, ExplorerError>)` при Enter/Apply; клики
+  фокусируют панель (`focus_handle`). Существующие тесты `explorer_panel.rs`
+  зелёные.
+
+Ограничения: hover без отдельного таймера debounce (срабатывает при смене
+токена); tooltip — упрощённый markdown без вложенной разметки; popup/picker —
+фиксированное окно 8 строк без wheel-скролла; signature-панель закреплена внизу
+viewport; `FindBar`/`OutlinePanel` остаются отдельными минимальными панелями;
+tests `assistant_folding.rs` покрывают folding/bracket/completion/hover/
+signature/navigation в GPUI `test-support`.

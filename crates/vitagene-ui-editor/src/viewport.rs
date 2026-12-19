@@ -12,28 +12,75 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, Font, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString,
-    Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point,
-    size, underline_y_offset,
+    AnyElement, App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, Font, FontWeight, Hsla, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent,
+    SharedString, Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    canvas, div, fill, point, px, size, underline_y_offset,
 };
+use vitagene_genome_editor::language::completion::{
+    CompletionContext, CompletionProvider, CompletionTrigger, SelectionMove, TabStop,
+};
+use vitagene_genome_editor::language::hover::{HoverInfo, HoverProvider, SignatureHelp};
 use vitagene_genome_editor::navigation::power_tools::{
     AutoPairResult, handle_auto_backspace, handle_auto_pair, is_auto_pair_close, is_auto_pair_open,
 };
 use vitagene_genome_editor::{DiagnosticSeverity, EditorDocument, Selection, SourceSpan};
 
+use crate::assistant::{
+    ASSISTANT_POPUP_MARGIN_PX, ASSISTANT_POPUP_WIDTH_PX, ASSISTANT_ROW_HEIGHT_PX,
+    ASSISTANT_SELECTED_MARKER, AssistantNotice, CompletionPopupState, EditorAssistantStrings,
+    HoverState, NavigationEntryKind, NavigationPickerKind, NavigationPickerState, SignatureState,
+    completion_kind_glyph, hover_markdown_lines, symbol_kind_glyph,
+};
+use crate::folding::{FOLD_COLLAPSED_GLYPH, FOLD_EXPANDED_GLYPH};
 use crate::highlight::StyledSpan;
 use crate::measure::{EditorTextMeasurer, GpuiTextMeasurer, floor_char_boundary};
 use crate::model::{
     CursorMotion, EditorStateCore, EditorViewModel, EditorViewportGeometry, compute_gutter_layout,
 };
-use crate::theme::{EditorTheme, TokenStyle};
+use crate::theme::{EditorLanguage, EditorTheme, TokenStyle};
 
 /// Cursor blink half-period in milliseconds.
 const CURSOR_BLINK_INTERVAL_MS: u64 = 530;
 /// Text probe used to obtain fallback ascent/descent for empty lines.
 const METRICS_PROBE_TEXT: &str = "Mg";
+/// Alpha applied to bracket-pair highlight background (paired with underline).
+const BRACKET_HIGHLIGHT_ALPHA: f32 = 0.22;
+/// Estimated height of a hover tooltip row in logical pixels.
+const HOVER_ROW_HEIGHT_PX: f32 = 16.0;
+/// Vertical padding budget for popup layout estimates.
+const POPUP_CHROME_HEIGHT_PX: f32 = 28.0;
+/// Width of the hover tooltip in logical pixels.
+const HOVER_TOOLTIP_WIDTH_PX: f32 = 320.0;
+/// Maximum documentation lines rendered in the completion detail panel.
+const COMPLETION_DOC_MAX_LINES: usize = 4;
+
+/// Place an overlay below `line_top` (or above when it would overflow the
+/// viewport) and clamp it inside the viewport bounds.
+fn place_popup(
+    anchor_x: f32,
+    line_top: f32,
+    line_height: f32,
+    width: f32,
+    height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> (f32, f32) {
+    let max_x = (viewport_width - width - ASSISTANT_POPUP_MARGIN_PX).max(ASSISTANT_POPUP_MARGIN_PX);
+    let x = anchor_x.clamp(ASSISTANT_POPUP_MARGIN_PX, max_x);
+    let below = line_top + line_height;
+    let max_y =
+        (viewport_height - height - ASSISTANT_POPUP_MARGIN_PX).max(ASSISTANT_POPUP_MARGIN_PX);
+    let y = if below + height <= viewport_height - ASSISTANT_POPUP_MARGIN_PX {
+        below
+    } else if line_top - height >= ASSISTANT_POPUP_MARGIN_PX {
+        line_top - height
+    } else {
+        max_y
+    };
+    (x, y.clamp(ASSISTANT_POPUP_MARGIN_PX, max_y))
+}
 
 /// Keyboard shortcuts emitted by the viewport that belong to the host
 /// application (command dispatch is owned by `apps/desktop`).
@@ -89,6 +136,12 @@ pub enum EditorShortcut {
     NextTab,
     /// Previous document tab (`Ctrl+Shift+Tab`).
     PreviousTab,
+    /// Trigger completion explicitly (`Ctrl+Space`).
+    Completion,
+    /// Go to definition at caret (`F12`).
+    GoToDefinition,
+    /// Find references at caret (`Shift+F12`).
+    FindReferences,
 }
 
 /// Events emitted by [`EditorViewport`] for host synchronization.
@@ -108,6 +161,11 @@ pub enum EditorViewportEvent {
     },
     /// Host-owned shortcut was pressed while the viewport was focused.
     Shortcut(EditorShortcut),
+    /// Folding state changed (gutter click, fold/unfold commands).
+    FoldingChanged {
+        /// Number of folded ranges after the change.
+        folded_count: usize,
+    },
 }
 
 impl EventEmitter<EditorViewportEvent> for EditorViewport {}
@@ -147,11 +205,16 @@ struct PreparedLine {
     top: Pixels,
     current_line: bool,
     selection_rects: Vec<TextRect>,
+    bracket_rects: Vec<TextRect>,
     marker: Option<gpui::ShapedLine>,
     marker_x: Pixels,
+    fold_glyph: Option<gpui::ShapedLine>,
+    fold_x: Pixels,
     number: gpui::ShapedLine,
     number_x: Pixels,
     text: Option<gpui::ShapedLine>,
+    placeholder: Option<gpui::ShapedLine>,
+    placeholder_x: Pixels,
     error_underlines: Vec<TextRect>,
     warning_underlines: Vec<TextRect>,
     info_underlines: Vec<TextRect>,
@@ -277,10 +340,16 @@ fn prepare_frame(
     let caret_offset = core.selection_set.primary().head().min(source_len);
     let cursor_line = core.line_of_offset(caret_offset);
 
-    let visible = core.visible_range(viewport);
-    let mut lines = Vec::with_capacity(visible.len());
+    let rows = core.visible_rows();
+    let visible_rows = core.visible_row_range(viewport);
+    let mut lines = Vec::with_capacity(visible_rows.len());
 
-    for line in visible {
+    for row in visible_rows {
+        let Some(fold_row) = rows.get(row) else {
+            continue;
+        };
+        let line = fold_row.line;
+        let top = line_height * row as f32 - scroll;
         let Some(expanded) = core.expanded_line(line) else {
             continue;
         };
@@ -328,6 +397,17 @@ fn prepare_frame(
             }
         }
 
+        let mut bracket_rects = Vec::new();
+        for range in core.bracket_spans_for_line(line, &expanded) {
+            let start_x = x_for_display(range.start);
+            let end_x = x_for_display(range.end);
+            let rect_width = (end_x - start_x).max(theme.min_diagnostic_width);
+            bracket_rects.push(TextRect {
+                x: start_x,
+                width: rect_width,
+            });
+        }
+
         let mut error_underlines = Vec::new();
         let mut warning_underlines = Vec::new();
         let mut info_underlines = Vec::new();
@@ -363,6 +443,37 @@ fn prepare_frame(
         });
 
         let current_line = line == cursor_line;
+        let fold_glyph = core.fold_indicator_for_line(line).map(|(folded, _)| {
+            let glyph = if folded {
+                FOLD_COLLAPSED_GLYPH
+            } else {
+                FOLD_EXPANDED_GLYPH
+            };
+            let style = TokenStyle {
+                color: if folded || current_line {
+                    theme.gutter_current_foreground
+                } else {
+                    theme.gutter_foreground
+                },
+                weight: if folded {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                },
+                font_style: gpui::FontStyle::Normal,
+            };
+            shape_single(&text_system, glyph, font_size, &theme.font_family, style)
+        });
+        let placeholder_x = shaped.as_ref().map_or(Pixels::ZERO, |text| text.width()) + space_width;
+        let placeholder = fold_row.placeholder.as_ref().map(|summary| {
+            let style = TokenStyle {
+                color: theme.info_color,
+                weight: FontWeight::BOLD,
+                font_style: gpui::FontStyle::Normal,
+            };
+            shape_single(&text_system, summary, font_size, &theme.font_family, style)
+        });
+
         let gutter_style = TokenStyle {
             color: if current_line {
                 theme.gutter_current_foreground
@@ -399,14 +510,19 @@ fn prepare_frame(
         };
 
         lines.push(PreparedLine {
-            top: core.line_y(line, viewport),
+            top,
             current_line,
             selection_rects,
+            bracket_rects,
             marker,
             marker_x: gutter.marker_x,
+            fold_glyph,
+            fold_x: gutter.fold_x,
             number,
             number_x,
             text: shaped,
+            placeholder,
+            placeholder_x,
             error_underlines,
             warning_underlines,
             info_underlines,
@@ -535,10 +651,29 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: PreparedFrame, window: &mut Window
                 theme.selection_background,
             ));
         }
+        for rect in &line.bracket_rects {
+            window.paint_quad(fill(
+                Bounds {
+                    origin: point(origin.x + frame.text_x + rect.x, top),
+                    size: size(rect.width, frame.line_height),
+                },
+                theme.info_color.alpha(BRACKET_HIGHLIGHT_ALPHA),
+            ));
+        }
 
         if let Some(marker) = &line.marker {
             let _ = marker.paint(
                 point(origin.x + line.marker_x, top),
+                frame.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+        if let Some(fold_glyph) = &line.fold_glyph {
+            let _ = fold_glyph.paint(
+                point(origin.x + line.fold_x, top),
                 frame.line_height,
                 TextAlign::Left,
                 None,
@@ -564,8 +699,29 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: PreparedFrame, window: &mut Window
                 cx,
             );
         }
+        if let Some(placeholder) = &line.placeholder {
+            let _ = placeholder.paint(
+                point(origin.x + frame.text_x + line.placeholder_x, top),
+                frame.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
 
         let underline_y = top + line.underline_y;
+        for rect in &line.bracket_rects {
+            window.paint_underline(
+                point(origin.x + frame.text_x + rect.x, underline_y),
+                rect.width,
+                &UnderlineStyle {
+                    thickness: theme.stroke_width,
+                    color: Some(theme.info_color),
+                    wavy: false,
+                },
+            );
+        }
         for rect in &line.error_underlines {
             window.paint_underline(
                 point(origin.x + frame.text_x + rect.x, underline_y),
@@ -654,11 +810,25 @@ pub struct EditorViewport {
     blink_visible: bool,
     dragging: Option<usize>,
     pending_fold_chord: bool,
+    language: EditorLanguage,
+    completion: Option<CompletionPopupState>,
+    hover: Option<HoverState>,
+    hover_probe: Option<usize>,
+    signature: Option<SignatureState>,
+    picker: Option<NavigationPickerState>,
+    notice: Option<AssistantNotice>,
+    snippet_stops: Vec<TabStop>,
+    snippet_index: Option<usize>,
+    assistant_revision: u64,
+    assistant_source: String,
+    blur_sub: Option<Subscription>,
 }
 
 impl EditorViewport {
     /// Create a viewport over `model`.
     pub fn new(model: EditorViewModel, cx: &App) -> Self {
+        let revision = model.document().revision();
+        let source = model.source().to_string();
         Self {
             model,
             focus_handle: cx.focus_handle(),
@@ -667,7 +837,166 @@ impl EditorViewport {
             blink_visible: true,
             dragging: None,
             pending_fold_chord: false,
+            language: EditorLanguage::En,
+            completion: None,
+            hover: None,
+            hover_probe: None,
+            signature: None,
+            picker: None,
+            notice: None,
+            snippet_stops: Vec::new(),
+            snippet_index: None,
+            assistant_revision: revision,
+            assistant_source: source,
+            blur_sub: None,
         }
+    }
+
+    /// UI language used for assistant popup labels.
+    pub fn language(&self) -> EditorLanguage {
+        self.language
+    }
+
+    /// Set UI language for assistant popup labels.
+    pub fn set_language(&mut self, language: EditorLanguage) {
+        self.language = language;
+    }
+
+    /// Placeholder text displayed for a folded header line in the gutter.
+    pub fn folding_projection(&self) -> crate::folding::FoldingProjection {
+        crate::folding::FoldingProjection::new(self.model.folding().clone())
+    }
+
+    /// Active completion popup state, if any.
+    pub fn completion(&self) -> Option<&CompletionPopupState> {
+        self.completion.as_ref()
+    }
+
+    /// Active hover tooltip info, if any.
+    pub fn hover_info(&self) -> Option<&HoverInfo> {
+        self.hover.as_ref().map(|state| &state.info)
+    }
+
+    /// Active signature help, if any.
+    pub fn signature_help(&self) -> Option<&SignatureHelp> {
+        self.signature.as_ref().map(|state| &state.help)
+    }
+
+    /// Active definition/reference picker, if any.
+    pub fn navigation_picker(&self) -> Option<&NavigationPickerState> {
+        self.picker.as_ref()
+    }
+
+    /// Current honest assistant notice, if any.
+    pub fn navigation_notice(&self) -> Option<AssistantNotice> {
+        self.notice
+    }
+
+    /// Active snippet tab stops in acceptance order.
+    pub fn snippet_tab_stops(&self) -> &[TabStop] {
+        &self.snippet_stops
+    }
+
+    /// Open the completion popup explicitly at the caret (Ctrl+Space).
+    pub fn open_completion_explicit(&mut self, cx: &mut Context<Self>) -> bool {
+        self.assistant_revision = self.model.document().revision();
+        self.assistant_source = self.model.source().to_string();
+        let state = self.build_completion_state(CompletionTrigger::Explicit);
+        let active = state.is_some();
+        self.completion = state;
+        self.picker = None;
+        self.notice = None;
+        if active {
+            self.hover = None;
+        }
+        cx.notify();
+        active
+    }
+
+    /// Select a completion item by visible index (keyboard/mouse/tests).
+    pub fn completion_select_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(completion) = self.completion.as_mut() {
+            completion.select_index(index);
+            cx.notify();
+        }
+    }
+
+    /// Dismiss hover, completion, picker and notice (focus loss / outside click).
+    pub fn dismiss_assistants(&mut self, cx: &mut Context<Self>) {
+        let has_any = self.completion.is_some()
+            || self.hover.is_some()
+            || self.picker.is_some()
+            || self.notice.is_some()
+            || !self.snippet_stops.is_empty();
+        self.completion = None;
+        self.hover = None;
+        self.hover_probe = None;
+        self.picker = None;
+        self.notice = None;
+        self.snippet_stops.clear();
+        self.snippet_index = None;
+        if has_any {
+            cx.notify();
+        }
+    }
+
+    /// Probe hover at a source byte offset (mouse move / tests).
+    pub fn probe_hover_at_offset(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.completion.is_some() || self.dragging.is_some() {
+            return;
+        }
+        if self.hover_probe == Some(offset) {
+            return;
+        }
+        self.hover_probe = Some(offset);
+        let info = HoverProvider::new().hover_info(self.model.document(), offset);
+        let changed = match (&info, &self.hover) {
+            (Some(info), Some(existing)) => info != &existing.info,
+            (Some(_), None) => true,
+            (None, Some(_)) => true,
+            (None, None) => false,
+        };
+        self.hover = info.map(|info| HoverState { info });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Hide hover and reset the hover probe.
+    pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        let had_hover = self.hover.take().is_some();
+        let had_probe = self.hover_probe.take().is_some();
+        if had_hover || had_probe {
+            cx.notify();
+        }
+    }
+
+    /// Recompute signature help for the current caret.
+    pub fn refresh_signature_help(&mut self) {
+        let offset = self.model.selection().head();
+        let help = HoverProvider::new().signature_help(self.model.document(), offset);
+        self.signature = help.map(|help| SignatureState { help });
+    }
+
+    fn navigation_offset(&self) -> usize {
+        let selection = self.model.selection();
+        if selection.is_caret() {
+            selection.head()
+        } else {
+            selection.start()
+        }
+    }
+
+    /// Run go-to-definition at the current caret.
+    pub fn go_to_definition_at_caret(&mut self, cx: &mut Context<Self>) {
+        let offset = self.navigation_offset();
+        self.request_definitions(offset, None, cx);
+    }
+
+    /// Run go-to-references at the current caret.
+    pub fn find_references_at_caret(&mut self, cx: &mut Context<Self>) {
+        let offset = self.navigation_offset();
+        self.request_references(offset, cx);
     }
 
     /// Move keyboard focus to this viewport in `window`.
@@ -743,10 +1072,293 @@ impl EditorViewport {
         ((self.model.viewport_size().height / line_height).floor() as usize).max(1)
     }
 
+    fn build_completion_state(&self, trigger: CompletionTrigger) -> Option<CompletionPopupState> {
+        let document = self.model.document();
+        if document.buffer().is_composing() {
+            return None;
+        }
+        let provider = CompletionProvider::new();
+        let offset = self.model.selection().head().min(document.source().len());
+        let context = provider.context_at(document, offset);
+        if matches!(
+            context,
+            CompletionContext::None | CompletionContext::Comment | CompletionContext::StringLiteral
+        ) {
+            return None;
+        }
+        let session = provider.start_session_with_trigger(document, offset, trigger);
+        let state = CompletionPopupState::new(session, trigger);
+        state.is_active().then_some(state)
+    }
+
+    fn after_document_edit(&mut self, typed_char: Option<char>, allow_auto: bool) {
+        self.hover = None;
+        self.hover_probe = None;
+        self.picker = None;
+        self.notice = None;
+        self.assistant_revision = self.model.document().revision();
+        self.assistant_source = self.model.source().to_string();
+        if self.model.document().buffer().is_composing() {
+            self.completion = None;
+            self.signature = None;
+            return;
+        }
+        let previous_trigger = self.completion.as_ref().map(|state| state.trigger);
+        if let Some(trigger) = previous_trigger {
+            self.completion = self.build_completion_state(trigger);
+        } else if allow_auto {
+            self.completion = typed_char.and_then(|ch| {
+                if ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':') {
+                    self.build_completion_state(CompletionTrigger::Automatic)
+                } else {
+                    None
+                }
+            });
+        }
+        self.refresh_signature_help();
+    }
+
+    fn sync_assistant_revision(&mut self) {
+        let revision = self.model.document().revision();
+        let source_changed = self.assistant_source != self.model.source();
+        if self.assistant_revision != revision || source_changed {
+            self.assistant_revision = revision;
+            self.assistant_source = self.model.source().to_string();
+            self.completion = None;
+            self.hover = None;
+            self.hover_probe = None;
+            self.picker = None;
+            self.notice = None;
+            self.snippet_stops.clear();
+            self.snippet_index = None;
+            self.refresh_signature_help();
+        }
+    }
+
+    fn accept_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(completion) = self.completion.take() else {
+            return false;
+        };
+        let Some(acceptance) = completion.accept() else {
+            return false;
+        };
+        let outcome = self
+            .model
+            .edit_document(|document| acceptance.apply(document));
+        if outcome.is_err() {
+            return false;
+        }
+        self.snippet_stops.clear();
+        self.snippet_index = None;
+        self.emit_document_changed(window, cx);
+        let mut stops = acceptance.tab_stops;
+        stops.sort_by_key(|stop| (stop.index == 0, stop.index, stop.span.start, stop.span.end));
+        if let Some(first) = stops.first() {
+            let span = first.span;
+            self.model
+                .set_selection(Selection::new(span.start, span.end));
+            self.model.scroll_into_view(span.end);
+            self.snippet_stops = stops;
+            self.snippet_index = Some(0);
+        }
+        self.emit_selection_changed(window, cx);
+        true
+    }
+
+    pub(crate) fn accept_completion_index(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(completion) = self.completion.as_mut() {
+            completion.session.select(index);
+        }
+        self.accept_completion(window, cx);
+    }
+
+    fn completion_commit_char(
+        &mut self,
+        ch: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let commit = self
+            .completion
+            .as_ref()
+            .and_then(|state| state.selected_item())
+            .is_some_and(|item| item.commit_chars.contains(&ch));
+        if !commit {
+            return false;
+        }
+        if !self.accept_completion(window, cx) {
+            return false;
+        }
+        self.snippet_stops.clear();
+        self.snippet_index = None;
+        if self.model.insert_text(&ch.to_string()) {
+            self.emit_document_changed(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn navigate_snippet_tab(
+        &mut self,
+        backward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.snippet_stops.is_empty() {
+            return false;
+        }
+        let len = self.snippet_stops.len();
+        let current = self.snippet_index.unwrap_or(0).min(len - 1);
+        let next = if backward {
+            current.checked_sub(1)
+        } else if current + 1 < len {
+            Some(current + 1)
+        } else {
+            None
+        };
+        let Some(next) = next else {
+            self.snippet_stops.clear();
+            self.snippet_index = None;
+            cx.notify();
+            return true;
+        };
+        self.snippet_index = Some(next);
+        let span = self.snippet_stops[next].span;
+        self.model
+            .set_selection(Selection::new(span.start, span.end));
+        self.model.scroll_into_view(span.end);
+        self.emit_selection_changed(window, cx);
+        true
+    }
+
+    fn jump_to_span(
+        &mut self,
+        span: SourceSpan,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.completion = None;
+        self.picker = None;
+        self.hover = None;
+        self.hover_probe = None;
+        self.notice = None;
+        self.snippet_stops.clear();
+        self.snippet_index = None;
+        self.model
+            .set_selection(Selection::new(span.start, span.end));
+        self.model.scroll_into_view(span.end.max(span.start));
+        self.emit_selection_changed_window(window, cx);
+    }
+
+    fn emit_selection_changed_window(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = self.model.selection();
+        self.blink_visible = true;
+        if let Some(window) = window {
+            window.notify_text_selection_changed(&self.focus_handle);
+        }
+        self.refresh_signature_help();
+        cx.emit(EditorViewportEvent::SelectionChanged {
+            anchor: selection.anchor(),
+            head: selection.head(),
+        });
+        cx.notify();
+    }
+
+    fn request_definitions(
+        &mut self,
+        offset: usize,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let definitions = HoverProvider::new().definitions(self.model.document(), offset);
+        self.completion = None;
+        self.notice = None;
+        match definitions.len() {
+            0 => {
+                self.picker = None;
+                self.notice = Some(AssistantNotice::NoDefinition);
+            }
+            1 => {
+                let span = definitions[0].span;
+                self.jump_to_span(span, window, cx);
+                return;
+            }
+            _ => {
+                let source = self.model.source().to_string();
+                self.picker = Some(NavigationPickerState::from_definitions(
+                    definitions,
+                    &source,
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    fn request_references(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let references = HoverProvider::new().references(self.model.document(), offset);
+        self.completion = None;
+        self.notice = None;
+        if references.is_empty() {
+            self.picker = None;
+            self.notice = Some(AssistantNotice::NoReferences);
+        } else {
+            let source = self.model.source().to_string();
+            self.picker = Some(NavigationPickerState::from_references(references, &source));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn accept_picker_index(
+        &mut self,
+        index: usize,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        self.jump_to_span(entry.span, window, cx);
+    }
+
     fn emit_document_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.blink_visible = true;
+        self.snippet_stops.clear();
+        self.snippet_index = None;
         window.notify_text_input_changed(&self.focus_handle);
         window.notify_text_selection_changed(&self.focus_handle);
+        self.after_document_edit(None, false);
+        cx.emit(EditorViewportEvent::DocumentChanged {
+            revision: self.model.document().revision(),
+        });
+        cx.notify();
+    }
+
+    fn emit_document_changed_typed(
+        &mut self,
+        typed_char: Option<char>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.blink_visible = true;
+        self.snippet_stops.clear();
+        self.snippet_index = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        window.notify_text_selection_changed(&self.focus_handle);
+        self.after_document_edit(typed_char, true);
         cx.emit(EditorViewportEvent::DocumentChanged {
             revision: self.model.document().revision(),
         });
@@ -756,7 +1368,12 @@ impl EditorViewport {
     fn emit_selection_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.model.selection();
         self.blink_visible = true;
+        self.completion = None;
+        self.hover = None;
+        self.hover_probe = None;
+        self.notice = None;
         window.notify_text_selection_changed(&self.focus_handle);
+        self.refresh_signature_help();
         cx.emit(EditorViewportEvent::SelectionChanged {
             anchor: selection.anchor(),
             head: selection.head(),
@@ -799,7 +1416,12 @@ impl EditorViewport {
             }
         }
         if self.model.insert_text(text) {
-            self.emit_document_changed(window, cx);
+            let typed_char = if text.chars().count() == 1 {
+                text.chars().next()
+            } else {
+                None
+            };
+            self.emit_document_changed_typed(typed_char, window, cx);
         }
     }
 
@@ -811,8 +1433,43 @@ impl EditorViewport {
     ) {
         window.focus(&self.focus_handle, cx);
         self.sync_from_bounds(window);
+        self.sync_assistant_revision();
+        self.hover = None;
+        self.hover_probe = None;
         let local = self.local_point(event.position);
+        if event.click_count == 1 && !event.modifiers.control {
+            let geometry = self.model.geometry();
+            let measurer =
+                GpuiTextMeasurer::new(window.text_system(), self.model.theme().font_family.clone());
+            if let Some(line) = self.model.fold_toggle_line_at(local, geometry, &measurer) {
+                self.completion = None;
+                self.picker = None;
+                self.notice = None;
+                let changed = self.model.toggle_fold_at_line(line);
+                if changed {
+                    cx.emit(EditorViewportEvent::FoldingChanged {
+                        folded_count: self.model.folding().folded_count(),
+                    });
+                }
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+        }
         let hit = self.hit_at(local, window);
+        if event.click_count == 1
+            && (event.modifiers.control || event.modifiers.platform)
+            && !event.modifiers.alt
+        {
+            self.request_definitions(hit.byte_offset, Some(window), cx);
+            cx.stop_propagation();
+            return;
+        }
+        self.completion = None;
+        self.picker = None;
+        self.notice = None;
+        self.snippet_stops.clear();
+        self.snippet_index = None;
         let selection = match event.click_count {
             2 => self.model.double_click_at(hit.byte_offset),
             3 => self.model.triple_click_at(hit.byte_offset),
@@ -829,17 +1486,42 @@ impl EditorViewport {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(anchor) = self.dragging else {
-            return;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
+        if let Some(anchor) = self.dragging {
+            if event.pressed_button != Some(MouseButton::Left) {
+                return;
+            }
+            self.sync_from_bounds(window);
+            self.hover = None;
+            self.hover_probe = None;
+            let local = self.local_point(event.position);
+            let hit = self.hit_at(local, window);
+            self.model.drag_selection(anchor, hit.byte_offset);
+            self.emit_selection_changed(window, cx);
             return;
         }
         self.sync_from_bounds(window);
+        self.sync_assistant_revision();
+        if self.completion.is_some() || self.picker.is_some() {
+            if self.hover.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
         let local = self.local_point(event.position);
+        let measurer =
+            GpuiTextMeasurer::new(window.text_system(), self.model.theme().font_family.clone());
+        let gutter = compute_gutter_layout(
+            self.model.theme(),
+            self.model.line_count(),
+            self.model.font_size(),
+            &measurer,
+        );
+        if local.x < gutter.width {
+            self.clear_hover(cx);
+            return;
+        }
         let hit = self.hit_at(local, window);
-        self.model.drag_selection(anchor, hit.byte_offset);
-        self.emit_selection_changed(window, cx);
+        self.probe_hover_at_offset(hit.byte_offset, cx);
     }
 
     fn on_mouse_up(
@@ -853,6 +1535,8 @@ impl EditorViewport {
 
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_from_bounds(window);
+        self.hover = None;
+        self.hover_probe = None;
         let delta = event.delta.pixel_delta(self.model.line_height());
         if delta.y != Pixels::ZERO {
             self.model.scroll_by(delta.y * -1.0);
@@ -864,12 +1548,149 @@ impl EditorViewport {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_from_bounds(window);
+        self.sync_assistant_revision();
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
         let modifiers = event.keystroke.modifiers;
         let extend = modifiers.shift;
         let secondary = modifiers.secondary(cx);
         let page_lines = self.page_lines();
+
+        if self.picker.is_some() && !secondary && !modifiers.alt && !modifiers.platform {
+            match lower.as_str() {
+                "up" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker.move_selection(-1);
+                    }
+                }
+                "down" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker.move_selection(1);
+                    }
+                }
+                "pageup" | "page_up" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker.move_selection(
+                            -(crate::assistant::NAVIGATION_PICKER_MAX_ROWS as isize),
+                        );
+                    }
+                }
+                "pagedown" | "page_down" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker
+                            .move_selection(crate::assistant::NAVIGATION_PICKER_MAX_ROWS as isize);
+                    }
+                }
+                "home" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker.move_selection(-(picker.selected as isize));
+                    }
+                }
+                "end" => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        let last = picker.entries.len().saturating_sub(1);
+                        let delta = last as isize - picker.selected as isize;
+                        picker.move_selection(delta);
+                    }
+                }
+                "enter" => {
+                    let selected = self.picker.as_ref().map_or(0, |picker| picker.selected);
+                    self.accept_picker_index(selected, Some(window), cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" | "esc" => {
+                    self.picker = None;
+                }
+                _ => {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+
+        if secondary && !modifiers.alt && !modifiers.platform && lower == "space" {
+            self.open_completion_explicit(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !secondary && !modifiers.alt && !modifiers.platform && lower == "f12" {
+            let offset = self.navigation_offset();
+            if modifiers.shift {
+                self.request_references(offset, cx);
+            } else {
+                self.request_definitions(offset, Some(window), cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if !secondary
+            && !modifiers.alt
+            && !modifiers.platform
+            && lower == "tab"
+            && !self.snippet_stops.is_empty()
+        {
+            self.navigate_snippet_tab(modifiers.shift, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !secondary
+            && !modifiers.alt
+            && !modifiers.platform
+            && !self.model.document().buffer().is_composing()
+            && matches!(lower.as_str(), "escape" | "esc")
+        {
+            let had_completion = self.completion.take().is_some();
+            let had_picker = self.picker.take().is_some();
+            let had_hover_info = self.hover.take().is_some();
+            let had_hover_probe = self.hover_probe.take().is_some();
+            let had_hover = had_hover_info || had_hover_probe;
+            let had_notice = self.notice.take().is_some();
+            let had_snippet = !self.snippet_stops.is_empty();
+            self.snippet_stops.clear();
+            self.snippet_index = None;
+            if had_completion || had_picker || had_hover || had_notice || had_snippet {
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+        }
+
+        if self.completion.is_some() && !secondary && !modifiers.alt && !modifiers.platform {
+            let motion = match lower.as_str() {
+                "up" => Some(SelectionMove::Up),
+                "down" => Some(SelectionMove::Down),
+                "pageup" | "page_up" => Some(SelectionMove::PageUp),
+                "pagedown" | "page_down" => Some(SelectionMove::PageDown),
+                "home" => Some(SelectionMove::Home),
+                "end" => Some(SelectionMove::End),
+                _ => None,
+            };
+            if let Some(motion) = motion {
+                if let Some(completion) = self.completion.as_mut() {
+                    completion.move_selection(motion);
+                }
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            match lower.as_str() {
+                "enter" => {
+                    self.accept_completion(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "tab" if !modifiers.shift => {
+                    self.accept_completion(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
 
         if self.pending_fold_chord {
             self.pending_fold_chord = false;
@@ -1112,6 +1933,10 @@ impl EditorViewport {
                     return;
                 }
                 "space" => {
+                    if self.completion_commit_char(' ', window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     self.insert_typed_text(" ", window, cx);
                     cx.stop_propagation();
                     return;
@@ -1133,6 +1958,13 @@ impl EditorViewport {
             if let Some(text) = text
                 && !text.chars().any(char::is_control)
             {
+                if text.chars().count() == 1
+                    && let Some(ch) = text.chars().next()
+                    && self.completion_commit_char(ch, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 self.insert_typed_text(text, window, cx);
                 cx.stop_propagation();
             }
@@ -1328,6 +2160,535 @@ impl EntityInputHandler for EditorViewport {
     }
 }
 
+impl EditorViewport {
+    fn anchor_point(&self, offset: usize, window: &Window) -> (f32, f32) {
+        let geometry = self.model.geometry();
+        let measurer =
+            GpuiTextMeasurer::new(window.text_system(), self.model.theme().font_family.clone());
+        let point = self.model.offset_to_point(offset, geometry, &measurer);
+        (point.x.as_f32(), point.y.as_f32())
+    }
+
+    fn render_completion_popup(
+        &self,
+        window: &Window,
+        strings: EditorAssistantStrings,
+        theme: &EditorTheme,
+        geometry: EditorViewportGeometry,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let completion = self.completion.as_ref()?;
+        if !completion.is_active() {
+            return None;
+        }
+        let anchor_offset = self.model.selection().head();
+        let (anchor_x, line_top) = self.anchor_point(anchor_offset, window);
+        let line_height = self.model.line_height().as_f32();
+        let viewport_width = geometry.width.as_f32();
+        let viewport_height = geometry.height.as_f32();
+        let width = ASSISTANT_POPUP_WIDTH_PX
+            .min((viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0));
+        let items = completion.items();
+        let range = completion.visible_range();
+        let selected = completion.selected_index();
+        let (more_above, more_below) = completion.more_flags();
+        let detail = completion.session.current_detail().map(str::to_string);
+        let documentation = completion
+            .session
+            .current_documentation()
+            .map(str::to_string);
+        let doc_lines: Vec<String> = documentation
+            .as_deref()
+            .map(|text| {
+                text.lines()
+                    .take(COMPLETION_DOC_MAX_LINES)
+                    .map(|line| line.trim_end().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let rows_estimate = range.len()
+            + usize::from(more_above)
+            + usize::from(more_below)
+            + usize::from(detail.is_some() || !doc_lines.is_empty())
+            + doc_lines.len();
+        let height = POPUP_CHROME_HEIGHT_PX + rows_estimate as f32 * ASSISTANT_ROW_HEIGHT_PX;
+        let (x, y) = place_popup(
+            anchor_x,
+            line_top,
+            line_height,
+            width,
+            height,
+            viewport_width,
+            viewport_height,
+        );
+        let mut popup = div()
+            .id("vitagene-editor-completion-popup")
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.focus_ring_color)
+            .bg(theme.gutter_background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme.gutter_border)
+                    .font_weight(FontWeight::BOLD)
+                    .child(strings.completion_title)
+                    .child(format!("{}/{}", selected.saturating_add(1), items.len())),
+            );
+        if more_above {
+            popup = popup.child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .text_color(theme.gutter_foreground)
+                    .child(crate::assistant::ASSISTANT_MORE_ABOVE),
+            );
+        }
+        for index in range {
+            let Some(item) = items.get(index) else {
+                continue;
+            };
+            let marker = if index == selected {
+                ASSISTANT_SELECTED_MARKER
+            } else {
+                " "
+            };
+            let kind_label = strings.completion_kind_label(item.kind);
+            let glyph = completion_kind_glyph(item.kind);
+            let detail_text = item
+                .detail
+                .as_deref()
+                .map(|detail| format!(" — {detail}"))
+                .unwrap_or_default();
+            let label = format!(
+                "{marker} {glyph} {} [{kind_label}]{detail_text}",
+                item.label
+            );
+            let mut row = div()
+                .id(("vitagene-editor-completion-row", index))
+                .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                .w_full()
+                .px_1()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        this.accept_completion_index(index, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(label);
+            if index == selected {
+                row = row
+                    .bg(theme.selection_background)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.info_color);
+            }
+            popup = popup.child(row);
+        }
+        if more_below {
+            popup = popup.child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .text_color(theme.gutter_foreground)
+                    .child(crate::assistant::ASSISTANT_MORE_BELOW),
+            );
+        }
+        if detail.is_some() || !doc_lines.is_empty() {
+            let mut panel = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_1()
+                .py_1()
+                .border_t_1()
+                .border_color(theme.gutter_border)
+                .text_color(theme.gutter_foreground);
+            if let Some(detail) = detail {
+                panel = panel.child(div().text_color(theme.info_color).child(detail));
+            }
+            if !doc_lines.is_empty() {
+                panel = panel.child(div().font_weight(FontWeight::BOLD).child(strings.details));
+                for line in doc_lines {
+                    panel = panel.child(div().child(line));
+                }
+            }
+            popup = popup.child(panel);
+        }
+        Some(popup.into_any_element())
+    }
+
+    fn render_hover_tooltip(
+        &self,
+        window: &Window,
+        strings: EditorAssistantStrings,
+        theme: &EditorTheme,
+        geometry: EditorViewportGeometry,
+    ) -> Option<AnyElement> {
+        let hover = self.hover.as_ref()?;
+        let info = &hover.info;
+        let lines = hover_markdown_lines(info.markdown());
+        if lines.is_empty() {
+            return None;
+        }
+        let (anchor_x, line_top) = self.anchor_point(info.span().start, window);
+        let line_height = self.model.line_height().as_f32();
+        let viewport_width = geometry.width.as_f32();
+        let viewport_height = geometry.height.as_f32();
+        let width =
+            HOVER_TOOLTIP_WIDTH_PX.min((viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0));
+        let height = POPUP_CHROME_HEIGHT_PX + (lines.len() + 1) as f32 * HOVER_ROW_HEIGHT_PX;
+        let (x, y) = place_popup(
+            anchor_x,
+            line_top,
+            line_height,
+            width,
+            height,
+            viewport_width,
+            viewport_height,
+        );
+        let mut tooltip = div()
+            .id("vitagene-editor-hover-tooltip")
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .overflow_hidden()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.gutter_border)
+            .bg(theme.gutter_background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.info_color)
+                    .child(format!(
+                        "{} {}",
+                        symbol_kind_glyph(info.kind),
+                        strings.symbol_kind_label(info.kind)
+                    )),
+            );
+        for line in lines {
+            let mut row = div().child(line.text);
+            if line.heading {
+                row = row
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.info_color);
+            }
+            tooltip = tooltip.child(row);
+        }
+        Some(tooltip.into_any_element())
+    }
+
+    fn render_signature_panel(
+        &self,
+        strings: EditorAssistantStrings,
+        theme: &EditorTheme,
+        geometry: EditorViewportGeometry,
+    ) -> Option<AnyElement> {
+        let signature = self.signature.as_ref()?;
+        let help = &signature.help;
+        let viewport_width = geometry.width.as_f32();
+        let viewport_height = geometry.height.as_f32();
+        let width = (viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0);
+        let estimated_height = ASSISTANT_ROW_HEIGHT_PX * 3.0 + ASSISTANT_POPUP_MARGIN_PX;
+        let y = (viewport_height - estimated_height - ASSISTANT_POPUP_MARGIN_PX)
+            .max(ASSISTANT_POPUP_MARGIN_PX);
+        let mut panel = div()
+            .id("vitagene-editor-signature-help")
+            .absolute()
+            .left(px(ASSISTANT_POPUP_MARGIN_PX))
+            .top(px(y))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_1()
+            .py_1()
+            .overflow_hidden()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.gutter_border)
+            .bg(theme.gutter_background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size())
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.info_color)
+                    .child(format!("» {}", help.label)),
+            );
+        if !help.parameters.is_empty() {
+            let mut params = div().flex().flex_row().flex_wrap().gap_1();
+            for parameter in &help.parameters {
+                let active = help.active_parameter == Some(parameter.index);
+                let marker = if active {
+                    ASSISTANT_SELECTED_MARKER
+                } else {
+                    "·"
+                };
+                let mut row = div()
+                    .px_1()
+                    .child(format!("{marker} {}: {}", parameter.name, parameter.ty));
+                if active {
+                    row = row
+                        .bg(theme.selection_background)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.info_color)
+                        .underline();
+                } else {
+                    row = row.text_color(theme.gutter_foreground);
+                }
+                params = params.child(row);
+            }
+            panel = panel.child(params);
+        }
+        let active_name = help.active_parameter_name().unwrap_or("");
+        let required = match help.active_parameter_required() {
+            Some(true) => strings.signature_required,
+            Some(false) => strings.signature_optional,
+            None => "",
+        };
+        let hint = help.active_hint.as_deref().unwrap_or("");
+        let active_line = if active_name.is_empty() && hint.is_empty() {
+            help.description.clone()
+        } else {
+            let mut parts = vec![format!(
+                "{} {}",
+                ASSISTANT_SELECTED_MARKER, strings.signature_active
+            )];
+            if !active_name.is_empty() {
+                parts.push(active_name.to_string());
+            }
+            if !hint.is_empty() {
+                parts.push(hint.to_string());
+            }
+            if !required.is_empty() {
+                parts.push(required.to_string());
+            }
+            parts.join(" · ")
+        };
+        if !active_line.trim().is_empty() {
+            panel = panel.child(div().text_color(theme.gutter_foreground).child(active_line));
+        }
+        Some(panel.into_any_element())
+    }
+
+    fn render_notice_banner(
+        &self,
+        strings: EditorAssistantStrings,
+        theme: &EditorTheme,
+        geometry: EditorViewportGeometry,
+    ) -> Option<AnyElement> {
+        let notice = self.notice?;
+        let viewport_width = geometry.width.as_f32();
+        let viewport_height = geometry.height.as_f32();
+        let width = ASSISTANT_POPUP_WIDTH_PX
+            .min((viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0));
+        let y = (viewport_height - ASSISTANT_ROW_HEIGHT_PX * 2.0 - ASSISTANT_POPUP_MARGIN_PX)
+            .max(ASSISTANT_POPUP_MARGIN_PX);
+        Some(
+            div()
+                .id("vitagene-editor-assistant-notice")
+                .absolute()
+                .left(px(ASSISTANT_POPUP_MARGIN_PX))
+                .top(px(y))
+                .w(px(width))
+                .px_1()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_dashed()
+                .border_color(theme.warning_color)
+                .bg(theme.gutter_background)
+                .text_color(theme.warning_color)
+                .font_family(theme.font_family.clone())
+                .text_size(theme.font_size())
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(notice.message(strings))
+                .into_any_element(),
+        )
+    }
+
+    fn render_navigation_picker(
+        &self,
+        window: &Window,
+        strings: EditorAssistantStrings,
+        theme: &EditorTheme,
+        geometry: EditorViewportGeometry,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        let anchor_offset = self.model.selection().head();
+        let (anchor_x, line_top) = self.anchor_point(anchor_offset, window);
+        let line_height = self.model.line_height().as_f32();
+        let viewport_width = geometry.width.as_f32();
+        let viewport_height = geometry.height.as_f32();
+        let width = ASSISTANT_POPUP_WIDTH_PX
+            .min((viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0));
+        let range = picker.visible_range();
+        let (more_above, more_below) = picker.more_flags();
+        let rows_estimate = range.len() + usize::from(more_above) + usize::from(more_below);
+        let height = POPUP_CHROME_HEIGHT_PX * 2.0 + rows_estimate as f32 * ASSISTANT_ROW_HEIGHT_PX;
+        let (x, y) = place_popup(
+            anchor_x,
+            line_top,
+            line_height,
+            width,
+            height,
+            viewport_width,
+            viewport_height,
+        );
+        let title = match picker.kind {
+            NavigationPickerKind::Definitions => strings.definitions_title,
+            NavigationPickerKind::References => strings.references_title,
+        };
+        let mut popup = div()
+            .id("vitagene-editor-navigation-picker")
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.focus_ring_color)
+            .bg(theme.gutter_background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme.gutter_border)
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("{title} ({})", picker.entries.len()))
+                    .child(strings.picker_hint),
+            );
+        if more_above {
+            popup = popup.child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .text_color(theme.gutter_foreground)
+                    .child(crate::assistant::ASSISTANT_MORE_ABOVE),
+            );
+        }
+        for index in range {
+            let Some(entry) = picker.entries.get(index) else {
+                continue;
+            };
+            let marker = if index == picker.selected {
+                ASSISTANT_SELECTED_MARKER
+            } else {
+                " "
+            };
+            let (glyph, kind_label) = match entry.kind {
+                NavigationEntryKind::Symbol(kind) => {
+                    (symbol_kind_glyph(kind), strings.symbol_kind_label(kind))
+                }
+                NavigationEntryKind::Reference(kind) => ("↗", strings.reference_kind_label(kind)),
+            };
+            let ambiguous = if entry.ambiguous {
+                format!(" [{}]", strings.ambiguous_marker)
+            } else {
+                String::new()
+            };
+            let label = format!(
+                "{marker} {glyph} {} L{}:{} · {kind_label}{ambiguous} · {}",
+                entry.name, entry.line, entry.column, entry.preview
+            );
+            let mut row = div()
+                .id(("vitagene-editor-picker-row", index))
+                .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                .w_full()
+                .px_1()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        this.accept_picker_index(index, Some(window), cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(label);
+            if index == picker.selected {
+                row = row
+                    .bg(theme.selection_background)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.info_color);
+            }
+            popup = popup.child(row);
+        }
+        if more_below {
+            popup = popup.child(
+                div()
+                    .h(px(ASSISTANT_ROW_HEIGHT_PX))
+                    .px_1()
+                    .text_color(theme.gutter_foreground)
+                    .child(crate::assistant::ASSISTANT_MORE_BELOW),
+            );
+        }
+        Some(popup.into_any_element())
+    }
+}
+
 impl Focusable for EditorViewport {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -1339,11 +2700,17 @@ impl Render for EditorViewport {
         if self.blink_task.is_none() {
             self.blink_task = Some(spawn_blink_task(window, cx));
         }
+        if self.blur_sub.is_none() {
+            self.blur_sub = Some(cx.on_blur(&self.focus_handle, window, |this, _window, cx| {
+                this.dismiss_assistants(cx)
+            }));
+        }
         let bounds = self.bounds.get();
         if bounds.size.width > Pixels::ZERO || bounds.size.height > Pixels::ZERO {
             self.model.set_viewport_size(bounds.size);
         }
         self.model.set_scale_factor(window.scale_factor());
+        self.sync_assistant_revision();
         let cursor_visible = self.blink_visible || cx.reduce_motion();
         let focused = self.focus_handle.is_focused(window);
         let inputs = RenderInputs {
@@ -1354,6 +2721,26 @@ impl Render for EditorViewport {
         let bounds_cell = self.bounds.clone();
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
+        let strings = EditorAssistantStrings::for_language(self.language);
+        let theme = self.model.theme().clone();
+        let geometry = self.model.geometry();
+        let mut overlays: Vec<AnyElement> = Vec::new();
+        if let Some(element) = self.render_hover_tooltip(window, strings, &theme, geometry) {
+            overlays.push(element);
+        }
+        if let Some(element) = self.render_signature_panel(strings, &theme, geometry) {
+            overlays.push(element);
+        }
+        if let Some(element) = self.render_notice_banner(strings, &theme, geometry) {
+            overlays.push(element);
+        }
+        if let Some(element) = self.render_completion_popup(window, strings, &theme, geometry, cx) {
+            overlays.push(element);
+        }
+        if let Some(element) = self.render_navigation_picker(window, strings, &theme, geometry, cx)
+        {
+            overlays.push(element);
+        }
 
         let canvas = canvas(
             move |bounds, window, _cx| {
@@ -1374,14 +2761,17 @@ impl Render for EditorViewport {
         div()
             .id("vitagene-genome-editor-viewport")
             .key_context("GenomeEditor")
+            .relative()
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_exit(cx.listener(|this, _, _, cx| this.clear_hover(cx)))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
             .child(canvas)
+            .children(overlays)
     }
 }

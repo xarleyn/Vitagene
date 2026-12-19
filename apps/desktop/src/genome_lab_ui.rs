@@ -30,6 +30,7 @@ mod documents;
 mod documents_ui;
 mod editor;
 mod editor_surface;
+mod explorer;
 mod helpers;
 mod overlay;
 mod sandbox;
@@ -49,6 +50,8 @@ use editor::*;
 use editor_surface::*;
 #[allow(unused_imports)]
 pub(crate) use editor_surface::{LabEditorState, LabFocusTarget, LabInputEvent, LabInputId};
+#[allow(unused_imports)]
+use explorer::*;
 #[allow(unused_imports)]
 pub(crate) use helpers::apply_block_from_v2_error;
 #[allow(unused_imports)]
