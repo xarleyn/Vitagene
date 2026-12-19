@@ -628,6 +628,7 @@ fn detector_state_to_dto(
     }
 }
 
+mod leaderboard;
 mod protocol;
 mod views;
 impl HostCore {}

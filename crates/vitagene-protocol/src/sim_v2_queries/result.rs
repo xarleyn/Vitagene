@@ -17,6 +17,9 @@ pub enum SimV2QueryResultV1 {
     TraceV2(Box<TracePageV2>),
     Phenotype(Box<PhenotypeResultV1>),
     PhenotypeTable(Box<PhenotypeTableV1>),
+    CellScorecard(Box<LeaderboardPageV1>),
+    GenomeLeaderboard(Box<LeaderboardPageV1>),
+    GenomeScorecard(Box<LeaderboardPageV1>),
 }
 
 impl SimV2QueryResultV1 {
@@ -33,6 +36,9 @@ impl SimV2QueryResultV1 {
             Self::TraceV2(_) => SimV2QueryResultType::TraceV2,
             Self::Phenotype(_) => SimV2QueryResultType::Phenotype,
             Self::PhenotypeTable(_) => SimV2QueryResultType::PhenotypeTable,
+            Self::CellScorecard(_) => SimV2QueryResultType::CellScorecard,
+            Self::GenomeLeaderboard(_) => SimV2QueryResultType::GenomeLeaderboard,
+            Self::GenomeScorecard(_) => SimV2QueryResultType::GenomeScorecard,
         }
     }
 
@@ -53,6 +59,15 @@ impl SimV2QueryResultV1 {
             Self::TraceV2(v) => v.validate(),
             Self::Phenotype(v) => v.validate(),
             Self::PhenotypeTable(v) => v.validate(),
+            Self::GenomeLeaderboard(v) => v.validate(),
+            Self::CellScorecard(v) | Self::GenomeScorecard(v) => {
+                if v.total != 1 {
+                    return Err(ProtocolError::InvalidPayload(
+                        "expected one scorecard".into(),
+                    ));
+                }
+                v.validate()
+            }
         }
     }
 
@@ -70,6 +85,9 @@ impl SimV2QueryResultV1 {
             Self::TraceV2(v) => v.encode_into(enc),
             Self::Phenotype(v) => v.encode_into(enc),
             Self::PhenotypeTable(v) => v.encode_into(enc),
+            Self::CellScorecard(v) | Self::GenomeLeaderboard(v) | Self::GenomeScorecard(v) => {
+                v.encode_into(enc)
+            }
         }
     }
 
@@ -107,6 +125,15 @@ impl SimV2QueryResultV1 {
             ))),
             SimV2QueryResultType::PhenotypeTable => Ok(Self::PhenotypeTable(Box::new(
                 PhenotypeTableV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::CellScorecard => Ok(Self::CellScorecard(Box::new(
+                LeaderboardPageV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::GenomeLeaderboard => Ok(Self::GenomeLeaderboard(Box::new(
+                LeaderboardPageV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::GenomeScorecard => Ok(Self::GenomeScorecard(Box::new(
+                LeaderboardPageV1::decode_from(dec)?,
             ))),
         }
     }

@@ -103,6 +103,16 @@
     genome/cell и отдают compact slot table для всех живых клеток;
     v1 `CellDetailsV1.phenotype_q16_16` заполняется `wall_thickness_q16`
     (0 для default) без изменения v1 layout;
+  - журнал наблюдений карьеры и рейтинги (ADR-0021, VIT-138/VIT-140):
+    `career(id)`, `careers()`, `careers_evicted()`, `career_retention()`,
+    `career_snapshot()`, `set_career_retention(capacity)`; host v2.2 запросы
+    `GetCellScorecard` (`0x400B`), `GetGenomeLeaderboard` (`0x400C`), `GetGenomeScorecard`
+    (`0x400D`) читают committed-записи карьеры, фильтруют/группируют их,
+    считают метрики и двумерный Pareto-фронт через `vitagene_analytics::fitness`
+    и отдают уникальные portrait-слоты страницы через тот же кэш фенотипа;
+    наблюдения не читаются `state_hash`/RNG, а снимок карьеры сохраняется
+    аддитивной секцией snapshot v2 (прежние секции не меняются); запросы
+    read-only и не меняют мир, RNG, `revision` или `state_hash`;
   - аксессоры: `tick()`, `config()`, `cadence()`, `world()`, `cells()`,
     `bodies()`, `bonds()`, `genomes()`, `chemistry()`, `catalog()`,
     `components()`, `lineage()`, `counters()`, `metrics()`, `last_metrics()`,
@@ -539,10 +549,46 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
   расширения `WorldConfig` и `SchedulerState` (включая версию 8:
   `action_state` с фазой коммита, `next_tick`, `next_reservation_id`,
   счётчиками settle/release и активными резервами) сохраняют байты старых
-  дефолтных снимков и восстанавливаются без replay. Очереди
+  дефолтных снимков и восстанавливаются без replay. В VIT-87 добавлены
+  аддитивные расширения версии 9: `PhenotypeMechanicsConfigV2`
+  (`WorldConfigV2.phenotype`, только при не-default конфиге) и
+  `SchedulerPhenotypeV2` (`SchedulerStateV2.phenotype`: счётчики стенки и
+  `CellEnvelopeStateV2` для клеток с отличием от `(e=0, q_env=Q, false)`);
+  при default конфиге и отсутствии стенки/счётчиков они не кодируются и
+  байты/хеши legacy-снимков не меняются. Очереди
   `pending_metabolic`/`pending_attach`/`divide_requests`, `action_ordinal`,
   фазы конвертов и провенанс-поля входят в v2-секцию scheduling state;
   v1 `state_hash` не меняет семантику (реестр не добавлен в legacy-поток).
+- Функциональная стенка (VIT-87, ADR-0013) исполняется в метаболической фазе
+  10 Гц в каноническом порядке `CellId`: поддержание/деградация стенки →
+  световой аккумулятор → существующие метаболические интенты (с множителем
+  диффузии для `ABSORB` каналов `N/F/D/X`) → постройка стенки из свободного
+  `M` и энергии; базовая поддержка и `sweep_unviable` сохраняют прежний
+  порядок. Входящий урон проходит защиту стенки и списывается в
+  `envelope_integrity_q16` до `damage_raw`/`membrane_integrity`; `REPAIR`
+  сначала лечит стенку, затем клетку по существующей ставке `12u`/единицу.
+  `Cell::preview_death_with_config`, `cell_matter_snapshot` и
+  `BalanceAudit::matter_cells_raw` включают `M_env(e)` ровно один раз, поэтому
+  рост/деградация/смерть закрывают `matter_residual_raw == 0` и
+  `energy_residual_raw == 0`. Счётчики стенки (`envelope_build_energy_spent_raw`,
+  `envelope_maint_paid_raw`, `envelope_maint_unpaid_ticks`,
+  `envelope_thickness_degraded_q16`, `envelope_repair_energy_spent_raw`) входят
+  в `state_hash`: доменный блок `0x50` (`vitagene-phenotype-v1`) добавляется
+  только при не-default `PhenotypeMechanicsConfig`, непустом состоянии стенки
+  или ненулевых счётчиках, поэтому миры без `PHN1`/default-конфиг сохраняют
+  прежний `vitagene-sim-state-v2` байт-в-байт. Для будущего `StateRootHash v2`
+  конфиг фенотипа, поля стенки клеток и счётчики стенки должны входить в
+  логические коллекции/листья; производные `PhenotypeV1`/`VisualPhenotypeV1`
+  и `M_env(e)` (вычисляемая из `envelope_q16`) в корень не входят.
+- `LeaderboardPageV1`/`ScorecardV1` (VIT-140, ADR-0021) — производные
+  read-only host-ответы v2.2 (protocol minor 2): агрегаты по committed-журналу
+  карьеры, `FitnessMetricsV1` из `vitagene_analytics::fitness` (partial
+  записи исключаются, complete living right-censored, lifespan только по
+  complete dead), Pareto по двум настраиваемым осям, previews только для
+  страницы через эфемерный кэш фенотипа; в `state_hash`/снапшоты/события не
+  входят. Полная спецификация — в
+  [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)
+  §5.10.
 - Реестр резервов ограничен детерминированными ключами и не заменяет
   распределённый транспорт/`PlacementEpoch` (отложены ADR-0010);
   `source_gene_reference`/`source_instruction_address` остаются `None` до

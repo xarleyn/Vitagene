@@ -26,7 +26,7 @@ impl SimV2QueryRequest {
 
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.protocol_major != SIM_V2_QUERY_PROTOCOL_MAJOR
-            || self.protocol_minor != SIM_V2_QUERY_PROTOCOL_MINOR
+            || self.protocol_minor != self.payload.query_id().protocol_minor()
         {
             return Err(ProtocolError::UnsupportedProtocolVersion {
                 major: self.protocol_major,
@@ -78,7 +78,10 @@ impl SimV2QueryRequest {
         let protocol_major = dec.read_u16()?;
         let protocol_minor = dec.read_u16()?;
         if protocol_major != SIM_V2_QUERY_PROTOCOL_MAJOR
-            || protocol_minor != SIM_V2_QUERY_PROTOCOL_MINOR
+            || !matches!(
+                protocol_minor,
+                SIM_V2_QUERY_PROTOCOL_MINOR | LEADERBOARD_MINOR
+            )
         {
             return Err(ProtocolError::UnsupportedProtocolVersion {
                 major: protocol_major,

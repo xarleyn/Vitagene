@@ -87,7 +87,7 @@ v2_query_u16_registry! {
 
 v2_query_u16_registry! {
     /// Read-only observation query IDs (`0x4001..=0x4FFF`;
-    /// `0x400B..=0x4FFF` reserved, never reused).
+    /// `0x400E..=0x4FFF` reserved, never reused).
     pub enum SimV2QueryId {
         GetCellVm = 0x4001,
         GetField = 0x4002,
@@ -99,12 +99,15 @@ v2_query_u16_registry! {
         GetTraceV2 = 0x4008,
         GetPhenotype = 0x4009,
         GetPhenotypeTable = 0x400A,
+        GetCellScorecard = 0x400B,
+        GetGenomeLeaderboard = 0x400C,
+        GetGenomeScorecard = 0x400D,
     }
 }
 
 v2_query_u16_registry! {
     /// Typed query result IDs (`0x5001..=0x5FFF`;
-    /// `0x500B..=0x5FFF` reserved, never reused).
+    /// `0x500E..=0x5FFF` reserved, never reused).
     pub enum SimV2QueryResultType {
         CellVm = 0x5001,
         FieldTiles = 0x5002,
@@ -116,6 +119,9 @@ v2_query_u16_registry! {
         TraceV2 = 0x5008,
         Phenotype = 0x5009,
         PhenotypeTable = 0x500A,
+        CellScorecard = 0x500B,
+        GenomeLeaderboard = 0x500C,
+        GenomeScorecard = 0x500D,
     }
 }
 
@@ -258,6 +264,14 @@ v2_query_u16_registry! {
 }
 
 impl SimV2QueryId {
+    pub const fn protocol_minor(self) -> u16 {
+        match self {
+            Self::GetCellScorecard | Self::GetGenomeLeaderboard | Self::GetGenomeScorecard => {
+                LEADERBOARD_MINOR
+            }
+            _ => SIM_V2_QUERY_PROTOCOL_MINOR,
+        }
+    }
     /// Typed result kind that may answer this query.
     pub const fn expected_result_type(self) -> SimV2QueryResultType {
         match self {
@@ -271,6 +285,9 @@ impl SimV2QueryId {
             Self::GetTraceV2 => SimV2QueryResultType::TraceV2,
             Self::GetPhenotype => SimV2QueryResultType::Phenotype,
             Self::GetPhenotypeTable => SimV2QueryResultType::PhenotypeTable,
+            Self::GetCellScorecard => SimV2QueryResultType::CellScorecard,
+            Self::GetGenomeLeaderboard => SimV2QueryResultType::GenomeLeaderboard,
+            Self::GetGenomeScorecard => SimV2QueryResultType::GenomeScorecard,
         }
     }
 }
@@ -289,6 +306,9 @@ impl SimV2QueryResultType {
             Self::TraceV2 => SimV2QueryId::GetTraceV2,
             Self::Phenotype => SimV2QueryId::GetPhenotype,
             Self::PhenotypeTable => SimV2QueryId::GetPhenotypeTable,
+            Self::CellScorecard => SimV2QueryId::GetCellScorecard,
+            Self::GenomeLeaderboard => SimV2QueryId::GetGenomeLeaderboard,
+            Self::GenomeScorecard => SimV2QueryId::GetGenomeScorecard,
         }
     }
 }

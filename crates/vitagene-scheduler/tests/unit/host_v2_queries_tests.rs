@@ -4,11 +4,12 @@ use super::*;
 use vitagene_analytics::MetricRow;
 use vitagene_core::{CellId, Fx, Tick, Vec2};
 use vitagene_genome::assemble;
+use vitagene_protocol::career::CellCareerSummary;
 use vitagene_protocol::dto::GenomeV1 as ProtocolGenomeV1;
 use vitagene_protocol::sim::{
     GetCellQueryV1, GetWorldSummaryQueryV1, PageRequestV1, SimCommandV1, SimQueryV1,
-    SimReplyBodyV1, SimReplyResultV1, SimRequestV1, StepCommandV1, SubscribeTraceCommandV1,
-    TraceFilterV1, WorldSummaryV1,
+    SimReplyBodyV1, SimReplyResultV1, SimRequestV1, SnapshotRefV1, StepCommandV1,
+    SubscribeTraceCommandV1, TraceFilterV1, WorldSummaryV1,
 };
 use vitagene_protocol::sim_v2::SimV2ErrorV1;
 use vitagene_protocol::sim_v2_queries::*;
@@ -113,9 +114,10 @@ impl Harness {
     }
 
     fn build_request(&mut self, payload: SimV2QueryPayloadV1) -> SimV2QueryRequest {
+        let protocol_minor = payload.query_id().protocol_minor();
         SimV2QueryRequest {
             protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
-            protocol_minor: SIM_V2_QUERY_PROTOCOL_MINOR,
+            protocol_minor,
             request_id: self.next_id(),
             session_id: self.session,
             world_id: self.host.world_id(),
@@ -264,6 +266,9 @@ fn set_snapshot(payload: &mut SimV2QueryPayloadV1, snapshot: SnapshotRefV1) {
         SimV2QueryPayloadV1::GetTraceV2(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetPhenotype(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetPhenotypeTable(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetCellScorecard(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetGenomeScorecard(query) => query.snapshot = snapshot,
     }
 }
 
@@ -1927,4 +1932,1123 @@ impl Harness {
         assert_eq!(reply.status, SimStatus::Completed);
         reply
     }
+}
+
+// ---------------------------------------------------------------------------
+// VIT-140 leaderboards and scorecards
+// ---------------------------------------------------------------------------
+
+fn leaderboard_phenotype(seed: u16) -> vitagene_genome::PhenotypeV1 {
+    vitagene_genome::PhenotypeV1 {
+        pigment_warm: 10_000 + seed * 6_000,
+        pigment_cool: 50_000 - seed * 4_000,
+        pigment_dark: 1_000 * seed,
+        pigment_sat: 30_000 + seed * 3_000,
+        wall_thickness: 20_000 + seed * 2_000,
+        wall_waviness: 8_000 + seed * 1_000,
+        shape_class: (seed % 4) as u8,
+        shape_param: 25_000 + seed * 2_000,
+    }
+}
+
+struct LeaderboardFixture {
+    sim: Simulation,
+    genome_a: GenomeId,
+    genome_b: GenomeId,
+    genome_c: GenomeId,
+    ref_a: GenomeRefV1,
+    ref_b: GenomeRefV1,
+    ref_c: GenomeRefV1,
+    a1: CellId,
+    a2: CellId,
+    b1: CellId,
+    c1: CellId,
+    tick: u64,
+    base_hz: u32,
+    phen_a: vitagene_genome::PhenotypeV1,
+    phen_b: vitagene_genome::PhenotypeV1,
+    phen_c: vitagene_genome::PhenotypeV1,
+    records: std::collections::BTreeMap<u64, CellCareerSummary>,
+}
+
+fn build_leaderboard_fixture() -> LeaderboardFixture {
+    let phen_a = leaderboard_phenotype(1);
+    let phen_b = leaderboard_phenotype(2);
+    let phen_c = leaderboard_phenotype(3);
+    let mut sim = Simulation::from_asm(
+        populated_config(),
+        &asm_with_phenotype_cassette(&phen_a, "LeaderA"),
+    )
+    .expect("leaderboard sim builds");
+    let genome_a = sim.genomes().iter().next().expect("founder").0;
+    let genome_b = intern_asm(&mut sim, &asm_with_phenotype_cassette(&phen_b, "LeaderB"));
+    let genome_c = intern_asm(&mut sim, &asm_with_phenotype_cassette(&phen_c, "LeaderC"));
+    let a1 = sim
+        .spawn_cell_at(genome_a, Vec2::new(Fx::from_int(4), Fx::from_int(4)))
+        .expect("spawn a1");
+    let a2 = sim
+        .spawn_cell_at(genome_a, Vec2::new(Fx::from_int(8), Fx::from_int(4)))
+        .expect("spawn a2");
+    let b1 = sim
+        .spawn_cell_at(genome_b, Vec2::new(Fx::from_int(12), Fx::from_int(4)))
+        .expect("spawn b1");
+    let c1 = sim
+        .spawn_cell_at(genome_c, Vec2::new(Fx::from_int(16), Fx::from_int(4)))
+        .expect("spawn c1");
+    sim.run_ticks(5).expect("step 5");
+    assert!(
+        sim.kill_cell(b1, vitagene_cell::DeathCause::UserCommand)
+            .expect("kill b1")
+            .is_some(),
+        "b1 must still be alive at tick 5"
+    );
+    sim.run_ticks(5).expect("step 10");
+    assert!(
+        sim.kill_cell(a2, vitagene_cell::DeathCause::UserCommand)
+            .expect("kill a2")
+            .is_some(),
+        "a2 must still be alive at tick 10"
+    );
+    let base_hz = sim.config().cadence.base_hz;
+    let tick = sim.tick().get();
+    let career_snapshot = sim.career_snapshot();
+    let records: std::collections::BTreeMap<u64, CellCareerSummary> = career_snapshot
+        .live
+        .iter()
+        .chain(career_snapshot.archived.iter())
+        .map(|record| (record.cell_id, record.clone()))
+        .collect();
+    assert_eq!(records.len(), 4);
+    assert!(records[&a2.raw()].death.is_some());
+    assert!(records[&b1.raw()].death.is_some());
+    assert!(records[&a1.raw()].death.is_none());
+    assert!(records[&c1.raw()].death.is_none());
+    let ref_a = genome_ref_for_id(&sim, genome_a);
+    let ref_b = genome_ref_for_id(&sim, genome_b);
+    let ref_c = genome_ref_for_id(&sim, genome_c);
+    LeaderboardFixture {
+        sim,
+        genome_a,
+        genome_b,
+        genome_c,
+        ref_a,
+        ref_b,
+        ref_c,
+        a1,
+        a2,
+        b1,
+        c1,
+        tick,
+        base_hz,
+        phen_a,
+        phen_b,
+        phen_c,
+        records,
+    }
+}
+
+fn cell_scorecard_query(snapshot: SnapshotRefV1, cell_id: u64) -> LeaderboardQueryV1 {
+    let mut query = LeaderboardQueryV1::new(snapshot);
+    query.cell_id = Some(cell_id);
+    query
+}
+
+fn genome_scorecard_query(snapshot: SnapshotRefV1, genome: GenomeRefV1) -> LeaderboardQueryV1 {
+    let mut query = LeaderboardQueryV1::new(snapshot);
+    query.group = RankingGroup::Genomes;
+    query.genome = Some(genome);
+    query
+}
+
+fn genome_leaderboard_query(
+    snapshot: SnapshotRefV1,
+    limit: u32,
+    cursor: Option<Vec<u8>>,
+) -> LeaderboardQueryV1 {
+    let mut query = LeaderboardQueryV1::new(snapshot);
+    query.group = RankingGroup::Genomes;
+    query.page = PageRequestV1 { limit, cursor };
+    query
+}
+
+fn expect_page_rows(page: &LeaderboardPageV1, predicate: impl Fn(&ScorecardV1) -> bool) {
+    assert!(!page.rows.is_empty());
+    assert!(page.rows.iter().all(predicate));
+}
+
+#[test]
+fn v2_cell_and_genome_scorecards_report_aggregates_previews_and_pareto_semantics() {
+    let fixture = build_leaderboard_fixture();
+    let LeaderboardFixture {
+        sim,
+        genome_a,
+        genome_b,
+        genome_c,
+        ref_a,
+        ref_b,
+        ref_c,
+        a1,
+        a2,
+        b1,
+        c1,
+        tick,
+        base_hz,
+        phen_a,
+        phen_b,
+        phen_c,
+        records,
+    } = fixture;
+    let _ = (genome_a, genome_b, genome_c);
+    let mut harness = Harness::from_sim(sim);
+    let hash_before = harness.host.state_hash().expect("state hash");
+    let summary_before = harness.v1_summary();
+
+    // Cell scorecard for a complete living cell.
+    let rec_a1 = records[&a1.raw()].clone();
+    let age_a1 = vitagene_analytics::fitness::career_age_ticks(&rec_a1, tick);
+    let result = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetCellScorecard(Box::new(cell_scorecard_query(snapshot, a1.raw())))
+    });
+    let SimV2QueryResultV1::CellScorecard(page) = result else {
+        panic!("expected CellScorecard");
+    };
+    assert_eq!(page.snapshot, harness.snapshot());
+    assert_eq!(page.base_hz, base_hz);
+    assert_eq!(page.evicted, 0);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.next_cursor, None);
+    assert_eq!(page.rows.len(), 1);
+    let row = &page.rows[0];
+    assert_eq!(row.sample, rec_a1);
+    assert_eq!(row.sample.cell_id, a1.raw());
+    assert_eq!(row.living, 1);
+    assert_eq!(row.dead, 0);
+    assert_eq!(row.partial, 0);
+    assert_eq!(row.total_ticks, age_a1);
+    assert_eq!(row.max_age, age_a1);
+    assert_eq!(row.median_age, age_a1);
+    assert_eq!(row.max_depth, rec_a1.birth_depth);
+    assert_eq!(row.totals, rec_a1.counts);
+    assert_eq!(
+        row.metrics,
+        vitagene_analytics::fitness::metrics_for_career(&rec_a1, tick, base_hz)
+    );
+    assert_eq!(row.rank, 1);
+    assert!(row.pareto.is_some());
+    assert_eq!(row.preview, Some(0));
+    assert_eq!(page.previews.len(), 1);
+    assert_eq!(page.previews[0].0, ref_a);
+    assert_eq!(page.previews[0].1, crate::visual_phenotype(&phen_a));
+
+    // Dead complete cell: completed lifespan is reported; living age is not.
+    let rec_b1 = records[&b1.raw()].clone();
+    let age_b1 = vitagene_analytics::fitness::career_age_ticks(&rec_b1, tick);
+    let dead_result = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetCellScorecard(Box::new(cell_scorecard_query(snapshot, b1.raw())))
+    });
+    let SimV2QueryResultV1::CellScorecard(dead_page) = dead_result else {
+        panic!("expected CellScorecard");
+    };
+    let dead_row = &dead_page.rows[0];
+    assert_eq!(dead_row.sample, rec_b1);
+    assert_eq!(dead_row.living, 0);
+    assert_eq!(dead_row.dead, 1);
+    assert_eq!(dead_row.partial, 0);
+    assert_eq!(dead_row.total_ticks, age_b1);
+    assert_eq!(dead_row.max_age, age_b1);
+    assert_eq!(dead_row.median_age, age_b1);
+    assert_eq!(dead_row.metrics.lifespan_ticks, Some(age_b1));
+    assert_eq!(dead_row.preview, Some(0));
+    assert_eq!(dead_page.previews[0].0, ref_b);
+    assert_eq!(dead_page.previews[0].1, crate::visual_phenotype(&phen_b));
+
+    // Living-only genome scorecard: no fabricated completed lifespan.
+    let rec_c1 = records[&c1.raw()].clone();
+    let age_c1 = vitagene_analytics::fitness::career_age_ticks(&rec_c1, tick);
+    let living_genome = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(genome_scorecard_query(
+            snapshot,
+            ref_c.clone(),
+        )))
+    });
+    let SimV2QueryResultV1::GenomeScorecard(living_page) = living_genome else {
+        panic!("expected GenomeScorecard");
+    };
+    let living_row = &living_page.rows[0];
+    assert_eq!(living_page.total, 1);
+    assert_eq!(living_row.sample, rec_c1);
+    assert_eq!(living_row.living, 1);
+    assert_eq!(living_row.dead, 0);
+    assert_eq!(living_row.max_age, age_c1);
+    assert_eq!(living_row.metrics.lifespan_ticks, None);
+    assert_eq!(living_row.metrics.seconds_q16, None);
+    assert_eq!(living_row.key(RankingMetric::Longevity), None);
+    assert_eq!(living_page.previews[0].0, ref_c);
+    assert_eq!(living_page.previews[0].1, crate::visual_phenotype(&phen_c));
+    assert_eq!(
+        living_row.metrics,
+        vitagene_analytics::fitness::metrics_for_career(&rec_c1, tick, base_hz)
+    );
+
+    // Genome scorecard aggregates two cells carrying the same genome and
+    // reports one deduplicated preview with the canonical (lowest-id) sample.
+    let rec_a2 = records[&a2.raw()].clone();
+    let age_a2 = vitagene_analytics::fitness::career_age_ticks(&rec_a2, tick);
+    let genome_result = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(genome_scorecard_query(
+            snapshot,
+            ref_a.clone(),
+        )))
+    });
+    let SimV2QueryResultV1::GenomeScorecard(genome_page) = genome_result else {
+        panic!("expected GenomeScorecard");
+    };
+    assert_eq!(genome_page.total, 1);
+    assert_eq!(genome_page.rows.len(), 1);
+    assert_eq!(genome_page.previews.len(), 1);
+    let genome_row = &genome_page.rows[0];
+    assert_eq!(genome_row.sample, rec_a1);
+    assert_eq!(genome_row.living, 1);
+    assert_eq!(genome_row.dead, 1);
+    assert_eq!(genome_row.partial, 0);
+    assert_eq!(genome_row.total_ticks, age_a1.saturating_add(age_a2));
+    assert_eq!(genome_row.max_age, age_a1.max(age_a2));
+    assert_eq!(
+        genome_row.median_age,
+        age_a1.min(age_a2) + (age_a1.max(age_a2) - age_a1.min(age_a2)) / 2
+    );
+    assert_eq!(
+        genome_row.max_depth,
+        rec_a1.birth_depth.max(rec_a2.birth_depth)
+    );
+    let mut expected_totals = rec_a1.counts.clone();
+    expected_totals.merge(&rec_a2.counts);
+    assert_eq!(genome_row.totals, expected_totals);
+    let expected_metrics = vitagene_analytics::fitness::metrics_for_group(
+        &[rec_a1.clone(), rec_a2.clone()],
+        tick,
+        base_hz,
+    );
+    assert_eq!(genome_row.metrics, expected_metrics);
+    assert_eq!(genome_row.metrics.lifespan_ticks, {
+        let death_tick = rec_a2.death.expect("dead").0;
+        Some(death_tick.saturating_sub(rec_a2.birth_tick))
+    });
+    assert_eq!(genome_row.preview, Some(0));
+    assert_eq!(genome_page.previews[0].0, ref_a);
+
+    // Lineage scorecard matches genome aggregation when cells share lineage.
+    let lineage_a = rec_a1.lineage_id;
+    assert_eq!(rec_a2.lineage_id, lineage_a);
+    let lineage_result = harness.complete(|snapshot| {
+        let mut query = LeaderboardQueryV1::new(snapshot);
+        query.group = RankingGroup::Lineages;
+        query.lineage = Some(lineage_a);
+        SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeScorecard(lineage_page) = lineage_result else {
+        panic!("expected GenomeScorecard");
+    };
+    assert_eq!(lineage_page, genome_page);
+
+    // Scorecard targets that are absent (or filtered out) return NotFound.
+    let reply = harness.send(SimV2QueryPayloadV1::GetCellScorecard(Box::new(
+        cell_scorecard_query(harness.snapshot(), 999_999),
+    )));
+    expect_rejected(reply, SimErrorCode::NotFound);
+    let missing_genome = GenomeRefV1::new(1, vitagene_protocol::Digest::from_bytes([0xEE; 32]));
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(
+        genome_scorecard_query(harness.snapshot(), missing_genome),
+    )));
+    expect_rejected(reply, SimErrorCode::NotFound);
+
+    // Read-only queries leave the authoritative state and RNG untouched.
+    assert_eq!(harness.host.state_hash().expect("hash"), hash_before);
+    assert_eq!(harness.v1_summary(), summary_before);
+}
+
+#[test]
+fn v2_genome_leaderboard_sorts_paginates_filters_and_computes_pareto_front() {
+    let fixture = build_leaderboard_fixture();
+    let LeaderboardFixture {
+        sim,
+        ref_a,
+        ref_b,
+        ref_c,
+        a1,
+        a2,
+        b1,
+        c1,
+        tick,
+        base_hz,
+        records,
+        ..
+    } = fixture;
+    let _ = (tick, base_hz);
+    let mut harness = Harness::from_sim(sim);
+    let hash_before = harness.host.state_hash().expect("hash");
+
+    let full = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(genome_leaderboard_query(
+            snapshot, 16, None,
+        )))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(full) = full else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(full.total, 3);
+    assert_eq!(full.rows.len(), 3);
+    assert_eq!(full.next_cursor, None);
+    assert_eq!(full.evicted, 0);
+    assert_eq!(
+        full.rows.iter().map(|r| r.rank).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(full.previews.len(), 3);
+    assert!(full.previews.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    for row in &full.rows {
+        assert_eq!(
+            row.preview,
+            Some(
+                full.previews
+                    .iter()
+                    .position(|(genome, _)| genome == &row.sample.genome)
+                    .expect("preview present") as u16
+            )
+        );
+    }
+    // Group counts: A has one living + one dead, B one dead, C one living.
+    let row_by_genome = |genome: &GenomeRefV1| {
+        full.rows
+            .iter()
+            .find(|row| &row.sample.genome == genome)
+            .expect("genome row")
+    };
+    let row_a = row_by_genome(&ref_a);
+    assert_eq!((row_a.living, row_a.dead, row_a.partial), (1, 1, 0));
+    assert_eq!(row_a.sample.cell_id, a1.raw().min(a2.raw()));
+    let row_b = row_by_genome(&ref_b);
+    assert_eq!((row_b.living, row_b.dead, row_b.partial), (0, 1, 0));
+    assert_eq!(row_b.sample.cell_id, b1.raw());
+    let row_c = row_by_genome(&ref_c);
+    assert_eq!((row_c.living, row_c.dead, row_c.partial), (1, 0, 0));
+    assert_eq!(row_c.sample.cell_id, c1.raw());
+
+    // Lineage grouping over the same ecology founders yields one row per
+    // lineage; two cells sharing a genome share one lineage preview slot.
+    let lineage_groups = harness.complete(|snapshot| {
+        let mut query = genome_leaderboard_query(snapshot, 16, None);
+        query.group = RankingGroup::Lineages;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(lineage_groups) = lineage_groups else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(lineage_groups.total, 3);
+    assert_eq!(lineage_groups.rows, full.rows);
+    let cell_groups = harness.complete(|snapshot| {
+        let mut query = LeaderboardQueryV1::new(snapshot);
+        query.group = RankingGroup::Cells;
+        query.page.limit = 16;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(cell_groups) = cell_groups else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(cell_groups.total, 4);
+    assert_eq!(cell_groups.rows.len(), 4);
+    assert_eq!(cell_groups.previews.len(), 3);
+    assert!(
+        cell_groups
+            .previews
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+    );
+    assert!(cell_groups.rows.iter().all(|row| {
+        row.preview
+            .is_some_and(|slot| cell_groups.previews[slot as usize].0 == row.sample.genome)
+    }));
+    let preview_a1 = cell_groups
+        .rows
+        .iter()
+        .find(|row| row.sample.cell_id == a1.raw())
+        .unwrap()
+        .preview;
+    let preview_a2 = cell_groups
+        .rows
+        .iter()
+        .find(|row| row.sample.cell_id == a2.raw())
+        .unwrap()
+        .preview;
+    assert_eq!(preview_a1, preview_a2);
+    assert!(preview_a1.is_some());
+
+    // Default sort is Age descending with deterministic cell_id tie-breaks.
+    for pair in full.rows.windows(2) {
+        let left = pair[0].key(RankingMetric::Age).unwrap();
+        let right = pair[1].key(RankingMetric::Age).unwrap();
+        assert!(
+            left > right || (left == right && pair[0].sample.cell_id < pair[1].sample.cell_id),
+            "not sorted by age desc: {pair:?}"
+        );
+    }
+
+    // Configurable Pareto axes: complete rows with equal (0,0) keys are all on
+    // the front, while missing Efficiency keys yield false by default.
+    let default_pareto = harness.complete(|snapshot| {
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(genome_leaderboard_query(
+            snapshot, 16, None,
+        )))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(default_pareto) = default_pareto else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(default_pareto.rows, full.rows);
+    let mut axes_query = genome_leaderboard_query(harness.snapshot(), 16, None);
+    axes_query.sort = RankingMetric::Offspring;
+    axes_query.descending = false;
+    axes_query.pareto_x = RankingMetric::Offspring;
+    axes_query.pareto_y = RankingMetric::Actions;
+    let pareto_result = harness.complete(move |snapshot| {
+        let mut query = axes_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(pareto_page) = pareto_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(pareto_page.rows.len(), 3);
+    for row in &pareto_page.rows {
+        assert_eq!(row.key(RankingMetric::Offspring), Some(0));
+        assert_eq!(row.key(RankingMetric::Actions), Some(0));
+        assert_eq!(row.pareto, Some(true));
+    }
+    assert!(
+        default_pareto
+            .rows
+            .iter()
+            .all(|row| row.pareto == Some(false))
+    );
+
+    // Missing longevity keys sort last regardless of direction; all-None keys
+    // tie-break by canonical representative cell_id.
+    let mut longevity = genome_leaderboard_query(harness.snapshot(), 16, None);
+    longevity.sort = RankingMetric::Longevity;
+    longevity.descending = false;
+    let longevity_result = harness.complete(move |snapshot| {
+        let mut query = longevity;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(longevity_page) = longevity_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(longevity_page.rows.last().unwrap().sample.genome, ref_c);
+    assert!(
+        longevity_page.rows[..2]
+            .iter()
+            .all(|row| row.key(RankingMetric::Longevity).is_some())
+    );
+    let mut efficiency = genome_leaderboard_query(harness.snapshot(), 16, None);
+    efficiency.sort = RankingMetric::Efficiency;
+    efficiency.descending = false;
+    let efficiency_result = harness.complete(move |snapshot| {
+        let mut query = efficiency;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(efficiency_page) = efficiency_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert!(
+        efficiency_page
+            .rows
+            .windows(2)
+            .all(|pair| pair[0].sample.cell_id < pair[1].sample.cell_id)
+    );
+
+    // Pagination walks all rows without losing data; previews are page-local,
+    // deduplicated and sorted.
+    let base_page = genome_leaderboard_query(harness.snapshot(), 1, None);
+    let mut collected = Vec::new();
+    let mut cursor = None;
+    for _ in 0..4 {
+        let mut page_query = base_page.clone();
+        page_query.page.cursor = cursor.clone();
+        let payload = SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(page_query));
+        let result = expect_completed(harness.send(payload));
+        let SimV2QueryResultV1::GenomeLeaderboard(page) = result else {
+            panic!("expected GenomeLeaderboard");
+        };
+        assert_eq!(page.total, 3);
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].rank as usize, collected.len() + 1);
+        assert_eq!(page.previews.len(), 1);
+        assert_eq!(page.previews[0].0, page.rows[0].sample.genome);
+        collected.extend(page.rows.clone());
+        cursor = page.next_cursor.clone();
+        if cursor.is_none() {
+            break;
+        }
+        assert_eq!(cursor.as_ref().map(Vec::len), Some(36));
+    }
+    assert_eq!(collected.len(), full.rows.len());
+    for (paged_row, full_row) in collected.iter().zip(&full.rows) {
+        let mut normalized = full_row.clone();
+        // Previews are page-local: one unique genome per one-row page.
+        normalized.preview = Some(0);
+        assert_eq!(paged_row, &normalized);
+    }
+    assert_eq!(cursor, None);
+    assert!(full.rows.windows(2).all(|pair| pair[0] != pair[1]));
+
+    // Life/time/age/observation filters operate on whole career records.
+    let mut dead_query = genome_leaderboard_query(harness.snapshot(), 16, None);
+    dead_query.life = LifeFilter::Dead;
+    let dead_result = harness.complete(move |snapshot| {
+        let mut query = dead_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(dead_page) = dead_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(dead_page.total, 2);
+    expect_page_rows(&dead_page, |row| row.living == 0 && row.dead == 1);
+    let dead_a = dead_page
+        .rows
+        .iter()
+        .find(|row| row.sample.genome == ref_a)
+        .unwrap();
+    assert_eq!(dead_a.sample.cell_id, a2.raw());
+
+    let mut alive_query = genome_leaderboard_query(harness.snapshot(), 16, None);
+    alive_query.life = LifeFilter::Alive;
+    let alive_result = harness.complete(move |snapshot| {
+        let mut query = alive_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(alive_page) = alive_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(alive_page.total, 2);
+    expect_page_rows(&alive_page, |row| row.living == 1 && row.dead == 0);
+    let alive_a = alive_page
+        .rows
+        .iter()
+        .find(|row| row.sample.genome == ref_a)
+        .unwrap();
+    assert_eq!(alive_a.sample.cell_id, a1.raw());
+    assert_eq!(alive_a.metrics.lifespan_ticks, None);
+
+    let mut window_query = LeaderboardQueryV1::new(harness.snapshot());
+    window_query.group = RankingGroup::Cells;
+    window_query.from_tick = 6;
+    window_query.to_tick = Some(9);
+    window_query.sort = RankingMetric::Age;
+    window_query.descending = true;
+    let window_result = harness.complete(move |snapshot| {
+        let mut query = window_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(window_page) = window_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    let expected_window_cells: Vec<u64> = records
+        .values()
+        .filter(|record| {
+            let end = record.death.map_or(tick, |(death_tick, _)| death_tick);
+            record.birth_tick <= 9 && end >= 6
+        })
+        .map(|record| record.cell_id)
+        .collect();
+    let mut window_cells: Vec<u64> = window_page
+        .rows
+        .iter()
+        .map(|row| row.sample.cell_id)
+        .collect();
+    assert_eq!(window_page.total as usize, expected_window_cells.len());
+    window_cells.sort_unstable();
+    let mut sorted_expected = expected_window_cells;
+    sorted_expected.sort_unstable();
+    assert_eq!(window_cells, sorted_expected);
+    let window_a2 = window_page
+        .rows
+        .iter()
+        .find(|row| row.sample.cell_id == a2.raw())
+        .expect("a2 career overlaps window");
+    let rec_a2 = &records[&a2.raw()];
+    assert_eq!(
+        window_a2.total_ticks,
+        vitagene_analytics::fitness::career_age_ticks(rec_a2, tick),
+        "whole career is included without inventing a window split"
+    );
+    assert_eq!(window_a2.sample, *rec_a2);
+    assert!(
+        window_page
+            .rows
+            .iter()
+            .all(|row| row.sample.cell_id != b1.raw())
+    );
+
+    // min_age excludes younger careers using career age.
+    let threshold = vitagene_analytics::fitness::career_age_ticks(&records[&b1.raw()], tick) + 1;
+    let mut min_age_query = LeaderboardQueryV1::new(harness.snapshot());
+    min_age_query.group = RankingGroup::Cells;
+    min_age_query.min_age = threshold;
+    let min_age_result = harness.complete(move |snapshot| {
+        let mut query = min_age_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(min_age_page) = min_age_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    let expected_min_age: Vec<u64> = records
+        .values()
+        .filter(|record| vitagene_analytics::fitness::career_age_ticks(record, tick) >= threshold)
+        .map(|record| record.cell_id)
+        .collect();
+    let mut min_age_cells: Vec<u64> = min_age_page
+        .rows
+        .iter()
+        .map(|row| row.sample.cell_id)
+        .collect();
+    min_age_cells.sort_unstable();
+    let mut expected_min_age = expected_min_age;
+    expected_min_age.sort_unstable();
+    assert_eq!(min_age_cells, expected_min_age);
+    assert!(min_age_cells.iter().all(|id| *id != b1.raw()));
+    assert_eq!(min_age_page.total as usize, min_age_cells.len());
+
+    // min_observations filters groups by number of filtered records.
+    let mut min_obs_query = genome_leaderboard_query(harness.snapshot(), 16, None);
+    min_obs_query.min_observations = 2;
+    let min_obs_result = harness.complete(move |snapshot| {
+        let mut query = min_obs_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(min_obs_page) = min_obs_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(min_obs_page.total, 1);
+    assert_eq!(min_obs_page.rows.len(), 1);
+    assert_eq!(min_obs_page.rows[0].sample.genome, ref_a);
+    assert_eq!(min_obs_page.rows[0].living, 1);
+    assert_eq!(min_obs_page.rows[0].dead, 1);
+
+    let mut empty_query = LeaderboardQueryV1::new(harness.snapshot());
+    empty_query.group = RankingGroup::Cells;
+    empty_query.min_observations = 2;
+    let empty_result = harness.complete(move |snapshot| {
+        let mut query = empty_query;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(empty_page) = empty_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(empty_page.total, 0);
+    assert!(empty_page.rows.is_empty());
+    assert!(empty_page.previews.is_empty());
+    assert_eq!(empty_page.next_cursor, None);
+
+    // Genome/lineage/cell filters restrict the grouping input.
+    let mut genome_filter = LeaderboardQueryV1::new(harness.snapshot());
+    genome_filter.group = RankingGroup::Cells;
+    genome_filter.genome = Some(ref_a.clone());
+    let genome_filter_result = harness.complete(move |snapshot| {
+        let mut query = genome_filter;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(genome_filter_page) = genome_filter_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(genome_filter_page.total, 2);
+    assert!(
+        genome_filter_page
+            .rows
+            .iter()
+            .all(|row| row.sample.genome == ref_a)
+    );
+
+    let mut lineage_filter = LeaderboardQueryV1::new(harness.snapshot());
+    lineage_filter.group = RankingGroup::Cells;
+    lineage_filter.lineage = Some(records[&a1.raw()].lineage_id);
+    let lineage_filter_result = harness.complete(move |snapshot| {
+        let mut query = lineage_filter;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(lineage_filter_page) = lineage_filter_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(lineage_filter_page.total, 2);
+    assert!(
+        lineage_filter_page
+            .rows
+            .iter()
+            .all(|row| row.sample.lineage_id == records[&a1.raw()].lineage_id)
+    );
+
+    let mut cell_filter = LeaderboardQueryV1::new(harness.snapshot());
+    cell_filter.group = RankingGroup::Cells;
+    cell_filter.cell_id = Some(b1.raw());
+    let cell_filter_result = harness.complete(move |snapshot| {
+        let mut query = cell_filter;
+        query.snapshot = snapshot;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(cell_filter_page) = cell_filter_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(cell_filter_page.total, 1);
+    assert_eq!(cell_filter_page.rows[0].sample.cell_id, b1.raw());
+
+    assert_eq!(harness.host.state_hash().expect("hash"), hash_before);
+}
+
+#[test]
+fn v2_leaderboard_partial_observations_and_censored_lifespans() {
+    let phen = leaderboard_phenotype(4);
+    let mut sim = Simulation::from_asm(
+        populated_config(),
+        &asm_with_phenotype_cassette(&phen, "PartialA"),
+    )
+    .expect("partial sim builds");
+    let genome_a = sim.genomes().iter().next().expect("founder").0;
+    let phen_b = leaderboard_phenotype(5);
+    let genome_b = intern_asm(&mut sim, &asm_with_phenotype_cassette(&phen_b, "PartialB"));
+    let live_a = sim
+        .spawn_cell_at(genome_a, Vec2::new(Fx::from_int(4), Fx::from_int(4)))
+        .expect("spawn live_a");
+    let dead_a = sim
+        .spawn_cell_at(genome_a, Vec2::new(Fx::from_int(8), Fx::from_int(4)))
+        .expect("spawn dead_a");
+    let partial_dead = sim
+        .spawn_cell_at(genome_b, Vec2::new(Fx::from_int(12), Fx::from_int(4)))
+        .expect("spawn partial_dead");
+    sim.run_ticks(4).expect("step 4");
+    assert!(
+        sim.kill_cell(dead_a, vitagene_cell::DeathCause::UserCommand)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        sim.kill_cell(partial_dead, vitagene_cell::DeathCause::UserCommand)
+            .unwrap()
+            .is_some()
+    );
+    sim.run_ticks(6).expect("step 10");
+    let tick = sim.tick().get();
+    let ref_a = genome_ref_for_id(&sim, genome_a);
+    let ref_b = genome_ref_for_id(&sim, genome_b);
+    let base_hz = sim.config().cadence.base_hz;
+
+    // Simulate a restored-old-snapshot partial record: observation starts
+    // after birth, so early costs are unknown and metrics must exclude it.
+    let mut snapshot = sim.career_snapshot();
+    for row in snapshot.live.iter_mut().chain(snapshot.archived.iter_mut()) {
+        if row.cell_id == partial_dead.raw() {
+            row.observed_from = row.birth_tick + 2;
+            assert!(row.partial());
+        }
+    }
+    sim.restore_careers(Some(&snapshot))
+        .expect("restore careers");
+    let snapshot = sim.career_snapshot();
+    let records: std::collections::BTreeMap<u64, CellCareerSummary> = snapshot
+        .live
+        .iter()
+        .chain(snapshot.archived.iter())
+        .map(|record| (record.cell_id, record.clone()))
+        .collect();
+    assert!(records[&partial_dead.raw()].partial());
+    assert!(!records[&live_a.raw()].partial());
+    assert!(!records[&dead_a.raw()].partial());
+
+    let mut harness = Harness::from_sim(sim);
+
+    // Complete living + complete dead: lifespan uses only the dead record.
+    let result = harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(genome_scorecard_query(
+            snap,
+            ref_a.clone(),
+        )))
+    });
+    let SimV2QueryResultV1::GenomeScorecard(page) = result else {
+        panic!("expected GenomeScorecard");
+    };
+    let row_a = &page.rows[0];
+    assert_eq!(row_a.living, 1);
+    assert_eq!(row_a.dead, 1);
+    assert_eq!(row_a.partial, 0);
+    let rec_dead_a = &records[&dead_a.raw()];
+    let expected_lifespan = rec_dead_a
+        .death
+        .expect("dead")
+        .0
+        .saturating_sub(rec_dead_a.birth_tick);
+    assert_eq!(row_a.metrics.lifespan_ticks, Some(expected_lifespan));
+    let rec_live_a = &records[&live_a.raw()];
+    let expected_metrics = vitagene_analytics::fitness::metrics_for_group(
+        &[rec_live_a.clone(), rec_dead_a.clone()],
+        tick,
+        base_hz,
+    );
+    assert_eq!(row_a.metrics, expected_metrics);
+    assert_eq!(
+        row_a.max_age,
+        vitagene_analytics::fitness::career_age_ticks(rec_live_a, tick).max(
+            vitagene_analytics::fitness::career_age_ticks(rec_dead_a, tick)
+        )
+    );
+
+    // Partial-only group: counted as an observation but excluded from all
+    // metrics; totals-backed keys are unavailable for partial groups.
+    let partial_result = harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(genome_scorecard_query(
+            snap,
+            ref_b.clone(),
+        )))
+    });
+    let SimV2QueryResultV1::GenomeScorecard(partial_page) = partial_result else {
+        panic!("expected GenomeScorecard");
+    };
+    let row_b = &partial_page.rows[0];
+    assert_eq!(row_b.living, 0);
+    assert_eq!(row_b.dead, 1);
+    assert_eq!(row_b.partial, 1);
+    assert!(row_b.sample.partial());
+    assert_eq!(row_b.metrics, FitnessMetricsV1::default());
+    assert_eq!(row_b.key(RankingMetric::Longevity), None);
+    assert_eq!(row_b.key(RankingMetric::Offspring), None);
+    assert_eq!(row_b.key(RankingMetric::Actions), None);
+    assert_eq!(row_b.key(RankingMetric::Mutations), None);
+    assert_eq!(row_b.pareto, Some(false));
+
+    // Leaderboard with partial groups: Pareto flags respect unavailable keys
+    // and partial groups stay off the front.
+    let mut axes = genome_leaderboard_query(harness.snapshot(), 16, None);
+    axes.pareto_x = RankingMetric::Offspring;
+    axes.pareto_y = RankingMetric::Actions;
+    let axes_result = harness.complete(move |snap| {
+        let mut query = axes;
+        query.snapshot = snap;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(axes_page) = axes_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(axes_page.total, 2);
+    let axes_a = axes_page
+        .rows
+        .iter()
+        .find(|row| row.sample.genome == ref_a)
+        .unwrap();
+    let axes_b = axes_page
+        .rows
+        .iter()
+        .find(|row| row.sample.genome == ref_b)
+        .unwrap();
+    assert_eq!(axes_a.pareto, Some(true));
+    assert_eq!(axes_b.pareto, Some(false));
+
+    // Time window excludes careers that ended before it; overlapping living
+    // careers still report their full age and metrics.
+    let mut window = genome_leaderboard_query(harness.snapshot(), 16, None);
+    window.from_tick = 5;
+    window.to_tick = Some(9);
+    let window_result = harness.complete(move |snap| {
+        let mut query = window;
+        query.snapshot = snap;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(window_page) = window_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(window_page.total, 1);
+    assert_eq!(window_page.rows[0].sample.genome, ref_a);
+    assert_eq!(window_page.rows[0].living, 1);
+    assert_eq!(window_page.rows[0].dead, 0);
+    assert_eq!(window_page.rows[0].metrics.lifespan_ticks, None);
+    assert_eq!(
+        window_page.rows[0].total_ticks,
+        vitagene_analytics::fitness::career_age_ticks(rec_live_a, tick)
+    );
+
+    // Dead lifecycle filter includes both completed and partial dead careers.
+    let mut dead = genome_leaderboard_query(harness.snapshot(), 16, None);
+    dead.life = LifeFilter::Dead;
+    dead.group = RankingGroup::Cells;
+    let dead_result = harness.complete(move |snap| {
+        let mut query = dead;
+        query.snapshot = snap;
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(dead_page) = dead_result else {
+        panic!("expected GenomeLeaderboard");
+    };
+    assert_eq!(dead_page.total, 2);
+    let mut partial_flags: Vec<u32> = dead_page.rows.iter().map(|row| row.partial).collect();
+    partial_flags.sort_unstable();
+    assert_eq!(partial_flags, vec![0, 1]);
+}
+
+#[test]
+fn v2_leaderboard_errors_stale_snapshot_cursors_and_query_budget() {
+    let fixture = build_leaderboard_fixture();
+    let LeaderboardFixture {
+        sim, ref_a, a1, b1, ..
+    } = fixture;
+    let mut harness = Harness::from_sim(sim);
+    let snapshot = harness.snapshot();
+
+    // Invalid query payloads are typed InvalidPayload before host execution.
+    let reply = harness.send(SimV2QueryPayloadV1::GetCellScorecard(Box::new(
+        LeaderboardQueryV1::new(snapshot.clone()),
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut wrong_group = cell_scorecard_query(snapshot.clone(), a1.raw());
+    wrong_group.group = RankingGroup::Genomes;
+    let reply = harness.send(SimV2QueryPayloadV1::GetCellScorecard(Box::new(wrong_group)));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut no_genome = LeaderboardQueryV1::new(snapshot.clone());
+    no_genome.group = RankingGroup::Genomes;
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeScorecard(Box::new(no_genome)));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut over_limit =
+        genome_leaderboard_query(snapshot.clone(), MAX_LEADERBOARD_PAGE as u32 + 1, None);
+    over_limit.min_observations = 1;
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        over_limit,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut zero_obs = genome_leaderboard_query(snapshot.clone(), 4, None);
+    zero_obs.min_observations = 0;
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        zero_obs,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut bad_window = genome_leaderboard_query(snapshot.clone(), 4, None);
+    bad_window.from_tick = 20;
+    bad_window.to_tick = Some(10);
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        bad_window,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+
+    // Malformed and tampered cursors.
+    let malformed = genome_leaderboard_query(snapshot.clone(), 1, Some(vec![1, 2, 3]));
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        malformed,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let good_query = genome_leaderboard_query(snapshot.clone(), 1, None);
+    let good_cursor = good_query.cursor(1).expect("cursor");
+    let mut tampered = good_cursor.clone();
+    tampered[10] ^= 0xFF;
+    let tampered_query = genome_leaderboard_query(snapshot.clone(), 1, Some(tampered));
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        tampered_query,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+    let mut changed_query =
+        genome_leaderboard_query(snapshot.clone(), 1, Some(good_cursor.clone()));
+    changed_query.min_age = 1;
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        changed_query,
+    )));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+
+    // Valid token with an out-of-bounds offset is a stale result set.
+    let mut out_of_bounds = genome_leaderboard_query(snapshot.clone(), 1, None);
+    out_of_bounds.page.cursor = Some(out_of_bounds.cursor(50).expect("cursor"));
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        out_of_bounds,
+    )));
+    let error = expect_rejected(reply, SimErrorCode::StaleSnapshot);
+    assert!(error.retryable);
+
+    // A cursor for an older snapshot fails snapshot binding; reusing it with a
+    // newer snapshot is rejected as a mismatched cursor.
+    let first_page = harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(genome_leaderboard_query(snap, 1, None)))
+    });
+    let SimV2QueryResultV1::GenomeLeaderboard(first_page) = first_page else {
+        panic!("expected GenomeLeaderboard");
+    };
+    let old_cursor = first_page.next_cursor.expect("next cursor");
+    let old_snapshot = harness.snapshot();
+    harness.step(1);
+    let mut old_query = genome_leaderboard_query(old_snapshot.clone(), 1, Some(old_cursor.clone()));
+    old_query.sort = RankingMetric::Age;
+    let request = harness.build_request(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(
+        old_query,
+    )));
+    let reply = harness.send_request(request);
+    expect_rejected(reply, SimErrorCode::StaleSnapshot);
+    let reused = genome_leaderboard_query(harness.snapshot(), 1, Some(old_cursor));
+    let reply = harness.send(SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(reused)));
+    expect_rejected(reply, SimErrorCode::InvalidPayload);
+
+    // Query work budget is charged deterministically per scanned career.
+    let sim_budget = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 2,
+            max_cells: 4,
+            seed: 9,
+            ..SimConfig::default()
+        },
+        "GENE Idle\n    HALT\nEND\n",
+    )
+    .expect("budget sim");
+    let limits = crate::host::HostLimits {
+        query_work_budget: 1,
+        ..crate::host::HostLimits::default()
+    };
+    let host = SimHost::spawn_with_limits(
+        sim_budget,
+        crate::host::HOST_WORLD_ID,
+        crate::host::HOST_BRANCH_ID,
+        crate::host::HOST_WORLD_EPOCH,
+        limits,
+    )
+    .expect("host");
+    let mut query = LeaderboardQueryV1::new(SnapshotRefV1 {
+        world_epoch: host.world_epoch(),
+        branch_id: host.branch_id(),
+        tick: 0,
+        revision: 0,
+        snapshot_token: None,
+    });
+    query.group = RankingGroup::Genomes;
+    let request = SimV2QueryRequest {
+        protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
+        protocol_minor: SimV2QueryId::GetGenomeLeaderboard.protocol_minor(),
+        request_id: 1,
+        session_id: SESSION,
+        world_id: host.world_id(),
+        branch_id: host.branch_id(),
+        world_epoch: host.world_epoch(),
+        revision: 0,
+        payload: SimV2QueryPayloadV1::GetGenomeLeaderboard(Box::new(query)),
+    };
+    let reply = host.request_v2_query(request).expect("reply");
+    expect_rejected(reply, SimErrorCode::QuotaExceeded);
+
+    // Sanity: the populated harness still has its canonical dead/living rows.
+    assert_eq!(
+        harness.complete(|snap| {
+            SimV2QueryPayloadV1::GetCellScorecard(Box::new(cell_scorecard_query(snap, b1.raw())))
+        }),
+        harness.complete(|snap| {
+            SimV2QueryPayloadV1::GetCellScorecard(Box::new(cell_scorecard_query(snap, b1.raw())))
+        })
+    );
+    let _ = ref_a;
 }

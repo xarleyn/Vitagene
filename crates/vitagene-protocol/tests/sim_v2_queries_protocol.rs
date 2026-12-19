@@ -914,11 +914,11 @@ fn query_registries_are_permanent_and_disjoint() {
     assert_eq!(SIM_V2_QUERY_PROTOCOL_MINOR, 1);
     assert_eq!(SIM_V2_QUERY_ID_START, 0x4001);
     assert_eq!(SIM_V2_QUERY_ID_V1_END, 0x4008);
-    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400A);
+    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400D);
     assert_eq!(SIM_V2_QUERY_ID_END, 0x4FFF);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_START, 0x5001);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_V1_END, 0x5008);
-    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500A);
+    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500D);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_END, 0x5FFF);
 
     let expected_queries = [
@@ -932,6 +932,17 @@ fn query_registries_are_permanent_and_disjoint() {
         (SimV2QueryId::GetTraceV2, 0x4008, "GetTraceV2"),
         (SimV2QueryId::GetPhenotype, 0x4009, "GetPhenotype"),
         (SimV2QueryId::GetPhenotypeTable, 0x400A, "GetPhenotypeTable"),
+        (SimV2QueryId::GetCellScorecard, 0x400B, "GetCellScorecard"),
+        (
+            SimV2QueryId::GetGenomeLeaderboard,
+            0x400C,
+            "GetGenomeLeaderboard",
+        ),
+        (
+            SimV2QueryId::GetGenomeScorecard,
+            0x400D,
+            "GetGenomeScorecard",
+        ),
     ];
     assert_eq!(SimV2QueryId::ALL.len(), expected_queries.len());
     let mut seen = BTreeSet::new();
@@ -969,6 +980,17 @@ fn query_registries_are_permanent_and_disjoint() {
             0x500A,
             "PhenotypeTable",
         ),
+        (SimV2QueryResultType::CellScorecard, 0x500B, "CellScorecard"),
+        (
+            SimV2QueryResultType::GenomeLeaderboard,
+            0x500C,
+            "GenomeLeaderboard",
+        ),
+        (
+            SimV2QueryResultType::GenomeScorecard,
+            0x500D,
+            "GenomeScorecard",
+        ),
     ];
     assert_eq!(SimV2QueryResultType::ALL.len(), expected_results.len());
     for (id, raw, name) in expected_results {
@@ -993,8 +1015,8 @@ fn query_registries_are_permanent_and_disjoint() {
     }
 
     for reserved in [
-        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x400B,
-        0x4FFF, 0x5000, 0x500B, 0x5FFF, 0x1001, 0x100A, 0x2001,
+        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x400E,
+        0x4FFF, 0x5000, 0x500E, 0x5FFF, 0x1001, 0x100A, 0x2001,
     ] {
         assert!(
             SimV2QueryId::from_u16(reserved).is_err(),
@@ -1014,10 +1036,12 @@ fn query_registries_are_permanent_and_disjoint() {
     let registries: [&[u16]; 12] = [
         &[0x0203, 0x0204],
         &[
-            0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008, 0x4009, 0x400A,
+            0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008, 0x4009, 0x400A, 0x400B,
+            0x400C, 0x400D,
         ],
         &[
-            0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5008, 0x5009, 0x500A,
+            0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5008, 0x5009, 0x500A, 0x500B,
+            0x500C, 0x500D,
         ],
         &[1, 2, 3, 4, 5],
         &[1, 2, 3, 4, 5, 6],
@@ -1046,6 +1070,9 @@ fn query_registries_are_permanent_and_disjoint() {
     assert_eq!(SimV2StopReason::ALL.len(), 5);
     assert_eq!(SimV2LineageEventKind::ALL.len(), 5);
     assert_eq!(SimV2Topology::ALL.len(), 2);
+    assert_eq!(RankingGroup::ALL.len(), 3);
+    assert_eq!(LifeFilter::ALL.len(), 3);
+    assert_eq!(RankingMetric::ALL.len(), 13);
     assert_eq!(SimV2VmFault::ALL[0].name(), "DivisionByZero");
     assert_eq!(SimV2GeneState::ALL[0].name(), "Silenced");
     assert_eq!(SimV2IntentKind::ALL[20].name(), "Integrate");
@@ -1287,7 +1314,7 @@ fn framing_versions_unknown_ids_and_malformed_bytes_are_rejected() {
     ));
 
     // Unknown / reserved / foreign query IDs at offset 88..90.
-    for bad in [0x4000u16, 0x400B, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
+    for bad in [0x4000u16, 0x400E, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
         assert!(
             matches!(
                 SimV2QueryMessage::decode(&patched(&request, 88, &bad.to_le_bytes())),
@@ -1355,10 +1382,10 @@ fn reply_status_body_and_result_compatibility_are_enforced() {
 
     // Unknown echoed query ID.
     let mut unknown_query = good.clone();
-    unknown_query.message_type = 0x400B;
+    unknown_query.message_type = 0x400E;
     assert!(matches!(
         unknown_query.validate(),
-        Err(ProtocolError::UnknownMessageType(0x400B))
+        Err(ProtocolError::UnknownMessageType(0x400E))
     ));
 
     // Rejected/Failed must carry an Error body.

@@ -1,13 +1,15 @@
-# Протокол Simulation Gateway v2.1: read-only queries и производные DTO
+# Протокол Simulation Gateway v2.1/v2.2: read-only queries и производные DTO
 
-- **Статус:** принятая спецификация аддитивного раунда v2.1 (DTO/кодек
-  реализованы в `vitagene-protocol::sim_v2_queries`; **исполнение хостом
-  отложено**, см. §10)
+- **Статус:** принятая спецификация аддитивных раундов v2.1 и v2.2 (DTO/кодек
+  реализованы в `vitagene-protocol::sim_v2_queries`; исполнение v2.1-запросов
+  хостом реализовано в VIT-81/VIT-83, v2.2-запросов рейтингов — в VIT-140,
+  см. §10)
 - **Связанные документы:**
   [sim-protocol-v1.md](sim-protocol-v1.md),
   [sim-protocol-v2-extensions.md](sim-protocol-v2-extensions.md),
   [ADR-0008](../adr/0008-simulation-gateway-v1.md),
   [ADR-0012](../adr/0012-external-interventions-and-provenance.md),
+  [ADR-0021](../adr/0021-cell-careers-and-leaderboards.md),
   [13-debugger-contract.md](../13-debugger-contract.md),
   [06-interface-gpui.md](../06-interface-gpui.md),
   [16-game-modes-and-scenarios.md](../16-game-modes-and-scenarios.md),
@@ -45,6 +47,14 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
   входят в `WorldSnapshot`, `ManifestV1`, `state_hash`, `ObjectKind`,
   checkpoint-ы, replay-журнал или `.vgo`/`.vgs` (как `SimFrameV1`), не
   меняют правила мира и не дают UI управлять миром напрямую.
+- **v2.2-расширение рейтингов (VIT-140, ADR-0021):** аддитивные запросы
+  `GetCellScorecard` (`0x400B`), `GetGenomeLeaderboard` (`0x400C`),
+  `GetGenomeScorecard` (`0x400D`) и результаты `0x500B..=0x500D` используют
+  отдельный protocol minor `2` (`LEADERBOARD_MINOR`), тогда как запросы
+  v2.1 сохраняют minor `1` (`SIM_V2_QUERY_PROTOCOL_MINOR`). Расширение не
+  меняет байты, версии и golden-фикстуры v1/v2.0/v2.1; его DTO читают
+  committed-журнал наблюдений карьеры (VIT-138, ADR-0021) и остаются
+  read-only: без изменения мира, RNG, `revision` и `state_hash`.
 
 Версии независимы и строгие:
 
@@ -67,7 +77,7 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | --- | --- | --- | --- |
 | `SimV2QueryMessageKind` | `0x0203` | `Request` | остальные значения не заняты |
 | `SimV2QueryMessageKind` | `0x0204` | `Reply` | |
-| `SimV2QueryId` | `0x4001` | `GetCellVm` | `0x400B..=0x4FFF` |
+| `SimV2QueryId` | `0x4001` | `GetCellVm` | `0x400E..=0x4FFF` |
 | `SimV2QueryId` | `0x4002` | `GetField` | |
 | `SimV2QueryId` | `0x4003` | `GetOrganism` | |
 | `SimV2QueryId` | `0x4004` | `GetLineage` | |
@@ -77,7 +87,10 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryId` | `0x4008` | `GetTraceV2` | |
 | `SimV2QueryId` | `0x4009` | `GetPhenotype` | VIT-83 |
 | `SimV2QueryId` | `0x400A` | `GetPhenotypeTable` | VIT-83 |
-| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500B..=0x5FFF` |
+| `SimV2QueryId` | `0x400B` | `GetCellScorecard` | VIT-140 (minor 2) |
+| `SimV2QueryId` | `0x400C` | `GetGenomeLeaderboard` | VIT-140 (minor 2) |
+| `SimV2QueryId` | `0x400D` | `GetGenomeScorecard` | VIT-140 (minor 2) |
+| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500E..=0x5FFF` |
 | `SimV2QueryResultType` | `0x5002` | `FieldTiles` | |
 | `SimV2QueryResultType` | `0x5003` | `Organism` | |
 | `SimV2QueryResultType` | `0x5004` | `Lineage` | |
@@ -87,6 +100,9 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryResultType` | `0x5008` | `TraceV2` | |
 | `SimV2QueryResultType` | `0x5009` | `Phenotype` | VIT-83 |
 | `SimV2QueryResultType` | `0x500A` | `PhenotypeTable` | VIT-83 |
+| `SimV2QueryResultType` | `0x500B` | `CellScorecard` | VIT-140 (minor 2) |
+| `SimV2QueryResultType` | `0x500C` | `GenomeLeaderboard` | VIT-140 (minor 2) |
+| `SimV2QueryResultType` | `0x500D` | `GenomeScorecard` | VIT-140 (minor 2) |
 
 Диапазоны `0x4001..=0x4FFF` (queries) и `0x5001..=0x5FFF` (results) не
 пересекаются с v1 (`CommandId 0x0001..=0x0FFF`, `QueryId 0x1001..=0x1FFF`,
@@ -99,11 +115,16 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 `GetField→FieldTiles`, `GetOrganism→Organism`, `GetLineage→Lineage`,
 `GetAnalytics→Analytics`, `GetMilestones→Milestones`, `GetBranches→Branches`,
 `GetTraceV2→TraceV2`, `GetPhenotype→Phenotype`,
-`GetPhenotypeTable→PhenotypeTable`. Аддитивные ID `0x4009/0x400A` и
-`0x5009/0x500A` закреплены за визуальным фенотипом (VIT-83); прежние
+`GetPhenotypeTable→PhenotypeTable`, `GetCellScorecard→CellScorecard`,
+`GetGenomeLeaderboard→GenomeLeaderboard`, `GetGenomeScorecard→GenomeScorecard`.
+Аддитивные ID `0x4009/0x400A` и `0x5009/0x500A` закреплены за визуальным
+фенотипом (VIT-83), `0x400B..=0x400D`/`0x500B..=0x500D` — за рейтингами
+(VIT-140); прежние
 `SIM_V2_QUERY_ID_V1_END=0x4008`/`SIM_V2_QUERY_RESULT_ID_V1_END=0x5008`
-сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400A` и
-`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500A`.
+сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400D` и
+`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500D`. `SimV2QueryId::protocol_minor()`
+равен `1` для `0x4001..=0x400A` и `2` (`LEADERBOARD_MINOR`) для
+`0x400B..=0x400D`; конверт запроса обязан нести именно этот minor.
 
 ### 2.2. Семантические enum-реестры (permanent `u16`, теги в wire)
 
@@ -120,6 +141,9 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2MilestoneReasonKind` | `1 GenerationThreshold`, `2 PopulationCrash`, `3 Extinction`, `4 FirstStableMulticellularLineage`, `5 NewLineage` |
 | `SimV2LineageEventKind` | `1 Birth`, `2 Division`, `3 Death`, `4 Mutation`, `5 HorizontalTransfer` |
 | `SimV2Topology` | `1 Toroidal`, `2 Bounded` |
+| `RankingGroup` (`u8`) | `0 Cells`, `1 Genomes`, `2 Lineages` (VIT-140) |
+| `LifeFilter` (`u8`) | `0 All`, `1 Alive`, `2 Dead` (VIT-140) |
+| `RankingMetric` (`u8`) | `0 Longevity`, `1 Efficiency`, `2 Reproduction`, `3 Foraging`, `4 Defense`, `5 Innovation`, `6 EnergyRate`, `7 MatterRate`, `8 Offspring`, `9 Actions`, `10 Mutations`, `11 MatterEfficiency`, `12 Age` (VIT-140) |
 
 Числа, Q16.16 (`i32`/`u32` raw), энергия/материя (`u`/`E`/`q`) и идентификаторы
 в этих DTO передаются в целочисленном виде; `f32`/`f64` не используются.
@@ -149,7 +173,7 @@ body                  // SimV2QueryRequest | SimV2QueryReply
 
 ```text
 protocol_major: u16 = 2
-protocol_minor: u16 = 1
+protocol_minor: u16   // 1 для SimV2QueryId 0x4001..=0x400A; 2 (LEADERBOARD_MINOR) для 0x400B..=0x400D
 request_id: u128
 session_id: u128
 world_id: [u8; 16]
@@ -216,6 +240,39 @@ body
 | `0x4008 GetTraceV2` | `GetTraceV2QueryV1` | `subscription_id: u64`, `page: PageRequestV1` |
 | `0x4009 GetPhenotype` | `GetPhenotypeQueryV1` | `target: PhenotypeTargetV1` |
 | `0x400A GetPhenotypeTable` | `GetPhenotypeTableQueryV1` | — (только `snapshot`) |
+| `0x400B GetCellScorecard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
+| `0x400C GetGenomeLeaderboard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
+| `0x400D GetGenomeScorecard` | `LeaderboardQueryV1` | см. `LeaderboardQueryV1` ниже (minor 2) |
+
+`LeaderboardQueryV1` (VIT-140, после `snapshot`): `group: u8` (`RankingGroup`),
+`life: u8` (`LifeFilter`), `cell_id: option<u64>`,
+`genome: option<GenomeRefV1>` (`bool` + `isa_version: u32` + `digest: [u8;32]`),
+`lineage: option<u64>`, `from_tick: u64`, `to_tick: option<u64>`,
+`min_age: u64`, `min_observations: u32`, `sort: u8` (`RankingMetric`),
+`descending: bool`, `pareto_x: u8`, `pareto_y: u8`, `page: PageRequestV1`.
+Конструктор `LeaderboardQueryV1::new(snapshot)` задаёт defaults: `group=Cells`,
+`life=All`, все фильтры `None`, `from_tick=0`, `to_tick=None`, `min_age=0`,
+`min_observations=1`, `sort=Age`, `descending=true`,
+`pareto_x=Efficiency`, `pareto_y=Reproduction`, `page=PageRequestV1::default()`.
+Валидация требует `from_tick <= to_tick.unwrap_or(snapshot.tick) <= snapshot.tick`,
+`min_observations != 0`, `page.validate()`, `page.limit <= MAX_LEADERBOARD_PAGE`
+(`256`; превышение — `LengthLimitExceeded { field: "leaderboard.page", .. }`).
+Специфичные правила: `GetCellScorecard` требует `group=Cells` и
+`cell_id=Some`, курсор запрещён; `GetGenomeScorecard` требует
+(`group=Genomes`,`genome=Some`) или (`group=Lineages`,`lineage=Some`), курсор
+запрещён; `GetGenomeLeaderboard` допускает любую группу и `page.cursor=Some`
+(токен проверяется по запросу, см. ниже). Scorecard-ответы обязаны содержать
+ровно одну строку (`total=1`), иначе хост возвращает `NotFound` (нет данных)
+или `InvalidPayload`/`Internal` при нарушении контракта.
+
+Токен курсора лидерборда — 36 байт: `offset: u32` little-endian (число
+пропущенных строк, `1..=MAX_LEADERBOARD_SCAN`) + BLAKE3-32 хеш канонического
+кодирования этого же `LeaderboardQueryV1` с `page.cursor=None` и добавленным
+`u32 offset`. Токен привязан к запросу (включая snapshot, фильтры, сортировку и
+оси Pareto); несовпадение/порча/нулевой offset — `InvalidPayload`, offset вне
+текущего `total` — доменная `StaleSnapshot` (retryable), устаревший snapshot —
+`StaleSnapshot`/`StaleEpoch`. Курсор не является секретной подписью, а
+проверяет целостность и привязку к запросу.
 
 `PhenotypeTargetV1` (тег `u8`): `0` → `Genome(GenomeRefV1)`,
 `1` → `Cell { cell_id: u64 }`. `GetPhenotype` возвращает derived
@@ -536,6 +593,94 @@ decoded_fields_le)` из `vitagene-genome`). `rgb8` и digest — детерми
 после restore; `CellDetailsV1.phenotype_q16_16` (v1 layout не изменён)
 заполняется совместимым скаляром `wall_thickness_q16` (0 для default).
 
+### 5.10. `LeaderboardPageV1`, `ScorecardV1` и `FitnessMetricsV1` (`0x500B..=0x500D`, VIT-140)
+
+Общие типы (VIT-138/ADR-0021, `vitagene_protocol::career`):
+`CellCareerSummary` — `cell_id: u64`, `genome: GenomeRefV1`,
+`lineage_id: u64`, `parent: option<u64>`, `birth_depth: u32`,
+`birth_tick: u64`, `observed_from: u64`, `age_ticks: u64`,
+`death: option<(u64 death_tick, u8 cause)>`, `counts: CareerCounters`
+(`41 × u64` в порядке объявления в `vitagene_protocol::career`). Признак
+`partial` — `observed_from > birth_tick`; `censored` — `death = None`.
+
+`FitnessMetricsV1` (16 полей `option<u64>`, порядок wire): `lifespan_ticks`,
+`seconds_q16`, `efficiency_q16`, `matter_efficiency_q16`,
+`energy_per_child_raw`, `matter_per_child_raw`, `energy_rate_q16`,
+`matter_rate_q16`, `reproduction_q16`, `foraging_q16`, `defense_q16`,
+`innovation_q16`, `absorption_success_q16`, `attack_success_q16`,
+`repair_success_q16`, `transfer_success_q16`. Расчёт полностью целочисленный
+(`vitagene_analytics::fitness`, никаких `f32`/`f64`): `partial`-записи
+исключаются из всех метрик; complete living (right-censored) дают счётчики и
+наблюдённую экспозицию для отношений/скоростей; завершённая продолжительность
+жизни (`lifespan_ticks`, `seconds_q16`) считается только по complete dead.
+Отсутствующие измерения — `None` (никогда не выдуманный ноль); Q16.16-поля
+насыщаются `i32::MAX`, raw — `u64::MAX`; формулы и правила доминирования
+зафиксированы в `vitagene_analytics::fitness`.
+
+`ScorecardV1` (порядок wire): `sample: CellCareerSummary` (канонический
+представитель группы — запись с минимальным `cell_id`; для одно-клеточной
+группы это сама клетка), `living: u32`, `dead: u32`, `partial: u32`,
+`total_ticks: u64` (сумма возрастов `career_age_ticks` по включённым записям,
+включая partial и living, saturating), `max_age: u64`, `median_age: u64`
+(целочисленная медиана возрастов, для чётного n — floor average), `max_depth:
+u32`, `totals: CareerCounters` (saturating сумма счётчиков), `metrics:
+FitnessMetricsV1`, `rank: u32`, `pareto: option<bool>`, `preview:
+option<u16>` (индекс в `LeaderboardPageV1.previews`). `ScorecardV1::key(metric)`
+возвращает ключ сортировки/Pareto: метрики из `metrics`; `Age` → `max_age`;
+`Offspring`/`Actions`/`Mutations` → соответствующие `totals`, но `None` при
+`partial > 0`; `Longevity` → `metrics.lifespan_ticks`. Валидация страницы
+проверяет `sample.validate(snapshot.tick)`, `living + dead > 0`,
+`partial <= living + dead`, `1 <= rank <= total`, `median_age <= max_age <=
+total_ticks`, запрет `lifespan_ticks=Some` при `dead=0`, корректность
+`preview`-ссылки на `previews` с тем же `GenomeRefV1`, строгую
+последовательность рангов и `rows.len() <= MAX_LEADERBOARD_PAGE`.
+
+`LeaderboardPageV1` (порядок wire): `snapshot: SnapshotRefV1`,
+`fitness_version: u16 = FITNESS_VERSION (1)`, `base_hz: u32` (≠0, `base_hz`
+мира из `SimConfig.cadence`), `total: u32` (число групп после фильтров и
+`min_observations`, `<= MAX_LEADERBOARD_SCAN`), `evicted: u64` (счётчик
+вытесненных записей журнала), `next_cursor: option<bytes(1..=512)>` (для
+лидерборда ровно 36 байт), `rows: u32 count` (`<= 256`) + `ScorecardV1[]`,
+`previews: u32 count` (`<= 256`, `<= rows.len()`) + пары
+`(GenomeRefV1, VisualPhenotypeV1)`. Валидация требует строгого возрастания
+`previews` по `GenomeRefV1` (уникальные портреты, отсортированные
+канонически), согласованности `preview`-индексов, возрастания рангов без
+пропусков (`rank[i+1] = rank[i]+1`), `rows.len() <= total`; `next_cursor=Some`
+тогда и только тогда, когда последний ранг страницы `< total`; пустая страница
+допустима только при `total=0` и без курсора. Для `CellScorecard`/
+`GenomeScorecard` `total` обязан быть равен `1`, `next_cursor=None`.
+
+Семантика хоста (`vitagene-scheduler`, VIT-140):
+- группировка `Cells` (по `cell_id`), `Genomes` (по каноническому
+  `GenomeRefV1` — последнему геному носителя на момент наблюдения),
+  `Lineages` (по `lineage_id`); фильтры `life` (`Alive` = `censored`/без
+  смерти, `Dead` = `death=Some`), `cell_id`, `genome`, `lineage`,
+  `min_age` (возраст `career_age_ticks >= min_age`), `min_observations`
+  (число вошедших записей в группе `>= min_observations`);
+- временное окно `[from_tick, to_tick]` (по умолчанию `to_tick=snapshot.tick`)
+  включает карьеру целиком, если её интервал `[birth_tick, death_tick]` (для
+  живой — `[birth_tick, snapshot.tick]`) пересекает окно; расходы/возраст
+  внутри окна не пересчитываются и не дробятся;
+- `total`/`evicted` отражают сохранённую выборку; при вытеснении запись
+  отсутствует и учитывается в `evicted`;
+- сортировка по белому списку `sort` (`descending`), отсутствующие ключи
+  всегда в конце независимо от направления, детерминированный tie-break —
+  `sample.cell_id` по возрастанию; ранги 1..=`total` глобальные;
+- `pareto` (`Some(bool)`) считается по двум настраиваемым осям
+  `pareto_x`/`pareto_y` (по умолчанию `Efficiency` и `Reproduction`, обе
+  максимизируются) по **полному** отфильтрованному набору до пагинации, с
+  использованием `pareto_flags`/`scorecard_pareto_keys`; отсутствие
+  измерения на оси не помещает точку на фронт и не даёт ей доминировать;
+  составной взвешенный балл не вводится;
+- `previews` строятся только для строк текущей страницы: уникальные
+  `sample.genome` сортируются по `GenomeRefV1` и разрешаются одним
+  пакетным проходом по эфемерному host-кэшу фенотипа (`PHN1`/`VisualPhenotypeV1`,
+  VIT-83); строки с одинаковым геномом делят один слот `preview`;
+- запросы read-only: не потребляют RNG, не меняют `state_hash`, `revision`,
+  тик или мир; учитывают `HostLimits.query_work_budget` (заряд за число
+  просканированных записей) и `MAX_LEADERBOARD_SCAN` (превышение —
+  `QuotaExceeded`).
+
 ## 6. Соответствие «экран/инструмент → query → статус»
 
 Статусы: **DTO определён** — типизированные запрос/результат и кодек есть в
@@ -561,6 +706,9 @@ decoded_fields_le)` из `vitagene-genome`). `rgb8` и digest — детерми
 | Debugger / трасса (поля, которых нет в `TraceEntryV1`) | `GetTraceV2` (`0x4008`) → `TracePageV2` / `TraceEntryV2` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; существующие v1 `SubscribeTrace`/`GetTrace` не изменены |
 | Inspector / Genome Lab → визуальный фенотип (`PHN1`: RGB, толщина, форма, digest) | `GetPhenotype` (`0x4009`) → `PhenotypeResultV1` / `VisualPhenotypeV1` | DTO определён и исполнен хостом (VIT-83); default без `PHN1` честный `cassette_present=false` |
 | Viewport → цвет/слоты всех живых клеток без N `GetCell` | `GetPhenotypeTable` (`0x400A`) → `PhenotypeTableV1` | DTO определён и исполнен хостом (VIT-83); `SimFrameV1.phenotype_color_index` заполняется тем же RGB555-индексом; UI-режим Natural — VIT-84 |
+| Scorecard клетки (жизнь, агрегаты, метрики, Pareto, portrait) | `GetCellScorecard` (`0x400B`) → `LeaderboardPageV1` (1 строка) | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
+| Рейтинг геномов/линий/клеток с фильтрами и пагинацией | `GetGenomeLeaderboard` (`0x400C`) → `LeaderboardPageV1` | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
+| Scorecard генома/линии | `GetGenomeScorecard` (`0x400D`) → `LeaderboardPageV1` (1 строка) | DTO определён и исполнен хостом (VIT-140, protocol minor 2); UI-панель — следующий шаг |
 | Debugger / трасса v1 (уже доступные поля) | v1 `SubscribeTrace`/`UnsubscribeTrace`/`GetTrace` (`0x000B`/`0x000C`/`0x100A`) | Работает в v1 без изменений |
 | Genome Lab / Editor / Compare / Sandbox | v1 `GetGenome`/`DisassembleGenome`; `InstructionDescriptor`, валидация/apply/сравнение/песочница | Вне этой волны (без изменений v1) |
 | Верхняя полоса, статус, скорость, команды | v1 `GetWorldSummary`/`GetCapabilities`/`Play`/`Pause`/`Step`/`CancelStep`/`SetSpeed` | Без изменений v1 |
@@ -593,7 +741,8 @@ decoded_fields_le)` из `vitagene-genome`). `rgb8` и digest — детерми
   - `branches.entries` — байты `branch_id`;
   - `trace.entries` — `sequence`;
   - `trace.register_deltas` — `register_index`; `trace.memory_deltas` — `address`;
-  - `cell_vm.epigenome` — фиксированная длина, неиспользуемые биты нулевые.
+  - `cell_vm.epigenome` — фиксированная длина, неиспользуемые биты нулевые;
+  - `leaderboard.rows` — `rank` (строго последовательно `+1`); `leaderboard.previews` — `GenomeRefV1` (строгое возрастание, без дублей; `preview`-индексы ссылаются на тот же геном).
 
 ## 8. Явные лимиты
 
@@ -629,6 +778,12 @@ decoded_fields_le)` из `vitagene-genome`). `rgb8` и digest — детерми
 | `VisualPhenotypeV1` поля | `schema_version=1`, `palette_version≠0`, `shape_class≤4`, Q16.16 поля `0..=65_536` |
 | `PhenotypeTableV1.cells` | `≤32_768` |
 | `PhenotypeTableV1.palette` / `.genomes` | `≤32_768` слотов (плотные, без дублей) |
+| `LeaderboardQueryV1.page.limit` / `LeaderboardPageV1.rows` | `1..=256` (`MAX_LEADERBOARD_PAGE`), default `256` |
+| `LeaderboardPageV1.total` / просканированные записи | `≤131_072` (`MAX_LEADERBOARD_SCAN`) |
+| `LeaderboardPageV1.previews` | `≤ rows.len() ≤256`, строго по возрастанию `GenomeRefV1` |
+| `LeaderboardQueryV1` / `ScorecardV1` enum-теги осей/фильтров | значения `RankingGroup`/`LifeFilter`/`RankingMetric` §2.2 (`<`, иначе `InvalidEnumValue`/`InvalidPayload`) |
+| `LeaderboardQueryV1.page.cursor` / `next_cursor` | `option<bytes(1..=512)>`; для лидерборда токен ровно 36 Б (offset `u32` + hash 32) |
+| `LeaderboardPageV1.base_hz` | `u32 > 0` (иначе `InvalidPayload`) |
 | `SimV2ErrorV1.detail` | `≤512` Б (v1) |
 
 Лимиты — часть контракта: превышение даёт `LengthLimitExceeded { field, actual,
@@ -640,7 +795,7 @@ limit }`; никакие длинные поля не читаются/не ал
 | --- | --- |
 | Неизвестный верхний kind (включая v1 `1..4` и v2.0 `0x0201/0x0202`) | `UnknownMessageKind(raw)` |
 | Иная `schema_version` верхнего кадра (`!= 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.message", version }` |
-| Иные `protocol_major/minor` (`!= 2.1`) | `UnsupportedProtocolVersion { major, minor }` |
+| Иные `protocol_major/minor` (`!= 2.1` для `0x4001..=0x400A` или `!= 2.2` для `0x400B..=0x400D`) | `UnsupportedProtocolVersion { major, minor }` |
 | Неизвестный/зарезервированный/чужой `query_id` или эхо `message_type` | `UnknownMessageType(raw)` |
 | Неизвестный `result_type` в теле ответа | `InvalidEnumValue { name: "SimV2QueryResultType", value }` |
 | Несовпадение типа результата и `query_id`; нарушение инвариантов DTO; неверная связка `status`/`body`; несовпадение `world_epoch`/`branch_id` с `SnapshotRefV1` | `InvalidPayload(detail)` |
@@ -651,6 +806,9 @@ limit }`; никакие длинные поля не читаются/не ал
 | Неподдерживаемая версия `DetectorStateV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.detector_state", version }` |
 | Неподдерживаемая версия `VisualPhenotypeV1` / `PhenotypeTableV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.visual_phenotype" \| "sim_v2_queries.phenotype_table", version }` |
 | Неизвестный тег `PhenotypeTargetV1` | `InvalidEnumValue { name: "PhenotypeTargetTag", value }` |
+| Неизвестный тег `RankingGroup`/`LifeFilter`/`RankingMetric`; невалидная связка `LeaderboardQueryV1`/`LeaderboardPageV1`; испорченный/нулевой/несоответствующий запросу курсор лидерборда; `page.limit > 256` | `InvalidPayload` (для лимита страницы — `LengthLimitExceeded { field: "leaderboard.page", .. }` на валидации DTO) |
+| Превышение `MAX_LEADERBOARD_SCAN` (число записей/групп лидерборда) | доменная `SimV2ErrorV1` `QuotaExceeded` (не retryable); бюджет работы запроса — `QuotaExceeded` (retryable) |
+| Scorecard-цель не найдена/отфильтрована; курсор вне `total` | доменная `NotFound` / `StaleSnapshot` (retryable); устаревший snapshot — `StaleSnapshot`/`StaleEpoch` |
 | Доменная ошибка шлюза (stale epoch/snapshot, not found и т. п.) | не `ProtocolError`, а `SimV2ErrorV1` в `body_tag=2` ответа |
 
 ## 10. Реализовано и отложено
@@ -658,17 +816,22 @@ limit }`; никакие длинные поля не читаются/не ал
 **Реализовано в `vitagene-protocol::sim_v2_queries`:**
 
 - реестры `SimV2QueryMessageKind` (`0x0203/0x0204`), `SimV2QueryId`
-  (`0x4001..=0x400A`), `SimV2QueryResultType` (`0x5001..=0x500A`) и
+  (`0x4001..=0x400D`), `SimV2QueryResultType` (`0x5001..=0x500D`) и
   семантические enum-реестры §2.2; диапазоны не пересекаются с v1 и v2.0;
 - `SimV2QueryMessage`, `SimV2QueryRequest`, `SimV2QueryReply`,
-  `SimV2QueryReplyBodyV1`, `SimV2QueryResultV1`, 10 запросов и результатов
-  (`CellVmViewV1`, `FieldTilesResultV1` + `FieldCatalogEntryV1`/`FieldTileDataV1`,
-  `OrganismViewV1`, `LineageViewV1` + узлы/события, `AnalyticsViewV1` +
-  сэмплы/totals, `MilestonesResultV1` + события/`DetectorStateV1`,
-  `BranchesViewV1` + world/branch metadata, `TracePageV2` + `TraceEntryV2` +
-  `ActionIntentPayloadV1`, `VisualPhenotypeV1`/`PhenotypeResultV1` +
-  `PhenotypeTableV1`/`PhenotypeSlotV1`/`GenomeSlotV1`/`CellPhenotypeSlotV1`),
-  строгая валидация, canonical-порядки, лимиты §8;
+  `SimV2QueryReplyBodyV1`, `SimV2QueryResultV1`, 10 запросов/результатов
+  v2.1 (`CellVmViewV1`, `FieldTilesResultV1` + `FieldCatalogEntryV1`/
+  `FieldTileDataV1`, `OrganismViewV1`, `LineageViewV1` + узлы/события,
+  `AnalyticsViewV1` + сэмплы/totals, `MilestonesResultV1` + события/
+  `DetectorStateV1`, `BranchesViewV1` + world/branch metadata, `TracePageV2` +
+  `TraceEntryV2` + `ActionIntentPayloadV1`, `VisualPhenotypeV1`/
+  `PhenotypeResultV1` + `PhenotypeTableV1`/`PhenotypeSlotV1`/`GenomeSlotV1`/
+  `CellPhenotypeSlotV1`) и 3 v2.2-запроса/результата рейтингов
+  (`LeaderboardQueryV1`, `LeaderboardPageV1`, `ScorecardV1`,
+  `FitnessMetricsV1`, `RankingGroup`, `LifeFilter`, `RankingMetric`,
+  `FITNESS_VERSION`, `LEADERBOARD_MINOR=2`, `MAX_LEADERBOARD_PAGE=256`,
+  `MAX_LEADERBOARD_SCAN=131072`), строгая валидация, canonical-порядки,
+  лимиты §8;
 - 11 golden-фикстур в `crates/vitagene-protocol/tests/fixtures/`:
   `sim_v2_queries_get_cell_vm_request.bin` (146 Б),
   `sim_v2_queries_get_field_request.bin` (169 Б),
@@ -689,6 +852,11 @@ limit }`; никакие длинные поля не читаются/не ал
   `Milestones`, `VisualPhenotypeV1`/`GetPhenotype`), golden-байты
   `VisualPhenotypeV1` (52 Б) и fuzz-устойчивость произвольных/мутированных
   байтов;
+- `tests/leaderboard_extension.rs` (6 тестов): реестры/версии v2.2
+  (`0x400B..=0x400D`, minor 2), defaults осей Pareto, roundtrip запросов и
+  страниц, tamper/привязка курсора, malformed enum/bool/limit/trailing,
+  инварианты `ScorecardV1`/`LeaderboardPageV1`/`previews`/scorecard-`total=1`;
+  golden-байты v2.1 не изменены;
 - v1- и v2.0-тесты, фикстуры и исходники не изменены (`sim_v2.rs` не
   редактировался, `TraceEntryV1` остался прежним).
 
@@ -715,9 +883,17 @@ limit }`; никакие длинные поля не читаются/не ал
   snapshot/`state_hash` и пересчитывается после restore. Persisted v1/v2
   snapshot field `CellPageV1.phenotype_q16_16` не изменяется (сохранение
   exact v1/v2 golden-байтов), живой v1 `GetCell` отдаёт совместимый скаляр;
+- VIT-140 (ADR-0021): `GetCellScorecard`/`GetGenomeLeaderboard`/
+  `GetGenomeScorecard` исполняются хостом по committed-журналу карьеры
+  (`Simulation::careers`/`career_snapshot`), делегируя метрики и Pareto-фронт
+  `vitagene_analytics::fitness`; фильтры/окно/группировка/сортировка/
+  пагинация/уникальные previews по кэшу фенотипа и лимиты §5.10; протокол
+  v2.2 проверен новым `tests/leaderboard_extension.rs`, host-тесты — в
+  `vitagene-scheduler` (scorecards, leaderboard, partial/censored, Pareto,
+  cursor/staleness/budget); старые golden v1/v2/v2.1 не изменены;
 - limits/pagination/cursors/staleness: `Busy`, `InvalidState`, `NotFound`,
   `StaleEpoch`, `StaleSnapshot`, `RevisionConflict`, `RequestIdConflict`,
-  `InvalidPayload`; read-only запросы не мутируют состояние.
+  `InvalidPayload`, `QuotaExceeded`; read-only запросы не мутируют состояние.
 
 **Отложено (следующая волна; не протокол):**
 

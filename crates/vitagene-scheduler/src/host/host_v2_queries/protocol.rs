@@ -329,6 +329,15 @@ impl HostCore {
             SimV2QueryPayloadV1::GetPhenotypeTable(query) => self
                 .query_phenotype_table(query)
                 .map(|view| SimV2QueryResultV1::PhenotypeTable(Box::new(view))),
+            SimV2QueryPayloadV1::GetCellScorecard(q) => self
+                .query_leaderboard(q, true)
+                .map(|view| SimV2QueryResultV1::CellScorecard(Box::new(view))),
+            SimV2QueryPayloadV1::GetGenomeLeaderboard(q) => self
+                .query_leaderboard(q, false)
+                .map(|view| SimV2QueryResultV1::GenomeLeaderboard(Box::new(view))),
+            SimV2QueryPayloadV1::GetGenomeScorecard(q) => self
+                .query_leaderboard(q, true)
+                .map(|view| SimV2QueryResultV1::GenomeScorecard(Box::new(view))),
         }
     }
 }

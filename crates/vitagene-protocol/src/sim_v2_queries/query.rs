@@ -345,6 +345,9 @@ pub enum SimV2QueryPayloadV1 {
     GetTraceV2(Box<GetTraceV2QueryV1>),
     GetPhenotype(Box<GetPhenotypeQueryV1>),
     GetPhenotypeTable(Box<GetPhenotypeTableQueryV1>),
+    GetCellScorecard(Box<LeaderboardQueryV1>),
+    GetGenomeLeaderboard(Box<LeaderboardQueryV1>),
+    GetGenomeScorecard(Box<LeaderboardQueryV1>),
 }
 
 impl SimV2QueryPayloadV1 {
@@ -361,6 +364,9 @@ impl SimV2QueryPayloadV1 {
             Self::GetTraceV2(_) => SimV2QueryId::GetTraceV2,
             Self::GetPhenotype(_) => SimV2QueryId::GetPhenotype,
             Self::GetPhenotypeTable(_) => SimV2QueryId::GetPhenotypeTable,
+            Self::GetCellScorecard(_) => SimV2QueryId::GetCellScorecard,
+            Self::GetGenomeLeaderboard(_) => SimV2QueryId::GetGenomeLeaderboard,
+            Self::GetGenomeScorecard(_) => SimV2QueryId::GetGenomeScorecard,
         }
     }
 
@@ -377,6 +383,9 @@ impl SimV2QueryPayloadV1 {
             Self::GetTraceV2(q) => &q.snapshot,
             Self::GetPhenotype(q) => &q.snapshot,
             Self::GetPhenotypeTable(q) => &q.snapshot,
+            Self::GetCellScorecard(q)
+            | Self::GetGenomeLeaderboard(q)
+            | Self::GetGenomeScorecard(q) => &q.snapshot,
         }
     }
 
@@ -392,6 +401,9 @@ impl SimV2QueryPayloadV1 {
             Self::GetTraceV2(q) => q.validate(),
             Self::GetPhenotype(q) => q.validate(),
             Self::GetPhenotypeTable(q) => q.validate(),
+            Self::GetCellScorecard(q)
+            | Self::GetGenomeLeaderboard(q)
+            | Self::GetGenomeScorecard(q) => q.validate(self.query_id()),
         }
     }
 
@@ -407,6 +419,9 @@ impl SimV2QueryPayloadV1 {
             Self::GetTraceV2(q) => q.encode_into(enc),
             Self::GetPhenotype(q) => q.encode_into(enc),
             Self::GetPhenotypeTable(q) => q.encode_into(enc),
+            Self::GetCellScorecard(q)
+            | Self::GetGenomeLeaderboard(q)
+            | Self::GetGenomeScorecard(q) => q.encode_into(enc),
         }
     }
 
@@ -444,6 +459,15 @@ impl SimV2QueryPayloadV1 {
             ))),
             SimV2QueryId::GetPhenotypeTable => Ok(Self::GetPhenotypeTable(Box::new(
                 GetPhenotypeTableQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetCellScorecard => Ok(Self::GetCellScorecard(Box::new(
+                LeaderboardQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetGenomeLeaderboard => Ok(Self::GetGenomeLeaderboard(Box::new(
+                LeaderboardQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetGenomeScorecard => Ok(Self::GetGenomeScorecard(Box::new(
+                LeaderboardQueryV1::decode_from(dec)?,
             ))),
         }
     }

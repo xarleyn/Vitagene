@@ -17,8 +17,10 @@ pub const SIM_V2_QUERY_ID_START: u16 = 0x4001;
 /// Last query ID implemented by the original v2.1 query round.
 pub const SIM_V2_QUERY_ID_V1_END: u16 = 0x4008;
 /// Last query ID implemented by this codec (includes the additive phenotype
-/// extension `GetPhenotype = 0x4009`, `GetPhenotypeTable = 0x400A`).
-pub const SIM_V2_QUERY_ID_IMPLEMENTED_END: u16 = 0x400A;
+/// extension `GetPhenotype = 0x4009`, `GetPhenotypeTable = 0x400A` and the
+/// VIT-140 leaderboard extension `GetCellScorecard = 0x400B`,
+/// `GetGenomeLeaderboard = 0x400C`, `GetGenomeScorecard = 0x400D`).
+pub const SIM_V2_QUERY_ID_IMPLEMENTED_END: u16 = 0x400D;
 /// Last query ID in the reserved query namespace.
 pub const SIM_V2_QUERY_ID_END: u16 = 0x4FFF;
 /// First result type ID implemented by this codec.
@@ -26,8 +28,10 @@ pub const SIM_V2_QUERY_RESULT_ID_START: u16 = 0x5001;
 /// Last result type ID implemented by the original v2.1 query round.
 pub const SIM_V2_QUERY_RESULT_ID_V1_END: u16 = 0x5008;
 /// Last result type ID implemented by this codec (includes the additive
-/// phenotype extension `Phenotype = 0x5009`, `PhenotypeTable = 0x500A`).
-pub const SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END: u16 = 0x500A;
+/// phenotype extension `Phenotype = 0x5009`, `PhenotypeTable = 0x500A` and the
+/// VIT-140 leaderboard results `CellScorecard = 0x500B`,
+/// `GenomeLeaderboard = 0x500C`, `GenomeScorecard = 0x500D`).
+pub const SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END: u16 = 0x500D;
 /// Last result type ID in the reserved result namespace.
 pub const SIM_V2_QUERY_RESULT_ID_END: u16 = 0x5FFF;
 

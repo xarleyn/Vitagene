@@ -12,6 +12,24 @@
 - Аддитивная v2 snapshot-схема (`snapshot_v2`), явная lossless-only миграция
   DTO v1→v2 с `MigrationError::LosslessImpossible` и разделением
   структурной/поведенческой совместимости (`migration_v2`).
+- Аддитивные расширения v2 для VIT-87 (функциональная стенка, ADR-0013):
+  `PhenotypeMechanicsConfigV2` в `WorldConfigV2` (extension v9; только при
+  не-default конфиге) и `SchedulerPhenotypeV2` в `SchedulerStateV2`
+  (extension v9: счётчики стенки и `CellEnvelopeStateV2` для клеток с
+  отличием от `(0, Q, false)`). При отсутствии расширения payload-байты и
+  `state_hash` v1/v2 golden-фикстур не меняются; default-миры без `PHN1`
+  сохраняют прежние байты снимков. Для будущего `StateRootHash v2` конфиг
+  фенотипа, поля стенки клеток и счётчики стенки обязательны в логических
+  коллекциях/листьях, а производные `PhenotypeV1`/`VisualPhenotypeV1` и
+  неявная масса стенки `M_env(e)` в корень не входят.
+- Аддитивное расширение журнала карьеры (VIT-138, ADR-0021): модуль `career`
+  (`CellCareerSummary`, `CareerCounters`, `CareerSnapshotV1`) и extension v10
+  в `SchedulerStateV2.careers` (версия `CAREER_VERSION = 1`, границы
+  `DEFAULT_ARCHIVE`/`MAX_ARCHIVE`, живые записи censored и упорядочены по
+  `cell_id`, архив — по тику смерти, partial при `observed_from > birth_tick`,
+  коды причин смерти `1..=7`). Без `careers` кодирование прежних секций и
+  байты legacy-снимков не меняются; содержимое журнала влияет на адрес
+  секции/снимка, но не на воспроизводимый `state_hash` симуляции и RNG.
 - Portable `.vgs` v2 wire types: `VgsHeader::v2()`, `VgsIndexV2` с branch
   metadata, политика major/minor/required-flags (`VGS_MAJOR_V1/V2`,
   `VGS_KNOWN_FLAGS_MASK_*`); v1 golden-байты и константы не изменены.
@@ -23,6 +41,17 @@
   (`0x400A`) с плотными palette/genome-слотами и маппингом всех живых клеток;
   v1 wire-байты, ID-реестры и golden-фикстуры не изменены. Спецификация:
   [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md).
+- Аддитивное v2.2-расширение рейтингов (VIT-140, ADR-0021; protocol minor 2):
+  `LeaderboardQueryV1` (группа Cells/Genomes/Lineages, фильтры
+  жизни/клетки/генома/линии/времени/возраста/наблюдений, сортировка по
+  `RankingMetric`, оси Pareto `pareto_x`/`pareto_y` по умолчанию
+  Efficiency+Reproduction, страница с 36-байтным курсором-привязкой),
+  `ScorecardV1`, `FitnessMetricsV1`, `LeaderboardPageV1` и запросы
+  `GetCellScorecard` (`0x400B`), `GetGenomeLeaderboard` (`0x400C`),
+  `GetGenomeScorecard` (`0x400D`) с результатами `0x500B..=0x500D`.
+  `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400D`,
+  `SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500D`; v2.1/v2.0/v1 байты,
+  реестры и golden-фикстуры не изменены.
 
 ## Границы
 
