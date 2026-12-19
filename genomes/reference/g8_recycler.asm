@@ -1,0 +1,17 @@
+; Feed on debris at any hour. Build new structure in the light.
+GENE Init PRIORITY 30
+    LOAD R0, #1
+    SILENCE Init
+END
+GENE Recycle PRIORITY 25
+    CONVERT R0, 4, 0
+END
+GENE Grow PRIORITY 20 WHEN LIGHT >= 0.1
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+GENE Split PRIORITY 10 WHEN ENERGY >= 1350
+    REPLICATE
+    DIVIDE
+END

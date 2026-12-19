@@ -763,6 +763,46 @@ impl Default for GenomeLabState {
     }
 }
 
+/// Local, bounded sessions. None is the original live-cell draft.
+#[derive(Default)]
+pub struct ReferenceLibrary {
+    active: Option<usize>,
+    parked: std::collections::BTreeMap<Option<usize>, GenomeLabState>,
+}
+
+impl ReferenceLibrary {
+    pub fn active(&self) -> Option<usize> {
+        self.active
+    }
+
+    pub fn switch(&mut self, current: &mut GenomeLabState, index: Option<usize>) {
+        if self.active == index || current.apply_state().open {
+            return;
+        }
+        let next = if let Some(state) = self.parked.remove(&index) {
+            state
+        } else if let Some((_, source)) =
+            index.and_then(|i| vitagene_scheduler::host::REFERENCE_GENOMES.get(i))
+        {
+            let mut state = GenomeLabState::new();
+            let result = vitagene_genome::assemble(source)
+                .map_err(|error| error.to_string())
+                .and_then(|genome| genome.encode().map_err(|error| error.to_string()))
+                .and_then(|bytes| state.load_genome(None, &bytes));
+            if let Err(message) = result {
+                current.last_error = Some(message);
+                return;
+            }
+            state
+        } else {
+            return;
+        };
+        self.parked
+            .insert(self.active, std::mem::replace(current, next));
+        self.active = index;
+    }
+}
+
 impl GenomeLabState {
     pub fn new() -> Self {
         Self {

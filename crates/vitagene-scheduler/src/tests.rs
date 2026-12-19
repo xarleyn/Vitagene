@@ -1497,7 +1497,17 @@ fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
         }
         world.insert_cell(cell.id, cell.position).unwrap();
         let optimized = build_sense_inputs(&world, &cell, Tick(12));
-        let reference = reference_sense_inputs(&world, &cell, Tick(12));
+        let mut reference = reference_sense_inputs(&world, &cell, Tick(12));
+        assert_eq!(
+            crate::sim::sense_inputs_for(&world, &cell, Tick(12), crate::Ruleset::Legacy),
+            reference
+        );
+        // The sixth inserted neighbour is nearest under either boundary.
+        let pos = world.cell_position(CellId(106)).unwrap();
+        let delta = world.min_image_delta(cell.position, pos);
+        let distance = (i64::from(delta.x.raw()).pow(2) + i64::from(delta.y.raw()).pow(2)).isqrt();
+        reference.set_scan(vitagene_genome::ScanChannel::NearestDist, distance as i32);
+        reference.set_scan(vitagene_genome::ScanChannel::NearestDir, 15 * 4096);
         assert_eq!(optimized, reference, "boundary={boundary:?}");
     }
 }

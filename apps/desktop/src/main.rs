@@ -29,6 +29,7 @@ mod command_palette;
 mod demo_world;
 #[cfg(test)]
 mod desktop_tests;
+mod ecology;
 mod field_layers;
 #[cfg_attr(not(test), allow(dead_code))]
 mod game_modes;
@@ -801,6 +802,7 @@ struct VitageneDesktop {
     /// Local Genome Lab state (VIT-70): draft editor, validation, compare,
     /// VM-only sandbox and safe apply dialog. Never sent to the world.
     genome_lab: GenomeLabState,
+    library: genome_lab::ReferenceLibrary,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
     /// UI-local session state: language, layout, onboarding, wizard, palette,
@@ -847,7 +849,9 @@ impl VitageneDesktop {
         // Auto-play the real headless core on launch; the protocol state still
         // starts Paused and transitions through a normal Play command.
         let _ = bridge.play();
-        Self::from_bridge(window, cx, bridge)
+        let mut view = Self::from_bridge(window, cx, bridge);
+        view.set_color_mode(CellColorMode::ObservedBehavior, cx);
+        view
     }
 
     /// Builds the desktop view over an already-spawned bridge without sending
@@ -895,6 +899,7 @@ impl VitageneDesktop {
             live_debugger: LiveDebuggerState::default(),
             field_layers: FieldLayerState::default(),
             genome_lab: GenomeLabState::new(),
+            library: Default::default(),
             color_mode,
             ui,
             checkpoints,
@@ -1102,6 +1107,7 @@ impl VitageneDesktop {
     fn selected_visual_input(view: &SelectedView) -> CellVisualInput {
         let mut input = CellVisualInput {
             energy_q16_16: Some(view.cell.energy_q16_16),
+            observed_behavior: ecology::behavior(view.cell.visual_flags),
             ..CellVisualInput::default()
         };
         if let Some(details) = &view.details {
@@ -2938,6 +2944,7 @@ impl VitageneDesktop {
         // tick (visible as "STALE SNAPSHOT" flicker and a jumping ring).
         {
             let mut shared = self.shared.borrow_mut();
+            shared.ecology = Rc::new(ecology::EcologyOverlay::from_frame(&frame));
             if let Some(selection) = shared.selection.as_mut()
                 && selection.reference.matches_context(frame.as_ref())
                 && let Some(cell) = find_cell(frame.as_ref(), selection.reference.cell_id).copied()
@@ -4542,6 +4549,10 @@ impl VitageneDesktop {
             );
         if synthetic {
             top_left = top_left.border_dashed();
+        } else if hud.color_mode == CellColorMode::ObservedBehavior
+            && !self.shared.borrow().ecology.colors.is_empty()
+        {
+            top_left = top_left.child(self.ecology_panel(cx));
         }
         if let Some(error) = Self::bridge_error_notice(&hud.status) {
             top_left = top_left.child(div().text_xs().text_color(rgb(AMBER)).child(error));
@@ -5444,7 +5455,11 @@ impl VitageneDesktop {
         for candidate in CellColorMode::ALL {
             let active = candidate == mode;
             let marker = if active { "●" } else { "○" };
-            let label = format!("{marker} {} {}", candidate.glyph(), candidate.label());
+            let label = format!(
+                "{marker} {} {}",
+                candidate.glyph(),
+                tr(lang, visual_mode_key(candidate))
+            );
             mode_row = mode_row.child(Self::compact_button(
                 Self::color_mode_button_id(candidate),
                 label,

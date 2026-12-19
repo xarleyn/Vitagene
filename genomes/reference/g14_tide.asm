@@ -1,0 +1,32 @@
+; Follow a slow arc in daylight. At night, chase only while hungry.
+; Feeding continues in dense patches even when light is available.
+GENE Init PRIORITY 50
+    LOAD R0, #1
+    LOAD R1, #0
+    LOAD R2, 0.125
+    LOAD R3, 0.001953125
+    LOAD R4, 0.25
+    SILENCE Init
+END
+GENE Sail PRIORITY 40 WHEN LIGHT >= 0.1
+    ADD R5, R5, R3
+    MOVE R5, R2
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+GENE Chase PRIORITY 35 WHEN LIGHT < 0.1 AND ENERGY < 1600
+    SCAN NEAREST_DIR -> R6
+    MOVE R6, R4
+    DIGEST R1, R0
+END
+GENE Bite PRIORITY 30 WHEN NEIGHBORS >= 2 AND ENERGY < 1400
+    DIGEST R1, R0
+END
+GENE Burn PRIORITY 20 WHEN BIOMASS >= 16 AND ENERGY >= 2400
+    CONVERT R0, 1, 0
+END
+GENE Split PRIORITY 10 WHEN ENERGY >= 1350
+    REPLICATE
+    DIVIDE
+END

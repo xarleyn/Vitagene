@@ -172,6 +172,19 @@ pub struct FrameCellV1 {
 }
 
 impl FrameCellV1 {
+    /// Successful actions over the last half-second of simulation time.
+    /// No bit denotes genetic potential or an assigned species.
+    pub const LIGHT_CAPTURE: u16 = 1 << 0;
+    pub const CONTACT_FEED: u16 = 1 << 1;
+    pub const STRIKE: u16 = 1 << 2;
+    pub const TRANSFER: u16 = 1 << 3;
+    pub const RECYCLE: u16 = 1 << 4;
+    pub const NEWBORN: u16 = 1 << 5;
+    /// Current properties, independent of the recent activity window.
+    pub const LINKED: u16 = 1 << 6;
+    pub const DAMAGED: u16 = 1 << 7;
+    pub const ACTIVITY_AVAILABLE: u16 = 1 << 15;
+
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.radius_q16_16 < 0 {
             return Err(ProtocolError::InvalidPayload(

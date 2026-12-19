@@ -1,0 +1,17 @@
+; Save a fuel reserve when full, respire through the dark phase.
+GENE Init PRIORITY 40
+    LOAD R0, #1
+    SILENCE Init
+END
+GENE Day PRIORITY 30 WHEN LIGHT >= 0.1
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+GENE Night PRIORITY 20 WHEN LIGHT < 0.1
+    CONVERT R0, 1, 0
+END
+GENE Split PRIORITY 10 WHEN BIOMASS >= 16 AND ENERGY >= 1800
+    REPLICATE
+    DIVIDE
+END

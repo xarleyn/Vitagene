@@ -1,5 +1,6 @@
 {
   "name": "dark_starvation",
+  "ruleset_version": 1,
   "genome": "../genomes/reference/g0_phototroph.asm",
   "seed": 7,
   "ticks": 140,

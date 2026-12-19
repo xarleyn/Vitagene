@@ -163,7 +163,7 @@ pub(crate) fn world_config_to_v2(
     let mut dto = WorldConfigV2 {
         world_id,
         isa_version: u32::from(ISA_VERSION),
-        ruleset_version: 1,
+        ruleset_version: config.ruleset as u32,
         ruleset_hash: Digest::from_bytes([0; 32]),
         determinism_profile: "cpu-reference-q16.16".to_owned(),
         geometry,
@@ -345,6 +345,11 @@ fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimError> {
         .map(|value| usize_from_u64(value, "metrics_max_rows"))
         .transpose()?;
     Ok(SimConfig {
+        ruleset: match dto.ruleset_version {
+            1 => crate::Ruleset::Legacy,
+            2 => crate::Ruleset::Ecology,
+            _ => return Err(snap_err("unsupported simulation ruleset")),
+        },
         world: WorldConfig {
             width_cells: dto.geometry.width_cells,
             height_cells: dto.geometry.height_cells,
@@ -1779,6 +1784,7 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            activity: Default::default(),
             runtime: crate::runtime::ExecutionRuntime::default(),
         };
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();

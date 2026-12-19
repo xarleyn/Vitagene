@@ -1,5 +1,6 @@
 {
   "name": "genesis_phototroph",
+  "ruleset_version": 1,
   "genome": "../genomes/reference/g0_phototroph.asm",
   "seed": 42,
   "ticks": 120,

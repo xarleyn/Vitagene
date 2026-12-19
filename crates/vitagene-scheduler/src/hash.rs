@@ -235,7 +235,10 @@ impl Simulation {
     /// Computes the canonical BLAKE3-256 state hash for the committed tick.
     pub fn state_hash(&self) -> [u8; 32] {
         let mut h = blake3::Hasher::new();
-        h.update(b"vitagene-sim-state-v1");
+        h.update(match self.config.ruleset {
+            crate::Ruleset::Legacy => b"vitagene-sim-state-v1",
+            crate::Ruleset::Ecology => b"vitagene-sim-state-v2",
+        });
 
         let cfg = &self.config;
         put_u64(&mut h, cfg.seed);

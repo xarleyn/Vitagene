@@ -206,6 +206,7 @@ fn run_vm_chunk_tasks(
     world: &World,
     genomes: &GenomeStore,
     vm_config: &vitagene_genevm::VmConfig,
+    ruleset: crate::Ruleset,
     tick: Tick,
 ) -> Vec<VmChunkOutput> {
     let mut vm = GeneVm::with_fuel(vm_config.clone(), 0);
@@ -224,7 +225,7 @@ fn run_vm_chunk_tasks(
                 .get(cell.genome)
                 .expect("genome presence prechecked before parallel VM phase");
             let energy_before = cell.energy_raw.max(0);
-            let inputs = build_sense_inputs(world, cell, tick);
+            let inputs = sense_inputs_for(world, cell, tick, ruleset);
             let state_slot = &mut states[lane];
             std::mem::swap(&mut vm.state, state_slot);
             vm.state.fuel = energy_before;
@@ -338,10 +339,19 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 /// Gradients for field-backed channels are the X central difference
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
-/// same local observations; other scan slots are zero. Every `RECEIVE` slot
+/// same local observations. Nearest distance and direction use the local index. Every `RECEIVE` slot
 /// (`0..16`) carries the local bilinear `Signal` field sample (v1 has a single
 /// physical signal channel).
 pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
+    sense_inputs_for(world, cell, tick, crate::Ruleset::Ecology)
+}
+
+pub(crate) fn sense_inputs_for(
+    world: &World,
+    cell: &Cell,
+    tick: Tick,
+    ruleset: crate::Ruleset,
+) -> SenseInputs {
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
 
@@ -377,9 +387,42 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
         (cell.age_at(tick).min((i32::MAX as u64) / 65_536) as i64).saturating_mul(65_536) as i32;
     inputs.set_channel(Channel::Age, age_q16);
     let query_radius = cell.radius.max(Fx::ZERO).saturating_mul_int(3);
-    let neighbors = world
-        .count_cells_within_radius_excluding(pos, query_radius, cell.id)
-        .min(32_767);
+    let neighbors = if ruleset == crate::Ruleset::Legacy {
+        world.count_cells_within_radius_excluding(pos, query_radius, cell.id)
+    } else {
+        let search = crate::config::NEAREST_RADIUS;
+        let nearby_sq = i128::from(query_radius.raw()).pow(2);
+        let search_sq = i128::from(search.raw()).pow(2);
+        let mut nearest = None;
+        let mut count = 0usize;
+        world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
+            count += usize::from(sq <= nearby_sq);
+            if sq <= search_sq && nearest.is_none_or(|key| (sq, id) < key) {
+                nearest = Some((sq, id));
+            }
+            false
+        });
+        if let Some((sq, id)) = nearest
+            && let Some(other) = world.cell_position(id)
+        {
+            let delta = world.min_image_delta(pos, other);
+            let mut best = i64::MIN;
+            let mut heading = 0;
+            let directions = vitagene_morphogenesis::DIVISION_DIRECTIONS;
+            for (index, dir) in directions.iter().enumerate() {
+                let score = i64::from(delta.x.raw()) * i64::from(dir.x.raw())
+                    + i64::from(delta.y.raw()) * i64::from(dir.y.raw());
+                if score > best {
+                    best = score;
+                    heading = index as i32 * HEADING_FULL_TURN_RAW / directions.len() as i32;
+                }
+            }
+            inputs.set_scan(ScanChannel::NearestDist, sq.isqrt() as i32);
+            inputs.set_scan(ScanChannel::NearestDir, heading);
+        }
+        count
+    }
+    .min(32_767);
     let neighbors_q16 = (neighbors as i64 * 65_536) as i32;
     inputs.set_channel(Channel::Neighbors, neighbors_q16);
     inputs.set_channel(Channel::Signal, local_signal.raw());
@@ -513,6 +556,7 @@ pub struct Simulation {
     pub(crate) last_chemistry_report: Option<StepReport>,
     pub(crate) capture_plan: TickCapturePlan,
     pub(crate) tick_capture: TickCapture,
+    pub(crate) activity: BTreeMap<CellId, crate::frame::Activity>,
     /// Ephemeral execution plan (not authoritative state, never hashed or
     /// persisted in snapshots).
     pub(crate) runtime: ExecutionRuntime,
@@ -538,6 +582,18 @@ impl Simulation {
     /// input record. `config.initial_cells` founders are spawned on the
     /// deterministic lattice from [`founder_positions`].
     pub fn new(config: SimConfig, founder_genome: &Genome) -> Result<Self, SimError> {
+        Self::new_with_founders(config, std::slice::from_ref(founder_genome))
+    }
+
+    /// Cycle through the ordered founder roster on the deterministic lattice.
+    pub fn new_with_founders(config: SimConfig, founders: &[Genome]) -> Result<Self, SimError> {
+        if founders.is_empty()
+            || (founders.len() > 1 && founders.len() > config.initial_cells as usize)
+        {
+            return Err(SimError::Invariant(
+                "expected one genome or a nonempty roster fitting initial_cells",
+            ));
+        }
         config.validate()?;
         let world = World::new(config.world)?;
         let chemistry = Chemistry::new(config.chemistry)?;
@@ -601,20 +657,39 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            activity: BTreeMap::new(),
             runtime: ExecutionRuntime::default(),
         };
         let mut sim = sim;
         sim.initialize_fields()?;
-        let genome_id = sim.genomes.intern_genome(founder_genome)?;
+        let ids = founders
+            .iter()
+            .map(|genome| sim.genomes.intern_genome(genome))
+            .collect::<Result<Vec<_>, _>>()?;
         let positions = founder_positions(initial_cells, &sim.world, spacing);
-        for position in positions {
-            sim.spawn_cell_at(genome_id, position)?;
+        for (position, &id) in positions.into_iter().zip(ids.iter().cycle()) {
+            sim.insert_founder(id, position)?;
         }
         let totals = sim.compute_totals();
         sim.weighted_matter_sum = totals.weighted_matter;
         sim.initial_matter_raw = totals.total_matter;
         sim.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
-        let payload = genesis_digest_bytes(&sim.config, genome_id);
+        let mut payload = genesis_digest_bytes(&sim.config, ids[0]);
+        if sim.config.ruleset != crate::Ruleset::Legacy || ids.len() > 1 {
+            let mut genesis = blake3::Hasher::new();
+            genesis.update(b"vitagene-genesis-roster-v2");
+            genesis.update(&payload);
+            genesis.update(&(sim.config.ruleset as u32).to_le_bytes());
+            genesis.update(&spacing.raw().to_le_bytes());
+            for id in ids {
+                genesis.update(
+                    &sim.genomes
+                        .get_digest(id)
+                        .ok_or(SimError::MissingGenome(id))?,
+                );
+            }
+            payload = genesis.finalize().as_bytes().to_vec();
+        }
         let seq = sim.replay.next_seq();
         sim.replay.append(InputRecord::new(
             seq,
@@ -650,6 +725,15 @@ impl Simulation {
                 "spawn_cell_at is only allowed at tick 0 before stepping",
             ));
         }
+        let cell_id = self.insert_founder(genome, position)?;
+        let totals = self.compute_totals();
+        self.weighted_matter_sum = totals.weighted_matter;
+        self.initial_matter_raw = totals.total_matter;
+        self.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
+        Ok(cell_id)
+    }
+
+    fn insert_founder(&mut self, genome: GenomeId, position: Vec2) -> Result<CellId, SimError> {
         if !self.genomes.contains(genome) {
             return Err(SimError::MissingGenome(genome));
         }
@@ -676,18 +760,14 @@ impl Simulation {
         let _ = self.components.add_cell(cell_id, self.tick);
         if !self.lineage.contains(genome) {
             let digest = self.genomes.get_digest(genome);
+            let lineage = match self.config.ruleset {
+                crate::Ruleset::Legacy => FOUNDER_LINEAGE_ID,
+                crate::Ruleset::Ecology => LineageId(cell_id.raw()),
+            };
             self.lineage
-                .add_founder(genome, self.tick, cell_id, FOUNDER_LINEAGE_ID, digest)?;
+                .add_founder(genome, self.tick, cell_id, lineage, digest)?;
         } else {
             let _ = self.lineage.mark_extant(genome);
-        }
-        // Tick-0 spawning is part of the initial state: refresh the initial
-        // conservation ledger so it includes the new founder's energy/matter.
-        if self.tick == Tick::ZERO && self.counters.ticks_stepped == 0 {
-            let totals = self.compute_totals();
-            self.weighted_matter_sum = totals.weighted_matter;
-            self.initial_matter_raw = totals.total_matter;
-            self.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
         }
         Ok(cell_id)
     }
@@ -884,7 +964,7 @@ impl Simulation {
             }
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
-            let inputs = build_sense_inputs(&self.world, cell, tick);
+            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
             let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
                 .vm_slot
@@ -1071,13 +1151,13 @@ impl Simulation {
         let world = &self.world;
         let genomes = &self.genomes;
         let vm_config = &self.config.vm;
+        let ruleset = self.config.ruleset;
         let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
             let mut handles = Vec::with_capacity(effective_workers);
             for bucket in buckets {
-                handles
-                    .push(scope.spawn(move || {
-                        run_vm_chunk_tasks(bucket, world, genomes, vm_config, tick)
-                    }));
+                handles.push(scope.spawn(move || {
+                    run_vm_chunk_tasks(bucket, world, genomes, vm_config, ruleset, tick)
+                }));
             }
             let mut all = Vec::new();
             for handle in handles {
@@ -1198,7 +1278,7 @@ impl Simulation {
             let id = cell.id;
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
-            let inputs = build_sense_inputs(&self.world, cell, tick);
+            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
             let mut vm = self
                 .vm_slot
                 .take()
@@ -1401,6 +1481,14 @@ impl Simulation {
             | ActionIntent::Convert { .. } => {
                 // Metabolic intents never enter the non-metabolic resolver.
                 self.reject_mechanical_action();
+            }
+            ActionIntent::Digest { target, amount }
+                if self.config.ruleset == crate::Ruleset::Ecology =>
+            {
+                self.handle_contact(cell_id, target, Some(amount))?;
+            }
+            ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
+                self.handle_contact(cell_id, target, None)?;
             }
             ActionIntent::Reinforce { .. }
             | ActionIntent::Digest { .. }
@@ -1645,7 +1733,15 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let Some(partner) = self.resolve_partner_selector(cell_id, target, false) else {
+        let partner = if self.config.ruleset == crate::Ruleset::Ecology && target >= 0 {
+            self.selector_candidates(cell_id, false)
+                .into_iter()
+                .filter(|&id| !self.bonds.has_bond(cell_id, id))
+                .nth((target >> 16) as usize)
+        } else {
+            self.resolve_partner_selector(cell_id, target, false)
+        };
+        let Some(partner) = partner else {
             self.reject_mechanical_action();
             return Ok(());
         };
@@ -1727,7 +1823,20 @@ impl Simulation {
             .get(partner)
             .map(|cell| cell_pool_raw(cell, resource))
             .unwrap_or(0);
-        if i64::from(source_pool) < amount_raw || i64::from(target_pool) + amount_raw > capacity {
+        let available = if self.config.ruleset == crate::Ruleset::Ecology {
+            let donor = self
+                .cells
+                .get(cell_id)
+                .ok_or(SimError::MissingCell(cell_id))?;
+            match resource {
+                ResourceKind::Biomass => donor.free_biomass_raw(),
+                ResourceKind::Membrane => donor.free_membrane_raw(),
+                _ => source_pool,
+            }
+        } else {
+            source_pool
+        };
+        if i64::from(available) < amount_raw || i64::from(target_pool) + amount_raw > capacity {
             self.reject_mechanical_action();
             return Ok(());
         }
@@ -1742,6 +1851,7 @@ impl Simulation {
         if let Some(destination) = self.cells.get_mut(partner) {
             set_cell_pool_raw(destination, resource, target_pool + amount);
         }
+        self.activity.entry(cell_id).or_default().transfer = self.tick.get();
         self.counters.transfers = self.counters.transfers.saturating_add(1);
         self.counters.transfer_energy_spent_raw = self
             .counters
@@ -1830,6 +1940,125 @@ impl Simulation {
         Ok(())
     }
 
+    fn in_contact(&self, source: &Cell, target: &Cell) -> bool {
+        let delta = self.world.min_image_delta(source.position, target.position);
+        let reach = self
+            .config
+            .mechanics
+            .hgt_contact_factor
+            .saturating_mul(source.radius.saturating_add(target.radius));
+        reach > Fx::ZERO
+            && i128::from(delta.x.raw()).pow(2) + i128::from(delta.y.raw()).pow(2)
+                <= i128::from(reach.raw()).pow(2)
+    }
+
+    /// None denotes a puncture. Digestion moves existing stock, never the
+    /// reserved daughter pools. Damage and energy loss precede death return.
+    fn handle_contact(
+        &mut self,
+        id: CellId,
+        selector: i32,
+        dose: Option<i32>,
+    ) -> Result<(), SimError> {
+        use crate::config::{
+            DIGEST_BIOMASS_RATIO, DIGEST_COST, DIGEST_DAMAGE, DIGEST_ENERGY, DIGEST_HEAT_DIVISOR,
+            PUNCTURE_COST, PUNCTURE_DAMAGE,
+        };
+        if !self.cell_is_live(id) || dose.is_some_and(|v| v <= 0) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(partner) = self.resolve_partner_selector(id, selector, false) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let source = self.cells.get(id).ok_or(SimError::MissingCell(id))?;
+        let target = self
+            .cells
+            .get(partner)
+            .ok_or(SimError::MissingCell(partner))?;
+        if !self.in_contact(source, target) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let (cost, damage, b, m, energy) = if let Some(raw) = dose {
+            let amount = raw.min(Fx::ONE.raw());
+            let scaled = |rate: i32| (i64::from(rate) * i64::from(amount) / Q_RAW) as i32;
+            let room = |pool: ResourceKind| {
+                let cap = self
+                    .config
+                    .metabolism
+                    .capacity_raw(pool)
+                    .clamp(0, i64::from(i32::MAX)) as i32;
+                cap.saturating_sub(cell_pool_raw(source, pool)).max(0)
+            };
+            let b = (amount * DIGEST_BIOMASS_RATIO)
+                .min(target.free_biomass_raw())
+                .min(room(ResourceKind::Biomass));
+            let m = amount
+                .min(target.free_membrane_raw())
+                .min(room(ResourceKind::Membrane));
+            let capacity = self
+                .config
+                .metabolism
+                .max_energy_raw
+                .min(i64::from(i32::MAX)) as i32;
+            let energy = scaled(DIGEST_ENERGY)
+                .min(target.energy_raw.max(0))
+                .min(capacity.saturating_sub(source.energy_raw).max(0));
+            (DIGEST_COST, scaled(DIGEST_DAMAGE).max(1), b, m, energy)
+        } else {
+            (PUNCTURE_COST, PUNCTURE_DAMAGE, 0, 0, 0)
+        };
+        if !self.spend_action_energy(id, cost)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let lost = (energy + DIGEST_HEAT_DIVISOR - 1) / DIGEST_HEAT_DIVISOR;
+        let target = self
+            .cells
+            .get_mut(partner)
+            .ok_or(SimError::MissingCell(partner))?;
+        target.b_raw -= b;
+        target.m_raw -= m;
+        target.energy_raw -= energy;
+        let damage_raw = target.apply_damage(damage)?;
+        let cause = if target.membrane_integrity_raw <= 0 {
+            Some(DeathCause::MembraneRuptured)
+        } else if target.damage_raw >= self.config.cell.max_damage_raw.max(1) {
+            Some(DeathCause::DamageLimitExceeded)
+        } else {
+            None
+        };
+        let source = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
+        source.b_raw += b;
+        source.m_raw += m;
+        source.energy_raw += energy - lost;
+        self.heat_raw = self
+            .heat_raw
+            .checked_add(i64::from(lost))
+            .ok_or(SimError::Overflow("heat"))?;
+        let activity = self.activity.entry(id).or_default();
+        activity.strike = self.tick.get();
+        if energy > lost || b > 0 || m > 0 {
+            activity.feeding = self.tick.get();
+        }
+        self.tick_capture.contacts.push(crate::CapturedContact {
+            source: id,
+            target: partner,
+            digest: dose.is_some(),
+            damage_raw,
+            energy_received_raw: energy - lost,
+            biomass_raw: b,
+            membrane_raw: m,
+            ruptured: cause.is_some(),
+        });
+        if let Some(cause) = cause {
+            self.kill_cell(partner, cause)?;
+        }
+        Ok(())
+    }
+
     fn handle_exchange(&mut self, cell_id: CellId, partner_selector: i32) -> Result<(), SimError> {
         if !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
@@ -1852,15 +2081,7 @@ impl Simulation {
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
-        let delta = self.world.min_image_delta(source.position, target.position);
-        let dx = i128::from(delta.x.raw());
-        let dy = i128::from(delta.y.raw());
-        let dist_sq = dx * dx + dy * dy;
-        let factor = self.config.mechanics.hgt_contact_factor;
-        let radius_sum = source.radius.saturating_add(target.radius);
-        let max_distance = factor.saturating_mul(radius_sum);
-        let max_raw = i128::from(max_distance.raw().max(0));
-        if max_raw <= 0 || dist_sq > max_raw * max_raw {
+        if !self.in_contact(source, target) {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
@@ -1934,13 +2155,17 @@ impl Simulation {
         }
         let new_genome_id = self.genomes.intern_genome(&recombined)?;
         let digest = self.genomes.get_digest(new_genome_id);
+        let lineage = self
+            .lineage
+            .record(recipient_id)
+            .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
         self.lineage.add_hgt_transfer(
             new_genome_id,
             recipient_id,
             &[pending.donor_genome],
             self.tick,
             cell_id,
-            FOUNDER_LINEAGE_ID,
+            lineage,
             digest,
         )?;
         if let Some(cell) = self.cells.get_mut(cell_id) {
@@ -2015,7 +2240,14 @@ impl Simulation {
                 .get(id)
                 .map(|cell| i64::from(cell.b_raw.max(0)))
                 .unwrap_or(0);
-            let new_matter = i64::from(balance.matter.raw().max(0));
+            let reserved = if self.config.ruleset == crate::Ruleset::Ecology {
+                self.cells
+                    .get(id)
+                    .map_or(0, |cell| i64::from(cell.reserved_b_raw()))
+            } else {
+                0
+            };
+            let new_matter = reserved + i64::from(balance.matter.raw().max(0));
             if new_matter < old_matter {
                 let delta = old_matter - new_matter;
                 if let Some(cell) = self.cells.get_mut(id) {
@@ -2140,7 +2372,6 @@ impl Simulation {
     }
 
     fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
-        let cost = i64::from(cell_cfg.maintenance_cost_raw.max(0));
         let mut paid_total: i64 = 0;
         let mut deaths: Vec<(CellId, Vec2, GenomeId, [i64; MATTER_RESOURCE_COUNT], i64)> =
             Vec::new();
@@ -2149,6 +2380,10 @@ impl Simulation {
             if !cell.is_alive() {
                 continue;
             }
+            let cost = self
+                .config
+                .ruleset
+                .maintenance_at(cell_cfg.maintenance_cost_raw, cell.age_ticks);
             if i64::from(cell.energy_raw) >= cost {
                 cell.energy_raw -= cost as i32;
                 paid_total = paid_total
@@ -2291,6 +2526,16 @@ impl Simulation {
                 match result {
                     Ok(summary) => {
                         self.counters.metabolic_applied += 1;
+                        match summary.reaction_id {
+                            Some(vitagene_metabolism::REACTION_PHOTOSYNTHESIS) => {
+                                self.activity.entry(*cell_id).or_default().light = self.tick.get();
+                            }
+                            Some(vitagene_metabolism::REACTION_DIGESTION) => {
+                                self.activity.entry(*cell_id).or_default().recycling =
+                                    self.tick.get();
+                            }
+                            _ => {}
+                        }
                         if summary.reaction_id.is_some() {
                             self.heat_raw = self
                                 .heat_raw
@@ -2419,6 +2664,7 @@ impl Simulation {
             .heat_raw
             .checked_add(heat)
             .ok_or(SimError::Overflow("heat"))?;
+        self.activity.remove(&id);
         self.world.remove_cell(id);
         if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
             self.bodies.remove(position);
@@ -2787,13 +3033,17 @@ impl Simulation {
                             .map(lineage_mutation_kind)
                             .unwrap_or(LineageMutationKind::Point);
                         let digest = self.genomes.get_digest(offspring.genome_id);
+                        let lineage = self
+                            .lineage
+                            .record(parent.genome)
+                            .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
                         self.lineage.add_mutation(
                             offspring.genome_id,
                             &[parent.genome],
                             kind,
                             self.tick,
                             child.id,
-                            FOUNDER_LINEAGE_ID,
+                            lineage,
                             digest,
                         )?;
                     }

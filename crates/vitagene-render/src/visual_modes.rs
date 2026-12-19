@@ -72,7 +72,7 @@ impl CellColorMode {
                 "Integrity damage and genome mutation use separate glyph/colour/text channels; mutation DTO is not available in v1."
             }
             CellColorMode::ObservedBehavior => {
-                "Observable behaviour labels only; no role classes are inferred and no behaviour DTO exists in v1."
+                "Recent actions and current bonds from the simulation frame. A cell can change colour as it changes behaviour."
             }
         }
     }
@@ -124,17 +124,41 @@ pub enum ObservedBehavior {
     Signaling,
     Transporting,
     Repairing,
+    Photosynthesis,
+    Feeding,
+    Striking,
+    Recycling,
+    Bonded,
+    Newborn,
 }
 
 impl ObservedBehavior {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::Quiescent,
         Self::Motile,
         Self::Dividing,
         Self::Signaling,
         Self::Transporting,
         Self::Repairing,
+        Self::Photosynthesis,
+        Self::Feeding,
+        Self::Striking,
+        Self::Recycling,
+        Self::Bonded,
+        Self::Newborn,
     ];
+
+    pub const fn palette_slot(self) -> u8 {
+        match self {
+            Self::Photosynthesis => 1,
+            Self::Feeding | Self::Striking => 3,
+            Self::Recycling => 6,
+            Self::Bonded | Self::Transporting => 0,
+            Self::Newborn => 2,
+            Self::Quiescent => 4,
+            _ => self as u8 % crate::PALETTE_SLOTS,
+        }
+    }
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -144,6 +168,12 @@ impl ObservedBehavior {
             ObservedBehavior::Signaling => "signaling",
             ObservedBehavior::Transporting => "transporting",
             ObservedBehavior::Repairing => "repairing",
+            Self::Photosynthesis => "photosynthesis",
+            Self::Feeding => "contact feeding",
+            Self::Striking => "attack",
+            Self::Recycling => "detritus digestion",
+            Self::Bonded => "bonded",
+            Self::Newborn => "newborn",
         }
     }
 
@@ -155,6 +185,12 @@ impl ObservedBehavior {
             ObservedBehavior::Signaling => "≋",
             ObservedBehavior::Transporting => "⇄",
             ObservedBehavior::Repairing => "✚",
+            Self::Photosynthesis => "☀",
+            Self::Feeding => "◈",
+            Self::Striking => "✦",
+            Self::Recycling => "↻",
+            Self::Bonded => "∞",
+            Self::Newborn => "✧",
         }
     }
 
@@ -166,6 +202,8 @@ impl ObservedBehavior {
             ObservedBehavior::Signaling => VisualPattern::DashedRing,
             ObservedBehavior::Transporting => VisualPattern::Hatch,
             ObservedBehavior::Repairing => VisualPattern::CrossGlyph,
+            Self::Photosynthesis | Self::Bonded | Self::Recycling => VisualPattern::Solid,
+            Self::Feeding | Self::Striking | Self::Newborn => VisualPattern::Ring,
         }
     }
 }
@@ -604,7 +642,7 @@ pub fn compute_cell_visual(mode: CellColorMode, input: CellVisualInput) -> CellV
         }
         CellColorMode::ObservedBehavior => match input.observed_behavior {
             Some(behavior) => {
-                let slot = behavior as usize % GLOW_PALETTE.len();
+                let slot = usize::from(behavior.palette_slot());
                 CellVisualStyle {
                     mode,
                     palette_version: CELL_PALETTE_VERSION,

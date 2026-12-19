@@ -33,10 +33,8 @@ pub struct ManifestMeta<'a> {
     pub ticks: u64,
     /// Summary print cadence in ticks (metadata only).
     pub summary_every: u64,
-    /// Resolved genome source path as printed by the CLI.
-    pub genome_path: &'a str,
-    /// Raw genome source text used for assembly (digested with BLAKE3).
-    pub genome_source: &'a str,
+    /// Ordered tick-zero roster, including extinct founders and repeated slots.
+    pub founders: Vec<GenomeRefInfo>,
 }
 
 /// Full deterministic run manifest plus optional runtime block.
@@ -84,6 +82,7 @@ pub struct EngineInfo {
     pub isa_version: u16,
     /// Canonical genome format version (VGEN format 1).
     pub genome_format_version: u16,
+    pub ruleset_version: u32,
     /// Simulation protocol schema version (v1).
     pub protocol_schema_version: u16,
     /// Protocol name.
@@ -472,7 +471,7 @@ pub struct RuntimeInfo {
     pub elapsed_ms: u64,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -510,29 +509,6 @@ pub fn build_run_manifest(
     let counters = sim.counters();
     let replay = sim.replay_log().summary();
     let replay_log = sim.replay_log();
-    let genome_id = sim
-        .cells()
-        .iter()
-        .next()
-        .map(|cell| cell.genome)
-        .or_else(|| sim.genomes().iter().next().map(|(id, _)| id));
-    let genome_ref = genome_id.map(|id| {
-        let canonical = sim
-            .genomes()
-            .get_digest(id)
-            .map_or_else(String::new, |digest| hex(&digest));
-        let (instructions, genes) = sim.genomes().get(id).map_or((0, 0), |genome| {
-            (genome.instruction_count(), genome.genes.len())
-        });
-        GenomeRefInfo {
-            role: "founder",
-            path: meta.genome_path.to_owned(),
-            source_blake3: hex(blake3::hash(meta.genome_source.as_bytes()).as_bytes()),
-            canonical_blake3: canonical,
-            instructions,
-            genes,
-        }
-    });
     RunManifest {
         schema: MANIFEST_SCHEMA,
         schema_version: MANIFEST_SCHEMA_VERSION,
@@ -541,6 +517,7 @@ pub fn build_run_manifest(
             version: env!("CARGO_PKG_VERSION"),
             isa_version: ISA_VERSION,
             genome_format_version: 1,
+            ruleset_version: config.ruleset as u32,
             protocol_schema_version: V1_SCHEMA_VERSION,
             sim_protocol: "sim-protocol-v1",
             state_hash_algorithm: "blake3-256",
@@ -557,7 +534,7 @@ pub fn build_run_manifest(
         seed: config.seed,
         ticks: meta.ticks,
         world: world_info(config),
-        genomes: genome_ref.into_iter().collect(),
+        genomes: meta.founders.clone(),
         final_summary: final_summary_info(&summary),
         audit: audit_info(&audit),
         counters: counters_info(counters),

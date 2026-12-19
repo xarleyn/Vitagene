@@ -179,7 +179,17 @@ pub const CATALOG_EN: &[(&str, &str)] = &[
     ("visual.mode.genome_hash", "GENOME HASH"),
     ("visual.mode.energy_raw_emax", "ENERGY raw / E_max"),
     ("visual.mode.damage_vs_mutation", "DAMAGE vs MUTATION"),
-    ("visual.mode.observed_behavior", "OBSERVED BEHAVIOR"),
+    ("visual.mode.observed_behavior", "ACTIVITY"),
+    ("life.light", "Light"),
+    ("life.feeding", "Feeding"),
+    ("life.colony", "Largest group"),
+    ("life.single", "Single"),
+    ("life.groups", "Groups"),
+    ("life.depth", "Max generation"),
+    (
+        "life.window",
+        "Last 0.5 s · amber ring = birth · pink ring = strike",
+    ),
     // Viewport chrome
     ("viewport.title", "WORLD VIEWPORT · SIMBRIDGE PROTOCOL"),
     (
@@ -3069,7 +3079,17 @@ pub const CATALOG_RU: &[(&str, &str)] = &[
     ("visual.mode.genome_hash", "ХЕШ ГЕНОМА"),
     ("visual.mode.energy_raw_emax", "ЭНЕРГИЯ raw / E_max"),
     ("visual.mode.damage_vs_mutation", "ПОВРЕЖДЕНИЕ vs МУТАЦИЯ"),
-    ("visual.mode.observed_behavior", "НАБЛЮДАЕМОЕ ПОВЕДЕНИЕ"),
+    ("visual.mode.observed_behavior", "АКТИВНОСТЬ"),
+    ("life.light", "Свет"),
+    ("life.feeding", "Охота"),
+    ("life.colony", "Крупнейшая"),
+    ("life.single", "Одиночки"),
+    ("life.groups", "Группы"),
+    ("life.depth", "Поколение до"),
+    (
+        "life.window",
+        "За 0,5 с · золотое кольцо — рождение, розовое — удар",
+    ),
     ("viewport.title", "ВЬЮПОРТ МИРА · ПРОТОКОЛ SIMBRIDGE"),
     (
         "viewport.waiting",

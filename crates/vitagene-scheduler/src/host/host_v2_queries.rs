@@ -45,7 +45,7 @@ use vitagene_world::FieldChannel;
 
 use super::super::capture::CapturedTraceEntry;
 use super::super::host::{HOST_BRANCH_ID, HostCore, SimHost, truncate_utf8};
-use super::super::sim::build_sense_inputs;
+use super::super::sim::sense_inputs_for;
 
 /// Cap for ephemeral host-side lineage division/death observations (not
 /// persisted; oldest observations are dropped first).
@@ -947,7 +947,12 @@ impl HostCore {
                     .unwrap_or(true)
             })
             .collect();
-        let inputs = build_sense_inputs(self.sim.world(), cell, self.sim.tick());
+        let inputs = sense_inputs_for(
+            self.sim.world(),
+            cell,
+            self.sim.tick(),
+            self.sim.config().ruleset,
+        );
         let mut gene_states = Vec::with_capacity(gene_count_usize);
         let mut promoter_reasons = Vec::with_capacity(gene_count_usize);
         for (index, gene) in genome.genes.iter().enumerate() {

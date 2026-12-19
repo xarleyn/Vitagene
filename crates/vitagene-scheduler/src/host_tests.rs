@@ -1999,7 +1999,7 @@ fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
     config.validate().expect("desktop living config validates");
     assert_eq!(config.world.width_cells, 256);
     assert_eq!(config.world.height_cells, 256);
-    assert_eq!(config.initial_cells, 12);
+    assert_eq!(config.initial_cells, 64);
     assert_eq!(config.max_cells, 1024);
     assert!(config.light_cycle.is_some());
     assert!(config.offspring.mutation_enabled);

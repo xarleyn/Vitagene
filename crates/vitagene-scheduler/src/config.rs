@@ -392,6 +392,36 @@ impl MechanicsConfig {
     }
 }
 
+/// Simulation rules, independent of the ISA and snapshot format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Ruleset {
+    Legacy = 1,
+    Ecology = 2,
+}
+
+// Ruleset 2 contact constants (ADR-0014). One energy unit is 256 raw.
+pub(crate) const PUNCTURE_COST: i64 = 8 * vitagene_cell::units::U_RAW;
+pub(crate) const DIGEST_COST: i64 = 4 * vitagene_cell::units::U_RAW;
+pub(crate) const DIGEST_ENERGY: i32 = 192 * vitagene_cell::units::U_RAW as i32;
+pub(crate) const DIGEST_HEAT_DIVISOR: i32 = 4;
+pub(crate) const DIGEST_BIOMASS_RATIO: i32 = 2;
+pub(crate) const PUNCTURE_DAMAGE: i32 = Fx::ONE.raw() / 2;
+pub(crate) const DIGEST_DAMAGE: i32 = Fx::ONE.raw() / 4;
+pub(crate) const NEAREST_RADIUS: Fx = Fx::from_int(6);
+const WEAR_START_TICKS: u64 = 2400;
+const WEAR_INTERVAL_TICKS: u64 = 120;
+
+impl Ruleset {
+    pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
+        let wear = match self {
+            Self::Legacy => 0,
+            Self::Ecology => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
+        };
+        i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
+    }
+}
+
 /// Complete configuration of a deterministic headless simulation.
 ///
 /// Field initialization values are raw Q16.16 integers:
@@ -403,6 +433,7 @@ impl MechanicsConfig {
 ///   Q16.16 matter in the scheduler's local organic pools (`65536 = 1q`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimConfig {
+    pub ruleset: Ruleset,
     /// World grid geometry, boundary topology, chunking and spatial index.
     pub world: WorldConfig,
     /// Master RNG seed (seeds the stateful mutation/simulation streams).
@@ -476,6 +507,7 @@ impl Default for SimConfig {
             ..VmConfig::default()
         };
         Self {
+            ruleset: Ruleset::Ecology,
             world: WorldConfig::new(DEFAULT_WORLD_CELLS, DEFAULT_WORLD_CELLS, Fx::ONE)
                 .with_chunk_size(16),
             seed: 42,
@@ -509,19 +541,13 @@ impl Default for SimConfig {
 /// Desktop "living world" preset dimensions (256x256 field cells).
 pub const DESKTOP_LIVING_WORLD_CELLS: u32 = 256;
 /// Desktop living preset initial founder count.
-pub const DESKTOP_LIVING_INITIAL_CELLS: u32 = 12;
+pub const DESKTOP_LIVING_INITIAL_CELLS: u32 = 64;
 /// Desktop living preset population cap (keeps the live UI responsive).
 pub const DESKTOP_LIVING_MAX_CELLS: u32 = 1024;
 /// Desktop living preset mutation probability per division (2% = 20,000 ppm).
 pub const DESKTOP_LIVING_MUTATION_RATE_PPM: u32 = 20_000;
 
-/// Desktop "living world" preset: a 256x256 G0 world with periodic light
-/// (600-tick cycle, 480 bright), default nutrients, mutation enabled at
-/// 2% per division (so lineages accumulate heritable genomes over multiple
-/// generations) and a 1024-cell population cap. Under the deterministic core
-/// this sustains multi-generation bloom/bust/evolution dynamics for 24,000+
-/// ticks (~7 minutes at 60 Hz) while staying light enough for the desktop
-/// renderer. Mirrored by `scenarios/desktop_living.json`.
+/// Mixed founder ecosystem. Mirrored by `scenarios/desktop_living.json`.
 pub fn desktop_living_config() -> SimConfig {
     let mut config = SimConfig {
         seed: 42,

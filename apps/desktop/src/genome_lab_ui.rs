@@ -542,9 +542,78 @@ impl VitageneDesktop {
         badge
     }
 
+    fn reference_library(&self, cx: &mut Context<Self>) -> Div {
+        use vitagene_scheduler::host::REFERENCE_GENOMES;
+        let ru = self.ui.language == Language::Ru;
+        let title = if ru {
+            "Геномы · отдельные черновики"
+        } else {
+            "Genomes · independent drafts"
+        };
+        let mut buttons = div().flex().flex_wrap().gap_1();
+        buttons = buttons.child(Self::compact_button(
+            "lab-original",
+            if ru {
+                "Мой черновик"
+            } else {
+                "My draft"
+            },
+            self.library.active().is_none(),
+            CYAN,
+            cx,
+            |this, _, cx| {
+                if this.genome_lab_apply_pending.is_none() {
+                    this.library.switch(&mut this.genome_lab, None);
+                    this.try_load_selected_genome_into_lab();
+                    cx.notify();
+                }
+            },
+        ));
+        for (index, &(name, _)) in REFERENCE_GENOMES.iter().enumerate() {
+            let (en, ru_name) = match name {
+                "g0_phototroph" => ("Sun eater", "Солнцеед"),
+                "g1_dark_response" => ("Light sensor", "Светочувствительная"),
+                "g2_detritivore" => ("Detritus control", "Детритофаг"),
+                "g3_sunseed" => ("Sunseed", "Семечко"),
+                "g4_drifter" => ("Drifter", "Спираль"),
+                "g5_skittish" => ("Escape", "Беглянка"),
+                "g6_filament" => ("Filament", "Нить"),
+                "g7_rosette" => ("Rosette", "Розетка"),
+                "g8_recycler" => ("Recycler", "Сборщик"),
+                "g9_reservoir" => ("Fuel reserve", "Запасливая"),
+                "g10_stalker" => ("Pursuit", "Следопыт"),
+                "g11_ambush" => ("Ambush", "Засада"),
+                "g12_lancer" => ("Night lance", "Ночное копьё"),
+                "g13_reef" => ("Reef", "Риф"),
+                "g14_tide" => ("Tide", "Прилив"),
+                "g15_siphon" => ("Siphon", "Сифон"),
+                _ => (name, name),
+            };
+            let text = if ru { ru_name } else { en };
+            buttons = buttons.child(Self::compact_button(
+                name,
+                format!("G{index} {text}"),
+                self.library.active() == Some(index),
+                TEAL,
+                cx,
+                move |this, _, cx| {
+                    if this.genome_lab_apply_pending.is_none() {
+                        this.library.switch(&mut this.genome_lab, Some(index));
+                        cx.notify();
+                    }
+                },
+            ));
+        }
+        Self::lab_section(title, TEAL).child(buttons)
+    }
+
     fn genome_lab_editor_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
-        let mut body = div().flex().flex_col().gap_2();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.reference_library(cx));
         if self.genome_lab.draft().is_none() {
             body = body.child(
                 Self::lab_section(tr(lang, "lab.editor"), CYAN)

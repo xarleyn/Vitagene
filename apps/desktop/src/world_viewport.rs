@@ -157,6 +157,7 @@ pub struct SharedViewport {
     pub hover: Option<u64>,
     /// Explicit cell colour mode (UI-local; never persisted in the world).
     pub color_mode: CellColorMode,
+    pub ecology: Rc<crate::ecology::EcologyOverlay>,
     /// Selected cell's genome-hash palette slot once `GetCell` supplied a digest
     /// that matches the current frame.
     pub selected_genome_slot: Option<(u64, u8)>,
@@ -192,6 +193,7 @@ impl SharedViewport {
             selection: None,
             hover: None,
             color_mode: CellColorMode::GenomeHash,
+            ecology: Rc::default(),
             selected_genome_slot: None,
             field_images: HashMap::new(),
             field_pending_images: HashMap::new(),
@@ -478,7 +480,7 @@ impl Element for WorldViewport {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        let (selection, hover, field_images, palette_overrides) = {
+        let (selection, hover, field_images, palette_overrides, ecology) = {
             let shared = self.shared.borrow();
             let mut overrides = HashMap::new();
             if shared.color_mode == CellColorMode::GenomeHash
@@ -491,6 +493,8 @@ impl Element for WorldViewport {
                 shared.hover,
                 shared.field_images.clone(),
                 overrides,
+                (shared.color_mode == CellColorMode::ObservedBehavior)
+                    .then(|| Rc::clone(&shared.ecology)),
             )
         };
         let frame = Rc::clone(&prepaint.frame);
@@ -507,7 +511,12 @@ impl Element for WorldViewport {
                 selection,
                 hover,
                 &field_images,
-                &palette_overrides,
+                ecology
+                    .as_ref()
+                    .map_or(&palette_overrides, |overlay| &overlay.colors),
+                ecology
+                    .as_ref()
+                    .map_or(&[], |overlay| overlay.marks.as_slice()),
             )
         });
 
@@ -535,6 +544,7 @@ fn paint_scene(
     hover: Option<u64>,
     field_images: &HashMap<(u16, u16), CachedFieldImage>,
     palette_overrides: &HashMap<u64, u8>,
+    marks: &[(u64, u16)],
 ) -> [f32; 3] {
     // Deep microscope background.
     window.paint_quad(fill(bounds, rgb(0x03070D)));
@@ -553,6 +563,17 @@ fn paint_scene(
 
     let cells_started = Instant::now();
     paint_cells(window, bounds, frame, palette, atlas, palette_overrides);
+    for &(id, flags) in marks {
+        let Some(cell) = frame.cell(id) else { continue };
+        if flags & FrameCellV1::STRIKE != 0 {
+            paint_ring(window, bounds, cell, 3.5, 1.8, palette[3].alpha(0.96));
+        } else if flags & FrameCellV1::NEWBORN != 0 {
+            paint_ring(window, bounds, cell, 2.5, 1.2, palette[2].alpha(0.85));
+        }
+        if flags & FrameCellV1::DAMAGED != 0 && cell.tier != LodTier::Far {
+            paint_ring(window, bounds, cell, -0.7, 1.2, palette[7].alpha(0.92));
+        }
+    }
     let cells_ms = cells_started.elapsed().as_secs_f32() * 1000.0;
 
     if let Some(hover_id) = hover
@@ -710,7 +731,7 @@ fn paint_bonds(
             continue;
         };
         let color = palette[slot / 2];
-        let alpha = if slot % 2 == 0 { 0.42 } else { 0.24 };
+        let alpha = if slot % 2 == 0 { 0.85 } else { 0.62 };
         window.paint_path(path, color.alpha(alpha));
     }
 }

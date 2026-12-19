@@ -137,11 +137,44 @@ pub fn default_genesis_simulation() -> Result<Simulation, SimError> {
     Simulation::from_asm(config, G0_PHOTOTROPH_ASM)
 }
 
-/// Builds the desktop startup "living world" simulation (periodic light,
-/// 128x128 world, capped at 512 cells) so the UI opens on a developing
-/// population instead of the short-lived default Genesis bloom.
+/// Built-in sources remain available when the desktop starts outside the repository.
+macro_rules! reference_genomes {
+    ($($name:literal),+ $(,)?) => {
+        &[$(($name, include_str!(concat!("../../../genomes/reference/", $name, ".asm")))),+]
+    };
+}
+
+pub const REFERENCE_GENOMES: &[(&str, &str)] = reference_genomes![
+    "g0_phototroph",
+    "g1_dark_response",
+    "g2_detritivore",
+    "g3_sunseed",
+    "g4_drifter",
+    "g5_skittish",
+    "g6_filament",
+    "g7_rosette",
+    "g8_recycler",
+    "g9_reservoir",
+    "g10_stalker",
+    "g11_ambush",
+    "g12_lancer",
+    "g13_reef",
+    "g14_tide",
+    "g15_siphon",
+];
+
+/// Repeated slots set founder abundance only. No genome index is consulted after genesis.
+pub const LIVING_ROSTER: &[usize] = &[
+    13, 13, 6, 3, 4, 8, 5, 9, 13, 13, 7, 1, 0, 10, 3, 11, 3, 14, 8, 5, 6, 7, 6, 15, 9, 12, 0, 3, 7,
+    6, 7, 5,
+];
+
 pub fn desktop_living_simulation() -> Result<Simulation, SimError> {
-    Simulation::from_asm(crate::config::desktop_living_config(), G0_PHOTOTROPH_ASM)
+    let founders = LIVING_ROSTER
+        .iter()
+        .map(|&index| vitagene_genome::assemble(REFERENCE_GENOMES[index].1))
+        .collect::<Result<Vec<_>, _>>()?;
+    Simulation::new_with_founders(crate::config::desktop_living_config(), &founders)
 }
 
 /// Spawns the desktop living-world host without a checkpoint repository.

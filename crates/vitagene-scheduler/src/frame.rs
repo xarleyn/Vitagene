@@ -14,7 +14,47 @@ use vitagene_protocol::{BranchId, WorldId};
 use crate::error::SimError;
 use crate::sim::Simulation;
 
+/// Short-lived display data. Never consulted by the VM or persisted.
+#[derive(Default, Debug, Clone)]
+pub(crate) struct Activity {
+    pub light: u64,
+    pub feeding: u64,
+    pub strike: u64,
+    pub transfer: u64,
+    pub recycling: u64,
+}
+
 impl Simulation {
+    fn activity_flags(&self, cell: &vitagene_cell::Cell) -> u16 {
+        let now = self.tick.get();
+        let duration = u64::from(self.config.cadence.base_hz).div_ceil(2);
+        let recent = |tick| tick != 0 && now.saturating_sub(tick) < duration;
+        let mut flags = FrameCellV1::ACTIVITY_AVAILABLE;
+        if let Some(a) = self.activity.get(&cell.id) {
+            for (at, bit) in [
+                (a.light, FrameCellV1::LIGHT_CAPTURE),
+                (a.feeding, FrameCellV1::CONTACT_FEED),
+                (a.strike, FrameCellV1::STRIKE),
+                (a.transfer, FrameCellV1::TRANSFER),
+                (a.recycling, FrameCellV1::RECYCLE),
+            ] {
+                if recent(at) {
+                    flags |= bit;
+                }
+            }
+        }
+        if recent(cell.birth_tick.get()) {
+            flags |= FrameCellV1::NEWBORN;
+        }
+        if cell.damage_raw > 0 {
+            flags |= FrameCellV1::DAMAGED;
+        }
+        if self.bonds.slots(cell.id).iter().any(Option::is_some) {
+            flags |= FrameCellV1::LINKED;
+        }
+        flags
+    }
+
     /// Builds and validates a protocol v1 Full [`SimFrameV1`] for the current
     /// committed tick.
     ///
@@ -22,7 +62,7 @@ impl Simulation {
     /// * `revision` is caller-supplied gateway/session revision metadata.
     /// * Cells are sorted by `CellId`; bonds by `BondId`; `field_tiles` empty.
     /// * `kind`/`visual_flags`/`phenotype_color_index` are integer presentation
-    ///   tags (zero in v1 — no species classes).
+    ///   tags. Kind is a short genome fingerprint, never a species identifier.
     pub fn snapshot_frame(
         &self,
         frame_id: u64,
@@ -42,8 +82,11 @@ impl Simulation {
                 vy_q16_16: cell.velocity.y.raw(),
                 radius_q16_16: cell.radius.raw(),
                 energy_q16_16: cell.energy_raw,
-                kind: 0,
-                visual_flags: 0,
+                kind: self
+                    .genomes
+                    .get_digest(cell.genome)
+                    .map_or(0, |digest| u16::from_le_bytes([digest[0], digest[1]])),
+                visual_flags: self.activity_flags(cell),
                 phenotype_color_index: 0,
             })
             .collect();

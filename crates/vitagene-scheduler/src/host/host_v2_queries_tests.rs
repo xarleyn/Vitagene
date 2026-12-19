@@ -599,7 +599,8 @@ fn v2_queries_return_canonical_deterministic_results_on_populated_host() {
     assert_eq!(state.generation.overall_high_water_q16_16, Some(0));
     assert_eq!(state.generation.overall_high_water_x2, Some(0));
     assert_eq!(state.generation.next_generation_threshold, 100);
-    assert_eq!(state.generation.per_lineage_high_water.len(), 1);
+    // Three founding genomes, with both joiners sharing their lineage.
+    assert_eq!(state.generation.per_lineage_high_water.len(), 3);
     assert_eq!(
         state.generation.per_lineage_high_water[0].high_water_q16_16,
         0
@@ -624,7 +625,10 @@ fn v2_queries_return_canonical_deterministic_results_on_populated_host() {
     assert_eq!(branches.world.topology, SimV2Topology::Toroidal);
     assert_eq!(branches.world.scenario_id, "default");
     assert_eq!(branches.world.isa_version, 1);
-    assert_eq!(branches.world.ruleset_version, 1);
+    assert_eq!(
+        branches.world.ruleset_version,
+        crate::Ruleset::Ecology as u32
+    );
     assert!(!branches.world.determinism_profile.is_empty());
     assert_eq!(branches.current_branch_id, harness.host.branch_id());
     assert_eq!(branches.branches.len(), 1);

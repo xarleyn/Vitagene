@@ -37,6 +37,8 @@ mod actions;
 mod audit;
 mod capture;
 mod config;
+#[cfg(test)]
+mod ecology_tests;
 mod env;
 mod error;
 mod frame;
@@ -62,7 +64,7 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
-    CapturedActivation, CapturedDeath, CapturedDivision, CapturedMemoryDelta,
+    CapturedActivation, CapturedContact, CapturedDeath, CapturedDivision, CapturedMemoryDelta,
     CapturedRegisterDelta, CapturedTraceEntry, TickCapture, TickCapturePlan,
 };
 pub use config::{
@@ -76,8 +78,8 @@ pub use config::{
     DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, DESKTOP_LIVING_INITIAL_CELLS,
     DESKTOP_LIVING_MAX_CELLS, DESKTOP_LIVING_MUTATION_RATE_PPM, DESKTOP_LIVING_WORLD_CELLS,
     EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient,
-    MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern, SimConfig, SimConfigError,
-    light_gradient_raw_at, nutrient_patch_centers,
+    MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern, Ruleset, SimConfig,
+    SimConfigError, light_gradient_raw_at, nutrient_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;

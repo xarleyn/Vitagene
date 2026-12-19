@@ -1384,10 +1384,7 @@ impl SchedulerBackend {
     }
 
     /// Connects the real host to the desktop "living world" startup preset
-    /// (`vitagene_scheduler::desktop_living_config`): 128x128 G0 world with
-    /// periodic light and a 512-cell cap, so the desktop opens on a developing
-    /// population (minutes of blooms/divisions) rather than the short-lived
-    /// default Genesis bloom. Checkpoint repository handling mirrors
+    /// with a mixed roster and periodic light. Checkpoint repository handling mirrors
     /// [`Self::connect_with_repository_dir`], including honest `Unavailable`
     /// fallback when the catalog cannot be opened.
     pub fn connect_living_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
@@ -3818,7 +3815,7 @@ impl SimBridge {
     }
 
     /// Spawns the desktop startup bridge on the real scheduler host with the
-    /// "living world" preset (periodic light, 128x128 world, max 512 cells) and
+    /// "living world" preset (see desktop_living_config) and
     /// the default on-disk checkpoint repository.
     pub fn spawn_living_scenario() -> Result<Self, SimErrorV1> {
         Self::spawn_living_scenario_with_config(BridgeConfig::default())

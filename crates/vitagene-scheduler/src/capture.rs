@@ -107,6 +107,19 @@ pub struct CapturedDeath {
     pub genome_id: GenomeId,
 }
 
+/// Successful physical contact. All amounts are Q16.16 raw, after capacity limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedContact {
+    pub source: CellId,
+    pub target: CellId,
+    pub digest: bool,
+    pub damage_raw: i32,
+    pub energy_received_raw: i32,
+    pub biomass_raw: i32,
+    pub membrane_raw: i32,
+    pub ruptured: bool,
+}
+
 /// Per-tick capture output. Replaced/cleared at the start of every step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickCapture {
@@ -117,6 +130,7 @@ pub struct TickCapture {
     /// Division/death observations for lineage v2 event mapping.
     pub divisions: Vec<CapturedDivision>,
     pub deaths: Vec<CapturedDeath>,
+    pub contacts: Vec<CapturedContact>,
 }
 
 impl TickCapture {

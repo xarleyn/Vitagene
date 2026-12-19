@@ -69,6 +69,32 @@ fn apply_context(
 }
 
 #[test]
+fn reference_library_roundtrips_and_preserves_unsaved_drafts() {
+    let mut library = crate::genome_lab::ReferenceLibrary::default();
+    let mut state = GenomeLabState::new();
+    state.set_edit_buffer("local draft");
+    let entries = vitagene_scheduler::host::REFERENCE_GENOMES;
+    for (index, (name, source)) in entries.iter().enumerate() {
+        library.switch(&mut state, Some(index));
+        assert_eq!(
+            library.active(),
+            Some(index),
+            "{name}: {:?}",
+            state.last_error()
+        );
+        assert_eq!(
+            state.base().unwrap().bytes,
+            vitagene_genome::assemble(source).unwrap().encode().unwrap()
+        );
+        state.set_edit_buffer(format!("edited {name}"));
+    }
+    library.switch(&mut state, None);
+    assert_eq!(state.edit_buffer(), "local draft");
+    library.switch(&mut state, Some(3));
+    assert_eq!(state.edit_buffer(), "edited g3_sunseed");
+}
+
+#[test]
 fn draft_load_edit_mapping_conflict_rollback_and_invalidation() {
     let mut state = GenomeLabState::new();
     let (reference, bytes) = genome_ref(VALID_ASM);

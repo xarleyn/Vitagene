@@ -1,0 +1,182 @@
+//! Activity readout derived once per committed frame. No simulation queries.
+use super::*;
+use std::collections::{BTreeMap, HashMap};
+use vitagene_protocol::sim::{FrameCellV1 as Cell, SimFrameV1};
+use vitagene_render::ObservedBehavior as Behavior;
+
+pub fn behavior(flags: u16) -> Option<Behavior> {
+    if flags & Cell::ACTIVITY_AVAILABLE == 0 {
+        return None;
+    }
+    Some(if flags & Cell::CONTACT_FEED != 0 {
+        Behavior::Feeding
+    } else if flags & Cell::STRIKE != 0 {
+        Behavior::Striking
+    } else if flags & Cell::NEWBORN != 0 {
+        Behavior::Newborn
+    } else if flags & Cell::TRANSFER != 0 {
+        Behavior::Transporting
+    } else if flags & Cell::LINKED != 0 {
+        Behavior::Bonded
+    } else if flags & Cell::RECYCLE != 0 {
+        Behavior::Recycling
+    } else if flags & Cell::LIGHT_CAPTURE != 0 {
+        Behavior::Photosynthesis
+    } else {
+        Behavior::Quiescent
+    })
+}
+
+#[derive(Default)]
+pub struct EcologyOverlay {
+    pub colors: HashMap<u64, u8>,
+    pub marks: Vec<(u64, u16)>,
+    light: usize,
+    feeding: usize,
+    single: usize,
+    groups: usize,
+    largest: usize,
+    anchor: Option<u64>,
+    depth: u32,
+}
+
+impl EcologyOverlay {
+    pub fn from_frame(frame: &SimFrameV1) -> Self {
+        let mut result = Self {
+            depth: frame.summary.max_birth_depth,
+            ..Self::default()
+        };
+        for cell in &frame.cells {
+            let f = cell.visual_flags;
+            let Some(action) = behavior(f) else { continue };
+            result.colors.insert(cell.cell_id, action.palette_slot());
+            result.light += usize::from(f & Cell::LIGHT_CAPTURE != 0);
+            result.feeding += usize::from(f & Cell::CONTACT_FEED != 0);
+            result.single += usize::from(f & Cell::LINKED == 0);
+            if f & (Cell::STRIKE | Cell::NEWBORN | Cell::DAMAGED) != 0 {
+                result.marks.push((cell.cell_id, f));
+            }
+        }
+        if result.colors.is_empty() {
+            return result;
+        }
+
+        // Only vertices on an edge participate. Removal doubles as the visited set.
+        let mut edges = BTreeMap::<u64, Vec<u64>>::new();
+        for edge in &frame.bonds {
+            edges
+                .entry(edge.cell_a_id)
+                .or_default()
+                .push(edge.cell_b_id);
+            edges
+                .entry(edge.cell_b_id)
+                .or_default()
+                .push(edge.cell_a_id);
+        }
+        let mut pending = Vec::new();
+        while let Some((&start, _)) = edges.first_key_value() {
+            pending.push(start);
+            let mut size = 0;
+            while let Some(id) = pending.pop() {
+                if let Some(adjacent) = edges.remove(&id) {
+                    size += 1;
+                    pending.extend(adjacent);
+                }
+            }
+            result.groups += 1;
+            if size > result.largest {
+                result.largest = size;
+                result.anchor = Some(start);
+            }
+        }
+        result
+    }
+}
+
+impl VitageneDesktop {
+    pub(super) fn ecology_panel(&self, cx: &mut Context<Self>) -> Div {
+        let shared = self.shared.borrow();
+        let overlay = &shared.ecology;
+        let lang = self.ui.language;
+        let mut panel = div().flex().flex_col().gap_1().text_xs();
+        let mut actions = div().flex().flex_wrap().items_center().gap_1();
+        for (id, key, count, action, flag) in [
+            (
+                "jump-light",
+                "life.light",
+                overlay.light,
+                Behavior::Photosynthesis,
+                Cell::LIGHT_CAPTURE,
+            ),
+            (
+                "jump-feed",
+                "life.feeding",
+                overlay.feeding,
+                Behavior::Feeding,
+                Cell::CONTACT_FEED,
+            ),
+            (
+                "jump-colony",
+                "life.colony",
+                overlay.largest,
+                Behavior::Bonded,
+                Cell::LINKED,
+            ),
+        ] {
+            let color = GLOW_PALETTE[usize::from(action.palette_slot())].to_rgb_hex();
+            let label = format!("{} {} {count}", action.glyph(), tr(lang, key));
+            actions = actions.child(
+                Self::compact_button(id, label, count > 0, color, cx, move |this, _, cx| {
+                    this.focus_activity(flag, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+            );
+        }
+        panel = panel.child(actions);
+        panel
+            .child(div().text_color(rgb(TEXT)).child(format!(
+                "{} {} · {} {} · {} {}",
+                tr(lang, "life.single"),
+                overlay.single,
+                tr(lang, "life.groups"),
+                overlay.groups,
+                tr(lang, "life.depth"),
+                overlay.depth,
+            )))
+            .child(div().text_color(rgb(AMBER)).child(tr(lang, "life.window")))
+    }
+
+    fn focus_activity(&mut self, flag: u16, cx: &mut Context<Self>) {
+        let Some(frame) = self.frames.current_frame.as_deref() else {
+            return;
+        };
+        let target = if flag == Cell::LINKED {
+            self.shared.borrow().ecology.anchor
+        } else {
+            let after = self
+                .shared
+                .borrow()
+                .selection
+                .as_ref()
+                .map(SelectionState::cell_id);
+            let mut matches = frame
+                .cells
+                .iter()
+                .filter(|c| c.visual_flags & flag != 0)
+                .map(|c| c.cell_id);
+            let first = matches.next();
+            if let (Some(start), Some(after)) = (first, after)
+                && start <= after
+            {
+                matches.find(|&id| id > after).or(first)
+            } else {
+                first
+            }
+        };
+        if let Some(id) = target {
+            self.select_cell(id);
+            self.shared.borrow_mut().camera.set_zoom(16.0);
+            self.focus_selection(cx);
+        }
+    }
+}

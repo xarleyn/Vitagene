@@ -229,6 +229,8 @@ struct ScenarioFile {
     name: Option<String>,
     description: Option<String>,
     seeds_planned: Option<Vec<u64>>,
+    founder_roster: Option<FounderRoster>,
+    ruleset_version: Option<u32>,
     genome: Option<String>,
     seed: Option<u64>,
     ticks: Option<u64>,
@@ -286,6 +288,107 @@ struct LightCycleFile {
     on_ticks: u64,
     on_level_q16: i32,
     off_level_q16: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum FounderRoster {
+    Preset(String),
+    Paths(Vec<String>),
+}
+
+fn load_founders(
+    override_path: Option<&str>,
+    scenario: Option<&ScenarioFile>,
+    dir: Option<&Path>,
+    initial_cells: u32,
+) -> Result<Vec<(String, String)>, String> {
+    use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
+    let single = scenario.and_then(|s| s.genome.as_deref());
+    let roster = scenario.and_then(|s| s.founder_roster.as_ref());
+    if single.is_some() && roster.is_some() {
+        return Err("use either genome or founder_roster".into());
+    }
+    let read = |path: PathBuf| {
+        std::fs::read_to_string(&path)
+            .map(|source| (path.display().to_string(), source))
+            .map_err(|error| format!("failed to read genome `{}`: {error}", path.display()))
+    };
+    if override_path.is_some() || roster.is_none() {
+        return Ok(vec![read(resolve_genome_path(
+            override_path,
+            single,
+            dir,
+        )?)?]);
+    }
+    match roster {
+        Some(FounderRoster::Preset(name)) if name == "lagoon" => Ok(LIVING_ROSTER
+            .iter()
+            .take(initial_cells as usize)
+            .map(|&index| {
+                let (name, source) = REFERENCE_GENOMES[index];
+                (format!("genomes/reference/{name}.asm"), source.to_owned())
+            })
+            .collect()),
+        Some(FounderRoster::Paths(paths))
+            if !paths.is_empty() && paths.len() <= initial_cells as usize =>
+        {
+            paths
+                .iter()
+                .map(|path| read(resolve_genome_path(None, Some(path), dir)?))
+                .collect()
+        }
+        _ => {
+            Err("founder_roster must be lagoon or an array of 1..initial_cells genome paths".into())
+        }
+    }
+}
+
+#[derive(Default)]
+struct FeedingStats {
+    bites: u64,
+    punctures: u64,
+    ruptures: u64,
+    received: i64,
+}
+
+impl FeedingStats {
+    fn record(&mut self, sim: &Simulation) {
+        for contact in &sim.tick_capture().contacts {
+            self.bites += u64::from(contact.digest);
+            self.punctures += u64::from(!contact.digest);
+            self.ruptures += u64::from(contact.ruptured);
+            self.received += i64::from(contact.energy_received_raw);
+        }
+    }
+
+    fn print(&self, sim: &Simulation) {
+        let linked = sim
+            .cells()
+            .iter()
+            .filter(|c| sim.bonds().slots(c.id).iter().any(Option::is_some))
+            .count();
+        let largest = sim
+            .components()
+            .components()
+            .map(|body| body.cell_count())
+            .max()
+            .unwrap_or(0);
+        println!(
+            "ecology: tick={} bites={} punctures={} ruptures={} received_raw={} single={} linked={} bonds={} transfers={} moves={} largest={}",
+            sim.tick().get(),
+            self.bites,
+            self.punctures,
+            self.ruptures,
+            self.received,
+            sim.cells().len() - linked,
+            linked,
+            sim.bonds().len(),
+            sim.counters().transfers,
+            sim.counters().moves,
+            largest
+        );
+    }
 }
 
 /// Applies scenario field overrides to `config`.
@@ -659,6 +762,11 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let mut summary_every = DEFAULT_SUMMARY_EVERY;
     if let Some(scenario) = &scenario {
         apply_scenario(&mut config, scenario);
+        config.ruleset = match scenario.ruleset_version {
+            Some(1) => vitagene_scheduler::Ruleset::Legacy,
+            Some(2) | None => vitagene_scheduler::Ruleset::Ecology,
+            Some(version) => return Err(format!("unknown ruleset_version {version}")),
+        };
         if let Some(value) = scenario.ticks {
             ticks = value;
         }
@@ -692,37 +800,48 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         .validate()
         .map_err(|error| format!("invalid configuration: {error}"))?;
 
-    let genome_path = resolve_genome_path(
+    let sources = load_founders(
         args.genome.as_deref(),
-        scenario.as_ref().and_then(|s| s.genome.as_deref()),
+        scenario.as_ref(),
         scenario_dir.as_deref(),
+        config.initial_cells,
     )?;
-    let genome_source = std::fs::read_to_string(&genome_path)
-        .map_err(|error| format!("failed to read genome `{}`: {error}", genome_path.display()))?;
-
-    let mut sim = Simulation::from_asm(config, &genome_source)
+    let mut founders = Vec::new();
+    let mut genomes = Vec::new();
+    for (path, source) in sources {
+        let genome = vitagene_genome::assemble(&source).map_err(|e| format!("{path}: {e}"))?;
+        let bytes = genome.encode().map_err(|e| format!("{path}: {e}"))?;
+        founders.push(manifest::GenomeRefInfo {
+            role: "founder",
+            path,
+            source_blake3: manifest::hex(blake3::hash(source.as_bytes()).as_bytes()),
+            canonical_blake3: manifest::hex(blake3::hash(&bytes).as_bytes()),
+            instructions: genome.instruction_count(),
+            genes: genome.genes.len(),
+        });
+        genomes.push(genome);
+    }
+    let mut sim = Simulation::new_with_founders(config, &genomes)
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
 
     let scenario_name = scenario
         .as_ref()
         .and_then(|s| s.name.as_deref())
         .unwrap_or("default");
-    let founder_genome = sim
-        .cells()
-        .iter()
-        .next()
-        .map(|cell| cell.genome)
-        .or_else(|| sim.genomes().iter().next().map(|(id, _)| id));
-    let instruction_count = founder_genome
-        .and_then(|id| sim.genomes().get(id))
-        .map_or(0, |genome| genome.instruction_count());
+    let genome_label = if founders.len() == 1 {
+        &founders[0].path
+    } else {
+        "mixed"
+    };
+    let instruction_count: usize = founders.iter().map(|g| g.instructions).sum();
+    let mut feeding = FeedingStats::default();
     println!(
         "Vitagene headless simulation: scenario={} seed={} ticks={} cells={} genome={} genome_instructions={} world={}x{} cell_size_q16={} max_cells={} summary_every={}",
         scenario_name,
         sim.config().seed,
         ticks,
         sim.cells().len(),
-        genome_path.display(),
+        genome_label,
         instruction_count,
         sim.world().width_cells(),
         sim.world().height_cells(),
@@ -739,9 +858,11 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
                 sim.tick().get() + 1
             )
         })?;
+        feeding.record(&sim);
         let tick = sim.tick().get();
         if summary_every > 0 && tick.is_multiple_of(summary_every) {
             print_summary_line(&sim.summary());
+            feeding.print(&sim);
         }
         if let Some(cadence) = hash_cadence
             && cadence.is_due(sim.tick())
@@ -752,6 +873,9 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
 
     let summary = sim.summary();
     print_final(&sim, &summary);
+    if summary_every == 0 || !sim.tick().get().is_multiple_of(summary_every) {
+        feeding.print(&sim);
+    }
     if !summary.balanced {
         return Err(format!(
             "conservation audit failed at tick {}: matter_residual={} energy_residual={}",
@@ -777,7 +901,6 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             })
         };
         let scenario_meta = scenario.as_ref();
-        let genome_path_text = genome_path.display().to_string();
         let meta = ManifestMeta {
             scenario_name,
             scenario_path: args.scenario.as_deref(),
@@ -787,8 +910,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
                 .unwrap_or(&[]),
             ticks,
             summary_every,
-            genome_path: &genome_path_text,
-            genome_source: &genome_source,
+            founders,
         };
         let manifest = build_run_manifest(&sim, &meta, runtime);
         let json = manifest_to_json(&manifest)?;

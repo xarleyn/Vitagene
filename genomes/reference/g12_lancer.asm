@@ -1,0 +1,22 @@
+; Solar growth by day. At night hunt in short bursts until satiated.
+GENE Init PRIORITY 40
+    LOAD R0, #1
+    LOAD R1, #0
+    LOAD R2, 0.1875
+    SILENCE Init
+END
+GENE Night PRIORITY 30 WHEN LIGHT < 0.1 AND ENERGY < 1300
+    SCAN NEAREST_DIR -> R3
+    MOVE R3, R2
+    DIGEST R1, R0
+    PUNCTURE R1
+END
+GENE Day PRIORITY 20 WHEN LIGHT >= 0.1
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+GENE Split PRIORITY 10 WHEN ENERGY >= 1350
+    REPLICATE
+    DIVIDE
+END
