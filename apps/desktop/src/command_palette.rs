@@ -54,6 +54,7 @@ pub enum PaletteAction {
     OpenGenomeLab,
     OpenCheckpoints,
     OpenInterventions,
+    OpenTimeline,
     ToggleOnboarding,
     TogglePanel(PanelId),
     SetColorMode(CellColorMode),
@@ -316,6 +317,12 @@ pub fn build_palette_entries(
             PaletteAction::OpenInterventions,
         ),
         (
+            "settings.timeline",
+            "palette.action.open_timeline",
+            Some("Ctrl+Shift+T"),
+            PaletteAction::OpenTimeline,
+        ),
+        (
             "settings.toggle_onboarding",
             "palette.action.toggle_onboarding",
             Some("F1"),
@@ -452,6 +459,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.world_wizard" => &["palette.action.new_world"],
         "settings.checkpoints" => &["palette.action.open_checkpoints"],
         "settings.interventions" => &["palette.action.open_interventions"],
+        "settings.timeline" => &["palette.action.open_timeline"],
         "settings.toggle_onboarding" => &["palette.action.toggle_onboarding"],
         "settings.reset_layout" => &["palette.action.reset_layout"],
         "settings.reset_onboarding" => &["palette.action.reset_onboarding"],

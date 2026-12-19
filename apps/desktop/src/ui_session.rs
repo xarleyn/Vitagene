@@ -14,6 +14,7 @@ use crate::command_palette::CommandPaletteState;
 use crate::game_modes::{GameMode, ScenarioId, SessionIntent, WizardBlock, WorldWizard};
 use crate::i18n::Language;
 use crate::onboarding::OnboardingState;
+use crate::timeline::{TimelineTab, ValueMode};
 
 /// Collapsible/resizable panels owned by the UI layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -429,6 +430,7 @@ pub enum Overlay {
     GenomeLab,
     Checkpoints,
     Interventions,
+    Timeline,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).
@@ -560,6 +562,9 @@ pub struct UiSession {
     /// checkpoint IDs or world identity).
     pub checkpoint_reason: CheckpointReason,
     pub checkpoint_pin: bool,
+    /// UI-local Timeline overlay preferences (never sent to the world).
+    pub timeline_tab: TimelineTab,
+    pub timeline_value_mode: ValueMode,
 }
 
 impl Default for UiSession {
@@ -584,6 +589,8 @@ impl UiSession {
             focus: FocusModel::default(),
             checkpoint_reason: CheckpointReason::Manual,
             checkpoint_pin: true,
+            timeline_tab: TimelineTab::Analytics,
+            timeline_value_mode: ValueMode::Raw,
         }
     }
 
@@ -734,6 +741,11 @@ impl UiSession {
             self.checkpoint_reason.name()
         ));
         out.push_str(&format!("checkpoint_pin={}\n", self.checkpoint_pin));
+        out.push_str(&format!("timeline_tab={}\n", self.timeline_tab.id()));
+        out.push_str(&format!(
+            "timeline_value_mode={}\n",
+            self.timeline_value_mode.id()
+        ));
         out.push_str(&format!("onboarding_current={}\n", self.onboarding.current));
         out.push_str(&format!("onboarding_completed={completed}\n"));
         out.push_str(&format!(
@@ -816,6 +828,14 @@ impl UiSession {
                 "checkpoint_pin" => {
                     staged.checkpoint_pin =
                         parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+                }
+                "timeline_tab" => {
+                    staged.timeline_tab = TimelineTab::from_id(value)
+                        .ok_or_else(|| format!("unknown timeline_tab: {value}"))?;
+                }
+                "timeline_value_mode" => {
+                    staged.timeline_value_mode = ValueMode::from_id(value)
+                        .ok_or_else(|| format!("unknown timeline_value_mode: {value}"))?;
                 }
                 "onboarding_current" => {
                     let index = value

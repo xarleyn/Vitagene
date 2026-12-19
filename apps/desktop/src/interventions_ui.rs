@@ -434,6 +434,11 @@ impl VitageneDesktop {
     }
 
     pub(super) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.timeline.is_pending(reply.request_id) {
+            self.timeline.on_query_reply(reply.request_id, reply.result);
+            self.poll_requested = true;
+            return;
+        }
         if let Some(pending) = self.genome_lab_apply_pending
             && pending.request_id == reply.request_id
         {

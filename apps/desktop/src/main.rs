@@ -43,6 +43,10 @@ mod interventions_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
 mod sim_bridge;
+mod timeline;
+#[cfg(test)]
+mod timeline_tests;
+mod timeline_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ui_session;
 mod world_viewport;
@@ -92,6 +96,7 @@ use sim_bridge::{
     BridgeNotice, BridgeStatus, CommandOutcome, DEFAULT_FRAME_RATE_HZ, DebugReply, FrameDelivery,
     QueryReply, SPEED_PRESETS, SimBridge, format_speed,
 };
+use timeline::TimelineState;
 use ui_session::{FocusIndicator, FocusRegion, InspectorSection, Overlay, PanelId, UiSession};
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
 
@@ -766,6 +771,8 @@ struct VitageneDesktop {
     ui: UiSession,
     /// Checkpoints / Timeline panel state (VIT-80).
     checkpoints: CheckpointsState,
+    /// Timeline / Analytics / Milestones / Event Log state (VIT-69).
+    timeline: TimelineState,
     /// AI Activity / Interventions panel state (VIT-65 desktop flow).
     interventions: InterventionsState,
     /// Correlated in-flight Genome Lab safe-apply v2 operation.
@@ -849,6 +856,7 @@ impl VitageneDesktop {
             color_mode,
             ui,
             checkpoints,
+            timeline: TimelineState::new(),
             interventions: InterventionsState::new(),
             genome_lab_apply_pending: None,
         }
@@ -1253,6 +1261,9 @@ impl VitageneDesktop {
             }
             PaletteAction::OpenInterventions => {
                 self.open_interventions(cx);
+            }
+            PaletteAction::OpenTimeline => {
+                self.open_timeline(cx);
             }
             PaletteAction::ToggleOnboarding => {
                 self.ui.onboarding.toggle();
@@ -2681,6 +2692,7 @@ impl VitageneDesktop {
         };
         self.drain_query_results(now);
         self.checkpoints_drive(now);
+        self.timeline_drive();
         self.interventions_sync_context();
         if delivered_frame {
             self.maybe_refresh_trace();
@@ -2809,6 +2821,7 @@ impl VitageneDesktop {
             || self.pending_fit.is_some()
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
+            || self.timeline_has_pending_work()
             || self.v2_has_pending_work()
         {
             self.poll_requested = true;
@@ -3058,6 +3071,11 @@ impl VitageneDesktop {
                 cx.stop_propagation();
                 return;
             }
+            if modifiers.shift && lower == "t" {
+                self.open_timeline(cx);
+                cx.stop_propagation();
+                return;
+            }
             if !modifiers.shift
                 && lower == "s"
                 && self.ui.overlay == Overlay::GenomeLab
@@ -3150,6 +3168,9 @@ impl VitageneDesktop {
                 }
                 Overlay::Interventions => {
                     self.interventions_handle_key(event, cx);
+                }
+                Overlay::Timeline => {
+                    self.timeline_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }
@@ -4127,6 +4148,37 @@ impl VitageneDesktop {
                 this.open_checkpoints(cx);
             }))
             .child(tr(self.ui.language, "checkpoint.rail"));
+        let timeline_active = self.ui.overlay == Overlay::Timeline;
+        let timeline_button = div()
+            .id("rail-timeline")
+            .size(px(30.0))
+            .flex()
+            .justify_center()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(if timeline_active {
+                rgb(CYAN)
+            } else {
+                rgb(LINE)
+            })
+            .bg(if timeline_active {
+                rgb(0x0E2635)
+            } else {
+                rgb(0x0B141F)
+            })
+            .text_xs()
+            .text_color(if timeline_active {
+                rgb(CYAN)
+            } else {
+                rgb(MUTED)
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.open_timeline(cx);
+            }))
+            .child(tr(self.ui.language, "timeline.rail"));
         div()
             .w(px(52.0))
             .flex_none()
@@ -4141,6 +4193,7 @@ impl VitageneDesktop {
             .child(Self::rail_button("W", true))
             .child(genome_button)
             .child(checkpoints_button)
+            .child(timeline_button)
             .child(interventions_button)
             .child(Self::rail_button("L", false))
             .child(Self::rail_button("A", false))
@@ -7151,6 +7204,7 @@ impl VitageneDesktop {
             Overlay::GenomeLab => Some(self.genome_lab_overlay(cx)),
             Overlay::Checkpoints => Some(self.checkpoints_overlay(cx)),
             Overlay::Interventions => Some(self.interventions_overlay(cx)),
+            Overlay::Timeline => Some(self.timeline_overlay(cx)),
         }
     }
 }
@@ -7171,6 +7225,7 @@ impl Render for VitageneDesktop {
             || self.pending_cell_query_retry.is_some()
             || self.has_pending_debug_work()
             || self.checkpoints_has_pending_work()
+            || self.timeline_has_pending_work()
             || self.v2_has_pending_work()
             || self.gap_banner.is_some()
             || self.poll_requested;

@@ -26,7 +26,7 @@ impl VitageneDesktop {
         self.checkpoints_drive(Instant::now());
         cx.notify();
     }
-    fn sync_checkpoint_ui_prefs(&mut self) {
+    pub(super) fn sync_checkpoint_ui_prefs(&mut self) {
         self.checkpoints.save_draft.reason = self.ui.checkpoint_reason;
         self.checkpoints.save_draft.pin = self.ui.checkpoint_pin;
     }

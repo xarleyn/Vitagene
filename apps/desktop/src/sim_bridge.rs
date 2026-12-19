@@ -51,6 +51,12 @@ use vitagene_protocol::sim_v2::{
     SimV2ErrorCode, SimV2ErrorV1, SimV2ExtensionCode, SimV2Reply, SimV2ReplyBodyV1, SimV2Request,
     SimV2RequestPayloadV1, SkillRefV1,
 };
+use vitagene_protocol::sim_v2_queries::{
+    AnalyticsViewV1, BranchesViewV1, GetAnalyticsQueryV1, GetBranchesQueryV1, GetLineageQueryV1,
+    GetMilestonesQueryV1, LineageViewV1, MilestonesResultV1, SIM_V2_QUERY_PROTOCOL_MAJOR,
+    SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryMessage, SimV2QueryPayloadV1, SimV2QueryReply,
+    SimV2QueryReplyBodyV1, SimV2QueryRequest, SimV2QueryResultV1,
+};
 use vitagene_protocol::{BranchId, CheckpointId, WorldId};
 use vitagene_scheduler::SimHost;
 
@@ -194,6 +200,13 @@ pub enum BridgeCommand {
         skill: Option<SkillRefV1>,
         payload: SimV2RequestPayloadV1,
     },
+    /// Read-only protocol v2.1 query (`SimV2QueryPayloadV1`) correlated by the
+    /// client-generated `request_id`. The source builds the canonical
+    /// `SimV2QueryRequest` envelope around the payload snapshot.
+    V2Query {
+        request_id: u128,
+        payload: SimV2QueryPayloadV1,
+    },
     /// Dedicated local trusted-UI approval path. Only
     /// [`SimBridge::v2_trusted_approve`] may enqueue this variant; the generic
     /// [`SimBridge::command`] path rejects it.
@@ -323,6 +336,15 @@ pub enum V2BridgeResult {
     Ack,
     Quota(Box<QuotaAccount>),
     Idempotency(Option<Box<IdempotencyRecord>>),
+    /// Decoded v2.1 query views (VIT-54/81) used by Timeline/Analytics/
+    /// Milestones/Event Log panels.
+    Analytics(Box<AnalyticsViewV1>),
+    Milestones(Box<MilestonesResultV1>),
+    Lineage(Box<LineageViewV1>),
+    Branches(Box<BranchesViewV1>),
+    /// Raw validated v2.1 query reply for result variants without a dedicated
+    /// bridge projection (or an empty successful body).
+    V2Query(Box<SimV2QueryReply>),
 }
 
 /// Correlated reply to a queued protocol-v2 request or admin operation.
@@ -655,6 +677,18 @@ pub trait FrameSource: Send {
         let _ = (op, emit);
         Err(v2_unavailable())
     }
+
+    /// Read-only protocol v2.1 query (`SimHost::request_v2_query_message`).
+    /// Sources without host query execution report `CheckpointUnavailable`.
+    fn apply_v2_query(
+        &mut self,
+        request_id: u128,
+        payload: SimV2QueryPayloadV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let _ = (request_id, payload, emit);
+        Err(v2_query_unavailable())
+    }
 }
 
 fn v2_unavailable() -> V2BridgeError {
@@ -662,6 +696,14 @@ fn v2_unavailable() -> V2BridgeError {
         SimErrorCode::CheckpointUnavailable,
         false,
         "protocol v2 interventions require a repository-backed scheduler host",
+    ))
+}
+
+fn v2_query_unavailable() -> V2BridgeError {
+    V2BridgeError::Sim(sim_error(
+        SimErrorCode::CheckpointUnavailable,
+        false,
+        "protocol v2.1 queries require the scheduler host; this frame source does not support them",
     ))
 }
 
@@ -1183,6 +1225,57 @@ impl SchedulerBackend {
             },
         }
     }
+
+    fn interpret_v2_query_reply(
+        &mut self,
+        reply: SimV2QueryReply,
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        if let Err(error) = reply.validate() {
+            return Err(V2BridgeError::Sim(sim_error(
+                SimErrorCode::Internal,
+                false,
+                format!("host produced an invalid SimV2QueryReply: {error}"),
+            )));
+        }
+        if reply.branch_id == self.branch_id && reply.world_epoch == self.world_epoch {
+            if reply.revision >= self.revision {
+                self.revision = reply.revision;
+            }
+        } else {
+            self.branch_id = reply.branch_id;
+            self.world_epoch = reply.world_epoch;
+            self.revision = reply.revision;
+        }
+        match reply.status {
+            SimStatus::Rejected | SimStatus::Failed => match &reply.body {
+                SimV2QueryReplyBodyV1::Error(error) => Err(V2BridgeError::V2(error.clone())),
+                other => Err(V2BridgeError::Sim(sim_error(
+                    SimErrorCode::Internal,
+                    false,
+                    format!("rejected/failed v2 query reply without error body: {other:?}"),
+                ))),
+            },
+            _ => match &reply.body {
+                SimV2QueryReplyBodyV1::Error(error) => Err(V2BridgeError::V2(error.clone())),
+                SimV2QueryReplyBodyV1::Empty => Ok(V2BridgeResult::V2Query(Box::new(reply))),
+                SimV2QueryReplyBodyV1::Result(result) => match result {
+                    SimV2QueryResultV1::Analytics(view) => {
+                        Ok(V2BridgeResult::Analytics(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::Milestones(view) => {
+                        Ok(V2BridgeResult::Milestones(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::Lineage(view) => {
+                        Ok(V2BridgeResult::Lineage(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::Branches(view) => {
+                        Ok(V2BridgeResult::Branches(Box::new((**view).clone())))
+                    }
+                    _ => Ok(V2BridgeResult::V2Query(Box::new(reply))),
+                },
+            },
+        }
+    }
 }
 
 impl FrameSource for SchedulerBackend {
@@ -1300,6 +1393,41 @@ impl FrameSource for SchedulerBackend {
         let reply = self.host.request_v2(request);
         let result = match reply {
             Ok(reply) => self.interpret_v2_reply(reply),
+            Err(error) => Err(V2BridgeError::Sim(error)),
+        };
+        self.drain_frame(emit);
+        self.drain_events(emit);
+        result
+    }
+
+    fn apply_v2_query(
+        &mut self,
+        request_id: u128,
+        payload: SimV2QueryPayloadV1,
+        emit: &mut dyn FnMut(SourceOutput),
+    ) -> Result<V2BridgeResult, V2BridgeError> {
+        let snapshot = payload.snapshot().clone();
+        let request = SimV2QueryRequest {
+            protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
+            protocol_minor: SIM_V2_QUERY_PROTOCOL_MINOR,
+            request_id,
+            session_id: self.session_id,
+            world_id: self.world_id,
+            branch_id: snapshot.branch_id,
+            world_epoch: snapshot.world_epoch,
+            revision: snapshot.revision,
+            payload,
+        };
+        let reply = self
+            .host
+            .request_v2_query_message(SimV2QueryMessage::Request(Box::new(request)));
+        let result = match reply {
+            Ok(SimV2QueryMessage::Reply(reply)) => self.interpret_v2_query_reply(*reply),
+            Ok(SimV2QueryMessage::Request(_)) => Err(V2BridgeError::Sim(sim_error(
+                SimErrorCode::Internal,
+                false,
+                "host returned a query Request where a Reply was expected",
+            ))),
             Err(error) => Err(V2BridgeError::Sim(error)),
         };
         self.drain_frame(emit);
@@ -1652,6 +1780,9 @@ impl BridgeShared {
                 validated
                     .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string()))
             }
+            BridgeCommand::V2Query { payload, .. } => payload
+                .validate()
+                .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
             BridgeCommand::V2TrustedApprove { request, .. } => request
                 .validate()
                 .map_err(|err| sim_error(SimErrorCode::InvalidPayload, false, err.to_string())),
@@ -1747,6 +1878,7 @@ impl BridgeShared {
             BridgeCommand::Query { .. }
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
             | BridgeCommand::V2Admin { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
@@ -1776,6 +1908,7 @@ impl BridgeShared {
                 | BridgeCommand::DebugCommand { .. }
                 | BridgeCommand::CheckpointCommand { .. }
                 | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2Query { .. }
                 | BridgeCommand::V2TrustedApprove { .. }
                 | BridgeCommand::V2Admin { .. }
                 | BridgeCommand::Shutdown => {}
@@ -1806,6 +1939,7 @@ impl BridgeShared {
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::CheckpointCommand { .. }
             | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
             | BridgeCommand::V2Admin { .. }
             | BridgeCommand::Shutdown => {}
@@ -1829,6 +1963,7 @@ impl BridgeShared {
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::CheckpointCommand { .. }
             | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
             | BridgeCommand::V2Admin { .. } => {}
             BridgeCommand::Shutdown => self.pending = PendingFlags::default(),
@@ -1955,6 +2090,7 @@ impl BridgeShared {
                 | BridgeCommand::DebugCommand { .. }
                 | BridgeCommand::CheckpointCommand { .. }
                 | BridgeCommand::V2Request { .. }
+                | BridgeCommand::V2Query { .. }
                 | BridgeCommand::V2TrustedApprove { .. }
                 | BridgeCommand::V2Admin { .. },
                 _,
@@ -2377,6 +2513,19 @@ fn handle_worker_command(
             finish_outputs(source, shared, outputs, false);
             return true;
         }
+        BridgeCommand::V2Query {
+            request_id,
+            payload,
+        } => {
+            let mut outputs = Vec::new();
+            let result = {
+                let mut emit = |output: SourceOutput| outputs.push(output);
+                source.apply_v2_query(request_id, payload, &mut emit)
+            };
+            lock(shared).record_v2_result(request_id, result);
+            finish_outputs(source, shared, outputs, false);
+            return true;
+        }
         BridgeCommand::V2TrustedApprove {
             request_id,
             request,
@@ -2430,6 +2579,7 @@ fn handle_worker_command(
             | BridgeCommand::DebugCommand { .. }
             | BridgeCommand::CheckpointCommand { .. }
             | BridgeCommand::V2Request { .. }
+            | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
             | BridgeCommand::V2Admin { .. }
             | BridgeCommand::Shutdown => return false,
@@ -3035,6 +3185,93 @@ impl SimBridge {
     /// worker. Callers poll this on the UI thread.
     pub fn take_v2_results(&self) -> Vec<V2Reply> {
         lock(&self.shared).v2_results.drain(..).collect()
+    }
+
+    /// Submits one read-only protocol v2.1 query payload; returns the
+    /// client-generated correlation `request_id`. Results arrive through
+    /// `take_v2_results` as typed `V2BridgeResult` variants or typed
+    /// `V2BridgeError` (`Sim` for transport/codec rejections, `V2` for
+    /// domain errors such as `Busy`/`StaleSnapshot`/`StaleEpoch`/
+    /// `RevisionConflict`/`InvalidPayload`).
+    pub fn v2_query(&self, payload: SimV2QueryPayloadV1) -> Result<u128, V2BridgeError> {
+        let request_id = self.next_v2_request_id();
+        self.send_v2_command(BridgeCommand::V2Query {
+            request_id,
+            payload,
+        })?;
+        Ok(request_id)
+    }
+
+    /// `GetAnalytics` (0x4005): metrics time series for `from_tick..=to_tick`
+    /// capped at `max_samples` (1..=1024).
+    pub fn v2_query_analytics(
+        &self,
+        snapshot: SnapshotRefV1,
+        from_tick: u64,
+        to_tick: u64,
+        max_samples: u32,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetAnalytics(Box::new(
+            GetAnalyticsQueryV1 {
+                snapshot,
+                from_tick,
+                to_tick,
+                max_samples,
+            },
+        )))
+    }
+
+    /// `GetMilestones` (0x4006): paged milestone events plus optional
+    /// canonical `DetectorStateV1`.
+    pub fn v2_query_milestones(
+        &self,
+        snapshot: SnapshotRefV1,
+        include_detector_state: bool,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetMilestones(Box::new(
+            GetMilestonesQueryV1 {
+                snapshot,
+                include_detector_state,
+                page: PageRequestV1 { limit, cursor },
+            },
+        )))
+    }
+
+    /// `GetLineage` (0x4004): paged lineage DAG nodes plus optional typed
+    /// lineage events (Event Log source).
+    pub fn v2_query_lineage(
+        &self,
+        snapshot: SnapshotRefV1,
+        start_lineage_id: Option<u64>,
+        include_events: bool,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetLineage(Box::new(
+            GetLineageQueryV1 {
+                snapshot,
+                start_lineage_id,
+                include_events,
+                page: PageRequestV1 { limit, cursor },
+            },
+        )))
+    }
+
+    /// `GetBranches` (0x4007): world metadata plus paged branch catalog view.
+    pub fn v2_query_branches(
+        &self,
+        snapshot: SnapshotRefV1,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetBranches(Box::new(
+            GetBranchesQueryV1 {
+                snapshot,
+                page: PageRequestV1 { limit, cursor },
+            },
+        )))
     }
 
     pub fn play(&self) -> Result<CommandOutcome, SimErrorV1> {
