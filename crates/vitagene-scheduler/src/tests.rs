@@ -5,14 +5,15 @@
 
 use super::*;
 use vitagene_cell::units::u_raw;
-use vitagene_cell::{CellConfig, DeathCause};
+use vitagene_cell::{Cell, CellConfig, DeathCause};
 use vitagene_chemistry::ChemistryConfig;
-use vitagene_core::{Fx, Tick, Vec2};
+use vitagene_core::{CellId, Fx, GenomeId, Tick, Vec2};
 use vitagene_evolution::OffspringConfig;
+use vitagene_genevm::SenseInputs;
 use vitagene_lineage::LineageFate;
 use vitagene_protocol::sim::SimFrameV1;
 use vitagene_protocol::{BranchId, WorldId};
-use vitagene_world::{FieldChannel, WorldConfig};
+use vitagene_world::{FieldChannel, World, WorldConfig};
 
 const G0_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
 const G1_ASM: &str = include_str!("../../../genomes/reference/g1_dark_response.asm");
@@ -1262,4 +1263,364 @@ fn prom512_long_4000_ticks_balanced_and_deterministic() {
     }
     assert_eq!(a.state_hash(), b.state_hash());
     assert_eq!(a.counters(), b.counters());
+}
+
+#[test]
+fn execution_runtime_validation_and_ephemeral_attachment() {
+    assert!(ExecutionRuntime::new(0, 64).is_err());
+    assert!(ExecutionRuntime::new(1, 0).is_err());
+    let runtime = ExecutionRuntime::new(4, 7).unwrap();
+    assert_eq!(runtime.workers, 4);
+    assert_eq!(runtime.chunk_size, 7);
+    assert!(runtime.is_parallel());
+    assert!(!ExecutionRuntime::new(1, 7).unwrap().is_parallel());
+
+    let config = SimConfig {
+        initial_cells: 1,
+        ..SimConfig::default()
+    };
+    let mut a = g0_sim(config.clone());
+    let mut b = g0_sim(config);
+    a.set_execution_runtime(runtime).unwrap();
+    assert_eq!(a.execution_runtime(), runtime);
+    assert!(b.set_workers(0).is_err());
+    for _ in 0..4 {
+        a.step().unwrap();
+        b.step().unwrap();
+    }
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.counters(), b.counters());
+}
+
+fn parallel_evolving_config(initial_cells: u32, world_side: u32, max_cells: u32) -> SimConfig {
+    let mut config = SimConfig::default();
+    config.seed = 42;
+    config.initial_cells = initial_cells;
+    config.max_cells = max_cells;
+    config.world = WorldConfig::new(world_side, world_side, Fx::ONE).with_chunk_size(16);
+    config.initial_spacing = Fx::from_int(4);
+    config.offspring.mutation_enabled = true;
+    config.offspring.mutation_rate_ppm = 250_000;
+    config
+}
+
+#[test]
+fn parallel_vm_state_hash_equal_across_workers_and_chunks() {
+    let config = parallel_evolving_config(32, 64, 512);
+    let checkpoints = [60u64, 125u64];
+    let mut reference = Simulation::from_asm(config.clone(), G0_ASM).unwrap();
+    reference
+        .set_execution_runtime(ExecutionRuntime::new(1, 64).unwrap())
+        .unwrap();
+    let mut expected = Vec::new();
+    let mut last = 0u64;
+    for checkpoint in checkpoints {
+        reference.run_ticks(checkpoint - last).unwrap();
+        last = checkpoint;
+        assert!(reference.audit().balanced);
+        expected.push((reference.state_hash(), reference.counters().clone()));
+    }
+    assert!(
+        reference.counters().births > 0,
+        "parallel matrix scenario must exercise divisions"
+    );
+    assert!(
+        reference.counters().mutation_events > 0,
+        "parallel matrix scenario must exercise mutations"
+    );
+
+    for workers in [1u32, 2, 4, 8] {
+        for chunk_size in [1u32, 7, 64, 256] {
+            let mut sim = Simulation::from_asm(config.clone(), G0_ASM).unwrap();
+            sim.set_execution_runtime(ExecutionRuntime::new(workers, chunk_size).unwrap())
+                .unwrap();
+            let mut last = 0u64;
+            for (index, checkpoint) in checkpoints.iter().enumerate() {
+                sim.run_ticks(checkpoint - last).unwrap();
+                last = *checkpoint;
+                assert_eq!(
+                    sim.state_hash(),
+                    expected[index].0,
+                    "state hash mismatch at tick {checkpoint} for workers={workers} chunk={chunk_size}"
+                );
+                assert_eq!(
+                    *sim.counters(),
+                    expected[index].1,
+                    "counter mismatch at tick {checkpoint} for workers={workers} chunk={chunk_size}"
+                );
+            }
+            assert!(sim.audit().balanced);
+        }
+    }
+
+    // Repeated execution with the same parallel plan is deterministic.
+    let mut first = Simulation::from_asm(config.clone(), G0_ASM).unwrap();
+    first
+        .set_execution_runtime(ExecutionRuntime::new(8, 7).unwrap())
+        .unwrap();
+    let mut second = Simulation::from_asm(config, G0_ASM).unwrap();
+    second
+        .set_execution_runtime(ExecutionRuntime::new(8, 7).unwrap())
+        .unwrap();
+    first.run_ticks(60).unwrap();
+    second.run_ticks(60).unwrap();
+    assert_eq!(first.state_hash(), second.state_hash());
+    assert_eq!(first.counters(), second.counters());
+}
+
+#[test]
+fn parallel_vm_chunk_size_256_engages_multiple_chunks_deterministically() {
+    let config = parallel_evolving_config(300, 192, 700);
+    let mut reference = Simulation::from_asm(config.clone(), G0_ASM).unwrap();
+    reference.run_ticks(6).unwrap();
+    let expected = reference.state_hash();
+    assert!(reference.cells().len() >= 300);
+    for workers in [1u32, 2, 4, 8] {
+        for chunk_size in [1u32, 7, 64, 256] {
+            let mut sim = Simulation::from_asm(config.clone(), G0_ASM).unwrap();
+            sim.set_execution_runtime(ExecutionRuntime::new(workers, chunk_size).unwrap())
+                .unwrap();
+            sim.run_ticks(6).unwrap();
+            assert_eq!(
+                sim.state_hash(),
+                expected,
+                "hash mismatch workers={workers} chunk={chunk_size}"
+            );
+            assert_eq!(sim.counters(), reference.counters());
+            assert!(sim.audit().balanced);
+        }
+    }
+}
+
+fn reference_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs {
+    use vitagene_genome::{Channel, ScanChannel};
+    let pos = cell.position;
+    let mut inputs = SenseInputs::new();
+    let local_n = world.sample_field(FieldChannel::Nutrients, pos);
+    let local_light = world.sample_field(FieldChannel::Light, pos);
+    let local_temp = world.sample_field(FieldChannel::Temperature, pos);
+    let local_o2 = world.sample_field(FieldChannel::Oxygen, pos);
+    let local_tox = world.sample_field(FieldChannel::Toxins, pos);
+    let local_signal = world.sample_field(FieldChannel::Signal, pos);
+    let energy_u_q16 =
+        (i64::from(cell.energy_raw.max(0)) * 256).clamp(0, i64::from(i32::MAX)) as i32;
+    inputs.set_channel(Channel::Nutrients, local_n.raw());
+    inputs.set_channel(Channel::Energy, energy_u_q16);
+    inputs.set_channel(Channel::Light, local_light.raw());
+    inputs.set_channel(Channel::Temperature, local_temp.raw());
+    inputs.set_channel(Channel::Oxygen, local_o2.raw());
+    inputs.set_channel(Channel::Toxins, local_tox.raw());
+    inputs.set_channel(Channel::Biomass, cell.b_raw);
+    inputs.set_channel(Channel::Water, 0);
+    inputs.set_channel(Channel::Integrity, cell.membrane_integrity_raw);
+    let age_q16 =
+        (cell.age_at(tick).min((i32::MAX as u64) / 65_536) as i64).saturating_mul(65_536) as i32;
+    inputs.set_channel(Channel::Age, age_q16);
+    let query_radius = cell.radius.max(Fx::ZERO).saturating_mul_int(3);
+    let neighbors = world
+        .query_radius(pos, query_radius)
+        .into_iter()
+        .filter(|id| *id != cell.id)
+        .count()
+        .min(32_767);
+    let neighbors_q16 = (neighbors as i64 * 65_536) as i32;
+    inputs.set_channel(Channel::Neighbors, neighbors_q16);
+    inputs.set_channel(Channel::Signal, local_signal.raw());
+    inputs.set_channel(Channel::Pheromone, local_signal.raw());
+    inputs.set_channel(Channel::Damage, cell.damage_raw);
+    inputs.set_channel(Channel::Waste, cell.d_raw);
+    inputs.set_channel(Channel::Kin, 0);
+    let step = world.cell_size();
+    let grad = |channel: FieldChannel| -> i32 {
+        let plus = world.sample_field(channel, Vec2::new(pos.x.saturating_add(step), pos.y));
+        let minus = world.sample_field(channel, Vec2::new(pos.x.saturating_sub(step), pos.y));
+        plus.raw().saturating_sub(minus.raw())
+    };
+    inputs.set_gradient(Channel::Nutrients, grad(FieldChannel::Nutrients));
+    inputs.set_gradient(Channel::Light, grad(FieldChannel::Light));
+    inputs.set_gradient(Channel::Temperature, grad(FieldChannel::Temperature));
+    inputs.set_gradient(Channel::Oxygen, grad(FieldChannel::Oxygen));
+    inputs.set_gradient(Channel::Toxins, grad(FieldChannel::Toxins));
+    inputs.set_gradient(Channel::Signal, grad(FieldChannel::Signal));
+    inputs.set_gradient(Channel::Pheromone, grad(FieldChannel::Signal));
+    inputs.set_scan(ScanChannel::Neighbors, neighbors_q16);
+    inputs.set_scan(ScanChannel::Food, local_n.raw());
+    inputs.set_scan(ScanChannel::Danger, local_tox.raw());
+    inputs.set_scan(ScanChannel::Signal, local_signal.raw());
+    for slot in 0..16 {
+        inputs.set_received_signal(slot, local_signal.raw());
+    }
+    inputs
+}
+
+#[test]
+fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
+    use vitagene_world::Boundary;
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        let world_config = WorldConfig {
+            width_cells: 24,
+            height_cells: 20,
+            cell_size: Fx::ONE,
+            chunk_size: 8,
+            boundary,
+            spatial_cell_size: Fx::ONE,
+        };
+        let mut world = World::new(world_config).unwrap();
+        for channel in FieldChannel::ALL {
+            for y in 0..20u32 {
+                for x in 0..24u32 {
+                    let raw = ((x as i32 * 17 + y as i32 * 31 + channel.index() as i32 * 101)
+                        % 4096)
+                        - 2048;
+                    world.set_field(channel, x, y, Fx::from_raw(raw));
+                }
+            }
+        }
+        let mut cell = Cell::new(
+            CellId(7),
+            GenomeId(1),
+            Vec2::new(Fx::from_raw(11_111), Fx::from_raw(93_211)),
+            Tick::ZERO,
+            0,
+            &CellConfig::default(),
+        );
+        cell.energy_raw = 1234;
+        cell.damage_raw = 33;
+        cell.d_raw = 4;
+        for index in 1..=25u64 {
+            let id = CellId(index + 100);
+            let pos = Vec2::new(
+                Fx::from_raw(((index as i32 * 7333) % 1_560_000) + 1000),
+                Fx::from_raw(((index as i32 * 12113) % 1_300_000) + 1000),
+            );
+            world.insert_cell(id, pos).unwrap();
+        }
+        world.insert_cell(cell.id, cell.position).unwrap();
+        let optimized = build_sense_inputs(&world, &cell, Tick(12));
+        let reference = reference_sense_inputs(&world, &cell, Tick(12));
+        assert_eq!(optimized, reference, "boundary={boundary:?}");
+    }
+}
+
+#[test]
+fn accelerated_division_placement_matches_linear_reference() {
+    use crate::sim::{BodyIndex, plan_division_spawn_indexed};
+    use vitagene_morphogenesis::{MorphogenesisConfig, plan_division_spawn};
+    use vitagene_physics::PhysicsBody;
+    use vitagene_world::Boundary;
+
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        let world = World::new(WorldConfig {
+            width_cells: 32,
+            height_cells: 28,
+            cell_size: Fx::ONE,
+            chunk_size: 8,
+            boundary,
+            spatial_cell_size: Fx::ONE,
+        })
+        .unwrap();
+        let config = MorphogenesisConfig::default();
+        let mut bodies = Vec::new();
+        for index in 1..=48u64 {
+            let x = Fx::from_raw((index as i32 * 43_123) % (32 * 65_536));
+            let y = Fx::from_raw((index as i32 * 71_777) % (28 * 65_536));
+            let radius = Fx::from_raw(40_000 + (index as i32 % 5) * 7_000);
+            let body = PhysicsBody::new(CellId(index), Vec2::new(x, y), radius, Fx::ONE);
+            bodies.push(body);
+        }
+        bodies.sort_by_key(|body| body.id);
+        let mut spatial_world = world.clone();
+        for body in &bodies {
+            spatial_world.insert_cell(body.id, body.pos).unwrap();
+        }
+        let max_radius = bodies.iter().map(|body| body.radius).max().unwrap();
+        let body_index = BodyIndex::build(&bodies);
+        for parent in &bodies {
+            for (parent_after, daughter) in [
+                (Fx::from_raw(35_000), Fx::from_raw(25_000)),
+                (Fx::from_raw(40_000), Fx::from_raw(55_000)),
+            ] {
+                let linear = plan_division_spawn(
+                    &spatial_world,
+                    &bodies,
+                    parent.id,
+                    parent_after,
+                    daughter,
+                    None,
+                    &config,
+                )
+                .unwrap();
+                let indexed = plan_division_spawn_indexed(
+                    &spatial_world,
+                    &bodies,
+                    &body_index,
+                    parent.id,
+                    parent_after,
+                    daughter,
+                    &config,
+                    max_radius,
+                )
+                .unwrap();
+                assert_eq!(
+                    indexed, linear,
+                    "placement mismatch boundary={boundary:?} parent={:?}",
+                    parent.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn spatial_count_and_any_match_query_radius_across_boundaries() {
+    use vitagene_world::Boundary;
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        let world_config = WorldConfig {
+            width_cells: 20,
+            height_cells: 16,
+            cell_size: Fx::ONE,
+            chunk_size: 8,
+            boundary,
+            spatial_cell_size: Fx::ONE,
+        };
+        let mut world = World::new(world_config).unwrap();
+        for index in 1..=64u64 {
+            let x = Fx::from_raw(((index as i32 * 19_999) % (20 * 65_536)).clamp(0, 20 * 65_536));
+            let y = Fx::from_raw(((index as i32 * 31_337) % (16 * 65_536)).clamp(0, 16 * 65_536));
+            world.insert_cell(CellId(index), Vec2::new(x, y)).unwrap();
+        }
+        for probe in 0..32u64 {
+            let center = Vec2::new(
+                Fx::from_raw((probe as i32 * 27_777) % (20 * 65_536)),
+                Fx::from_raw((probe as i32 * 17_111) % (16 * 65_536)),
+            );
+            for radius_raw in [0i32, 1, 30_000, 90_000, 300_000, 2_000_000] {
+                let radius = Fx::from_raw(radius_raw);
+                let hits = world.query_radius(center, radius);
+                let exclude = if probe % 2 == 0 {
+                    Some(CellId((probe % 64) + 1))
+                } else {
+                    None
+                };
+                let expected_count = hits.iter().filter(|id| Some(**id) != exclude).count();
+                assert_eq!(
+                    world.count_cells_within_radius_excluding(
+                        center,
+                        radius,
+                        exclude.unwrap_or(CellId(u64::MAX))
+                    ),
+                    expected_count,
+                    "count mismatch boundary={boundary:?} probe={probe} radius={radius_raw}"
+                );
+                let target = hits.first().copied();
+                let any = world
+                    .any_cell_within_radius(center, radius, exclude, |id, _| Some(id) == target);
+                assert_eq!(
+                    any,
+                    target.is_some_and(|target| Some(target) != exclude),
+                    "any mismatch boundary={boundary:?} probe={probe} radius={radius_raw}"
+                );
+            }
+        }
+    }
 }

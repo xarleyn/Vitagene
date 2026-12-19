@@ -40,17 +40,22 @@
 ```sh
 vitagene-bench list
 vitagene-bench run --benchmark-id P10K [--seed 42] [--ticks 300] [--warmup-ticks 60]
-                   [--repeat-index 1] [--notes TEXT] [--out report.json]
+                   [--repeat-index 1] [--workers 1] [--notes TEXT] [--out report.json]
                    [--deterministic-out det.json] [--environment-json env.json]
 vitagene-bench suite --out-dir DIR [--benchmarks P1K,P10K,E10K] [--seeds 42]
-                     [--repeats 5] [--ticks N] [--warmup-ticks N] [--notes TEXT]
+                     [--repeats 5] [--ticks N] [--warmup-ticks N] [--workers 1]
+                     [--notes TEXT]
 ```
 
-`--workers` принимает только `1`: параллельный бэкенд не реализован
-(VIT-57/VIT-32), отчёт честно пишет `workers=1`, `parallel_backend=false`.
+`--workers` принимает `1`, `2`, `4` или `8`. При `workers>1` VM-фаза идёт
+батчами по 64 клетки на scoped OS-потоках (`std::thread::scope`) с
+каноническим слиянием по `CellId`; рантайм-план не входит в `state_hash`,
+`SimConfig`, checkpoint или replay. Отчёт пишет фактические `workers`,
+`parallel_backend` и `checks.determinism.workers_hashes` для своего плана.
 `run` без `--out` печатает JSON в stdout; с `--out` пишет файл. `suite` пишет
-`<ID>-seed<seed>-w1-r<n>.json` и `<ID>-seed<seed>-w1-aggregate.json`, а также
-передаёт дочерним процессам единожды снятое окружение через
+`<ID>-seed<seed>-w<workers>-r<n>.json` и
+`<ID>-seed<seed>-w<workers>-aggregate.json`, а также передаёт дочерним
+процессам единожды снятое окружение через
 `VITAGENE_BENCH_ENVIRONMENT_JSON` (чтобы не опрашивать PowerShell 5N раз).
 
 ## Профили
@@ -63,9 +68,11 @@ vitagene-bench suite --out-dir DIR [--benchmarks P1K,P10K,E10K] [--seeds 42]
 
 `E10K` — короткий throughput-срез через первое деление (10 000→20 000,
 `births=10 000`, `mutations=2 261` в измеряемом окне), а не биологический
-прогон; полный 300-тиковый gate §6.1 остаётся за VIT-57. Мир 448×448 со
-spacing 4.0 выбран потому, что на 224×224/spacing 2.2 деления отклоняются
-`NoSpace` и популяция не растёт.
+прогон. Мир 448×448 со spacing 4.0 выбран потому, что на 224×224/spacing 2.2
+деления отклоняются `NoSpace` и популяция не растёт. Расширенное окно
+`--ticks 300 --warmup-ticks 60` также измерялось в VIT-57 (см. ниже): оно
+упирается в повторные `NoSpace`-попытки деления ~19k `ReadyToDivide` клеток и
+пока не проходит порог 60 тик/с, поэтому не объявляется полным gate.
 
 ## Семантика JSON-отчёта
 
@@ -115,17 +122,57 @@ cargo build --release -p vitagene-bench
 cargo check -p vitagene-bench --features gpu --benches
 ```
 
+## VIT-57: 10k evolving gate (2026-12-19)
+
+Сборка release, Rust 1.100.1. Обе версии измеряли на одном компьютере,
+один seed 42, один и тот же `E10K` (448×448, 10k G0-фототрофов, мутации
+250 000 ppm, warmup 60 + measured 60), 5 независимых процессов на точку;
+«до» — чистый HEAD-архив `81b82cb` без правок VIT-57.
+
+| Метрика (E10K, workers=1) | До (HEAD-архив) | После (VIT-57) |
+| --- | ---: | ---: |
+| ticks/s, медиана 5 прогонов | 8.61 (7.60–8.89) | **106.28** (94.71–107.88) |
+| p50 / p95 / p99 / max тика, мс | 27.0 / 107.2 / 5908.6 / 5908.6 | 6.16 / 30.95 / 34.02 / 34.02 |
+| state_hash (tick 120) | `9fbbffca…05444` | `9fbbffca…05444` (совпадает) |
+| пик RSS, МиБ | 79.7 | 71.0 |
+
+`P10K` (warmup 60 + measured 300): 61.34 → **208.78** ticks/s, state_hash
+`33f7ddb6…74aba` совпадает. `E10K` workers 2/4/8 (по одному прогону):
+103.87 / 101.02 / 113.23 ticks/s, state_hash побайтово тот же. Расширенное
+окно `E10K --ticks 300 --warmup-ticks 60` (workers=1): **~50 ticks/s**
+(p50 8.65 мс, p95 46.6 мс) из-за ~19k повторных `NoSpace`-попыток деления на
+каждый evolution-тик; это оставшееся ограничение, не gate.
+
+Команды воспроизведения:
+
+```sh
+cargo build --release -p vitagene-bench
+target/release/vitagene-bench run --benchmark-id E10K --seed 42 \
+  --ticks 60 --warmup-ticks 60 --workers 1 --out e10k.json
+target/release/vitagene-bench run --benchmark-id E10K --seed 42 \
+  --ticks 60 --warmup-ticks 60 --workers 8 --out e10k-w8.json
+target/release/vitagene-bench run --benchmark-id P10K --seed 42 \
+  --ticks 300 --warmup-ticks 60 --workers 1 --out p10k.json
+```
+
 ## Ограничения
 
-- Baseline фиксирует однопоточное состояние до VIT-57 (dense SoA/batch GeneVM/
-  Rayon); `workers=2/4/8` отклоняется.
+- Baseline `benchmarks/REPORT.md` фиксирует состояние до VIT-57;
+  текущий backend поддерживает `workers=1/2/4/8` (параллельна только
+  chunked VM-фаза; физика/метаболизм/эволюция пока последовательны).
+- Плотные SoA-арены для `CellStore`/`vm_states` не внедрялись: оптимизации
+  VIT-57 включают batch-VM со скалярным отчётом и переиспользованием буферов,
+  парную физику с плотными CSR-бакетами, коарс-индекс для radius-запросов,
+  без-аллокационный compact metabolism, пространственно-ускорённое
+  планирование делений и детерминированную параллельную VM-фазу.
 - `golden_match`, `dto_byte_equal`, `checkpoint_byte_equal` — `null`: golden
   реестр и DTO/checkpoint сравнение не входят в VIT-75.
 - `ruleset_hash` — `null`: публичного поля с правилами мира в scheduler нет;
   идентичность сборки фиксируется `engine_build`, `isa_version`,
   `state_hash_algorithm`, `cargo_lock_blake3` и `git_commit` в notes.
 - Per-phase таймеры, capture pause/очередь сохранений, реальные snapshot-размеры
-  и GPU-матрица появятся вместе с VIT-57/VIT-23/VIT-28.
+  и GPU-матрица остаются за VIT-23/VIT-28; расширенный 300-тиковый evolving
+  gate упирается в повторные `NoSpace`-деления (см. выше).
 - `serde_json` без feature `float_roundtrip` может округлять тайминговые `f64`
   на 1 ULP при повторном чтении отчёта; детерминированные поля целочисленные
   или хеши и не затрагиваются.

@@ -22,7 +22,7 @@ RUN OPTIONS:
   --ticks <u64>              measured ticks (default: profile default)
   --warmup-ticks <u64>       warmup ticks excluded from timing (default: profile default)
   --repeat-index <u32>       repeat index recorded in the report (default 1)
-  --workers <u32>            execution workers (only 1 is implemented; default 1)
+  --workers <u32>            execution workers: 1, 2, 4 or 8 (default 1)
   --notes <text>             background load notes stored in environment
   --environment-json <path>  reuse pre-probed environment JSON
   --run-id <id>              override generated run_id (deterministic tests)
@@ -36,6 +36,7 @@ SUITE OPTIONS:
   --repeats <u32>            independent child-process repeats (default 5)
   --ticks <u64>              override measured ticks for all profiles
   --warmup-ticks <u64>       override warmup ticks for all profiles
+  --workers <u32>            execution workers: 1, 2, 4 or 8 (default 1)
   --notes <text>             background load notes stored in environment
 
 EXIT CODES: 0 success, 2 argument/IO/run error.
@@ -72,6 +73,7 @@ struct SuiteArgs {
     repeats: u32,
     ticks: Option<u64>,
     warmup_ticks: Option<u64>,
+    workers: u32,
     notes: String,
 }
 
@@ -156,9 +158,9 @@ fn parse_run_args<I: Iterator<Item = String>>(mut iter: I) -> Result<RunArgs, St
             "unknown benchmark id `{benchmark_id}` (expected P1K, P10K, E10K)"
         ));
     }
-    if args.workers != 1 {
+    if !matches!(args.workers, 1 | 2 | 4 | 8) {
         return Err(format!(
-            "--workers {} is not supported: parallel backend is not implemented (VIT-57/VIT-32)",
+            "--workers {} is not supported (expected 1, 2, 4 or 8)",
             args.workers
         ));
     }
@@ -179,6 +181,7 @@ fn parse_suite_args<I: Iterator<Item = String>>(mut iter: I) -> Result<SuiteArgs
     let mut repeats = DEFAULT_REPEATS;
     let mut ticks = None;
     let mut warmup_ticks = None;
+    let mut workers = 1u32;
     let mut notes = String::new();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -223,6 +226,9 @@ fn parse_suite_args<I: Iterator<Item = String>>(mut iter: I) -> Result<SuiteArgs
                     "--warmup-ticks",
                 )?)
             }
+            "--workers" => {
+                workers = parse_u32(&require_value(&mut iter, "--workers")?, "--workers")?
+            }
             "--notes" => notes = require_value(&mut iter, "--notes")?,
             "--help" | "-h" => return Err("help requested".to_owned()),
             other => return Err(format!("unknown suite argument `{other}`")),
@@ -232,6 +238,11 @@ fn parse_suite_args<I: Iterator<Item = String>>(mut iter: I) -> Result<SuiteArgs
     if repeats == 0 {
         return Err("--repeats must be positive".to_owned());
     }
+    if !matches!(workers, 1 | 2 | 4 | 8) {
+        return Err(format!(
+            "--workers {workers} is not supported (expected 1, 2, 4 or 8)"
+        ));
+    }
     Ok(SuiteArgs {
         out_dir,
         benchmarks,
@@ -239,6 +250,7 @@ fn parse_suite_args<I: Iterator<Item = String>>(mut iter: I) -> Result<SuiteArgs
         repeats,
         ticks,
         warmup_ticks,
+        workers,
         notes,
     })
 }
@@ -274,6 +286,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         options.warmup_ticks = warmup;
     }
     options.repeat_index = args.repeat_index;
+    options.workers = args.workers;
     options.notes = args.notes;
     options.run_id = args.run_id;
     options.environment_override = if let Some(path) = args.environment_json.as_deref() {
@@ -322,6 +335,7 @@ fn execute_suite(args: SuiteArgs) -> Result<(), String> {
         notes: args.notes,
         ticks_override: args.ticks,
         warmup_ticks_override: args.warmup_ticks,
+        workers: args.workers,
     };
     let summaries = run_suite(&options)?;
     for summary in &summaries {
@@ -330,10 +344,11 @@ fn execute_suite(args: SuiteArgs) -> Result<(), String> {
             .map(|v| format!("{v:.2}"))
             .unwrap_or_else(|| "n/a".to_owned());
         println!(
-            "{} seed={} repeats={} median_ticks_per_sec={} status={} state_hash={} aggregate={}",
+            "{} seed={} repeats={} workers={} median_ticks_per_sec={} status={} state_hash={} aggregate={}",
             summary.benchmark_id,
             summary.seed,
             summary.repeats,
+            summary.workers,
             median,
             summary.status,
             summary.state_hash,
@@ -464,7 +479,8 @@ mod tests {
 
         assert!(parse_args(args(&["run"])).is_err());
         assert!(parse_args(args(&["run", "--benchmark-id", "NOPE"])).is_err());
-        assert!(parse_args(args(&["run", "--benchmark-id", "P1K", "--workers", "4"])).is_err());
+        assert!(parse_args(args(&["run", "--benchmark-id", "P1K", "--workers", "4"])).is_ok());
+        assert!(parse_args(args(&["run", "--benchmark-id", "P1K", "--workers", "3"])).is_err());
         assert!(parse_args(args(&["suite"])).is_err());
         assert!(
             parse_args(args(&[

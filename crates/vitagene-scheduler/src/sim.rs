@@ -87,9 +87,7 @@ use vitagene_analytics::{
     CellObservation, FieldTotal, MetricsTimeSeries, PopulationMetrics, PopulationSample,
 };
 use vitagene_cell::units::{Q_RAW, U_RAW};
-use vitagene_cell::{
-    Cell, CellConfig, CellStore, DeathCause, DeathOutcome, MaintenanceOutcome, ReplicationAdvance,
-};
+use vitagene_cell::{Cell, CellConfig, CellStore, DeathCause, DeathOutcome, ReplicationAdvance};
 use vitagene_chemistry::{Chemistry, StepReport};
 use vitagene_core::{
     BondId, CellId, Fx, GenomeId, OrganismId, Pcg32, STREAM_MUTATION, STREAM_SIMULATION, Tick, Vec2,
@@ -99,12 +97,12 @@ use vitagene_genevm::{ActionIntent, CellActions, GeneVm, SenseInputs, VmState};
 use vitagene_genome::{Channel, Genome, GenomeStore, ScanChannel, assemble};
 use vitagene_lineage::{LineageGraph, LineageId, MutationKind as LineageMutationKind};
 use vitagene_metabolism::{
-    MetabolicEffect, ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent,
+    ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent_compact,
 };
 use vitagene_morphogenesis::{
-    AttachRequest, CellBalance, ComponentTracker, DivisionPlacement, bond_upkeep_due,
-    charge_bond_upkeep, detach_pair, division_direction, plan_division_spawn,
-    resolve_attach_requests, spawn_daughter_body,
+    AttachRequest, CellBalance, ComponentTracker, DivisionPlacement, MorphogenesisConfig,
+    MorphogenesisError, bond_upkeep_due, charge_bond_upkeep, default_replication_direction,
+    detach_pair, division_direction, resolve_attach_requests, spawn_daughter_body,
 };
 use vitagene_physics::{
     BondStore, PhysicsBody, PhysicsConfig, mass_for_components, radius_from_components,
@@ -124,6 +122,7 @@ use crate::capture::{
 use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
+use crate::runtime::ExecutionRuntime;
 use vitagene_protocol::sim_v2_queries::SimV2PromoterReason;
 
 /// Lineage tag assigned to the founder lineage (all descendants of the
@@ -134,6 +133,122 @@ pub const FOUNDER_LINEAGE_ID: LineageId = LineageId(1);
 /// ticks. Bounds memory under multi-intent genomes; excess intents are dropped
 /// and counted as metabolic rejections.
 pub const PENDING_METABOLIC_LIMIT: usize = 64;
+
+/// Dense `CellId -> body index` lookup used by evolution-phase division checks
+/// while ids are reasonably compact; falls back to binary search otherwise.
+pub(crate) struct BodyIndex {
+    dense: Option<Vec<u32>>,
+}
+
+impl BodyIndex {
+    pub(crate) fn build(bodies: &[PhysicsBody]) -> Self {
+        let Some(max_id) = bodies.iter().map(|body| body.id.raw()).max() else {
+            return Self { dense: None };
+        };
+        let limit = (bodies.len() as u64).saturating_mul(8).saturating_add(256);
+        if max_id > limit || max_id > u32::MAX as u64 {
+            return Self { dense: None };
+        }
+        let mut dense = vec![0u32; max_id as usize + 1];
+        for (index, body) in bodies.iter().enumerate() {
+            let slot = body.id.raw() as usize;
+            if slot < dense.len() {
+                dense[slot] = u32::try_from(index + 1).unwrap_or(0);
+            }
+        }
+        Self { dense: Some(dense) }
+    }
+
+    fn get<'a>(&self, bodies: &'a [PhysicsBody], id: CellId) -> Option<&'a PhysicsBody> {
+        if let Some(dense) = &self.dense
+            && let Ok(slot) = usize::try_from(id.raw())
+            && let Some(&encoded) = dense.get(slot)
+            && encoded != 0
+        {
+            return bodies.get(encoded as usize - 1);
+        }
+        // Newly appended children (after index construction) and sparse ids
+        // fall back to binary search over the current sorted body slice.
+        bodies
+            .binary_search_by_key(&id, |body| body.id)
+            .ok()
+            .map(|index| &bodies[index])
+    }
+}
+
+/// One canonical chunk of cells assigned to a VM worker thread.
+struct VmChunkTask<'a> {
+    index: usize,
+    cells: &'a [&'a Cell],
+    states: &'a mut [VmState],
+}
+
+/// Scalar per-cell outcome produced by a VM worker.
+struct VmLaneOut {
+    executed_instructions: u32,
+    faults: u32,
+    fuel_after: i32,
+    action_count: u32,
+}
+
+/// Deterministic output of one VM work chunk, merged in `chunk_index` order.
+struct VmChunkOutput {
+    chunk_index: usize,
+    lanes: Vec<VmLaneOut>,
+    actions: Vec<ActionIntent>,
+}
+
+/// Runs independent GeneVM lanes for one worker. Reads immutable world,
+/// genome and cell snapshots only and writes into its disjoint state/result
+/// slices; no shared mutable state or RNG is touched.
+fn run_vm_chunk_tasks(
+    tasks: Vec<VmChunkTask<'_>>,
+    world: &World,
+    genomes: &GenomeStore,
+    vm_config: &vitagene_genevm::VmConfig,
+    tick: Tick,
+) -> Vec<VmChunkOutput> {
+    let mut vm = GeneVm::with_fuel(vm_config.clone(), 0);
+    let mut actions = CellActions::with_limit(vm_config.max_actions_per_tick);
+    let mut outputs = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let VmChunkTask {
+            index,
+            cells,
+            states,
+        } = task;
+        let mut lanes = Vec::with_capacity(cells.len());
+        let mut chunk_actions = Vec::new();
+        for (lane, cell) in cells.iter().enumerate() {
+            let genome = genomes
+                .get(cell.genome)
+                .expect("genome presence prechecked before parallel VM phase");
+            let energy_before = cell.energy_raw.max(0);
+            let inputs = build_sense_inputs(world, cell, tick);
+            let state_slot = &mut states[lane];
+            std::mem::swap(&mut vm.state, state_slot);
+            vm.state.fuel = energy_before;
+            vm.clear_trace();
+            let report = vm.run_tick_summary(genome, &inputs, &mut actions);
+            let fuel_after = vm.state.fuel.max(0);
+            std::mem::swap(&mut vm.state, state_slot);
+            let action_count = u32::try_from(actions.as_slice().len()).unwrap_or(u32::MAX);
+            chunk_actions.extend_from_slice(actions.as_slice());
+            lanes.push(VmLaneOut {
+                executed_instructions: report.executed_instructions,
+                faults: report.faults,
+                fuel_after,
+                action_count,
+            });
+        }
+        outputs.push(VmChunkOutput {
+            chunk_index: index,
+            lanes,
+            actions: chunk_actions,
+        });
+    }
+    outputs
+}
 
 /// Staged horizontal gene transfer acquired by a successful `EXCHANGE` and
 /// waiting for the recipient's next `INTEGRATE`.
@@ -230,12 +345,22 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
 
-    let local_n = world.sample_field(FieldChannel::Nutrients, pos);
-    let local_light = world.sample_field(FieldChannel::Light, pos);
-    let local_temp = world.sample_field(FieldChannel::Temperature, pos);
-    let local_o2 = world.sample_field(FieldChannel::Oxygen, pos);
-    let local_tox = world.sample_field(FieldChannel::Toxins, pos);
-    let local_signal = world.sample_field(FieldChannel::Signal, pos);
+    const SENSE_FIELDS: [FieldChannel; 6] = [
+        FieldChannel::Nutrients,
+        FieldChannel::Light,
+        FieldChannel::Temperature,
+        FieldChannel::Oxygen,
+        FieldChannel::Toxins,
+        FieldChannel::Signal,
+    ];
+    let mut local = [0i32; 6];
+    world.sample_fields_selected_raw(pos, &SENSE_FIELDS, &mut local);
+    let local_n = Fx::from_raw(local[0]);
+    let local_light = Fx::from_raw(local[1]);
+    let local_temp = Fx::from_raw(local[2]);
+    let local_o2 = Fx::from_raw(local[3]);
+    let local_tox = Fx::from_raw(local[4]);
+    let local_signal = Fx::from_raw(local[5]);
 
     let energy_u_q16 =
         (i64::from(cell.energy_raw.max(0)) * 256).clamp(0, i64::from(i32::MAX)) as i32;
@@ -253,10 +378,7 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
     inputs.set_channel(Channel::Age, age_q16);
     let query_radius = cell.radius.max(Fx::ZERO).saturating_mul_int(3);
     let neighbors = world
-        .query_radius(pos, query_radius)
-        .into_iter()
-        .filter(|id| *id != cell.id)
-        .count()
+        .count_cells_within_radius_excluding(pos, query_radius, cell.id)
         .min(32_767);
     let neighbors_q16 = (neighbors as i64 * 65_536) as i32;
     inputs.set_channel(Channel::Neighbors, neighbors_q16);
@@ -266,34 +388,24 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
     inputs.set_channel(Channel::Waste, cell.d_raw);
     inputs.set_channel(Channel::Kin, 0);
 
-    inputs.set_gradient(
-        Channel::Nutrients,
-        field_gradient_raw(world, FieldChannel::Nutrients, pos),
-    );
-    inputs.set_gradient(
-        Channel::Light,
-        field_gradient_raw(world, FieldChannel::Light, pos),
-    );
-    inputs.set_gradient(
-        Channel::Temperature,
-        field_gradient_raw(world, FieldChannel::Temperature, pos),
-    );
-    inputs.set_gradient(
-        Channel::Oxygen,
-        field_gradient_raw(world, FieldChannel::Oxygen, pos),
-    );
-    inputs.set_gradient(
-        Channel::Toxins,
-        field_gradient_raw(world, FieldChannel::Toxins, pos),
-    );
-    inputs.set_gradient(
-        Channel::Signal,
-        field_gradient_raw(world, FieldChannel::Signal, pos),
-    );
-    inputs.set_gradient(
-        Channel::Pheromone,
-        field_gradient_raw(world, FieldChannel::Signal, pos),
-    );
+    // Gradients share the plus/minus coordinate computation across channels;
+    // per-channel differences are identical to calling `sample_field` twice.
+    let step = world.cell_size();
+    let plus_pos = Vec2::new(pos.x.saturating_add(step), pos.y);
+    let minus_pos = Vec2::new(pos.x.saturating_sub(step), pos.y);
+    let mut plus = [0i32; 6];
+    let mut minus = [0i32; 6];
+    world.sample_fields_selected_raw(plus_pos, &SENSE_FIELDS, &mut plus);
+    world.sample_fields_selected_raw(minus_pos, &SENSE_FIELDS, &mut minus);
+    let gradient = |slot: usize| -> i32 { plus[slot].saturating_sub(minus[slot]) };
+    inputs.set_gradient(Channel::Nutrients, gradient(0));
+    inputs.set_gradient(Channel::Light, gradient(1));
+    inputs.set_gradient(Channel::Temperature, gradient(2));
+    inputs.set_gradient(Channel::Oxygen, gradient(3));
+    inputs.set_gradient(Channel::Toxins, gradient(4));
+    let signal_gradient = gradient(5);
+    inputs.set_gradient(Channel::Signal, signal_gradient);
+    inputs.set_gradient(Channel::Pheromone, signal_gradient);
 
     inputs.set_scan(ScanChannel::Neighbors, neighbors_q16);
     inputs.set_scan(ScanChannel::Food, local_n.raw());
@@ -306,13 +418,6 @@ pub fn build_sense_inputs(world: &World, cell: &Cell, tick: Tick) -> SenseInputs
         inputs.set_received_signal(slot, signal_raw);
     }
     inputs
-}
-
-fn field_gradient_raw(world: &World, channel: FieldChannel, pos: Vec2) -> i32 {
-    let step = world.cell_size();
-    let plus = world.sample_field(channel, Vec2::new(pos.x.saturating_add(step), pos.y));
-    let minus = world.sample_field(channel, Vec2::new(pos.x.saturating_sub(step), pos.y));
-    plus.raw().saturating_sub(minus.raw())
 }
 
 struct Totals {
@@ -408,6 +513,9 @@ pub struct Simulation {
     pub(crate) last_chemistry_report: Option<StepReport>,
     pub(crate) capture_plan: TickCapturePlan,
     pub(crate) tick_capture: TickCapture,
+    /// Ephemeral execution plan (not authoritative state, never hashed or
+    /// persisted in snapshots).
+    pub(crate) runtime: ExecutionRuntime,
 }
 
 impl std::fmt::Debug for Simulation {
@@ -493,6 +601,7 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            runtime: ExecutionRuntime::default(),
         };
         let mut sim = sim;
         sim.initialize_fields()?;
@@ -755,6 +864,12 @@ impl Simulation {
     }
 
     fn vm_and_actions_phase(&mut self) -> Result<(), SimError> {
+        if self.capture_plan.instruction_cells.is_empty() {
+            if self.runtime.is_parallel() {
+                return self.vm_and_actions_phase_parallel();
+            }
+            return self.vm_and_actions_phase_fast();
+        }
         let tick = self.tick;
         let ids: Vec<CellId> = self.cells.ids().collect();
         let mut outgoing_metabolic: Vec<ActionEnvelope> = Vec::new();
@@ -768,26 +883,24 @@ impl Simulation {
                 continue;
             }
             let genome_id = cell.genome;
+            let energy_before = cell.energy_raw.max(0);
             let inputs = build_sense_inputs(&self.world, cell, tick);
             let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
                 .vm_slot
                 .take()
                 .ok_or(SimError::Invariant("VM scratch slot missing"))?;
-            let mut state = self
-                .vm_states
-                .remove(&id)
-                .unwrap_or_else(|| VmState::new(0));
-            let energy_before = self.cells.get(id).map(|c| c.energy_raw.max(0)).unwrap_or(0);
-            state.fuel = energy_before;
-            vm.state = state;
             vm.clear_trace();
-            let (executed_instructions, faults) = {
+            let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
+            std::mem::swap(&mut vm.state, state_slot);
+            vm.state.fuel = energy_before;
+            let (executed_instructions, faults, fuel_after) = {
                 let Some(genome) = self.genomes.get(genome_id) else {
+                    std::mem::swap(&mut vm.state, state_slot);
                     self.vm_slot = Some(vm);
                     return Err(SimError::MissingGenome(genome_id));
                 };
-                if capture_instructions {
+                let (executed, faults) = if capture_instructions {
                     // Only subscribed cells (and cells targeted by active
                     // breakpoints) run through single-instruction stepping so
                     // debugger capture can compute per-instruction deltas. The
@@ -834,14 +947,14 @@ impl Simulation {
                     }
                     (executed, faults)
                 } else {
-                    let report = vm.run_tick(genome, &inputs, &mut self.action_buf);
+                    let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
                     (report.executed_instructions, report.faults)
-                }
+                };
+                let fuel_after = vm.state.fuel.max(0);
+                std::mem::swap(&mut vm.state, state_slot);
+                (executed, faults, fuel_after)
             };
-            let fuel_after = vm.state.fuel.max(0);
-            let new_state = std::mem::replace(&mut vm.state, VmState::new(0));
             self.vm_slot = Some(vm);
-            self.vm_states.insert(id, new_state);
             if let Some(cell) = self.cells.get_mut(id) {
                 cell.energy_raw = fuel_after;
             }
@@ -884,6 +997,272 @@ impl Simulation {
                 self.counters.metabolic_rejected += 1;
             }
         }
+        order_action_envelopes(&mut resolved);
+        for envelope in &resolved {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+
+    /// Deterministic multi-threaded VM hot path without debugger capture.
+    ///
+    /// Each chunk of canonically ordered live cells computes sensory inputs
+    /// and executes its own GeneVM lanes against immutable world/genome/cell
+    /// snapshots on a worker thread. Results are merged sequentially in
+    /// canonical `CellId` order (chunk index, then lane order), so worker and
+    /// chunk counts cannot affect state, counters, action order or hash.
+    fn vm_and_actions_phase_parallel(&mut self) -> Result<(), SimError> {
+        let tick = self.tick;
+        let live_cells: Vec<&Cell> = self.cells.iter().filter(|cell| cell.is_alive()).collect();
+        if live_cells.is_empty() {
+            return Ok(());
+        }
+        for cell in &live_cells {
+            if !self.genomes.contains(cell.genome) {
+                return Err(SimError::MissingGenome(cell.genome));
+            }
+        }
+        let live_ids: Vec<CellId> = live_cells.iter().map(|cell| cell.id).collect();
+
+        // Extract VM states for live cells while preserving any extra entries
+        // for non-live cells untouched, matching the sequential path.
+        let old_states = std::mem::take(&mut self.vm_states);
+        let mut states: Vec<VmState> = Vec::with_capacity(live_ids.len());
+        let mut extras: Vec<(CellId, VmState)> = Vec::new();
+        let mut live_pos = 0usize;
+        for (id, state) in old_states {
+            while live_pos < live_ids.len() && live_ids[live_pos] < id {
+                states.push(VmState::new(0));
+                live_pos += 1;
+            }
+            if live_pos < live_ids.len() && live_ids[live_pos] == id {
+                states.push(state);
+                live_pos += 1;
+            } else {
+                extras.push((id, state));
+            }
+        }
+        while live_pos < live_ids.len() {
+            states.push(VmState::new(0));
+            live_pos += 1;
+        }
+
+        let chunk_size = self.runtime.chunk_size.max(1) as usize;
+        let workers = self.runtime.workers.max(1) as usize;
+        let chunk_count = live_ids.len().div_ceil(chunk_size);
+        let effective_workers = workers.min(chunk_count.max(1));
+        let mut buckets: Vec<Vec<VmChunkTask<'_>>> =
+            (0..effective_workers).map(|_| Vec::new()).collect();
+        {
+            let mut cell_chunks = live_cells.chunks(chunk_size);
+            let mut state_chunks = states.chunks_mut(chunk_size);
+            for chunk_index in 0..chunk_count {
+                let cells = cell_chunks.next().expect("cell chunk present");
+                let state_slice = state_chunks.next().expect("state chunk present");
+                buckets[chunk_index % effective_workers].push(VmChunkTask {
+                    index: chunk_index,
+                    cells,
+                    states: state_slice,
+                });
+            }
+        }
+
+        let world = &self.world;
+        let genomes = &self.genomes;
+        let vm_config = &self.config.vm;
+        let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
+            let mut handles = Vec::with_capacity(effective_workers);
+            for bucket in buckets {
+                handles
+                    .push(scope.spawn(move || {
+                        run_vm_chunk_tasks(bucket, world, genomes, vm_config, tick)
+                    }));
+            }
+            let mut all = Vec::new();
+            for handle in handles {
+                match handle.join() {
+                    Ok(mut chunk_outputs) => all.append(&mut chunk_outputs),
+                    Err(_) => return Err(SimError::Invariant("parallel VM worker panicked")),
+                }
+            }
+            Ok(all)
+        })?;
+        drop(live_cells);
+        outputs.sort_by_key(|output| output.chunk_index);
+
+        // Rebuild the VM-state map in canonical CellId order from extras and
+        // processed live states.
+        let mut merged: Vec<(CellId, VmState)> = Vec::with_capacity(live_ids.len() + extras.len());
+        let mut extras_iter = extras.into_iter().peekable();
+        for (id, state) in live_ids.iter().copied().zip(states) {
+            while let Some((extra_id, _)) = extras_iter.peek() {
+                if *extra_id < id {
+                    let (extra_id, extra_state) = extras_iter.next().expect("peeked extra");
+                    merged.push((extra_id, extra_state));
+                } else {
+                    break;
+                }
+            }
+            merged.push((id, state));
+        }
+        for (id, state) in extras_iter {
+            merged.push((id, state));
+        }
+        self.vm_states = merged.into_iter().collect();
+
+        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+        for output in outputs {
+            let base = output.chunk_index * chunk_size;
+            let mut action_cursor = 0usize;
+            for (local, lane) in output.lanes.iter().enumerate() {
+                let global_index = base + local;
+                let id = live_ids[global_index];
+                let energy_before = {
+                    let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
+                    let energy_before = cell.energy_raw.max(0);
+                    cell.energy_raw = lane.fuel_after;
+                    energy_before
+                };
+                let spent = i64::from(energy_before).saturating_sub(i64::from(lane.fuel_after));
+                if spent > 0 {
+                    self.heat_raw = self
+                        .heat_raw
+                        .checked_add(spent)
+                        .ok_or(SimError::Overflow("heat"))?;
+                    self.counters.vm_energy_spent_raw =
+                        self.counters.vm_energy_spent_raw.saturating_add(spent);
+                }
+                self.counters.vm_ticks += 1;
+                self.counters.vm_instructions = self
+                    .counters
+                    .vm_instructions
+                    .saturating_add(u64::from(lane.executed_instructions));
+                self.counters.vm_faults = self
+                    .counters
+                    .vm_faults
+                    .saturating_add(u64::from(lane.faults));
+
+                let count = lane.action_count as usize;
+                let action_slice = &output.actions[action_cursor..action_cursor + count];
+                action_cursor += count;
+                let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
+                for (ordinal, intent) in action_slice.iter().enumerate() {
+                    let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                    let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                    self.counters.action_envelopes =
+                        self.counters.action_envelopes.saturating_add(1);
+                    if is_metabolic_intent(intent) {
+                        let entry = match pending_entry {
+                            Some(ref mut existing) => &mut **existing,
+                            None => {
+                                let inserted =
+                                    self.pending_metabolic.entry(id).or_insert_with(|| {
+                                        Vec::with_capacity(PENDING_METABOLIC_LIMIT.min(12))
+                                    });
+                                pending_entry = Some(inserted);
+                                pending_entry.as_mut().expect("entry just inserted")
+                            }
+                        };
+                        if entry.len() < PENDING_METABOLIC_LIMIT {
+                            entry.push(envelope);
+                        } else {
+                            self.counters.metabolic_rejected += 1;
+                        }
+                    } else {
+                        resolved.push(envelope);
+                    }
+                }
+            }
+        }
+
+        order_action_envelopes(&mut resolved);
+        for envelope in &resolved {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+
+    /// Sequential VM hot path without debugger capture. Iterates the cell
+    /// store directly in canonical `CellId` order, avoiding per-cell map
+    /// lookups for cell fields and energy write-back.
+    fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
+        let tick = self.tick;
+        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+
+        for cell in self.cells.iter_mut() {
+            if !cell.is_alive() {
+                continue;
+            }
+            let id = cell.id;
+            let genome_id = cell.genome;
+            let energy_before = cell.energy_raw.max(0);
+            let inputs = build_sense_inputs(&self.world, cell, tick);
+            let mut vm = self
+                .vm_slot
+                .take()
+                .ok_or(SimError::Invariant("VM scratch slot missing"))?;
+            vm.clear_trace();
+            let (executed_instructions, faults, fuel_after) = {
+                let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
+                std::mem::swap(&mut vm.state, state_slot);
+                vm.state.fuel = energy_before;
+                let Some(genome) = self.genomes.get(genome_id) else {
+                    std::mem::swap(&mut vm.state, state_slot);
+                    self.vm_slot = Some(vm);
+                    return Err(SimError::MissingGenome(genome_id));
+                };
+                let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
+                let fuel_after = vm.state.fuel.max(0);
+                std::mem::swap(&mut vm.state, state_slot);
+                (report.executed_instructions, report.faults, fuel_after)
+            };
+            self.vm_slot = Some(vm);
+            cell.energy_raw = fuel_after;
+            let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
+            if spent > 0 {
+                self.heat_raw = self
+                    .heat_raw
+                    .checked_add(spent)
+                    .ok_or(SimError::Overflow("heat"))?;
+                self.counters.vm_energy_spent_raw =
+                    self.counters.vm_energy_spent_raw.saturating_add(spent);
+            }
+            self.counters.vm_ticks += 1;
+            self.counters.vm_instructions = self
+                .counters
+                .vm_instructions
+                .saturating_add(u64::from(executed_instructions));
+            self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
+
+            let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
+            for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
+                let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
+                if is_metabolic_intent(intent) {
+                    let entry = match pending_entry {
+                        Some(ref mut existing) => &mut **existing,
+                        None => {
+                            let inserted = self.pending_metabolic.entry(id).or_insert_with(|| {
+                                Vec::with_capacity(PENDING_METABOLIC_LIMIT.min(12))
+                            });
+                            pending_entry = Some(inserted);
+                            pending_entry.as_mut().expect("entry just inserted")
+                        }
+                    };
+                    if entry.len() < PENDING_METABOLIC_LIMIT {
+                        entry.push(envelope);
+                    } else {
+                        self.counters.metabolic_rejected += 1;
+                    }
+                } else {
+                    resolved.push(envelope);
+                }
+            }
+        }
+
         order_action_envelopes(&mut resolved);
         for envelope in &resolved {
             self.resolve_non_metabolic_envelope(envelope)?;
@@ -1755,23 +2134,63 @@ impl Simulation {
             self.apply_pending_metabolic()?;
         }
         let cell_cfg = self.config.cell.clone();
-        self.maintenance_and_sweep(&cell_cfg)?;
+        self.maintenance_paid_part(&cell_cfg)?;
+        self.sweep_unviable(&cell_cfg)?;
+        Ok(())
+    }
+
+    fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+        let cost = i64::from(cell_cfg.maintenance_cost_raw.max(0));
+        let mut paid_total: i64 = 0;
+        let mut deaths: Vec<(CellId, Vec2, GenomeId, [i64; MATTER_RESOURCE_COUNT], i64)> =
+            Vec::new();
+        for cell in self.cells.iter_mut() {
+            cell.advance_age(1);
+            if !cell.is_alive() {
+                continue;
+            }
+            if i64::from(cell.energy_raw) >= cost {
+                cell.energy_raw -= cost as i32;
+                paid_total = paid_total
+                    .checked_add(cost)
+                    .ok_or(SimError::Overflow("heat"))?;
+            } else {
+                let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell);
+                deaths.push((
+                    cell.id,
+                    cell.position,
+                    cell.genome,
+                    matter_snapshot,
+                    energy_snapshot,
+                ));
+            }
+        }
+        if paid_total > 0 {
+            self.heat_raw = self
+                .heat_raw
+                .checked_add(paid_total)
+                .ok_or(SimError::Overflow("heat"))?;
+            self.counters.maintenance_paid_raw = self
+                .counters
+                .maintenance_paid_raw
+                .saturating_add(paid_total);
+        }
+        for (id, pos, genome, matter_snapshot, energy_snapshot) in deaths {
+            let outcome = self.cells.kill_cell(id, DeathCause::MaintenanceUnpaid)?;
+            self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
+        }
         Ok(())
     }
 
     fn accumulate_light_for_cells(&mut self) {
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some(pos) = self.cells.get(id).map(|c| c.position) else {
+        let world = &self.world;
+        for cell in self.cells.iter_mut() {
+            if !cell.is_alive() {
                 continue;
-            };
-            let light_raw = sample_local_light_raw(&self.world, pos);
-            let env = TestEnvironment::new().with_light_raw(light_raw);
-            if let Some(cell) = self.cells.get_mut(id)
-                && cell.is_alive()
-            {
-                let _ = accumulate_light(cell, &env);
             }
+            let light_raw = sample_local_light_raw(world, cell.position);
+            let env = TestEnvironment::new().with_light_raw(light_raw);
+            let _ = accumulate_light(cell, &env);
         }
     }
 
@@ -1786,67 +2205,72 @@ impl Simulation {
         // (0, 2, 1, 3, 4, 5, 6, 8), at most one quantum per reaction kind and
         // one absorption per resource channel. The first (earliest tick /
         // lowest ordinal) pending intent for each key wins.
-        let mut cell_order: Vec<(CellId, u8)> = pending
-            .iter()
+        let mut cells_pending: Vec<(CellId, u8, Vec<ActionEnvelope>)> = pending
+            .into_iter()
             .map(|(cell_id, list)| {
                 let priority = list.iter().map(ActionEnvelope::priority).max().unwrap_or(0);
-                (*cell_id, priority)
+                (cell_id, priority, list)
             })
             .collect();
-        cell_order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        cells_pending.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let execution_positions: Vec<u8> = self.catalog.execution_order().to_vec();
+        let mut rank = [u8::MAX; 256];
+        for (index, &reaction_id) in execution_positions.iter().enumerate() {
+            let slot = reaction_id as usize;
+            if slot < rank.len() && rank[slot] == u8::MAX {
+                rank[slot] = u8::try_from(index).unwrap_or(u8::MAX);
+            }
+        }
+        let mut first_by_key: Vec<(MetabolicKey, &ActionEnvelope)> = Vec::new();
 
-        for (cell_id, _priority) in cell_order {
-            let Some(cell) = self.cells.get(cell_id) else {
+        for (cell_id, _priority, envelopes) in &cells_pending {
+            let Some(cell_ref) = self.cells.get(*cell_id) else {
                 continue;
             };
-            if !cell.is_alive() {
+            if !cell_ref.is_alive() {
                 continue;
             }
-            let Some(list) = pending.get(&cell_id) else {
-                continue;
-            };
-            let mut first_by_key: BTreeMap<MetabolicKey, &ActionEnvelope> = BTreeMap::new();
-            for envelope in list {
+            let pos = cell_ref.position;
+            first_by_key.clear();
+            for envelope in envelopes {
                 match metabolic_key(&self.catalog, &envelope.intent) {
-                    Ok(key) => match first_by_key.entry(key) {
-                        std::collections::btree_map::Entry::Occupied(_) => {
+                    Ok(key) => {
+                        if first_by_key.iter().any(|(existing, _)| *existing == key) {
                             self.counters.metabolic_deduplicated += 1;
+                        } else {
+                            first_by_key.push((key, envelope));
                         }
-                        std::collections::btree_map::Entry::Vacant(slot) => {
-                            slot.insert(envelope);
-                        }
-                    },
+                    }
                     Err(_) => {
                         self.counters.metabolic_rejected += 1;
                     }
                 }
             }
-            let execution_positions: Vec<u8> = self.catalog.execution_order().to_vec();
-            let mut ordered: Vec<(MetabolicKey, &ActionEnvelope)> =
-                first_by_key.into_iter().collect();
-            ordered.sort_by_key(|(key, _)| match key {
+            first_by_key.sort_by_key(|(key, _)| match key {
                 MetabolicKey::Absorb(channel) => (0u8, *channel),
                 MetabolicKey::Reaction(reaction_id) => {
-                    let rank = execution_positions
-                        .iter()
-                        .position(|id| id == reaction_id)
-                        .map_or(u8::MAX, |index| index as u8);
+                    let slot = *reaction_id as usize;
+                    let rank = if slot < rank.len() {
+                        rank[slot]
+                    } else {
+                        u8::MAX
+                    };
                     (1u8, rank)
                 }
             });
-            for (key, envelope) in ordered {
+            let (fx, fy, _index) = field_cell_coords(&self.world, pos);
+            let light_raw = sample_local_light_raw(&self.world, pos);
+            let cell = self
+                .cells
+                .get_mut(*cell_id)
+                .ok_or(SimError::MissingCell(*cell_id))?;
+            for &(key, envelope) in &first_by_key {
                 // Re-check liveness: nothing in v1 metabolism kills the cell,
                 // but keep the invariant explicit.
-                let Some(pos) = self.cells.get(cell_id).map(|c| c.position) else {
+                if !cell.is_alive() {
                     break;
-                };
-                let (fx, fy, _index) = field_cell_coords(&self.world, pos);
-                let light_raw = sample_local_light_raw(&self.world, pos);
+                }
                 let result = {
-                    let cell = self
-                        .cells
-                        .get_mut(cell_id)
-                        .ok_or(SimError::MissingCell(cell_id))?;
                     let mut env = WorldEnv::new(
                         &mut self.world,
                         &mut self.organic_fuel,
@@ -1855,7 +2279,7 @@ impl Simulation {
                         fy,
                         light_raw,
                     );
-                    apply_intent(
+                    apply_intent_compact(
                         cell,
                         &envelope.intent,
                         &mut env,
@@ -1865,40 +2289,20 @@ impl Simulation {
                 };
                 let _ = key;
                 match result {
-                    Ok(effects) => {
+                    Ok(summary) => {
                         self.counters.metabolic_applied += 1;
-                        for effect in effects {
-                            if let MetabolicEffect::Reaction(reaction) = effect {
-                                self.heat_raw = self
-                                    .heat_raw
-                                    .checked_add(reaction.heat_raw)
-                                    .ok_or(SimError::Overflow("heat"))?;
-                                self.external_energy_input_raw = self
-                                    .external_energy_input_raw
-                                    .checked_add(reaction.external_energy_raw)
-                                    .ok_or(SimError::Overflow("external energy"))?;
-                                // Reactions transmute matter between resource
-                                // kinds. Track the exact weighted matter delta
-                                // from every input/output leg.
-                                let mut weight_delta = 0i128;
-                                for (resource, amount) in reaction
-                                    .cell_inputs
-                                    .iter()
-                                    .chain(reaction.local_inputs.iter())
-                                {
-                                    weight_delta -= i128::from(*amount)
-                                        * i128::from(resource.potential_u_per_q());
-                                }
-                                for (resource, amount) in reaction
-                                    .cell_outputs
-                                    .iter()
-                                    .chain(reaction.local_outputs.iter())
-                                {
-                                    weight_delta += i128::from(*amount)
-                                        * i128::from(resource.potential_u_per_q());
-                                }
-                                self.weighted_matter_sum += weight_delta;
-                            }
+                        if summary.reaction_id.is_some() {
+                            self.heat_raw = self
+                                .heat_raw
+                                .checked_add(summary.heat_raw)
+                                .ok_or(SimError::Overflow("heat"))?;
+                            self.external_energy_input_raw = self
+                                .external_energy_input_raw
+                                .checked_add(summary.external_energy_raw)
+                                .ok_or(SimError::Overflow("external energy"))?;
+                            // Reactions transmute matter between resource
+                            // kinds. Track the exact weighted matter delta.
+                            self.weighted_matter_sum += summary.weighted_matter_delta;
                         }
                     }
                     Err(_) => {
@@ -1910,53 +2314,9 @@ impl Simulation {
         Ok(())
     }
 
-    fn maintenance_and_sweep(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some((pos, genome, matter_snapshot, energy_snapshot)) =
-                self.cells.get(id).map(|c| {
-                    let (matter, energy) = cell_matter_snapshot(c);
-                    (c.position, c.genome, matter, energy)
-                })
-            else {
-                continue;
-            };
-            if let Some(cell) = self.cells.get_mut(id) {
-                cell.advance_age(1);
-            }
-            match self.cells.charge_maintenance(id, cell_cfg) {
-                Ok(MaintenanceOutcome::Paid { cost_raw }) => {
-                    let cost = i64::from(cost_raw);
-                    self.heat_raw = self
-                        .heat_raw
-                        .checked_add(cost)
-                        .ok_or(SimError::Overflow("heat"))?;
-                    self.counters.maintenance_paid_raw =
-                        self.counters.maintenance_paid_raw.saturating_add(cost);
-                }
-                Ok(MaintenanceOutcome::Died(outcome)) => {
-                    self.finish_death(
-                        id,
-                        pos,
-                        genome,
-                        &outcome,
-                        &matter_snapshot,
-                        energy_snapshot,
-                    )?;
-                }
-                Err(_) => {}
-            }
-        }
-        self.sweep_unviable(cell_cfg)?;
-        Ok(())
-    }
-
     fn sweep_unviable(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some(cell) = self.cells.get(id) else {
-                continue;
-            };
+        let mut to_kill: Vec<(CellId, DeathCause)> = Vec::new();
+        for cell in self.cells.iter() {
             if !cell.is_alive() {
                 continue;
             }
@@ -1970,8 +2330,11 @@ impl Simulation {
                 None
             };
             if let Some(cause) = cause {
-                let _ = self.kill_cell(id, cause)?;
+                to_kill.push((cell.id, cause));
             }
+        }
+        for (id, cause) in to_kill {
+            let _ = self.kill_cell(id, cause)?;
         }
         Ok(())
     }
@@ -2117,26 +2480,45 @@ impl Simulation {
 
     fn physics_phase(&mut self) -> Result<(), SimError> {
         let physics = self.config.physics;
-        for index in 0..self.bodies.len() {
-            let id = self.bodies[index].id;
-            let Some(cell) = self.cells.get(id) else {
-                continue;
-            };
-            let radius = cell_radius(cell, &physics);
-            let mass = cell_mass(cell, &physics);
-            let pos = cell.position;
-            let vel = cell.velocity;
-            let alive = cell.is_alive();
-            {
-                let body = &mut self.bodies[index];
-                body.pos = pos;
-                body.vel = vel;
+        let paired = self.cells.len() == self.bodies.len()
+            && self
+                .cells
+                .iter()
+                .zip(self.bodies.iter())
+                .all(|(cell, body)| cell.id == body.id);
+        if paired {
+            for (cell, body) in self.cells.iter_mut().zip(self.bodies.iter_mut()) {
+                let radius = cell_radius(cell, &physics);
+                let mass = cell_mass(cell, &physics);
+                body.pos = cell.position;
+                body.vel = cell.velocity;
                 body.radius = radius;
                 body.mass = mass;
-                body.alive = alive;
+                body.alive = cell.is_alive();
+                cell.radius = radius;
             }
-            if let Some(cell_mut) = self.cells.get_mut(id) {
-                cell_mut.radius = radius;
+        } else {
+            for index in 0..self.bodies.len() {
+                let id = self.bodies[index].id;
+                let Some(cell) = self.cells.get(id) else {
+                    continue;
+                };
+                let radius = cell_radius(cell, &physics);
+                let mass = cell_mass(cell, &physics);
+                let pos = cell.position;
+                let vel = cell.velocity;
+                let alive = cell.is_alive();
+                {
+                    let body = &mut self.bodies[index];
+                    body.pos = pos;
+                    body.vel = vel;
+                    body.radius = radius;
+                    body.mass = mass;
+                    body.alive = alive;
+                }
+                if let Some(cell_mut) = self.cells.get_mut(id) {
+                    cell_mut.radius = radius;
+                }
             }
         }
         let report = step_physics_with_flow(
@@ -2151,19 +2533,41 @@ impl Simulation {
             .counters
             .physics_heat_raw
             .saturating_add(i64::from(report.total_heat.raw()));
-        for index in 0..self.bodies.len() {
-            let (id, pos, vel, radius) = {
-                let body = &self.bodies[index];
-                (body.id, body.pos, body.vel, body.radius)
-            };
-            if let Some(cell) = self.cells.get_mut(id) {
-                cell.position = pos;
-                cell.velocity = vel;
-                cell.radius = radius;
+        if paired {
+            for (cell, body) in self.cells.iter_mut().zip(self.bodies.iter()) {
+                let moved = cell.position != body.pos;
+                cell.position = body.pos;
+                cell.velocity = body.vel;
+                cell.radius = body.radius;
+                if moved {
+                    self.world
+                        .move_cell(cell.id, body.pos)
+                        .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
+                }
             }
-            self.world
-                .move_cell(id, pos)
-                .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
+        } else {
+            for index in 0..self.bodies.len() {
+                let (id, pos, vel, radius) = {
+                    let body = &self.bodies[index];
+                    (body.id, body.pos, body.vel, body.radius)
+                };
+                let moved = if let Some(cell) = self.cells.get_mut(id) {
+                    let moved = cell.position != pos;
+                    cell.position = pos;
+                    cell.velocity = vel;
+                    cell.radius = radius;
+                    Some(moved)
+                } else {
+                    None
+                };
+                match moved {
+                    Some(false) => {}
+                    Some(true) | None => self
+                        .world
+                        .move_cell(id, pos)
+                        .map_err(|error| SimError::World(WorldError::Spatial(error)))?,
+                }
+            }
         }
         for event in &report.ruptured_bonds {
             self.bonds.remove(event.bond_id);
@@ -2200,14 +2604,30 @@ impl Simulation {
                 Err(error) => return Err(SimError::Cell(error)),
             }
         }
+        // Radius upper bound for spatial broadphase queries during this phase;
+        // daughters never exceed their parent's radius, so the start-of-phase
+        // maximum remains valid while new children are appended.
+        let max_body_radius = self
+            .bodies
+            .iter()
+            .filter(|body| body.alive)
+            .map(|body| body.radius)
+            .max()
+            .unwrap_or(Fx::ZERO);
+        let body_index = BodyIndex::build(&self.bodies);
         for id in to_divide {
-            self.try_divide_cell(id)?;
+            self.try_divide_cell(id, max_body_radius, &body_index)?;
         }
         self.divide_requests.clear();
         Ok(())
     }
 
-    fn try_divide_cell(&mut self, parent_id: CellId) -> Result<(), SimError> {
+    fn try_divide_cell(
+        &mut self,
+        parent_id: CellId,
+        max_body_radius: Fx,
+        body_index: &BodyIndex,
+    ) -> Result<(), SimError> {
         let Some(parent) = self.cells.get(parent_id).cloned() else {
             return Ok(());
         };
@@ -2228,14 +2648,15 @@ impl Simulation {
         );
         let daughter_radius =
             radius_from_components(Fx::from_raw(reserve_b), Fx::from_raw(reserve_m), &physics);
-        let placement = plan_division_spawn(
+        let placement = plan_division_spawn_indexed(
             &self.world,
             &self.bodies,
+            body_index,
             parent_id,
             parent_radius_after,
             daughter_radius,
-            None,
             &morpho,
+            max_body_radius,
         )?;
         let position = match placement {
             DivisionPlacement::Ready { position, .. } => position,
@@ -2274,21 +2695,23 @@ impl Simulation {
             if candidate_radius <= Fx::ZERO {
                 return false;
             }
-            for body in bodies_ref.iter() {
-                if !body.alive || body.id == parent_id {
-                    continue;
-                }
-                let delta = world_ref.min_image_delta(candidate.position, body.pos);
-                let dx = i128::from(delta.x.raw());
-                let dy = i128::from(delta.y.raw());
-                let dist_sq = dx * dx + dy * dy;
-                let min_r = body.radius.saturating_add(candidate_radius);
-                let r = i128::from(min_r.raw());
-                if r > 0 && dist_sq < r * r {
-                    return false;
-                }
-            }
-            true
+            let query_radius = candidate_radius.saturating_add(max_body_radius);
+            !world_ref.any_cell_within_radius(
+                candidate.position,
+                query_radius,
+                Some(parent_id),
+                |other_id, dist_sq| {
+                    let Some(body) = body_index.get(bodies_ref, other_id) else {
+                        return false;
+                    };
+                    if !body.alive || body.id == parent_id {
+                        return false;
+                    }
+                    let min_r = body.radius.saturating_add(candidate_radius);
+                    let r = i128::from(min_r.raw());
+                    r > 0 && dist_sq < r * r
+                },
+            )
         };
         let outcome = self.cells.divide(
             parent_id,
@@ -2604,6 +3027,26 @@ impl Simulation {
         &self.config.cadence
     }
 
+    /// Current ephemeral execution plan (workers/chunking).
+    pub fn execution_runtime(&self) -> ExecutionRuntime {
+        self.runtime
+    }
+
+    /// Replaces the ephemeral execution plan. Placement is not part of
+    /// authoritative state, `state_hash`, checkpoints or replay.
+    pub fn set_execution_runtime(&mut self, runtime: ExecutionRuntime) -> Result<(), SimError> {
+        runtime.validate()?;
+        self.runtime = runtime;
+        Ok(())
+    }
+
+    /// Convenience setter for the worker count, preserving chunk size.
+    pub fn set_workers(&mut self, workers: u32) -> Result<(), SimError> {
+        let mut runtime = self.runtime;
+        runtime.workers = workers;
+        self.set_execution_runtime(runtime)
+    }
+
     /// World fields, flow field and spatial index.
     pub fn world(&self) -> &World {
         &self.world
@@ -2747,6 +3190,96 @@ impl Simulation {
 
 /// Rounded-up proportional energy cost `base + ceil(per_unit * amount / 1.0)`
 /// in raw Q16.16 energy, saturating instead of overflowing.
+/// Spatial-index accelerated equivalent of
+/// [`vitagene_morphogenesis::plan_division_spawn`].
+///
+/// The candidate directions, spawn distance arithmetic, boundary handling
+/// and overlap predicate are identical to the linear reference; only the
+/// overlap broadphase uses the world spatial index with `max_body_radius` as
+/// the upper bound over all live bodies.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_division_spawn_indexed(
+    world: &World,
+    bodies: &[PhysicsBody],
+    body_index: &BodyIndex,
+    parent_id: CellId,
+    parent_radius_after: Fx,
+    daughter_radius: Fx,
+    config: &MorphogenesisConfig,
+    max_body_radius: Fx,
+) -> Result<DivisionPlacement, MorphogenesisError> {
+    config.validate()?;
+    if parent_radius_after <= Fx::ZERO || daughter_radius <= Fx::ZERO {
+        return Err(MorphogenesisError::InvalidBody {
+            id: parent_id,
+            field: "division_radius",
+        });
+    }
+    let parent = body_index
+        .get(bodies, parent_id)
+        .ok_or(MorphogenesisError::UnknownCell(parent_id))?;
+    if !parent.alive {
+        return Err(MorphogenesisError::UnknownCell(parent_id));
+    }
+    let start = default_replication_direction(parent_id);
+    let spawn_distance = parent_radius_after
+        .saturating_add(daughter_radius)
+        .saturating_add(config.division_spawn_gap);
+    let extent = world.world_size();
+    let extent_x = i128::from(extent.x.raw());
+    let extent_y = i128::from(extent.y.raw());
+    let query_radius = daughter_radius.saturating_add(max_body_radius);
+
+    for step in 0..16u8 {
+        let direction_index = (start + step) % 16;
+        let direction = division_direction(direction_index);
+        let offset = Vec2::new(
+            direction.x.saturating_mul(spawn_distance),
+            direction.y.saturating_mul(spawn_distance),
+        );
+        let raw_x = i128::from(parent.pos.x.raw()) + i128::from(offset.x.raw());
+        let raw_y = i128::from(parent.pos.y.raw()) + i128::from(offset.y.raw());
+        if raw_x > i128::from(i32::MAX)
+            || raw_x < i128::from(i32::MIN)
+            || raw_y > i128::from(i32::MAX)
+            || raw_y < i128::from(i32::MIN)
+        {
+            continue;
+        }
+        let candidate_raw = Vec2::new(Fx::from_raw(raw_x as i32), Fx::from_raw(raw_y as i32));
+        if world.boundary() == vitagene_world::Boundary::Walled
+            && (raw_x < 0 || raw_y < 0 || raw_x > extent_x || raw_y > extent_y)
+        {
+            continue;
+        }
+        let candidate = world.normalize_position(candidate_raw);
+        let overlaps = world.any_cell_within_radius(
+            candidate,
+            query_radius,
+            Some(parent_id),
+            |other_id, d_sq| {
+                let Some(other) = body_index.get(bodies, other_id) else {
+                    return false;
+                };
+                if !other.alive || other.id == parent_id {
+                    return false;
+                }
+                let min_r = other.radius.saturating_add(daughter_radius);
+                let r_raw = min_r.raw() as i128;
+                r_raw > 0 && d_sq < r_raw * r_raw
+            },
+        );
+        if overlaps {
+            continue;
+        }
+        return Ok(DivisionPlacement::Ready {
+            position: candidate,
+            direction_index,
+        });
+    }
+    Ok(DivisionPlacement::NoSpace)
+}
+
 fn proportional_energy_cost_raw(base_raw: i32, per_unit_raw: i32, amount_raw: i32) -> i64 {
     let base = i128::from(base_raw.max(0));
     let per = i128::from(per_unit_raw.max(0));

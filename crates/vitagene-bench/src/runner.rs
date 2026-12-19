@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use vitagene_scheduler::Simulation;
+use vitagene_scheduler::{ExecutionRuntime, Simulation};
 
 use crate::config::{BenchmarkKind, DEFAULT_CHUNK_SIZE, build_sim_config};
 use crate::env::{probe_engine, probe_environment, probe_git_commit};
@@ -19,8 +19,10 @@ use crate::stats::{bootstrap_median_ci95, cv_percent, median, percentile_sorted}
 /// Number of separate `state_hash()` calls timed after the measured window.
 pub const HASH_CALLS: u32 = 5;
 
+/// Default canonical VM chunk size used by benchmark runs.
+pub const DEFAULT_EXECUTION_CHUNK_SIZE: u32 = 64;
 /// Base note recorded in every report's `artifacts.notes`.
-pub const BASELINE_STATE_NOTE: &str = "single-threaded baseline: workers=1, parallel_backend=false (VIT-57 dense SoA/Rayon and VIT-32 parallel workers not implemented at measurement time)";
+pub const BASELINE_STATE_NOTE: &str = "execution: deterministic reference backend; workers>1 runs chunked GeneVM batches on scoped OS threads with canonical CellId merge; ephemeral workers/chunk size are excluded from state_hash";
 /// Method note for comparison and aggregation.
 pub const METHOD_NOTE: &str = "method: one fresh process per run; warmup ticks excluded; measured window timed around Simulation::step with per-tick Instant samples; state_hash excluded from throughput timing";
 /// Counters note.
@@ -44,6 +46,7 @@ pub struct RunOptions {
     pub ticks: u64,
     pub warmup_ticks: u64,
     pub repeat_index: u32,
+    pub workers: u32,
     pub notes: String,
     pub environment_override: Option<Environment>,
     pub run_id: Option<String>,
@@ -58,6 +61,7 @@ impl RunOptions {
             ticks: kind.default_ticks(),
             warmup_ticks: kind.default_warmup_ticks(),
             repeat_index: 1,
+            workers: 1,
             notes: String::new(),
             environment_override: None,
             run_id: None,
@@ -73,6 +77,9 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
     if options.repeat_index == 0 {
         return Err("repeat index starts at 1".to_owned());
     }
+    if options.workers == 0 {
+        return Err("workers must be positive".to_owned());
+    }
     let kind = options.kind;
     let config = build_sim_config(kind, options.seed, options.ticks, DEFAULT_CHUNK_SIZE)?;
     let genome = vitagene_genome::assemble(kind.genome_asm())
@@ -85,6 +92,11 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
 
     let mut sim = Simulation::from_asm(config.clone(), kind.genome_asm())
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
+    sim.set_execution_runtime(
+        ExecutionRuntime::new(options.workers, DEFAULT_EXECUTION_CHUNK_SIZE)
+            .map_err(|error| format!("invalid execution runtime: {error}"))?,
+    )
+    .map_err(|error| format!("failed to set execution runtime: {error}"))?;
 
     for tick in 0..options.warmup_ticks {
         sim.step()
@@ -193,9 +205,9 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
         warmup_ticks: options.warmup_ticks,
         measured_ticks: options.ticks,
         repeat_index: options.repeat_index,
-        workers: 1,
+        workers: options.workers,
         chunk_size: config.world.chunk_size,
-        parallel_backend: false,
+        parallel_backend: options.workers > 1,
         world: world_info,
         genome: genome_info,
         mutation_enabled: kind.mutation_enabled(),
@@ -203,7 +215,7 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
     };
 
     let mut workers_hashes = BTreeMap::new();
-    workers_hashes.insert("1".to_owned(), state_hash.clone());
+    workers_hashes.insert(options.workers.to_string(), state_hash.clone());
     let determinism = DeterminismChecks {
         workers_hashes,
         dto_byte_equal: None,
@@ -326,7 +338,7 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
     let run_id = options
         .run_id
         .clone()
-        .unwrap_or_else(|| default_run_id(kind.id(), 1, options.repeat_index));
+        .unwrap_or_else(|| default_run_id(kind.id(), options.workers, options.repeat_index));
 
     let mut notes = vec![
         BASELINE_STATE_NOTE.to_owned(),
@@ -360,12 +372,19 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
         notes.push(format!("git_commit={commit}"));
     }
     notes.push(format!(
-        "command=vitagene-bench run --benchmark-id {} --seed {} --ticks {} --warmup-ticks {} --repeat-index {} --workers 1",
+        "command=vitagene-bench run --benchmark-id {} --seed {} --ticks {} --warmup-ticks {} --repeat-index {} --workers {}",
         kind.id(),
         options.seed,
         options.ticks,
         options.warmup_ticks,
-        options.repeat_index
+        options.repeat_index,
+        options.workers
+    ));
+    notes.push(format!(
+        "execution_runtime: workers={}; execution_chunk_size={}; parallel_backend={}",
+        options.workers,
+        DEFAULT_EXECUTION_CHUNK_SIZE,
+        options.workers > 1
     ));
     if kind == BenchmarkKind::E10k {
         notes.push(
@@ -565,5 +584,29 @@ mod tests {
     #[test]
     fn hex_encode_is_lowercase_and_fixed_width() {
         assert_eq!(hex_encode(&[0, 1, 0xab, 0xff]), "0001abff");
+    }
+
+    #[test]
+    fn runner_worker_counts_preserve_state_hash() {
+        let mut options = RunOptions::for_kind(BenchmarkKind::P1k);
+        options.ticks = 2;
+        options.warmup_ticks = 0;
+        let mut hashes = Vec::new();
+        for workers in [1u32, 2, 4, 8] {
+            options.workers = workers;
+            let report = run_single(&options).unwrap();
+            assert_eq!(report.config.workers, workers);
+            assert_eq!(report.config.parallel_backend, workers > 1);
+            assert_eq!(report.status, "ok");
+            assert!(
+                report
+                    .checks
+                    .determinism
+                    .workers_hashes
+                    .contains_key(&workers.to_string())
+            );
+            hashes.push(report.checks.state_hash);
+        }
+        assert!(hashes.windows(2).all(|pair| pair[0] == pair[1]));
     }
 }

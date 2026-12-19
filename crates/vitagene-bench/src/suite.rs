@@ -23,6 +23,7 @@ pub struct SuiteOptions {
     pub notes: String,
     pub ticks_override: Option<u64>,
     pub warmup_ticks_override: Option<u64>,
+    pub workers: u32,
 }
 
 impl Default for SuiteOptions {
@@ -35,6 +36,7 @@ impl Default for SuiteOptions {
             notes: String::new(),
             ticks_override: None,
             warmup_ticks_override: None,
+            workers: 1,
         }
     }
 }
@@ -45,6 +47,7 @@ pub struct SuitePointSummary {
     pub benchmark_id: String,
     pub seed: u64,
     pub repeats: u32,
+    pub workers: u32,
     pub aggregate_path: PathBuf,
     pub aggregate_ticks_per_sec_median: Option<f64>,
     pub status: String,
@@ -62,6 +65,10 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
     if options.seeds.is_empty() {
         return Err("no seeds selected".to_owned());
     }
+    if options.workers == 0 {
+        return Err("--workers must be positive".to_owned());
+    }
+    let workers = options.workers;
     std::fs::create_dir_all(&options.out_dir)
         .map_err(|error| format!("failed to create `{}`: {error}", options.out_dir.display()))?;
     let exe = std::env::current_exe()
@@ -76,7 +83,7 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
             let mut reports = Vec::new();
             let mut report_files = Vec::new();
             for repeat in 1..=options.repeats {
-                let raw_name = format!("{}-seed{seed}-w1-r{repeat}.json", kind.id());
+                let raw_name = format!("{}-seed{seed}-w{workers}-r{repeat}.json", kind.id());
                 let raw_path = options.out_dir.join(&raw_name);
                 let mut command = Command::new(&exe);
                 command
@@ -87,6 +94,8 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
                     .arg(seed.to_string())
                     .arg("--repeat-index")
                     .arg(repeat.to_string())
+                    .arg("--workers")
+                    .arg(workers.to_string())
                     .arg("--out")
                     .arg(&raw_path);
                 if let Some(ticks) = options.ticks_override {
@@ -114,10 +123,13 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
                 let report: BenchReport = serde_json::from_str(&report_text).map_err(|error| {
                     format!("failed to parse `{}`: {error}", raw_path.display())
                 })?;
-                if report.benchmark_id != kind.id() || report.config.seed != *seed {
+                if report.benchmark_id != kind.id()
+                    || report.config.seed != *seed
+                    || report.config.workers != workers
+                {
                     return Err(format!(
-                        "child report `{raw_name}` metadata mismatch: benchmark={} seed={}",
-                        report.benchmark_id, report.config.seed
+                        "child report `{raw_name}` metadata mismatch: benchmark={} seed={} workers={}",
+                        report.benchmark_id, report.config.seed, report.config.workers
                     ));
                 }
                 eprintln!(
@@ -184,7 +196,7 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
                 aggregate.invalid_reason = None;
             }
             aggregate.run_id = format!(
-                "{}-{}-w1-agg",
+                "{}-{}-w{workers}-agg",
                 crate::report::utc_timestamp_compact(),
                 kind.id()
             );
@@ -199,7 +211,7 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
             ));
             aggregate.artifacts.notes.push(CI_NOTE.to_owned());
             aggregate.artifacts.notes.push(format!(
-                "suite: benchmark={} seed={seed} repeats={} workers=1 chunk_size={DEFAULT_CHUNK_SIZE}; each raw repeat ran in a separate child process",
+                "suite: benchmark={} seed={seed} repeats={} workers={workers} chunk_size={DEFAULT_CHUNK_SIZE}; each raw repeat ran in a separate child process",
                 kind.id(),
                 options.repeats
             ));
@@ -216,14 +228,16 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
                     .push(format!("warmup_ticks_override={w}"));
             }
 
-            let aggregate_path = options
-                .out_dir
-                .join(format!("{}-seed{seed}-w1-aggregate.json", kind.id()));
+            let aggregate_path = options.out_dir.join(format!(
+                "{}-seed{seed}-w{workers}-aggregate.json",
+                kind.id()
+            ));
             write_report_file(&aggregate, &aggregate_path)?;
             summaries.push(SuitePointSummary {
                 benchmark_id: kind.id().to_owned(),
                 seed: *seed,
                 repeats: options.repeats,
+                workers,
                 aggregate_path,
                 aggregate_ticks_per_sec_median: aggregate.statistics.aggregate_ticks_per_sec_median,
                 status: aggregate.status.clone(),

@@ -34,6 +34,10 @@ pub struct SpatialIndex {
     cells_y: u32,
     boundary: Boundary,
     buckets: Vec<Vec<CellId>>,
+    coarse_cell_size: Fx,
+    coarse_cells_x: u32,
+    coarse_cells_y: u32,
+    coarse_buckets: Vec<Vec<(CellId, Vec2)>>,
     positions: BTreeMap<CellId, Vec2>,
 }
 
@@ -54,6 +58,19 @@ impl SpatialIndex {
         if bucket_count > usize::MAX as u64 || bucket_count > MAX_SPATIAL_BUCKETS {
             return Err(SpatialError::GridOverflow);
         }
+        // Coarser secondary grid (8x cell size) used to answer radius queries
+        // without scanning the 2r/cell_size squared fine-bucket rectangle.
+        let coarse_raw = i64::from(cell_size.raw()).saturating_mul(8);
+        let coarse_raw = coarse_raw.clamp(1, i64::from(i32::MAX)) as i32;
+        let coarse_cell_size = Fx::from_raw(coarse_raw);
+        let coarse_cells_x = cells_for_extent(extent.x, coarse_cell_size)?;
+        let coarse_cells_y = cells_for_extent(extent.y, coarse_cell_size)?;
+        let coarse_count = (coarse_cells_x as u64)
+            .checked_mul(coarse_cells_y as u64)
+            .ok_or(SpatialError::GridOverflow)?;
+        if coarse_count > usize::MAX as u64 || coarse_count > MAX_SPATIAL_BUCKETS {
+            return Err(SpatialError::GridOverflow);
+        }
         Ok(Self {
             extent,
             cell_size,
@@ -61,6 +78,10 @@ impl SpatialIndex {
             cells_y,
             boundary,
             buckets: vec![Vec::new(); bucket_count as usize],
+            coarse_cell_size,
+            coarse_cells_x,
+            coarse_cells_y,
+            coarse_buckets: vec![Vec::new(); coarse_count as usize],
             positions: BTreeMap::new(),
         })
     }
@@ -143,6 +164,13 @@ impl SpatialIndex {
         iy as usize * self.cells_x as usize + ix as usize
     }
 
+    fn coarse_bucket_of_normalized(&self, pos: Vec2) -> usize {
+        let cell_raw = self.coarse_cell_size.raw() as i64;
+        let ix = (pos.x.raw() as i64 / cell_raw).clamp(0, self.coarse_cells_x as i64 - 1);
+        let iy = (pos.y.raw() as i64 / cell_raw).clamp(0, self.coarse_cells_y as i64 - 1);
+        iy as usize * self.coarse_cells_x as usize + ix as usize
+    }
+
     /// Inserts a new cell. Fails if the ID is already present.
     pub fn insert(&mut self, id: CellId, pos: Vec2) -> Result<(), SpatialError> {
         if self.positions.contains_key(&id) {
@@ -151,6 +179,8 @@ impl SpatialIndex {
         let normalized = self.normalize(pos);
         let bucket = self.bucket_of_normalized(normalized);
         self.buckets[bucket].push(id);
+        let coarse = self.coarse_bucket_of_normalized(normalized);
+        self.coarse_buckets[coarse].push((id, normalized));
         self.positions.insert(id, normalized);
         Ok(())
     }
@@ -159,6 +189,9 @@ impl SpatialIndex {
     pub fn update(&mut self, id: CellId, pos: Vec2) -> Result<(), SpatialError> {
         let old = *self.positions.get(&id).ok_or(SpatialError::UnknownId(id))?;
         let normalized = self.normalize(pos);
+        if normalized == old {
+            return Ok(());
+        }
         let old_bucket = self.bucket_of_normalized(old);
         let new_bucket = self.bucket_of_normalized(normalized);
         if old_bucket != new_bucket {
@@ -167,6 +200,22 @@ impl SpatialIndex {
                 bucket.swap_remove(index);
             }
             self.buckets[new_bucket].push(id);
+        }
+        let old_coarse = self.coarse_bucket_of_normalized(old);
+        let new_coarse = self.coarse_bucket_of_normalized(normalized);
+        if old_coarse != new_coarse {
+            let bucket = &mut self.coarse_buckets[old_coarse];
+            if let Some(index) = bucket.iter().position(|&(candidate, _)| candidate == id) {
+                bucket.swap_remove(index);
+            }
+            self.coarse_buckets[new_coarse].push((id, normalized));
+        } else if let Some(entry) = self.coarse_buckets[old_coarse]
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == id)
+        {
+            entry.1 = normalized;
+        } else {
+            self.coarse_buckets[old_coarse].push((id, normalized));
         }
         self.positions.insert(id, normalized);
         Ok(())
@@ -189,12 +238,20 @@ impl SpatialIndex {
         if let Some(index) = bucket.iter().position(|&candidate| candidate == id) {
             bucket.swap_remove(index);
         }
+        let coarse = self.coarse_bucket_of_normalized(old);
+        let bucket = &mut self.coarse_buckets[coarse];
+        if let Some(index) = bucket.iter().position(|&(candidate, _)| candidate == id) {
+            bucket.swap_remove(index);
+        }
         Some(old)
     }
 
     /// Removes all cells and clears all buckets.
     pub fn clear(&mut self) {
         for bucket in &mut self.buckets {
+            bucket.clear();
+        }
+        for bucket in &mut self.coarse_buckets {
             bucket.clear();
         }
         self.positions.clear();
@@ -276,48 +333,50 @@ impl SpatialIndex {
             Boundary::Toroidal => (center_x.rem_euclid(ex), center_y.rem_euclid(ey)),
             Boundary::Walled => (center_x, center_y),
         };
-        let cell_raw = self.cell_size.raw() as i64;
-        let xs = match self.boundary {
-            Boundary::Toroidal => {
-                toroidal_axis_indices(bucket_cx - r, bucket_cx + r, cell_raw, self.cells_x, ex)
-            }
-            Boundary::Walled => {
-                walled_axis_indices(bucket_cx - r, bucket_cx + r, cell_raw, self.cells_x, ex)
-            }
-        };
-        let ys = match self.boundary {
-            Boundary::Toroidal => {
-                toroidal_axis_indices(bucket_cy - r, bucket_cy + r, cell_raw, self.cells_y, ey)
-            }
-            Boundary::Walled => {
-                walled_axis_indices(bucket_cy - r, bucket_cy + r, cell_raw, self.cells_y, ey)
-            }
-        };
-        if xs.is_empty() || ys.is_empty() {
+        let cell_raw = self.coarse_cell_size.raw() as i64;
+        let xs = coarse_radius_axis_runs(
+            bucket_cx - r,
+            bucket_cx + r,
+            cell_raw,
+            self.coarse_cells_x,
+            ex,
+            self.boundary,
+        );
+        let ys = coarse_radius_axis_runs(
+            bucket_cy - r,
+            bucket_cy + r,
+            cell_raw,
+            self.coarse_cells_y,
+            ey,
+            self.boundary,
+        );
+        if xs.len == 0 || ys.len == 0 {
             return Vec::new();
         }
         let r_sq = r as i128 * r as i128;
         let mut result = Vec::new();
-        for &iy in &ys {
-            let row = iy as usize * self.cells_x as usize;
-            for &ix in &xs {
-                for &id in &self.buckets[row + ix as usize] {
-                    if let Some(&pos) = self.positions.get(&id) {
-                        let mut dx = pos.x.raw() as i64 - center_x;
-                        let mut dy = pos.y.raw() as i64 - center_y;
-                        if self.boundary == Boundary::Toroidal {
-                            dx = dx.rem_euclid(ex);
-                            if dx > ex / 2 {
-                                dx -= ex;
+        for y_run in &ys.runs[..ys.len] {
+            for iy in y_run.0..=y_run.1 {
+                let row = iy as usize * self.coarse_cells_x as usize;
+                for x_run in &xs.runs[..xs.len] {
+                    for ix in x_run.0..=x_run.1 {
+                        for &(id, pos) in &self.coarse_buckets[row + ix as usize] {
+                            let mut dx = pos.x.raw() as i64 - center_x;
+                            let mut dy = pos.y.raw() as i64 - center_y;
+                            if self.boundary == Boundary::Toroidal {
+                                dx = dx.rem_euclid(ex);
+                                if dx > ex / 2 {
+                                    dx -= ex;
+                                }
+                                dy = dy.rem_euclid(ey);
+                                if dy > ey / 2 {
+                                    dy -= ey;
+                                }
                             }
-                            dy = dy.rem_euclid(ey);
-                            if dy > ey / 2 {
-                                dy -= ey;
+                            let dist_sq = dx as i128 * dx as i128 + dy as i128 * dy as i128;
+                            if dist_sq <= r_sq {
+                                result.push(id);
                             }
-                        }
-                        let dist_sq = dx as i128 * dx as i128 + dy as i128 * dy as i128;
-                        if dist_sq <= r_sq {
-                            result.push(id);
                         }
                     }
                 }
@@ -325,6 +384,185 @@ impl SpatialIndex {
         }
         result.sort_unstable();
         result
+    }
+
+    /// Counts cells within `radius` of `center`, optionally excluding one id.
+    ///
+    /// Matches the membership predicate and arithmetic of
+    /// [`SpatialIndex::query_radius`] without allocating or sorting.
+    pub fn count_radius_excluding(
+        &self,
+        center: Vec2,
+        radius: Fx,
+        exclude: Option<CellId>,
+    ) -> usize {
+        let radius_raw = radius.raw();
+        if radius_raw <= 0 || self.positions.is_empty() {
+            return 0;
+        }
+        let r = radius_raw as i64;
+        let ex = self.extent.x.raw() as i64;
+        let ey = self.extent.y.raw() as i64;
+        let center_x = center.x.raw() as i64;
+        let center_y = center.y.raw() as i64;
+        let (bucket_cx, bucket_cy) = match self.boundary {
+            Boundary::Toroidal => (center_x.rem_euclid(ex), center_y.rem_euclid(ey)),
+            Boundary::Walled => (center_x, center_y),
+        };
+        let cell_raw = self.coarse_cell_size.raw() as i64;
+        let xs = coarse_radius_axis_runs(
+            bucket_cx - r,
+            bucket_cx + r,
+            cell_raw,
+            self.coarse_cells_x,
+            ex,
+            self.boundary,
+        );
+        let ys = coarse_radius_axis_runs(
+            bucket_cy - r,
+            bucket_cy + r,
+            cell_raw,
+            self.coarse_cells_y,
+            ey,
+            self.boundary,
+        );
+        if xs.len == 0 || ys.len == 0 {
+            return 0;
+        }
+        let r_sq = r as i128 * r as i128;
+        let mut count = 0usize;
+        for y_run in &ys.runs[..ys.len] {
+            for iy in y_run.0..=y_run.1 {
+                let row = iy as usize * self.coarse_cells_x as usize;
+                for x_run in &xs.runs[..xs.len] {
+                    for ix in x_run.0..=x_run.1 {
+                        for &(id, pos) in &self.coarse_buckets[row + ix as usize] {
+                            if Some(id) == exclude {
+                                continue;
+                            }
+                            let mut dx = pos.x.raw() as i64 - center_x;
+                            let mut dy = pos.y.raw() as i64 - center_y;
+                            if self.boundary == Boundary::Toroidal {
+                                dx = dx.rem_euclid(ex);
+                                if dx > ex / 2 {
+                                    dx -= ex;
+                                }
+                                dy = dy.rem_euclid(ey);
+                                if dy > ey / 2 {
+                                    dy -= ey;
+                                }
+                            }
+                            let dist_sq = dx as i128 * dx as i128 + dy as i128 * dy as i128;
+                            if dist_sq <= r_sq {
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    /// Visits cells within `radius` of `center` (ignoring `exclude`) and
+    /// returns `true` as soon as `predicate` returns `true`.
+    ///
+    /// The candidate set uses the same geometry and distance arithmetic as
+    /// [`SpatialIndex::query_radius`]; iteration order is unspecified.
+    pub fn any_radius<F>(
+        &self,
+        center: Vec2,
+        radius: Fx,
+        exclude: Option<CellId>,
+        mut predicate: F,
+    ) -> bool
+    where
+        F: FnMut(CellId, i128) -> bool,
+    {
+        let radius_raw = radius.raw();
+        if radius_raw <= 0 || self.positions.is_empty() {
+            return false;
+        }
+        let r = radius_raw as i64;
+        let ex = self.extent.x.raw() as i64;
+        let ey = self.extent.y.raw() as i64;
+        let center_x = center.x.raw() as i64;
+        let center_y = center.y.raw() as i64;
+        let (bucket_cx, bucket_cy) = match self.boundary {
+            Boundary::Toroidal => (center_x.rem_euclid(ex), center_y.rem_euclid(ey)),
+            Boundary::Walled => (center_x, center_y),
+        };
+        let cell_raw = self.coarse_cell_size.raw() as i64;
+        let xs = coarse_radius_axis_runs(
+            bucket_cx - r,
+            bucket_cx + r,
+            cell_raw,
+            self.coarse_cells_x,
+            ex,
+            self.boundary,
+        );
+        let ys = coarse_radius_axis_runs(
+            bucket_cy - r,
+            bucket_cy + r,
+            cell_raw,
+            self.coarse_cells_y,
+            ey,
+            self.boundary,
+        );
+        if xs.len == 0 || ys.len == 0 {
+            return false;
+        }
+        let r_sq = r as i128 * r as i128;
+        let center_in_bounds = match self.boundary {
+            Boundary::Toroidal => center_x >= 0 && center_x < ex && center_y >= 0 && center_y < ey,
+            Boundary::Walled => true,
+        };
+        for y_run in &ys.runs[..ys.len] {
+            for iy in y_run.0..=y_run.1 {
+                let row = iy as usize * self.coarse_cells_x as usize;
+                for x_run in &xs.runs[..xs.len] {
+                    for ix in x_run.0..=x_run.1 {
+                        for &(id, pos) in &self.coarse_buckets[row + ix as usize] {
+                            if Some(id) == exclude {
+                                continue;
+                            }
+                            let mut dx = pos.x.raw() as i64 - center_x;
+                            let mut dy = pos.y.raw() as i64 - center_y;
+                            if self.boundary == Boundary::Toroidal {
+                                if center_in_bounds {
+                                    if dx < 0 {
+                                        dx += ex;
+                                    }
+                                    if dx > ex / 2 {
+                                        dx -= ex;
+                                    }
+                                    if dy < 0 {
+                                        dy += ey;
+                                    }
+                                    if dy > ey / 2 {
+                                        dy -= ey;
+                                    }
+                                } else {
+                                    dx = dx.rem_euclid(ex);
+                                    if dx > ex / 2 {
+                                        dx -= ex;
+                                    }
+                                    dy = dy.rem_euclid(ey);
+                                    if dy > ey / 2 {
+                                        dy -= ey;
+                                    }
+                                }
+                            }
+                            let dist_sq = dx as i128 * dx as i128 + dy as i128 * dy as i128;
+                            if dist_sq <= r_sq && predicate(id, dist_sq) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -370,6 +608,87 @@ fn toroidal_axis_indices(lo: i64, hi: i64, cell_raw: i64, cells: u32, extent_raw
         indices.push((i0 + k).rem_euclid(cells as i64) as u32);
     }
     indices
+}
+
+/// At most two inclusive bucket ranges along one axis (toroidal wrap splits
+/// into two runs). Kept on the stack so radius queries do not allocate.
+#[derive(Clone, Copy)]
+struct AxisRuns {
+    runs: [(u32, u32); 2],
+    len: usize,
+}
+
+impl AxisRuns {
+    const EMPTY: Self = Self {
+        runs: [(0, 0); 2],
+        len: 0,
+    };
+
+    fn single(start: u32, end: u32) -> Self {
+        Self {
+            runs: [(start, end), (0, 0)],
+            len: 1,
+        }
+    }
+
+    fn full(last: u32) -> Self {
+        Self::single(0, last)
+    }
+}
+
+fn coarse_radius_axis_runs(
+    lo: i64,
+    hi: i64,
+    cell_raw: i64,
+    cells: u32,
+    extent_raw: i64,
+    boundary: Boundary,
+) -> AxisRuns {
+    if cells == 0 || hi < lo {
+        return AxisRuns::EMPTY;
+    }
+    let last = cells - 1;
+    match boundary {
+        Boundary::Walled => {
+            if hi < 0 || lo > extent_raw {
+                return AxisRuns::EMPTY;
+            }
+            let clamped_lo = lo.clamp(0, extent_raw);
+            let clamped_hi = hi.clamp(0, extent_raw);
+            let effective_hi = if clamped_hi == extent_raw {
+                extent_raw - 1
+            } else {
+                clamped_hi
+            };
+            let i0 = (clamped_lo / cell_raw).clamp(0, i64::from(last)) as u32;
+            let i1 = (effective_hi / cell_raw).clamp(0, i64::from(last)) as u32;
+            AxisRuns::single(i0, i1)
+        }
+        Boundary::Toroidal => {
+            if hi - lo >= extent_raw {
+                return AxisRuns::full(last);
+            }
+            let start = lo.rem_euclid(extent_raw);
+            let end = start + (hi - lo);
+            let bucket =
+                |coord: i64| -> u32 { (coord / cell_raw).clamp(0, i64::from(last)) as u32 };
+            let i0 = bucket(start);
+            if end < extent_raw {
+                AxisRuns::single(i0, bucket(end))
+            } else {
+                let i1 = bucket(end - extent_raw);
+                if i0 <= i1 {
+                    // The wrapped runs touch/overlap: their union is all buckets.
+                    AxisRuns::full(last)
+                } else {
+                    AxisRuns {
+                        runs: [(i0, last), (0, i1)],
+                        len: 2,
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn walled_axis_indices(lo: i64, hi: i64, cell_raw: i64, cells: u32, extent_raw: i64) -> Vec<u32> {

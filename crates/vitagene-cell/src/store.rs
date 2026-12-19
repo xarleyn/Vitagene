@@ -157,6 +157,11 @@ impl CellStore {
         self.cells.keys().copied()
     }
 
+    /// Iterates mutable cell references in ascending `CellId` order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Cell> + '_ {
+        self.cells.values_mut()
+    }
+
     /// Clones all cells in ascending id order.
     pub fn cells_sorted(&self) -> Vec<Cell> {
         self.cells.values().cloned().collect()

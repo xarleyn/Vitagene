@@ -435,6 +435,7 @@ mod tests {
             ticks: 4,
             warmup_ticks: 2,
             repeat_index: 1,
+            workers: 1,
             notes: "unit test".to_owned(),
             environment_override: None,
             run_id: Some("fixed-run-id".to_owned()),

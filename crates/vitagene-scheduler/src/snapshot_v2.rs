@@ -1779,6 +1779,7 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            runtime: crate::runtime::ExecutionRuntime::default(),
         };
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
         let actual_hash = sim.state_hash();

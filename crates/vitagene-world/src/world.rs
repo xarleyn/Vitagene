@@ -317,6 +317,83 @@ impl World {
         Fx::lerp(top, bottom, c.ty)
     }
 
+    /// Samples every scalar field channel at `pos` using the same deterministic
+    /// bilinear interpolation as [`World::sample_field`], writing raw Q16.16
+    /// values indexed by [`FieldChannel::index`].
+    ///
+    /// Computes the normalized grid coordinates once instead of once per
+    /// channel; arithmetic per channel is identical to `sample_field`.
+    pub fn sample_fields_raw(&self, pos: Vec2, out: &mut [i32; FieldChannel::COUNT]) {
+        let c = self.sample_coords(pos);
+        let width = self.config.width_cells as usize;
+        for channel in FieldChannel::ALL {
+            let grid = self.fields.current(channel);
+            let v00 = grid[c.y0 as usize * width + c.x0 as usize];
+            let v10 = grid[c.y0 as usize * width + c.x1 as usize];
+            let v01 = grid[c.y1 as usize * width + c.x0 as usize];
+            let v11 = grid[c.y1 as usize * width + c.x1 as usize];
+            let top = Fx::lerp(v00, v10, c.tx);
+            let bottom = Fx::lerp(v01, v11, c.tx);
+            out[channel.index()] = Fx::lerp(top, bottom, c.ty).raw();
+        }
+    }
+
+    /// Samples selected scalar field channels at `pos` into `out` (one raw
+    /// Q16.16 value per requested channel), using the same bilinear
+    /// interpolation as [`World::sample_field`].
+    pub fn sample_fields_selected_raw(
+        &self,
+        pos: Vec2,
+        channels: &[FieldChannel],
+        out: &mut [i32],
+    ) {
+        debug_assert_eq!(channels.len(), out.len());
+        let c = self.sample_coords(pos);
+        let width = self.config.width_cells as usize;
+        for (slot, &channel) in channels.iter().enumerate() {
+            let grid = self.fields.current(channel);
+            let v00 = grid[c.y0 as usize * width + c.x0 as usize];
+            let v10 = grid[c.y0 as usize * width + c.x1 as usize];
+            let v01 = grid[c.y1 as usize * width + c.x0 as usize];
+            let v11 = grid[c.y1 as usize * width + c.x1 as usize];
+            let top = Fx::lerp(v00, v10, c.tx);
+            let bottom = Fx::lerp(v01, v11, c.tx);
+            out[slot] = Fx::lerp(top, bottom, c.ty).raw();
+        }
+    }
+
+    /// Counts indexed cells within `radius` of `center`, excluding `exclude`.
+    ///
+    /// Produces the same count as filtering [`World::query_radius`] without
+    /// allocating or sorting the result list.
+    pub fn count_cells_within_radius_excluding(
+        &self,
+        center: Vec2,
+        radius: Fx,
+        exclude: CellId,
+    ) -> usize {
+        self.spatial
+            .count_radius_excluding(center, radius, Some(exclude))
+    }
+
+    /// Calls `predicate` for indexed cells within `radius` of `center`
+    /// (excluding `exclude`) until it returns `true`.
+    ///
+    /// The candidate set matches [`World::query_radius`]; iteration order is
+    /// unspecified and only the boolean result is observable.
+    pub fn any_cell_within_radius<F>(
+        &self,
+        center: Vec2,
+        radius: Fx,
+        exclude: Option<CellId>,
+        predicate: F,
+    ) -> bool
+    where
+        F: FnMut(CellId, i128) -> bool,
+    {
+        self.spatial.any_radius(center, radius, exclude, predicate)
+    }
+
     /// Samples a scalar field at the nearest cell center.
     ///
     /// Exact ties between two cell centers round toward the higher cell index.
@@ -467,8 +544,11 @@ fn axis_grid_coord(pos_raw: i64, cell_raw: i64) -> (i64, i32) {
     let numerator = 2 * pos_raw - cell_raw;
     let denominator = 2 * cell_raw;
     let i0 = numerator.div_euclid(denominator);
-    let remainder = numerator.rem_euclid(denominator) as i128;
-    let frac = ((remainder * Fx::ONE_RAW as i128) / denominator as i128) as i32;
+    // For positive denominator, Euclidean remainder is numerator - i0*denominator.
+    let remainder = numerator - i0 * denominator;
+    // |remainder| < 2*cell_raw <= 2*2^31 and Fx::ONE_RAW = 2^16, so the
+    // product fits i64 exactly; division matches the previous i128 path.
+    let frac = ((remainder * i64::from(Fx::ONE_RAW)) / denominator) as i32;
     (i0, frac)
 }
 

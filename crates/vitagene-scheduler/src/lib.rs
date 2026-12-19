@@ -44,6 +44,7 @@ mod hash;
 pub mod host;
 mod intervention;
 pub mod lod;
+mod runtime;
 mod sim;
 pub mod snapshot_v2;
 
@@ -85,6 +86,7 @@ pub use host::{
     HOST_WORLD_EPOCH, HOST_WORLD_ID, QUOTA_SCOPE_ACTOR_PREFIX, QUOTA_UNIT_REQUEST_COUNT, SimHost,
     TrustedUiContext, default_genesis_simulation,
 };
+pub use runtime::ExecutionRuntime;
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_sense_inputs, cell_mass,
     cell_radius, founder_positions,

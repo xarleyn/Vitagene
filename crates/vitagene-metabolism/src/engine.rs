@@ -123,6 +123,25 @@ pub fn accumulate_light(cell: &mut Cell, env: &dyn EnvironmentExchange) -> i32 {
     cell.light_accumulator_raw
 }
 
+/// Allocation-free summary of one applied metabolic intent.
+///
+/// Mirrors the scalar effects of [`apply_intent`] without constructing
+/// diagnostic `Vec`/`String` payloads; used by the scheduler hot path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IntentSummary {
+    /// Executive reaction id when a reaction quantum ran.
+    pub reaction_id: Option<u8>,
+    /// Heat produced by the reaction quantum (raw Q16.16).
+    pub heat_raw: i64,
+    /// External energy input counted for the world energy ledger (raw).
+    pub external_energy_raw: i64,
+    /// Exact weighted matter delta `sum(out_raw*pot) - sum(in_raw*pot)`.
+    pub weighted_matter_delta: i128,
+}
+
+const COMPACT_TERM_LIMIT: usize = 8;
+
+#[derive(Clone, Copy)]
 struct InputPlan {
     resource: ResourceKind,
     cell_take: i64,
@@ -501,6 +520,335 @@ fn absorb(
 /// the module docs). Other action intents return [`MetabolicError::UnsupportedIntent`].
 /// Reaction execution is atomic; light-driven reactions consume one existing
 /// accumulator unit and do not advance local light by themselves.
+pub fn apply_intent_compact(
+    cell: &mut Cell,
+    intent: &ActionIntent,
+    env: &mut dyn EnvironmentExchange,
+    catalog: &ReactionCatalog,
+    config: &MetabolismConfig,
+) -> Result<IntentSummary, MetabolicError> {
+    if !cell.is_alive() {
+        return Err(MetabolicError::CellDead(cell.id));
+    }
+    match *intent {
+        ActionIntent::Absorb { channel, amount } => {
+            absorb_compact(cell, channel, amount, env, config)?;
+            Ok(IntentSummary::default())
+        }
+        ActionIntent::Synthesize { product, amount } => {
+            let resource = ResourceKind::from_channel(product)
+                .ok_or(MetabolicError::UnsupportedChannel(product))?;
+            require_reaction_amount(amount)?;
+            let reaction_id = catalog.find_synthesis(resource)?;
+            execute_reaction_compact(cell, reaction_id, env, catalog, config)
+        }
+        ActionIntent::Convert { from, to, amount } => {
+            let from_resource =
+                ResourceKind::from_channel(from).ok_or(MetabolicError::UnsupportedChannel(from))?;
+            let to_resource =
+                ResourceKind::from_channel(to).ok_or(MetabolicError::UnsupportedChannel(to))?;
+            require_reaction_amount(amount)?;
+            let reaction_id = catalog.find_conversion(from_resource, to_resource)?;
+            execute_reaction_compact(cell, reaction_id, env, catalog, config)
+        }
+        other => Err(MetabolicError::UnsupportedIntent {
+            action: other.name(),
+        }),
+    }
+}
+
+fn absorb_compact(
+    cell: &mut Cell,
+    channel: u8,
+    amount_raw: i32,
+    env: &mut dyn EnvironmentExchange,
+    config: &MetabolismConfig,
+) -> Result<(), MetabolicError> {
+    if amount_raw <= 0 {
+        return Err(MetabolicError::InvalidAmount(amount_raw));
+    }
+    let resource =
+        ResourceKind::from_channel(channel).ok_or(MetabolicError::UnsupportedChannel(channel))?;
+    if matches!(resource, ResourceKind::Biomass | ResourceKind::Membrane) {
+        return Err(MetabolicError::UnsupportedAbsorb(resource));
+    }
+    let capacity = capped_capacity(config, resource);
+    let current = i64::from(resource.cell_raw(cell));
+    let free_capacity = capacity - current;
+    if free_capacity <= 0 {
+        return Err(MetabolicError::StorageFull {
+            storage: StorageKind::Resource(resource),
+            capacity_raw: capacity,
+            stored_raw: current,
+        });
+    }
+    let local_available = env.local_available(resource).max(0);
+    if local_available <= 0 {
+        return Err(MetabolicError::MissingReactant {
+            resource,
+            required_raw: i64::from(amount_raw),
+            available_raw: 0,
+        });
+    }
+    let transfer = i64::from(amount_raw)
+        .min(local_available)
+        .min(free_capacity);
+    if transfer <= 0 {
+        return Err(MetabolicError::MissingReactant {
+            resource,
+            required_raw: i64::from(amount_raw),
+            available_raw: local_available,
+        });
+    }
+    if !env.withdraw_local(resource, transfer) {
+        return Err(MetabolicError::MissingReactant {
+            resource,
+            required_raw: transfer,
+            available_raw: 0,
+        });
+    }
+    resource.set_cell_raw(cell, (current + transfer) as i32);
+    Ok(())
+}
+
+fn summary_from_reaction(reaction: &ReactionDef, effect: Option<&ReactionEffect>) -> IntentSummary {
+    let weighted_matter_delta = if let Some(effect) = effect {
+        let mut weighted = 0i128;
+        for (resource, amount) in effect.cell_inputs.iter().chain(effect.local_inputs.iter()) {
+            weighted -= i128::from(*amount) * i128::from(resource.potential_u_per_q());
+        }
+        for (resource, amount) in effect
+            .cell_outputs
+            .iter()
+            .chain(effect.local_outputs.iter())
+        {
+            weighted += i128::from(*amount) * i128::from(resource.potential_u_per_q());
+        }
+        weighted
+    } else {
+        let mut weighted = 0i128;
+        for term in &reaction.inputs {
+            weighted -=
+                i128::from(term.raw_per_quantum) * i128::from(term.resource.potential_u_per_q());
+        }
+        for term in &reaction.outputs {
+            weighted +=
+                i128::from(term.raw_per_quantum) * i128::from(term.resource.potential_u_per_q());
+        }
+        weighted
+    };
+    IntentSummary {
+        reaction_id: Some(reaction.id),
+        heat_raw: reaction.heat_raw,
+        external_energy_raw: reaction.external_energy_raw,
+        weighted_matter_delta,
+    }
+}
+
+fn execute_reaction_compact(
+    cell: &mut Cell,
+    reaction_id: u8,
+    env: &mut dyn EnvironmentExchange,
+    catalog: &ReactionCatalog,
+    config: &MetabolismConfig,
+) -> Result<IntentSummary, MetabolicError> {
+    if !cell.is_alive() {
+        return Err(MetabolicError::CellDead(cell.id));
+    }
+    let reaction = catalog
+        .get(reaction_id)
+        .ok_or(MetabolicError::UnknownReaction(reaction_id))?;
+    if !reaction.cell_executable {
+        return Err(MetabolicError::UnsupportedReaction(reaction_id));
+    }
+    if reaction.inputs.len() > COMPACT_TERM_LIMIT || reaction.outputs.len() > COMPACT_TERM_LIMIT {
+        let effect = execute_reaction_quantum(cell, reaction_id, env, catalog, config)?;
+        return Ok(summary_from_reaction(reaction, Some(&effect)));
+    }
+
+    // 1. Reactants (cell free pools and/or local environment).
+    let mut plans = [InputPlan {
+        resource: ResourceKind::Nutrients,
+        cell_take: 0,
+        local_take: 0,
+    }; COMPACT_TERM_LIMIT];
+    let mut plan_count = 0usize;
+    for term in &reaction.inputs {
+        let required = term.raw_per_quantum;
+        let (cell_available, local_available) = match term.site {
+            FlowSite::Cell => (term.resource.free_cell_raw(cell), 0),
+            FlowSite::Local => (0, env.local_available(term.resource).max(0)),
+            FlowSite::CellOrLocal => (
+                term.resource.free_cell_raw(cell),
+                env.local_available(term.resource).max(0),
+            ),
+        };
+        let plan = match term.site {
+            FlowSite::Cell => {
+                if cell_available < required {
+                    return Err(MetabolicError::MissingReactant {
+                        resource: term.resource,
+                        required_raw: required,
+                        available_raw: cell_available,
+                    });
+                }
+                InputPlan {
+                    resource: term.resource,
+                    cell_take: required,
+                    local_take: 0,
+                }
+            }
+            FlowSite::Local => {
+                if local_available < required {
+                    return Err(MetabolicError::MissingReactant {
+                        resource: term.resource,
+                        required_raw: required,
+                        available_raw: local_available,
+                    });
+                }
+                InputPlan {
+                    resource: term.resource,
+                    cell_take: 0,
+                    local_take: required,
+                }
+            }
+            FlowSite::CellOrLocal => {
+                if cell_available >= required {
+                    InputPlan {
+                        resource: term.resource,
+                        cell_take: required,
+                        local_take: 0,
+                    }
+                } else {
+                    let remainder = required - cell_available;
+                    if local_available < remainder {
+                        return Err(MetabolicError::MissingReactant {
+                            resource: term.resource,
+                            required_raw: required,
+                            available_raw: cell_available + local_available,
+                        });
+                    }
+                    InputPlan {
+                        resource: term.resource,
+                        cell_take: cell_available,
+                        local_take: remainder,
+                    }
+                }
+            }
+        };
+        plans[plan_count] = plan;
+        plan_count += 1;
+    }
+
+    // 2. Energy check. Positive delta must fit in energy storage.
+    let energy_delta = reaction.energy_delta_raw;
+    if energy_delta < 0 {
+        let required = -energy_delta;
+        let available = i64::from(cell.energy_raw.max(0));
+        if available < required {
+            return Err(MetabolicError::MissingEnergy {
+                required_raw: required,
+                available_raw: available,
+            });
+        }
+    } else if energy_delta > 0 {
+        let capacity = capped_energy_capacity(config);
+        let projected = i64::from(cell.energy_raw) + energy_delta;
+        if projected > capacity {
+            return Err(MetabolicError::StorageFull {
+                storage: StorageKind::Energy,
+                capacity_raw: capacity,
+                stored_raw: projected,
+            });
+        }
+    }
+
+    // 3. Light accumulator requirement for light-driven reactions.
+    let light_required = if reaction.external_energy_raw > 0 {
+        LIGHT_ACCUMULATOR_FULL_RAW
+    } else {
+        0
+    };
+    if light_required > 0 && cell.light_accumulator_raw < light_required {
+        return Err(MetabolicError::InsufficientLight {
+            accumulator_raw: cell.light_accumulator_raw,
+            required_raw: light_required,
+        });
+    }
+
+    // 4. Output capacity checks.
+    for term in &reaction.outputs {
+        if !term.site.is_valid_output() {
+            return Err(MetabolicError::UnsupportedReaction(reaction_id));
+        }
+        if term.site == FlowSite::Cell {
+            let capacity = capped_capacity(config, term.resource);
+            let current = i64::from(term.resource.cell_raw(cell));
+            let projected = current + term.raw_per_quantum;
+            if projected > capacity {
+                return Err(MetabolicError::StorageFull {
+                    storage: StorageKind::Resource(term.resource),
+                    capacity_raw: capacity,
+                    stored_raw: projected,
+                });
+            }
+        }
+    }
+
+    // 5. Commit: withdraw local inputs first (with rollback if the adapter
+    //    rejects a withdrawal), then mutate cell pools/energy/light, then
+    //    deposit local outputs.
+    let mut withdrawn: [(ResourceKind, i64); COMPACT_TERM_LIMIT] =
+        [(ResourceKind::Nutrients, 0); COMPACT_TERM_LIMIT];
+    let mut withdrawn_count = 0usize;
+    for plan in &plans[..plan_count] {
+        if plan.local_take > 0 && !env.withdraw_local(plan.resource, plan.local_take) {
+            for &(resource, amount) in &withdrawn[..withdrawn_count] {
+                env.deposit_local(resource, amount);
+            }
+            return Err(MetabolicError::EnvironmentRejected {
+                resource: plan.resource,
+                amount_raw: plan.local_take,
+            });
+        }
+        if plan.local_take > 0 {
+            withdrawn[withdrawn_count] = (plan.resource, plan.local_take);
+            withdrawn_count += 1;
+        }
+    }
+
+    for plan in &plans[..plan_count] {
+        if plan.cell_take > 0 {
+            let current = i64::from(plan.resource.cell_raw(cell));
+            let updated = current - plan.cell_take;
+            plan.resource.set_cell_raw(cell, updated as i32);
+        }
+    }
+
+    for term in &reaction.outputs {
+        match term.site {
+            FlowSite::Cell => {
+                let current = i64::from(term.resource.cell_raw(cell));
+                let updated = current + term.raw_per_quantum;
+                term.resource.set_cell_raw(cell, updated as i32);
+            }
+            FlowSite::Local => {
+                env.deposit_local(term.resource, term.raw_per_quantum);
+            }
+            FlowSite::CellOrLocal => {
+                return Err(MetabolicError::UnsupportedReaction(reaction_id));
+            }
+        }
+    }
+
+    cell.energy_raw = (i64::from(cell.energy_raw) + energy_delta) as i32;
+    if light_required > 0 {
+        cell.light_accumulator_raw -= light_required;
+    }
+
+    Ok(summary_from_reaction(reaction, None))
+}
+
 pub fn apply_intent(
     cell: &mut Cell,
     intent: &ActionIntent,

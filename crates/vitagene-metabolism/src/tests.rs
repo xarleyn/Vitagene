@@ -7,8 +7,8 @@ use vitagene_genevm::ActionIntent;
 use crate::{
     AuditReport, CatalogError, EnergyLedger, FlowSite, MatterLedger, MetabolicEffect,
     MetabolicError, MetabolismConfig, ReactionCatalog, ReactionDef, ReactionOutcome, ResourceKind,
-    StoichTerm, StorageKind, TestEnvironment, accumulate_light, apply_intent, default_v1_defs,
-    execute_reaction_quantum, q_to_raw, step_metabolism, u_to_raw,
+    StoichTerm, StorageKind, TestEnvironment, accumulate_light, apply_intent, apply_intent_compact,
+    default_v1_defs, execute_reaction_quantum, q_to_raw, step_metabolism, u_to_raw,
 };
 
 fn raw_u(u: i64) -> i32 {
@@ -1397,4 +1397,125 @@ fn potential_ledger_and_energy_ledger_helpers() {
     matter.add_pending_raw(ResourceKind::Nutrients, 50);
     assert_eq!(matter.total_for(ResourceKind::Nutrients), 150);
     assert_eq!(matter.total_matter_raw(), 150);
+}
+
+#[test]
+fn compact_intent_matches_full_effects_and_state() {
+    let catalog = new_catalog();
+    let config = MetabolismConfig::default();
+    let env = TestEnvironment::new()
+        .with_light_raw(65_536)
+        .with_local_q(ResourceKind::Nutrients, 10)
+        .with_local_q(ResourceKind::Detritus, 10)
+        .with_local_q(ResourceKind::Toxin, 10);
+    let mut base = new_cell();
+    base.energy_raw = raw_u(512);
+    base.light_accumulator_raw = 65_536;
+    base.n_raw = raw_q(2);
+    base.f_raw = raw_q(3);
+    base.b_raw = raw_q(4);
+    base.m_raw = raw_q(2);
+    base.d_raw = raw_q(1);
+    base.x_raw = raw_q(1);
+    let intents = [
+        ActionIntent::Convert {
+            from: 0,
+            to: 1,
+            amount: raw_q(1),
+        },
+        ActionIntent::Synthesize {
+            product: 2,
+            amount: raw_q(1),
+        },
+        ActionIntent::Synthesize {
+            product: 3,
+            amount: raw_q(1),
+        },
+        ActionIntent::Absorb {
+            channel: 0,
+            amount: raw_q(1),
+        },
+        ActionIntent::Absorb {
+            channel: 2,
+            amount: raw_q(1),
+        },
+        ActionIntent::Convert {
+            from: 1,
+            to: 0,
+            amount: raw_q(1),
+        },
+        ActionIntent::Convert {
+            from: 0,
+            to: 1,
+            amount: 1,
+        },
+        ActionIntent::Move {
+            heading: 0,
+            distance: 1,
+        },
+    ];
+    for intent in intents {
+        let mut cell_full = base.clone();
+        let mut cell_compact = base.clone();
+        let mut env_full = env.clone();
+        let mut env_compact = env.clone();
+        let full = apply_intent(&mut cell_full, &intent, &mut env_full, &catalog, &config);
+        let compact = apply_intent_compact(
+            &mut cell_compact,
+            &intent,
+            &mut env_compact,
+            &catalog,
+            &config,
+        );
+        assert_eq!(
+            full.is_ok(),
+            compact.is_ok(),
+            "success mismatch for {intent:?}"
+        );
+        match (full, compact) {
+            (Ok(effects), Ok(summary)) => {
+                assert_eq!(cell_full, cell_compact, "cell state for {intent:?}");
+                assert_eq!(env_full, env_compact, "environment for {intent:?}");
+                let mut reaction_heat = 0i64;
+                let mut reaction_external = 0i64;
+                let mut reaction_weighted = 0i128;
+                let mut has_reaction = false;
+                for effect in &effects {
+                    if let MetabolicEffect::Reaction(reaction) = effect {
+                        has_reaction = true;
+                        reaction_heat = reaction.heat_raw;
+                        reaction_external = reaction.external_energy_raw;
+                        let mut weighted = 0i128;
+                        for (resource, amount) in reaction
+                            .cell_inputs
+                            .iter()
+                            .chain(reaction.local_inputs.iter())
+                        {
+                            weighted -=
+                                i128::from(*amount) * i128::from(resource.potential_u_per_q());
+                        }
+                        for (resource, amount) in reaction
+                            .cell_outputs
+                            .iter()
+                            .chain(reaction.local_outputs.iter())
+                        {
+                            weighted +=
+                                i128::from(*amount) * i128::from(resource.potential_u_per_q());
+                        }
+                        reaction_weighted = weighted;
+                    }
+                }
+                assert_eq!(summary.reaction_id.is_some(), has_reaction);
+                assert_eq!(summary.heat_raw, reaction_heat);
+                assert_eq!(summary.external_energy_raw, reaction_external);
+                assert_eq!(summary.weighted_matter_delta, reaction_weighted);
+            }
+            (Err(full_error), Err(compact_error)) => {
+                assert_eq!(full_error.to_string(), compact_error.to_string());
+                assert_eq!(cell_full, cell_compact);
+                assert_eq!(env_full, env_compact);
+            }
+            _ => unreachable!("success mismatch checked above"),
+        }
+    }
 }

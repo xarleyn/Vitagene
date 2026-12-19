@@ -37,8 +37,9 @@ pub use catalog::{
 };
 pub use config::{MetabolismConfig, MetabolismConfigError, REACTION_QUANTUM_RAW};
 pub use engine::{
-    LIGHT_ACCUMULATOR_FULL_RAW, MetabolicEffect, MetabolicTickReport, ReactionEffect,
-    ReactionOutcome, accumulate_light, apply_intent, execute_reaction_quantum, step_metabolism,
+    IntentSummary, LIGHT_ACCUMULATOR_FULL_RAW, MetabolicEffect, MetabolicTickReport,
+    ReactionEffect, ReactionOutcome, accumulate_light, apply_intent, apply_intent_compact,
+    execute_reaction_quantum, step_metabolism,
 };
 pub use env::{EnvironmentExchange, TestEnvironment};
 pub use error::{MetabolicError, StorageKind};

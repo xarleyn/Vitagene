@@ -1,7 +1,5 @@
 //! Deterministic 60 Hz rigid soft-disc + elastic bond physics step.
 
-use std::collections::BTreeMap;
-
 use vitagene_core::{BondId, CellId, Fx, Tick, Vec2};
 use vitagene_world::{Boundary, World};
 
@@ -100,7 +98,14 @@ fn step_physics_impl(
 
     let body_count = bodies.len();
     let mut order: Vec<usize> = (0..body_count).collect();
-    order.sort_unstable_by_key(|&index| bodies[index].id);
+    // Bodies are usually maintained in ascending id order by the scheduler;
+    // skip the sort in that common case but still validate duplicates.
+    let already_sorted = order
+        .windows(2)
+        .all(|pair| bodies[pair[0]].id <= bodies[pair[1]].id);
+    if !already_sorted {
+        order.sort_unstable_by_key(|&index| bodies[index].id);
+    }
 
     for pair in order.windows(2) {
         if bodies[pair[0]].id == bodies[pair[1]].id {
@@ -109,10 +114,8 @@ fn step_physics_impl(
     }
 
     let mut alive_count = 0u32;
-    let mut id_to_orig: BTreeMap<CellId, usize> = BTreeMap::new();
     for &index in &order {
         let body = &bodies[index];
-        id_to_orig.insert(body.id, index);
         if body.alive {
             if body.radius <= Fx::ZERO {
                 return Err(PhysicsError::InvalidBody {
@@ -130,7 +133,10 @@ fn step_physics_impl(
         }
     }
 
-    let flows: Vec<Vec2> = if apply_flow {
+    // Sampling an all-zero flow field always yields zero; skip per-body
+    // coordinate interpolation in that common case.
+    let has_flow = apply_flow && world.flow().data().iter().any(|value| *value != Vec2::ZERO);
+    let flows: Vec<Vec2> = if has_flow {
         bodies
             .iter()
             .map(|body| {
@@ -159,10 +165,13 @@ fn step_physics_impl(
         let Some(bond) = bonds.get(bond_id).copied() else {
             continue;
         };
-        let endpoints = match (
-            id_to_orig.get(&bond.cell_a).copied(),
-            id_to_orig.get(&bond.cell_b).copied(),
-        ) {
+        let find_body = |id: CellId| -> Option<usize> {
+            order
+                .binary_search_by(|&index| bodies[index].id.cmp(&id))
+                .ok()
+                .map(|position| order[position])
+        };
+        let endpoints = match (find_body(bond.cell_a), find_body(bond.cell_b)) {
             (Some(ia), Some(ib)) => Some((ia, ib)),
             _ => None,
         };
@@ -286,16 +295,48 @@ fn step_physics_impl(
             let cells_x = ceil_div_positive(extent_x, grid_raw).max(1);
             let cells_y = ceil_div_positive(extent_y, grid_raw).max(1);
             let boundary = world.boundary();
-            let mut buckets: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
-            for &index in &order {
-                if !bodies[index].alive {
-                    continue;
-                }
-                let normalized = world.normalize_position(bodies[index].pos);
-                let key = bucket_of(normalized, grid_raw, cells_x, cells_y, boundary);
-                buckets.entry(key).or_default().push(index);
-            }
+            let dense_buckets = usize::try_from(cells_x)
+                .ok()
+                .and_then(|cx| {
+                    usize::try_from(cells_y)
+                        .ok()
+                        .and_then(|cy| cx.checked_mul(cy))
+                })
+                .filter(|&total| total <= 4_194_304);
 
+            // Dense counting-sort bucket storage avoids per-tick BTreeMap
+            // allocations while preserving the exact per-bucket id order.
+            let dense = dense_buckets.map(|total| {
+                let mut offsets = vec![0u32; total + 1];
+                for &index in &order {
+                    if !bodies[index].alive {
+                        continue;
+                    }
+                    let normalized = world.normalize_position(bodies[index].pos);
+                    let (bx, by) = bucket_of(normalized, grid_raw, cells_x, cells_y, boundary);
+                    let slot = by as usize * cells_x as usize + bx as usize;
+                    offsets[slot + 1] = offsets[slot + 1].saturating_add(1);
+                }
+                for slot in 0..total {
+                    offsets[slot + 1] = offsets[slot + 1].saturating_add(offsets[slot]);
+                }
+                let mut cursor: Vec<u32> = offsets[..total].to_vec();
+                let mut entries = vec![0usize; offsets[total] as usize];
+                for &index in &order {
+                    if !bodies[index].alive {
+                        continue;
+                    }
+                    let normalized = world.normalize_position(bodies[index].pos);
+                    let (bx, by) = bucket_of(normalized, grid_raw, cells_x, cells_y, boundary);
+                    let slot = by as usize * cells_x as usize + bx as usize;
+                    let at = cursor[slot] as usize;
+                    entries[at] = index;
+                    cursor[slot] += 1;
+                }
+                (offsets, entries)
+            });
+
+            let mut candidates: Vec<usize> = Vec::new();
             for &i in &order {
                 if !bodies[i].alive {
                     continue;
@@ -304,15 +345,19 @@ fn step_physics_impl(
                 let pos_i = bodies[i].pos;
                 let normalized_i = world.normalize_position(pos_i);
                 let (bx, by) = bucket_of(normalized_i, grid_raw, cells_x, cells_y, boundary);
-                let mut candidates: Vec<usize> = Vec::new();
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let Some(key) = neighbor_bucket(bx, by, dx, dy, cells_x, cells_y, boundary)
-                        else {
-                            continue;
-                        };
-                        if let Some(list) = buckets.get(&key) {
-                            for &j in list {
+                candidates.clear();
+                if let Some((ref offsets, ref entries)) = dense {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let Some((nx, ny)) =
+                                neighbor_bucket(bx, by, dx, dy, cells_x, cells_y, boundary)
+                            else {
+                                continue;
+                            };
+                            let slot = ny as usize * cells_x as usize + nx as usize;
+                            let start = offsets[slot] as usize;
+                            let end = offsets[slot + 1] as usize;
+                            for &j in &entries[start..end] {
                                 if bodies[j].id > id_i {
                                     candidates.push(j);
                                 }
@@ -323,9 +368,9 @@ fn step_physics_impl(
                 candidates.sort_unstable_by_key(|&j| bodies[j].id);
                 candidates.dedup_by_key(|&mut j| bodies[j].id);
 
-                for j in candidates {
+                for j in candidates.iter().copied() {
                     let id_j = bodies[j].id;
-                    if bonds.has_bond(id_i, id_j) {
+                    if !bonds.is_empty() && bonds.has_bond(id_i, id_j) {
                         // Bonded pairs use bond mechanics only.
                         continue;
                     }

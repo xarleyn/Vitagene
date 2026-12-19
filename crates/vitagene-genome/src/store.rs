@@ -139,7 +139,25 @@ impl GenomeStore {
     /// Encode and intern a [`Genome`], deduplicating equal genomes.
     pub fn intern_genome(&mut self, genome: &Genome) -> Result<GenomeId, StoreError> {
         let bytes = genome.encode()?;
-        self.intern(&bytes)
+        let digest = digest_bytes(&bytes);
+        if let Some(existing) = self.by_digest.get(&digest) {
+            return Ok(GenomeId(*existing));
+        }
+        let id = self.next_id;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(StoreError::IdSpaceExhausted)?;
+        self.by_digest.insert(digest, id);
+        self.entries.insert(
+            id,
+            Entry {
+                digest,
+                bytes,
+                genome: genome.clone(),
+            },
+        );
+        Ok(GenomeId(id))
     }
 
     /// Get the decoded genome for an id.

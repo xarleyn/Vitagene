@@ -84,6 +84,11 @@ impl TraceBuffer {
         self.events.push_back(event);
     }
 
+    /// Account for one skipped trace event without constructing it (capacity 0).
+    pub(crate) fn record_dropped(&mut self) {
+        self.dropped = self.dropped.saturating_add(1);
+    }
+
     /// Number of stored events.
     pub fn len(&self) -> usize {
         self.events.len()

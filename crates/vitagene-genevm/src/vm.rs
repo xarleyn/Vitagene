@@ -50,6 +50,16 @@ pub struct TickReport {
     pub fuel_remaining: i32,
 }
 
+/// Scalar outcome of one VM tick for hot paths that do not consume
+/// per-gene activation lists (see [`GeneVm::run_tick_summary`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TickSummary {
+    /// Number of instructions executed in this tick.
+    pub executed_instructions: u32,
+    /// Faults raised during this tick.
+    pub faults: u32,
+}
+
 /// Result of a single [`GeneVm::step_instruction`] call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepOutcome {
@@ -198,6 +208,7 @@ struct RunContext {
     budget_remaining: u32,
     gene_loaded: bool,
     saw_eligible: bool,
+    record_genes: bool,
     report: TickReport,
 }
 
@@ -235,6 +246,7 @@ pub struct GeneVm {
     breakpoints: Vec<(u64, Breakpoint)>,
     next_breakpoint_id: u64,
     context: Option<RunContext>,
+    order_buf: Vec<u16>,
 }
 
 impl GeneVm {
@@ -258,6 +270,7 @@ impl GeneVm {
             breakpoints: Vec::new(),
             next_breakpoint_id: 1,
             context: None,
+            order_buf: Vec::new(),
         }
     }
 
@@ -339,9 +352,37 @@ impl GeneVm {
         inputs: &SenseInputs,
         actions: &mut CellActions,
     ) -> TickReport {
+        self.run_tick_inner(genome, inputs, actions, true)
+    }
+
+    /// Runs one VM tick without collecting per-gene activation/halt lists.
+    ///
+    /// Semantically identical to [`GeneVm::run_tick`] (same state, fuel,
+    /// faults, actions and stop reason); only the diagnostic gene lists are
+    /// omitted to avoid per-cell heap allocations in hot loops.
+    pub fn run_tick_summary(
+        &mut self,
+        genome: &Genome,
+        inputs: &SenseInputs,
+        actions: &mut CellActions,
+    ) -> TickSummary {
+        let report = self.run_tick_inner(genome, inputs, actions, false);
+        TickSummary {
+            executed_instructions: report.executed_instructions,
+            faults: report.faults,
+        }
+    }
+
+    fn run_tick_inner(
+        &mut self,
+        genome: &Genome,
+        inputs: &SenseInputs,
+        actions: &mut CellActions,
+        record_genes: bool,
+    ) -> TickReport {
         let mut ctx = match self.context.take() {
             Some(ctx) => ctx,
-            None => self.begin_context(genome, actions),
+            None => self.begin_context(genome, actions, record_genes),
         };
         loop {
             if !ctx.gene_loaded {
@@ -396,7 +437,9 @@ impl GeneVm {
                 }
                 ExecOutcome::Executed(exec) => {
                     if exec.halted_gene {
-                        ctx.report.genes_halted.push(gene_idx);
+                        if ctx.record_genes {
+                            ctx.report.genes_halted.push(gene_idx);
+                        }
                         ctx.gene_loaded = false;
                         self.state.active_gene = NO_GENE;
                         self.state.ip = 0;
@@ -425,7 +468,7 @@ impl GeneVm {
     ) -> StepOutcome {
         let mut ctx = match self.context.take() {
             Some(ctx) => ctx,
-            None => self.begin_context(genome, actions),
+            None => self.begin_context(genome, actions, true),
         };
         let mut gene_activated: Option<u16> = None;
         let mut activation_cost = 0i32;
@@ -484,7 +527,9 @@ impl GeneVm {
                     }
                     ExecOutcome::Executed(exec) => {
                         if exec.halted_gene {
-                            ctx.report.genes_halted.push(gene_idx);
+                            if ctx.record_genes {
+                                ctx.report.genes_halted.push(gene_idx);
+                            }
                             ctx.gene_loaded = false;
                             self.state.active_gene = NO_GENE;
                             self.state.ip = 0;
@@ -630,7 +675,12 @@ impl GeneVm {
     // Internal helpers
     // -----------------------------------------------------------------
 
-    fn begin_context(&mut self, genome: &Genome, actions: &mut CellActions) -> RunContext {
+    fn begin_context(
+        &mut self,
+        genome: &Genome,
+        actions: &mut CellActions,
+        record_genes: bool,
+    ) -> RunContext {
         // A new tick always starts from the gene table's beginning: any gene
         // interrupted at the previous tick boundary restarts at instruction 0.
         self.state.tick = self.state.tick.wrapping_add(1);
@@ -639,7 +689,9 @@ impl GeneVm {
         self.state.ip = 0;
         self.state.epigenome.prepare_for(genome.genes.len());
         actions.reset(self.config.max_actions_per_tick);
-        let mut order: Vec<u16> = (0..genome.genes.len()).map(|idx| idx as u16).collect();
+        let mut order = std::mem::take(&mut self.order_buf);
+        order.clear();
+        order.extend(0..genome.genes.len() as u16);
         // Higher priority first; stable tie-break by gene index ascending.
         order.sort_by(|&a, &b| {
             let priority_a = genome.genes[a as usize].priority;
@@ -665,6 +717,7 @@ impl GeneVm {
             budget_remaining: self.config.instructions_per_tick,
             gene_loaded: false,
             saw_eligible: false,
+            record_genes,
             report,
         }
     }
@@ -706,7 +759,9 @@ impl GeneVm {
             self.state.active_gene = gene_idx;
             self.state.ip = 0;
             ctx.gene_loaded = true;
-            ctx.report.genes_activated.push(gene_idx);
+            if ctx.record_genes {
+                ctx.report.genes_activated.push(gene_idx);
+            }
             return Activation::Activated { gene: gene_idx };
         }
         let reason = if ctx.saw_eligible {
@@ -732,6 +787,7 @@ impl GeneVm {
         // Tick-atomic cleanup: no instruction pointer survives a tick end, so
         // a gene cut off by budget/fuel/HALT restarts from instruction 0 the
         // next time it is activated.
+        self.order_buf = ctx.order;
         let mut report = ctx.report;
         report.stop_reason = reason;
         report.total_fuel_spent = report
@@ -1098,7 +1154,11 @@ impl GeneVm {
             fault: fault_kind.is_some(),
             fault_kind,
         };
-        self.trace.push(event.clone());
+        if self.trace.capacity() == 0 {
+            self.trace.record_dropped();
+        } else {
+            self.trace.push(event.clone());
+        }
         ExecOutcome::Executed(Executed {
             event,
             halted_gene,
@@ -1143,4 +1203,48 @@ fn q_mul(a: i32, b: i32) -> i32 {
 /// clamped to `i32`). Caller checks `b != 0`.
 fn q_div(a: i32, b: i32) -> i32 {
     Fx::from_raw(a).saturating_div(Fx::from_raw(b)).raw()
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use vitagene_genome::{Channel, assemble};
+
+    #[test]
+    fn scalar_summary_matches_full_tick_report() {
+        let genome =
+            assemble(include_str!("../../../genomes/reference/g0_phototroph.asm")).unwrap();
+        for trace_capacity in [0usize, 64] {
+            let config = VmConfig {
+                trace_capacity,
+                ..VmConfig::default()
+            };
+            let mut full_vm = GeneVm::with_fuel(config.clone(), 200_000);
+            let mut summary_vm = GeneVm::with_fuel(config, 200_000);
+            let mut inputs = SenseInputs::new();
+            inputs.set_channel(Channel::Light, 65_536);
+            inputs.set_channel(Channel::Nutrients, 24 * 65_536);
+            inputs.set_channel(Channel::Energy, 512 * 256);
+            for tick in 0..12 {
+                let mut full_actions = CellActions::new();
+                let mut summary_actions = CellActions::new();
+                let full = full_vm.run_tick(&genome, &inputs, &mut full_actions);
+                let summary = summary_vm.run_tick_summary(&genome, &inputs, &mut summary_actions);
+                assert_eq!(full_vm.state, summary_vm.state, "state tick {tick}");
+                assert_eq!(
+                    full_actions.as_slice(),
+                    summary_actions.as_slice(),
+                    "actions tick {tick}"
+                );
+                assert_eq!(full.executed_instructions, summary.executed_instructions);
+                assert_eq!(full.faults, summary.faults);
+                assert_eq!(
+                    full_vm.trace.len(),
+                    summary_vm.trace.len(),
+                    "trace length tick {tick}"
+                );
+                assert_eq!(full_vm.trace.dropped(), summary_vm.trace.dropped());
+            }
+        }
+    }
 }
