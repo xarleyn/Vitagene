@@ -188,6 +188,30 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 ≤262_144 связей, ≤256 тайлов, тело ≤32 MiB; genome ≤4 MiB; detail/mnemonic/operands
 ≤512/32/128; disassembly ≤65_536 инструкций; имена/метки ≤256; checkpoint reasons ≤64.
 
+**Host/session-лимиты и кооперативные дедлайны (VIT-94, вне wire-байтов v1).**
+Хост-политика задаётся локальным `HostLimits` (валидируется до spawn, не входит в
+`state_hash`/чекпоинты/`.vgs` и не меняет v1 golden-байты):
+
+- `max_trace_subscriptions = 8`, `max_trace_ring_bytes = 16 MiB` (учёт резерва
+  capacity по фиксированной стоимости записи v1+v2.1 ring), `max_breakpoints = 256`;
+- `max_pending_requests = 64` (bounded-очередь запросов; при заполнении — типизированный
+  `Busy` до обработки), `max_pending_jobs = 32` (очередь Save),
+  `max_requests_per_window = 2048` за `60 000 ms` (`QuotaExceeded`);
+- `step_tick_budget = 100_000` (детерминированный дедлайн: `Step` сверх бюджета
+  завершает ровно `budget` тиков и отвечает `SimStatus::Cancelled` +
+  `StepStopReasonV1::Cancelled` с честным `completed_count`; RNG/`state_hash` не
+  затрагиваются; wire-лимит `Step.count ≤ 1_000_000` не изменён);
+- `query_work_budget = 1_000_000` детерминированных единиц на тяжёлый запрос
+  (`GetCells`/`GetTrace`/`GetField`/…); исчерпание — `QuotaExceeded` без мутации мира;
+- `save_restore_work_budget = 10_000_000` (оценка работы snapshot) — `Save/Restore/Fork`
+  отклоняют/проваливают операцию до коммита/применения, оставляя мир и репозиторий
+  неизменными; `CancelToken` отменяет `Step`/запрос/Save между безопасными границами.
+
+Отказы по лимитам используют существующие коды `QuotaExceeded`/`Busy`; новые wire-поля
+не требуются. MCP-адаптер ограничивает параллельные вызовы (`MAX_GATEWAY_IN_FLIGHT = 4`),
+частоту запросов и по таймауту отменяет host-запрос, дожидается завершения и
+освобождает worker-слот (следующий запрос обслуживается).
+
 ## 7. Идентичность событий, доставка и backpressure
 
 Заголовок `SimEventV1`: `event_type:u16`, `event_schema_version:u16=1`, `world_id`,
@@ -204,6 +228,8 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
   **не** durable-журнал всех действий клеток и не сохраняются в checkpoint.
 - Трасса: ring на подписку; при переполнении теряются старейшие записи, растёт
   `dropped_count`, приходит `TraceDropped`; `GetTrace` читает кольцо по страницам.
+  Число подписок и суммарный резерв ring-байт ограничены host/session-лимитами
+  (`QuotaExceeded` до выделения/вставки подписки).
 - Точки останова срабатывают во время исполнения VM, но мир останавливается **только
   на границе завершённого базового тика**; в v1 нет intra-instruction stepping.
 - Подписки (frames/trace) и breakpoints — в пределах сессии, не персистентны; при

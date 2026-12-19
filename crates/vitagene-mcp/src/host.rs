@@ -25,7 +25,7 @@ use vitagene_protocol::sim_v2_queries::{
     SimV2QueryReplyBodyV1, SimV2QueryRequest, SimV2QueryResultV1, TracePageV2,
 };
 use vitagene_protocol::{BranchId, WorldId};
-use vitagene_scheduler::SimHost;
+use vitagene_scheduler::{CancelToken, SimHost};
 
 use crate::error::AdapterError;
 use crate::limits::{LaunchInfo, MAX_GATEWAY_IN_FLIGHT, REQUEST_TIMEOUT};
@@ -102,6 +102,7 @@ impl BoundedExecutor {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn run<F, T>(&self, job: F) -> Result<T, AdapterError>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -148,6 +149,76 @@ impl BoundedExecutor {
             }
         }
     }
+
+    /// Runs a cooperative cancellable job with a hard per-call timeout.
+    ///
+    /// On timeout the shared cancellation token is signalled and the worker
+    /// thread is joined/reaped before returning `Timeout`, so the bounded slot
+    /// is released immediately and the next request is served. Callers must
+    /// provide a job that observes the token at a safe boundary (the in-process
+    /// host does so for queries and Step).
+    pub(crate) fn run_cancellable<F, T>(&self, job: F) -> Result<T, AdapterError>
+    where
+        F: FnOnce(CancelToken) -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        if !self.try_acquire() {
+            return Err(AdapterError::busy(format!(
+                "gateway worker pool is at its in-flight limit ({})",
+                self.max_in_flight
+            ))
+            .with_hint("Retry after an in-flight query completes or times out."));
+        }
+        self.active_workers.fetch_add(1, Ordering::AcqRel);
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let cleanup = WorkerCleanup {
+            in_flight: Arc::clone(&self.in_flight),
+            active_workers: Arc::clone(&self.active_workers),
+        };
+        let cancel = CancelToken::new();
+        let worker_cancel = cancel.clone();
+        let worker_id = NEXT_EXECUTOR_WORKER.fetch_add(1, Ordering::Relaxed);
+        let spawned = thread::Builder::new()
+            .name(format!("vitagene-mcp-query-{worker_id}"))
+            .spawn(move || {
+                let _cleanup = cleanup;
+                let result = job(worker_cancel);
+                let _ = reply_tx.send(result);
+            });
+        let handle = match spawned {
+            Ok(handle) => handle,
+            Err(error) => {
+                // `cleanup` was moved into the closure and is dropped by the
+                // failed spawn, releasing both counters exactly once.
+                return Err(AdapterError::internal(format!(
+                    "failed to spawn query worker: {error}"
+                )));
+            }
+        };
+
+        match reply_rx.recv_timeout(self.timeout) {
+            Ok(result) => {
+                let _ = handle.join();
+                Ok(result)
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                cancel.cancel();
+                // Reap the cooperative worker before returning so both the
+                // thread and its bounded pool slot are released; the next
+                // request is then served instead of failing fast with Busy.
+                let _ = handle.join();
+                Err(AdapterError::timeout(format!(
+                    "Simulation Gateway did not reply within {} ms; request cancelled and reaped",
+                    self.timeout.as_millis()
+                ))
+                .with_hint("Retry the read-only query; the cancelled worker slot was released."))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = handle.join();
+                Err(AdapterError::internal("query worker disconnected"))
+            }
+        }
+    }
 }
 
 /// Thread-safe read-only client around `SimHost`.
@@ -179,6 +250,12 @@ impl WorldGateway {
     pub fn with_limits(mut self, timeout: Duration, max_in_flight: usize) -> Self {
         self.executor = BoundedExecutor::new(timeout, max_in_flight);
         self
+    }
+
+    /// Updates the per-call timeout and bounded worker pool size in place.
+    /// Any previous timed-out workers were already cancelled and reaped.
+    pub fn set_limits(&mut self, timeout: Duration, max_in_flight: usize) {
+        self.executor = BoundedExecutor::new(timeout, max_in_flight);
     }
 
     pub fn launch(&self) -> &LaunchInfo {
@@ -247,7 +324,9 @@ impl WorldGateway {
     fn request_with_timeout(&self, request: SimRequestV1) -> Result<SimReplyV1, AdapterError> {
         self.request_count.fetch_add(1, Ordering::AcqRel);
         let host = Arc::clone(&self.host);
-        let outcome = self.executor.run(move || host.request(request))?;
+        let outcome = self
+            .executor
+            .run_cancellable(move |cancel| host.request_cancellable(request, cancel))?;
         outcome.map_err(AdapterError::from_sim_error)
     }
 
@@ -441,7 +520,9 @@ impl WorldGateway {
         })?;
         self.request_count.fetch_add(1, Ordering::AcqRel);
         let host = Arc::clone(&self.host);
-        let outcome = self.executor.run(move || host.request_v2_query(request))?;
+        let outcome = self
+            .executor
+            .run_cancellable(move |cancel| host.request_v2_query_cancellable(request, cancel))?;
         let reply: SimV2QueryReply = outcome.map_err(AdapterError::from_sim_error)?;
         match reply.body {
             SimV2QueryReplyBodyV1::Result(result) => {

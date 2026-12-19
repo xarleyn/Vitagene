@@ -81,6 +81,7 @@ impl HostCore {
         let mut keys: Vec<(i32, i32)> = Vec::new();
         for chunk_x in i64::from(query.range.min_chunk_x)..=i64::from(query.range.max_chunk_x) {
             for chunk_y in i64::from(query.range.min_chunk_y)..=i64::from(query.range.max_chunk_y) {
+                self.charge_query_work_v2(1)?;
                 if chunk_x < 0 || chunk_y < 0 {
                     continue;
                 }
@@ -115,6 +116,7 @@ impl HostCore {
         let width_usize = width as usize;
         let mut tiles = Vec::with_capacity(keys.len());
         for &(chunk_x, chunk_y) in &keys {
+            self.charge_query_work_v2(64)?;
             let mut values = vec![0i32; vitagene_protocol::dto::FIELD_TILE_VALUES];
             let base_x = i64::from(chunk_x) * tile_side;
             let base_y = i64::from(chunk_y) * tile_side;

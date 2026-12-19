@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 use vitagene_protocol::canonical::{Decoder, Encoder};
 use vitagene_protocol::snapshot_v2::{
-    BondPageV2, CellPageV2, FieldStateV2, GenomeStoreV2, LineageStateV2, OrganismStateV2,
-    PhysicsStateV2, ReplayStateV2, RngStateV2, SchedulerStateV2, VmPageV2, WorldConfigV2,
-    WorldSnapshotV2,
+    BondPageV2, BondStateV2, CellPageV2, FieldStateV2, GenomeStoreV2, LineageStateV2,
+    OrganismStateV2, PhysicsStateV2, ReplayStateV2, RngStateV2, SchedulerStateV2, VmPageV2,
+    WorldConfigV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{
     BranchId, CheckpointReason, ManifestV1, ObjectKind, V2_SCHEMA_VERSION, VersionRegistry,
@@ -143,6 +143,48 @@ fn v1_reader_rejects_v2_manifest_and_future_snapshot_schema() {
         bad.encode_payload(),
         Err(vitagene_protocol::ProtocolError::UnsupportedSnapshotSchemaVersion(3))
     );
+}
+
+#[test]
+fn bond_page_v2_non_empty_roundtrip_and_truncation_rejection() {
+    let page = BondPageV2 {
+        next_bond_id: 3,
+        bonds: vec![
+            BondStateV2 {
+                bond_id: 1,
+                cell_a: 10,
+                cell_b: 20,
+                slot_a: 0,
+                slot_b: 1,
+                rest_length_raw: 65_536,
+                stiffness_raw: 32_768,
+                damping_raw: 1_024,
+                strain_ticks: 7,
+            },
+            BondStateV2 {
+                bond_id: 2,
+                cell_a: 20,
+                cell_b: 30,
+                slot_a: 2,
+                slot_b: 3,
+                rest_length_raw: -65_536,
+                stiffness_raw: 16_384,
+                damping_raw: 512,
+                strain_ticks: 0,
+            },
+        ],
+    };
+    let bytes = page.encode_payload().unwrap();
+    assert_eq!(bytes.len(), 2 + 8 + 4 + 2 * 42);
+    let decoded = BondPageV2::decode_payload(&bytes).unwrap();
+    assert_eq!(decoded, page);
+    assert!(BondPageV2::decode_payload(&bytes[..bytes.len() - 1]).is_err());
+    let empty = BondPageV2 {
+        next_bond_id: 1,
+        bonds: Vec::new(),
+    };
+    let empty_bytes = empty.encode_payload().unwrap();
+    assert_eq!(BondPageV2::decode_payload(&empty_bytes).unwrap(), empty);
 }
 
 #[test]

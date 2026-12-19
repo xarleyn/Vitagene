@@ -155,6 +155,20 @@ impl HostCore {
             let _ = reply_tx.try_send(reply);
             return;
         }
+        if let Err(error) = self.take_rate_limit_slot() {
+            let reply = self.v2_query_error_reply(
+                &request,
+                SimStatus::Rejected,
+                qerr(error.code, error.retryable, error.detail),
+            );
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
+        if let Err(error) = self.check_cancelled_v2() {
+            let reply = self.v2_query_error_reply(&request, SimStatus::Rejected, error);
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
 
         let key = (request.session_id, request.request_id);
         if let Some((cached_request, cached_reply)) = self.v2_query_cache.get(&key) {
@@ -251,6 +265,7 @@ impl HostCore {
             return;
         }
 
+        self.begin_query_budget();
         match self.execute_v2_query(&request) {
             Ok(result) => match result.validate() {
                 Ok(()) => {

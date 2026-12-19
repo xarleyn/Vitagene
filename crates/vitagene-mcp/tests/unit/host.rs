@@ -78,3 +78,78 @@ fn bounded_executor_rejects_when_capacity_is_zero_or_full() {
     assert_eq!(clamped.max_in_flight(), 1);
     assert_eq!(clamped.run(|| 2u32).unwrap(), 2);
 }
+
+#[test]
+fn cancellable_executor_timeout_cancels_reaps_and_serves_next() {
+    let executor = Arc::new(BoundedExecutor::new(Duration::from_millis(10), 1));
+    for _ in 0..10 {
+        let result = executor.run_cancellable(|cancel| {
+            while !cancel.is_cancelled() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err::<u32, &'static str>("cancelled")
+        });
+        let error = result.expect_err("cooperative job must time out");
+        assert_eq!(error.code, crate::error::ErrorCode::Timeout);
+        assert!(error.retryable);
+        assert_eq!(executor.in_flight(), 0);
+        assert_eq!(executor.active_workers(), 0);
+    }
+    let value = executor
+        .run_cancellable(|_| Ok::<u32, &'static str>(42))
+        .expect("slot released after timeout");
+    assert_eq!(value.unwrap(), 42);
+    assert_eq!(executor.in_flight(), 0);
+    assert_eq!(executor.active_workers(), 0);
+}
+
+#[test]
+fn cancellable_executor_limits_concurrency_and_recovers_after_timeout() {
+    let executor = Arc::new(BoundedExecutor::new(Duration::from_millis(20), 1));
+    let worker_executor = Arc::clone(&executor);
+    let handle = thread::spawn(move || {
+        worker_executor.run_cancellable(|cancel| {
+            while !cancel.is_cancelled() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            1u32
+        })
+    });
+    for _ in 0..200 {
+        if executor.in_flight() == 1 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(executor.in_flight(), 1);
+    let busy = executor
+        .run_cancellable(|_| 2u32)
+        .expect_err("pool must be at its concurrency limit");
+    assert_eq!(busy.code, crate::error::ErrorCode::Busy);
+    let first = handle.join().unwrap();
+    assert_eq!(
+        first.expect_err("worker must time out").code,
+        crate::error::ErrorCode::Timeout
+    );
+    assert_eq!(executor.in_flight(), 0);
+    assert_eq!(executor.active_workers(), 0);
+    assert_eq!(executor.run_cancellable(|_| 3u32).unwrap(), 3);
+}
+
+#[test]
+fn gateway_timeout_cancels_reaps_and_next_request_is_served() {
+    let sim = vitagene_scheduler::default_genesis_simulation().expect("simulation builds");
+    let host = vitagene_scheduler::SimHost::spawn(sim).expect("host spawns");
+    let config = vitagene_scheduler::SimConfig::default();
+    let launch = LaunchInfo::from_config(&config, 0);
+    let mut gateway = WorldGateway::new(host, launch).with_limits(Duration::from_nanos(1), 1);
+    let error = gateway
+        .observe_snapshot()
+        .expect_err("1ns timeout must expire");
+    assert_eq!(error.code, crate::error::ErrorCode::Timeout);
+    assert_eq!(gateway.gateway_in_flight(), 0);
+    gateway.set_limits(Duration::from_secs(5), 1);
+    let observed = gateway.observe_snapshot().expect("next request served");
+    assert_eq!(observed.snapshot.tick, 0);
+    assert_eq!(gateway.gateway_in_flight(), 0);
+}

@@ -6,7 +6,7 @@ use std::time::Duration;
 use rmcp::ServiceExt;
 use vitagene_mcp::governance::GovernanceConfig;
 use vitagene_mcp::limits::{DEFAULT_PRE_RUN_TICKS, DEFAULT_SEED};
-use vitagene_mcp::{Adapter, VitageneMcpServer, build_gateway};
+use vitagene_mcp::{Adapter, VitageneMcpServer, build_gateway_with_progress};
 use vitagene_persistence::catalog::Catalog;
 use vitagene_protocol::sim_v2::ActorId;
 
@@ -188,7 +188,13 @@ fn build_governance(cli: &Cli) -> Result<GovernanceConfig, String> {
 
 async fn serve(cli: Cli) -> Result<(), String> {
     let governance = build_governance(&cli)?;
-    let gateway = build_gateway(cli.seed, cli.pre_run_ticks)?;
+    let gateway = build_gateway_with_progress(cli.seed, cli.pre_run_ticks, |completed, total| {
+        if total > 0
+            && (completed == 0 || completed == total || completed % (total / 10).max(1) == 0)
+        {
+            eprintln!("vitagene-mcp: pre-run {completed}/{total} ticks");
+        }
+    })?;
     let adapter = Adapter::with_config(gateway, governance)?;
     let server = VitageneMcpServer::new(adapter);
     let running = server

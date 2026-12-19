@@ -846,7 +846,7 @@ fn roundtrip_snapshot(
             )
         })
         .collect();
-    let decoded_snapshot = if snapshot.bonds.bonds.is_empty() {
+    let decoded_snapshot = {
         let decoded = WorldSnapshotV2::from_manifest_sections(&decoded_manifest, &payloads)
             .map_err(|e| {
                 ctx.failure(
@@ -861,15 +861,6 @@ fn roundtrip_snapshot(
             ));
         }
         decoded
-    } else {
-        // Known VIT-100 finding (no protocol/src edits in this card):
-        // `BondPageV2::decode_payload` reserves `count * 54` bytes while the
-        // canonical bond record is 42 bytes, so section decoding any snapshot
-        // with bonds fails with `needed 54 bytes, 42 available`. The dedicated
-        // reproducer test below pins this. Bond-carrying snapshots still go
-        // through the direct v2 DTO restore path here (and the manifest
-        // encode/decode/hash checks above still run for them).
-        snapshot.clone()
     };
     let restored = Simulation::from_snapshot_v2(&decoded_snapshot)
         .map_err(|e| ctx.failure(Some(tick), &format!("from_snapshot_v2 failed: {e}")))?;
@@ -1524,11 +1515,9 @@ fn snapshot_roundtrip_at_bond_and_pending_boundaries() {
     );
 }
 
-/// Known VIT-100 finding (protocol/src is owned by VIT-94 and out of scope
-/// here): `BondPageV2::decode_payload` checks `ensure_remaining(count * 54)`
-/// while each encoded bond record is 42 bytes, so any v2 snapshot section
-/// with at least one bond fails to decode. Update this test to expect `Ok`
-/// once the protocol decoder length check is fixed.
+/// Regression test for the VIT-100 finding fixed in VIT-94:
+/// `BondPageV2::decode_payload` must accept non-empty bond sections whose
+/// canonical bond record is 42 bytes (not reserve 54 per bond).
 #[test]
 fn snapshot_v2_bond_section_decoder_reproducer() {
     let mut config = SimConfig {
@@ -1554,13 +1543,11 @@ fn snapshot_v2_bond_section_decoder_reproducer() {
         .iter()
         .find(|section| section.kind == vitagene_protocol::ObjectKind::BondPage)
         .expect("bond section present");
-    let error =
+    let decoded =
         vitagene_protocol::snapshot_v2::BondPageV2::decode_payload(&bond_section.canonical_payload)
-            .expect_err("current protocol behavior: bond section decode is rejected");
-    assert!(
-        error.to_string().contains("needed 54 bytes"),
-        "unexpected error: {error}"
-    );
+            .expect("bond section must decode after the 42-byte record fix");
+    assert_eq!(decoded, snapshot.bonds);
+    assert_eq!(decoded.bonds.len(), 1);
     // Direct v2 DTO restore still preserves the bond state.
     let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
     assert_eq!(restored.bonds().len(), 1);

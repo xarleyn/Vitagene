@@ -1,6 +1,43 @@
 use super::*;
 
+fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
+    let cells = snapshot.cells.cells.len() as u64;
+    let vm = snapshot.vm.states.len() as u64;
+    let bonds = snapshot.bonds.bonds.len() as u64;
+    let fields: u64 = snapshot
+        .fields
+        .channels
+        .iter()
+        .map(|channel| {
+            (channel.current_raw.len() as u64).saturating_add(channel.next_raw.len() as u64)
+        })
+        .fold(0u64, u64::saturating_add);
+    let genome_bytes: u64 = snapshot
+        .genomes
+        .entries
+        .iter()
+        .map(|entry| (entry.bytes.len() as u64).div_ceil(64))
+        .fold(0u64, u64::saturating_add);
+    cells
+        .saturating_add(vm)
+        .saturating_add(bonds.saturating_mul(2))
+        .saturating_add(fields.saturating_mul(2))
+        .saturating_add(genome_bytes)
+}
+
 impl HostCore {
+    pub(super) fn current_snapshot_work_estimate(&self) -> u64 {
+        let cells = self.sim.cells().len() as u64;
+        let genomes = self.sim.genomes().len() as u64;
+        let bonds = self.sim.bonds().len() as u64;
+        let field_cells = u64::from(self.sim.world().width_cells())
+            .saturating_mul(u64::from(self.sim.world().height_cells()));
+        cells
+            .saturating_add(genomes.saturating_mul(8))
+            .saturating_add(bonds.saturating_mul(2))
+            .saturating_add(field_cells.saturating_mul(4))
+    }
+
     pub(super) fn generation_metrics_v1(&self) -> GenerationMetricsV1 {
         let mut depths: Vec<u32> = self
             .sim
@@ -98,6 +135,48 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
+        if let Err(error) = self.check_cancelled() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                error.code,
+                error.retryable,
+                error.detail,
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        if let Some(persistence) = self.persistence.as_ref()
+            && persistence.pending_saves.len() >= self.limits.max_pending_jobs
+        {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::QuotaExceeded,
+                true,
+                format!(
+                    "pending checkpoint job limit exceeded: max {}",
+                    self.limits.max_pending_jobs
+                ),
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
+        let work = self.current_snapshot_work_estimate();
+        if work > self.limits.save_restore_work_budget {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                SimErrorCode::QuotaExceeded,
+                true,
+                format!(
+                    "snapshot work budget exceeded for Save: estimated {work} > {}",
+                    self.limits.save_restore_work_budget
+                ),
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
         let capture_tick = self.tick_u64();
         let job_id = {
             let persistence = self.persistence.as_mut().expect("checked above");
@@ -138,6 +217,25 @@ impl HostCore {
                 return;
             }
         };
+        if let Err(error) = self.check_cancelled() {
+            let status = JobStatusV1 {
+                job_id: JobId(job_id),
+                state: JobStateV1::Failed,
+                capture_tick: Some(capture_tick),
+                checkpoint_id: None,
+                error: Some(error.clone()),
+            };
+            if let Some(persistence) = self.persistence.as_mut() {
+                persistence.record_job(status);
+            }
+            self.push_checkpoint_failed(JobId(job_id), &error);
+            let mut reply = self.base_reply(&request, SimStatus::Cancelled);
+            reply.accepted_at_tick = Some(capture_tick);
+            reply.applied_at_tick = Some(capture_tick);
+            reply.body = SimReplyBodyV1::Error(error);
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
         let metrics = self.generation_metrics_v1();
         let journal_cursor = self.journal_cursor_v1();
         let queued = JobStatusV1 {
@@ -160,6 +258,7 @@ impl HostCore {
                 capture_tick,
                 metrics,
                 journal_cursor,
+                cancel: self.active_cancel.clone(),
             });
         }
         let mut reply =
@@ -179,6 +278,25 @@ impl HostCore {
             .as_mut()
             .and_then(|persistence| persistence.pending_saves.pop_front())
         {
+            if save.cancel.is_cancelled() {
+                let error = protocol_error(
+                    SimErrorCode::Busy,
+                    true,
+                    "save cancelled before commit; repository unchanged",
+                );
+                let status = JobStatusV1 {
+                    job_id: JobId(save.job_id),
+                    state: JobStateV1::Failed,
+                    capture_tick: Some(save.capture_tick),
+                    checkpoint_id: None,
+                    error: Some(error.clone()),
+                };
+                if let Some(persistence) = self.persistence.as_mut() {
+                    persistence.record_job(status);
+                }
+                self.push_checkpoint_failed(JobId(save.job_id), &error);
+                continue;
+            }
             if let Some(persistence) = self.persistence.as_mut()
                 && let Some(job) = persistence.jobs.get_mut(&save.job_id)
             {
@@ -290,10 +408,26 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
+        if let Err(error) = self.check_cancelled() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                error.code,
+                error.retryable,
+                error.detail,
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
         let old_state = self.state;
         let old_tick = self.tick_u64();
         self.state = SimState::Restoring;
+        let host_limits = self.limits.clone();
+        let cancel = self.active_cancel.clone();
         let loaded: Result<Simulation, SimErrorV1> = (|| {
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
             let persistence = self.persistence.as_ref().expect("checked above");
             let manifest = persistence
                 .repo
@@ -345,13 +479,31 @@ impl HostCore {
                 .map_err(|error| {
                     persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
                 })?;
-            Simulation::from_snapshot_v2(&snapshot).map_err(|error| {
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
+            let work = snapshot_work_estimate(&snapshot);
+            if work > host_limits.save_restore_work_budget {
+                return Err(protocol_error(
+                    SimErrorCode::QuotaExceeded,
+                    true,
+                    format!(
+                        "snapshot work budget exceeded for Restore: estimated {work} > {}",
+                        host_limits.save_restore_work_budget
+                    ),
+                ));
+            }
+            let restored = Simulation::from_snapshot_v2(&snapshot).map_err(|error| {
                 protocol_error(
                     SimErrorCode::PersistenceFailure,
                     false,
                     format!("restore failed: {error}"),
                 )
-            })
+            })?;
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
+            Ok(restored)
         })();
         match loaded {
             Ok(restored) => {
@@ -455,10 +607,26 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
+        if let Err(error) = self.check_cancelled() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                error.code,
+                error.retryable,
+                error.detail,
+            );
+            self.respond_now(&request, reply_tx, reply);
+            return;
+        }
         let old_state = self.state;
         let old_tick = self.tick_u64();
         self.state = SimState::Restoring;
+        let host_limits = self.limits.clone();
+        let cancel = self.active_cancel.clone();
         let loaded: Result<(Simulation, BranchId), SimErrorV1> = (|| {
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
             let persistence = self.persistence.as_ref().expect("checked above");
             let manifest = persistence
                 .repo
@@ -489,6 +657,20 @@ impl HostCore {
                 .map_err(|error| {
                     persistence_error_to_sim(&error, SimErrorCode::CheckpointUnavailable)
                 })?;
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
+            let work = snapshot_work_estimate(&snapshot);
+            if work > host_limits.save_restore_work_budget {
+                return Err(protocol_error(
+                    SimErrorCode::QuotaExceeded,
+                    true,
+                    format!(
+                        "snapshot work budget exceeded for Fork: estimated {work} > {}",
+                        host_limits.save_restore_work_budget
+                    ),
+                ));
+            }
             let restored = Simulation::from_snapshot_v2(&snapshot).map_err(|error| {
                 protocol_error(
                     SimErrorCode::PersistenceFailure,
@@ -496,6 +678,9 @@ impl HostCore {
                     format!("fork restore failed: {error}"),
                 )
             })?;
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
             let existing: BTreeSet<BranchId> = persistence
                 .repo
                 .list_branches()
@@ -512,6 +697,9 @@ impl HostCore {
                 &cmd.branch_name,
                 &existing,
             );
+            if cancel.is_cancelled() {
+                return Err(limits::cancelled_error());
+            }
             persistence
                 .repo
                 .create_branch(new_branch_id, &cmd.branch_name, Some(cmd.checkpoint_id))
@@ -627,6 +815,7 @@ impl HostCore {
             .map_err(|error| persistence_error_to_sim(&error, SimErrorCode::NotFound))?;
         let mut summaries = Vec::with_capacity(rows.len());
         for row in rows {
+            self.charge_query_work(1)?;
             let manifest = persistence
                 .repo
                 .load_manifest(row.id)

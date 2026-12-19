@@ -23,6 +23,29 @@ impl HostCore {
             return;
         }
 
+        if let Err(error) = self.take_rate_limit_slot() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                error.code,
+                error.retryable,
+                error.detail,
+            );
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
+        if let Err(error) = self.check_cancelled() {
+            let reply = self.error_reply(
+                &request,
+                SimStatus::Rejected,
+                error.code,
+                error.retryable,
+                error.detail,
+            );
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
+
         let key = (request.session_id, request.request_id);
         if let Some((cached_request, cached_reply)) = self.cache.get(&key) {
             if cached_request == &request {
@@ -103,6 +126,7 @@ impl HostCore {
                 self.handle_command(request, reply_tx, command);
             }
             SimRequestMessageV1::Query(query) => {
+                self.begin_query_budget();
                 let reply = match self.handle_query(query) {
                     Ok(result) => {
                         let mut reply = self.result_reply(&request, SimStatus::Completed, result);
@@ -254,6 +278,7 @@ impl HostCore {
                             requested: cmd.count,
                             completed: 0,
                             accepted_tick,
+                            cancel: self.active_cancel.clone(),
                         });
                         self.push_state_event(SimState::Stepping);
                     }
@@ -513,6 +538,42 @@ impl HostCore {
                     return;
                 }
                 let tick = self.tick_u64();
+                let accounted = HostLimits::trace_ring_accounted_bytes(cmd.capacity);
+                let existing_bytes: u64 = self
+                    .trace_subscriptions
+                    .values()
+                    .map(|subscription| {
+                        HostLimits::trace_ring_accounted_bytes(subscription.capacity)
+                    })
+                    .sum();
+                if self.trace_subscriptions.len() >= self.limits.max_trace_subscriptions {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::QuotaExceeded,
+                        false,
+                        format!(
+                            "trace subscription limit exceeded: max {} concurrent subscriptions",
+                            self.limits.max_trace_subscriptions
+                        ),
+                    );
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                if existing_bytes.saturating_add(accounted) > self.limits.max_trace_ring_bytes {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::QuotaExceeded,
+                        false,
+                        format!(
+                            "trace ring memory limit exceeded: {} + {} > {} accounted bytes",
+                            existing_bytes, accounted, self.limits.max_trace_ring_bytes
+                        ),
+                    );
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
                 let subscription_id = SubscriptionId(self.next_subscription_id);
                 self.next_subscription_id = self.next_subscription_id.saturating_add(1);
                 let capacity = cmd.capacity;
@@ -566,6 +627,20 @@ impl HostCore {
             SimCommandV1::SetBreakpoint(cmd) => {
                 if let Err((status, code, retryable, detail)) = self.ensure_debug_state() {
                     let reply = self.error_reply(&request, status, code, retryable, detail);
+                    self.respond_now(&request, reply_tx, reply);
+                    return;
+                }
+                if self.breakpoints.len() >= self.limits.max_breakpoints {
+                    let reply = self.error_reply(
+                        &request,
+                        SimStatus::Rejected,
+                        SimErrorCode::QuotaExceeded,
+                        false,
+                        format!(
+                            "breakpoint limit exceeded: max {} breakpoints",
+                            self.limits.max_breakpoints
+                        ),
+                    );
                     self.respond_now(&request, reply_tx, reply);
                     return;
                 }

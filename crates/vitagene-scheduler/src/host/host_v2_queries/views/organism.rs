@@ -13,6 +13,11 @@ impl HostCore {
                 format!("cell {} not found", query.anchor_cell_id),
             ));
         }
+        self.charge_query_work_v2(
+            (self.sim.cells().len() as u64)
+                .saturating_add(self.sim.bonds().len() as u64)
+                .saturating_add(1),
+        )?;
         let cells_set: BTreeSet<u64> = self.sim.cells().ids().map(|id| id.raw()).collect();
         let mut adjacency: BTreeMap<u64, BTreeSet<u64>> =
             cells_set.iter().map(|&id| (id, BTreeSet::new())).collect();

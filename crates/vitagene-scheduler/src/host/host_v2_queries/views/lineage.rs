@@ -10,6 +10,11 @@ impl HostCore {
             records.sort_by_key(|record| record.event_id.raw());
             records
         };
+        let lineage_work = (records.len() as u64)
+            .saturating_add(self.observed_lineage_events.len() as u64)
+            .saturating_mul(2)
+            .max(1);
+        self.charge_query_work_v2(lineage_work)?;
         let mut primary_by_genome: BTreeMap<GenomeId, u64> = BTreeMap::new();
         for record in &records {
             primary_by_genome
@@ -314,6 +319,7 @@ impl HostCore {
         &self,
         query: &GetAnalyticsQueryV1,
     ) -> Result<AnalyticsViewV1, SimV2ErrorV1> {
+        self.charge_query_work_v2((self.sim.metrics().len() as u64).max(1))?;
         let snapshot_tick = self.tick_u64();
         let mut rows: Vec<MetricRow> = self
             .sim

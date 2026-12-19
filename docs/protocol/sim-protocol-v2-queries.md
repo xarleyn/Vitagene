@@ -27,6 +27,12 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 - **v1 не изменён:** bytes, ID-реестры `CommandId`/`QueryId`/`EventType`,
   `SimMessageV1`, `SimRequestV1`, `SimReplyV1`, `SimEventBatchV1`, `SimFrameV1`,
   `TraceEntryV1`/`TracePageV1`, golden-фикстуры и тесты v1 остались прежними.
+- **Исполнение на хосте (VIT-94):** тяжёлые read-only запросы v2.1 подчиняются
+  локальному `HostLimits.query_work_budget` (детерминированный бюджет работы),
+  host/session rate limit и кооперативному `CancelToken`; исчерпание/отмена
+  возвращают типизированную ошибку `SimErrorCode::QuotaExceeded`/`Busy` в
+  `SimV2QueryReply` без изменения мира, RNG, `revision` и `state_hash`. Wire-DTO
+  и версии протокола v2.1 при этом не меняются (расширение аддитивное, вне байтов).
 - **Расширение интервенций v2.0 не изменено:** `SimV2Message`,
   `SimV2Request`/`SimV2Reply`, `SimV2RequestType 0x3001..=0x3003`,
   `SimV2MessageKindV1 0x0201/0x0202`, `ProvenanceRecordV1`, golden v2 и тесты v2

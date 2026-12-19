@@ -31,8 +31,9 @@
 //! The crate remains headless, deterministic and free of `unsafe`; wall-clock
 //! pacing uses `Instant`/`Duration` only, never floats.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -69,6 +70,7 @@ use crate::capture::{CapturedTraceEntry, TickCapturePlan};
 use crate::config::SimConfig;
 use crate::error::SimError;
 use crate::sim::Simulation;
+pub use limits::{CancelToken, HostLimits};
 
 /// Stable world ID used by the desktop/default Genesis host.
 pub const HOST_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-genesis");
@@ -243,15 +245,18 @@ enum HostMessage {
     Request {
         request: Box<SimRequestV1>,
         reply: SyncSender<SimReplyV1>,
+        cancel: CancelToken,
     },
     RequestV2 {
         request: Box<SimV2Request>,
         trusted_ui: Option<host_v2::TrustedUiContext>,
         reply: SyncSender<SimV2Reply>,
+        cancel: CancelToken,
     },
     RequestV2Query {
         request: Box<SimV2QueryRequest>,
         reply: SyncSender<SimV2QueryReply>,
+        cancel: CancelToken,
     },
     Admin {
         call: host_v2::HostAdminCall,
@@ -278,6 +283,7 @@ struct PendingSave {
     capture_tick: u64,
     metrics: GenerationMetricsV1,
     journal_cursor: JournalCursorV1,
+    cancel: CancelToken,
 }
 
 struct HostPersistence {
@@ -332,11 +338,12 @@ impl HostPersistence {
 /// background/bridge thread, never from the UI thread directly), while
 /// [`SimHost::take_latest_frame`] and [`SimHost::drain_events`] never block.
 pub struct SimHost {
-    tx: Option<Sender<HostMessage>>,
+    tx: Option<SyncSender<HostMessage>>,
     worker: Option<JoinHandle<()>>,
     shared: Arc<HostShared>,
     identity: Arc<Mutex<HostIdentity>>,
     trusted_ui_token: u64,
+    limits: HostLimits,
 }
 
 impl SimHost {
@@ -378,7 +385,35 @@ impl SimHost {
         branch_id: BranchId,
         world_epoch: u64,
     ) -> Result<Self, SimErrorV1> {
-        Self::spawn_inner(sim, world_id, branch_id, world_epoch, None)
+        Self::spawn_inner(
+            sim,
+            world_id,
+            branch_id,
+            world_epoch,
+            None,
+            HostLimits::default(),
+        )
+    }
+
+    /// Spawns a host with explicit identity and validated resource limits.
+    pub fn spawn_with_limits(
+        sim: Simulation,
+        world_id: WorldId,
+        branch_id: BranchId,
+        world_epoch: u64,
+        limits: HostLimits,
+    ) -> Result<Self, SimErrorV1> {
+        Self::spawn_inner(sim, world_id, branch_id, world_epoch, None, limits)
+    }
+
+    /// Spawns a default-identity host with explicit validated resource limits.
+    pub fn spawn_default_with_limits(limits: HostLimits) -> Result<Self, SimErrorV1> {
+        let sim = default_genesis_simulation().map_err(|error| {
+            internal_error(format!(
+                "failed to build default Genesis simulation: {error}"
+            ))
+        })?;
+        Self::spawn_with_limits(sim, HOST_WORLD_ID, HOST_BRANCH_ID, HOST_WORLD_EPOCH, limits)
     }
 
     /// Spawns a host backed by a checkpoint repository (Save/Restore/Fork).
@@ -395,6 +430,26 @@ impl SimHost {
             branch_id,
             world_epoch,
             Some(HostPersistence::new(repository)),
+            HostLimits::default(),
+        )
+    }
+
+    /// Spawns a repository-backed host with explicit validated resource limits.
+    pub fn spawn_with_repository_and_limits(
+        sim: Simulation,
+        world_id: WorldId,
+        branch_id: BranchId,
+        world_epoch: u64,
+        repository: WorldRepository,
+        limits: HostLimits,
+    ) -> Result<Self, SimErrorV1> {
+        Self::spawn_inner(
+            sim,
+            world_id,
+            branch_id,
+            world_epoch,
+            Some(HostPersistence::new(repository)),
+            limits,
         )
     }
 
@@ -404,7 +459,9 @@ impl SimHost {
         branch_id: BranchId,
         world_epoch: u64,
         persistence: Option<HostPersistence>,
+        limits: HostLimits,
     ) -> Result<Self, SimErrorV1> {
+        limits.validate()?;
         let shared = Arc::new(HostShared::new());
         let identity = Arc::new(Mutex::new(HostIdentity {
             world_id,
@@ -425,8 +482,9 @@ impl SimHost {
             world_epoch,
             persistence,
             trusted_ui_token,
+            limits.clone(),
         );
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(limits.max_pending_requests);
         let worker = thread::Builder::new()
             .name("vitagene-simhost".to_owned())
             .spawn(move || host_worker(core, rx))
@@ -439,6 +497,7 @@ impl SimHost {
             shared,
             identity,
             trusted_ui_token,
+            limits,
         })
     }
 
@@ -457,17 +516,50 @@ impl SimHost {
         lock(&self.identity).world_epoch
     }
 
-    /// Sends one protocol request and waits for its correlated reply.
-    pub fn request(&self, request: SimRequestV1) -> Result<SimReplyV1, SimErrorV1> {
+    /// Effective resource limits configured for this host.
+    pub fn limits(&self) -> &HostLimits {
+        &self.limits
+    }
+
+    fn enqueue_message(&self, message: HostMessage) -> Result<(), SimErrorV1> {
         let Some(tx) = self.tx.as_ref() else {
             return Err(internal_error("scheduler host is shut down"));
         };
+        match tx.try_send(message) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(protocol_error(
+                SimErrorCode::Busy,
+                true,
+                format!(
+                    "host request queue is full (max pending {})",
+                    self.limits.max_pending_requests
+                ),
+            )),
+            Err(TrySendError::Disconnected(_)) => {
+                Err(internal_error("scheduler host worker is not running"))
+            }
+        }
+    }
+
+    /// Sends one protocol request and waits for its correlated reply.
+    pub fn request(&self, request: SimRequestV1) -> Result<SimReplyV1, SimErrorV1> {
+        self.request_cancellable(request, CancelToken::new())
+    }
+
+    /// Sends one protocol request with cooperative cancellation. Cancelling the
+    /// token stops Step/query work at the next safe boundary and returns a
+    /// typed `Busy`/`Cancelled` result without mutating world state.
+    pub fn request_cancellable(
+        &self,
+        request: SimRequestV1,
+        cancel: CancelToken,
+    ) -> Result<SimReplyV1, SimErrorV1> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        tx.send(HostMessage::Request {
+        self.enqueue_message(HostMessage::Request {
             request: Box::new(request),
             reply: reply_tx,
-        })
-        .map_err(|_| internal_error("scheduler host worker is not running"))?;
+            cancel,
+        })?;
         reply_rx
             .recv()
             .map_err(|_| internal_error("scheduler host worker stopped before replying"))
@@ -489,7 +581,7 @@ impl SimHost {
 impl Drop for SimHost {
     fn drop(&mut self) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(HostMessage::Shutdown);
+            let _ = tx.try_send(HostMessage::Shutdown);
             drop(tx);
         }
         if let Some(worker) = self.worker.take() {
@@ -504,6 +596,7 @@ struct PendingStep {
     requested: u32,
     completed: u32,
     accepted_tick: u64,
+    cancel: CancelToken,
 }
 
 /// Per-subscription in-memory trace ring (session-scoped, not persisted).
@@ -624,9 +717,15 @@ struct HostCore {
     next_event_seq: u64,
     pending_step: Option<PendingStep>,
     persistence: Option<HostPersistence>,
+    limits: HostLimits,
+    rate_window_start: Instant,
+    rate_window_count: u32,
+    active_cancel: CancelToken,
+    query_work_remaining: Cell<u64>,
 }
 
 mod core;
+mod limits;
 mod persistence;
 mod queries;
 mod requests;
@@ -634,6 +733,13 @@ mod stepping;
 mod worker;
 use worker::host_worker;
 impl HostCore {}
+
+pub use limits::{
+    DEFAULT_MAX_BREAKPOINTS, DEFAULT_MAX_PENDING_JOBS, DEFAULT_MAX_PENDING_REQUESTS,
+    DEFAULT_MAX_REQUESTS_PER_WINDOW, DEFAULT_MAX_TRACE_RING_BYTES, DEFAULT_MAX_TRACE_SUBSCRIPTIONS,
+    DEFAULT_QUERY_WORK_BUDGET, DEFAULT_RATE_LIMIT_WINDOW_MS, DEFAULT_SAVE_RESTORE_WORK_BUDGET,
+    DEFAULT_STEP_TICK_BUDGET,
+};
 
 fn persistence_error_to_sim(error: &PersistenceError, missing_code: SimErrorCode) -> SimErrorV1 {
     match error {
@@ -752,6 +858,9 @@ pub use host_v2::{
     QUOTA_UNIT_REQUEST_COUNT, TrustedUiContext,
 };
 
+#[cfg(test)]
+#[path = "../tests/unit/host_limits_tests.rs"]
+mod limits_tests;
 #[cfg(test)]
 #[path = "../tests/unit/host_persistence_tests.rs"]
 mod persistence_tests;

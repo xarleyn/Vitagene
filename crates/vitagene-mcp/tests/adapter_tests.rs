@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use vitagene_mcp::adapter::Adapter;
 use vitagene_mcp::error::ErrorCode;
-use vitagene_mcp::launch::build_gateway;
+use vitagene_mcp::launch::{build_gateway, build_gateway_with_progress};
 use vitagene_mcp::limits::MAX_RESPONSE_BYTES;
 use vitagene_mcp::resources::{
     self, URI_ISA_V1, URI_SCHEMAS_LIMITATIONS, URI_SCHEMAS_RESOURCES, URI_SCHEMAS_TOOLS,
@@ -209,6 +209,19 @@ fn pre_run_ticks_and_seed_define_a_deterministic_world() {
     assert_eq!(summary_a["snapshot"]["tick"], 5);
     assert_eq!(summary_a["data"]["launch"]["seed"], 7);
     assert_eq!(summary_a["data"]["launch"]["pre_run_ticks"], 5);
+
+    let mut progress = Vec::new();
+    let adapter_progress = Adapter::new(
+        build_gateway_with_progress(7, 25, |completed, total| {
+            progress.push((completed, total));
+        })
+        .expect("pre-run world with progress"),
+    );
+    let summary_progress = call_ok(&adapter_progress, "get_world_summary", Value::Null);
+    assert_eq!(progress.first(), Some(&(0, 25)));
+    assert_eq!(progress.last(), Some(&(25, 25)));
+    assert!(progress.len() >= 2);
+    assert_eq!(summary_progress["snapshot"]["tick"], 25);
 }
 
 #[test]

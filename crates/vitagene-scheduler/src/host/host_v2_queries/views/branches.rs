@@ -45,6 +45,7 @@ impl HostCore {
             ruleset_hash: world_config.ruleset_hash,
             determinism_profile: world_config.determinism_profile.clone(),
         };
+        self.charge_query_work_v2(1)?;
         let mut branch_map: BTreeMap<[u8; 16], BranchSummaryV1> = BTreeMap::new();
         if let Some(persistence) = &self.persistence {
             let rows = persistence.repo.list_branches().map_err(|error| {
@@ -55,6 +56,7 @@ impl HostCore {
                 )
             })?;
             for row in rows {
+                self.charge_query_work_v2(1)?;
                 if row.world_id != self.world_id {
                     continue;
                 }

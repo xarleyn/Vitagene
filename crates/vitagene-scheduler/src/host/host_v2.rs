@@ -29,8 +29,8 @@ use vitagene_protocol::{
 };
 
 use crate::host::{
-    HOST_ENGINE_BUILD_ID, HostCore, HostMessage, SimHost, persistence_error_to_sim, protocol_error,
-    truncate_utf8,
+    CancelToken, HOST_ENGINE_BUILD_ID, HostCore, HostMessage, SimHost, persistence_error_to_sim,
+    protocol_error, truncate_utf8,
 };
 use crate::intervention::{AppliedInterventionOutcome, InterventionError, genome_ref_for_id};
 use crate::sim::Simulation;
@@ -131,6 +131,7 @@ pub(crate) enum HostAdminCall {
         key: ProtocolIdempotencyKey,
         reply: SyncSender<Result<Option<IdempotencyRecord>, SimErrorV1>>,
     },
+    GetStateHash(SyncSender<Result<Digest, SimErrorV1>>),
 }
 
 fn v2_err(code: SimV2ErrorCode, retryable: bool, detail: impl Into<String>) -> SimV2ErrorV1 {
@@ -417,23 +418,16 @@ fn send_admin<T>(
     host: &SimHost,
     make_call: impl FnOnce(SyncSender<Result<T, SimErrorV1>>) -> HostAdminCall,
 ) -> Result<T, SimErrorV1> {
-    let Some(tx) = host.tx.as_ref() else {
+    if host.tx.is_none() {
         return Err(admin_err(
             SimErrorCode::Internal,
             false,
             "scheduler host is shut down",
         ));
-    };
+    }
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    tx.send(HostMessage::Admin {
+    host.enqueue_message(HostMessage::Admin {
         call: make_call(reply_tx),
-    })
-    .map_err(|_| {
-        admin_err(
-            SimErrorCode::Internal,
-            false,
-            "scheduler host worker is not running",
-        )
     })?;
     reply_rx.recv().map_err(|_| {
         admin_err(
@@ -459,7 +453,16 @@ impl SimHost {
     /// Sends a v2 intervention request as an untrusted client (approval
     /// issuance is rejected; policy/approval/idempotency still enforced).
     pub fn request_v2(&self, request: SimV2Request) -> Result<SimV2Reply, SimErrorV1> {
-        self.request_v2_inner(request, None)
+        self.request_v2_inner(request, None, CancelToken::new())
+    }
+
+    /// Sends a v2 intervention request with cooperative cancellation.
+    pub fn request_v2_cancellable(
+        &self,
+        request: SimV2Request,
+        cancel: CancelToken,
+    ) -> Result<SimV2Reply, SimErrorV1> {
+        self.request_v2_inner(request, None, cancel)
     }
 
     /// Sends a v2 request through the explicit trusted local UI path. Only
@@ -477,33 +480,21 @@ impl SimHost {
                 "trusted UI context was not issued by this host",
             ));
         }
-        self.request_v2_inner(request, Some(context.clone()))
+        self.request_v2_inner(request, Some(context.clone()), CancelToken::new())
     }
 
     fn request_v2_inner(
         &self,
         request: SimV2Request,
         trusted_ui: Option<TrustedUiContext>,
+        cancel: CancelToken,
     ) -> Result<SimV2Reply, SimErrorV1> {
-        let Some(tx) = self.tx.as_ref() else {
-            return Err(admin_err(
-                SimErrorCode::Internal,
-                false,
-                "scheduler host is shut down",
-            ));
-        };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        tx.send(HostMessage::RequestV2 {
+        self.enqueue_message(HostMessage::RequestV2 {
             request: Box::new(request),
             trusted_ui,
             reply: reply_tx,
-        })
-        .map_err(|_| {
-            admin_err(
-                SimErrorCode::Internal,
-                false,
-                "scheduler host worker is not running",
-            )
+            cancel,
         })?;
         reply_rx.recv().map_err(|_| {
             admin_err(
@@ -512,6 +503,12 @@ impl SimHost {
                 "scheduler host worker stopped before replying",
             )
         })
+    }
+
+    /// Returns the current authoritative simulation state hash without
+    /// changing world state, revision or repository contents.
+    pub fn state_hash(&self) -> Result<Digest, SimErrorV1> {
+        send_admin(self, HostAdminCall::GetStateHash)
     }
 
     /// Read-only provenance sidecar query (not part of `state_hash`).

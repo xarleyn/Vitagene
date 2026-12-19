@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use vitagene_protocol::registry::DEFAULT_ZSTD_WINDOW_LOG_MAX;
 use vitagene_protocol::vgs::{
@@ -11,7 +12,7 @@ use vitagene_protocol::vgs::{
 };
 use vitagene_protocol::{
     Digest, ManifestV1, ObjectKind, ProtocolError, SectionDescriptorV1, V1_SCHEMA_VERSION,
-    V2_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, WorldSnapshot, WorldSnapshotV2,
+    V2_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry, VgoHeader, WorldSnapshot, WorldSnapshotV2,
 };
 
 use super::{ValidatedVgs, VgsObject};
@@ -180,11 +181,32 @@ enum VgsReadMode {
     V1Only,
 }
 
+fn check_validation_budget(
+    limits: &VgsLimits,
+    started: Instant,
+    context: &'static str,
+) -> Result<(), PersistenceError> {
+    if limits.max_validation_millis == 0 {
+        return Ok(());
+    }
+    let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+    if elapsed > limits.max_validation_millis {
+        return Err(PersistenceError::SizeLimitExceeded {
+            context,
+            actual: elapsed,
+            limit: limits.max_validation_millis,
+        });
+    }
+    Ok(())
+}
+
 fn validate_vgs_source<S: VgsSource>(
     source: &mut S,
     limits: &VgsLimits,
     mode: VgsReadMode,
 ) -> Result<ValidatedVgs, PersistenceError> {
+    let started = Instant::now();
+    check_validation_budget(limits, started, ".vgs validation time budget (ms)")?;
     let file_len = source.len();
     if file_len < (VGS_HEADER_LEN + VGS_FOOTER_LEN) as u64 {
         return Err(
@@ -300,9 +322,52 @@ fn validate_vgs_source<S: VgsSource>(
         max_compressed_bytes: limits.object.max_compressed_bytes,
         zstd_window_log_max: DEFAULT_ZSTD_WINDOW_LOG_MAX,
     };
+    // Preflight: read only the fixed `.vgo` headers and declared lengths
+    // before decompressing or materializing any payload. A valid-looking
+    // container whose declared decompressed total (or per-object size) exceeds
+    // the configured budget is rejected here without allocation of payload
+    // buffers.
+    let vgo_limits = cas_limits.vgo_limits();
+    let mut declared_total = 0u64;
+    for entry in &entries {
+        check_validation_budget(limits, started, ".vgs validation time budget (ms)")?;
+        let header_bytes = source.read_range(entry.offset, VGO_HEADER_LEN as u64)?;
+        let header = VgoHeader::decode(&header_bytes)
+            .map_err(|err| PersistenceError::corrupt(entry.digest, err.to_string()))?;
+        header
+            .validate(&vgo_limits)
+            .map_err(|err| PersistenceError::corrupt(entry.digest, err.to_string()))?;
+        if header.content_digest != entry.digest {
+            return Err(PersistenceError::corrupt(
+                entry.digest,
+                "envelope content_digest does not match its address",
+            ));
+        }
+        if (VGO_HEADER_LEN as u64).saturating_add(header.compressed_length) != entry.record_length {
+            return Err(ProtocolError::InvalidVgs(format!(
+                "record length mismatch for {}",
+                entry.digest
+            ))
+            .into());
+        }
+        declared_total = declared_total
+            .checked_add(header.uncompressed_length)
+            .ok_or(PersistenceError::ValueOutOfRange(
+                "declared decompressed byte sum",
+            ))?;
+        if declared_total > limits.max_total_decompressed_bytes {
+            return Err(PersistenceError::SizeLimitExceeded {
+                context: ".vgs preflight declared decompressed bytes",
+                actual: declared_total,
+                limit: limits.max_total_decompressed_bytes,
+            });
+        }
+    }
+
     let mut objects: BTreeMap<Digest, VgsObject> = BTreeMap::new();
     let mut total_decompressed = 0u64;
     for entry in &entries {
+        check_validation_budget(limits, started, ".vgs validation time budget (ms)")?;
         let record = source.read_range(entry.offset, entry.record_length)?;
         let object = decode_vgo_bytes(&record, &entry.digest, &cas_limits)?;
         if object.stored_bytes != entry.record_length {
@@ -351,6 +416,7 @@ fn validate_vgs_source<S: VgsSource>(
 
     let mut root_manifests: BTreeMap<Digest, ManifestV1> = BTreeMap::new();
     for root in &roots {
+        check_validation_budget(limits, started, ".vgs validation time budget (ms)")?;
         let root_obj = objects.get(root).ok_or_else(|| {
             ProtocolError::InvalidVgs(format!("missing root manifest object {root}"))
         })?;

@@ -439,6 +439,10 @@ impl VmPageV2 {
     }
 }
 
+/// Canonical encoded size of one [`BondStateV2`] record:
+/// 3×`u64` + 2×`u8` + 3×`i32` + `u32` = 42 bytes.
+const BOND_STATE_V2_ENCODED_BYTES: usize = 42;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BondStateV2 {
     pub bond_id: u64,
@@ -517,7 +521,7 @@ impl BondPageV2 {
         read_version(&mut dec)?;
         let next_bond_id = dec.read_u64()?;
         let count = dec.read_count_u32(V2_MAX_BONDS, "bonds")?;
-        dec.ensure_remaining(count.saturating_mul(54))?;
+        dec.ensure_remaining(count.saturating_mul(BOND_STATE_V2_ENCODED_BYTES))?;
         let mut bonds = Vec::with_capacity(count);
         for _ in 0..count {
             bonds.push(BondStateV2 {

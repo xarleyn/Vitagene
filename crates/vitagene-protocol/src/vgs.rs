@@ -30,7 +30,17 @@ pub const VGS_INDEX_ENTRY_LEN: usize = 48;
 pub const VGS_FOOTER_MAGIC: [u8; 8] = *b"VGSEND01";
 pub const VGS_FOOTER_LEN: usize = 64;
 
-/// Default limits for `.vgs` container parsing.
+/// Default maximum number of `.vgs` index entries (strict enough for
+/// untrusted local imports while remaining configurable via [`VgsLimits`]).
+pub const DEFAULT_VGS_MAX_ENTRIES: u32 = 65_536;
+/// Default maximum total decompressed payload bytes for one `.vgs` import.
+pub const DEFAULT_VGS_MAX_TOTAL_DECOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+/// Default maximum `.vgs` container byte size.
+pub const DEFAULT_VGS_MAX_CONTAINER_BYTES: u64 = 512 * 1024 * 1024;
+/// Default wall-clock validation budget for reading/importing a `.vgs`.
+pub const DEFAULT_VGS_MAX_VALIDATION_MILLIS: u64 = 10_000;
+
+/// Limits for `.vgs` container parsing and untrusted import preflight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VgsLimits {
     pub max_roots: u32,
@@ -38,6 +48,8 @@ pub struct VgsLimits {
     pub max_branches: u32,
     pub max_total_decompressed_bytes: u64,
     pub max_container_bytes: u64,
+    /// Wall-clock validation budget in milliseconds (`0` disables the check).
+    pub max_validation_millis: u64,
     pub object: VgoLimits,
 }
 
@@ -45,14 +57,30 @@ impl Default for VgsLimits {
     fn default() -> Self {
         Self {
             max_roots: 1024,
-            max_entries: 1_000_000,
+            max_entries: DEFAULT_VGS_MAX_ENTRIES,
             max_branches: 1024,
-            max_total_decompressed_bytes: 8 * 1024 * 1024 * 1024,
-            max_container_bytes: 8 * 1024 * 1024 * 1024,
+            max_total_decompressed_bytes: DEFAULT_VGS_MAX_TOTAL_DECOMPRESSED_BYTES,
+            max_container_bytes: DEFAULT_VGS_MAX_CONTAINER_BYTES,
+            max_validation_millis: DEFAULT_VGS_MAX_VALIDATION_MILLIS,
             object: VgoLimits {
                 max_uncompressed_bytes: DEFAULT_MAX_RAW_OBJECT_BYTES,
                 max_compressed_bytes: DEFAULT_MAX_COMPRESSED_OBJECT_BYTES,
             },
+        }
+    }
+}
+
+impl VgsLimits {
+    /// Stricter profile intended for untrusted/user-provided `.vgs` imports.
+    pub fn untrusted_import() -> Self {
+        Self {
+            max_roots: 256,
+            max_entries: 16_384,
+            max_branches: 256,
+            max_total_decompressed_bytes: 128 * 1024 * 1024,
+            max_container_bytes: 128 * 1024 * 1024,
+            max_validation_millis: 5_000,
+            ..Self::default()
         }
     }
 }

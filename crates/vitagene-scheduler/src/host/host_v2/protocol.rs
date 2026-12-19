@@ -358,6 +358,20 @@ impl HostCore {
             self.respond_v2_now(&request, reply_tx, reply);
             return;
         }
+        if let Err(error) = self.take_rate_limit_slot() {
+            let reply = self.v2_error_reply(
+                &request,
+                SimStatus::Rejected,
+                v2_core(error.code, error.retryable, error.detail),
+            );
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
+        if let Err(error) = self.check_cancelled_v2() {
+            let reply = self.v2_error_reply(&request, SimStatus::Rejected, error);
+            let _ = reply_tx.try_send(reply);
+            return;
+        }
 
         let key = (request.session_id, request.request_id);
         if let Some((cached_request, cached_reply)) = self.v2_cache.get(&key) {

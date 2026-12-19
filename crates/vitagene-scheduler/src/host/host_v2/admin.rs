@@ -323,6 +323,10 @@ impl HostCore {
                     });
                 let _ = reply.try_send(result);
             }
+            HostAdminCall::GetStateHash(reply) => {
+                let result = Ok(Digest::from_bytes(self.sim.state_hash()));
+                let _ = reply.try_send(result);
+            }
         }
     }
 }

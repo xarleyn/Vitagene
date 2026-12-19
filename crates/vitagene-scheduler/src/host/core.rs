@@ -11,6 +11,7 @@ impl HostCore {
         world_epoch: u64,
         persistence: Option<HostPersistence>,
         trusted_ui_token: u64,
+        limits: HostLimits,
     ) -> Self {
         Self {
             sim,
@@ -41,7 +42,91 @@ impl HostCore {
             next_event_seq: 1,
             pending_step: None,
             persistence,
+            rate_window_start: Instant::now(),
+            rate_window_count: 0,
+            active_cancel: CancelToken::new(),
+            query_work_remaining: Cell::new(limits.query_work_budget),
+            limits,
         }
+    }
+
+    pub(super) fn set_active_cancel(&mut self, cancel: CancelToken) {
+        self.active_cancel = cancel;
+    }
+
+    pub(super) fn clear_active_cancel(&mut self) {
+        self.active_cancel = CancelToken::new();
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.active_cancel.is_cancelled()
+    }
+
+    pub(super) fn check_cancelled(&self) -> Result<(), SimErrorV1> {
+        if self.is_cancelled() {
+            Err(limits::cancelled_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn check_cancelled_v2(&self) -> Result<(), vitagene_protocol::sim_v2::SimV2ErrorV1> {
+        self.check_cancelled().map_err(|error| {
+            vitagene_protocol::sim_v2::SimV2ErrorV1::core(error.code, error.retryable, error.detail)
+        })
+    }
+
+    pub(super) fn take_rate_limit_slot(&mut self) -> Result<(), SimErrorV1> {
+        let now = Instant::now();
+        if now.duration_since(self.rate_window_start) >= self.limits.rate_limit_window {
+            self.rate_window_start = now;
+            self.rate_window_count = 0;
+        }
+        if self.rate_window_count >= self.limits.max_requests_per_window {
+            return Err(protocol_error(
+                SimErrorCode::QuotaExceeded,
+                true,
+                format!(
+                    "host request rate limit exceeded: max {} requests per {} ms",
+                    self.limits.max_requests_per_window,
+                    self.limits.rate_limit_window.as_millis()
+                ),
+            ));
+        }
+        self.rate_window_count = self.rate_window_count.saturating_add(1);
+        Ok(())
+    }
+
+    pub(super) fn begin_query_budget(&self) {
+        self.query_work_remaining.set(self.limits.query_work_budget);
+    }
+
+    pub(super) fn charge_query_work(&self, units: u64) -> Result<(), SimErrorV1> {
+        self.check_cancelled()?;
+        let remaining = self.query_work_remaining.get();
+        match remaining.checked_sub(units) {
+            Some(next) => {
+                self.query_work_remaining.set(next);
+                Ok(())
+            }
+            None => Err(protocol_error(
+                SimErrorCode::QuotaExceeded,
+                true,
+                format!(
+                    "query work budget {} exceeded; narrow the request or paginate",
+                    self.limits.query_work_budget
+                ),
+            )),
+        }
+    }
+
+    pub(super) fn charge_query_work_v2(
+        &self,
+        units: u64,
+    ) -> Result<(), vitagene_protocol::sim_v2::SimV2ErrorV1> {
+        self.charge_query_work(units).map_err(|error| {
+            vitagene_protocol::sim_v2::SimV2ErrorV1::core(error.code, error.retryable, error.detail)
+        })
     }
 
     pub(super) fn sync_identity(&self) {

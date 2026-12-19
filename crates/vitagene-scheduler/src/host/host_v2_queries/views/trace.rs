@@ -38,12 +38,14 @@ impl HostCore {
         };
         let limit =
             (query.page.limit as usize).min(vitagene_protocol::sim::SIM_MAX_PAGE_LIMIT as usize);
+        self.charge_query_work_v2((subscription.v2_ring.len() as u64).max(1))?;
         let mut iter = subscription
             .v2_ring
             .iter()
             .filter(|entry| entry.sequence > after_sequence);
         let mut entries = Vec::new();
         for entry in iter.by_ref().take(limit) {
+            self.charge_query_work_v2(1)?;
             entries.push(entry.clone());
         }
         let has_more = iter.next().is_some();

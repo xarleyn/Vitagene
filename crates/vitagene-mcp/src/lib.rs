@@ -24,5 +24,5 @@ pub mod v2_formats;
 pub use adapter::Adapter;
 pub use governance::{GovernanceConfig, RateLimitPolicy};
 pub use host::WorldGateway;
-pub use launch::build_gateway;
+pub use launch::{build_gateway, build_gateway_with_progress};
 pub use server::VitageneMcpServer;

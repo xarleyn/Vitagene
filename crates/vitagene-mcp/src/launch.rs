@@ -12,6 +12,21 @@ use crate::limits::{LaunchInfo, MAX_PRE_RUN_TICKS};
 /// Pre-run ticks happen before serving and are part of the launch
 /// configuration, not an MCP tool.
 pub fn build_gateway(seed: u64, pre_run_ticks: u64) -> Result<WorldGateway, String> {
+    build_gateway_with_progress(seed, pre_run_ticks, |_, _| {})
+}
+
+/// Same deterministic launch as [`build_gateway`], reporting bounded offline
+/// pre-run progress (`completed`, `total`) to the supplied callback. The
+/// callback only observes progress; it cannot alter the simulation, and the
+/// resulting world is bit-identical to [`build_gateway`].
+pub fn build_gateway_with_progress<F>(
+    seed: u64,
+    pre_run_ticks: u64,
+    mut progress: F,
+) -> Result<WorldGateway, String>
+where
+    F: FnMut(u64, u64),
+{
     if pre_run_ticks > MAX_PRE_RUN_TICKS {
         return Err(format!(
             "pre-run ticks {pre_run_ticks} exceed maximum {MAX_PRE_RUN_TICKS}"
@@ -25,9 +40,17 @@ pub fn build_gateway(seed: u64, pre_run_ticks: u64) -> Result<WorldGateway, Stri
         .map_err(|error| format!("failed to build deterministic world: {error}"))?;
     let launch = LaunchInfo::from_config(simulation.config(), pre_run_ticks);
     if pre_run_ticks > 0 {
-        simulation
-            .run_ticks(pre_run_ticks)
-            .map_err(|error| format!("failed to pre-run world ticks: {error}"))?;
+        progress(0, pre_run_ticks);
+        let chunk = (pre_run_ticks / 10).max(1);
+        let mut completed = 0u64;
+        while completed < pre_run_ticks {
+            let step = chunk.min(pre_run_ticks - completed);
+            simulation
+                .run_ticks(step)
+                .map_err(|error| format!("failed to pre-run world ticks: {error}"))?;
+            completed = completed.saturating_add(step);
+            progress(completed, pre_run_ticks);
+        }
     }
     let host = SimHost::spawn(simulation)
         .map_err(|error| format!("failed to spawn Simulation Gateway host: {}", error.detail))?;

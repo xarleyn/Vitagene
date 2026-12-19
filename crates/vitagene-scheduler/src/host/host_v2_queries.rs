@@ -634,24 +634,20 @@ impl SimHost {
         &self,
         request: SimV2QueryRequest,
     ) -> Result<vitagene_protocol::sim_v2_queries::SimV2QueryReply, SimErrorV1> {
-        let Some(tx) = self.tx.as_ref() else {
-            return Err(super::super::host::protocol_error(
-                SimErrorCode::Internal,
-                false,
-                "scheduler host is shut down",
-            ));
-        };
+        self.request_v2_query_cancellable(request, super::super::host::CancelToken::new())
+    }
+
+    /// Sends a v2.1 read-only query with cooperative cancellation.
+    pub fn request_v2_query_cancellable(
+        &self,
+        request: SimV2QueryRequest,
+        cancel: super::super::host::CancelToken,
+    ) -> Result<vitagene_protocol::sim_v2_queries::SimV2QueryReply, SimErrorV1> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        tx.send(super::super::host::HostMessage::RequestV2Query {
+        self.enqueue_message(super::super::host::HostMessage::RequestV2Query {
             request: Box::new(request),
             reply: reply_tx,
-        })
-        .map_err(|_| {
-            super::super::host::protocol_error(
-                SimErrorCode::Internal,
-                false,
-                "scheduler host worker is not running",
-            )
+            cancel,
         })?;
         reply_rx.recv().map_err(|_| {
             super::super::host::protocol_error(

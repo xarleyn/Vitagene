@@ -37,6 +37,7 @@ impl HostCore {
                 ),
             ));
         }
+        self.charge_query_work_v2((gene_count_usize as u64).saturating_add(1))?;
         let gene_count = gene_count_usize as u16;
         let active_mask: Vec<bool> = (0..gene_count_usize)
             .map(|index| {

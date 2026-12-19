@@ -6,9 +6,14 @@ impl HostCore {
         query: SimQueryV1,
     ) -> Result<SimReplyResultV1, SimErrorV1> {
         match query {
-            SimQueryV1::GetCapabilities => Ok(SimReplyResultV1::Capabilities(CapabilitiesV1::v1())),
+            SimQueryV1::GetCapabilities => {
+                self.charge_query_work(1)?;
+                Ok(SimReplyResultV1::Capabilities(CapabilitiesV1::v1()))
+            }
             SimQueryV1::GetWorldSummary(q) => {
+                self.charge_query_work(1)?;
                 self.check_snapshot(&q.snapshot)?;
+                self.charge_query_work((self.sim.cells().len() as u64).max(1))?;
                 let (median_birth_depth_q16_16, max_birth_depth) = self.birth_depth_stats();
                 Ok(SimReplyResultV1::WorldSummary(WorldSummaryV1 {
                     snapshot: self.current_snapshot(),
@@ -22,6 +27,7 @@ impl HostCore {
                 }))
             }
             SimQueryV1::GetCell(q) => {
+                self.charge_query_work(1)?;
                 self.check_snapshot(&q.snapshot)?;
                 let cell = self
                     .sim
@@ -31,14 +37,16 @@ impl HostCore {
                 let genome = self
                     .genome_ref(cell.genome)
                     .ok_or_else(|| internal_error("cell references a missing genome"))?;
-                let bond_ids: Vec<u64> = self
-                    .sim
-                    .bonds()
-                    .iter()
-                    .filter(|(_, bond)| bond.contains(cell.id))
-                    .map(|(bond_id, _)| bond_id.raw())
-                    .take(SIM_MAX_CELL_BONDS)
-                    .collect();
+                let mut bond_ids: Vec<u64> = Vec::new();
+                for (bond_id, bond) in self.sim.bonds().iter() {
+                    self.charge_query_work(1)?;
+                    if bond.contains(cell.id) {
+                        bond_ids.push(bond_id.raw());
+                        if bond_ids.len() >= SIM_MAX_CELL_BONDS {
+                            break;
+                        }
+                    }
+                }
                 let details = CellDetailsV1 {
                     snapshot: self.current_snapshot(),
                     cell_id: cell.id.raw(),
@@ -83,6 +91,7 @@ impl HostCore {
                 let mut cells: Vec<CellSummaryV1> = Vec::new();
                 let mut has_more = false;
                 for cell in self.sim.cells().iter() {
+                    self.charge_query_work(1)?;
                     if cell.id.raw() <= after_cell_id {
                         continue;
                     }
@@ -137,6 +146,7 @@ impl HostCore {
                 let genome_bytes = self
                     .find_genome_bytes(&q.genome)
                     .ok_or_else(|| not_found("genome not found in interned store"))?;
+                self.charge_query_work(((genome_bytes.len() as u64) / 64).max(1))?;
                 let result = GenomeResultV1 {
                     genome: q.genome.clone(),
                     genome_bytes,
@@ -166,6 +176,7 @@ impl HostCore {
                 let parsed = parse_disassembly_lines(&text);
                 let mut instructions = Vec::with_capacity(flattened.len());
                 for (index, instruction) in flattened.iter().enumerate() {
+                    self.charge_query_work(1)?;
                     let (mnemonic, operands) = match parsed.get(index) {
                         Some((mnemonic, operands)) => (
                             truncate_utf8(mnemonic, SIM_MAX_MNEMONIC_BYTES),
@@ -217,12 +228,14 @@ impl HostCore {
                     None => 0,
                 };
                 let limit = q.page.limit as usize;
+                self.charge_query_work((subscription.ring.len() as u64).max(1))?;
                 let mut entries: Vec<TraceEntryV1> = Vec::new();
                 let mut iter = subscription
                     .ring
                     .iter()
                     .filter(|entry| entry.sequence > after_sequence);
                 for entry in iter.by_ref().take(limit) {
+                    self.charge_query_work(1)?;
                     entries.push(entry.clone());
                 }
                 let has_more = iter.next().is_some();

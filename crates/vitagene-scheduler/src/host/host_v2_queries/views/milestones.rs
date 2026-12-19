@@ -5,6 +5,11 @@ impl HostCore {
         &self,
         query: &GetMilestonesQueryV1,
     ) -> Result<MilestonesResultV1, SimV2ErrorV1> {
+        self.charge_query_work_v2(
+            (self.sim.metrics().len() as u64)
+                .saturating_add(self.sim.cells().len() as u64)
+                .saturating_add(1),
+        )?;
         let current_tick = self.tick_u64();
         let config = DetectorConfig::default();
         let mut detector = MilestoneDetector::new(config.clone());

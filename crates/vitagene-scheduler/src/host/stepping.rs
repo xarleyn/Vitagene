@@ -30,6 +30,14 @@ impl HostCore {
             self.state = SimState::Paused;
             return;
         }
+        let cancel_before_tick = self
+            .pending_step
+            .as_ref()
+            .is_some_and(|pending| pending.cancel.is_cancelled());
+        if cancel_before_tick {
+            self.finish_pending_step(StepStopReasonV1::Cancelled, SimStatus::Cancelled);
+            return;
+        }
         if let Err(error) = self.sim.step() {
             let error = internal_error(format!("simulation step failed: {error}"));
             self.fail_pending_step(error);
@@ -37,21 +45,24 @@ impl HostCore {
         }
         self.revision = self.revision.saturating_add(1);
         let breakpoint_hit = self.commit_completed_tick();
-        let (done, stop_reason) = match self.pending_step.as_mut() {
+        let budget = self.limits.step_tick_budget;
+        let (done, stop_reason, status) = match self.pending_step.as_mut() {
             Some(pending) => {
                 pending.completed = pending.completed.saturating_add(1);
                 if pending.completed >= pending.requested {
-                    (true, StepStopReasonV1::Completed)
+                    (true, StepStopReasonV1::Completed, SimStatus::Completed)
                 } else if breakpoint_hit {
-                    (true, StepStopReasonV1::Breakpoint)
+                    (true, StepStopReasonV1::Breakpoint, SimStatus::Completed)
+                } else if pending.cancel.is_cancelled() || pending.completed >= budget {
+                    (true, StepStopReasonV1::Cancelled, SimStatus::Cancelled)
                 } else {
-                    (false, StepStopReasonV1::Completed)
+                    (false, StepStopReasonV1::Completed, SimStatus::Completed)
                 }
             }
-            None => (true, StepStopReasonV1::Completed),
+            None => (true, StepStopReasonV1::Completed, SimStatus::Completed),
         };
         if done {
-            self.finish_pending_step(stop_reason, SimStatus::Completed);
+            self.finish_pending_step(stop_reason, status);
         }
     }
 

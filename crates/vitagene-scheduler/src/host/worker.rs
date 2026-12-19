@@ -1,5 +1,44 @@
 use super::*;
 
+fn handle_v1(
+    core: &mut HostCore,
+    request: SimRequestV1,
+    reply: SyncSender<SimReplyV1>,
+    cancel: CancelToken,
+) {
+    core.set_active_cancel(cancel);
+    core.handle_request(request, reply);
+    core.clear_active_cancel();
+}
+
+fn handle_v2(
+    core: &mut HostCore,
+    request: SimV2Request,
+    trusted_ui: Option<host_v2::TrustedUiContext>,
+    reply: SyncSender<SimV2Reply>,
+    cancel: CancelToken,
+) {
+    core.set_active_cancel(cancel);
+    core.handle_request_v2(request, trusted_ui, reply);
+    core.clear_active_cancel();
+}
+
+fn handle_v2_query(
+    core: &mut HostCore,
+    request: SimV2QueryRequest,
+    reply: SyncSender<SimV2QueryReply>,
+    cancel: CancelToken,
+) {
+    core.set_active_cancel(cancel);
+    core.handle_request_v2_query(request, reply);
+    core.clear_active_cancel();
+}
+
+fn handle_admin(core: &mut HostCore, call: host_v2::HostAdminCall) {
+    core.clear_active_cancel();
+    core.handle_admin(call);
+}
+
 pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
     let mut next_tick_at: Option<Instant> = None;
     let mut next_frame_at: Option<Instant> = None;
@@ -10,8 +49,12 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                 next_tick_at = None;
                 next_frame_at = None;
                 match rx.recv() {
-                    Ok(HostMessage::Request { request, reply }) => {
-                        core.handle_request(*request, reply);
+                    Ok(HostMessage::Request {
+                        request,
+                        reply,
+                        cancel,
+                    }) => {
+                        handle_v1(&mut core, *request, reply, cancel);
                         core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
@@ -23,8 +66,9 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                         request,
                         trusted_ui,
                         reply,
+                        cancel,
                     }) => {
-                        core.handle_request_v2(*request, trusted_ui, reply);
+                        handle_v2(&mut core, *request, trusted_ui, reply, cancel);
                         core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
@@ -32,12 +76,16 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
                     }
-                    Ok(HostMessage::RequestV2Query { request, reply }) => {
-                        core.handle_request_v2_query(*request, reply);
+                    Ok(HostMessage::RequestV2Query {
+                        request,
+                        reply,
+                        cancel,
+                    }) => {
+                        handle_v2_query(&mut core, *request, reply, cancel);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Admin { call }) => {
-                        core.handle_admin(call);
+                        handle_admin(&mut core, call);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Shutdown) | Err(_) => break,
@@ -47,8 +95,12 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                 next_tick_at = None;
                 next_frame_at = None;
                 match rx.try_recv() {
-                    Ok(HostMessage::Request { request, reply }) => {
-                        core.handle_request(*request, reply);
+                    Ok(HostMessage::Request {
+                        request,
+                        reply,
+                        cancel,
+                    }) => {
+                        handle_v1(&mut core, *request, reply, cancel);
                         core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
@@ -60,8 +112,9 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                         request,
                         trusted_ui,
                         reply,
+                        cancel,
                     }) => {
-                        core.handle_request_v2(*request, trusted_ui, reply);
+                        handle_v2(&mut core, *request, trusted_ui, reply, cancel);
                         core.pump_pending_saves();
                         if core.state == SimState::Running {
                             let now = Instant::now();
@@ -69,12 +122,16 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
                     }
-                    Ok(HostMessage::RequestV2Query { request, reply }) => {
-                        core.handle_request_v2_query(*request, reply);
+                    Ok(HostMessage::RequestV2Query {
+                        request,
+                        reply,
+                        cancel,
+                    }) => {
+                        handle_v2_query(&mut core, *request, reply, cancel);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Admin { call }) => {
-                        core.handle_admin(call);
+                        handle_admin(&mut core, call);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Shutdown) | Err(TryRecvError::Disconnected) => break,
@@ -89,63 +146,29 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                 {
                     wake = frame_at;
                 }
-                if wake > now {
+                let received = if wake > now {
                     match rx.recv_timeout(wake.saturating_duration_since(now)) {
-                        Ok(HostMessage::Request { request, reply }) => {
-                            let speed = is_speed_command(&request);
-                            let subscribe = is_subscribe_frames_command(&request);
-                            core.handle_request(*request, reply);
-                            core.pump_pending_saves();
-                            if core.state != SimState::Running {
-                                next_tick_at = None;
-                                next_frame_at = None;
-                            } else {
-                                let now = Instant::now();
-                                if speed {
-                                    next_tick_at = Some(now + core.tick_period());
-                                }
-                                if subscribe {
-                                    next_frame_at = core.frame_period().map(|period| now + period);
-                                }
-                            }
-                            continue;
-                        }
-                        Ok(HostMessage::RequestV2 {
-                            request,
-                            trusted_ui,
-                            reply,
-                        }) => {
-                            core.handle_request_v2(*request, trusted_ui, reply);
-                            core.pump_pending_saves();
-                            if core.state != SimState::Running {
-                                next_tick_at = None;
-                                next_frame_at = None;
-                            }
-                            continue;
-                        }
-                        Ok(HostMessage::RequestV2Query { request, reply }) => {
-                            core.handle_request_v2_query(*request, reply);
-                            core.pump_pending_saves();
-                            if core.state != SimState::Running {
-                                next_tick_at = None;
-                                next_frame_at = None;
-                            }
-                            continue;
-                        }
-                        Ok(HostMessage::Admin { call }) => {
-                            core.handle_admin(call);
-                            core.pump_pending_saves();
-                            continue;
-                        }
-                        Ok(HostMessage::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(message) => Some(message),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 } else {
                     match rx.try_recv() {
-                        Ok(HostMessage::Request { request, reply }) => {
+                        Ok(message) => Some(message),
+                        Err(TryRecvError::Empty) => None,
+                        Err(TryRecvError::Disconnected) => break,
+                    }
+                };
+                if let Some(message) = received {
+                    match message {
+                        HostMessage::Request {
+                            request,
+                            reply,
+                            cancel,
+                        } => {
                             let speed = is_speed_command(&request);
                             let subscribe = is_subscribe_frames_command(&request);
-                            core.handle_request(*request, reply);
+                            handle_v1(&mut core, *request, reply, cancel);
                             core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;
@@ -161,12 +184,13 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             }
                             continue;
                         }
-                        Ok(HostMessage::RequestV2 {
+                        HostMessage::RequestV2 {
                             request,
                             trusted_ui,
                             reply,
-                        }) => {
-                            core.handle_request_v2(*request, trusted_ui, reply);
+                            cancel,
+                        } => {
+                            handle_v2(&mut core, *request, trusted_ui, reply, cancel);
                             core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;
@@ -174,8 +198,12 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             }
                             continue;
                         }
-                        Ok(HostMessage::RequestV2Query { request, reply }) => {
-                            core.handle_request_v2_query(*request, reply);
+                        HostMessage::RequestV2Query {
+                            request,
+                            reply,
+                            cancel,
+                        } => {
+                            handle_v2_query(&mut core, *request, reply, cancel);
                             core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;
@@ -183,13 +211,12 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             }
                             continue;
                         }
-                        Ok(HostMessage::Admin { call }) => {
-                            core.handle_admin(call);
+                        HostMessage::Admin { call } => {
+                            handle_admin(&mut core, call);
                             core.pump_pending_saves();
                             continue;
                         }
-                        Ok(HostMessage::Shutdown) | Err(TryRecvError::Disconnected) => break,
-                        Err(TryRecvError::Empty) => {}
+                        HostMessage::Shutdown => break,
                     }
                 }
                 if core.state != SimState::Running {
