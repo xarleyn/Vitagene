@@ -266,12 +266,15 @@ fn search_filters_loaded_rows_locally_without_requests() {
     ));
     assert_eq!(model.visible_len(), 3);
     assert_eq!(model.podium_rows().len(), 3);
+    assert_eq!(model.table_len(), 0);
+    assert_eq!(model.table_visible_index(0), None);
     assert_eq!(model.queued_request_count(), 0);
 
     assert!(model.set_search("12"));
     assert_eq!(model.visible_len(), 1);
     assert_eq!(model.visible_row(0).unwrap().score.sample.cell_id, 12);
     assert_eq!(model.podium_rows().len(), 1);
+    assert_eq!(model.table_len(), 0);
     assert_eq!(model.queued_request_count(), 0);
     assert_eq!(model.status(), LeaderboardStatus::Ready);
 
@@ -299,6 +302,68 @@ fn search_filters_loaded_rows_locally_without_requests() {
     assert!(model.set_search(""));
     assert_eq!(model.visible_len(), 3);
     assert_eq!(model.queued_request_count(), 0);
+}
+
+#[test]
+fn table_projection_skips_top_three_and_preserves_visible_indices() {
+    let mut model = LeaderboardModel::new();
+    let snap = snapshot(100);
+    model.update_live_snapshot(snap.clone(), 0);
+    let request = model.take_request().expect("request");
+    let page = page_for_request(&request, 5, 0, |rank| {
+        dead_row(
+            100,
+            rank,
+            200 + u64::from(rank),
+            rank as u8,
+            1,
+            0,
+            100,
+            rich_counters(),
+        )
+    });
+    assert!(matches!(
+        model.accept_page(request.request_id, page),
+        LeaderboardResponseOutcome::Applied { rows_added: 5 }
+    ));
+
+    assert_eq!(model.visible_len(), 5);
+    assert_eq!(model.podium_rows().len(), 3);
+    assert_eq!(model.table_len(), 2);
+    assert_eq!(model.table_visible_index(0), Some(3));
+    assert_eq!(model.table_visible_index(1), Some(4));
+    assert_eq!(model.table_visible_index(2), None);
+    let first_table_row = model.table_row(0).expect("rank 4 row");
+    assert_eq!(first_table_row.score.rank, 4);
+    assert_eq!(first_table_row.score.sample.cell_id, 204);
+    assert_eq!(model.table_row(1).unwrap().score.rank, 5);
+    assert_eq!(model.table_row(2), None);
+
+    // Selection/compare use full visible indices so table index 0 maps to 3
+    // without any offset in model actions or keys.
+    assert!(model.select_visible(3));
+    assert_eq!(model.selected_visible_index(), Some(3));
+    assert_eq!(model.selected_row().unwrap().score.rank, 4);
+    assert_eq!(model.toggle_compare_selected(), Some(CompareToggle::Added));
+    let key = model.selected_row().unwrap().key();
+    assert!(model.is_compared(&CompareKey {
+        group: RankingGroup::Cells,
+        key,
+    }));
+    assert!(model.open_detail_for_visible(3));
+    assert_eq!(model.selected_row().unwrap().score.rank, 4);
+    assert!(model.open_detail_for_visible(0));
+    assert_eq!(model.selected_row().unwrap().score.rank, 1);
+
+    // Local search can leave fewer than three or exactly three candidates:
+    // they stay in the top strip and the table has no rows.
+    assert!(model.set_search("204"));
+    assert_eq!(model.visible_len(), 1);
+    assert_eq!(model.podium_rows().len(), 1);
+    assert_eq!(model.table_len(), 0);
+    assert_eq!(model.table_visible_index(0), None);
+    assert!(model.set_search(""));
+    assert_eq!(model.table_len(), 2);
 }
 
 #[test]

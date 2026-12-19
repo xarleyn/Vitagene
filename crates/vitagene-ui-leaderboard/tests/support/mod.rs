@@ -487,6 +487,31 @@ pub fn phn1_page(snapshot: &SnapshotRefV1) -> LeaderboardPageV1 {
     page_with_visuals(snapshot, rows, &visuals, 3, None, 0)
 }
 
+/// Five-row page: PHN1 top-3 visuals plus rank 4/5 rows for the main table.
+pub fn podium_table_page(snapshot: &SnapshotRefV1) -> LeaderboardPageV1 {
+    let now = snapshot.tick;
+    let counts = rich_counters();
+    let rows = vec![
+        dead_row(now, 1, 10, 11, 7, 0, now, counts.clone()),
+        dead_row(now, 2, 11, 12, 8, 0, now, counts.clone()),
+        alive_row(now, 3, 12, 13, 7, 0, counts.clone()),
+        dead_row(now, 4, 14, 14, 9, 0, now, counts.clone()),
+        dead_row(now, 5, 15, 15, 10, 0, now, counts),
+    ];
+    let polygon = VisualPhenotypeV1 {
+        schema_version: 1,
+        palette_version: 1,
+        rgb8: [230, 160, 90],
+        wall_thickness_q16: 40_000,
+        wall_waviness_q16: 12_000,
+        shape_class: 4,
+        shape_param_q16: 20_000,
+        phenotype_digest: [0xCD; 32],
+    };
+    let visuals = vec![(genome(11), wavy_cyan_visual()), (genome(12), polygon)];
+    page_with_visuals(snapshot, rows, &visuals, 5, None, 0)
+}
+
 /// Four-row page with dead, censored (alive), partial and another dead row.
 pub fn mixed_comparison_page(snapshot: &SnapshotRefV1) -> LeaderboardPageV1 {
     let now = snapshot.tick;

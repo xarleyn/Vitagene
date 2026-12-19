@@ -29,6 +29,12 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     `next_cursor` и **добавляет** страницы в таблицу (до 10k+ строк для
     виртуализации), `next_cursor`, `loaded_pages`, `total`, `evicted`;
     смена фильтра/сортировки/вкладки сбрасывает курсор и начинает page-1;
+  - проекция top-3/таблицы (VIT-170): `podium_rows()` — первые 3 видимых
+    кандидата (`LEADERBOARD_PODIUM_ROWS = 3`), `table_len() = visible_len - 3`,
+    `table_visible_index(table_index) = table_index + 3`, `table_row(index)`;
+    протокольный `page_size` не меняется (полная страница показывает
+    `page_size - 3` строк таблицы), а selection/detail/compare продолжают
+    работать по полным видимым индексам без сдвига;
   - `LeaderboardRequest` (`request_id`, `generation`, `snapshot`, `append`,
     `query`) — `payload()` возвращает готовый `SimV2QueryPayloadV1`,
     `query_id()` — `GetGenomeLeaderboard`, `cursor()`/`offset()` — курсор;
@@ -89,13 +95,18 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     поповер закрывается повторным кликом, `Esc` и кликом вне, подсказки
     показываются только для focused/editing контрола (постоянной строки
     подсказки нет);
-  - подиум top-3 с реальными превью из `PhenotypePreviewModel`
-    (`vitagene-ui-phenotype`, 40 px; строка 24 px; detail 64 px), ID генома
-    (`g<isa>:<short hex>`), ключевыми метриками и score badge = значением
-    активной метрики сортировки (никакого взвешенного composite score);
-  - виртуализированная таблица на `uniform_list` (фиксированная высота,
+  - компактная полоса top-3 (VIT-170, `LEADERBOARD_PODIUM_STRIP_HEIGHT_PX =
+    56`, три плашки ~44 px): глиф/ранг, реальное превью 24 px из
+    `PhenotypePreviewModel` (строка 24 px; detail 64 px), ярлык кандидата,
+    активная метрика сортировки и `Offspring`; клик открывает detail drawer по
+    видимому индексу 0..2 (`Role::Button`/aria), выделение подсвечивается;
+  - main table исключает top-3: рендерит visible index 3..N (rank 4..N из
+    `score.rank`) и показывает `page_size - 3` строк на полной странице;
+    виртуализированная таблица на `uniform_list` (фиксированная высота,
     строится только видимый диапазон; тест на 10 000 строк проверяет
-    ограниченный `last_built_range()` и число `Role::Row` в a11y-дереве);
+    ограниченный `last_built_range()` и число `Role::Row` в a11y-дереве); при
+    1–3 видимых строках таблица показывает `leaderboard-top-three-only`
+    (`TableTopThreeOnly`) без дублирования кандидатов;
   - detail drawer: большой портрет, полная таблица метрик с колонками
     `Metric | Raw | Q16.16 | Value | Units`, все raw-счётчики карьеры,
     efficiency breakdown (`useful/consumed`, `built/converted`, разбор
@@ -135,9 +146,9 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   `vitagene_ui_kit::theme::Theme::dark()` (`vitagene-ui-kit`, ADR-0027), а
   публичная структура `LeaderboardTheme` сохраняет прежний API и добавляет
   `PreviewTheme`; константы размеров `LEADERBOARD_ROW_HEIGHT_PX = 30`,
-  `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 40`,
-  `..._DETAIL_PREVIEW_PX = 64`, `..._TABLE_HEIGHT_PX = 300`,
-  `..._HEADER_HEIGHT_PX = 40`.
+  `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 24`,
+  `..._PODIUM_STRIP_HEIGHT_PX = 56`, `..._DETAIL_PREVIEW_PX = 64`,
+  `..._TABLE_HEIGHT_PX = 300`, `..._HEADER_HEIGHT_PX = 40`.
 
 ## Интеграция в desktop (VIT-142)
 
@@ -224,7 +235,7 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 18 headless-тестов, `tests/gpui_tests.rs` — 9
+Тесты (`tests/model_tests.rs` — 19 headless-тестов, `tests/gpui_tests.rs` — 10
 GPUI `test-support` тестов): состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
@@ -234,9 +245,10 @@ parity, компактная однорядная шапка (`<= 48 px` на 90
 границы заголовка/вкладок/статуса, тултип snapshot, отсутствие loading-блока),
 тулбар `<= 40 px` (883–1440 px), открытие/закрытие поповера `Filters (N)` по
 клику/`Esc`/вне, inline-редактирование `Min age` и `Genome`, счётчик активных
-фильтров, `Reset` и порядок Tab-зон, реальные превью (байты PNG совпадают с
-`render_preview`), PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000
-строк.
+фильтров, `Reset` и порядок Tab-зон, top-3 strip и таблица с rank 4 без
+дублирования id/кандидатов, `page_size - 3` строк и load-more, detail из
+strip и таблицы, реальные превью (байты PNG совпадают с `render_preview`),
+PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000 строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
 (§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)

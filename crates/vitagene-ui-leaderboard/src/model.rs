@@ -41,6 +41,10 @@ pub const LEADERBOARD_DEFAULT_MIN_TICK_DELTA: u64 = 30;
 /// Maximum candidates selected for side-by-side comparison.
 pub const LEADERBOARD_COMPARE_LIMIT: usize = 3;
 
+/// Number of top-ranked visible candidates shown in the compact top-3 strip.
+/// The main table renders the remaining visible rows starting at index 3.
+pub const LEADERBOARD_PODIUM_ROWS: usize = 3;
+
 /// Stable row identity inside a ranking group.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LeaderboardRowKey {
@@ -855,11 +859,34 @@ impl LeaderboardModel {
             .collect()
     }
 
-    /// Top-3 visible rows for the podium (in ranking order).
+    /// Top-3 visible rows for the compact podium strip (in ranking order).
     pub fn podium_rows(&self) -> Vec<&LeaderboardRow> {
-        (0..LEADERBOARD_COMPARE_LIMIT)
+        (0..LEADERBOARD_PODIUM_ROWS)
             .filter_map(|index| self.visible_row(index))
             .collect()
+    }
+
+    /// Number of visible rows rendered in the main table. The top-3 strip
+    /// candidates are excluded, so a full page of `page_size` loaded rows
+    /// shows `page_size - 3` table rows.
+    pub fn table_len(&self) -> usize {
+        self.visible_indices
+            .len()
+            .saturating_sub(LEADERBOARD_PODIUM_ROWS)
+    }
+
+    /// Map a main-table row index (0-based) to the full visible/selection
+    /// index, which starts at [`LEADERBOARD_PODIUM_ROWS`] (rank 4 when ranks
+    /// are consecutive).
+    pub fn table_visible_index(&self, table_index: usize) -> Option<usize> {
+        let visible_index = table_index.checked_add(LEADERBOARD_PODIUM_ROWS)?;
+        (visible_index < self.visible_indices.len()).then_some(visible_index)
+    }
+
+    /// Row at a main-table row index (top-3 strip candidates excluded).
+    pub fn table_row(&self, table_index: usize) -> Option<&LeaderboardRow> {
+        self.table_visible_index(table_index)
+            .and_then(|visible_index| self.visible_row(visible_index))
     }
 
     /// Server-reported total number of matching rows.

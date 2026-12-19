@@ -34,15 +34,16 @@ pub use localization::{
 pub use model::{
     CompareToggle, FilterControl, FilterEdit, LEADERBOARD_COMPARE_LIMIT,
     LEADERBOARD_DEFAULT_MIN_INTERVAL_MS, LEADERBOARD_DEFAULT_MIN_TICK_DELTA,
-    LEADERBOARD_DEFAULT_PAGE_SIZE, LeaderboardColumn, LeaderboardDetailAction, LeaderboardFilters,
-    LeaderboardFocusArea, LeaderboardKey, LeaderboardModel, LeaderboardRequest,
-    LeaderboardResponseOutcome, LeaderboardRow, LeaderboardRowKey, LeaderboardSnapshotMode,
-    LeaderboardSort, LeaderboardStatus, LeaderboardThrottle, virtual_window_range,
+    LEADERBOARD_DEFAULT_PAGE_SIZE, LEADERBOARD_PODIUM_ROWS, LeaderboardColumn,
+    LeaderboardDetailAction, LeaderboardFilters, LeaderboardFocusArea, LeaderboardKey,
+    LeaderboardModel, LeaderboardRequest, LeaderboardResponseOutcome, LeaderboardRow,
+    LeaderboardRowKey, LeaderboardSnapshotMode, LeaderboardSort, LeaderboardStatus,
+    LeaderboardThrottle, virtual_window_range,
 };
 pub use panel::{
     LEADERBOARD_DETAIL_PREVIEW_PX, LEADERBOARD_HEADER_HEIGHT_PX, LEADERBOARD_PODIUM_PREVIEW_PX,
-    LEADERBOARD_ROW_HEIGHT_PX, LEADERBOARD_ROW_PREVIEW_PX, LEADERBOARD_TABLE_HEIGHT_PX,
-    LeaderboardPanel, LeaderboardRequestsQueued, LeaderboardTheme,
+    LEADERBOARD_PODIUM_STRIP_HEIGHT_PX, LEADERBOARD_ROW_HEIGHT_PX, LEADERBOARD_ROW_PREVIEW_PX,
+    LEADERBOARD_TABLE_HEIGHT_PX, LeaderboardPanel, LeaderboardRequestsQueued, LeaderboardTheme,
 };
 pub use presentation::{
     CandidateIdentity, CandidateLifeState, CareerSampleInfo, CompareCandidate, CompareCaveat,

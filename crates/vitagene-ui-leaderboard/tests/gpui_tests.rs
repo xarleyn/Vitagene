@@ -187,7 +187,7 @@ fn focused_element_id(tree: &Value) -> Option<String> {
 
 #[test]
 fn gpui_renders_podium_real_previews_table_and_accessible_nodes() {
-    let model = model_with_page(LeaderboardLanguage::En, phn1_page);
+    let model = model_with_page(LeaderboardLanguage::En, podium_table_page);
     with_panel(model, |view, cx| {
         let tree = draw_tree(&view, cx);
 
@@ -219,26 +219,35 @@ fn gpui_renders_podium_real_previews_table_and_accessible_nodes() {
         assert!(
             statuses
                 .iter()
-                .any(|node| node_label(node).contains("Loaded 3 of 3"))
+                .any(|node| node_label(node).contains("Loaded 5 of 5"))
         );
         let status = find_by_id(&tree, "leaderboard-status").expect("status node");
         assert_eq!(node_role(status), "Status");
         assert!(node_description(status).contains("tick 100"));
 
-        // Podium top cards with real phenotype previews.
+        // Compact top-3 strip with real phenotype previews and metrics summary.
+        let strip = cx
+            .debug_bounds("leaderboard-podium")
+            .expect("podium strip bounds");
+        assert!(
+            strip.size.height <= px(LEADERBOARD_PODIUM_STRIP_HEIGHT_PX),
+            "compact strip height {:?}",
+            strip.size.height
+        );
         let podium_cards: Vec<&Value> = nodes_with_role(&tree, "Button")
             .into_iter()
             .filter(|node| node_label(node).contains("Podium card"))
             .collect();
         assert_eq!(podium_cards.len(), 3);
-        assert!(
-            podium_cards
-                .iter()
-                .any(|node| node_label(node).contains("Cell #10"))
-        );
+        let podium_winner = podium_cards
+            .iter()
+            .find(|node| node_label(node).contains("Cell #10"))
+            .expect("podium winner card");
+        assert!(node_description(podium_winner).contains("Lifespan"));
+        assert!(node_description(podium_winner).contains("Offspring"));
 
         let images = nodes_with_role(&tree, "Image");
-        assert!(images.len() >= 6, "podium + row previews rendered");
+        assert!(images.len() >= 5, "podium + row previews rendered");
         assert!(images.iter().any(|node| {
             node_label(node).contains("Wavy") && node_description(node).contains("stipple")
         }));
@@ -253,28 +262,76 @@ fn gpui_renders_podium_real_previews_table_and_accessible_nodes() {
                 .any(|node| node_label(node).contains("Default portrait"))
         );
 
-        // Virtualized table structure.
+        // Virtualized table excludes the top-3 strip and starts at rank 4.
         let table = find_by_id(&tree, "leaderboard-table").expect("table node");
         assert_eq!(node_role(table), "Table");
-        assert!(node_label(table).contains("Loaded 3 rows"));
+        assert!(node_label(table).contains("Loaded 2 rows"));
         assert_eq!(nodes_with_role(&tree, "ColumnHeader").len(), 7);
         let rows = nodes_with_role(&tree, "Row");
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 2);
         let row_one = rows
             .iter()
-            .find(|node| node_label(node).contains("Row 1"))
-            .expect("row 1 node");
-        assert!(node_label(row_one).contains("Cell #10"));
+            .find(|node| node_label(node).contains("Row 4"))
+            .expect("first table row at rank 4");
+        assert!(node_label(row_one).contains("Cell #14"));
+        assert!(node_label(row_one).contains("Rank #4"));
         assert!(node_label(row_one).contains("Dead"));
-        assert!(node_label(row_one).contains("Efficiency: 0.5000"));
-        assert_eq!(row_one["aria"]["row_index"].as_u64(), Some(0));
+        assert_eq!(row_one["aria"]["row_index"].as_u64(), Some(3));
+        assert!(
+            rows.iter()
+                .any(|node| node_label(node).contains("Row 5")
+                    && node_label(node).contains("Cell #15")),
+            "second table row at rank 5"
+        );
         let compare_boxes = nodes_with_role(&tree, "CheckBox");
-        assert_eq!(compare_boxes.len(), 3);
+        assert_eq!(compare_boxes.len(), 2);
         assert!(
             compare_boxes
                 .iter()
                 .all(|node| node["aria"]["toggled"].as_str() == Some("False"))
         );
+
+        // No candidate/element id appears in both the top-3 strip and table.
+        let mut podium_element_ids: Vec<String> = nodes(&tree)
+            .values()
+            .filter_map(|node| node["element_id"].as_str().map(normalize_element_id))
+            .filter(|id| id.starts_with("leaderboard-podium-card-"))
+            .collect();
+        let mut row_element_ids: Vec<String> = nodes(&tree)
+            .values()
+            .filter_map(|node| node["element_id"].as_str().map(normalize_element_id))
+            .filter(|id| {
+                id.starts_with("leaderboard-row-") && !id.starts_with("leaderboard-row-preview-")
+            })
+            .collect();
+        podium_element_ids.sort();
+        row_element_ids.sort();
+        assert_eq!(podium_element_ids.len(), 3);
+        assert_eq!(row_element_ids.len(), 2);
+        assert!(
+            podium_element_ids
+                .iter()
+                .all(|id| !row_element_ids.contains(id)),
+            "podium and table ids must be disjoint: {podium_element_ids:?} vs {row_element_ids:?}"
+        );
+        for card in &podium_cards {
+            let label = node_label(card);
+            assert!(
+                [14, 15]
+                    .iter()
+                    .all(|id| !label.contains(&format!("Cell #{id}"))),
+                "table candidate duplicated in top-3 strip: {label}"
+            );
+        }
+        for row in &rows {
+            let label = node_label(row);
+            assert!(
+                [10, 11, 12]
+                    .iter()
+                    .all(|id| !label.contains(&format!("Cell #{id}"))),
+                "top-3 candidate duplicated in table: {label}"
+            );
+        }
 
         // Preview cache: repeated frame reuses cached GPUI images and atlases.
         let (misses_first, hits_first, cached_first) = cx.update(|_, app| {
@@ -458,11 +515,11 @@ fn gpui_keyboard_focus_navigation_detail_actions_and_escape() {
         let compare = find_by_id(&tree, "leaderboard-compare").expect("compare panel");
         assert_eq!(node_role(compare), "Region");
         assert!(node_label(compare).contains("Compare up to three candidates"));
-        assert!(
-            nodes_with_role(&tree, "CheckBox")
-                .iter()
-                .any(|node| node["aria"]["toggled"].as_str() == Some("True"))
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().compare_keys().len()),
+            1
         );
+        assert!(find_by_id(&tree, "leaderboard-compare-remove-0").is_some());
 
         // Tab to Tabs, then Search and type locally.
         tap_key(cx, "tab");
@@ -483,13 +540,17 @@ fn gpui_keyboard_focus_navigation_detail_actions_and_escape() {
         let tree = draw_tree(&view, cx);
         let search = find_by_id(&tree, "leaderboard-search").expect("search");
         assert_eq!(search["aria"]["value"].as_str(), Some("12"));
-        assert_eq!(nodes_with_role(&tree, "Row").len(), 1);
-        assert_eq!(
-            nodes_with_role(&tree, "Row")[0]["aria"]["label"]
-                .as_str()
-                .map(|s| s.contains("Cell #12")),
-            Some(true)
-        );
+        // A single matching candidate fits in the top-3 strip; no table row is
+        // duplicated below it.
+        assert_eq!(nodes_with_role(&tree, "Row").len(), 0);
+        assert!(find_by_id(&tree, "leaderboard-top-three-only").is_some());
+        let search_cards: Vec<&Value> = nodes_with_role(&tree, "Button")
+            .into_iter()
+            .filter(|node| {
+                node_label(node).contains("Podium card") && node_label(node).contains("Cell #12")
+            })
+            .collect();
+        assert_eq!(search_cards.len(), 1);
     });
 }
 
@@ -1109,6 +1170,188 @@ fn gpui_popover_opens_from_keyboard_filters_area_and_tab_order_is_unchanged() {
 }
 
 #[test]
+fn gpui_top_three_strip_table_rank4_pagination_and_detail_without_duplication() {
+    let mut model = LeaderboardModel::with_language(LeaderboardLanguage::En);
+    model.set_throttle(LeaderboardThrottle::disabled());
+    assert!(model.set_page_size(8));
+    let snap = snapshot(100);
+    model.update_live_snapshot(snap.clone(), 0);
+    let request = model.take_request().expect("page 1 request");
+    assert_eq!(request.query.page.limit, 8);
+    let page = page_for_request(&request, 16, 0, |rank| {
+        dead_row(
+            100,
+            rank,
+            100 + u64::from(rank),
+            (rank % 8) as u8,
+            1,
+            0,
+            100,
+            rich_counters(),
+        )
+    });
+    assert!(matches!(
+        model.accept_page(request.request_id, page),
+        LeaderboardResponseOutcome::Applied { rows_added: 8 }
+    ));
+    assert_eq!(model.visible_len(), 8);
+    assert_eq!(model.table_len(), 5);
+
+    with_panel(model, |view, cx| {
+        let tree = draw_tree(&view, cx);
+        let podium_cards: Vec<&Value> = nodes_with_role(&tree, "Button")
+            .into_iter()
+            .filter(|node| node_label(node).contains("Podium card"))
+            .collect();
+        assert_eq!(podium_cards.len(), 3);
+        for cell_id in [101, 102, 103] {
+            assert!(
+                podium_cards
+                    .iter()
+                    .any(|node| node_label(node).contains(&format!("Cell #{cell_id}"))),
+                "top-3 strip contains Cell #{cell_id}"
+            );
+        }
+        let rows = nodes_with_role(&tree, "Row");
+        assert_eq!(rows.len(), 5, "page_size 8 minus top 3 = 5 table rows");
+        let first_row = rows
+            .iter()
+            .find(|node| node_label(node).contains("Row 4"))
+            .expect("first table row at rank 4");
+        assert!(node_label(first_row).contains("Rank #4"));
+        assert!(node_label(first_row).contains("Cell #104"));
+        assert_eq!(first_row["aria"]["row_index"].as_u64(), Some(3));
+        let table = find_by_id(&tree, "leaderboard-table").expect("table");
+        assert!(node_label(table).contains("Loaded 5 rows"));
+        assert!(
+            rows.iter().all(|row| [101, 102, 103]
+                .iter()
+                .all(|id| !node_label(row).contains(&format!("Cell #{id}")))),
+            "top-3 candidates must not duplicate in table rows"
+        );
+        let mut podium_card_ids: Vec<String> = nodes(&tree)
+            .values()
+            .filter_map(|node| node["element_id"].as_str().map(normalize_element_id))
+            .filter(|id| id.starts_with("leaderboard-podium-card-"))
+            .collect();
+        let mut row_ids: Vec<String> = nodes(&tree)
+            .values()
+            .filter_map(|node| node["element_id"].as_str().map(normalize_element_id))
+            .filter(|id| {
+                id.starts_with("leaderboard-row-") && !id.starts_with("leaderboard-row-preview-")
+            })
+            .collect();
+        podium_card_ids.sort();
+        row_ids.sort();
+        assert_eq!(podium_card_ids.len(), 3);
+        assert_eq!(row_ids.len(), 5);
+        assert!(
+            podium_card_ids.iter().all(|id| !row_ids.contains(id)),
+            "podium and row element ids must not intersect"
+        );
+
+        // Clicking a top-3 strip card opens the same detail drawer for that
+        // visible index without shifting table indices.
+        click_selector(cx, "leaderboard-podium-card-0");
+        let tree = draw_tree(&view, cx);
+        let detail = find_by_id(&tree, "leaderboard-detail").expect("detail from strip");
+        assert!(node_label(detail).contains("Cell #101"));
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().selected_visible_index()),
+            Some(0)
+        );
+        tap_key(cx, "escape");
+        let _ = draw_tree(&view, cx);
+
+        // Clicking the first table row opens detail for visible index 3 (rank 4).
+        // Click the identity side, away from the compare checkbox at the right edge.
+        let row_bounds = cx
+            .debug_bounds("leaderboard-row-3")
+            .expect("row 3 debug bounds");
+        cx.simulate_click(
+            point(
+                row_bounds.origin.x + px(80.0),
+                row_bounds.origin.y + row_bounds.size.height / 2.0,
+            ),
+            Modifiers::none(),
+        );
+        let tree = draw_tree(&view, cx);
+        let detail = find_by_id(&tree, "leaderboard-detail").expect("detail from table");
+        assert!(node_label(detail).contains("Cell #104"));
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().selected_visible_index()),
+            Some(3)
+        );
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().selected_row().unwrap().score.rank),
+            4
+        );
+        tap_key(cx, "escape");
+        let _ = draw_tree(&view, cx);
+
+        // Load-more appends the next full page; the table grows to 16 - 3 = 13
+        // rows and still starts at rank 4.
+        click_selector(cx, "leaderboard-load-more");
+        let requests = panel_requests(&view, cx);
+        let request = requests.last().expect("next page request").clone();
+        assert!(request.append);
+        assert_eq!(request.query.page.limit, 8);
+        assert_eq!(request.offset().expect("offset"), 8);
+        let page = page_for_request(&request, 16, 0, |rank| {
+            dead_row(
+                100,
+                rank,
+                100 + u64::from(rank),
+                (rank % 8) as u8,
+                1,
+                0,
+                100,
+                rich_counters(),
+            )
+        });
+        cx.update(|_, app| {
+            let outcome = view.update(app, |panel, cx| {
+                panel.accept_page(request.request_id, page, cx)
+            });
+            assert!(matches!(
+                outcome,
+                LeaderboardResponseOutcome::Applied { rows_added: 8 }
+            ));
+        });
+        let tree = draw_tree(&view, cx);
+        let rows = nodes_with_role(&tree, "Row");
+        assert!(
+            rows.len() < 13,
+            "virtualized table builds only its visible range, got {}",
+            rows.len()
+        );
+        assert!(rows.iter().any(
+            |node| node_label(node).contains("Row 4") && node_label(node).contains("Cell #104")
+        ));
+        assert!(
+            rows.iter().all(|row| [101, 102, 103]
+                .iter()
+                .all(|id| !node_label(row).contains(&format!("Cell #{id}")))),
+            "appended page must not duplicate top-3 candidates"
+        );
+        let table = find_by_id(&tree, "leaderboard-table").expect("table");
+        assert!(node_label(table).contains("Loaded 13 rows"));
+        assert!(find_by_id(&tree, "leaderboard-load-more").is_none());
+        let (visible_len, table_len, last_rank) = cx.update(|_, app| {
+            let model = view.read(app).model();
+            (
+                model.visible_len(),
+                model.table_len(),
+                model.table_row(12).map(|row| row.score.rank),
+            )
+        });
+        assert_eq!(visible_len, 16);
+        assert_eq!(table_len, 13, "16 loaded rows minus top 3 = 13 table rows");
+        assert_eq!(last_rank, Some(16), "last loaded row is rank 16");
+    });
+}
+
+#[test]
 fn gpui_virtualizes_10k_rows_to_a_bounded_visible_range() {
     let mut model = LeaderboardModel::new();
     model.set_page_size(250);
@@ -1162,7 +1405,17 @@ fn gpui_virtualizes_10k_rows_to_a_bounded_visible_range() {
             nodes(&tree).len()
         );
         let table = find_by_id(&tree, "leaderboard-table").expect("table");
-        assert!(node_label(table).contains("Loaded 10000 rows"));
+        assert!(node_label(table).contains("Loaded 9997 rows"));
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().table_len()),
+            9_997
+        );
+        let first_row = nodes_with_role(&tree, "Row")
+            .into_iter()
+            .find(|node| node_label(node).contains("Row 4"))
+            .expect("first table row is rank 4");
+        assert!(node_label(first_row).contains("Rank #4"));
+        assert_eq!(first_row["aria"]["row_index"].as_u64(), Some(3));
         let footer = find_by_id(&tree, "leaderboard-table").unwrap();
         assert_eq!(node_role(footer), "Table");
 
