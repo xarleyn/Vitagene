@@ -186,15 +186,22 @@ impl LeaderboardFilters {
         }
     }
 
+    /// Number of active non-default filters, excluding local search and the
+    /// ranking group. `Life != All` counts as one active filter; each of the
+    /// six secondary filters counts individually.
+    pub fn active_filter_count(&self) -> usize {
+        usize::from(self.life != LifeFilter::All)
+            + usize::from(self.from_tick != 0)
+            + usize::from(self.to_tick.is_some())
+            + usize::from(self.genome.is_some())
+            + usize::from(self.lineage.is_some())
+            + usize::from(self.min_age != 0)
+            + usize::from(self.min_observations > 1)
+    }
+
     /// True when no query filters are active besides the ranking group.
     pub fn is_query_default(&self) -> bool {
-        self.life == LifeFilter::All
-            && self.from_tick == 0
-            && self.to_tick.is_none()
-            && self.genome.is_none()
-            && self.lineage.is_none()
-            && self.min_age == 0
-            && self.min_observations <= 1
+        self.active_filter_count() == 0
     }
 }
 

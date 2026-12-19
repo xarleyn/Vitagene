@@ -9,7 +9,7 @@ use gpui::{
 };
 use std::time::Duration;
 use support::*;
-use vitagene_protocol::sim_v2_queries::LeaderboardPageV1;
+use vitagene_protocol::sim_v2_queries::{LeaderboardPageV1, LifeFilter};
 use vitagene_render::{PreviewKey, PreviewTheme, render_preview};
 use vitagene_ui_leaderboard::*;
 
@@ -74,6 +74,10 @@ fn node_label(node: &Value) -> &str {
 
 fn node_description(node: &Value) -> &str {
     node["aria"]["description"].as_str().unwrap_or("")
+}
+
+fn node_expanded(node: &Value) -> Option<bool> {
+    node["aria"]["expanded"].as_bool()
 }
 
 fn normalize_element_id(raw: &str) -> String {
@@ -160,6 +164,25 @@ fn type_char(cx: &mut VisualTestContext, ch: char) {
     let mut buf = [0u8; 4];
     let text = ch.encode_utf8(&mut buf).to_string();
     dispatch_key(cx, &text, Some(&text), Modifiers::none());
+}
+
+fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing debug bounds for {selector}"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+}
+
+fn click_outside(cx: &mut VisualTestContext) {
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let point = point(viewport.width - px(16.0), viewport.height - px(16.0));
+    cx.simulate_click(point, Modifiers::none());
+}
+
+fn focused_element_id(tree: &Value) -> Option<String> {
+    focused_node(tree)?["element_id"]
+        .as_str()
+        .map(normalize_element_id)
 }
 
 #[test]
@@ -643,7 +666,12 @@ fn gpui_header_is_compact_single_row_with_inline_tabs_and_status_tooltip() {
             cx.update(|_, app| {
                 view.update(app, |panel, cx| panel.set_language(language, cx));
             });
-            for (width, height) in [(900.0, 600.0), (1024.0, 576.0), (1440.0, 900.0)] {
+            for (width, height) in [
+                (883.0, 600.0),
+                (900.0, 600.0),
+                (1024.0, 576.0),
+                (1440.0, 900.0),
+            ] {
                 cx.simulate_resize(size(px(width), px(height)));
                 cx.update(|window, app| window.bounds_changed(app));
                 let tree = draw_tree(&view, cx);
@@ -701,6 +729,45 @@ fn gpui_header_is_compact_single_row_with_inline_tabs_and_status_tooltip() {
                 assert!(
                     filters.origin.y <= header_bottom + px(1.0),
                     "{language:?} {width}x{height}: gap between header {header:?} and filters {filters:?}"
+                );
+                assert!(
+                    filters.size.height > px(0.0) && filters.size.height <= px(40.0),
+                    "{language:?} {width}x{height}: closed filters toolbar height {:?}",
+                    filters.size.height
+                );
+                let filters_bottom = filters.origin.y + filters.size.height;
+                let search_bounds = cx
+                    .debug_bounds("leaderboard-search")
+                    .expect("search bounds");
+                let life_bounds = cx
+                    .debug_bounds("leaderboard-life-filters")
+                    .expect("life filter bounds");
+                let filter_trigger = cx
+                    .debug_bounds("leaderboard-filters-popover-trigger")
+                    .expect("filters trigger bounds");
+                for (name, bounds) in [
+                    ("search", search_bounds),
+                    ("life", life_bounds),
+                    ("filters-trigger", filter_trigger),
+                ] {
+                    assert!(
+                        bounds.origin.y >= filters.origin.y
+                            && bounds.origin.y + bounds.size.height <= filters_bottom,
+                        "{language:?} {width}x{height}: {name} {bounds:?} outside toolbar {filters:?}"
+                    );
+                }
+                assert!(
+                    search_bounds.origin.x < life_bounds.origin.x
+                        && life_bounds.origin.x < filter_trigger.origin.x,
+                    "{language:?} {width}x{height}: toolbar controls not in one row"
+                );
+                assert!(
+                    find_by_id(&tree, "leaderboard-filters-popover-panel").is_none(),
+                    "popover starts closed"
+                );
+                assert!(
+                    cx.debug_bounds("leaderboard-filter-hint").is_none(),
+                    "no permanent hint row in the closed toolbar"
                 );
 
                 let tab_list = find_by_id(&tree, "leaderboard-tabs").expect("tab list node");
@@ -789,6 +856,255 @@ fn gpui_header_is_compact_single_row_with_inline_tabs_and_status_tooltip() {
         assert!(node_label(tooltip).contains("Snapshot details"));
         assert!(node_label(tooltip).contains("epoch 7"));
         assert!(node_label(tooltip).contains("revision 101"));
+    });
+}
+
+#[test]
+fn gpui_filters_popover_edits_counts_esc_outside_and_reset() {
+    let model = model_with_page(LeaderboardLanguage::En, sample_page);
+    with_panel(model, |view, cx| {
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_role(trigger), "Button");
+        assert_eq!(node_label(trigger), "Filters (0)");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+        assert!(find_by_id(&tree, "leaderboard-filter-controls").is_none());
+        assert!(cx.debug_bounds("leaderboard-filter-hint").is_none());
+
+        // Open via the trigger: button exposes aria_expanded, popover is an
+        // accessible group with the six secondary controls and Reset.
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (0)");
+        assert_eq!(node_expanded(trigger), Some(true));
+        let panel = find_by_id(&tree, "leaderboard-filters-popover-panel").expect("popover panel");
+        assert_eq!(node_role(panel), "Group");
+        assert_eq!(node_label(panel), "Filters");
+        let controls =
+            find_by_id(&tree, "leaderboard-filter-controls").expect("secondary filter controls");
+        assert_eq!(node_role(controls), "Group");
+        assert_eq!(node_label(controls), "Secondary filter controls");
+        for index in 1..=6 {
+            let control = find_by_id(&tree, &format!("leaderboard-filter-{index}"))
+                .unwrap_or_else(|| panic!("secondary filter {index}"));
+            assert_eq!(node_role(control), "Button");
+        }
+        assert!(find_by_id(&tree, "leaderboard-filter-0").is_none());
+        assert!(find_by_id(&tree, "leaderboard-filter-7").is_none());
+        let reset = find_by_id(&tree, "leaderboard-filters-popover-reset").expect("reset button");
+        assert_eq!(node_role(reset), "Button");
+        assert!(node_label(reset).contains("Reset filters"));
+        assert!(cx.debug_bounds("leaderboard-filter-hint").is_none());
+
+        // Min age inline editing updates the filter, the query and N.
+        click_selector(cx, "leaderboard-filter-3");
+        let edit = cx.update(|_, app| view.read(app).model().filter_edit().cloned());
+        let edit = edit.expect("min age edit active");
+        assert_eq!(edit.control, FilterControl::MinAge);
+        assert_eq!(edit.buffer, "0");
+        let _ = draw_tree(&view, cx);
+        assert!(
+            cx.debug_bounds("leaderboard-filter-hint").is_some(),
+            "hint appears only for the focused/editing filter"
+        );
+        tap_key(cx, "backspace");
+        type_char(cx, '4');
+        type_char(cx, '2');
+        tap_key(cx, "enter");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().filters().min_age),
+            42
+        );
+        let requests = panel_requests(&view, cx);
+        let request = requests.last().expect("min age request");
+        assert_eq!(request.query.min_age, 42);
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (1)");
+        assert_eq!(node_expanded(trigger), Some(true));
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_some());
+
+        // Genome inline editing adds the second active secondary filter.
+        click_selector(cx, "leaderboard-filter-5");
+        let genome_hex = format!("1:{}", genome(2).digest.to_hex());
+        for ch in genome_hex.chars() {
+            type_char(cx, ch);
+        }
+        tap_key(cx, "enter");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().filters().genome.clone()),
+            Some(genome(2))
+        );
+        let requests = panel_requests(&view, cx);
+        let request = requests.last().expect("genome request");
+        assert_eq!(request.query.genome, Some(genome(2)));
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (2)");
+        assert_eq!(node_expanded(trigger), Some(true));
+
+        // Repeated trigger click closes the popover without reopening.
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (2)");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+
+        // Inline All/Alive/Dead stays outside the popover and counts toward N.
+        click_selector(cx, "leaderboard-life-alive");
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (3)");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().filters().life),
+            LifeFilter::Alive
+        );
+
+        // Open, then dismiss by clicking outside.
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let _ = draw_tree(&view, cx);
+        click_outside(cx);
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert_eq!(node_label(trigger), "Filters (3)");
+
+        // Open, then dismiss with Escape: focus returns to the trigger and the
+        // panel itself does not emit Close.
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let _ = draw_tree(&view, cx);
+        tap_key(cx, "escape");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert_eq!(node_label(trigger), "Filters (3)");
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("leaderboard-filters-popover-trigger")
+        );
+        assert!(panel_actions(&view, cx).is_empty());
+
+        // Reset inside the popover clears all filters and N (and keeps the
+        // popover open so cleared values are visible).
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let _ = draw_tree(&view, cx);
+        click_selector(cx, "leaderboard-filters-popover-reset");
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Filters (0)");
+        assert_eq!(node_expanded(trigger), Some(true));
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_some());
+        let filters = cx.update(|_, app| view.read(app).model().filters().clone());
+        assert_eq!(filters.life, LifeFilter::All);
+        assert_eq!(filters.min_age, 0);
+        assert_eq!(filters.genome, None);
+        let requests = panel_requests(&view, cx);
+        let request = requests.last().expect("reset query");
+        assert_eq!(request.query.life, LifeFilter::All);
+        assert_eq!(request.query.min_age, 0);
+        assert_eq!(request.query.genome, None);
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let _ = draw_tree(&view, cx);
+
+        // EN/RU localization parity for trigger, panel and Reset labels.
+        cx.update(|_, app| {
+            view.update(app, |panel, cx| {
+                panel.set_language(LeaderboardLanguage::Ru, cx)
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_label(trigger), "Фильтры (0)");
+        click_selector(cx, "leaderboard-filters-popover-trigger");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            node_label(find_by_id(&tree, "leaderboard-filters-popover-panel").unwrap()),
+            "Фильтры"
+        );
+        assert_eq!(
+            node_label(find_by_id(&tree, "leaderboard-filter-controls").unwrap()),
+            "Дополнительные фильтры рейтинга"
+        );
+        let reset = find_by_id(&tree, "leaderboard-filters-popover-reset").unwrap();
+        assert!(node_label(reset).contains("Сбросить фильтры"));
+    });
+}
+
+#[test]
+fn gpui_popover_opens_from_keyboard_filters_area_and_tab_order_is_unchanged() {
+    let model = model_with_page(LeaderboardLanguage::En, sample_page);
+    with_panel(model, |view, cx| {
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("vitagene-leaderboard-panel")
+        );
+
+        // Tab order remains Tabs -> Search -> Filters -> Headers -> Table.
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focus_area()),
+            LeaderboardFocusArea::Tabs
+        );
+        tap_key(cx, "tab");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focus_area()),
+            LeaderboardFocusArea::Search
+        );
+        tap_key(cx, "tab");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focus_area()),
+            LeaderboardFocusArea::Filters
+        );
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+
+        // Moving keyboard focus to a secondary filter reveals the popover.
+        tap_key(cx, "right");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focused_filter()),
+            FilterControl::FromTick
+        );
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-filters-popover-trigger").expect("filters trigger");
+        assert_eq!(node_expanded(trigger), Some(true));
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_some());
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("vitagene-leaderboard-panel")
+        );
+
+        // Tab leaves Filters for Headers and closes the popover; order holds.
+        tap_key(cx, "tab");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focus_area()),
+            LeaderboardFocusArea::Headers
+        );
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_id(&tree, "leaderboard-filters-popover-panel").is_none());
+        let root = find_by_id(&tree, "vitagene-leaderboard-panel").expect("root");
+        assert!(node_description(root).contains("Keyboard focus area: Columns"));
+        tap_key(cx, "tab");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).model().focus_area()),
+            LeaderboardFocusArea::Table
+        );
     });
 }
 

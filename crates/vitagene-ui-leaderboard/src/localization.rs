@@ -143,6 +143,8 @@ leaderboard_texts! {
 
     // Filters and search.
     FiltersAria => ("Leaderboard filters", "Фильтры рейтинга"),
+    FiltersButton => ("Filters", "Фильтры"),
+    FiltersPopoverAria => ("Secondary filter controls", "Дополнительные фильтры рейтинга"),
     Search => ("Search", "Поиск"),
     SearchPlaceholder => ("Search cell, genome, lineage…", "Поиск клетки, генома, линии…"),
     LifeFilter => ("Life", "Жизнь"),

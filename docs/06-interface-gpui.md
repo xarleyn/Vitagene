@@ -794,7 +794,16 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   короткий текст в остальных состояниях), live/frozen toggle, refresh и close;
   snapshot (epoch/tick/revision) показывается в hover-тултипе (`Role::Tooltip`)
   и `aria_description` статуса, отдельного loading-блока в теле нет. Под
-  шапкой — фильтры/поиск, подиум top-3 с
+  шапкой — однорядный тулбар фильтров (VIT-169, высота `<= 40 px` на ширине
+  883–1440 px): inline поиск, сегмент `All`/`Alive`/`Dead` и кнопка
+  `Filters (N)` (`Role::Button` + `aria_expanded`, подсветка счётчика при
+  `N > 0`), открывающая `FilterDropdown`/`Popover` (`Role::Group` с
+  aria-label) с шестью вторичными фильтрами, inline-редактированием и `Reset`;
+  `N` считает все активные не-дефолтные фильтры, включая `Life != All` и
+  исключая поиск; поповер закрывается повторным кликом, `Esc` и кликом вне,
+  подсказки показываются только для focused/editing контрола; порядок Tab-зон
+  `Tabs → Search → Filters → Headers → Table → Detail` сохранён. Далее подиум
+  top-3 с
   реальными портретами из `vitagene-ui-phenotype` (`PhenotypePreviewModel`,
   40 px; ID генома `g<isa>:<hex>`, ключевые метрики, score badge = значение
   активной метрики сортировки, без composite score), виртуализированная
@@ -859,7 +868,7 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   линии показывает `leaderboard.notice.lineage_missing`; `FollowCell` для живой
   клетки включает follow (или центрирует, если follow уже активен), иначе —
   `leaderboard.notice.follow_unavailable`.
-- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (17 headless + 7 GPUI
+- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (18 headless + 9 GPUI
   `test-support`), `cargo test -p vitagene-desktop` (199 тестов, включая 4
   `leaderboard_tests`: палитра/хоткей/help/i18n, overlay+a11y-фокус+trap+EN/RU,
   реальный `SimBridge`/`SimHost` с frozen/live, пагинацией, сортировкой,

@@ -20,6 +20,7 @@ use vitagene_protocol::sim_v2_queries::{
     LeaderboardPageV1, LifeFilter, RankingGroup, RankingMetric, SimV2QueryResultV1,
 };
 use vitagene_render::{PhenotypeVisual, PreviewTheme};
+use vitagene_ui_kit::FilterDropdown;
 use vitagene_ui_kit::theme::Theme as UiTheme;
 use vitagene_ui_phenotype::PhenotypePreviewModel;
 
@@ -131,6 +132,7 @@ pub struct LeaderboardPanel {
     focus_handle: FocusHandle,
     emitted_actions: Vec<LeaderboardAction>,
     last_built_range: Option<Range<usize>>,
+    filters_open: bool,
 }
 
 impl EventEmitter<LeaderboardAction> for LeaderboardPanel {}
@@ -146,6 +148,7 @@ impl LeaderboardPanel {
             focus_handle: cx.focus_handle(),
             emitted_actions: Vec::new(),
             last_built_range: None,
+            filters_open: false,
         }
     }
 
@@ -203,6 +206,25 @@ impl LeaderboardPanel {
     /// Last visible row range built by the virtualized table processor.
     pub fn last_built_range(&self) -> Option<Range<usize>> {
         self.last_built_range.clone()
+    }
+
+    /// Whether the secondary filters popover is open.
+    pub const fn filters_popover_open(&self) -> bool {
+        self.filters_open
+    }
+
+    /// Open or close the secondary filters popover.
+    pub fn set_filters_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.filters_open == open {
+            return;
+        }
+        self.filters_open = open;
+        if open {
+            self.model.set_focus_area(LeaderboardFocusArea::Filters);
+        } else if self.model.filter_edit().is_some() {
+            let _ = self.model.handle_key(LeaderboardKey::Escape);
+        }
+        cx.notify();
     }
 
     /// Drain typed host actions queued by panel interactions.
@@ -428,11 +450,25 @@ impl LeaderboardPanel {
         handled
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = map_key_event(event) else {
             return;
         };
+        if self.filters_open && key == LeaderboardKey::Escape {
+            self.set_filters_popover_open(false, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.model.handle_key(key) {
+            let focus_area = self.model.focus_area();
+            if focus_area == LeaderboardFocusArea::Filters
+                && self.model.focused_filter() != FilterControl::Life
+            {
+                self.filters_open = true;
+            } else if focus_area != LeaderboardFocusArea::Filters && self.filters_open {
+                self.filters_open = false;
+                window.focus(&self.focus_handle, cx);
+            }
             self.after_change(cx);
             cx.stop_propagation();
         }
@@ -747,14 +783,20 @@ impl LeaderboardPanel {
         };
         div()
             .id("leaderboard-search")
+            .debug_selector(|| "leaderboard-search".to_string())
             .accessibility_id("leaderboard-search")
             .role(gpui::Role::TextInput)
             .aria_label(text(language, LeaderboardTextKey::Search))
             .aria_value(SharedString::from(value))
             .aria_placeholder(text(language, LeaderboardTextKey::SearchPlaceholder))
             .aria_description(text(language, LeaderboardTextKey::SearchHint))
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w(px(160.0))
+            .max_w(px(320.0))
+            .h(px(24.0))
             .px_2()
-            .py_1()
             .rounded_sm()
             .border_1()
             .border_color(if focused {
@@ -765,7 +807,8 @@ impl LeaderboardPanel {
             .bg(theme.viewport_background)
             .text_color(if is_empty { theme.muted } else { theme.text })
             .cursor_pointer()
-            .min_w(px(190.0))
+            .overflow_hidden()
+            .whitespace_nowrap()
             .child(display)
             .on_click(cx.listener(|this, _event, _window, cx| {
                 this.model.set_focus_area(LeaderboardFocusArea::Search);
@@ -838,39 +881,46 @@ impl LeaderboardPanel {
         focused_area: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let search_focused = self.model.focus_area() == LeaderboardFocusArea::Search;
+        let focus_area = self.model.focus_area();
+        let focused_filter = self.model.focused_filter();
+        let editing = self.model.filter_edit().is_some();
+        let search_focused = focus_area == LeaderboardFocusArea::Search;
         let search = self.render_search_control(language, theme, search_focused, cx);
 
         let mut life_group = div()
             .id("leaderboard-life-filters")
+            .debug_selector(|| "leaderboard-life-filters".to_string())
             .accessibility_id("leaderboard-life-filters")
             .role(gpui::Role::Group)
             .aria_label(text(language, LeaderboardTextKey::LifeFilter))
             .flex()
             .flex_row()
+            .flex_none()
             .items_center()
             .gap_1()
+            .h(px(24.0))
             .px_1()
-            .py_1()
             .rounded_sm()
             .border_1()
-            .border_color(
-                if focused_area && self.model.focused_filter() == FilterControl::Life {
-                    focus_ring_color(theme)
-                } else {
-                    theme.line
-                },
-            );
+            .border_color(if focused_area && focused_filter == FilterControl::Life {
+                focus_ring_color(theme)
+            } else {
+                theme.line
+            });
         for life in [LifeFilter::All, LifeFilter::Alive, LifeFilter::Dead] {
             let active = self.model.filters().life == life;
             let label = life_label(language, life);
             life_group = life_group.child(
                 div()
                     .id(("leaderboard-life", life as usize))
+                    .debug_selector(move || format!("leaderboard-life-{}", life.name()))
                     .accessibility_id(format!("leaderboard-life-{}", life.name()))
                     .role(gpui::Role::RadioButton)
                     .aria_label(label)
                     .aria_selected(active)
+                    .flex()
+                    .items_center()
+                    .h(px(20.0))
                     .px_1()
                     .rounded_sm()
                     .border_1()
@@ -880,6 +930,7 @@ impl LeaderboardPanel {
                     } else {
                         theme.panel_alt
                     })
+                    .text_size(px(11.0))
                     .text_color(if active { theme.teal } else { theme.text })
                     .cursor_pointer()
                     .child(format!("{} {label}", if active { "●" } else { "○" }))
@@ -892,30 +943,33 @@ impl LeaderboardPanel {
 
         let mut controls = div()
             .id("leaderboard-filter-controls")
+            .debug_selector(|| "leaderboard-filter-controls".to_string())
             .accessibility_id("leaderboard-filter-controls")
             .role(gpui::Role::Group)
-            .aria_label(text(language, LeaderboardTextKey::FilterControlsAria))
+            .aria_label(text(language, LeaderboardTextKey::FiltersPopoverAria))
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_1();
+            .flex_col()
+            .gap_1()
+            .w(px(300.0));
 
         for (index, control) in FilterControl::ALL.iter().copied().enumerate() {
-            if control == FilterControl::Life {
+            if control == FilterControl::Life || control == FilterControl::Reset {
                 continue;
             }
-            let focused = focused_area && self.model.focused_filter() == control;
+            let focused = focus_area == LeaderboardFocusArea::Filters && focused_filter == control;
             let text = self.filter_control_text(language, control);
             let hint = self.filter_control_hint(language, control);
             let control_element = div()
                 .id(("leaderboard-filter", index))
-                .accessibility_id(format!("leaderboard-filter-{}", index))
+                .debug_selector(move || format!("leaderboard-filter-{index}"))
+                .accessibility_id(format!("leaderboard-filter-{index}"))
                 .role(gpui::Role::Button)
                 .aria_label(SharedString::from(text.clone()))
                 .aria_description(hint)
-                .px_1()
-                .py_1()
+                .flex()
+                .items_center()
+                .h(px(24.0))
+                .px_2()
                 .rounded_sm()
                 .border_1()
                 .border_color(if focused {
@@ -924,15 +978,15 @@ impl LeaderboardPanel {
                     theme.line
                 })
                 .bg(theme.panel_alt)
+                .text_size(px(11.0))
                 .text_color(if focused { theme.cyan } else { theme.text })
                 .cursor_pointer()
                 .child(text)
                 .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.filters_open = true;
                     this.model.set_focus_area(LeaderboardFocusArea::Filters);
                     this.model.set_focused_filter(control);
-                    if control == FilterControl::Reset {
-                        this.model.reset_filters();
-                    } else if control.editable() {
+                    if control.editable() {
                         let _ = this.model.activate_filter_control();
                     }
                     this.after_change(cx);
@@ -940,21 +994,54 @@ impl LeaderboardPanel {
             controls = controls.child(control_element);
         }
 
-        let hint_text = if focused_area {
-            match self.model.focused_filter() {
-                FilterControl::Life => text(language, LeaderboardTextKey::FilterLifeHint),
-                FilterControl::Reset => text(language, LeaderboardTextKey::FilterResetHint),
-                FilterControl::Genome => text(language, LeaderboardTextKey::FilterGenomeHint),
-                _ if self.model.filter_edit().is_some() => {
-                    text(language, LeaderboardTextKey::FilterEditingHint)
-                }
-                _ => text(language, LeaderboardTextKey::FilterNumericHint),
-            }
-        } else if search_focused || !self.model.filters().search.is_empty() {
-            text(language, LeaderboardTextKey::SearchHint)
-        } else {
-            text(language, LeaderboardTextKey::KeyHint)
-        };
+        if self.filters_open
+            && focus_area == LeaderboardFocusArea::Filters
+            && focused_filter != FilterControl::Life
+        {
+            let hint_text = if editing {
+                text(language, LeaderboardTextKey::FilterEditingHint)
+            } else {
+                self.filter_control_hint(language, focused_filter)
+            };
+            controls = controls.child(
+                div()
+                    .id("leaderboard-filter-hint")
+                    .debug_selector(|| "leaderboard-filter-hint".to_string())
+                    .text_size(px(10.0))
+                    .text_color(theme.muted)
+                    .child(hint_text),
+            );
+        }
+
+        let active_count = self.model.filters().active_filter_count();
+        let toggle_entity = cx.entity();
+        let dismiss_entity = cx.entity();
+        let reset_entity = cx.entity();
+        let popover = FilterDropdown::new(
+            "leaderboard-filters-popover",
+            text(language, LeaderboardTextKey::FiltersButton),
+        )
+        .active_count(active_count)
+        .reset_label(text(language, LeaderboardTextKey::ResetFilters))
+        .open(self.filters_open)
+        .content(controls)
+        .on_toggle(move |_window, cx| {
+            toggle_entity.update(cx, |panel, cx| {
+                let open = !panel.filters_open;
+                panel.set_filters_popover_open(open, cx);
+            });
+        })
+        .on_dismiss(move |_window, cx| {
+            dismiss_entity.update(cx, |panel, cx| {
+                panel.set_filters_popover_open(false, cx);
+            });
+        })
+        .on_reset(move |_window, cx| {
+            reset_entity.update(cx, |panel, cx| {
+                panel.model.reset_filters();
+                panel.after_change(cx);
+            });
+        });
 
         div()
             .id("leaderboard-filters")
@@ -966,31 +1053,19 @@ impl LeaderboardPanel {
             .px_3()
             .py_1()
             .flex()
-            .flex_col()
-            .gap_1()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap_2()
             .border_b_1()
             .border_color(theme.line)
             .bg(theme.panel)
             .when(focused_area, |bar| {
                 bar.border_1().border_color(focus_ring_color(theme))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(search)
-                    .child(life_group)
-                    .child(controls),
-            )
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(theme.muted)
-                    .child(hint_text),
-            )
+            .child(search)
+            .child(life_group)
+            .child(div().flex_none().child(popover))
             .into_any_element()
     }
 
@@ -2767,9 +2842,12 @@ impl Focusable for LeaderboardPanel {
 
 impl Render for LeaderboardPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_global::<UiTheme>() {
+            vitagene_ui_kit::init(cx);
+        }
         let language = self.model.language();
         let theme = self.theme.clone();
-        let focused = self.focus_handle.is_focused(window);
+        let focused = self.focus_handle.contains_focused(window, cx);
         let focus_area = self.model.focus_area();
 
         let show_subtitle =

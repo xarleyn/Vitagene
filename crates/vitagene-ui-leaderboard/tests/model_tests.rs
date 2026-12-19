@@ -220,6 +220,41 @@ fn filters_sort_and_tabs_build_valid_snapshot_bound_queries() {
 }
 
 #[test]
+fn active_filter_count_tracks_every_non_default_filter_except_search() {
+    let mut filters = LeaderboardFilters::for_group(RankingGroup::Cells);
+    assert_eq!(filters.active_filter_count(), 0);
+    assert!(filters.is_query_default());
+
+    filters.search = "cell".to_string();
+    assert_eq!(filters.active_filter_count(), 0);
+    assert!(filters.is_query_default());
+
+    filters.life = LifeFilter::Alive;
+    assert_eq!(filters.active_filter_count(), 1);
+    filters.from_tick = 5;
+    assert_eq!(filters.active_filter_count(), 2);
+    filters.to_tick = Some(50);
+    assert_eq!(filters.active_filter_count(), 3);
+    filters.min_age = 10;
+    assert_eq!(filters.active_filter_count(), 4);
+    filters.min_observations = 2;
+    assert_eq!(filters.active_filter_count(), 5);
+    filters.genome = Some(genome(1));
+    assert_eq!(filters.active_filter_count(), 6);
+    filters.lineage = Some(7);
+    assert_eq!(filters.active_filter_count(), 7);
+    assert!(!filters.is_query_default());
+
+    filters.life = LifeFilter::All;
+    filters.min_observations = 1;
+    assert_eq!(filters.active_filter_count(), 5);
+    filters = LeaderboardFilters::for_group(RankingGroup::Cells);
+    filters.search = "still-local".to_string();
+    assert_eq!(filters.active_filter_count(), 0);
+    assert!(filters.is_query_default());
+}
+
+#[test]
 fn search_filters_loaded_rows_locally_without_requests() {
     let mut model = LeaderboardModel::new();
     let snap = snapshot(100);

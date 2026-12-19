@@ -78,7 +78,17 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     snapshot (epoch/tick/revision) вынесен в hover-тултип (`Role::Tooltip`) и
     `aria_description` статуса — отдельного блока `Loading leaderboard…` в теле
     нет;
-  - фильтры и поиск (отдельная зона под шапкой);
+  - компактный однорядный тулбар фильтров (VIT-169, высота <= 40 px на ширине
+    883–1440 px): inline поиск (`leaderboard-search`), сегмент
+    `All`/`Alive`/`Dead` и кнопка `Filters (N)` (`aria_expanded`), открывающая
+    `vitagene_ui_kit::FilterDropdown`/`Popover` с шестью вторичными фильтрами
+    (`FromTick`, `ToTick`, `MinAge`, `MinObservations`, `Genome`, `Lineage`),
+    inline-редактированием и `Reset` внутри поповера; `N` — число активных
+    не-дефолтных фильтров, включая `Life != All` и исключая локальный поиск
+    (`LeaderboardFilters::active_filter_count`, подсветка счётчика при `N > 0`);
+    поповер закрывается повторным кликом, `Esc` и кликом вне, подсказки
+    показываются только для focused/editing контрола (постоянной строки
+    подсказки нет);
   - подиум top-3 с реальными превью из `PhenotypePreviewModel`
     (`vitagene-ui-phenotype`, 40 px; строка 24 px; detail 64 px), ID генома
     (`g<isa>:<short hex>`), ключевыми метриками и score badge = значением
@@ -214,7 +224,7 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 17 headless-тестов, `tests/gpui_tests.rs` — 7
+Тесты (`tests/model_tests.rs` — 18 headless-тестов, `tests/gpui_tests.rs` — 9
 GPUI `test-support` тестов): состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
@@ -222,8 +232,11 @@ detail/raw/Q16.16/units/efficiency/death cause/действия, compare-лим�
 caveats без вердикта, клавиатурная навигация и редактирование фильтров, EN/RU
 parity, компактная однорядная шапка (`<= 48 px` на 900/1024/1440 px, общие
 границы заголовка/вкладок/статуса, тултип snapshot, отсутствие loading-блока),
-реальные превью (байты PNG совпадают с `render_preview`), PHN1-подиум,
-a11y-дерево AccessKit и виртуализация 10 000 строк.
+тулбар `<= 40 px` (883–1440 px), открытие/закрытие поповера `Filters (N)` по
+клику/`Esc`/вне, inline-редактирование `Min age` и `Genome`, счётчик активных
+фильтров, `Reset` и порядок Tab-зон, реальные превью (байты PNG совпадают с
+`render_preview`), PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000
+строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
 (§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)
