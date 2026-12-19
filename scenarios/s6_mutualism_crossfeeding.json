@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "name": "s6_mutualism_crossfeeding",
+  "description": "S6 short ecology fixture: G0 phototroph + G8 recycler cross-feeding (D/N turnover via abiotic decomposition and digestion); closed matter audit, no hidden subsidies.",
+  "seeds_planned": [6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015, 6016, 6017, 6018, 6019, 6020, 6021, 6022, 6023, 6024, 6025, 6026, 6027, 6028, 6029, 6030, 6031],
+  "ruleset_version": 2,
+  "founders": [
+    {"genome": "../genomes/reference/g0_phototroph.asm", "count": 8},
+    {"genome": "../genomes/reference/g8_recycler.asm", "count": 4}
+  ],
+  "seed": 6000,
+  "ticks": 180,
+  "initial_cells": 12,
+  "max_cells": 256,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 196608,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 1572864,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "oxygen_q16": 65536,
+  "carbon_dioxide_q16": 65536,
+  "decomposition_rate_q16": 1024,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 60
+}

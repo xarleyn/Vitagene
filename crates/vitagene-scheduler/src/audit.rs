@@ -174,6 +174,15 @@ pub struct SimCounters {
     pub transmission_maintenance_energy_spent_raw: i64,
     /// Raw energy spent on plasticity updates (recorded as heat).
     pub transmission_plasticity_energy_spent_raw: i64,
+    /// Raw detritus `D` converted to field `Nutrients` `N` by abiotic
+    /// decomposition (raw Q16.16 q, VIT-113).
+    pub decomposition_processed_raw: i64,
+    /// Total thermal damage applied to cells by local Temperature exposure
+    /// (Q16.16 damage units, VIT-113).
+    pub thermal_damage_raw: i64,
+    /// Metabolic reaction attempts deterministically deferred because the
+    /// local temperature reaction gate was closed (VIT-113).
+    pub metabolic_temperature_deferred: u64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

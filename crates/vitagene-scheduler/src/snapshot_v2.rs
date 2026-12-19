@@ -37,21 +37,21 @@ use vitagene_morphogenesis::{
 };
 use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
-    ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2, CellConfigV2,
-    CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2, CombatConfigV2,
-    FieldChannelBufferV2, FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, JunctionStateV2,
-    LightCycleV2, LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2,
-    MechanicsConfigV2, MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2,
-    OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2,
-    PendingHgtV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2,
-    ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2,
-    RngStreamStateV2, SchedulerCombatV2, SchedulerStateV2, SchedulerSurfaceV2,
-    SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2, SimCountersV2,
-    SurfaceConfigV2, SurfaceMarkerV2, TransmissionConfigV2, TransmissionDirectionV2,
-    TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL,
-    V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES,
-    V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2,
-    WorldGeometryV2, WorldSnapshotV2,
+    AbioticConfigV2, ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2,
+    CellConfigV2, CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2,
+    CombatConfigV2, FieldChannelBufferV2, FieldPatchPatternV2, FieldStateV2, GenomeEntryV2,
+    GenomeStoreV2, HeadingV2, JunctionStateV2, LightCycleV2, LightGradientV2, LineageEdgeV2,
+    LineageRecordV2, LineageStateV2, MechanicsConfigV2, MetabolismConfigV2, MorphogenesisConfigV2,
+    NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2,
+    PendingAttachV2, PendingHgtV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2,
+    PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2,
+    RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerCombatV2, SchedulerStateV2,
+    SchedulerSurfaceV2, SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2,
+    SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, TemperatureCycleV2, TransmissionConfigV2,
+    TransmissionDirectionV2, TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
+    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
+    V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
+    WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -66,8 +66,9 @@ use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
 use crate::capture::{TickCapture, TickCapturePlan};
 use crate::config::{
-    CadenceConfig, CombatConfig, LightAxis, LightCycle, LightGradient, MechanicsConfig,
-    NutrientPatchPattern, SimConfig,
+    AbioticConfig, CadenceConfig, CombatConfig, LightAxis, LightCycle, LightGradient,
+    MechanicsConfig, NutrientPatchPattern, SimConfig, TemperatureConfig, TemperatureCycle,
+    TemperaturePatchPattern, ToxinPatchPattern,
 };
 use crate::error::SimError;
 use crate::sim::{PendingHgt, Reinforcement, Simulation};
@@ -223,7 +224,37 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         transmission_maintenance_charged: 0,
         transmission_maintenance_energy_spent_raw: 0,
         transmission_plasticity_energy_spent_raw: 0,
+        decomposition_processed_raw: 0,
+        thermal_damage_raw: 0,
+        metabolic_temperature_deferred: 0,
     }
+}
+
+fn scheduler_abiotic_to_v2(sim: &Simulation) -> Option<SchedulerAbioticV2> {
+    let c = &sim.counters;
+    if c.decomposition_processed_raw == 0
+        && c.thermal_damage_raw == 0
+        && c.metabolic_temperature_deferred == 0
+    {
+        return None;
+    }
+    Some(SchedulerAbioticV2 {
+        decomposition_processed_raw: c.decomposition_processed_raw,
+        thermal_damage_raw: c.thermal_damage_raw,
+        metabolic_temperature_deferred: c.metabolic_temperature_deferred,
+    })
+}
+
+fn apply_abiotic_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    abiotic: Option<&SchedulerAbioticV2>,
+) {
+    let Some(a) = abiotic else {
+        return;
+    };
+    counters.decomposition_processed_raw = a.decomposition_processed_raw;
+    counters.thermal_damage_raw = a.thermal_damage_raw;
+    counters.metabolic_temperature_deferred = a.metabolic_temperature_deferred;
 }
 
 fn scheduler_combat_to_v2(sim: &Simulation) -> Option<SchedulerCombatV2> {

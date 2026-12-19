@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "name": "s5_parasitism_transfer",
+  "description": "S5 short ecology fixture: G0 phototroph host + G13 reef partner with ATTACH/TRANSFER on a lattice; transfer/parasitism staging without hidden subsidies.",
+  "seeds_planned": [5000, 5001, 5002, 5003, 5004, 5005, 5006, 5007, 5008, 5009, 5010, 5011, 5012, 5013, 5014, 5015, 5016, 5017, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027, 5028, 5029, 5030, 5031],
+  "ruleset_version": 2,
+  "founders": [
+    {"genome": "../genomes/reference/g0_phototroph.asm", "count": 8},
+    {"genome": "../genomes/reference/g13_reef.asm", "count": 4}
+  ],
+  "seed": 5000,
+  "ticks": 180,
+  "initial_cells": 12,
+  "max_cells": 256,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 196608,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 1572864,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "oxygen_q16": 65536,
+  "carbon_dioxide_q16": 65536,
+  "decomposition_rate_q16": 512,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 60
+}

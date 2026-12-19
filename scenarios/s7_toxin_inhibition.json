@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "name": "s7_toxin_inhibition",
+  "description": "S7 short ecology fixture: G0 sensitive cells + G5 repair-capable cells in deterministic toxin_patches; dose-response damage and repair, no hidden subsidies.",
+  "seeds_planned": [7000, 7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010, 7011, 7012, 7013, 7014, 7015, 7016, 7017, 7018, 7019, 7020, 7021, 7022, 7023, 7024, 7025, 7026, 7027, 7028, 7029, 7030, 7031],
+  "ruleset_version": 2,
+  "founders": [
+    {"genome": "../genomes/reference/g0_phototroph.asm", "count": 8},
+    {"genome": "../genomes/reference/g5_skittish.asm", "count": 4}
+  ],
+  "seed": 7000,
+  "ticks": 180,
+  "initial_cells": 12,
+  "max_cells": 256,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 196608,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 1572864,
+  "toxin_patches": {
+    "seed": 7000,
+    "count": 3,
+    "radius": 3,
+    "inside_q16": 65536,
+    "outside_q16": 0
+  },
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "oxygen_q16": 65536,
+  "carbon_dioxide_q16": 65536,
+  "decomposition_rate_q16": 512,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 60
+}

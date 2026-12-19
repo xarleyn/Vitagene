@@ -146,6 +146,7 @@ pub fn migrate_v1_to_v2(
         combat: None,
         surface: None,
         transmission: None,
+        abiotic: None,
     };
     let cells = CellPageV2 {
         next_cell_id: next_cell_id.max(max_cell_id + 1),

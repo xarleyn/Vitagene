@@ -78,7 +78,8 @@ ISA v1 нет инструкции `REACT` — есть типизированн
   M_pending`; аудит энергии: `U = E_free + P_matter + E_transport +
   E_reserved + H`, для закрытого мира `U_{t+1} <= U_t` при выключенных
   внешних источниках. `Light`, `Temperature`, `Signal` не входят в
-  материальный аудит.
+  материальный аудит (см. поправку VIT-113 ниже: `Oxygen`/`CarbonDioxide`
+  также исключены из реестра Matter v1).
 - Возврат при смерти (без двойного освобождения): `B,M → D`; `F → D +
   16u/q` тепла; `N → N_field`; `X → X_field`; остаток `E → H`; резервы и
   очереди учитываются ровно один раз.
@@ -115,3 +116,47 @@ ISA v1 нет инструкции `REACT` — есть типизированн
 - Классификация каналов мира `is_matter` и проверка CFL в `vitagene-chemistry`.
 - Перенос mutation profile/copy-fidelity (`C_fidelity`) в `vitagene-evolution`
   после появления VGEN v2 для mutator locus.
+
+## Поправка VIT-113: O2/CO2 и абиотическая экология (2026-12-19)
+
+1. **O2/CO2 вне реестра Matter v1.** Каналы `FieldChannel::Oxygen` и
+   `FieldChannel::CarbonDioxide` — зарезервированные газовые состояния среды
+   без потенциалов и реакций в экономике v1; они исключены из материального
+   аудита v1. `FieldChannel::MATTER_CHANNELS` = `[Nutrients, Toxins]`
+   (`MATTER_CHANNEL_COUNT = 2`), а `Light`, `Temperature`, `Oxygen`,
+   `CarbonDioxide`, `Signal` — нематериальные каналы. Изменение O2/CO2 не
+   меняет `matter_residual_raw`/`matter_total_raw`; поля доступны сенсорам и
+   статической инициализации сценарием, но не являются скрытой материей.
+   Газовый цикл (фотосинтез/дыхание с O2/CO2) потребует отдельной версии
+   экономики/реакций, потенциалов, ADR и сознательного обновления golden-аудита.
+2. **Абиотическое разложение D → N (реакция 7).** В ruleset 2
+   (`Ruleset::Ecology`) реакция `REACTION_DECOMPOSITION` исполняется вне
+   клеточной очереди на cadence environment (20 Гц): в каждой поле-ячейке
+   локальный детрит `D` (`organic_detritus`) уменьшается на
+   `floor(D * decomposition_rate_q16 / 1.0)` за шаг, и ровно столько же
+   добавляется в локальный `Nutrients` `N`. Материя `1q → 1q` сохраняется;
+   падение потенциала (`D = 48u/q`, `N = 0`) записывается в `heat_raw` через
+   общий глобальный weighted-matter ledger, поэтому `matter_residual_raw = 0`
+   и `energy_residual_raw = 0` на каждом тике. `decomposition_rate_q16 = 0` по
+   умолчанию (нейтрально для существующих миров), сценарии включают ставку
+   явно.
+3. **Температура (Q16.16, конфиг).** `AbioticConfig.temperature`
+   (`TemperatureConfig`) задаёт `reference_raw`, `safe_min_raw`,
+   `safe_max_raw`, `reaction_min_factor_raw`, `maintenance_slope_raw`,
+   `thermal_damage_per_span_raw`. В безопасном диапазоне реакции монотонно
+   замедляются при холоде (детерминированный фазовый gate, при `reference` и
+   выше фактор `1.0`), поддержка монотонно растёт с температурой (множитель
+   Q16.16), термический урон монотонно растёт выше `reference_raw` и идёт через
+   общий `REINFORCE`-совместимый damage pipeline. Вне безопасного диапазона
+   эффект насыщается; при дефолтном `temperature = 0` все множители
+   нейтральны (`1.0`, урон `0`), поэтому существующие хеши/калибровки
+   сохраняются. `Ruleset::Legacy` не применяет абиотические эффекты.
+4. **Персистентность и схема.** Новые поля входят в `state_hash`, genesis
+   digest (когда не дефолтны / заданы явные позиции), v2 snapshot config
+   extension v5 и scheduler extension v4; старые v2 payload'ы остаются
+   байт-совместимыми (расширения опускаются при дефолте). Сценарии schema v2
+   поддерживают `founders` с количеством и явными позициями, `toxin_patches`,
+   `temperature_patches`/`temperature_cycle`, статические `oxygen_q16`/
+   `carbon_dioxide_q16`, `decomposition_rate_q16` и `temperature_response`.
+   Внешние импульсы по-прежнему идут только через журналируемые VIT-65/81
+   интервенции с `SelectionOrigin`.

@@ -150,6 +150,85 @@ pub(super) fn combat_from_v2(dto: Option<&CombatConfigV2>) -> CombatConfig {
     }
 }
 
+pub(super) fn abiotic_to_v2(config: &AbioticConfig) -> Option<AbioticConfigV2> {
+    if *config == AbioticConfig::default() {
+        return None;
+    }
+    let patch = |p: ToxinPatchPattern| FieldPatchPatternV2 {
+        seed: p.seed,
+        count: p.count,
+        radius: p.radius,
+        inside_raw: p.inside_raw,
+        outside_raw: p.outside_raw,
+    };
+    let temp_patch = config.temperature_patches.map(|p| FieldPatchPatternV2 {
+        seed: p.seed,
+        count: p.count,
+        radius: p.radius,
+        inside_raw: p.inside_raw,
+        outside_raw: p.outside_raw,
+    });
+    let temperature = &config.temperature;
+    Some(AbioticConfigV2 {
+        decomposition_rate_raw: config.decomposition_rate_q16.raw(),
+        oxygen_uniform_raw: config.oxygen_uniform_raw,
+        carbon_dioxide_uniform_raw: config.carbon_dioxide_uniform_raw,
+        toxin_patches: config.toxin_patches.map(patch),
+        temperature_patches: temp_patch,
+        temperature_cycle: config.temperature_cycle.map(|c| TemperatureCycleV2 {
+            period_ticks: c.period_ticks,
+            high_ticks: c.high_ticks,
+            high_level_raw: c.high_level_raw,
+            low_level_raw: c.low_level_raw,
+        }),
+        temperature_reference_raw: temperature.reference_raw,
+        temperature_safe_min_raw: temperature.safe_min_raw,
+        temperature_safe_max_raw: temperature.safe_max_raw,
+        temperature_reaction_min_factor_raw: temperature.reaction_min_factor_raw,
+        temperature_maintenance_slope_raw: temperature.maintenance_slope_raw,
+        temperature_damage_per_span_raw: temperature.thermal_damage_per_span_raw,
+    })
+}
+
+pub(super) fn abiotic_from_v2(dto: Option<&AbioticConfigV2>) -> AbioticConfig {
+    let Some(dto) = dto else {
+        return AbioticConfig::default();
+    };
+    AbioticConfig {
+        decomposition_rate_q16: Fx::from_raw(dto.decomposition_rate_raw),
+        oxygen_uniform_raw: dto.oxygen_uniform_raw,
+        carbon_dioxide_uniform_raw: dto.carbon_dioxide_uniform_raw,
+        toxin_patches: dto.toxin_patches.map(|p| ToxinPatchPattern {
+            seed: p.seed,
+            count: p.count,
+            radius: p.radius,
+            inside_raw: p.inside_raw,
+            outside_raw: p.outside_raw,
+        }),
+        temperature_patches: dto.temperature_patches.map(|p| TemperaturePatchPattern {
+            seed: p.seed,
+            count: p.count,
+            radius: p.radius,
+            inside_raw: p.inside_raw,
+            outside_raw: p.outside_raw,
+        }),
+        temperature_cycle: dto.temperature_cycle.map(|c| TemperatureCycle {
+            period_ticks: c.period_ticks,
+            high_ticks: c.high_ticks,
+            high_level_raw: c.high_level_raw,
+            low_level_raw: c.low_level_raw,
+        }),
+        temperature: TemperatureConfig {
+            reference_raw: dto.temperature_reference_raw,
+            safe_min_raw: dto.temperature_safe_min_raw,
+            safe_max_raw: dto.temperature_safe_max_raw,
+            reaction_min_factor_raw: dto.temperature_reaction_min_factor_raw,
+            maintenance_slope_raw: dto.temperature_maintenance_slope_raw,
+            thermal_damage_per_span_raw: dto.temperature_damage_per_span_raw,
+        },
+    }
+}
+
 pub(super) fn transmission_config_to_v2(
     config: &TransmissionConfig,
 ) -> Option<TransmissionConfigV2> {
@@ -436,6 +515,7 @@ pub(crate) fn world_config_to_v2(
         combat: combat_to_v2(&config.combat),
         surface: surface_config_to_v2(config),
         transmission: transmission_config_to_v2(&config.transmission),
+        abiotic: abiotic_to_v2(&config.abiotic),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -520,6 +600,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         }),
         toxins_uniform_raw: dto.toxins_uniform_raw,
         temperature_uniform_raw: dto.temperature_uniform_raw,
+        abiotic: abiotic_from_v2(dto.abiotic.as_ref()),
         initial_fuel_raw_per_cell: dto.initial_fuel_raw_per_cell,
         initial_detritus_raw_per_cell: dto.initial_detritus_raw_per_cell,
         chemistry: ChemistryConfig {

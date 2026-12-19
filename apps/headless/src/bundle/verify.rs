@@ -268,7 +268,9 @@ pub fn verify_experiment_bundle(
     report.push(
         "scenario:schema",
         "scenario_schema_mismatch",
-        if bundle.scenario.schema == "vitagene.scenario" && bundle.scenario.schema_version == 1 {
+        if bundle.scenario.schema == "vitagene.scenario"
+            && matches!(bundle.scenario.schema_version, 1 | 2)
+        {
             Ok(())
         } else {
             Err(format!(

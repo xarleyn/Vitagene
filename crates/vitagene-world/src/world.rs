@@ -236,8 +236,8 @@ impl World {
     /// Exact sum of all cells of the matter channels' current buffers in raw
     /// Q16.16 units.
     ///
-    /// Non-matter channels (`Light`, `Temperature`, `Signal`) are excluded per
-    /// ADR-0009.
+    /// Non-matter channels (`Light`, `Temperature`, `Oxygen`, `CarbonDioxide`,
+    /// `Signal`) are excluded per ADR-0009 as amended by VIT-113.
     pub fn field_total_matter_raw(&self) -> i64 {
         self.fields.total_raw_matter()
     }

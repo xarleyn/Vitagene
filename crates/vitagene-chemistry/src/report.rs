@@ -106,12 +106,12 @@ impl StepReport {
     }
 
     /// Matter-channel audits in stable channel-index order
-    /// ([`FieldChannel::MATTER_CHANNELS`]): `Nutrients`, `Toxins`, `Oxygen`,
-    /// and `CarbonDioxide`.
+    /// ([`FieldChannel::MATTER_CHANNELS`]): `Nutrients` and `Toxins`.
     ///
-    /// Non-matter channels (`Light`, `Temperature`, `Signal`) are excluded
-    /// from the v1 matter audit per ADR-0009. Use [`StepReport::audit`] when a
-    /// non-matter channel is needed.
+    /// Non-matter channels (`Light`, `Temperature`, `Oxygen`, `CarbonDioxide`,
+    /// `Signal`) are excluded from the v1 matter audit per ADR-0009 as amended
+    /// by VIT-113. Use [`StepReport::audit`] when a non-matter channel is
+    /// needed.
     pub fn matter_audits(&self) -> [ChannelAudit; MATTER_CHANNEL_COUNT] {
         FieldChannel::MATTER_CHANNELS.map(|channel| {
             debug_assert!(channel.is_matter());
@@ -122,7 +122,8 @@ impl StepReport {
     /// Returns `true` when every matter channel balances exactly.
     ///
     /// Non-matter channel audits are ignored, so changes in `Light`,
-    /// `Temperature`, or `Signal` cannot report a false matter imbalance.
+    /// `Temperature`, `Oxygen`, `CarbonDioxide`, or `Signal` cannot report a
+    /// false matter imbalance.
     pub fn matter_is_conserved(&self) -> bool {
         self.matter_audits().iter().all(ChannelAudit::is_balanced)
     }

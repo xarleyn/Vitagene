@@ -288,6 +288,7 @@ pub(crate) fn write_experiment_bundle(
         scenario_name: meta.scenario_name.to_owned(),
         scenario_path: meta.scenario_path.map(str::to_owned),
         scenario_description: meta.description.map(str::to_owned),
+        scenario_schema_version: meta.scenario_schema_version,
         scenario_source,
         seeds_planned: meta.seeds_planned.to_vec(),
         summary_every: meta.summary_every,

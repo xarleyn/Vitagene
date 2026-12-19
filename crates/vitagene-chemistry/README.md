@@ -11,9 +11,10 @@
 - Двойная буферизация чанков/тайлов, обновление на кратных частотах (по умолчанию 20 Гц).
 - Аудит сохранения вещества в полях, источниках и стоках.
   `StepReport::matter_audits()` и `matter_is_conserved()` дают материальный
-  срез v1 (только каналы `FieldChannel::is_matter()`); `StepReport::audits`
-  сохраняет полный отчёт по всем каналам, включая `Light`, `Temperature`,
-  `Signal`, которые не входят в материальный аудит (ADR-0009).
+  срез v1 (только каналы `FieldChannel::is_matter()`: `Nutrients`, `Toxins`);
+  `StepReport::audits` сохраняет полный отчёт по всем каналам, включая
+  `Light`, `Temperature`, `Oxygen`, `CarbonDioxide`, `Signal`, которые не
+  входят в материальный аудит (ADR-0009 и поправка VIT-113).
 - Проверка устойчивости: `ChemistryConfig::validate()` проверяет диапазоны
   коэффициентов, а `ChemistryConfig::validate_with_flow` /
   `Chemistry::validate_for_world` — совместное CFL-условие

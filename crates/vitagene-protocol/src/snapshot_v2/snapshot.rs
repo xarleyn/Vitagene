@@ -446,6 +446,7 @@ impl WorldSnapshotV2 {
             combat: None,
             surface: None,
             transmission: None,
+            abiotic: None,
         };
         let cells = 4usize;
         let field_channels = (0..V2_FIELD_CHANNEL_COUNT as u8)
@@ -475,6 +476,7 @@ impl WorldSnapshotV2 {
                 combat: None,
                 surface: None,
                 transmission: None,
+                abiotic: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

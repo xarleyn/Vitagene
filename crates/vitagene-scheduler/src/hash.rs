@@ -693,6 +693,63 @@ impl Simulation {
                 put_u64(&mut h, entry.expires_tick.get());
             }
         }
+        // Additive VIT-113 abiotic/config counters extension: omitted when the
+        // config is neutral and all counters are zero so legacy/default state
+        // hashes remain byte-identical.
+        let abiotic = &cfg.abiotic;
+        let counters = &self.counters;
+        if !crate::config::abiotic_config_is_default(cfg)
+            || counters.decomposition_processed_raw != 0
+            || counters.thermal_damage_raw != 0
+            || counters.metabolic_temperature_deferred != 0
+        {
+            put_u8(&mut h, 0x41);
+            put_fx(&mut h, abiotic.decomposition_rate_q16);
+            put_i32(&mut h, abiotic.oxygen_uniform_raw);
+            put_i32(&mut h, abiotic.carbon_dioxide_uniform_raw);
+            match abiotic.toxin_patches {
+                Some(p) => {
+                    put_u8(&mut h, 1);
+                    put_u64(&mut h, p.seed);
+                    put_u32(&mut h, p.count);
+                    put_u32(&mut h, p.radius);
+                    put_i32(&mut h, p.inside_raw);
+                    put_i32(&mut h, p.outside_raw);
+                }
+                None => put_u8(&mut h, 0),
+            }
+            match abiotic.temperature_patches {
+                Some(p) => {
+                    put_u8(&mut h, 1);
+                    put_u64(&mut h, p.seed);
+                    put_u32(&mut h, p.count);
+                    put_u32(&mut h, p.radius);
+                    put_i32(&mut h, p.inside_raw);
+                    put_i32(&mut h, p.outside_raw);
+                }
+                None => put_u8(&mut h, 0),
+            }
+            match abiotic.temperature_cycle {
+                Some(c) => {
+                    put_u8(&mut h, 1);
+                    put_u64(&mut h, c.period_ticks);
+                    put_u64(&mut h, c.high_ticks);
+                    put_i32(&mut h, c.high_level_raw);
+                    put_i32(&mut h, c.low_level_raw);
+                }
+                None => put_u8(&mut h, 0),
+            }
+            let temperature = &abiotic.temperature;
+            put_i32(&mut h, temperature.reference_raw);
+            put_i32(&mut h, temperature.safe_min_raw);
+            put_i32(&mut h, temperature.safe_max_raw);
+            put_i32(&mut h, temperature.reaction_min_factor_raw);
+            put_i32(&mut h, temperature.maintenance_slope_raw);
+            put_i32(&mut h, temperature.thermal_damage_per_span_raw);
+            put_i64(&mut h, counters.decomposition_processed_raw);
+            put_i64(&mut h, counters.thermal_damage_raw);
+            put_u64(&mut h, counters.metabolic_temperature_deferred);
+        }
 
         // Phase tag sanity: pending envelopes always use Phase::TICK; include
         // constant for domain separation of future phases.

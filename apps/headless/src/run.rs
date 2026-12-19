@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use vitagene_core::{CellId, Tick};
+use vitagene_core::{CellId, Tick, Vec2};
 use vitagene_replay::{
     DEFAULT_HASH_CHECK_INTERVAL_TICKS, HashCheckCadence, StateHashCheck, export_replay_jsonl,
 };
@@ -267,16 +267,17 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         .validate()
         .map_err(|error| format!("invalid configuration: {error}"))?;
 
-    let sources = load_founders(
+    let founder_load = load_founders(
         &resolver,
         args.genome.as_deref(),
         scenario.as_ref(),
         scenario_dir.as_deref(),
         config.initial_cells,
     )?;
+    let founder_positions = founder_load.positions;
     let mut founders = Vec::new();
     let mut genomes = Vec::new();
-    for (path, source) in sources {
+    for (path, source) in founder_load.roster {
         let genome = vitagene_genome::assemble(&source).map_err(|e| format!("{path}: {e}"))?;
         let bytes = genome.encode().map_err(|e| format!("{path}: {e}"))?;
         founders.push(manifest::GenomeRefInfo {
@@ -289,8 +290,10 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         });
         genomes.push(genome);
     }
-    let mut sim = Simulation::new_with_founders(config, &genomes)
+    let mut sim = Simulation::new_with_founders_at(config, &genomes, founder_positions.as_deref())
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
+    let initial_founder_positions: Vec<Vec2> =
+        sim.cells().iter().map(|cell| cell.position).collect();
 
     let scenario_name = scenario
         .as_ref()
@@ -360,12 +363,16 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         scenario_name,
         scenario_path: args.scenario.as_deref(),
         description: scenario_meta.and_then(|value| value.description.as_deref()),
+        scenario_schema_version: scenario_meta
+            .and_then(|value| value.schema_version)
+            .unwrap_or(1),
         seeds_planned: scenario_meta
             .and_then(|value| value.seeds_planned.as_deref())
             .unwrap_or(&[]),
         ticks,
         summary_every,
         founders,
+        founder_positions: &initial_founder_positions,
     };
     let canonical_manifest = build_run_manifest(&sim, &meta, None);
     let canonical_manifest_value = serde_json::to_value(&canonical_manifest)

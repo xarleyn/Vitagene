@@ -70,7 +70,7 @@ pub fn build_experiment_bundle(mut inputs: BundleInputs) -> Result<ExperimentBun
     };
     let scenario = BundleScenario {
         schema: "vitagene.scenario".to_owned(),
-        schema_version: 1,
+        schema_version: inputs.scenario_schema_version,
         name: inputs.scenario_name,
         path: inputs.scenario_path,
         description: inputs.scenario_description,

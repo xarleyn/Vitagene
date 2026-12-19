@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "name": "s8_seasonal_closed_cycle",
+  "description": "S8 short ecology fixture: closed mixed G0+G2+G8 community with deterministic light_cycle and temperature_cycle (one 600-tick season) and abiotic decomposition; no hidden subsidies.",
+  "seeds_planned": [8000, 8001, 8002, 8003, 8004, 8005, 8006, 8007, 8008, 8009, 8010, 8011, 8012, 8013, 8014, 8015, 8016, 8017, 8018, 8019, 8020, 8021, 8022, 8023, 8024, 8025, 8026, 8027, 8028, 8029, 8030, 8031],
+  "ruleset_version": 2,
+  "founders": [
+    {"genome": "../genomes/reference/g0_phototroph.asm", "count": 8},
+    {"genome": "../genomes/reference/g2_detritivore.asm", "count": 4},
+    {"genome": "../genomes/reference/g8_recycler.asm", "count": 4}
+  ],
+  "seed": 8000,
+  "ticks": 600,
+  "initial_cells": 16,
+  "max_cells": 256,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 196608,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "light_cycle": {
+    "period_ticks": 600,
+    "on_ticks": 480,
+    "on_level_q16": 65536,
+    "off_level_q16": 0
+  },
+  "nutrients_q16": 1572864,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "temperature_cycle": {
+    "period_ticks": 600,
+    "high_ticks": 300,
+    "high_level_q16": 32768,
+    "low_level_q16": -32768
+  },
+  "oxygen_q16": 65536,
+  "carbon_dioxide_q16": 65536,
+  "decomposition_rate_q16": 1024,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 120
+}

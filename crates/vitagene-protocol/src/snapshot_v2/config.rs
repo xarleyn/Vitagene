@@ -28,6 +28,198 @@ pub struct NutrientPatchPatternV2 {
     pub outside_raw: i32,
 }
 
+/// Deterministic scattered patch pattern (toxin/temperature VIT-113 fields).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldPatchPatternV2 {
+    pub seed: u64,
+    pub count: u32,
+    pub radius: u32,
+    pub inside_raw: i32,
+    pub outside_raw: i32,
+}
+
+/// Periodic temperature cycle DTO (VIT-113).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemperatureCycleV2 {
+    pub period_ticks: u64,
+    pub high_ticks: u64,
+    pub high_level_raw: i32,
+    pub low_level_raw: i32,
+}
+
+/// Additive v2 abiotic configuration extension (VIT-113). Encoded only when
+/// non-default so legacy/default payloads stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbioticConfigV2 {
+    pub decomposition_rate_raw: i32,
+    pub oxygen_uniform_raw: i32,
+    pub carbon_dioxide_uniform_raw: i32,
+    pub toxin_patches: Option<FieldPatchPatternV2>,
+    pub temperature_patches: Option<FieldPatchPatternV2>,
+    pub temperature_cycle: Option<TemperatureCycleV2>,
+    pub temperature_reference_raw: i32,
+    pub temperature_safe_min_raw: i32,
+    pub temperature_safe_max_raw: i32,
+    pub temperature_reaction_min_factor_raw: i32,
+    pub temperature_maintenance_slope_raw: i32,
+    pub temperature_damage_per_span_raw: i32,
+}
+
+impl AbioticConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if !(0..=65_536).contains(&self.decomposition_rate_raw) {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 abiotic decomposition rate out of Q16.16 [0,1]".to_owned(),
+            ));
+        }
+        if self.oxygen_uniform_raw < 0 || self.carbon_dioxide_uniform_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 abiotic gas field values must be non-negative".to_owned(),
+            ));
+        }
+        if let Some(p) = &self.toxin_patches
+            && (p.count == 0 || p.radius == 0 || p.inside_raw < 0 || p.outside_raw < 0)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 toxin patches require count/radius > 0 and non-negative levels".to_owned(),
+            ));
+        }
+        if let Some(p) = &self.temperature_patches
+            && (p.count == 0 || p.radius == 0)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 temperature patches require count/radius > 0".to_owned(),
+            ));
+        }
+        if let Some(c) = &self.temperature_cycle
+            && (c.period_ticks == 0 || c.high_ticks > c.period_ticks)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 temperature cycle requires period > 0 and high_ticks <= period".to_owned(),
+            ));
+        }
+        if self.temperature_cycle.is_some() && self.temperature_patches.is_some() {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 temperature cycle and patches are mutually exclusive".to_owned(),
+            ));
+        }
+        if self.temperature_safe_min_raw >= self.temperature_reference_raw
+            || self.temperature_reference_raw >= self.temperature_safe_max_raw
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 temperature range requires safe_min < reference < safe_max".to_owned(),
+            ));
+        }
+        if !(0..=65_536).contains(&self.temperature_reaction_min_factor_raw)
+            || !(0..=65_536).contains(&self.temperature_maintenance_slope_raw)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 temperature factors/slope out of Q16.16 [0,1]".to_owned(),
+            ));
+        }
+        if self.temperature_damage_per_span_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 thermal damage rate must be non-negative".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn write_patch(enc: &mut Encoder, patch: Option<FieldPatchPatternV2>) {
+        match patch {
+            Some(p) => {
+                enc.write_u8(1);
+                enc.write_u64(p.seed);
+                enc.write_u32(p.count);
+                enc.write_u32(p.radius);
+                enc.write_i32(p.inside_raw);
+                enc.write_i32(p.outside_raw);
+            }
+            None => enc.write_u8(0),
+        }
+    }
+
+    fn read_patch(dec: &mut Decoder<'_>) -> Result<Option<FieldPatchPatternV2>, ProtocolError> {
+        match dec.read_u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(FieldPatchPatternV2 {
+                seed: dec.read_u64()?,
+                count: dec.read_u32()?,
+                radius: dec.read_u32()?,
+                inside_raw: dec.read_i32()?,
+                outside_raw: dec.read_i32()?,
+            })),
+            _ => Err(ProtocolError::InvalidPayload(
+                "v2 abiotic patch flag must be 0 or 1".to_owned(),
+            )),
+        }
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i32(self.decomposition_rate_raw);
+        enc.write_i32(self.oxygen_uniform_raw);
+        enc.write_i32(self.carbon_dioxide_uniform_raw);
+        Self::write_patch(enc, self.toxin_patches);
+        Self::write_patch(enc, self.temperature_patches);
+        match self.temperature_cycle {
+            Some(c) => {
+                enc.write_u8(1);
+                enc.write_u64(c.period_ticks);
+                enc.write_u64(c.high_ticks);
+                enc.write_i32(c.high_level_raw);
+                enc.write_i32(c.low_level_raw);
+            }
+            None => enc.write_u8(0),
+        }
+        enc.write_i32(self.temperature_reference_raw);
+        enc.write_i32(self.temperature_safe_min_raw);
+        enc.write_i32(self.temperature_safe_max_raw);
+        enc.write_i32(self.temperature_reaction_min_factor_raw);
+        enc.write_i32(self.temperature_maintenance_slope_raw);
+        enc.write_i32(self.temperature_damage_per_span_raw);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let decomposition_rate_raw = dec.read_i32()?;
+        let oxygen_uniform_raw = dec.read_i32()?;
+        let carbon_dioxide_uniform_raw = dec.read_i32()?;
+        let toxin_patches = Self::read_patch(dec)?;
+        let temperature_patches = Self::read_patch(dec)?;
+        let temperature_cycle = match dec.read_u8()? {
+            0 => None,
+            1 => Some(TemperatureCycleV2 {
+                period_ticks: dec.read_u64()?,
+                high_ticks: dec.read_u64()?,
+                high_level_raw: dec.read_i32()?,
+                low_level_raw: dec.read_i32()?,
+            }),
+            _ => {
+                return Err(ProtocolError::InvalidPayload(
+                    "v2 abiotic temperature cycle flag must be 0 or 1".to_owned(),
+                ));
+            }
+        };
+        let value = Self {
+            decomposition_rate_raw,
+            oxygen_uniform_raw,
+            carbon_dioxide_uniform_raw,
+            toxin_patches,
+            temperature_patches,
+            temperature_cycle,
+            temperature_reference_raw: dec.read_i32()?,
+            temperature_safe_min_raw: dec.read_i32()?,
+            temperature_safe_max_raw: dec.read_i32()?,
+            temperature_reaction_min_factor_raw: dec.read_i32()?,
+            temperature_maintenance_slope_raw: dec.read_i32()?,
+            temperature_damage_per_span_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldGeometryV2 {
     pub width_cells: u32,
@@ -505,7 +697,11 @@ pub struct WorldConfigV2 {
     /// Optional additive bond-mediated neural transmission configuration;
     /// `None` means the disabled legacy default.
     pub transmission: Option<TransmissionConfigV2>,
+    /// Optional additive abiotic configuration (VIT-113); `None` means the
+    /// neutral default.
+    pub abiotic: Option<AbioticConfigV2>,
 }
+// VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
 impl WorldConfigV2 {
     pub const fn kind() -> ObjectKind {
@@ -563,6 +759,9 @@ impl WorldConfigV2 {
         }
         if let Some(transmission) = &self.transmission {
             transmission.validate()?;
+        }
+        if let Some(abiotic) = &self.abiotic {
+            abiotic.validate()?;
         }
         Ok(())
     }
@@ -718,77 +917,112 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        match (
-            &self.signaling,
-            &self.combat,
-            &self.surface,
-            &self.transmission,
-        ) {
-            (signaling, combat, surface, Some(transmission)) => {
-                // Additive extension v4: optional signaling/combat/surface +
-                // bond-mediated transmission config.
-                enc.write_u8(4);
-                match signaling {
-                    Some(signaling) => {
-                        enc.write_u8(1);
-                        signaling.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+        if let Some(abiotic) = &self.abiotic {
+            // Additive extension v5: optional signaling/combat/surface/
+            // transmission + abiotic config.
+            enc.write_u8(5);
+            match &self.signaling {
+                Some(signaling) => {
+                    enc.write_u8(1);
+                    signaling.encode_into(&mut enc)?;
                 }
-                match combat {
-                    Some(combat) => {
-                        enc.write_u8(1);
-                        combat.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
-                }
-                match surface {
-                    Some(surface) => {
-                        enc.write_u8(1);
-                        surface.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
-                }
-                transmission.encode_into(&mut enc)?;
+                None => enc.write_u8(0),
             }
-            (Some(signaling), None, None, None) => {
-                // Additive extension v1: signaling config only. Legacy
-                // (`None`, `None`, `None`, `None`) payloads remain byte-identical to v2.
-                enc.write_u8(1);
-                signaling.encode_into(&mut enc)?;
-            }
-            (signaling, Some(combat), None, None) => {
-                // Additive extension v2: optional signaling + combat config.
-                enc.write_u8(2);
-                match signaling {
-                    Some(signaling) => {
-                        enc.write_u8(1);
-                        signaling.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+            match &self.combat {
+                Some(combat) => {
+                    enc.write_u8(1);
+                    combat.encode_into(&mut enc)?;
                 }
-                combat.encode_into(&mut enc)?;
+                None => enc.write_u8(0),
             }
-            (signaling, combat, Some(surface), None) => {
-                // Additive extension v3: optional signaling + combat + surface.
-                enc.write_u8(3);
-                match signaling {
-                    Some(signaling) => {
-                        enc.write_u8(1);
-                        signaling.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+            match &self.surface {
+                Some(surface) => {
+                    enc.write_u8(1);
+                    surface.encode_into(&mut enc)?;
                 }
-                match combat {
-                    Some(combat) => {
-                        enc.write_u8(1);
-                        combat.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
-                }
-                surface.encode_into(&mut enc)?;
+                None => enc.write_u8(0),
             }
-            (None, None, None, None) => {}
+            match &self.transmission {
+                Some(transmission) => {
+                    enc.write_u8(1);
+                    transmission.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            abiotic.encode_into(&mut enc)?;
+        } else {
+            match (
+                &self.signaling,
+                &self.combat,
+                &self.surface,
+                &self.transmission,
+            ) {
+                (signaling, combat, surface, Some(transmission)) => {
+                    // Additive extension v4: optional signaling/combat/surface +
+                    // bond-mediated transmission config.
+                    enc.write_u8(4);
+                    match signaling {
+                        Some(signaling) => {
+                            enc.write_u8(1);
+                            signaling.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    match combat {
+                        Some(combat) => {
+                            enc.write_u8(1);
+                            combat.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    match surface {
+                        Some(surface) => {
+                            enc.write_u8(1);
+                            surface.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    transmission.encode_into(&mut enc)?;
+                }
+                (Some(signaling), None, None, None) => {
+                    // Additive extension v1: signaling config only. Legacy
+                    // (`None`, `None`, `None`, `None`) payloads remain byte-identical to v2.
+                    enc.write_u8(1);
+                    signaling.encode_into(&mut enc)?;
+                }
+                (signaling, Some(combat), None, None) => {
+                    // Additive extension v2: optional signaling + combat config.
+                    enc.write_u8(2);
+                    match signaling {
+                        Some(signaling) => {
+                            enc.write_u8(1);
+                            signaling.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    combat.encode_into(&mut enc)?;
+                }
+                (signaling, combat, Some(surface), None) => {
+                    // Additive extension v3: optional signaling + combat + surface.
+                    enc.write_u8(3);
+                    match signaling {
+                        Some(signaling) => {
+                            enc.write_u8(1);
+                            signaling.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    match combat {
+                        Some(combat) => {
+                            enc.write_u8(1);
+                            combat.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    surface.encode_into(&mut enc)?;
+                }
+                (None, None, None, None) => {}
+            }
         }
         Ok(enc.into_bytes())
     }
@@ -954,6 +1188,7 @@ impl WorldConfigV2 {
             mutation_rate_ppm: dec.read_u32()?,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
+        let mut abiotic = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -1052,6 +1287,40 @@ impl WorldConfigV2 {
                     let transmission = Some(TransmissionConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
+                5 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 5 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let signaling = if read_flag(&mut dec, "signaling")? {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if read_flag(&mut dec, "combat")? {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if read_flag(&mut dec, "surface")? {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if read_flag(&mut dec, "transmission")? {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 world config extension version {other}"
@@ -1097,6 +1366,7 @@ impl WorldConfigV2 {
             combat,
             surface,
             transmission,
+            abiotic,
         };
         value.validate()?;
         Ok(value)

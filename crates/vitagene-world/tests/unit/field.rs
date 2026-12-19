@@ -26,8 +26,8 @@ fn channel_matter_classification_is_exhaustive_partition() {
         (FieldChannel::Nutrients, true),
         (FieldChannel::Temperature, false),
         (FieldChannel::Toxins, true),
-        (FieldChannel::Oxygen, true),
-        (FieldChannel::CarbonDioxide, true),
+        (FieldChannel::Oxygen, false),
+        (FieldChannel::CarbonDioxide, false),
         (FieldChannel::Signal, false),
     ];
     assert_eq!(expected.len(), FieldChannel::COUNT);
@@ -67,8 +67,8 @@ fn channel_matter_classification_is_exhaustive_partition() {
     );
     assert!(FieldChannel::Nutrients.is_matter());
     assert!(FieldChannel::Toxins.is_matter());
-    assert!(FieldChannel::Oxygen.is_matter());
-    assert!(FieldChannel::CarbonDioxide.is_matter());
+    assert!(!FieldChannel::Oxygen.is_matter());
+    assert!(!FieldChannel::CarbonDioxide.is_matter());
     assert!(!FieldChannel::Light.is_matter());
     assert!(!FieldChannel::Temperature.is_matter());
     assert!(!FieldChannel::Signal.is_matter());
@@ -165,12 +165,19 @@ fn matter_totals_exclude_non_matter_channels() {
 
     let nutrients_raw = Fx::from_int(2).raw() as i64 + Fx::from_raw(-Fx::ONE_RAW).raw() as i64;
     assert_eq!(storage.total_raw(FieldChannel::Nutrients), nutrients_raw);
+    // VIT-113 policy: O2/CO2 are reserved gas-state channels excluded from
+    // the v1 matter registry, so only Nutrients + Toxins contribute.
     assert_eq!(
         storage.total_raw_matter(),
-        nutrients_raw
-            + Fx::from_int(3).raw() as i64
-            + Fx::from_int(4).raw() as i64
-            + Fx::from_int(6).raw() as i64
+        nutrients_raw + Fx::from_int(3).raw() as i64
+    );
+    assert_eq!(
+        storage.total_raw(FieldChannel::Oxygen),
+        Fx::from_int(4).raw() as i64
+    );
+    assert_eq!(
+        storage.total_raw(FieldChannel::CarbonDioxide),
+        Fx::from_int(6).raw() as i64
     );
 
     // Subset totals are indexed by channel index and zero elsewhere.

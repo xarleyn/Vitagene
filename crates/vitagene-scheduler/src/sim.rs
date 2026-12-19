@@ -668,6 +668,7 @@ impl std::fmt::Debug for Simulation {
     }
 }
 
+mod abiotic;
 mod actions;
 mod audit;
 mod construction;

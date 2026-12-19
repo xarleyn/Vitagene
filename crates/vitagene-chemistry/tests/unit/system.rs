@@ -514,7 +514,7 @@ fn matter_channels_conserve_under_diffusion_decay_and_advection() {
             assert!(report.matter_is_conserved(), "report: {report:?}");
             assert_eq!(report.max_abs_matter_imbalance_raw(), 0);
             let matter = report.matter_audits();
-            assert_eq!(matter.len(), 4);
+            assert_eq!(matter.len(), FieldChannel::MATTER_CHANNELS.len());
             assert!(matter.iter().all(|audit| audit.channel.is_matter()));
             for non_matter in FieldChannel::NON_MATTER_CHANNELS {
                 assert!(!matter.iter().any(|audit| audit.channel == non_matter));

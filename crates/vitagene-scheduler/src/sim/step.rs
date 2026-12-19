@@ -22,6 +22,12 @@ impl Simulation {
             self.world
                 .fill_field(FieldChannel::Light, Fx::from_raw(cycle.level_raw_at(next)));
         }
+        if let Some(cycle) = self.config.abiotic.temperature_cycle {
+            self.world.fill_field(
+                FieldChannel::Temperature,
+                Fx::from_raw(cycle.level_raw_at(next)),
+            );
+        }
         let cadence = self.config.cadence;
         if cadence.is_due(next, cadence.environment_hz) {
             self.environment_phase()?;
@@ -69,6 +75,9 @@ impl Simulation {
                     .checked_add(sink)
                     .ok_or(SimError::Overflow("matter decay sink"))?;
             }
+        }
+        if self.config.ruleset == crate::Ruleset::Ecology {
+            self.abiotic_decomposition_step()?;
         }
         self.counters.chemistry_steps += 1;
         self.last_chemistry_report = Some(report);

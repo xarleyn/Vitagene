@@ -189,6 +189,7 @@ pub struct BundleInputs {
     pub scenario_name: String,
     pub scenario_path: Option<String>,
     pub scenario_description: Option<String>,
+    pub scenario_schema_version: u32,
     pub scenario_source: Option<(PathBuf, String, u64)>,
     pub seeds_planned: Vec<u64>,
     pub summary_every: u64,

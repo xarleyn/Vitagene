@@ -123,7 +123,7 @@
 
 - Сейчас доступно топливо VM (`fuel` из трассы/будущего VM DTO) в raw/`u`/`E`.
 - Полный энергетический ledger — после появления данных метаболизма по ADR-0009: `U = E_free + P_matter + E_transport + E_reserved + H`; для закрытого мира при выключенных внешних источниках `U` не возрастает. Единицы: `1E = 65536 raw`, `1u = 256 raw`, материя `1q = 65536 raw`.
-- Аудит массы: `M_world = M_fields + M_cells + M_detritus + M_transport + M_pending`; `Light`, `Temperature`, `Signal` не входят в материальный аудит.
+- Аудит массы: `M_world = M_fields + M_cells + M_detritus + M_transport + M_pending`; `Light`, `Temperature`, `Oxygen`, `CarbonDioxide`, `Signal` не входят в материальный аудит (ADR-0009 с поправкой VIT-113).
 - Повреждения (`damage`) — не мутации: показывать отдельно, не наследовать и не смешивать с изменениями генома. Без данных ledger — `Unavailable`.
 
 ## 13.10. Genome Explorer и Editor

@@ -73,6 +73,7 @@ impl Simulation {
         self.expire_reinforcements();
         if self.config.ruleset == crate::Ruleset::Ecology {
             self.toxin_dose_phase(&cell_cfg)?;
+            self.temperature_stress_phase(&cell_cfg)?;
         }
         self.sweep_unviable(&cell_cfg)?;
         Ok(())
@@ -153,10 +154,22 @@ impl Simulation {
             if !cell.is_alive() {
                 continue;
             }
-            let cost = self
+            let base_cost = self
                 .config
                 .ruleset
                 .maintenance_at(cell_cfg.maintenance_cost_raw, cell.age_ticks);
+            let cost = if self.config.ruleset == crate::Ruleset::Ecology {
+                let temperature_raw = self
+                    .world
+                    .sample_field(FieldChannel::Temperature, cell.position)
+                    .raw();
+                self.config
+                    .abiotic
+                    .temperature
+                    .maintenance_cost_at(base_cost, temperature_raw)
+            } else {
+                base_cost
+            };
             if i64::from(cell.energy_raw) >= cost {
                 cell.energy_raw -= cost as i32;
                 paid_total = paid_total
@@ -268,6 +281,14 @@ impl Simulation {
             });
             let (fx, fy, _index) = field_cell_coords(&self.world, pos);
             let light_raw = sample_local_light_raw(&self.world, pos);
+            let temperature_raw = self
+                .world
+                .sample_field(FieldChannel::Temperature, pos)
+                .raw();
+            let ecology = self.config.ruleset == crate::Ruleset::Ecology;
+            let temperature_config = self.config.abiotic.temperature;
+            let metabolic_ordinal = self.counters.metabolism_steps;
+            let mut deferred_here = 0u64;
             let cell = self
                 .cells
                 .get_mut(*cell_id)
@@ -277,6 +298,18 @@ impl Simulation {
                 // but keep the invariant explicit.
                 if !cell.is_alive() {
                     break;
+                }
+                if ecology && let MetabolicKey::Reaction(reaction_id) = key {
+                    let offset =
+                        crate::sim::abiotic::temperature_gate_offset(*cell_id, reaction_id);
+                    if !temperature_config.reaction_gate_open(
+                        temperature_raw,
+                        metabolic_ordinal,
+                        offset,
+                    ) {
+                        deferred_here = deferred_here.saturating_add(1);
+                        continue;
+                    }
                 }
                 let result = {
                     let mut env = WorldEnv::new(
@@ -327,6 +360,12 @@ impl Simulation {
                         self.counters.metabolic_rejected += 1;
                     }
                 }
+            }
+            if deferred_here > 0 {
+                self.counters.metabolic_temperature_deferred = self
+                    .counters
+                    .metabolic_temperature_deferred
+                    .saturating_add(deferred_here);
             }
         }
         Ok(())

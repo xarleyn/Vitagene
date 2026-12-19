@@ -731,3 +731,200 @@ fn cli_hash_check_tamper_and_missing_produce_first_mismatching_check_report() {
     assert!(mismatch["actual_hash"].is_null());
     assert_eq!(report["reasons"][0]["code"], "missing_checks_in_actual");
 }
+
+#[test]
+fn cli_s4_s8_short_fixtures_validate_and_run_without_hidden_inputs() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "s4_predation_detritus.json",
+            "s4_predation_detritus",
+            12usize,
+        ),
+        ("s5_parasitism_transfer.json", "s5_parasitism_transfer", 12),
+        (
+            "s6_mutualism_crossfeeding.json",
+            "s6_mutualism_crossfeeding",
+            12,
+        ),
+        ("s7_toxin_inhibition.json", "s7_toxin_inhibition", 12),
+        (
+            "s8_seasonal_closed_cycle.json",
+            "s8_seasonal_closed_cycle",
+            16,
+        ),
+    ];
+    for (file, expected_name, expected_genomes) in cases {
+        let path = format!("{manifest_dir}/../../scenarios/{file}");
+        let report = dir.path().join(format!("{expected_name}.json"));
+        let stdout = run_ok(&[
+            "--scenario",
+            &path,
+            "--report-json",
+            report.to_str().unwrap(),
+            "--no-timing",
+        ]);
+        assert!(
+            stdout.contains(&format!("scenario={expected_name}")),
+            "output: {stdout}"
+        );
+        assert!(
+            stdout.contains("matter_residual_raw=0 energy_residual_raw=0 balanced=true"),
+            "{file} unbalanced: {stdout}"
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(manifest["scenario"]["name"], expected_name);
+        assert_eq!(manifest["scenario"]["schema_version"], 2);
+        assert_eq!(manifest["engine"]["ruleset_version"], 2);
+        let genomes = manifest["genomes"].as_array().unwrap();
+        assert_eq!(genomes.len(), expected_genomes, "{file} genome roster");
+        assert!(
+            genomes
+                .iter()
+                .any(|g| g["path"].as_str().unwrap().contains("g0_phototroph.asm"))
+        );
+        assert_eq!(
+            manifest["replay"]["total_records"], 1,
+            "{file} must have only the genesis journal record (no hidden interventions)"
+        );
+        assert_eq!(manifest["audit"]["balanced"], true);
+        assert_eq!(manifest["final_summary"]["balanced"], true);
+        assert_eq!(manifest["genesis_digest"].as_str().unwrap().len(), 64);
+        assert!(
+            manifest["world"]["abiotic"]["decomposition_rate_q16"]
+                .as_i64()
+                .unwrap()
+                > 0
+        );
+    }
+    // S8 explicitly exercises the periodic temperature/light cycle and
+    // temperature response summary.
+    let s8: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.path().join("s8_seasonal_closed_cycle.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s8["world"]["abiotic"]["temperature_cycle"]["period_ticks"],
+        600
+    );
+    assert_eq!(s8["world"]["light"]["cycle"]["period_ticks"], 600);
+}
+
+#[test]
+fn cli_mixed_g0_g2_scenario_uses_explicit_positions_and_manifest_digest() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let g0 = format!("{manifest_dir}/../../genomes/reference/g0_phototroph.asm");
+    let g2 = format!("{manifest_dir}/../../genomes/reference/g2_detritivore.asm");
+    let dir = tempfile::tempdir().unwrap();
+    let scenario_path = dir.path().join("mixed_g0_g2.json");
+    let scenario = serde_json::json!({
+        "schema_version": 2,
+        "name": "mixed_g0_g2",
+        "ruleset_version": 2,
+        "founders": [
+            {"genome": g0, "count": 2},
+            {"genome": g2, "count": 1}
+        ],
+        "founder_layout": "explicit",
+        "founder_positions_q16": [
+            {"x_q16": 131072, "y_q16": 131072},
+            {"x_q16": 262144, "y_q16": 262144},
+            {"x_q16": 393216, "y_q16": 393216}
+        ],
+        "seed": 113,
+        "ticks": 4,
+        "max_cells": 16,
+        "world_width_cells": 16,
+        "world_height_cells": 16,
+        "cell_size_q16": 65536,
+        "chunk_size": 8,
+        "founder_spacing_q16": 131072,
+        "light_q16": 65536,
+        "nutrients_q16": 1572864,
+        "toxins_q16": 0,
+        "temperature_q16": 0,
+        "decomposition_rate_q16": 512,
+        "summary_every": 0
+    });
+    std::fs::write(
+        &scenario_path,
+        serde_json::to_vec_pretty(&scenario).unwrap(),
+    )
+    .unwrap();
+    let report_a = dir.path().join("a.json");
+    let report_b = dir.path().join("b.json");
+    let stdout_a = run_ok(&[
+        "--scenario",
+        scenario_path.to_str().unwrap(),
+        "--report-json",
+        report_a.to_str().unwrap(),
+        "--no-timing",
+    ]);
+    let stdout_b = run_ok(&[
+        "--scenario",
+        scenario_path.to_str().unwrap(),
+        "--report-json",
+        report_b.to_str().unwrap(),
+        "--no-timing",
+    ]);
+    assert_eq!(stdout_a, stdout_b);
+    assert!(stdout_a.contains("scenario=mixed_g0_g2"));
+    assert!(stdout_a.contains("balanced=true"));
+    let a: serde_json::Value = serde_json::from_slice(&std::fs::read(&report_a).unwrap()).unwrap();
+    let b: serde_json::Value = serde_json::from_slice(&std::fs::read(&report_b).unwrap()).unwrap();
+    assert_eq!(a["state_hash"], b["state_hash"]);
+    assert_eq!(a["genesis_digest"], b["genesis_digest"]);
+    assert_eq!(a["scenario"]["schema_version"], 2);
+    let genomes = a["genomes"].as_array().unwrap();
+    assert_eq!(genomes.len(), 3);
+    assert!(
+        genomes[0]["path"]
+            .as_str()
+            .unwrap()
+            .contains("g0_phototroph.asm")
+    );
+    assert!(
+        genomes[1]["path"]
+            .as_str()
+            .unwrap()
+            .contains("g0_phototroph.asm")
+    );
+    assert!(
+        genomes[2]["path"]
+            .as_str()
+            .unwrap()
+            .contains("g2_detritivore.asm")
+    );
+    let positions = a["world"]["founder_positions_q16"].as_array().unwrap();
+    assert_eq!(positions.len(), 3);
+    assert_eq!(positions[0]["x_q16"], 131_072);
+    assert_eq!(positions[0]["y_q16"], 131_072);
+    assert_eq!(positions[1]["x_q16"], 262_144);
+    assert_eq!(positions[2]["x_q16"], 393_216);
+    assert_eq!(positions[2]["y_q16"], 393_216);
+    assert_eq!(a["replay"]["total_records"], 1);
+    assert_eq!(a["audit"]["balanced"], true);
+}
+
+#[test]
+fn cli_rejects_unknown_scenario_schema_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad_schema.json");
+    std::fs::write(
+        &path,
+        r#"{"schema_version":99,"name":"bad","genome":"genomes/reference/g0_phototroph.asm"}"#,
+    )
+    .unwrap();
+    let output = binary()
+        .args(["--scenario", path.to_str().unwrap(), "--ticks", "1"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unsupported scenario schema_version 99"),
+        "stderr: {stderr}"
+    );
+}

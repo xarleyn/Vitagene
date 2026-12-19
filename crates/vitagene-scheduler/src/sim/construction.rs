@@ -14,11 +14,33 @@ impl Simulation {
 
     /// Cycle through the ordered founder roster on the deterministic lattice.
     pub fn new_with_founders(config: SimConfig, founders: &[Genome]) -> Result<Self, SimError> {
+        Self::new_with_founders_at(config, founders, None)
+    }
+
+    /// Creates a tick-0 simulation with an ordered founder roster and optional
+    /// explicit deterministic founder positions.
+    ///
+    /// `positions == None` uses [`founder_positions`] on the configured
+    /// lattice. `Some(positions)` must contain exactly `config.initial_cells`
+    /// positions; founders are cycled over them in order. Positions are
+    /// normalized by the world boundary and included in the genesis digest.
+    pub fn new_with_founders_at(
+        config: SimConfig,
+        founders: &[Genome],
+        positions: Option<&[Vec2]>,
+    ) -> Result<Self, SimError> {
         if founders.is_empty()
             || (founders.len() > 1 && founders.len() > config.initial_cells as usize)
         {
             return Err(SimError::Invariant(
                 "expected one genome or a nonempty roster fitting initial_cells",
+            ));
+        }
+        if let Some(explicit) = positions
+            && explicit.len() != config.initial_cells as usize
+        {
+            return Err(SimError::Invariant(
+                "explicit founder position count must equal initial_cells",
             ));
         }
         config.validate()?;
@@ -95,8 +117,14 @@ impl Simulation {
             .iter()
             .map(|genome| sim.genomes.intern_genome(genome))
             .collect::<Result<Vec<_>, _>>()?;
-        let positions = founder_positions(initial_cells, &sim.world, spacing);
-        for (position, &id) in positions.into_iter().zip(ids.iter().cycle()) {
+        let resolved_positions: Vec<Vec2> = match positions {
+            Some(explicit) => explicit
+                .iter()
+                .map(|&position| sim.world.normalize_position(position))
+                .collect(),
+            None => founder_positions(initial_cells, &sim.world, spacing),
+        };
+        for (position, &id) in resolved_positions.iter().copied().zip(ids.iter().cycle()) {
             sim.insert_founder(id, position)?;
         }
         let totals = sim.compute_totals();
@@ -104,7 +132,81 @@ impl Simulation {
         sim.initial_matter_raw = totals.total_matter;
         sim.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
         let mut payload = genesis_digest_bytes(&sim.config, ids[0]);
-        if sim.config.ruleset != crate::Ruleset::Legacy || ids.len() > 1 {
+        let uses_roster_v3 =
+            positions.is_some() || !crate::config::abiotic_config_is_default(&sim.config);
+        if uses_roster_v3 {
+            let abiotic = &sim.config.abiotic;
+            let mut genesis = blake3::Hasher::new();
+            genesis.update(b"vitagene-genesis-roster-v3");
+            genesis.update(&payload);
+            genesis.update(&(sim.config.ruleset as u32).to_le_bytes());
+            genesis.update(&spacing.raw().to_le_bytes());
+            genesis.update(&abiotic.decomposition_rate_q16.raw().to_le_bytes());
+            genesis.update(&abiotic.oxygen_uniform_raw.to_le_bytes());
+            genesis.update(&abiotic.carbon_dioxide_uniform_raw.to_le_bytes());
+            let temp = &abiotic.temperature;
+            genesis.update(&temp.reference_raw.to_le_bytes());
+            genesis.update(&temp.safe_min_raw.to_le_bytes());
+            genesis.update(&temp.safe_max_raw.to_le_bytes());
+            genesis.update(&temp.reaction_min_factor_raw.to_le_bytes());
+            genesis.update(&temp.maintenance_slope_raw.to_le_bytes());
+            genesis.update(&temp.thermal_damage_per_span_raw.to_le_bytes());
+            match abiotic.toxin_patches {
+                Some(p) => {
+                    genesis.update(b"toxin_patches");
+                    genesis.update(&p.seed.to_le_bytes());
+                    genesis.update(&p.count.to_le_bytes());
+                    genesis.update(&p.radius.to_le_bytes());
+                    genesis.update(&p.inside_raw.to_le_bytes());
+                    genesis.update(&p.outside_raw.to_le_bytes());
+                }
+                None => {
+                    genesis.update(b"no_toxin_patches");
+                }
+            };
+            match abiotic.temperature_patches {
+                Some(p) => {
+                    genesis.update(b"temperature_patches");
+                    genesis.update(&p.seed.to_le_bytes());
+                    genesis.update(&p.count.to_le_bytes());
+                    genesis.update(&p.radius.to_le_bytes());
+                    genesis.update(&p.inside_raw.to_le_bytes());
+                    genesis.update(&p.outside_raw.to_le_bytes());
+                }
+                None => {
+                    genesis.update(b"no_temperature_patches");
+                }
+            };
+            match abiotic.temperature_cycle {
+                Some(c) => {
+                    genesis.update(b"temperature_cycle");
+                    genesis.update(&c.period_ticks.to_le_bytes());
+                    genesis.update(&c.high_ticks.to_le_bytes());
+                    genesis.update(&c.high_level_raw.to_le_bytes());
+                    genesis.update(&c.low_level_raw.to_le_bytes());
+                }
+                None => {
+                    genesis.update(b"no_temperature_cycle");
+                }
+            };
+            genesis.update(&(ids.len() as u64).to_le_bytes());
+            for &id in &ids {
+                genesis.update(
+                    &sim.genomes
+                        .get_digest(id)
+                        .ok_or(SimError::MissingGenome(id))?,
+                );
+            }
+            if positions.is_some() {
+                genesis.update(b"explicit_positions");
+                genesis.update(&(resolved_positions.len() as u64).to_le_bytes());
+                for position in &resolved_positions {
+                    genesis.update(&position.x.raw().to_le_bytes());
+                    genesis.update(&position.y.raw().to_le_bytes());
+                }
+            }
+            payload = genesis.finalize().as_bytes().to_vec();
+        } else if sim.config.ruleset != crate::Ruleset::Legacy || ids.len() > 1 {
             let mut genesis = blake3::Hasher::new();
             genesis.update(b"vitagene-genesis-roster-v2");
             genesis.update(&payload);
@@ -243,45 +345,72 @@ impl Simulation {
             }
         }
         if let Some(patches) = nutrient_patches {
-            self.world
-                .fill_field(FieldChannel::Nutrients, Fx::from_raw(patches.outside_raw));
             let centers = crate::config::nutrient_patch_centers(&patches, width, height);
-            let radius_sq = i64::from(patches.radius) * i64::from(patches.radius);
-            for &(cx, cy) in &centers {
-                let r = i64::from(patches.radius);
-                let y_start = i64::from(cy).saturating_sub(r).max(0) as u32;
-                let y_end = (i64::from(cy) + r).min(i64::from(height) - 1);
-                let x_start = i64::from(cx).saturating_sub(r).max(0) as u32;
-                let x_end = (i64::from(cx) + r).min(i64::from(width) - 1);
-                for y in y_start..=y_end as u32 {
-                    for x in x_start..=x_end as u32 {
-                        let dx = i64::from(x) - i64::from(cx);
-                        let dy = i64::from(y) - i64::from(cy);
-                        if dx * dx + dy * dy <= radius_sq {
-                            self.world.set_field(
-                                FieldChannel::Nutrients,
-                                x,
-                                y,
-                                Fx::from_raw(patches.inside_raw),
-                            );
-                        }
-                    }
-                }
-            }
+            apply_field_patches(
+                &mut self.world,
+                FieldChannel::Nutrients,
+                width,
+                height,
+                &centers,
+                patches.radius,
+                patches.inside_raw,
+                patches.outside_raw,
+            );
         } else {
             self.world.fill_field(
                 FieldChannel::Nutrients,
                 Fx::from_raw(self.config.nutrients_uniform_raw),
             );
         }
+        if let Some(patches) = self.config.abiotic.toxin_patches {
+            let centers = crate::config::toxin_patch_centers(&patches, width, height);
+            apply_field_patches(
+                &mut self.world,
+                FieldChannel::Toxins,
+                width,
+                height,
+                &centers,
+                patches.radius,
+                patches.inside_raw,
+                patches.outside_raw,
+            );
+        } else {
+            self.world.fill_field(
+                FieldChannel::Toxins,
+                Fx::from_raw(self.config.toxins_uniform_raw),
+            );
+        }
         self.world.fill_field(
-            FieldChannel::Toxins,
-            Fx::from_raw(self.config.toxins_uniform_raw),
+            FieldChannel::Oxygen,
+            Fx::from_raw(self.config.abiotic.oxygen_uniform_raw),
         );
         self.world.fill_field(
-            FieldChannel::Temperature,
-            Fx::from_raw(self.config.temperature_uniform_raw),
+            FieldChannel::CarbonDioxide,
+            Fx::from_raw(self.config.abiotic.carbon_dioxide_uniform_raw),
         );
+        if let Some(cycle) = self.config.abiotic.temperature_cycle {
+            self.world.fill_field(
+                FieldChannel::Temperature,
+                Fx::from_raw(cycle.level_raw_at(Tick::ZERO)),
+            );
+        } else if let Some(patches) = self.config.abiotic.temperature_patches {
+            let centers = crate::config::temperature_patch_centers(&patches, width, height);
+            apply_field_patches(
+                &mut self.world,
+                FieldChannel::Temperature,
+                width,
+                height,
+                &centers,
+                patches.radius,
+                patches.inside_raw,
+                patches.outside_raw,
+            );
+        } else {
+            self.world.fill_field(
+                FieldChannel::Temperature,
+                Fx::from_raw(self.config.temperature_uniform_raw),
+            );
+        }
         let total_fields = width as usize * height as usize;
         self.organic_fuel = vec![self.config.initial_fuel_raw_per_cell; total_fields];
         self.organic_detritus = vec![self.config.initial_detritus_raw_per_cell; total_fields];
@@ -289,12 +418,44 @@ impl Simulation {
     }
 
     pub(crate) fn insert_body_sorted(&mut self, body: PhysicsBody) {
+        // Sorted by stable `CellId`; append fast path covers increasing ids.
         match self.bodies.last() {
             Some(last) if last.id < body.id => self.bodies.push(body),
             None => self.bodies.push(body),
             _ => {
                 let index = self.bodies.partition_point(|b| b.id < body.id);
                 self.bodies.insert(index, body);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_field_patches(
+    world: &mut World,
+    channel: FieldChannel,
+    width: u32,
+    height: u32,
+    centers: &[(u32, u32)],
+    radius: u32,
+    inside_raw: i32,
+    outside_raw: i32,
+) {
+    world.fill_field(channel, Fx::from_raw(outside_raw));
+    let radius_sq = i64::from(radius) * i64::from(radius);
+    for &(cx, cy) in centers {
+        let r = i64::from(radius);
+        let y_start = i64::from(cy).saturating_sub(r).max(0) as u32;
+        let y_end = (i64::from(cy) + r).min(i64::from(height) - 1);
+        let x_start = i64::from(cx).saturating_sub(r).max(0) as u32;
+        let x_end = (i64::from(cx) + r).min(i64::from(width) - 1);
+        for y in y_start..=y_end as u32 {
+            for x in x_start..=x_end as u32 {
+                let dx = i64::from(x) - i64::from(cx);
+                let dy = i64::from(y) - i64::from(cy);
+                if dx * dx + dy * dy <= radius_sq {
+                    world.set_field(channel, x, y, Fx::from_raw(inside_raw));
+                }
             }
         }
     }

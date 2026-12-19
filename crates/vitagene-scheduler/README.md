@@ -14,6 +14,12 @@
   `light_gradient: Option<LightGradient>`, `light_cycle: Option<LightCycle>`,
   `nutrients_uniform_raw`, `nutrient_patches: Option<NutrientPatchPattern>`,
   `toxins_uniform_raw`, `temperature_uniform_raw`,
+  `abiotic: AbioticConfig` (VIT-113: `decomposition_rate_q16`,
+  `oxygen_uniform_raw`, `carbon_dioxide_uniform_raw`,
+  `toxin_patches: Option<ToxinPatchPattern>`,
+  `temperature_patches: Option<TemperaturePatchPattern>`,
+  `temperature_cycle: Option<TemperatureCycle>`,
+  `temperature: TemperatureConfig`; все дефолты нейтральны),
   `initial_fuel_raw_per_cell`, `initial_detritus_raw_per_cell`, `chemistry:
   ChemistryConfig`, `cadence: CadenceConfig`, `cell: CellConfig`, `metabolism:
   MetabolismConfig`, `vm: VmConfig` (в `Default` `trace_capacity = 0` для
@@ -67,11 +73,14 @@
   `physics_hz` (60, обязан совпадать с `base_hz`), `evolution_hz` (30),
   `statistics_hz` (1).
 - `Simulation`:
-  - `new(config, &Genome)`, `from_asm(config, source)`,
-    `from_genome_bytes(config, bytes)` — создают состояние тика 0; стартовый
-    геном интернируется, основатели расставляются детерминированной решёткой
-    (`founder_positions`), в `ReplayLog` пишется запись `ScenarioChange` с
-    BLAKE3-дайджестом генезиса;
+  - `new(config, &Genome)`, `new_with_founders(config, &[Genome])`,
+    `new_with_founders_at(config, &[Genome], Option<&[Vec2]>)`, `from_asm(config,
+    source)`, `from_genome_bytes(config, bytes)` — создают состояние тика 0;
+    стартовые геномы интернируются, слоты циклически назначаются на решётку
+    `founder_positions` или на явные детерминированные позиции (нормализуются
+    границей мира и входят в digest генезиса v3), в `ReplayLog` пишется запись
+    `ScenarioChange` с BLAKE3-дайджестом генезиса (включает все геномы ростера
+    по порядку; `Simulation::genesis_digest()/genesis_digest_hex()`);
   - `step() -> Result<(), SimError>`, `run_ticks(n)`;
   - `spawn_cell_at(genome, pos)` — только на тике 0 до первых шагов (для
     сценариев/тестов; обновляет начальный аудит-леджер);
@@ -117,7 +126,7 @@ Metabolism & Signaling → Physics → Evolution → Commit/Statistics**.
 
 | Частота | Тики (60 Гц база) | Фазы |
 | --- | --- | --- |
-| 20 Гц | 3, 6, 9, … | `Chemistry::step` (диффузия/распад, проверка `StepReport::is_conserved`) |
+| 20 Гц | 3, 6, 9, … | `Chemistry::step` (диффузия/распад, проверка `StepReport::is_conserved`) + в ruleset 2 абиотическое разложение `D → N` вне клеточной очереди (ledger `decomposition_processed_raw`, потенциал `D→N` в `heat_raw`) |
 | 30 Гц | 2, 4, 6, … | восприятие, `GeneVm::run_tick`, разрешение non-metabolic намерений + mutual `ATTACH`, evolution |
 | 10 Гц | 6, 12, 18, … | `accumulate_light`, применение metabolic-намерений |
 | 60 Гц | каждый | физика `step_physics_with_flow` (flow-поле по умолчанию 0) |

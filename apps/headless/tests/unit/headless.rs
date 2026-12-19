@@ -2,7 +2,7 @@ use super::*;
 
 use crate::cli::{CliArgs, CompareHashFormat, parse_args};
 use crate::run::run;
-use crate::scenario::{ScenarioFile, apply_scenario, bench_config};
+use crate::scenario::{ScenarioFile, apply_scenario, bench_config, validate_scenario};
 use vitagene_core::Tick;
 use vitagene_scheduler::lod::LodLevel;
 use vitagene_scheduler::{LightAxis, LightGradient, SimConfig};
@@ -203,6 +203,77 @@ fn scenario_json_applies_overrides_and_rejects_unknown_fields() {
     assert!(config.validate().is_err(), "gradient + cycle conflict");
     config.light_gradient = None;
     config.validate().unwrap();
+}
+
+#[test]
+fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
+    let text = r#"{
+            "schema_version": 2,
+            "name": "v2",
+            "founders": [
+                {"genome": "g0.asm", "count": 2},
+                {"genome": "g2.asm", "count": 1}
+            ],
+            "founder_positions_q16": [[65536, 131072], {"x_q16": 262144, "y_q16": 327680}, [393216, 458752]],
+            "toxin_patches": {"seed": 5, "count": 2, "radius": 3, "inside_q16": 65536, "outside_q16": 0},
+            "temperature_cycle": {"period_ticks": 24, "high_ticks": 12, "high_level_q16": 32768, "low_level_q16": -32768},
+            "oxygen_q16": 65536,
+            "carbon_dioxide_q16": 65536,
+            "decomposition_rate_q16": 512,
+            "temperature_response": {
+                "reference_q16": 0,
+                "safe_min_q16": -65536,
+                "safe_max_q16": 65536,
+                "reaction_min_factor_q16": 16384,
+                "maintenance_slope_q16": 32768,
+                "thermal_damage_per_span_raw": 256
+            }
+        }"#;
+    let scenario: ScenarioFile = serde_json::from_str(text).unwrap();
+    validate_scenario(&scenario).unwrap();
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &scenario);
+    config.validate().unwrap();
+    assert_eq!(config.initial_cells, 3);
+    assert_eq!(config.abiotic.decomposition_rate_q16.raw(), 512);
+    assert_eq!(config.abiotic.oxygen_uniform_raw, 65_536);
+    assert_eq!(config.abiotic.carbon_dioxide_uniform_raw, 65_536);
+    assert_eq!(config.abiotic.toxin_patches.unwrap().count, 2);
+    assert_eq!(config.abiotic.temperature_cycle.unwrap().high_ticks, 12);
+    assert_eq!(config.abiotic.temperature.reaction_min_factor_raw, 16_384);
+    assert_eq!(config.abiotic.temperature.thermal_damage_per_span_raw, 256);
+    let positions = scenario.founder_positions_q16.as_ref().unwrap();
+    assert_eq!(positions.len(), 3);
+
+    // v1 scenario JSON without schema_version remains accepted and unchanged.
+    let v1: ScenarioFile = serde_json::from_str(
+        r#"{"name":"v1","genome":"g0.asm","seed":9,"initial_cells":2,"light_q16":0}"#,
+    )
+    .unwrap();
+    validate_scenario(&v1).unwrap();
+    let mut v1_config = SimConfig::default();
+    apply_scenario(&mut v1_config, &v1);
+    v1_config.validate().unwrap();
+    assert_eq!(v1_config.seed, 9);
+    assert_eq!(v1_config.initial_cells, 2);
+
+    // Bad schema versions and conflicting patterns are rejected.
+    let mut bad = scenario.clone();
+    bad.schema_version = Some(3);
+    assert!(validate_scenario(&bad).is_err());
+    let conflict: ScenarioFile = serde_json::from_str(
+        r#"{
+            "schema_version": 2,
+            "founders": [{"genome": "g0.asm", "count": 1}],
+            "temperature_cycle": {"period_ticks": 12, "high_ticks": 6, "high_level_q16": 1, "low_level_q16": 0},
+            "temperature_patches": {"count": 1, "radius": 1, "inside_q16": 1, "outside_q16": 0}
+        }"#,
+    )
+    .unwrap();
+    let mut conflict_config = SimConfig::default();
+    apply_scenario(&mut conflict_config, &conflict);
+    assert!(conflict_config.validate().is_err());
+    assert!(serde_json::from_str::<ScenarioFile>(r#"{"schema_version":2,"bogus":1}"#).is_err());
 }
 
 #[test]

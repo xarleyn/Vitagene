@@ -360,6 +360,92 @@ fn surface_config_and_scheduler_surface_extensions_roundtrip_canonically() {
 }
 
 #[test]
+fn abiotic_config_and_scheduler_extensions_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    assert!(snapshot.world_config.abiotic.is_none());
+    assert!(snapshot.scheduler.abiotic.is_none());
+    let base_config_payload = snapshot.world_config.encode_payload().unwrap();
+    let base_scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    snapshot.world_config.abiotic = Some(AbioticConfigV2 {
+        decomposition_rate_raw: 512,
+        oxygen_uniform_raw: 65_536,
+        carbon_dioxide_uniform_raw: 32_768,
+        toxin_patches: Some(FieldPatchPatternV2 {
+            seed: 7,
+            count: 2,
+            radius: 3,
+            inside_raw: 65_536,
+            outside_raw: 0,
+        }),
+        temperature_patches: None,
+        temperature_cycle: Some(TemperatureCycleV2 {
+            period_ticks: 24,
+            high_ticks: 12,
+            high_level_raw: 32_768,
+            low_level_raw: -32_768,
+        }),
+        temperature_reference_raw: 0,
+        temperature_safe_min_raw: -65_536,
+        temperature_safe_max_raw: 65_536,
+        temperature_reaction_min_factor_raw: 32_768,
+        temperature_maintenance_slope_raw: 32_768,
+        temperature_damage_per_span_raw: 512,
+    });
+    snapshot.scheduler.abiotic = Some(SchedulerAbioticV2 {
+        decomposition_processed_raw: 1_048_576,
+        thermal_damage_raw: 4_096,
+        metabolic_temperature_deferred: 3,
+    });
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored, snapshot);
+    assert_eq!(restored.state_hash().unwrap(), manifest.state_hash);
+
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(
+        &config_payload[..base_config_payload.len()],
+        &base_config_payload[..]
+    );
+    assert_eq!(config_payload[base_config_payload.len()], 5);
+    let decoded = WorldConfigV2::decode_payload(&config_payload).unwrap();
+    assert_eq!(decoded.abiotic, snapshot.world_config.abiotic);
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        &scheduler_payload[..base_scheduler_payload.len()],
+        &base_scheduler_payload[..]
+    );
+    assert_eq!(scheduler_payload[base_scheduler_payload.len()], 4);
+    let decoded_scheduler = SchedulerStateV2::decode_payload(&scheduler_payload).unwrap();
+    assert_eq!(decoded_scheduler.abiotic, snapshot.scheduler.abiotic);
+
+    let mut bad_config = snapshot.world_config.clone();
+    if let Some(abiotic) = &mut bad_config.abiotic {
+        abiotic.decomposition_rate_raw = 65_537;
+    }
+    assert!(bad_config.encode_payload().is_err());
+    let mut bad_scheduler = snapshot.scheduler.clone();
+    if let Some(abiotic) = &mut bad_scheduler.abiotic {
+        abiotic.decomposition_processed_raw = -1;
+    }
+    assert!(bad_scheduler.encode_payload().is_err());
+}
+
+#[test]
 fn transmission_config_and_scheduler_extensions_roundtrip_canonically() {
     let mut snapshot = WorldSnapshotV2::fixture_v2();
     assert!(snapshot.world_config.transmission.is_none());

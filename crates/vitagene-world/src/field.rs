@@ -11,24 +11,31 @@ use vitagene_core::{Fx, Vec2};
 use vitagene_signaling::MAX_SIGNAL_CHANNELS;
 
 /// Number of matter channels audited for conservation in v1.
-pub const MATTER_CHANNEL_COUNT: usize = 4;
+///
+/// The v1 ADR-0009 matter registry contains only field-backed `Nutrients` (N)
+/// and `Toxins` (X). `Oxygen` and `CarbonDioxide` are reserved environmental
+/// gas state channels without v1 matter potentials or reactions and are
+/// therefore excluded from the v1 matter audit (ADR-0009 amendment, VIT-113).
+pub const MATTER_CHANNEL_COUNT: usize = 2;
 
 /// Number of non-matter channels excluded from the v1 matter audit.
-pub const NON_MATTER_CHANNEL_COUNT: usize = 3;
+pub const NON_MATTER_CHANNEL_COUNT: usize = 5;
 
 /// Enumerated scalar environment channels.
 ///
 /// Additional channels can be added in later versions; storage arrays are
 /// indexed by [`FieldChannel::index`] and have length [`FieldChannel::COUNT`].
 ///
-/// For the v1 matter audit (ADR-0009) the channels are partitioned into:
+/// For the v1 matter audit (ADR-0009 and its VIT-113 amendment) the channels
+/// are partitioned into:
 ///
-/// * **Matter**: [`FieldChannel::Nutrients`] (N), [`FieldChannel::Toxins`] (X),
-///   [`FieldChannel::Oxygen`] (O2), and [`FieldChannel::CarbonDioxide`] (CO2).
-///   These are the scalar field pools that enter the conserved matter balance.
-///   Food and biomass are cell pools, not field channels.
+/// * **Matter**: [`FieldChannel::Nutrients`] (N) and [`FieldChannel::Toxins`]
+///   (X). These are the scalar field pools that enter the conserved v1 matter
+///   balance. Food and biomass are cell pools, not field channels.
 /// * **Non-matter**: [`FieldChannel::Light`] is external energy, not mass;
 ///   [`FieldChannel::Temperature`] is a physical state of the medium;
+///   [`FieldChannel::Oxygen`] (O2) and [`FieldChannel::CarbonDioxide`] (CO2)
+///   are reserved gas-state channels excluded from the v1 matter registry;
 ///   [`FieldChannel::Signal`] is an information carrier excluded from the
 ///   conserved matter audit by v1 policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,35 +65,27 @@ impl FieldChannel {
     pub const COUNT: usize = 7;
 
     /// Matter channels audited for conservation in v1, in stable index order.
-    pub const MATTER_CHANNELS: [FieldChannel; MATTER_CHANNEL_COUNT] = [
-        FieldChannel::Nutrients,
-        FieldChannel::Toxins,
-        FieldChannel::Oxygen,
-        FieldChannel::CarbonDioxide,
-    ];
+    pub const MATTER_CHANNELS: [FieldChannel; MATTER_CHANNEL_COUNT] =
+        [FieldChannel::Nutrients, FieldChannel::Toxins];
 
     /// Non-matter channels excluded from the v1 matter audit, in stable index
     /// order.
     pub const NON_MATTER_CHANNELS: [FieldChannel; NON_MATTER_CHANNEL_COUNT] = [
         FieldChannel::Light,
         FieldChannel::Temperature,
+        FieldChannel::Oxygen,
+        FieldChannel::CarbonDioxide,
         FieldChannel::Signal,
     ];
 
     /// Returns `true` when the channel is a conserved matter pool in v1.
     ///
-    /// Matter channels are `Nutrients`, `Toxins`, `Oxygen`, and
-    /// `CarbonDioxide`. `Light` (external energy), `Temperature` (physical
-    /// state), and `Signal` (information carrier, excluded by v1 policy) are
-    /// not matter channels.
+    /// Matter channels are `Nutrients` and `Toxins`. `Light` (external energy),
+    /// `Temperature` (physical state), `Oxygen` / `CarbonDioxide` (reserved
+    /// gas-state channels excluded from the v1 matter registry), and `Signal`
+    /// (information carrier, excluded by v1 policy) are not matter channels.
     pub const fn is_matter(self) -> bool {
-        matches!(
-            self,
-            FieldChannel::Nutrients
-                | FieldChannel::Toxins
-                | FieldChannel::Oxygen
-                | FieldChannel::CarbonDioxide
-        )
+        matches!(self, FieldChannel::Nutrients | FieldChannel::Toxins)
     }
 
     /// Returns `true` when the channel is excluded from the v1 matter audit.
@@ -733,8 +732,8 @@ impl FieldStorage {
     /// Exact sum of the current buffers of all matter channels
     /// ([`FieldChannel::MATTER_CHANNELS`]) in raw Q16.16 units.
     ///
-    /// Non-matter channels (`Light`, `Temperature`, `Signal`) are excluded per
-    /// ADR-0009.
+    /// Non-matter channels (`Light`, `Temperature`, `Oxygen`, `CarbonDioxide`,
+    /// `Signal`) are excluded per ADR-0009 as amended by VIT-113.
     pub fn total_raw_matter(&self) -> i64 {
         FieldChannel::MATTER_CHANNELS
             .iter()

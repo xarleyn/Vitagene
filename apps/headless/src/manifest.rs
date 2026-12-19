@@ -27,6 +27,8 @@ pub struct ManifestMeta<'a> {
     pub scenario_path: Option<&'a str>,
     /// Scenario description, if provided.
     pub description: Option<&'a str>,
+    /// Scenario JSON schema version (1 when omitted/default).
+    pub scenario_schema_version: u32,
     /// Planned seed series from scenario metadata (possibly empty).
     pub seeds_planned: &'a [u64],
     /// Requested number of ticks to simulate (after CLI overrides).
@@ -35,6 +37,8 @@ pub struct ManifestMeta<'a> {
     pub summary_every: u64,
     /// Ordered tick-zero roster, including extinct founders and repeated slots.
     pub founders: Vec<GenomeRefInfo>,
+    /// Tick-zero founder positions in CellId order (raw Q16.16 world units).
+    pub founder_positions: &'a [vitagene_core::Vec2],
 }
 
 /// Full deterministic run manifest plus optional runtime block.
@@ -66,6 +70,9 @@ pub struct RunManifest {
     pub replay: ReplayInfo,
     /// Canonical BLAKE3-256 state hash (hex).
     pub state_hash: String,
+    /// Canonical BLAKE3-256 genesis roster digest (hex); covers every founder
+    /// genome in order plus explicit positions/abiotic config when present.
+    pub genesis_digest: String,
     /// Non-deterministic runtime information (omitted with `--no-timing`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RuntimeInfo>,
@@ -100,6 +107,8 @@ pub struct EngineInfo {
 pub struct ScenarioInfo {
     /// Scenario name.
     pub name: String,
+    /// Scenario JSON schema version (`1` when the field is omitted).
+    pub schema_version: u32,
     /// Scenario JSON path as passed on the CLI (never includes runtime time).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -145,6 +154,10 @@ pub struct WorldInfo {
     pub initial_fuel_raw_per_cell: i64,
     /// Initial local organic detritus per field cell (raw Q16.16 q).
     pub initial_detritus_raw_per_cell: i64,
+    /// Tick-zero founder positions in roster/CellId order (raw Q16.16).
+    pub founder_positions_q16: Vec<FounderPositionInfo>,
+    /// VIT-113 abiotic configuration summary.
+    pub abiotic: AbioticInfo,
     /// Chemistry diffusion/decay/advection summary.
     pub chemistry: ChemistryInfo,
     /// Subsystem cadences in Hz.
@@ -215,6 +228,58 @@ pub struct NutrientPatchInfo {
     pub inside_q16: i32,
     /// Background level (raw Q16.16 q).
     pub outside_q16: i32,
+}
+
+/// Founder initial position (raw Q16.16 world units).
+#[derive(Debug, Clone, Serialize)]
+pub struct FounderPositionInfo {
+    pub x_q16: i32,
+    pub y_q16: i32,
+}
+
+/// Generic deterministic patch summary for toxin/temperature fields.
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldPatchInfo {
+    pub seed: u64,
+    pub count: u32,
+    pub radius: u32,
+    pub inside_q16: i32,
+    pub outside_q16: i32,
+}
+
+/// Periodic temperature cycle summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct TemperatureCycleInfo {
+    pub period_ticks: u64,
+    pub high_ticks: u64,
+    pub high_level_q16: i32,
+    pub low_level_q16: i32,
+}
+
+/// Temperature-response configuration summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct TemperatureConfigInfo {
+    pub reference_q16: i32,
+    pub safe_min_q16: i32,
+    pub safe_max_q16: i32,
+    pub reaction_min_factor_q16: i32,
+    pub maintenance_slope_q16: i32,
+    pub thermal_damage_per_span_raw: i32,
+}
+
+/// VIT-113 abiotic environment summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct AbioticInfo {
+    pub decomposition_rate_q16: i32,
+    pub oxygen_q16: i32,
+    pub carbon_dioxide_q16: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toxin_patches: Option<FieldPatchInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_patches: Option<FieldPatchInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_cycle: Option<TemperatureCycleInfo>,
+    pub temperature: TemperatureConfigInfo,
 }
 
 /// Chemistry diffusion/decay/advection summary in `FieldChannel::ALL` order.
@@ -526,6 +591,7 @@ pub fn build_run_manifest(
         },
         scenario: ScenarioInfo {
             name: meta.scenario_name.to_owned(),
+            schema_version: meta.scenario_schema_version,
             path: meta.scenario_path.map(str::to_owned),
             description: meta.description.map(str::to_owned),
             seeds_planned: meta.seeds_planned.to_vec(),
@@ -533,7 +599,7 @@ pub fn build_run_manifest(
         },
         seed: config.seed,
         ticks: meta.ticks,
-        world: world_info(config),
+        world: world_info(config, meta.founder_positions),
         genomes: meta.founders.clone(),
         final_summary: final_summary_info(&summary),
         audit: audit_info(&audit),
@@ -552,11 +618,12 @@ pub fn build_run_manifest(
             last_tick: replay.last_tick.map(|tick| tick.get()),
         },
         state_hash: sim.state_hash_hex(),
+        genesis_digest: sim.genesis_digest_hex(),
         runtime,
     }
 }
 
-fn world_info(config: &SimConfig) -> WorldInfo {
+fn world_info(config: &SimConfig, founder_positions: &[vitagene_core::Vec2]) -> WorldInfo {
     WorldInfo {
         width_cells: config.world.width_cells,
         height_cells: config.world.height_cells,
@@ -600,6 +667,49 @@ fn world_info(config: &SimConfig) -> WorldInfo {
         temperature_q16: config.temperature_uniform_raw,
         initial_fuel_raw_per_cell: config.initial_fuel_raw_per_cell,
         initial_detritus_raw_per_cell: config.initial_detritus_raw_per_cell,
+        founder_positions_q16: founder_positions
+            .iter()
+            .map(|position| FounderPositionInfo {
+                x_q16: position.x.raw(),
+                y_q16: position.y.raw(),
+            })
+            .collect(),
+        abiotic: AbioticInfo {
+            decomposition_rate_q16: config.abiotic.decomposition_rate_q16.raw(),
+            oxygen_q16: config.abiotic.oxygen_uniform_raw,
+            carbon_dioxide_q16: config.abiotic.carbon_dioxide_uniform_raw,
+            toxin_patches: config.abiotic.toxin_patches.map(|p| FieldPatchInfo {
+                seed: p.seed,
+                count: p.count,
+                radius: p.radius,
+                inside_q16: p.inside_raw,
+                outside_q16: p.outside_raw,
+            }),
+            temperature_patches: config.abiotic.temperature_patches.map(|p| FieldPatchInfo {
+                seed: p.seed,
+                count: p.count,
+                radius: p.radius,
+                inside_q16: p.inside_raw,
+                outside_q16: p.outside_raw,
+            }),
+            temperature_cycle: config
+                .abiotic
+                .temperature_cycle
+                .map(|c| TemperatureCycleInfo {
+                    period_ticks: c.period_ticks,
+                    high_ticks: c.high_ticks,
+                    high_level_q16: c.high_level_raw,
+                    low_level_q16: c.low_level_raw,
+                }),
+            temperature: TemperatureConfigInfo {
+                reference_q16: config.abiotic.temperature.reference_raw,
+                safe_min_q16: config.abiotic.temperature.safe_min_raw,
+                safe_max_q16: config.abiotic.temperature.safe_max_raw,
+                reaction_min_factor_q16: config.abiotic.temperature.reaction_min_factor_raw,
+                maintenance_slope_q16: config.abiotic.temperature.maintenance_slope_raw,
+                thermal_damage_per_span_raw: config.abiotic.temperature.thermal_damage_per_span_raw,
+            },
+        },
         chemistry: ChemistryInfo {
             diffusion_rates_q16: FieldChannel::ALL
                 .iter()

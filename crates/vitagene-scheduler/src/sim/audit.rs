@@ -303,6 +303,30 @@ impl Simulation {
         &self.replay
     }
 
+    /// Canonical BLAKE3-256 digest of the genesis roster record
+    /// (`ExternalInputKind::ScenarioChange` at sequence zero).
+    pub fn genesis_digest(&self) -> [u8; 32] {
+        match self.replay.record_at(0) {
+            Some(record) if record.payload.len() == 32 => {
+                let mut out = [0u8; 32];
+                out.copy_from_slice(&record.payload);
+                out
+            }
+            Some(record) => *blake3::hash(&record.payload).as_bytes(),
+            None => *blake3::hash(b"").as_bytes(),
+        }
+    }
+
+    /// Lowercase hex encoding of [`Simulation::genesis_digest`].
+    pub fn genesis_digest_hex(&self) -> String {
+        let mut out = String::with_capacity(64);
+        use std::fmt::Write as _;
+        for byte in self.genesis_digest() {
+            let _ = write!(out, "{byte:02x}");
+        }
+        out
+    }
+
     /// Per-cell GeneVM architectural state at the last VM tick, if live.
     pub fn vm_state(&self, id: CellId) -> Option<&VmState> {
         self.vm_states.get(&id)

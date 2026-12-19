@@ -5,17 +5,25 @@
 `--ticks`, `--cells`, `--width`, `--height`, `--max-cells`, `--genome`,
 `--summary-every`) перекрывают поля сценария.
 
-## Формат JSON (v1, вертикальный срез)
+## Формат JSON (v1 и v2)
 
 Все поля необязательны; неизвестные поля отклоняются (`deny_unknown_fields`).
-Числа — целые/raw Q16.16 (никаких float в конфиге):
+Числа — целые/raw Q16.16 (никаких float в конфиге). `schema_version`:
+`1` (по умолчанию при отсутствии поля) или `2`; старые файлы v1 и
+`founder_roster`/`ruleset_version` (VIT-121) остаются совместимыми. В v2
+добавлены смешанные основатели и абиотические поля.
 
 | Поле | Тип | Смысл |
 | --- | --- | --- |
+| `schema_version` | u32? | `1` или `2`; отсутствие = v1-совместимый файл |
 | `name` | string | имя сценария для вывода |
 | `description` | string | необязательное описание (метаданные, в `SimConfig` не входят) |
 | `seeds_planned` | array u64 | необязательный список планируемых seed серии (метаданные для Run Manifest) |
-| `genome` | string | путь к `.asm`; относительный — от каталога файла сценария |
+| `ruleset_version` | u32? | `1` = Legacy (инертные поля/прежние golden), `2` = Ecology (дефолт) |
+| `founders` | array object? | **v2**: упорядоченный список `{genome, count?}`; `count` (>=1, по умолчанию 1) задаёт число слотов-основателей; сумма слотов = `initial_cells` (если `initial_cells` не задан — выводится из суммы); повторы меняют только численность, не поведение |
+| `founder_positions_q16` | array? | **v2**: явные детерминированные позиции в порядке слотов (`{x_q16, y_q16}` или `[x_q16, y_q16]`); длина = числу слотов; нормируются границей мира и входят в genesis digest/манифест |
+| `founder_layout` | string? | **v2**: `lattice` (по умолчанию без явных позиций) или `explicit` (требует `founders` + `founder_positions_q16`) |
+| `genome` | string | путь к `.asm`; относительный — от каталога файла сценария (v1-совместимо; взаимоисключим с `founder_roster`/`founders`) |
 | `seed` | u64 | мастер-seed RNG |
 | `ticks` | u64 | число базовых тиков (60 Гц) |
 | `initial_cells` | u32 | стартовые клетки (детерминированная решётка) |
@@ -31,17 +39,50 @@
 | `nutrients_q16` | i32 | равномерные нутриенты поля `Nutrients` (Q16.16 `q` на поле-ячейку; 65536 = 1q) |
 | `nutrient_patches` | object | детерминированные пятна `{seed?, count, radius, inside_q16, outside_q16}`; центры — `Pcg32(seed, NUTRIENT_PATCH_STREAM)`, `x=next_bounded_u32(width)`, `y=next_bounded_u32(height)`; диск `dx²+dy² <= radius²` в поле-ячейках без заворачивания; `seed` по умолчанию = `seed` сценария; переопределяет равномерное поле нутриентов |
 | `toxins_q16` | i32 | равномерные токсины поля `Toxins` (Q16.16 `q` на поле-ячейку) |
+| `toxin_patches` | object? | **v2**: пятна токсинов `{seed?, count, radius, inside_q16, outside_q16}`; PCG-поток `TOXIN_PATCH_STREAM`, переопределяет `toxins_q16` |
 | `temperature_q16` | i32 | равномерная температура (вне материального аудита) |
+| `temperature_patches` | object? | **v2**: пятна температуры `{seed?, count, radius, inside_q16, outside_q16}` (значения могут быть отрицательными); поток `TEMPERATURE_PATCH_STREAM`; взаимоисключимо с `temperature_cycle` |
+| `temperature_cycle` | object? | **v2**: цикл `{period_ticks, high_ticks, high_level_q16, low_level_q16}`; фаза `tick % period_ticks < high_ticks`; поле `Temperature` переустанавливается каждый базовый тик; взаимоисключимо с `temperature_patches` |
+| `oxygen_q16`, `carbon_dioxide_q16` | i32? | **v2**: статические начальные значения полей O2/CO2 (Q16.16 `q`); по политике VIT-113 — нематериальные каналы v1, доступны сенсорам, но не входят в материальный аудит |
+| `decomposition_rate_q16` | i32? | **v2**: доля локального детрита `D`, разлагаемая в `N` за environment-шаг (Q16.16 `[0,1]`); `0` по умолчанию выключает процесс; в ruleset 2 ledger закрыт |
+| `temperature_response` | object? | **v2**: переопределения `{reference_q16?, safe_min_q16?, safe_max_q16?, reaction_min_factor_q16?, maintenance_slope_q16?, thermal_damage_per_span_raw?}` (дефолты нейтральны при `temperature = 0`) |
 | `initial_fuel_raw`, `initial_detritus_raw` | i64 | стартовые локальные `F`/`D` на поле-ячейку (raw Q16.16 `q`) |
 | `mutation_enabled` | bool | включить мутации при делении |
 | `mutation_rate_ppm` | u32 | вероятность мутации на деление, ppm (`0..=1_000_000`) |
 | `summary_every` | u64 | период печати summary в тиках (0 — только финал) |
 
-Химия полей в JSON-схеме v1 не переопределяется (используются значения
+Химия полей в JSON не переопределяется (используются значения
 `SimConfig::default`: диффузия света 1/16, нутриентов 1/8, токсинов 1/16,
 сигнала 1/4; распад сигнала 1/4; распад материальных каналов запрещён).
 Распад `Nutrients`/`Toxins` в `SimConfig::validate` отклоняется, чтобы
 материальный аудит закрывался точно.
+
+Импульсы во времени (изменения среды/инъекции во время прогона) сценарием не
+задаются: они идут только через журналируемые host v2/VIT-65/81 интервенции с
+`SelectionOrigin`. Манифест содержит все founder-геномы в порядке ростера,
+`genesis_digest`, `world.founder_positions_q16` и сводку `world.abiotic`;
+`replay.total_records = 1` у чистого сценарного прогона без вмешательств.
+
+### Сокращённые фикстуры S4–S8 (VIT-113, schema v2)
+
+Короткие воспроизводимые миры (32×32, 12–16 основателей, 180–600 тиков,
+`seeds_planned = 4000..4031 / ... / 8000..8031`) для проверки валидации и
+smoke-прогонов без скрытых дотаций; полные длинные серии — отдельный
+исследовательский прогон.
+
+| Файл | Смешанные основатели | Средовые поля |
+| --- | --- | --- |
+| `s4_predation_detritus.json` | G0×6 + G2×4 + G10×2, явные `founder_positions_q16` (12) | свет 1.0, N 24q, `decomposition_rate_q16=512`, O2/CO2 1q |
+| `s5_parasitism_transfer.json` | G0×8 + G13×4 | свет 1.0, N 24q, `decomposition_rate_q16=512` |
+| `s6_mutualism_crossfeeding.json` | G0×8 + G8×4 | свет 1.0, N 24q, `decomposition_rate_q16=1024` |
+| `s7_toxin_inhibition.json` | G0×8 + G5×4 | `toxin_patches` 3 пятна r=3 (1q внутри), свет 1.0 |
+| `s8_seasonal_closed_cycle.json` | G0×8 + G2×4 + G8×4 | `light_cycle` 600 (480/120) + `temperature_cycle` 600 (±0.5), N 24q, `decomposition_rate_q16=1024` |
+
+```sh
+for f in s4_predation_detritus s5_parasitism_transfer s6_mutualism_crossfeeding s7_toxin_inhibition s8_seasonal_closed_cycle; do
+  cargo run -q -p vitagene-headless -- --scenario "scenarios/$f.json" --summary-every 0
+done
+```
 
 ## Сценарии
 
@@ -162,7 +203,10 @@ cargo build --release -p vitagene-headless
 Полные сценарии S1–S3 на 512×512 и 36000 тиков требуют release-прогона и
 отдельного бенчмарка; unit/интеграционные тесты используют короткие тики и
 (для S1–S3) CLI-перекрытия `--width/--height/--cells/--ticks`. Смешанные
-популяции G0+G1 в одном мире, день/ночь с динамическим источником света,
-сезоны, источники/стоки, токсичные зоны, острова для видообразования и
-`ruleset_hash` появятся вместе с персистентностью и эволюционными
-сценариями. См. [docs/03-world-chemistry-metabolism.md](../docs/03-world-chemistry-metabolism.md).
+популяции (`founders` v2), явные позиции, токсичные/температурные пятна,
+температурный цикл, абиотическое разложение и политика O2/CO2 реализованы в
+VIT-113; длинные серии S4–S8, источники/стоки и импульсы через host v2,
+острова для видообразования и полный `ruleset_hash`-отчёт остаются
+следующими шагами. См.
+[docs/03-world-chemistry-metabolism.md](../docs/03-world-chemistry-metabolism.md)
+и [docs/adr/0009-economy-v1.md](../docs/adr/0009-economy-v1.md).

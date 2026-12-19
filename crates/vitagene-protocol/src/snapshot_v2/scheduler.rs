@@ -675,6 +675,42 @@ impl SchedulerSurfaceV2 {
         Ok(value)
     }
 }
+/// Additive scheduler abiotic/ecology extension (VIT-113): exact cumulative
+/// decomposition/thermal ledgers not present in the frozen v1 counter block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerAbioticV2 {
+    pub decomposition_processed_raw: i64,
+    pub thermal_damage_raw: i64,
+    pub metabolic_temperature_deferred: u64,
+}
+
+impl SchedulerAbioticV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.decomposition_processed_raw < 0 || self.thermal_damage_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 abiotic cumulative ledgers must be non-negative".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i64(self.decomposition_processed_raw);
+        enc.write_i64(self.thermal_damage_raw);
+        enc.write_u64(self.metabolic_temperature_deferred);
+        Ok(())
+    }
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            decomposition_processed_raw: dec.read_i64()?,
+            thermal_damage_raw: dec.read_i64()?,
+            metabolic_temperature_deferred: dec.read_u64()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -699,6 +735,8 @@ pub struct SchedulerStateV2 {
     pub surface: Option<SchedulerSurfaceV2>,
     /// Optional additive transmission/junction extension; `None` omits it.
     pub transmission: Option<SchedulerTransmissionV2>,
+    /// Optional additive abiotic/ecology ledger extension; `None` omits it.
+    pub abiotic: Option<SchedulerAbioticV2>,
 }
 
 impl SchedulerStateV2 {
@@ -733,6 +771,9 @@ impl SchedulerStateV2 {
         }
         if let Some(transmission) = &self.transmission {
             transmission.validate()?;
+        }
+        if let Some(abiotic) = &self.abiotic {
+            abiotic.validate()?;
         }
         Ok(())
     }
@@ -793,41 +834,67 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        match (&self.combat, &self.surface, &self.transmission) {
-            (combat, surface, Some(transmission)) => {
-                enc.write_u8(3);
-                match combat {
-                    Some(combat) => {
-                        enc.write_u8(1);
-                        combat.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+        if let Some(abiotic) = &self.abiotic {
+            enc.write_u8(4);
+            match &self.combat {
+                Some(combat) => {
+                    enc.write_u8(1);
+                    combat.encode_into(&mut enc)?;
                 }
-                match surface {
-                    Some(surface) => {
-                        enc.write_u8(1);
-                        surface.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+                None => enc.write_u8(0),
+            }
+            match &self.surface {
+                Some(surface) => {
+                    enc.write_u8(1);
+                    surface.encode_into(&mut enc)?;
                 }
-                transmission.encode_into(&mut enc)?;
+                None => enc.write_u8(0),
             }
-            (Some(combat), None, None) => {
-                enc.write_u8(1);
-                combat.encode_into(&mut enc)?;
-            }
-            (combat, Some(surface), None) => {
-                enc.write_u8(2);
-                match combat {
-                    Some(combat) => {
-                        enc.write_u8(1);
-                        combat.encode_into(&mut enc)?;
-                    }
-                    None => enc.write_u8(0),
+            match &self.transmission {
+                Some(transmission) => {
+                    enc.write_u8(1);
+                    transmission.encode_into(&mut enc)?;
                 }
-                surface.encode_into(&mut enc)?;
+                None => enc.write_u8(0),
             }
-            (None, None, None) => {}
+            abiotic.encode_into(&mut enc)?;
+        } else {
+            match (&self.combat, &self.surface, &self.transmission) {
+                (combat, surface, Some(transmission)) => {
+                    enc.write_u8(3);
+                    match combat {
+                        Some(combat) => {
+                            enc.write_u8(1);
+                            combat.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    match surface {
+                        Some(surface) => {
+                            enc.write_u8(1);
+                            surface.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    transmission.encode_into(&mut enc)?;
+                }
+                (Some(combat), None, None) => {
+                    enc.write_u8(1);
+                    combat.encode_into(&mut enc)?;
+                }
+                (combat, Some(surface), None) => {
+                    enc.write_u8(2);
+                    match combat {
+                        Some(combat) => {
+                            enc.write_u8(1);
+                            combat.encode_into(&mut enc)?;
+                        }
+                        None => enc.write_u8(0),
+                    }
+                    surface.encode_into(&mut enc)?;
+                }
+                (None, None, None) => {}
+            }
         }
         Ok(enc.into_bytes())
     }
@@ -891,6 +958,7 @@ impl SchedulerStateV2 {
         let mut combat = None;
         let mut surface = None;
         let mut transmission = None;
+        let mut abiotic = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -933,6 +1001,28 @@ impl SchedulerStateV2 {
                     }
                     transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
                 }
+                4 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 4 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 scheduler extension version {other}"
@@ -959,6 +1049,7 @@ impl SchedulerStateV2 {
             combat,
             surface,
             transmission,
+            abiotic,
         };
         value.validate()?;
         Ok(value)

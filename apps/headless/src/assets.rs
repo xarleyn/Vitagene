@@ -140,6 +140,26 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
         relative_path: "scenarios/s3_periodic_stress.json",
         source: include_str!("../../../scenarios/s3_periodic_stress.json"),
     },
+    EmbeddedAsset {
+        relative_path: "scenarios/s4_predation_detritus.json",
+        source: include_str!("../../../scenarios/s4_predation_detritus.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s5_parasitism_transfer.json",
+        source: include_str!("../../../scenarios/s5_parasitism_transfer.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s6_mutualism_crossfeeding.json",
+        source: include_str!("../../../scenarios/s6_mutualism_crossfeeding.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s7_toxin_inhibition.json",
+        source: include_str!("../../../scenarios/s7_toxin_inhibition.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s8_seasonal_closed_cycle.json",
+        source: include_str!("../../../scenarios/s8_seasonal_closed_cycle.json"),
+    },
 ];
 
 /// Where a resolved asset came from.
