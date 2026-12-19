@@ -1,0 +1,795 @@
+
+use super::*;
+use crate::mutation::EdgeKind;
+use crate::stats::GenerationStats;
+use vitagene_core::Fx;
+
+fn founder(graph: &mut LineageGraph, id: u64, lineage: u64) {
+    graph
+        .add_founder(
+            GenomeId(id),
+            Tick(id),
+            CellId(100 + id),
+            LineageId(lineage),
+            Some([id as u8; 32]),
+        )
+        .expect("founder accepted");
+}
+
+fn mutate(graph: &mut LineageGraph, id: u64, parents: &[u64], kind: MutationKind, lineage: u64) {
+    let parents: Vec<GenomeId> = parents.iter().copied().map(GenomeId).collect();
+    graph
+        .add_mutation(
+            GenomeId(id),
+            &parents,
+            kind,
+            Tick(id * 10),
+            CellId(200 + id),
+            LineageId(lineage),
+            None,
+        )
+        .expect("mutation accepted");
+}
+
+#[test]
+fn hgt_only_edges_do_not_increase_birth_depth() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 10);
+    founder(&mut graph, 2, 20);
+    mutate(&mut graph, 3, &[1], MutationKind::Point, 10); // depth 1
+    mutate(&mut graph, 4, &[2], MutationKind::Insertion, 20); // depth 1
+    // Legacy/HGT-only path: both parents become horizontal edges, depth 0.
+    mutate(&mut graph, 5, &[4, 3], MutationKind::HorizontalTransfer, 10);
+    let record = graph.record(GenomeId(5)).expect("record 5 exists");
+    assert!(record.parent_genome_ids.is_empty());
+    assert_eq!(
+        record.edges,
+        vec![
+            LineageEdge::new(GenomeId(3), GenomeId(5), EdgeKind::HorizontalTransfer),
+            LineageEdge::new(GenomeId(4), GenomeId(5), EdgeKind::HorizontalTransfer),
+        ]
+    );
+    assert_eq!(record.birth_depth, 0);
+    assert_eq!(record.all_parent_ids(), vec![GenomeId(3), GenomeId(4)]);
+    assert_eq!(graph.parents(GenomeId(5)), Some(&[][..]));
+    assert_eq!(
+        graph.all_parents(GenomeId(5)),
+        vec![GenomeId(3), GenomeId(4)]
+    );
+    assert_eq!(graph.children(GenomeId(3)), vec![GenomeId(5)]);
+    assert!(graph.vertical_children(GenomeId(3)).is_empty());
+}
+
+#[test]
+fn hgt_transfer_augments_vertical_lineage_without_donor_depth() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    mutate(&mut graph, 2, &[1], MutationKind::Point, 1); // depth 1
+    mutate(&mut graph, 3, &[2], MutationKind::Point, 1); // depth 2
+    mutate(&mut graph, 4, &[3], MutationKind::Point, 1); // depth 3
+    founder(&mut graph, 10, 2);
+    mutate(&mut graph, 11, &[10], MutationKind::Point, 2); // depth 1
+    mutate(&mut graph, 12, &[11], MutationKind::Point, 2); // depth 2
+    // Donor depth is 2, recipient is 1 -> child depth must be 1 + 1 = 2.
+    graph
+        .add_hgt_transfer(
+            GenomeId(5),
+            GenomeId(2),
+            &[GenomeId(12)],
+            Tick(50),
+            CellId(5),
+            LineageId(1),
+            None,
+        )
+        .expect("hgt transfer accepted");
+    let record = graph.record(GenomeId(5)).expect("record 5");
+    assert_eq!(record.mutation_kind, MutationKind::HorizontalTransfer);
+    assert_eq!(record.parent_genome_ids, vec![GenomeId(2)]);
+    assert_eq!(record.birth_depth, 2);
+    assert_eq!(record.vertical_edges().len(), 1);
+    assert_eq!(record.hgt_edges().len(), 1);
+    assert_eq!(
+        record.hgt_edges()[0],
+        LineageEdge::new(GenomeId(12), GenomeId(5), EdgeKind::HorizontalTransfer)
+    );
+    // Donor is an all-descendant ancestor but not a vertical ancestor.
+    assert_eq!(
+        graph.vertical_descendants(GenomeId(10)),
+        vec![GenomeId(11), GenomeId(12)]
+    );
+    assert_eq!(
+        graph.descendants(GenomeId(10)),
+        vec![GenomeId(5), GenomeId(11), GenomeId(12)]
+    );
+    assert_eq!(
+        graph.vertical_descendants(GenomeId(1)),
+        vec![GenomeId(2), GenomeId(3), GenomeId(4), GenomeId(5)]
+    );
+    // HGT-only retrieval includes donor; vertical parents only recipient.
+    assert_eq!(
+        graph.all_parents(GenomeId(5)),
+        vec![GenomeId(2), GenomeId(12)]
+    );
+    assert_eq!(
+        graph.vertical_parents(GenomeId(5)),
+        Some(&[GenomeId(2)][..])
+    );
+}
+
+#[test]
+fn crossover_uses_max_vertical_parent_plus_one() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    mutate(&mut graph, 2, &[1], MutationKind::Point, 1); // depth 1
+    mutate(&mut graph, 3, &[1], MutationKind::Point, 1); // depth 1
+    mutate(&mut graph, 4, &[2], MutationKind::Point, 1); // depth 2
+    mutate(&mut graph, 5, &[3, 4], MutationKind::Crossover, 1); // max(1,2)+1 = 3
+    let record = graph.record(GenomeId(5)).expect("crossover record");
+    assert_eq!(record.birth_depth, 3);
+    assert_eq!(record.parent_genome_ids, vec![GenomeId(3), GenomeId(4)]);
+    assert_eq!(
+        record.edges,
+        vec![
+            LineageEdge::new(GenomeId(3), GenomeId(5), EdgeKind::Crossover),
+            LineageEdge::new(GenomeId(4), GenomeId(5), EdgeKind::Crossover),
+        ]
+    );
+    mutate(&mut graph, 6, &[2, 5], MutationKind::Regulatory, 1); // max(1,3)+1 = 4
+    assert_eq!(graph.depth_of(GenomeId(6)), Some(4));
+}
+
+#[test]
+fn explicit_edges_support_replication_crossover_and_user_injection() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    mutate(&mut graph, 2, &[1], MutationKind::Point, 1); // depth 1
+    // Replication edge is vertical and advances depth.
+    graph
+        .add_edge(
+            GenomeId(3),
+            &[LineageEdge::new(
+                GenomeId(2),
+                GenomeId(3),
+                EdgeKind::Replication,
+            )],
+            MutationKind::GenomeDuplication,
+            Tick(3),
+            CellId(3),
+            LineageId(1),
+            None,
+        )
+        .expect("replication edge accepted");
+    assert_eq!(graph.depth_of(GenomeId(3)), Some(2));
+    // User injection edge is non-vertical; no vertical parent -> depth 0.
+    graph
+        .add_edge(
+            GenomeId(4),
+            &[LineageEdge::new(
+                GenomeId(1),
+                GenomeId(4),
+                EdgeKind::UserInjection,
+            )],
+            MutationKind::Point,
+            Tick(4),
+            CellId(4),
+            LineageId(1),
+            None,
+        )
+        .expect("injection edge accepted");
+    let record = graph.record(GenomeId(4)).expect("record 4");
+    assert_eq!(record.birth_depth, 0);
+    assert_eq!(record.parent_genome_ids, Vec::<GenomeId>::new());
+    assert!(record.edges[0].kind.is_injection());
+    // Injection origin record has depth 0 and mutation kind UserInjection.
+    let injected = graph
+        .add_user_injection(
+            GenomeId(9),
+            Tick(9),
+            CellId(9),
+            LineageId(1),
+            Some([9u8; 32]),
+        )
+        .expect("injection accepted");
+    assert_eq!(injected.mutation_kind, MutationKind::UserInjection);
+    assert_eq!(injected.birth_depth, 0);
+    assert!(injected.edges.is_empty());
+}
+
+#[test]
+fn independent_occurrences_of_same_genome_are_distinguishable() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    let first = graph
+        .add_user_injection(GenomeId(7), Tick(1), CellId(1), LineageId(1), None)
+        .expect("first occurrence")
+        .event_id;
+    let second = graph
+        .add_user_injection(GenomeId(7), Tick(2), CellId(2), LineageId(2), None)
+        .expect("second occurrence")
+        .event_id;
+    assert_ne!(first, second);
+    assert_eq!(graph.len(), 3);
+    assert_eq!(graph.genome_count(), 2);
+    let occurrences = graph.records_for_genome(GenomeId(7));
+    assert_eq!(occurrences.len(), 2);
+    assert_eq!(occurrences[0].event_id, first);
+    assert_eq!(occurrences[1].event_id, second);
+    assert_eq!(graph.record_by_event(second).unwrap().cell_id, CellId(2));
+    assert_eq!(graph.record(GenomeId(7)).unwrap().event_id, first);
+
+    let exported = graph.export_records();
+    let imported = LineageGraph::import_records(exported.clone()).expect("import");
+    assert_eq!(imported, graph);
+    assert_eq!(imported.export_records(), exported);
+    assert_eq!(imported.record_by_event(second).unwrap().tick, Tick(2));
+}
+
+#[test]
+fn mutation_kinds_edges_and_fates_roundtrip_names() {
+    assert_eq!(MutationKind::ALL.len(), 15);
+    for kind in MutationKind::ALL {
+        assert_eq!(MutationKind::from_name(kind.as_str()), Some(kind));
+        assert_eq!(format!("{kind}"), kind.as_str());
+        assert_eq!(kind.name(), kind.as_str());
+    }
+    assert_eq!(MutationKind::DuplicationGene.as_str(), "duplication_gene");
+    assert_eq!(
+        MutationKind::HorizontalTransfer.as_str(),
+        "horizontal_transfer"
+    );
+    assert_eq!(MutationKind::UserInjection.as_str(), "user_injection");
+    assert!(MutationKind::Founder.is_origin());
+    assert!(MutationKind::Root.is_origin());
+    assert!(MutationKind::UserInjection.is_origin());
+    assert!(!MutationKind::Crossover.is_origin());
+    assert!(MutationKind::from_name("nope").is_none());
+    assert_eq!(EdgeKind::ALL.len(), 5);
+    for kind in EdgeKind::ALL {
+        assert_eq!(EdgeKind::from_name(kind.as_str()), Some(kind));
+        assert_eq!(kind.name(), kind.as_str());
+        assert_eq!(format!("{kind}"), kind.as_str());
+    }
+    assert!(EdgeKind::VerticalMutation.is_vertical());
+    assert!(EdgeKind::Replication.is_vertical());
+    assert!(EdgeKind::Crossover.is_vertical());
+    assert!(!EdgeKind::HorizontalTransfer.is_vertical());
+    assert!(!EdgeKind::UserInjection.is_vertical());
+    assert!(EdgeKind::HorizontalTransfer.is_hgt());
+    assert!(EdgeKind::UserInjection.is_injection());
+    assert_eq!(LineageId(7).to_string(), "7");
+    assert_eq!(LineageId::new(9).raw(), 9);
+    assert_eq!(LineageEventId::new(4).raw(), 4);
+    assert_eq!(LineageEventId(4).to_string(), "4");
+    assert_eq!(LineageFate::Extinct.as_str(), "extinct");
+    assert_eq!(LineageFate::from_name("fixed"), Some(LineageFate::Fixed));
+}
+
+#[test]
+fn rejects_unknown_duplicate_and_invalid_edges() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    assert_eq!(
+        graph.add_founder(GenomeId(1), Tick(0), CellId(0), LineageId(1), None),
+        Err(LineageError::DuplicateGenome(GenomeId(1)))
+    );
+    assert_eq!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[GenomeId(99)],
+            MutationKind::Point,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::UnknownParent(GenomeId(99)))
+    );
+    assert_eq!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[GenomeId(2)],
+            MutationKind::Point,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::SelfParent {
+            genome: GenomeId(2)
+        })
+    );
+    assert_eq!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[],
+            MutationKind::Point,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::MissingParents {
+            genome: GenomeId(2),
+            kind: MutationKind::Point
+        })
+    );
+    assert_eq!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[GenomeId(1), GenomeId(1)],
+            MutationKind::Crossover,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::DuplicateParent {
+            genome: GenomeId(2),
+            parent: GenomeId(1)
+        })
+    );
+    assert!(matches!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[GenomeId(1), GenomeId(1), GenomeId(1)],
+            MutationKind::Crossover,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::InvalidParentCount { count: 3, .. })
+    ));
+    assert!(matches!(
+        graph.add_mutation(
+            GenomeId(2),
+            &[GenomeId(1)],
+            MutationKind::Founder,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::OriginKindInMutation { .. })
+    ));
+    // Edge child mismatch rejected.
+    assert!(matches!(
+        graph.add_edge(
+            GenomeId(2),
+            &[LineageEdge::new(
+                GenomeId(1),
+                GenomeId(3),
+                EdgeKind::VerticalMutation
+            )],
+            MutationKind::Point,
+            Tick(1),
+            CellId(2),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::InvalidEdgeChild {
+            genome: GenomeId(2),
+            child: GenomeId(3)
+        })
+    ));
+    // Too many HGT edges rejected.
+    assert!(matches!(
+        graph.add_edge(
+            GenomeId(99),
+            &[
+                LineageEdge::new(GenomeId(1), GenomeId(99), EdgeKind::HorizontalTransfer),
+                LineageEdge::new(GenomeId(2), GenomeId(99), EdgeKind::HorizontalTransfer),
+                LineageEdge::new(GenomeId(3), GenomeId(99), EdgeKind::HorizontalTransfer),
+            ],
+            MutationKind::HorizontalTransfer,
+            Tick(1),
+            CellId(99),
+            LineageId(1),
+            None
+        ),
+        Err(LineageError::TooManyNonVerticalEdges { count: 3, .. })
+    ));
+    // Explicit duplicate event id rejected.
+    graph
+        .add_event(
+            LineageEventId(50),
+            GenomeId(3),
+            &[LineageEdge::new(
+                GenomeId(1),
+                GenomeId(3),
+                EdgeKind::VerticalMutation,
+            )],
+            MutationKind::Point,
+            Tick(1),
+            CellId(3),
+            LineageId(1),
+            None,
+        )
+        .expect("event accepted");
+    assert_eq!(
+        graph.add_event(
+            LineageEventId(50),
+            GenomeId(4),
+            &[LineageEdge::new(
+                GenomeId(1),
+                GenomeId(4),
+                EdgeKind::VerticalMutation,
+            )],
+            MutationKind::Point,
+            Tick(2),
+            CellId(4),
+            LineageId(1),
+            None,
+        ),
+        Err(LineageError::DuplicateEvent(LineageEventId(50)))
+    );
+    assert!(graph.record(GenomeId(2)).is_none());
+}
+
+#[test]
+fn descendants_children_lineage_queries_and_fates() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 10, 1);
+    founder(&mut graph, 20, 2);
+    mutate(&mut graph, 5, &[10], MutationKind::Point, 1);
+    mutate(
+        &mut graph,
+        7,
+        &[10, 20],
+        MutationKind::HorizontalTransfer,
+        1,
+    );
+    mutate(&mut graph, 30, &[5], MutationKind::Deletion, 1);
+    mutate(&mut graph, 40, &[7], MutationKind::Inversion, 1);
+
+    assert_eq!(graph.children(GenomeId(10)), vec![GenomeId(5), GenomeId(7)]);
+    assert_eq!(graph.vertical_children(GenomeId(10)), vec![GenomeId(5)]);
+    assert_eq!(
+        graph.descendants(GenomeId(10)),
+        vec![GenomeId(5), GenomeId(7), GenomeId(30), GenomeId(40)]
+    );
+    assert_eq!(
+        graph.vertical_descendants(GenomeId(10)),
+        vec![GenomeId(5), GenomeId(30)]
+    );
+    assert_eq!(
+        graph.vertical_descendants(GenomeId(20)),
+        Vec::<GenomeId>::new()
+    );
+    assert_eq!(graph.descendants(GenomeId(40)), Vec::<GenomeId>::new());
+    assert_eq!(graph.descendants(GenomeId(999)), Vec::<GenomeId>::new());
+    assert!(graph.children(GenomeId(999)).is_empty());
+
+    let lineage_1: Vec<GenomeId> = graph
+        .records_by_lineage(LineageId(1))
+        .into_iter()
+        .map(|record| record.genome_id)
+        .collect();
+    assert_eq!(
+        lineage_1,
+        vec![
+            GenomeId(5),
+            GenomeId(7),
+            GenomeId(10),
+            GenomeId(30),
+            GenomeId(40)
+        ]
+    );
+    assert_eq!(graph.lineages(), vec![LineageId(1), LineageId(2)]);
+    assert_eq!(graph.len(), 6);
+    assert!(!graph.is_empty());
+    assert!(graph.contains(GenomeId(7)));
+
+    graph.mark_extinct(GenomeId(20)).unwrap();
+    assert_eq!(graph.fate_of(GenomeId(20)), Some(LineageFate::Extinct));
+    assert_eq!(graph.fate_of(GenomeId(10)), Some(LineageFate::Extant));
+    graph.mark_fixed(GenomeId(10)).unwrap();
+    assert_eq!(graph.fate_of(GenomeId(10)), Some(LineageFate::Fixed));
+    graph.mark_extant(GenomeId(10)).unwrap();
+    assert_eq!(graph.fate_of(GenomeId(10)), Some(LineageFate::Extant));
+    assert_eq!(
+        graph.set_lineage_fate(LineageId(2), LineageFate::Extinct),
+        1
+    );
+    assert_eq!(
+        graph.set_lineage_fate(LineageId(1), LineageFate::Extinct),
+        5
+    );
+    assert_eq!(
+        graph.set_fate(GenomeId(999), LineageFate::Extinct),
+        Err(LineageError::UnknownGenome(GenomeId(999)))
+    );
+}
+
+#[test]
+fn export_is_deterministic_and_roundtrips_with_typed_edges() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 50, 1);
+    founder(&mut graph, 10, 2);
+    mutate(&mut graph, 99, &[50], MutationKind::Point, 1); // depth 1
+    graph
+        .add_hgt_transfer(
+            GenomeId(100),
+            GenomeId(99),
+            &[GenomeId(50)],
+            Tick(5),
+            CellId(100),
+            LineageId(1),
+            None,
+        )
+        .expect("hgt transfer");
+    mutate(&mut graph, 20, &[50], MutationKind::Point, 1); // depth 1
+    graph
+        .add_edge(
+            GenomeId(5),
+            &[
+                LineageEdge::new(GenomeId(99), GenomeId(5), EdgeKind::Crossover),
+                LineageEdge::new(GenomeId(100), GenomeId(5), EdgeKind::Crossover),
+            ],
+            MutationKind::Crossover,
+            Tick(7),
+            CellId(5),
+            LineageId(1),
+            None,
+        )
+        .expect("crossover");
+    graph.mark_extinct(GenomeId(99)).unwrap();
+
+    let exported = graph.export_records();
+    let order: Vec<(u32, u64)> = exported
+        .iter()
+        .map(|record| (record.birth_depth, record.genome_id.0))
+        .collect();
+    assert_eq!(
+        order,
+        vec![(0, 10), (0, 50), (1, 20), (1, 99), (2, 100), (3, 5)]
+    );
+    assert_eq!(
+        graph.record(GenomeId(10)).unwrap().genome_digest,
+        Some([10u8; 32])
+    );
+    let record_99 = exported
+        .iter()
+        .find(|record| record.genome_id == GenomeId(99))
+        .unwrap();
+    assert_eq!(record_99.fate, LineageFate::Extinct);
+    let record_100 = exported
+        .iter()
+        .find(|record| record.genome_id == GenomeId(100))
+        .unwrap();
+    assert_eq!(record_100.birth_depth, 2);
+    assert_eq!(record_100.edges.len(), 2);
+    assert_eq!(record_100.hgt_edges().len(), 1);
+
+    let mut shuffled = exported.clone();
+    shuffled.reverse();
+    let imported = LineageGraph::import_records(shuffled).expect("import succeeds");
+    assert_eq!(imported, graph);
+    assert_eq!(imported.export_records(), exported);
+}
+
+#[test]
+fn import_rejects_cycles_unknown_parents_bad_depths_and_duplicate_events() {
+    let origin = |event: u64, id: u64, kind: MutationKind, depth: u32| MutationRecord {
+        event_id: LineageEventId(event),
+        genome_id: GenomeId(id),
+        parent_genome_ids: Vec::new(),
+        edges: Vec::new(),
+        mutation_kind: kind,
+        tick: Tick(id),
+        cell_id: CellId(id),
+        lineage_id: LineageId(1),
+        birth_depth: depth,
+        fate: LineageFate::Extant,
+        genome_digest: None,
+    };
+    let child = |event: u64, id: u64, parents: Vec<u64>, depth: u32| MutationRecord {
+        event_id: LineageEventId(event),
+        genome_id: GenomeId(id),
+        parent_genome_ids: parents.into_iter().map(GenomeId).collect(),
+        edges: Vec::new(),
+        mutation_kind: MutationKind::Point,
+        tick: Tick(id),
+        cell_id: CellId(id),
+        lineage_id: LineageId(1),
+        birth_depth: depth,
+        fate: LineageFate::Extant,
+        genome_digest: None,
+    };
+
+    // Unknown parent.
+    let err = LineageGraph::import_records([child(1, 2, vec![99], 1)]).unwrap_err();
+    assert_eq!(err, LineageError::UnknownParent(GenomeId(99)));
+
+    // Two-node cycle (depths look plausible).
+    let err = LineageGraph::import_records([child(1, 1, vec![2], 1), child(2, 2, vec![1], 1)])
+        .unwrap_err();
+    assert!(matches!(err, LineageError::CycleDetected { .. }));
+
+    // Duplicate event ID.
+    let err = LineageGraph::import_records([
+        origin(1, 1, MutationKind::Founder, 0),
+        origin(1, 2, MutationKind::Root, 0),
+    ])
+    .unwrap_err();
+    assert_eq!(err, LineageError::DuplicateEvent(LineageEventId(1)));
+
+    // Wrong depth.
+    let err = LineageGraph::import_records([
+        origin(1, 1, MutationKind::Founder, 0),
+        child(2, 2, vec![1], 2),
+    ])
+    .unwrap_err();
+    assert_eq!(
+        err,
+        LineageError::InvalidBirthDepth {
+            genome: GenomeId(2),
+            actual: 2,
+            expected: 1
+        }
+    );
+
+    // Origin with parents and origin with non-zero depth.
+    let mut bad_origin = origin(1, 1, MutationKind::Founder, 0);
+    bad_origin.parent_genome_ids = vec![GenomeId(2)];
+    let err = LineageGraph::import_records([bad_origin]).unwrap_err();
+    assert!(matches!(err, LineageError::OriginWithParents { .. }));
+
+    let err = LineageGraph::import_records([origin(1, 1, MutationKind::Root, 3)]).unwrap_err();
+    assert_eq!(
+        err,
+        LineageError::InvalidBirthDepth {
+            genome: GenomeId(1),
+            actual: 3,
+            expected: 0
+        }
+    );
+
+    // Duplicate parent and too many parents.
+    let err = LineageGraph::import_records([
+        origin(1, 1, MutationKind::Founder, 0),
+        child(2, 2, vec![1, 1], 1),
+    ])
+    .unwrap_err();
+    assert_eq!(
+        err,
+        LineageError::DuplicateParent {
+            genome: GenomeId(2),
+            parent: GenomeId(1)
+        }
+    );
+    let err = LineageGraph::import_records([
+        origin(1, 1, MutationKind::Founder, 0),
+        child(2, 2, vec![1, 1, 1], 1),
+    ])
+    .unwrap_err();
+    assert!(matches!(err, LineageError::InvalidParentCount { .. }));
+
+    // HGT-only legacy parent list derives horizontal edges -> depth 0.
+    let mut hgt_only = child(3, 3, vec![1], 1);
+    hgt_only.mutation_kind = MutationKind::HorizontalTransfer;
+    let err =
+        LineageGraph::import_records([origin(1, 1, MutationKind::Founder, 0), hgt_only.clone()])
+            .unwrap_err();
+    assert_eq!(
+        err,
+        LineageError::InvalidBirthDepth {
+            genome: GenomeId(3),
+            actual: 1,
+            expected: 0
+        }
+    );
+    hgt_only.birth_depth = 0;
+    let graph = LineageGraph::import_records([origin(1, 1, MutationKind::Founder, 0), hgt_only])
+        .expect("hgt-only depth 0 imports");
+    assert_eq!(graph.depth_of(GenomeId(3)), Some(0));
+    assert!(
+        graph
+            .record(GenomeId(3))
+            .unwrap()
+            .parent_genome_ids
+            .is_empty()
+    );
+    assert_eq!(
+        graph.record(GenomeId(3)).unwrap().edges,
+        vec![LineageEdge::new(
+            GenomeId(1),
+            GenomeId(3),
+            EdgeKind::HorizontalTransfer
+        )]
+    );
+}
+
+#[test]
+fn import_canonicalizes_unsorted_parents_and_root_origin() {
+    let root = MutationRecord {
+        event_id: LineageEventId(1),
+        genome_id: GenomeId(1),
+        parent_genome_ids: Vec::new(),
+        edges: Vec::new(),
+        mutation_kind: MutationKind::Root,
+        tick: Tick(0),
+        cell_id: CellId(0),
+        lineage_id: LineageId(1),
+        birth_depth: 0,
+        fate: LineageFate::Extant,
+        genome_digest: None,
+    };
+    let root2 = MutationRecord {
+        event_id: LineageEventId(2),
+        genome_id: GenomeId(2),
+        parent_genome_ids: Vec::new(),
+        edges: Vec::new(),
+        mutation_kind: MutationKind::Root,
+        tick: Tick(0),
+        cell_id: CellId(0),
+        lineage_id: LineageId(1),
+        birth_depth: 0,
+        fate: LineageFate::Extant,
+        genome_digest: None,
+    };
+    let child = MutationRecord {
+        event_id: LineageEventId(3),
+        genome_id: GenomeId(3),
+        parent_genome_ids: vec![GenomeId(2), GenomeId(1)],
+        edges: vec![
+            LineageEdge::new(GenomeId(2), GenomeId(3), EdgeKind::Crossover),
+            LineageEdge::new(GenomeId(1), GenomeId(3), EdgeKind::Crossover),
+        ],
+        mutation_kind: MutationKind::Crossover,
+        tick: Tick(1),
+        cell_id: CellId(3),
+        lineage_id: LineageId(1),
+        birth_depth: 1,
+        fate: LineageFate::Extant,
+        genome_digest: None,
+    };
+    let graph = LineageGraph::import_records([child, root2, root]).expect("valid import");
+    assert_eq!(
+        graph.parents(GenomeId(3)),
+        Some(&[GenomeId(1), GenomeId(2)][..])
+    );
+    assert_eq!(graph.depth_of(GenomeId(3)), Some(1));
+    assert_eq!(
+        graph.record(GenomeId(3)).unwrap().edges,
+        vec![
+            LineageEdge::new(GenomeId(1), GenomeId(3), EdgeKind::Crossover),
+            LineageEdge::new(GenomeId(2), GenomeId(3), EdgeKind::Crossover),
+        ]
+    );
+}
+
+#[test]
+fn generation_stats_for_living_genomes_and_depths() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    mutate(&mut graph, 2, &[1], MutationKind::Point, 1);
+    mutate(&mut graph, 3, &[2], MutationKind::Point, 1);
+    mutate(&mut graph, 4, &[3], MutationKind::Point, 1);
+
+    let stats = graph
+        .generation_stats_for_genomes([GenomeId(1), GenomeId(2), GenomeId(3), GenomeId(4)])
+        .unwrap();
+    assert_eq!(stats.count, 4);
+    assert_eq!(stats.median, Some(Fx::from_ratio(3, 2)));
+    assert_eq!(stats.median_x2, Some(3));
+    assert_eq!(stats.p95, Some(Fx::from_int(3)));
+    assert_eq!(stats.max, Some(3));
+
+    // Same genome carried by two living cells is counted twice.
+    let stats = graph
+        .generation_stats_for_genomes([GenomeId(2), GenomeId(2), GenomeId(4)])
+        .unwrap();
+    assert_eq!(stats.count, 3);
+    // Depths are [1, 1, 3]: odd median is 1, p95/max are 3.
+    assert_eq!(stats.median, Some(Fx::from_int(1)));
+    assert_eq!(stats.median_x2, Some(2));
+    assert_eq!(stats.max, Some(3));
+
+    assert_eq!(
+        graph.generation_stats_for_genomes([GenomeId(99)]),
+        Err(LineageError::UnknownGenome(GenomeId(99)))
+    );
+    let stats = LineageGraph::generation_stats_for_depths([0, 5, 10]);
+    assert_eq!(stats, GenerationStats::from_depths([0, 5, 10]));
+}
