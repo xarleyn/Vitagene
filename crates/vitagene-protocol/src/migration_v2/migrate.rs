@@ -153,6 +153,7 @@ pub fn migrate_v1_to_v2(
         action_state: None,
         phenotype: None,
         careers: None,
+        long_state: None,
     };
     let cells = CellPageV2 {
         next_cell_id: next_cell_id.max(max_cell_id + 1),

@@ -162,6 +162,16 @@ pub struct LoadedCheckpointV2 {
     pub skipped_optional_sections: Vec<SectionDescriptorV1>,
 }
 
+impl LoadedCheckpointV2 {
+    /// Computes the placement-independent logical `StateRootHash` v2 for the
+    /// loaded v2 snapshot (ADR-0022). Legacy v1 `state_hash` is unchanged.
+    pub fn state_root_v2(
+        &self,
+    ) -> Result<vitagene_protocol::StateRootV2, vitagene_protocol::StateRootV2Error> {
+        self.snapshot.state_root_v2()
+    }
+}
+
 /// Snapshot payload selected by the manifest's explicit snapshot schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadedSnapshot {

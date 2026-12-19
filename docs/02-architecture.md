@@ -245,6 +245,18 @@ verified replay (см. [persistence-spec.md](persistence-spec.md), раздел 
   зафиксированы (job `Committed`); по умолчанию не на каждом тике,
   `replication_factor = 1` не защита от отказа, а durability/health-метаданные
   живут в каталоге, не в `state_hash`.
+- **`StateRootHash` v2 (VIT-34, [ADR-0022](adr/0022-state-root-hash-v2-and-authoritative-schema.md)).**
+  Замороженные `VGSTATE1`/`Simulation::state_hash` остаются для v1/v2
+  совместимости; новый placement-independent логический корень
+  `vitagene-state-root-v2` (`algorithm_version = 2`) считается по 28 логическим
+  коллекциям (`Cell`, `VmState`, `Bond`, `TransmissionJunction`, `Genome`,
+  `LineageEvent`, `RngStream`, `FieldBlock` 64×64, очереди/резервы/таймеры,
+  аллокаторы, счётчики, аудит-леджер, учебный career-ledger и `u128`
+  instruction counters) с типизированными ключами; `chunk_size`, производные
+  кэши/маркеры и replay/journal исключены. Диагностика —
+  `diff_state_root_v2` (первое расхождение коллекции/листа + honesty caveat).
+  `ManifestV1`/`.vgo`/`.vgs` не меняются; additive scheduler extension v12
+  хранит явный external-matter ledger и `u128`/scoped счётчики инструкций.
 
 ## 2.8. Потоковая модель GPUI ↔ симуляция
 

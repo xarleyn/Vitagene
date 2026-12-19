@@ -623,6 +623,28 @@ fn scheduler_fields(left: &SchedulerStateV2, right: &SchedulerStateV2) -> Vec<Fi
         }
         _ => {}
     }
+    if left.long_state != right.long_state {
+        match (&left.long_state, &right.long_state) {
+            (Some(left_value), Some(right_value)) => {
+                diff_scalar_fields!(
+                    left_value,
+                    right_value,
+                    "long_state",
+                    &mut out,
+                    [external_matter_input_raw, vm_instructions_u128]
+                );
+                push_slice_field(
+                    &mut out,
+                    "long_state.cell_instructions",
+                    &left_value.cell_instructions,
+                    &right_value.cell_instructions,
+                );
+            }
+            (left_value, right_value) => {
+                push_generic_field(&mut out, "long_state", left_value, right_value);
+            }
+        }
+    }
     out
 }
 

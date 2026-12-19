@@ -41,22 +41,23 @@ use vitagene_morphogenesis::{
 use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
     AbioticConfigV2, ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2,
-    CellConfigV2, CellEnvelopeStateV2, CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2,
-    CmpFlagsV2, CombatConfigV2, DifferentiationConfigV2, FieldChannelBufferV2, FieldPatchPatternV2,
-    FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, JunctionStateV2, LightCycleV2,
-    LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2,
-    MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
-    OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
-    PhenotypeMechanicsConfigV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2,
-    PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2,
-    ReservationV2, RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerActionStateV2,
-    SchedulerCombatV2, SchedulerConjugationV2, SchedulerDifferentiationV2, SchedulerMutationV2,
-    SchedulerPhenotypeV2, SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2,
-    SignalChannelRateV2, SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2,
-    TemperatureCycleV2, TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2,
-    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
-    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
-    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    CellConfigV2, CellEnvelopeStateV2, CellInstructionCounterV2, CellLifecycleV2, CellPageV2,
+    CellStateV2, ChemistryConfigV2, CmpFlagsV2, CombatConfigV2, DifferentiationConfigV2,
+    FieldChannelBufferV2, FieldPatchPatternV2, FieldStateV2, GenomeEntryV2, GenomeStoreV2,
+    HeadingV2, JunctionStateV2, LightCycleV2, LightGradientV2, LineageEdgeV2, LineageRecordV2,
+    LineageStateV2, MechanicsConfigV2, MetabolismConfigV2, MorphogenesisConfigV2,
+    NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2,
+    PendingAttachV2, PendingHgtV2, PhenotypeMechanicsConfigV2, PhysicsBodyV2, PhysicsConfigV2,
+    PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2,
+    ReplayStateV2, ReservationV2, RngStateV2, RngStreamStateV2, SchedulerAbioticV2,
+    SchedulerActionStateV2, SchedulerCombatV2, SchedulerConjugationV2, SchedulerDifferentiationV2,
+    SchedulerLongStateV2, SchedulerMutationV2, SchedulerPhenotypeV2, SchedulerStateV2,
+    SchedulerSurfaceV2, SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2,
+    SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, TemperatureCycleV2, TransmissionConfigV2,
+    TransmissionDirectionV2, TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
+    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
+    V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
+    WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -1385,4 +1386,20 @@ fn sim_time_q32_32(tick: u64, base_hz: u32) -> i64 {
 
 mod restore;
 mod save;
+impl Simulation {
+    /// Computes the placement-independent logical `StateRootHash` v2 for the
+    /// current committed simulation state (ADR-0022). This captures a v2
+    /// snapshot DTO and hashes its normalized logical collections; it does not
+    /// mutate the world, RNG, journal or legacy `state_hash` contract.
+    pub fn state_root_v2(
+        &self,
+        world_id: WorldId,
+    ) -> Result<vitagene_protocol::StateRootV2, SimError> {
+        let snapshot = self.to_snapshot_v2_complete(world_id)?;
+        snapshot
+            .state_root_v2()
+            .map_err(|error| snap_err(format!("state root v2: {error}")))
+    }
+}
+
 impl Simulation {}

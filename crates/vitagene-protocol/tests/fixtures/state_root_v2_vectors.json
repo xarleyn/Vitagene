@@ -1,0 +1,1440 @@
+{
+  "algorithm_version": 2,
+  "domains": {
+    "collection": "vitagene-state-root-v2/collection",
+    "leaf": "vitagene-state-root-v2/leaf",
+    "root": "vitagene-state-root-v2"
+  },
+  "schema": "vitagene.state-root-v2.golden",
+  "schema_version": 1,
+  "vectors": [
+    {
+      "collections": [
+        {
+          "digest": "f86db3e0afe297a270b31f716262bed79588c535dd812ce39fc92432b3192720",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "fa97176a411d027f22077b95a2066111516403984af087fa2d2826f769d5da0a",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "82b76a2bd4d8f25d2a98f516b1ca2b4fb643f0b60f8bce90f144044c115537b9",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "a6f9dc86bb8138b9f1935d0f297b5460802232dd1ea0ef5ed5067ee4b7115702",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "abec6411d2278796d2f0d4e91f8ff466926c20502ec757a7b2c35246b79d4949",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "bc2994aca5557735f6229c674d358218bdae1b3f05cf286f2c9ce11da9b13e61",
+          "kind": 6,
+          "leaf_count": 0,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "231c3d0dd51d9c38c6c72cac2a220ea5113a3b251c34cea921ecc52e3a99766a",
+          "kind": 10,
+          "leaf_count": 0,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "12ff19e865c663c0b682b48ae35adbd0d97f1f1d761c0ef9c396a8168cc04319",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "75687464a8c6d0e2c5f825e0e257f4cfff6d1a1b08dac60319c6387322e1e407",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "8006b21ea856aa9aacd7b0eef7e8a88ff72c0ce27a0e2305bc075e282d8e0daa",
+          "kind": 16,
+          "leaf_count": 17,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "f94d6328c75026738400bb6a01f489a60a94e0c5590100edf98255c7275447c2",
+          "kind": 26,
+          "leaf_count": 0,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "1f34d51607a55c2b8dfd0a5c1a4c4360b4b44954eadf633280c978ff00b05f5c",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "minimal v2 fixture: domain separation and frozen legacy v2 section hash",
+      "id": "SRH2-00",
+      "legacy_v2_section_state_hash": "7bb963a8f765d31a0fe638239f8b64840e8b6b6f81e9b8938d7a0d67cbf24ebf",
+      "root": "156e3051d1561fc8c4e6c08096b260d634f5e8d1119eed8801e98d4f7de4588f"
+    },
+    {
+      "collections": [
+        {
+          "digest": "c386892ba1bd446e73d04e21808fb6cd589b5c450aec9af9fd0fbd42f4a19d80",
+          "kind": 1,
+          "leaf_count": 0,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "5be968917cb4276e5e67d872da4b81c042d6fad90e0223fe80601e28e9503265",
+          "kind": 2,
+          "leaf_count": 0,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "6cdd0a5c61e4228df415fed9ddb80760b59a2f28bdf1d3cedfcf9e0ebbf24c00",
+          "kind": 3,
+          "leaf_count": 0,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "388889b9721fb0da34ccac1b01bc6b0bcb2ec57ad1830af6c94087c14ecced4c",
+          "kind": 4,
+          "leaf_count": 0,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "b72acb42e190f005c01577efcfb9ae9ea4408199c38269bb8565d2406434039f",
+          "kind": 5,
+          "leaf_count": 1,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "190580b31d529e1f1f1eb681b34754974c31f0e0b56f83cb24833ff6879b6fb4",
+          "kind": 6,
+          "leaf_count": 4,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "231c3d0dd51d9c38c6c72cac2a220ea5113a3b251c34cea921ecc52e3a99766a",
+          "kind": 10,
+          "leaf_count": 0,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "79412800b8865beef237efecb7f35e45ae637ec43cc44f37091beb154adc2651",
+          "kind": 12,
+          "leaf_count": 0,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "95b07c4007d7675700996d26da2cc0e0403cd0e0312aca0743b685544cfcb0ae",
+          "kind": 13,
+          "leaf_count": 0,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "25b98b40c3c603cf38a380c1ae8fd8f630a8f2aa7e30a2c380d2652be59c26f2",
+          "kind": 15,
+          "leaf_count": 0,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "4a31ffabffb9886618ba5ae0bec55229cb700a1832ac449ef22f766f48aedbed",
+          "kind": 16,
+          "leaf_count": 2,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "62f15bda04bc1a7b68b519d553fe398d45683258961fb5f0ce3575b1f283eab6",
+          "kind": 26,
+          "leaf_count": 1,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "e5e8df1c4477a6628c5100d6c552e122e9a2419b90145ed504a23d4ce4c711fa",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "canonical primitives: u64/u128 boundaries, empty values, signed block keys",
+      "id": "SRH2-01",
+      "legacy_v2_section_state_hash": null,
+      "root": "381d74fac1a9ce42e58306aeeecc8cd72631c3c418883ee80550567d25180991"
+    },
+    {
+      "collections": [
+        {
+          "digest": "f86db3e0afe297a270b31f716262bed79588c535dd812ce39fc92432b3192720",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "fa97176a411d027f22077b95a2066111516403984af087fa2d2826f769d5da0a",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "82b76a2bd4d8f25d2a98f516b1ca2b4fb643f0b60f8bce90f144044c115537b9",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "a6f9dc86bb8138b9f1935d0f297b5460802232dd1ea0ef5ed5067ee4b7115702",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "abec6411d2278796d2f0d4e91f8ff466926c20502ec757a7b2c35246b79d4949",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "bc2994aca5557735f6229c674d358218bdae1b3f05cf286f2c9ce11da9b13e61",
+          "kind": 6,
+          "leaf_count": 0,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "231c3d0dd51d9c38c6c72cac2a220ea5113a3b251c34cea921ecc52e3a99766a",
+          "kind": 10,
+          "leaf_count": 0,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "12ff19e865c663c0b682b48ae35adbd0d97f1f1d761c0ef9c396a8168cc04319",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "75687464a8c6d0e2c5f825e0e257f4cfff6d1a1b08dac60319c6387322e1e407",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "8006b21ea856aa9aacd7b0eef7e8a88ff72c0ce27a0e2305bc075e282d8e0daa",
+          "kind": 16,
+          "leaf_count": 17,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "f94d6328c75026738400bb6a01f489a60a94e0c5590100edf98255c7275447c2",
+          "kind": 26,
+          "leaf_count": 0,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "1f34d51607a55c2b8dfd0a5c1a4c4360b4b44954eadf633280c978ff00b05f5c",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "placement independence: runtime chunk_size changed, same logical root",
+      "id": "SRH2-03",
+      "legacy_v2_section_state_hash": "f0b5879925fa99401a0a3b7cc12163fe74bfb0a06a1148c949d82deb7184433b",
+      "root": "156e3051d1561fc8c4e6c08096b260d634f5e8d1119eed8801e98d4f7de4588f"
+    },
+    {
+      "collections": [
+        {
+          "digest": "b82533c38a8d8c2d3773048da7529f164e6d071979bb14be226fe6873e470d1e",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "fa97176a411d027f22077b95a2066111516403984af087fa2d2826f769d5da0a",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "82b76a2bd4d8f25d2a98f516b1ca2b4fb643f0b60f8bce90f144044c115537b9",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "a6f9dc86bb8138b9f1935d0f297b5460802232dd1ea0ef5ed5067ee4b7115702",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "abec6411d2278796d2f0d4e91f8ff466926c20502ec757a7b2c35246b79d4949",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "bc2994aca5557735f6229c674d358218bdae1b3f05cf286f2c9ce11da9b13e61",
+          "kind": 6,
+          "leaf_count": 0,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "231c3d0dd51d9c38c6c72cac2a220ea5113a3b251c34cea921ecc52e3a99766a",
+          "kind": 10,
+          "leaf_count": 0,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "12ff19e865c663c0b682b48ae35adbd0d97f1f1d761c0ef9c396a8168cc04319",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "0359abf713b51eaff7f4f981fb3f853c534d99c393aab0c3d1155f73db245da5",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "cd5ed989fb2e3ff582733b0b979b97ba7b6f93b27d8633983297a4b177239bc6",
+          "kind": 16,
+          "leaf_count": 68,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "f94d6328c75026738400bb6a01f489a60a94e0c5590100edf98255c7275447c2",
+          "kind": 26,
+          "leaf_count": 0,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "1f34d51607a55c2b8dfd0a5c1a4c4360b4b44954eadf633280c978ff00b05f5c",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "fields: 70x66 grid clipped into fixed 64x64 logical blocks, all layers",
+      "id": "SRH2-04",
+      "legacy_v2_section_state_hash": "93e600dd47152c5b5885c251fcab6c379ae783965b5d9cacc2f35cee076dbf18",
+      "root": "4215c5663fd3c1390a2a6f0f32ffa4ef483d2fec4d98f0a0b7e49e02b74ff4f5"
+    },
+    {
+      "collections": [
+        {
+          "digest": "f86db3e0afe297a270b31f716262bed79588c535dd812ce39fc92432b3192720",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "fa97176a411d027f22077b95a2066111516403984af087fa2d2826f769d5da0a",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "82b76a2bd4d8f25d2a98f516b1ca2b4fb643f0b60f8bce90f144044c115537b9",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "a6f9dc86bb8138b9f1935d0f297b5460802232dd1ea0ef5ed5067ee4b7115702",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "b7d20ec31fc4443d9227149f67f96b5ab22f97d027ce8e9edba4d20b53332858",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "a40899a0abbc91380f84c2fc1876e9653ec6be2dc3c04087ef4d5908fffcc625",
+          "kind": 6,
+          "leaf_count": 5,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "d9fe485251c890211f5974dac1c3330cd4afe44a61daeaa3baaa852f5d3c5440",
+          "kind": 10,
+          "leaf_count": 1,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "12ff19e865c663c0b682b48ae35adbd0d97f1f1d761c0ef9c396a8168cc04319",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "75687464a8c6d0e2c5f825e0e257f4cfff6d1a1b08dac60319c6387322e1e407",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "8006b21ea856aa9aacd7b0eef7e8a88ff72c0ce27a0e2305bc075e282d8e0daa",
+          "kind": 16,
+          "leaf_count": 17,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "f94d6328c75026738400bb6a01f489a60a94e0c5590100edf98255c7275447c2",
+          "kind": 26,
+          "leaf_count": 0,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "1f34d51607a55c2b8dfd0a5c1a4c4360b4b44954eadf633280c978ff00b05f5c",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "cells: age u64 boundaries (0, u32::MAX, +1, u64::MAX) and lifecycle variants",
+      "id": "SRH2-05",
+      "legacy_v2_section_state_hash": "46913b9f46be1b88dbaa5fece5ee43e00b26a67f771b1c422fd059dcad1a0538",
+      "root": "6128f4bfe90c451470806e814a57feb4680017958195a32cab0a57fd77ac77ea"
+    },
+    {
+      "collections": [
+        {
+          "digest": "f86db3e0afe297a270b31f716262bed79588c535dd812ce39fc92432b3192720",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "fa97176a411d027f22077b95a2066111516403984af087fa2d2826f769d5da0a",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "e243919449b46d4aecacc7a11d62b6355cc692f9b7e871dedcbc889ae1bc0849",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "a6f9dc86bb8138b9f1935d0f297b5460802232dd1ea0ef5ed5067ee4b7115702",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "1837b7913bc814a3dbad329de4006ddd74b871a767614730d23d1728eef6a1f6",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "b5d4b8d6c62e4636361e04929ed031e7b2ea87eb5c1dd1e8be5d72cae6be9f3d",
+          "kind": 6,
+          "leaf_count": 2,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0c734e06d0e72499bf15df37b2fe1782257ac124e2385cf0967d9e99dee00f02",
+          "kind": 8,
+          "leaf_count": 1,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "f75fc1f5e3bdaf34f1338939cd8609ac979d096346fdb9840b15dbbf73bdbb9b",
+          "kind": 9,
+          "leaf_count": 1,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "d9fe485251c890211f5974dac1c3330cd4afe44a61daeaa3baaa852f5d3c5440",
+          "kind": 10,
+          "leaf_count": 1,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "a3cc7f1f9df4b91f9be3fa43ad372e21275fe47a47c64aa24a08bf5a9ab1b54c",
+          "kind": 11,
+          "leaf_count": 0,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "12ff19e865c663c0b682b48ae35adbd0d97f1f1d761c0ef9c396a8168cc04319",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "75687464a8c6d0e2c5f825e0e257f4cfff6d1a1b08dac60319c6387322e1e407",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "8006b21ea856aa9aacd7b0eef7e8a88ff72c0ce27a0e2305bc075e282d8e0daa",
+          "kind": 16,
+          "leaf_count": 17,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "f94d6328c75026738400bb6a01f489a60a94e0c5590100edf98255c7275447c2",
+          "kind": 26,
+          "leaf_count": 0,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "068aeb90a444541ac096348cd4d53a9154ada25e07d3e722e8ab8faf83831a4f",
+          "kind": 27,
+          "leaf_count": 0,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "1f34d51607a55c2b8dfd0a5c1a4c4360b4b44954eadf633280c978ff00b05f5c",
+          "kind": 28,
+          "leaf_count": 1,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "bonds/physics/signaling: physical bond plus scheduler-owned junction",
+      "id": "SRH2-07",
+      "legacy_v2_section_state_hash": "66184a62fc2030de355dbe73e75f22782f5d418e4fa7c83e32d4b8d09e2b60c5",
+      "root": "bf92c0a6c705787fdc5258d429a7563d634127af8d9c6a546a1df0d45784df2a"
+    },
+    {
+      "collections": [
+        {
+          "digest": "f86db3e0afe297a270b31f716262bed79588c535dd812ce39fc92432b3192720",
+          "kind": 1,
+          "leaf_count": 1,
+          "name": "WorldConfig",
+          "schema_version": 1
+        },
+        {
+          "digest": "9537a674d432d0e0756017933e371c2bf1cadf1dceea00b4f9f7ec579606f983",
+          "kind": 2,
+          "leaf_count": 1,
+          "name": "SchedulerControl",
+          "schema_version": 1
+        },
+        {
+          "digest": "d6ab8641d009876563619c106b3090ff5c9f43acade052c60a5162876330bb22",
+          "kind": 3,
+          "leaf_count": 1,
+          "name": "SchedulerCounters",
+          "schema_version": 1
+        },
+        {
+          "digest": "e7917c6d682bd207bd9f15956328f6e5308d1b308f9bc83269b4cacb8b6e149e",
+          "kind": 4,
+          "leaf_count": 1,
+          "name": "AuditLedger",
+          "schema_version": 1
+        },
+        {
+          "digest": "c54be2e5d6a87f18c11ff02b9f428734a23fb3942bdcf264db20a0e0f6012c4f",
+          "kind": 5,
+          "leaf_count": 6,
+          "name": "Allocator",
+          "schema_version": 1
+        },
+        {
+          "digest": "dac2c70ad40d13a92c25fe2d25f160d885c81a28ced664038894a347034865aa",
+          "kind": 6,
+          "leaf_count": 2,
+          "name": "Cell",
+          "schema_version": 1
+        },
+        {
+          "digest": "19e88b5cbe49db20666c5ee1a5c7f98608fa3a58f362d50c291a832b793c839e",
+          "kind": 7,
+          "leaf_count": 0,
+          "name": "VmState",
+          "schema_version": 1
+        },
+        {
+          "digest": "39200e01ba4f93c9fbd57fbe21b6cec2f64329c4e162fd9489802e04a6b22705",
+          "kind": 8,
+          "leaf_count": 0,
+          "name": "Bond",
+          "schema_version": 1
+        },
+        {
+          "digest": "ad295693aba4dc858d807d383e6f7da2f2b5b3d1ec5dc0b0a6751008d7b00f5c",
+          "kind": 9,
+          "leaf_count": 0,
+          "name": "TransmissionJunction",
+          "schema_version": 1
+        },
+        {
+          "digest": "d9fe485251c890211f5974dac1c3330cd4afe44a61daeaa3baaa852f5d3c5440",
+          "kind": 10,
+          "leaf_count": 1,
+          "name": "Genome",
+          "schema_version": 1
+        },
+        {
+          "digest": "71301c03bed2602e1a9daa3aa7e8c25494f63489a3bc9756bdbcd5ee56941f6a",
+          "kind": 11,
+          "leaf_count": 2,
+          "name": "LineageEvent",
+          "schema_version": 1
+        },
+        {
+          "digest": "2aa2f73dc93cc513cc81f1804d258a5c11082b39a23fd0329cdc5114c6ecb1c6",
+          "kind": 12,
+          "leaf_count": 2,
+          "name": "RngStream",
+          "schema_version": 1
+        },
+        {
+          "digest": "59ed82dfdbeca89066d92eb44dea96ebf622396cfa56a8db3644f6f0d24cd77c",
+          "kind": 13,
+          "leaf_count": 1,
+          "name": "PhysicsState",
+          "schema_version": 1
+        },
+        {
+          "digest": "0ca562c77ba486595fa3f263e5ed197a4c87727f1c5ebedfe9c7bc3fea61552b",
+          "kind": 14,
+          "leaf_count": 0,
+          "name": "PhysicsBody",
+          "schema_version": 1
+        },
+        {
+          "digest": "75687464a8c6d0e2c5f825e0e257f4cfff6d1a1b08dac60319c6387322e1e407",
+          "kind": 15,
+          "leaf_count": 1,
+          "name": "FieldState",
+          "schema_version": 1
+        },
+        {
+          "digest": "8006b21ea856aa9aacd7b0eef7e8a88ff72c0ce27a0e2305bc075e282d8e0daa",
+          "kind": 16,
+          "leaf_count": 17,
+          "name": "FieldBlock",
+          "schema_version": 1
+        },
+        {
+          "digest": "7c0d22d3b4c89d770fe1e46a552ef42b4c135b82de07ca99332a57fc6b0aa591",
+          "kind": 17,
+          "leaf_count": 0,
+          "name": "PendingAction",
+          "schema_version": 1
+        },
+        {
+          "digest": "9a2c96e264de8e10f0df697b70fbeb0cc17597266be203368c6a936e7dd23ce1",
+          "kind": 18,
+          "leaf_count": 0,
+          "name": "DivideRequest",
+          "schema_version": 1
+        },
+        {
+          "digest": "aa48b17beb7b6064828d889f9513c6fa833a35047abe357902c1ef58a8d070d1",
+          "kind": 19,
+          "leaf_count": 0,
+          "name": "Heading",
+          "schema_version": 1
+        },
+        {
+          "digest": "684ca950a828a792c017dd8a037c8a06ba369b99a6553af4d9210760c57d3fc2",
+          "kind": 20,
+          "leaf_count": 0,
+          "name": "PendingAttach",
+          "schema_version": 1
+        },
+        {
+          "digest": "09b1cfa5e65ffeb2e87edabe87dc34cae4be209bac540dfa551113b5a30505b3",
+          "kind": 21,
+          "leaf_count": 0,
+          "name": "PendingHgt",
+          "schema_version": 1
+        },
+        {
+          "digest": "40b9c8c2a9471baaab32df42bbd18282800d6455f794812b58cfb2e2666dd7fc",
+          "kind": 22,
+          "leaf_count": 0,
+          "name": "Reinforcement",
+          "schema_version": 1
+        },
+        {
+          "digest": "e9d3f10dee1548810b78be9fab9287a230f2e70155e8210cfd4a1e5ddb17e98d",
+          "kind": 23,
+          "leaf_count": 0,
+          "name": "Reservation",
+          "schema_version": 1
+        },
+        {
+          "digest": "c66682fcc32e9f2a5aa3e176f1687deb986b767209efb6a98e7422af946ac394",
+          "kind": 24,
+          "leaf_count": 0,
+          "name": "OrganismComponent",
+          "schema_version": 1
+        },
+        {
+          "digest": "157cf530a99771ccd9c7fd7a359aec92f6dae20c7a0426e538e3f47fa3684626",
+          "kind": 25,
+          "leaf_count": 0,
+          "name": "OrganismEdge",
+          "schema_version": 1
+        },
+        {
+          "digest": "80fd2039b907b0b5be9bcd073a5d57d65820cf73b11f2129f02c7fe3d37d3b0e",
+          "kind": 26,
+          "leaf_count": 1,
+          "name": "CareerState",
+          "schema_version": 1
+        },
+        {
+          "digest": "897267697024c4fa8ef19b3cb56b237d154e6d7e90f94d6c28f5774f9c219d5e",
+          "kind": 27,
+          "leaf_count": 2,
+          "name": "CareerRecord",
+          "schema_version": 1
+        },
+        {
+          "digest": "02a2a2fd68ba90c3f71d496167e64f6f2048a6d8cf8a2a6e1ff530e0ca88a692",
+          "kind": 28,
+          "leaf_count": 3,
+          "name": "InstructionCounter",
+          "schema_version": 1
+        }
+      ],
+      "description": "RNG streams, repeated lineage/crossover events, allocators, u128 counters, ledger, careers",
+      "id": "SRH2-08",
+      "legacy_v2_section_state_hash": "ef859fa52639c7ad8202d887d68540ff82182d3a82e088192633d5e9f6e42f68",
+      "root": "6293e2d327044ed75d30c41e4ea679238025b6146b8c0f903983a46af44abf3e"
+    }
+  ]
+}

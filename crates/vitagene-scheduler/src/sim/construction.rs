@@ -100,6 +100,8 @@ impl Simulation {
             metrics,
             last_metrics: None,
             counters: SimCounters::default(),
+            vm_instructions_u128: 0,
+            instruction_counts: BTreeMap::new(),
             initial_matter_raw: 0,
             initial_energy_pool_raw: 0,
             heat_raw: 0,

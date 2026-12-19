@@ -133,6 +133,12 @@ impl Simulation {
                 .counters
                 .vm_instructions
                 .saturating_add(u64::from(executed_instructions));
+            self.vm_instructions_u128 = self
+                .vm_instructions_u128
+                .saturating_add(u128::from(executed_instructions));
+            let scoped_instructions = self.instruction_counts.entry(id).or_insert(0);
+            *scoped_instructions =
+                scoped_instructions.saturating_add(u128::from(executed_instructions));
             self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
@@ -320,6 +326,12 @@ impl Simulation {
                     .counters
                     .vm_instructions
                     .saturating_add(u64::from(lane.executed_instructions));
+                self.vm_instructions_u128 = self
+                    .vm_instructions_u128
+                    .saturating_add(u128::from(lane.executed_instructions));
+                let scoped_instructions = self.instruction_counts.entry(id).or_insert(0);
+                *scoped_instructions =
+                    scoped_instructions.saturating_add(u128::from(lane.executed_instructions));
                 self.counters.vm_faults = self
                     .counters
                     .vm_faults
@@ -436,6 +448,12 @@ impl Simulation {
                 .counters
                 .vm_instructions
                 .saturating_add(u64::from(executed_instructions));
+            self.vm_instructions_u128 = self
+                .vm_instructions_u128
+                .saturating_add(u128::from(executed_instructions));
+            let scoped_instructions = self.instruction_counts.entry(id).or_insert(0);
+            *scoped_instructions =
+                scoped_instructions.saturating_add(u128::from(executed_instructions));
             self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
             let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;

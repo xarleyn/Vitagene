@@ -340,8 +340,11 @@ impl Simulation {
             active_records,
             cursor: snapshot.replay.cursor,
         })?;
-        let external_matter_input_raw =
-            crate::intervention::external_matter_input_from_replay(&replay)?;
+        let long_state = snapshot.scheduler.long_state.as_ref();
+        let external_matter_input_raw = match long_state {
+            Some(state) => state.external_matter_input_raw,
+            None => crate::intervention::external_matter_input_from_replay(&replay)?,
+        };
 
         let metrics = match config.metrics_max_rows {
             Some(max_rows) => MetricsTimeSeries::bounded(
@@ -411,6 +414,20 @@ impl Simulation {
                 apply_phenotype_to_counters(&mut counters, snapshot.scheduler.phenotype.as_ref());
                 counters
             },
+            vm_instructions_u128: long_state
+                .as_ref()
+                .map(|state| state.vm_instructions_u128)
+                .unwrap_or(u128::from(snapshot.scheduler.counters.vm_instructions)),
+            instruction_counts: long_state
+                .as_ref()
+                .map(|state| {
+                    state
+                        .cell_instructions
+                        .iter()
+                        .map(|entry| (CellId(entry.cell_id), entry.instructions))
+                        .collect()
+                })
+                .unwrap_or_default(),
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,
             initial_energy_pool_raw: snapshot.scheduler.initial_energy_pool_raw,
             heat_raw: snapshot.scheduler.heat_raw,

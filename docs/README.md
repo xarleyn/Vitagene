@@ -77,6 +77,7 @@
 | [0017](adr/0017-conjugation-crossover-recombination.md) | Конъюгация/crossover через `EXCHANGE`/`INTEGRATE`, ремап HGT-пула, повторные события линии (VIT-112) | Accepted |
 | [0018](adr/0018-vgen-v2-mutator-locus.md) | VGEN v2: наследуемый mutator locus, спектр мутаций и стоимость точности копирования (VIT-111) | Accepted |
 | [0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md) | Масштабирование вьюпорта 100k–1M: bounded capture, версионированные кадры v2, GPU field compute no-go (VIT-101) | Accepted |
+| [0022](adr/0022-state-root-hash-v2-and-authoritative-schema.md) | StateRootHash v2 и полнота авторитетной схемы: логический корень, extension v12, age u64, u128/scoped instruction counters (VIT-34) | Accepted |
 
 ## Соглашения
 

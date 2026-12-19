@@ -65,6 +65,14 @@ scheduler; конфигурация — `DifferentiationConfigV2`, extension v8)
 `Simulation::differentiation_state`), при не-default конфигурации его младшие
 16 бит пишутся в `CellObservation.kind` как аналитический тег (не класс ткани).
 
+Логический `StateRootHash` v2 (VIT-34, ADR-0022) включает полные записи линии
+(`LineageEvent` по `event_id`, включая повторные `genome_id` и `Crossover`/
+HGT-рёбра), `Genome`, `RngStream`, allocation-счётчики, эпигеном/полярность в
+`VmState`/`Cell`, phenotype/envelope-поля и career-ledger; excluded остаются
+только производная аналитика, replay/journal, layout (`chunk_size`) и
+derived-маркеры. `age_ticks: u64` и `u128` global/scoped instruction counters
+сохраняются additive scheduler extension v12, не меняя legacy golden-байты.
+
 ## 7.2. Поколения и демография
 
 В асинхронном мире клеток нет единого «поколения мира». Используются:

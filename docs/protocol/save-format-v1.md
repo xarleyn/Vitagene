@@ -365,6 +365,34 @@ capture и `FrameGap` — производные/неавторитетные д
 [research/scalability-100k-1m-path.md](../research/scalability-100k-1m-path.md)
 (§5).
 
+### Аддитивное расширение v2 (VIT-34, ADR-0022)
+
+- `SchedulerStateV2.long_state: Option<SchedulerLongStateV2>` — additive
+  extension v12; при `None` байты v1..v11 не меняются. Layout v12: маркер
+  `u8 = 12`, затем те же флаги/секции `combat`, `surface`, `transmission`,
+  `abiotic`, `mutation`, `conjugation`, `differentiation`, `action_state`,
+  `phenotype` (с явным флагом extended-layout), `careers`, затем
+  `external_matter_input_raw: i64`,
+  `vm_instructions_u128: u128 LE`, `count u32 + [cell_id u64, instructions u128]`
+  (строго по `cell_id`). Legacy-захват `Simulation::to_snapshot_v2` оставлен
+  байт-идентичным (`long_state = None`); новый `to_snapshot_v2_complete`
+  пишет v12 только при не-default значениях, поэтому прежние v2
+  golden/фикстуры и checkpoint ID не меняются. Старые reader-ы отвергают
+  версию 12 типизированной ошибкой; новый reader читает v1..v12.
+- `StateRootHash` v2 — новый отдельный домен
+  `vitagene-state-root-v2` (`algorithm_version = 2`,
+  `.../leaf`, `.../collection`), не меняющий `VGSTATE1`, `ManifestV1`,
+  `state_hash`, `CheckpointId` и `.vgo`/`.vgs` v1/v2. Корень считается API
+  `vitagene_protocol::state_root_v2` по логическим коллекциям (полный состав,
+  ключи, слои полей и правила — в [ADR-0022](../adr/0022-state-root-hash-v2-and-authoritative-schema.md));
+  `chunk_size`, `sim_state_hash`, derived surface markers и replay/journal в
+  корень не входят. `schema_version` каждой коллекции равен 1.
+- Миграция v1→v2 без изменений остаётся lossless-only (`age u32→u64`,
+  отклонение phantom-полей); старые v2-снимки без v12 читаются с
+  документированными defaults (external matter fallback из replay, global
+  `u128` из legacy `u64`, пустые scoped-счётчики). Golden-векторы
+  `SRH2-00..08`: `crates/vitagene-protocol/tests/fixtures/state_root_v2_vectors.json`.
+
 ## 8. Внешние ссылки
 
 - [persistence-spec.md](../persistence-spec.md) — архитектура, retention, GC,

@@ -487,6 +487,7 @@ impl WorldSnapshotV2 {
                 action_state: None,
                 phenotype: None,
                 careers: None,
+                long_state: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

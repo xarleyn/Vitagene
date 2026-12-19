@@ -676,6 +676,42 @@ CLI `vitagene-headless replay` поддерживает genesis-replay по JSON
 для тестов — `proptest`, `criterion`. Типизированные ошибки и структурированные
 логи. Не раскрывать произвольные пути хоста через инструкции генома.
 
+### StateRootHash v2 и полнота авторитетного состояния (VIT-34, ADR-0022)
+
+- Введён отдельный placement-independent логический корень
+  `StateRootHashV2` (домены `vitagene-state-root-v2`/`.../leaf`/
+  `.../collection`, `algorithm_version = 2`) над 28 обязательными логическими
+  коллекциями (`WorldConfig`, `SchedulerControl`, `SchedulerCounters`,
+  `AuditLedger`, `Allocator`, `Cell`, `VmState`, `Bond`,
+  `TransmissionJunction`, `Genome`, `LineageEvent`, `RngStream`,
+  `PhysicsState`, `PhysicsBody`, `FieldState`, `FieldBlock`, `PendingAction`,
+  `DivideRequest`, `Heading`, `PendingAttach`, `PendingHgt`, `Reinforcement`,
+  `Reservation`, `OrganismComponent`, `OrganismEdge`, `CareerState`,
+  `CareerRecord`, `InstructionCounter`). Ключи типизированы и сортируются
+  численно; `FieldBlock` — dense-блоки фиксированного `64×64` независимо от
+  `chunk_size`; `schema_version` коллекции = 1. `chunk_size`,
+  `sim_state_hash`, derived surface markers и replay/journal исключены.
+- `ManifestV1`/`VGSTATE1`/`CheckpointId`/`.vgo`/`.vgs` v1/v2 не изменены;
+  `StateRootHashV2` вычисляется через `WorldSnapshotV2::state_root_v2()`,
+  `Simulation::state_root_v2(world_id)` и
+  `LoadedCheckpointV2::state_root_v2()` и не подменяет поле `state_hash`
+  манифеста. Диагностика расхождений — `diff_state_root_v2` с первым
+  расхождением коллекции/листа и honesty caveat (аналогично replay
+  `FirstMismatchingCheck`).
+- Additive scheduler extension v12 (`SchedulerLongStateV2`) явно хранит
+  `external_matter_input_raw`, глобальный `vm_instructions_u128` и
+  отсортированные scoped-счётчики инструкций по клеткам; legacy-захват
+  `Simulation::to_snapshot_v2` остаётся байт-идентичным (extension не пишется),
+  полный захват — `to_snapshot_v2_complete`; `age_ticks: u64`,
+  lifecycle-резервы/таймеры, pending actions/attach/HGT/headings/reservations,
+  RNG-потоки, повторные lineage-события/рёбра, эпигеном/полярность,
+  phenotype/envelope и career-записи входят в корень. Старые v2-снимки без
+  v12 читаются (replay-fallback для external matter, global из legacy `u64`,
+  пустые scoped); старые reader-ы отвергают v12 типизированно.
+- Diff v2 (`diff/v2.rs`) отражает изменения `long_state`; потерянные/битые/
+  неподдерживаемые секции и версии остаются типизированными ошибками, а
+  roundtrip/continuation сохраняют legacy `state_hash` и `StateRootHashV2`.
+
 ## 13. План реализации и приёмочные ворота
 
 ### P0 — протокол и фикстуры

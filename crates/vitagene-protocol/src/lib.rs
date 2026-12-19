@@ -30,6 +30,7 @@ pub mod sim_v2;
 pub mod sim_v2_queries;
 pub mod snapshot;
 pub mod snapshot_v2;
+pub mod state_root_v2;
 pub mod vgo;
 pub mod vgs;
 
@@ -70,6 +71,14 @@ pub use sim_v2_queries::{
 };
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
 pub use snapshot_v2::{WorldSnapshotV2, fixture_manifest_params_v2};
+pub use state_root_v2::{
+    CollectionDivergence, LogicalKeyV2, STATE_ROOT_V2_ALGORITHM_VERSION,
+    STATE_ROOT_V2_COLLECTION_DOMAIN, STATE_ROOT_V2_DIFF_HONESTY_CAVEAT, STATE_ROOT_V2_DIFF_SCHEMA,
+    STATE_ROOT_V2_DIFF_SCHEMA_VERSION, STATE_ROOT_V2_DOMAIN, STATE_ROOT_V2_LEAF_DOMAIN,
+    StateRootCollectionInputV2, StateRootCollectionKind, StateRootCollectionV2,
+    StateRootLeafDivergence, StateRootV2, StateRootV2Builder, StateRootV2DiffReport,
+    StateRootV2Error, compute_state_root_v2_from_collections, diff_state_root_v2, state_root_v2,
+};
 pub use vgo::{VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object};
 pub use vgs::{
     VGIX_VERSION_V1, VGIX_VERSION_V2, VGS_KNOWN_FLAGS_MASK_V1, VGS_KNOWN_FLAGS_MASK_V2,

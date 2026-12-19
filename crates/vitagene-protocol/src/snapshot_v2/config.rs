@@ -1101,6 +1101,20 @@ impl WorldConfigV2 {
     }
 
     pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.encode_payload_with_layout(true)
+    }
+
+    /// Canonical logical value for StateRootHash v2: identical to the v2
+    /// `WorldConfig` payload except that the placement-only
+    /// `geometry.chunk_size` field is omitted (ADR-0022).
+    pub(crate) fn encode_state_root_v2_value(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.encode_payload_with_layout(false)
+    }
+
+    fn encode_payload_with_layout(
+        &self,
+        include_chunk_size: bool,
+    ) -> Result<Vec<u8>, ProtocolError> {
         self.validate()?;
         let mut enc = Encoder::with_capacity(512);
         write_version(&mut enc);
@@ -1116,7 +1130,9 @@ impl WorldConfigV2 {
         enc.write_u32(self.geometry.width_cells);
         enc.write_u32(self.geometry.height_cells);
         enc.write_i32(self.geometry.cell_size_raw);
-        enc.write_u32(self.geometry.chunk_size);
+        if include_chunk_size {
+            enc.write_u32(self.geometry.chunk_size);
+        }
         enc.write_bool(self.geometry.boundary_toroidal);
         enc.write_i32(self.geometry.spatial_cell_size_raw);
         enc.write_u64(self.seed);

@@ -1,8 +1,27 @@
 use super::*;
 
 impl Simulation {
-    /// Captures the full authoritative simulation state into a v2 snapshot.
+    /// Captures the legacy v2 snapshot representation (byte-identical to
+    /// pre-ADR-0022 captures; `SchedulerStateV2.long_state = None`). This
+    /// preserves existing checkpoint IDs and golden fixtures.
     pub fn to_snapshot_v2(&self, world_id: WorldId) -> Result<WorldSnapshotV2, SimError> {
+        self.to_snapshot_v2_impl(world_id, false)
+    }
+
+    /// Captures the complete v2 authoritative snapshot including the additive
+    /// scheduler extension v12 (`external_matter_input_raw`, global `u128`
+    /// instructions and scoped per-cell instruction counters) when non-default
+    /// (ADR-0022). Use this for new checkpoints that must carry every
+    /// authoritative field; legacy `to_snapshot_v2` remains unchanged.
+    pub fn to_snapshot_v2_complete(&self, world_id: WorldId) -> Result<WorldSnapshotV2, SimError> {
+        self.to_snapshot_v2_impl(world_id, true)
+    }
+
+    fn to_snapshot_v2_impl(
+        &self,
+        world_id: WorldId,
+        include_long_state: bool,
+    ) -> Result<WorldSnapshotV2, SimError> {
         let world_config = world_config_to_v2(&self.config, world_id)?;
         let cell_snapshot = self.cells.snapshot();
         let cells = CellPageV2 {
@@ -252,6 +271,27 @@ impl Simulation {
                 tick: pending.tick.get(),
             })
             .collect();
+        let cell_instructions: Vec<CellInstructionCounterV2> = self
+            .instruction_counts
+            .iter()
+            .map(|(cell_id, instructions)| CellInstructionCounterV2 {
+                cell_id: cell_id.raw(),
+                instructions: *instructions,
+            })
+            .collect();
+        let long_state = if include_long_state
+            && (self.external_matter_input_raw != 0
+                || self.vm_instructions_u128 != u128::from(self.counters.vm_instructions)
+                || !cell_instructions.is_empty())
+        {
+            Some(SchedulerLongStateV2 {
+                external_matter_input_raw: self.external_matter_input_raw,
+                vm_instructions_u128: self.vm_instructions_u128,
+                cell_instructions,
+            })
+        } else {
+            None
+        };
         let scheduler = SchedulerStateV2 {
             tick: self.tick.get(),
             sim_time_q32_32: sim_time_q32_32(self.tick.get(), self.config.cadence.base_hz),
@@ -277,6 +317,7 @@ impl Simulation {
             action_state: Some(scheduler_action_state_to_v2(self)?),
             phenotype: scheduler_phenotype_to_v2(self),
             careers: Some(self.career_snapshot()),
+            long_state,
         };
         Ok(WorldSnapshotV2 {
             world_config,

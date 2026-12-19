@@ -654,6 +654,14 @@ pub struct Simulation {
     pub(crate) metrics: MetricsTimeSeries,
     pub(crate) last_metrics: Option<PopulationMetrics>,
     pub(crate) counters: SimCounters,
+    /// Widened global VM instruction counter (ADR-0022 long universes).
+    /// The legacy `counters.vm_instructions: u64` mirror and old
+    /// `Simulation::state_hash()` stay byte-identical; this field is carried
+    /// by the additive v2 scheduler long-state extension and StateRootHash v2.
+    pub(crate) vm_instructions_u128: u128,
+    /// Per-cell scoped instruction counters (`CellId` ascending), carried by
+    /// the additive v2 scheduler long-state extension and StateRootHash v2.
+    pub(crate) instruction_counts: BTreeMap<CellId, u128>,
     pub(crate) initial_matter_raw: i64,
     pub(crate) initial_energy_pool_raw: i64,
     pub(crate) heat_raw: i64,

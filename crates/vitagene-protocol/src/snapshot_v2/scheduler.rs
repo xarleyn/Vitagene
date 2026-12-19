@@ -1185,6 +1185,80 @@ impl SchedulerPhenotypeV2 {
     }
 }
 
+/// Per-cell scoped instruction counter in the additive long-state extension
+/// (VIT-34 / ADR-0022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellInstructionCounterV2 {
+    pub cell_id: u64,
+    pub instructions: u128,
+}
+
+/// Additive scheduler long-state extension v12 (VIT-34 / ADR-0022):
+/// explicit audit-ledger external matter input and `u128` global/scoped
+/// instruction counters for long universes. Encoded only when non-default so
+/// existing v1..v11 extension payloads stay byte-identical.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerLongStateV2 {
+    pub external_matter_input_raw: i64,
+    pub vm_instructions_u128: u128,
+    pub cell_instructions: Vec<CellInstructionCounterV2>,
+}
+
+impl SchedulerLongStateV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        ensure_strictly_sorted_by(
+            &self.cell_instructions,
+            |entry| entry.cell_id,
+            "long_state.cell_instructions",
+        )?;
+        if self.cell_instructions.len() > V2_MAX_CELLS {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "long_state.cell_instructions",
+                actual: self.cell_instructions.len() as u64,
+                limit: V2_MAX_CELLS as u64,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i64(self.external_matter_input_raw);
+        enc.write_u128(self.vm_instructions_u128);
+        enc.write_count_u32(
+            self.cell_instructions.len(),
+            V2_MAX_CELLS,
+            "long_state.cell_instructions",
+        )?;
+        for entry in &self.cell_instructions {
+            enc.write_u64(entry.cell_id);
+            enc.write_u128(entry.instructions);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let external_matter_input_raw = dec.read_i64()?;
+        let vm_instructions_u128 = dec.read_u128()?;
+        let count = dec.read_count_u32(V2_MAX_CELLS, "long_state.cell_instructions")?;
+        dec.ensure_remaining(count.saturating_mul(24))?;
+        let mut cell_instructions = Vec::with_capacity(count);
+        for _ in 0..count {
+            cell_instructions.push(CellInstructionCounterV2 {
+                cell_id: dec.read_u64()?,
+                instructions: dec.read_u128()?,
+            });
+        }
+        let value = Self {
+            external_matter_input_raw,
+            vm_instructions_u128,
+            cell_instructions,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1225,6 +1299,9 @@ pub struct SchedulerStateV2 {
     /// maintenance/build/degradation/repair counters.
     pub phenotype: Option<SchedulerPhenotypeV2>,
     pub careers: Option<crate::career::CareerSnapshotV1>,
+    /// Optional additive VIT-34 long-state extension (explicit external matter
+    /// ledger and `u128` global/scoped instruction counters).
+    pub long_state: Option<SchedulerLongStateV2>,
 }
 
 impl SchedulerStateV2 {
@@ -1280,6 +1357,9 @@ impl SchedulerStateV2 {
         }
         if let Some(careers) = &self.careers {
             careers.validate(self.tick)?;
+        }
+        if let Some(long_state) = &self.long_state {
+            long_state.validate()?;
         }
         Ok(())
     }
@@ -1340,7 +1420,59 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if self
+        if let Some(long_state) = &self.long_state {
+            // Additive extension v12 (VIT-34): all existing optional sections
+            // plus long-state ledger/counters. Flags are interleaved with
+            // payloads like v11; phenotype carries an explicit extended flag.
+            enc.write_u8(12);
+            enc.write_bool(self.combat.is_some());
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.surface.is_some());
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.transmission.is_some());
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.abiotic.is_some());
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.mutation.is_some());
+            if let Some(mutation) = &self.mutation {
+                mutation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.conjugation.is_some());
+            if let Some(conjugation) = &self.conjugation {
+                conjugation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.differentiation.is_some());
+            if let Some(differentiation) = &self.differentiation {
+                differentiation.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.action_state.is_some());
+            if let Some(action_state) = &self.action_state {
+                action_state.encode_into(&mut enc)?;
+            }
+            enc.write_bool(self.phenotype.is_some());
+            if let Some(phenotype) = &self.phenotype {
+                let extended = phenotype.has_extended_counters();
+                enc.write_bool(extended);
+                if extended {
+                    phenotype.encode_into_extended(&mut enc)?;
+                } else {
+                    phenotype.encode_into(&mut enc)?;
+                }
+            }
+            enc.write_bool(self.careers.is_some());
+            if let Some(careers) = &self.careers {
+                careers.encode_into(&mut enc)?;
+            }
+            long_state.encode_into(&mut enc)?;
+        } else if self
             .phenotype
             .as_ref()
             .is_some_and(SchedulerPhenotypeV2::has_extended_counters)
@@ -1730,6 +1862,7 @@ impl SchedulerStateV2 {
         let mut action_state = None;
         let mut phenotype = None;
         let mut careers = None;
+        let mut long_state = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -1954,6 +2087,54 @@ impl SchedulerStateV2 {
                         careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
                     }
                 }
+                12 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 12 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "mutation")? {
+                        mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(SchedulerConjugationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "action_state")? {
+                        action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "phenotype")? {
+                        let extended = dec.read_bool()?;
+                        phenotype = Some(if extended {
+                            SchedulerPhenotypeV2::decode_from_extended(&mut dec)?
+                        } else {
+                            SchedulerPhenotypeV2::decode_from(&mut dec)?
+                        });
+                    }
+                    if dec.read_bool()? {
+                        careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
+                    }
+                    long_state = Some(SchedulerLongStateV2::decode_from(&mut dec)?);
+                }
                 version @ (9 | 10) => {
                     let read_flag =
                         |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
@@ -2029,6 +2210,7 @@ impl SchedulerStateV2 {
             action_state,
             phenotype,
             careers,
+            long_state,
         };
         value.validate()?;
         Ok(value)
