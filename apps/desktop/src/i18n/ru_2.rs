@@ -610,4 +610,11 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("lab.sandbox_running", "ВЫПОЛНЯЕТСЯ"),
     ("lab.sandbox_stopped", "ОСТАНОВЛЕН · {}"),
     ("lab.sandbox_not_started", "Не запущена."),
+    ("lab.workspace.navigation", "НАВИГАЦИЯ"),
+    ("lab.workspace.inspector", "ИНСПЕКТОР"),
+    ("lab.workspace.details", "ДЕТАЛИ"),
+    ("lab.workspace.center", "Рабочая область редактора"),
+    ("lab.workspace.toggle_nav", "НАВ"),
+    ("lab.workspace.toggle_inspector", "ИНСПЕКТОР"),
+    ("lab.workspace.status_slot", "Статус Genome Lab"),
 ];

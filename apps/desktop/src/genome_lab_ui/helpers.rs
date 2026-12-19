@@ -26,6 +26,8 @@ impl DesktopRuntime {
             .justify_center()
             .px_2()
             .py_1()
+            .min_h(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
+            .min_w(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
             .rounded_sm()
             .border_1()
             .border_color(if active { rgb(accent) } else { rgb(LINE) })

@@ -7,8 +7,10 @@ impl DesktopRuntime {
         let mut body = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(self.reference_library(cx));
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .gap_2();
         if self.genome_lab.draft().is_none() {
             body = body.child(
                 Self::lab_section(tr(lang, "lab.editor"), CYAN)
@@ -47,115 +49,7 @@ impl DesktopRuntime {
             return body;
         }
 
-        let phenotype_model = self
-            .genome_lab
-            .compiled()
-            .map(|assembled| PhenotypeBlockModel::from_genome(&assembled.genome))
-            .unwrap_or_else(PhenotypeBlockModel::unavailable);
-        body = body.child(self.phenotype_block(lang, Some(&phenotype_model)));
-
-        // Header metrics and action bar.
-        let draft_id = self
-            .genome_lab
-            .draft_id()
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let revision = self
-            .genome_lab
-            .revision()
-            .map(|rev| rev.to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let (state_glyph, state_text, state_color, state_dashed) =
-            match self.genome_lab.draft_state() {
-                Some(vitagene_genome_lab::DraftState::Editing) => {
-                    ("✎", tr(lang, "lab.state.editing"), AMBER, true)
-                }
-                Some(vitagene_genome_lab::DraftState::Valid) => {
-                    ("✓", tr(lang, "lab.state.valid"), TEAL, false)
-                }
-                Some(vitagene_genome_lab::DraftState::Invalid) => {
-                    ("⚠", tr(lang, "lab.state.invalid"), AMBER, true)
-                }
-                None => ("—", "—".to_string(), MUTED, false),
-            };
-        let state_badge = (
-            format!("{state_glyph} {state_text}"),
-            state_color,
-            state_dashed,
-        );
-        let state_name = match self.genome_lab.draft_state() {
-            Some(vitagene_genome_lab::DraftState::Editing) => tr(lang, "lab.state.editing"),
-            Some(vitagene_genome_lab::DraftState::Valid) => tr(lang, "lab.state.valid"),
-            Some(vitagene_genome_lab::DraftState::Invalid) => tr(lang, "lab.state.invalid"),
-            None => "—".to_string(),
-        };
-        let source_line = match (self.genome_lab.base(), self.genome_lab.draft()) {
-            (Some(base), Some(draft)) => tr_fmt(
-                lang,
-                "lab.source_line",
-                &[
-                    &base
-                        .genome_ref
-                        .as_ref()
-                        .map(|genome| short_hex(&genome.digest.to_hex(), 16))
-                        .unwrap_or_else(|| short_hex(&format!("{:02X?}", &base.digest[..4]), 16)),
-                    &tr(lang, "lab.digest"),
-                    &draft
-                        .compile()
-                        .map(|c| c.instruction_count())
-                        .unwrap_or(0)
-                        .to_string(),
-                ],
-            ),
-            _ => tr(lang, "lab.load_hint"),
-        };
-        let mut header = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(Self::metric_row(tr(lang, "lab.source"), source_line))
-            .child(Self::metric_row(
-                tr(lang, "lab.draft"),
-                format!("{draft_id} · {revision}"),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Self::metric_row(
-                        tr(lang, "lab.state"),
-                        format!("{} {}", state_badge.0, state_name),
-                    ))
-                    .child(Self::lab_badge(state_badge.0, state_badge.1, state_badge.2)),
-            );
-        if let Some(view) = self.genome_lab.validation_view() {
-            header = header.child(Self::metric_row(
-                tr(lang, "lab.digest"),
-                view.digest
-                    .map(|digest| {
-                        short_hex(
-                            &digest
-                                .iter()
-                                .map(|b| format!("{b:02X}"))
-                                .collect::<String>(),
-                            24,
-                        )
-                    })
-                    .unwrap_or_else(|| tr(lang, "lab.validation_not_run")),
-            ));
-        }
         let dirty = self.genome_lab.is_dirty();
-        header = header.child(
-            div()
-                .text_xs()
-                .text_color(rgb(if dirty { AMBER } else { TEAL }))
-                .child(if dirty {
-                    format!("⚠ {}", tr(lang, "lab.dirty"))
-                } else {
-                    format!("✓ {}", tr(lang, "lab.clean"))
-                }),
-        );
         let action_bar = div()
             .flex()
             .flex_wrap()
@@ -227,7 +121,7 @@ impl DesktopRuntime {
             ));
         body = body.child(
             Self::lab_section(tr(lang, "lab.editor"), CYAN)
-                .child(header)
+                .flex_none()
                 .child(action_bar),
         );
 
@@ -366,11 +260,17 @@ impl DesktopRuntime {
                 body.child(Self::lab_section(tr(lang, "lab.editor.goto_title"), CYAN).child(bar));
         }
 
-        // Source editor viewport + folding model status.
+        // Source editor viewport + folding model status. The viewport frame
+        // grows with the center pane (`flex_1`); the 420 px token is only the
+        // minimal fallback height, not the normal fixed mode.
         let viewport = self.lab_editor.viewport.clone();
         let mut editor = Self::lab_section(tr(lang, "lab.editor"), CYAN)
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
             .child(
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "lab.editor_help")),
@@ -378,8 +278,11 @@ impl DesktopRuntime {
             .child(
                 div()
                     .id("lab-editor-viewport-frame")
+                    .debug_selector(|| "lab-editor-viewport-frame".into())
                     .w_full()
-                    .h(px(LAB_EDITOR_VIEWPORT_HEIGHT_PX))
+                    .flex_1()
+                    .min_h(px(LAB_EDITOR_VIEWPORT_HEIGHT_PX))
+                    .min_w(px(0.0))
                     .rounded_sm()
                     .border_1()
                     .border_color(rgb(LINE))
@@ -410,80 +313,186 @@ impl DesktopRuntime {
             )));
         }
         body = body.child(editor);
+        body
+    }
 
-        // Outline panel.
-        if self.lab_editor.outline_open {
-            let rows = self.lab_editor.outline.visible_rows();
-            let selected_row = self.lab_editor.outline.selected_row_index();
-            let symbols = self.lab_editor.outline.outline().symbols();
-            let mut panel = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .track_focus(&self.lab_editor.outline_focus)
-                .on_key_down(cx.listener(|this, event, _w, cx| {
-                    this.lab_editor_outline_key(event, cx);
-                }));
-            if rows.is_empty() {
-                panel = panel.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(tr(lang, "lab.outline.empty")),
-                );
-            } else {
-                for (row_index, row) in rows.iter().take(MAX_LAB_OUTLINE_ROWS).enumerate() {
-                    let Some(symbol) = symbols.get(row.symbol_index) else {
-                        continue;
-                    };
-                    let kind_key = match symbol.kind.as_str() {
-                        "gene" => "lab.outline.kind.gene",
-                        "label" => "lab.outline.kind.label",
-                        "directive" => "lab.outline.kind.directive",
-                        _ => "lab.outline.kind.word",
-                    };
-                    let selected = selected_row == Some(row_index);
-                    let kind_label = tr(lang, kind_key);
-                    let label = format!(
-                        "{} {kind_label} · {}:{}",
-                        if selected { "›" } else { "·" },
-                        symbol.name,
-                        symbol.line,
-                    );
-                    let key = format!("lab-outline-row-{row_index}");
-                    let handle =
-                        a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
-                    let focus_for_click = handle.clone();
-                    let accessible = a11y_ui::accessible_label(&label);
-                    let row = div()
-                        .id(("lab-outline-row", row_index))
-                        .px_1()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
-                        .text_xs()
-                        .text_color(rgb(if selected { CYAN } else { TEXT }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&focus_for_click, cx);
-                            this.lab_editor_navigate_outline_row(row_index, cx);
-                        }))
-                        .child(label);
-                    let row = a11y_ui::a11y_style_control(
-                        row,
-                        &handle,
-                        &key,
-                        gpui::Role::ListBoxOption,
-                        accessible,
-                    )
-                    .aria_selected(selected);
-                    panel = panel.child(row);
+    pub(super) fn lab_inspector_details(&self, lang: Language) -> Div {
+        let draft_id = self
+            .genome_lab
+            .draft_id()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "—".to_string());
+        let revision = self
+            .genome_lab
+            .revision()
+            .map(|rev| rev.to_string())
+            .unwrap_or_else(|| "—".to_string());
+        let (state_glyph, state_text, state_color, state_dashed) =
+            match self.genome_lab.draft_state() {
+                Some(vitagene_genome_lab::DraftState::Editing) => {
+                    ("✎", tr(lang, "lab.state.editing"), AMBER, true)
                 }
-            }
-            body = body.child(Self::lab_section(tr(lang, "lab.outline.title"), CYAN).child(panel));
+                Some(vitagene_genome_lab::DraftState::Valid) => {
+                    ("✓", tr(lang, "lab.state.valid"), TEAL, false)
+                }
+                Some(vitagene_genome_lab::DraftState::Invalid) => {
+                    ("⚠", tr(lang, "lab.state.invalid"), AMBER, true)
+                }
+                None => ("—", "—".to_string(), MUTED, false),
+            };
+        let state_badge = (
+            format!("{state_glyph} {state_text}"),
+            state_color,
+            state_dashed,
+        );
+        let state_name = match self.genome_lab.draft_state() {
+            Some(vitagene_genome_lab::DraftState::Editing) => tr(lang, "lab.state.editing"),
+            Some(vitagene_genome_lab::DraftState::Valid) => tr(lang, "lab.state.valid"),
+            Some(vitagene_genome_lab::DraftState::Invalid) => tr(lang, "lab.state.invalid"),
+            None => "—".to_string(),
+        };
+        let source_line = match (self.genome_lab.base(), self.genome_lab.draft()) {
+            (Some(base), Some(draft)) => tr_fmt(
+                lang,
+                "lab.source_line",
+                &[
+                    &base
+                        .genome_ref
+                        .as_ref()
+                        .map(|genome| short_hex(&genome.digest.to_hex(), 16))
+                        .unwrap_or_else(|| short_hex(&format!("{:02X?}", &base.digest[..4]), 16)),
+                    &tr(lang, "lab.digest"),
+                    &draft
+                        .compile()
+                        .map(|c| c.instruction_count())
+                        .unwrap_or(0)
+                        .to_string(),
+                ],
+            ),
+            _ => tr(lang, "lab.load_hint"),
+        };
+        let mut section = Self::lab_section(tr(lang, "lab.workspace.details"), CYAN)
+            .child(Self::metric_row(tr(lang, "lab.source"), source_line))
+            .child(Self::metric_row(
+                tr(lang, "lab.draft"),
+                format!("{draft_id} · {revision}"),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Self::metric_row(
+                        tr(lang, "lab.state"),
+                        format!("{} {}", state_badge.0, state_name),
+                    ))
+                    .child(Self::lab_badge(state_badge.0, state_badge.1, state_badge.2)),
+            );
+        if let Some(view) = self.genome_lab.validation_view() {
+            section = section.child(Self::metric_row(
+                tr(lang, "lab.digest"),
+                view.digest
+                    .map(|digest| {
+                        short_hex(
+                            &digest
+                                .iter()
+                                .map(|b| format!("{b:02X}"))
+                                .collect::<String>(),
+                            24,
+                        )
+                    })
+                    .unwrap_or_else(|| tr(lang, "lab.validation_not_run")),
+            ));
         }
+        let dirty = self.genome_lab.is_dirty();
+        section.child(
+            div()
+                .text_xs()
+                .text_color(rgb(if dirty { AMBER } else { TEAL }))
+                .child(if dirty {
+                    format!("⚠ {}", tr(lang, "lab.dirty"))
+                } else {
+                    format!("✓ {}", tr(lang, "lab.clean"))
+                }),
+        )
+    }
 
-        // Problems panel (live diagnostics, structural vs runtime split).
+    pub(super) fn lab_editor_outline_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.lab_editor.outline_open {
+            return None;
+        }
+        let lang = self.ui.language;
+        let rows = self.lab_editor.outline.visible_rows();
+        let selected_row = self.lab_editor.outline.selected_row_index();
+        let symbols = self.lab_editor.outline.outline().symbols();
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .track_focus(&self.lab_editor.outline_focus)
+            .on_key_down(cx.listener(|this, event, _w, cx| {
+                this.lab_editor_outline_key(event, cx);
+            }));
+        if rows.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "lab.outline.empty")),
+            );
+        } else {
+            for (row_index, row) in rows.iter().take(MAX_LAB_OUTLINE_ROWS).enumerate() {
+                let Some(symbol) = symbols.get(row.symbol_index) else {
+                    continue;
+                };
+                let kind_key = match symbol.kind.as_str() {
+                    "gene" => "lab.outline.kind.gene",
+                    "label" => "lab.outline.kind.label",
+                    "directive" => "lab.outline.kind.directive",
+                    _ => "lab.outline.kind.word",
+                };
+                let selected = selected_row == Some(row_index);
+                let kind_label = tr(lang, kind_key);
+                let label = format!(
+                    "{} {kind_label} · {}:{}",
+                    if selected { "›" } else { "·" },
+                    symbol.name,
+                    symbol.line,
+                );
+                let key = format!("lab-outline-row-{row_index}");
+                let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Row);
+                let focus_for_click = handle.clone();
+                let accessible = a11y_ui::accessible_label(&label);
+                let row = div()
+                    .id(("lab-outline-row", row_index))
+                    .px_1()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
+                    .text_xs()
+                    .text_color(rgb(if selected { CYAN } else { TEXT }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&focus_for_click, cx);
+                        this.lab_editor_navigate_outline_row(row_index, cx);
+                    }))
+                    .child(label);
+                let row = a11y_ui::a11y_style_control(
+                    row,
+                    &handle,
+                    &key,
+                    gpui::Role::ListBoxOption,
+                    accessible,
+                )
+                .aria_selected(selected);
+                panel = panel.child(row);
+            }
+        }
+        Some(Self::lab_section(tr(lang, "lab.outline.title"), CYAN).child(panel))
+    }
+
+    pub(super) fn lab_editor_problems_panel(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         let counts = self.lab_editor.problems.counts();
         let visible_problems: Vec<_> = self
             .lab_editor
@@ -684,8 +693,11 @@ impl DesktopRuntime {
                 |this, _w, cx| this.lab_editor_open_quick_fix_picker(cx),
             ));
         }
-        body = body.child(Self::lab_section(tr(lang, "lab.problems.title"), CYAN).child(problems));
+        Self::lab_section(tr(lang, "lab.problems.title"), CYAN).child(problems)
+    }
 
+    pub(super) fn lab_validation_panel(&self, _cx: &mut Context<Self>) -> Div {
+        let lang = self.ui.language;
         // Validation report (structural errors/warnings separated from runtime faults).
         let mut validation = Self::lab_section(tr(lang, "lab.validation"), CYAN);
         if let Some(error) = self.genome_lab.validation_error() {
@@ -753,8 +765,7 @@ impl DesktopRuntime {
                 .collect::<Vec<_>>();
             validation = validation.child(div().flex().flex_col().gap_1().children(rows));
         }
-        body = body.child(validation);
-        body
+        validation
     }
 
     pub(super) fn validation_section_body(&self, view: &ValidationView) -> Div {

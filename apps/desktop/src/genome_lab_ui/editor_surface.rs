@@ -39,7 +39,8 @@ use vitagene_ui_editor::{
 
 /// Maximum characters accepted by an inline prompt field.
 const MAX_LAB_INPUT_CHARS: usize = 512;
-/// Default viewport height in logical pixels inside the Genome Lab editor tab.
+/// Minimum viewport height in logical pixels inside the Genome Lab editor
+/// center; the live height is `flex_1` and grows to fill the workspace.
 pub(crate) const LAB_EDITOR_VIEWPORT_HEIGHT_PX: f32 = 420.0;
 /// Maximum outline rows rendered in the desktop panel.
 pub(crate) const MAX_LAB_OUTLINE_ROWS: usize = 64;
@@ -314,6 +315,7 @@ pub(crate) struct LabEditorState {
     pub(crate) goto_error: Option<&'static str>,
     pub(crate) outline: OutlinePanelModel,
     pub(crate) outline_open: bool,
+    pub(crate) workspace_drawer: LabWorkspaceDrawer,
     pub(crate) folding: FoldingModel,
     pub(crate) fold_notice_key: Option<&'static str>,
     pub(crate) notice_key: Option<&'static str>,
@@ -404,6 +406,7 @@ impl LabEditorState {
             goto_error: None,
             outline: OutlinePanelModel::new(""),
             outline_open: false,
+            workspace_drawer: LabWorkspaceDrawer::Closed,
             folding: FoldingModel::default(),
             fold_notice_key: None,
             notice_key: None,

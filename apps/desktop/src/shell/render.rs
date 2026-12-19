@@ -55,7 +55,7 @@ impl Render for DesktopRuntime {
             self.sync_ui_session_file();
         }
         let hud = self.hud();
-        let overlay = a11y_ui::with_overlay_surface(|| self.overlay_view(cx));
+        let overlay = a11y_ui::with_overlay_surface(|| self.overlay_view(window, cx));
         let show_inspector = effective.inspector_width.is_some();
 
         let mut workspace = div()

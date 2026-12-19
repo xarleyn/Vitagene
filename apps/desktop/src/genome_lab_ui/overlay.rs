@@ -6,7 +6,7 @@ impl DesktopRuntime {
     // Overlay rendering
     // ------------------------------------------------------------------
 
-    pub(crate) fn genome_lab_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn genome_lab_overlay(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.lab_guard.is_some() {
             return self.genome_lab_guard_overlay(cx);
         }
@@ -14,6 +14,13 @@ impl DesktopRuntime {
             return self.genome_lab_apply_overlay(cx);
         }
         let lang = self.ui.language;
+        let metrics = self.ui.metrics();
+        let viewport = window.viewport_size();
+        let available_width = lab_overlay_available_width(viewport.width.as_f32(), metrics);
+        let card_width = (viewport.width.as_f32() * LAB_WORKSPACE_OVERLAY_WIDTH_FRACTION)
+            .min(metrics.scaled(LAB_WORKSPACE_OVERLAY_MAX_WIDTH_PX));
+        let card_height = (viewport.height.as_f32() * LAB_WORKSPACE_OVERLAY_HEIGHT_FRACTION)
+            .min(metrics.scaled(LAB_WORKSPACE_OVERLAY_MAX_HEIGHT_PX));
         let tabs = GenomeLabTab::ALL
             .into_iter()
             .map(|tab| {
@@ -41,66 +48,54 @@ impl DesktopRuntime {
                 )
             })
             .collect::<Vec<_>>();
-        let body = match self.genome_lab.tab() {
-            GenomeLabTab::Editor => self.genome_lab_editor_tab(cx),
-            GenomeLabTab::Explorer => self.genome_lab_explorer_tab(cx),
-            GenomeLabTab::Compare => self.genome_lab_compare_tab(cx),
-            GenomeLabTab::Sandbox => self.genome_lab_sandbox_tab(cx),
-            GenomeLabTab::Apply => self.genome_lab_apply_tab(cx),
-        };
+        let workspace = self.genome_lab_workspace(available_width, self.genome_lab.tab(), cx);
         let card = div()
             .id("genome-lab-overlay")
+            .debug_selector(|| "genome-lab-overlay".into())
             .role(gpui::Role::Dialog)
             .aria_label(tr(self.ui.language, "lab.title"))
-            .w(relative(0.9))
-            .max_w(scaled_rem(1320.0))
-            .max_h(scaled_rem(920.0))
+            .aria_description(tr(lang, "lab.subtitle"))
+            .w(px(card_width))
+            .h(px(card_height))
+            .min_h(px(0.0))
+            .max_w(px(metrics.scaled(LAB_WORKSPACE_OVERLAY_MAX_WIDTH_PX)))
+            .max_h(px(metrics.scaled(LAB_WORKSPACE_OVERLAY_MAX_HEIGHT_PX)))
             .flex()
             .flex_col()
-            .gap_2()
-            .p_4()
-            .overflow_y_scroll()
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                let delta = match event.delta {
-                    ScrollDelta::Pixels(delta) => delta.y.as_f32(),
-                    ScrollDelta::Lines(delta) => delta.y * 16.0,
-                };
-                this.genome_lab_scroll_offset = (this.genome_lab_scroll_offset - delta).max(0.0);
-                cx.notify();
-            }))
+            .gap_1()
+            .px_3()
+            .py_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .rounded_md()
             .border_2()
             .border_color(rgb(CYAN))
             .bg(rgb(PANEL))
             .child(
                 div()
+                    .flex_none()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(CYAN))
-                                    .child(tr(lang, "lab.title")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(tr(lang, "lab.subtitle")),
-                            ),
+                        div().flex().items_center().gap_2().child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(CYAN))
+                                .child(tr(lang, "lab.title")),
+                        ),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_1()
+                            .children(tabs)
                             .child(Self::lab_compact_button(
                                 "lab-popout",
                                 tr(lang, "lab.window.pop_out"),
@@ -119,16 +114,8 @@ impl DesktopRuntime {
                             )),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .children(tabs),
-            )
-            .child(self.genome_lab_documents_bar(cx))
-            .child(body);
+            .child(div().flex_none().child(self.genome_lab_documents_bar(cx)))
+            .child(workspace);
         self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
@@ -175,7 +162,7 @@ impl DesktopRuntime {
             crate::genome_lab::DocumentOrigin::Reference { index, .. } => Some(*index),
             _ => None,
         };
-        let mut buttons = div().flex().flex_wrap().gap_1();
+        let mut buttons = div().flex().flex_col().gap_1().w_full().min_w(px(0.0));
         for (index, &(name, _)) in REFERENCE_GENOMES.iter().enumerate() {
             let key = match name {
                 "g0_phototroph" => Some("lab.library.g0_phototroph"),
@@ -199,17 +186,26 @@ impl DesktopRuntime {
             let text = key
                 .map(|key| tr(lang, key))
                 .unwrap_or_else(|| name.to_string());
-            buttons = buttons.child(Self::lab_compact_button(
-                name,
-                format!("G{index} {text}"),
-                active_reference == Some(index),
-                TEAL,
-                cx,
-                move |this, _, cx| {
-                    this.genome_lab_import_reference(index, cx);
-                },
-            ));
+            buttons = buttons.child(
+                Self::lab_compact_button(
+                    name,
+                    format!("G{index} {text}"),
+                    active_reference == Some(index),
+                    TEAL,
+                    cx,
+                    move |this, _, cx| {
+                        this.genome_lab_import_reference(index, cx);
+                    },
+                )
+                .w_full()
+                .min_w(px(0.0))
+                .justify_start()
+                .debug_selector(move || format!("lab-library-{name}")),
+            );
         }
-        Self::lab_section(title, TEAL).child(buttons)
+        Self::lab_section(title, TEAL)
+            .w_full()
+            .min_w(px(0.0))
+            .child(buttons)
     }
 }

@@ -16,26 +16,39 @@ pub(crate) const LAB_EXPLORER_HEIGHT_PX: f32 = 560.0;
 impl DesktopRuntime {
     pub(crate) fn genome_lab_explorer_tab(&self, _cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
-        let mut body = div().flex().flex_col().gap_2().child(
-            Self::lab_section(tr(lang, "lab.explorer"), CYAN)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(tr(lang, "lab.explorer_help")),
-                )
-                .child(
-                    div()
-                        .id("lab-explorer-panel-frame")
-                        .w_full()
-                        .h(px(LAB_EXPLORER_HEIGHT_PX))
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(rgb(LINE))
-                        .overflow_hidden()
-                        .child(self.lab_editor.explorer_panel.clone()),
-                ),
-        );
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .gap_2()
+            .child(
+                Self::lab_section(tr(lang, "lab.explorer"), CYAN)
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "lab.explorer_help")),
+                    )
+                    .child(
+                        div()
+                            .id("lab-explorer-panel-frame")
+                            .w_full()
+                            .flex_1()
+                            .min_h(px(LAB_EXPLORER_HEIGHT_PX))
+                            .min_w(px(0.0))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .overflow_hidden()
+                            .child(self.lab_editor.explorer_panel.clone()),
+                    ),
+            );
         if self.genome_lab.draft().is_none() {
             body = body.child(
                 div()

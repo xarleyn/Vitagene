@@ -131,10 +131,14 @@ impl DesktopRuntime {
         let dirty_count = self.genome_lab.dirty_tab_count();
 
         let toolbar = div()
+            .id("lab-doc-toolbar")
             .flex()
-            .flex_wrap()
+            .flex_none()
             .items_center()
             .gap_1()
+            .w_full()
+            .min_w(px(0.0))
+            .overflow_x_scroll()
             .child(Self::lab_compact_button(
                 "lab-doc-new",
                 tr(lang, "lab.doc.new"),
@@ -205,7 +209,10 @@ impl DesktopRuntime {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .px_2()
+            .py_1()
+            .w_full()
+            .min_w(px(0.0))
             .rounded_sm()
             .border_1()
             .border_color(rgb(LINE))

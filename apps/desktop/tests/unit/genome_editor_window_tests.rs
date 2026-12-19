@@ -8,10 +8,18 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{Keystroke, Modifiers, TestApp, TestAppWindow};
+use gpui::{
+    Bounds, Entity, Keystroke, Modifiers, Pixels, TestApp, TestAppContext, TestAppWindow,
+    VisualTestContext,
+};
 
 use crate::genome_lab::GenomeLabTab;
+use crate::genome_lab_ui::{
+    LAB_EDITOR_VIEWPORT_HEIGHT_PX, LAB_WORKSPACE_INSPECTOR_WIDTH_PX, LAB_WORKSPACE_NAV_WIDTH_PX,
+    LAB_WORKSPACE_STATUS_SLOT_HEIGHT_PX, LabWorkspaceLayout,
+};
 use crate::runtime_windows::GENOME_EDITOR_WINDOW_TITLE;
+use crate::ui_session::UiMetrics;
 use crate::ui_session::{
     GenomeEditorBounds, GenomeEditorWindowState, UiSession, load_session_file,
 };
@@ -112,6 +120,298 @@ fn draw_any_window(app: &mut TestApp, handle: gpui::AnyWindowHandle) {
             })
             .unwrap();
     });
+}
+
+fn draw_visual(cx: &mut VisualTestContext) {
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+    });
+    cx.run_until_parked();
+}
+
+fn debug_rect(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing debug bounds for {selector}"))
+}
+
+fn load_valid_draft_visual(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext) {
+    let (reference, bytes) = genome_ref(VALID_ASM);
+    view.update(cx, |view, cx| {
+        view.genome_lab
+            .load_genome(Some(reference), &bytes)
+            .expect("draft loads")
+            .expect("new draft");
+        view.ui.open_overlay(Overlay::GenomeLab);
+        view.sync_lab_editor(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn left(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.x.as_f32()
+}
+
+fn top(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.y.as_f32()
+}
+
+fn right(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.x.as_f32() + bounds.size.width.as_f32()
+}
+
+fn bottom(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.y.as_f32() + bounds.size.height.as_f32()
+}
+
+fn width(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.size.width.as_f32()
+}
+
+fn height(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.size.height.as_f32()
+}
+
+fn assert_same_three_pane(
+    cx: &mut VisualTestContext,
+) -> (
+    Bounds<Pixels>,
+    Bounds<Pixels>,
+    Bounds<Pixels>,
+    Bounds<Pixels>,
+) {
+    let root = debug_rect(cx, "lab-workspace-root");
+    let nav = debug_rect(cx, "lab-workspace-nav");
+    let center = debug_rect(cx, "lab-workspace-center");
+    let inspector = debug_rect(cx, "lab-workspace-inspector");
+    let viewport = debug_rect(cx, "lab-editor-viewport-frame");
+    let status = debug_rect(cx, "lab-workspace-status-slot");
+    let g0 = debug_rect(cx, "lab-library-g0_phototroph");
+
+    assert!(
+        (width(&nav) - LAB_WORKSPACE_NAV_WIDTH_PX).abs() <= 2.5,
+        "nav width was {}",
+        width(&nav)
+    );
+    assert!(
+        (width(&inspector) - LAB_WORKSPACE_INSPECTOR_WIDTH_PX).abs() <= 2.5,
+        "inspector width was {}",
+        width(&inspector)
+    );
+    assert!(left(&nav) >= left(&root) - 0.5);
+    assert!(right(&nav) <= left(&center) + 0.5);
+    assert!(right(&center) <= left(&inspector) + 0.5);
+    assert!(right(&inspector) <= right(&root) + 0.5);
+    assert!(
+        (height(&nav) - height(&center)).abs() <= 1.0,
+        "pane heights differ: nav={} center={} inspector={} root={}",
+        height(&nav),
+        height(&center),
+        height(&inspector),
+        height(&root)
+    );
+    assert!((height(&inspector) - height(&center)).abs() <= 1.0);
+    assert!(bottom(&nav) <= top(&status) + 0.5);
+    assert!(top(&center) >= top(&root) - 0.5);
+    assert!(bottom(&center) <= top(&status) + 0.5);
+    assert!(
+        (height(&status) - LAB_WORKSPACE_STATUS_SLOT_HEIGHT_PX).abs() <= 1.0,
+        "status slot height was {}",
+        height(&status)
+    );
+    assert!(left(&status) >= left(&root) - 0.5);
+    assert!(right(&status) <= right(&root) + 0.5);
+    assert!(bottom(&status) <= bottom(&root) + 0.5);
+    assert!(left(&g0) >= left(&nav) - 0.5);
+    assert!(right(&g0) <= right(&nav) + 0.5);
+    assert!(
+        height(&viewport) > LAB_EDITOR_VIEWPORT_HEIGHT_PX,
+        "editor viewport should grow beyond the 420 px fallback, got viewport={} center={} root={} card={:?}",
+        height(&viewport),
+        height(&center),
+        height(&root),
+        cx.debug_bounds("genome-lab-overlay")
+            .map(|b| (left(&b), top(&b), width(&b), height(&b)))
+    );
+    assert!(top(&viewport) >= top(&center) - 0.5);
+    assert!(bottom(&viewport) <= bottom(&center) + 0.5);
+    assert!(width(&viewport) <= width(&center) + 0.5);
+    (nav, center, inspector, viewport)
+}
+
+fn assert_narrow_collapsed(cx: &mut VisualTestContext) {
+    let root = debug_rect(cx, "lab-workspace-root");
+    let center = debug_rect(cx, "lab-workspace-center");
+    let nav_toggle = debug_rect(cx, "lab-workspace-toggle-nav");
+    let inspector_toggle = debug_rect(cx, "lab-workspace-toggle-inspector");
+    assert!(cx.debug_bounds("lab-workspace-nav").is_none());
+    assert!(cx.debug_bounds("lab-workspace-inspector").is_none());
+    assert!(cx.debug_bounds("lab-library-g0_phototroph").is_none());
+    assert!(height(&nav_toggle) >= 23.5);
+    assert!(height(&inspector_toggle) >= 23.5);
+    assert!(left(&center) >= left(&root) - 0.5);
+    assert!(right(&center) <= right(&root) + 0.5);
+    assert!(right(&nav_toggle) <= right(&root) + 0.5);
+    assert!(right(&inspector_toggle) <= right(&root) + 0.5);
+}
+
+fn assert_drawer_within_root(cx: &mut VisualTestContext, selector: &'static str) {
+    let root = debug_rect(cx, "lab-workspace-root");
+    let center = debug_rect(cx, "lab-workspace-center");
+    let drawer = debug_rect(cx, selector);
+    assert!(left(&drawer) >= left(&root) - 0.5);
+    assert!(right(&drawer) <= right(&root) + 0.5);
+    assert!(bottom(&drawer) <= top(&center) + 0.5);
+    assert!(right(&center) <= right(&root) + 0.5);
+}
+
+#[gpui::test]
+async fn overlay_workspace_shared_three_pane_fills_height_and_collapses_narrow(
+    cx: &mut TestAppContext,
+) {
+    let (view, window_cx) = cx.add_window_view(|window, cx| {
+        let mut runtime = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        runtime.poll_requested = false;
+        runtime
+    });
+    load_valid_draft_visual(&view, window_cx);
+
+    window_cx.simulate_resize(size(px(1400.0), px(900.0)));
+    window_cx.run_until_parked();
+    draw_visual(window_cx);
+    let (nav, _center, inspector, viewport_short) = assert_same_three_pane(window_cx);
+    let root_short = debug_rect(window_cx, "lab-workspace-root");
+    let card = debug_rect(window_cx, "genome-lab-overlay");
+    let window_height = window_cx.update(|window, _| window.viewport_size().height.as_f32());
+    assert!(bottom(&root_short) <= bottom(&card) + 0.5);
+    assert!(bottom(&card) <= window_height + 0.5);
+
+    window_cx.simulate_resize(size(px(1400.0), px(1040.0)));
+    window_cx.run_until_parked();
+    draw_visual(window_cx);
+    let (nav_tall, _center_tall, inspector_tall, viewport_tall) = assert_same_three_pane(window_cx);
+    assert!((nav_tall.size.width.as_f32() - nav.size.width.as_f32()).abs() <= 0.5);
+    assert!((inspector_tall.size.width.as_f32() - inspector.size.width.as_f32()).abs() <= 0.5);
+    assert!(
+        viewport_tall.size.height.as_f32() > viewport_short.size.height.as_f32() + 40.0,
+        "editor did not fill extra height: short={} tall={}",
+        viewport_short.size.height.as_f32(),
+        viewport_tall.size.height.as_f32()
+    );
+
+    window_cx.simulate_resize(size(px(920.0), px(900.0)));
+    window_cx.run_until_parked();
+    draw_visual(window_cx);
+    assert_narrow_collapsed(window_cx);
+    let toggle = debug_rect(window_cx, "lab-workspace-toggle-nav");
+    window_cx.simulate_click(toggle.center(), Modifiers::none());
+    draw_visual(window_cx);
+    assert_drawer_within_root(window_cx, "lab-workspace-nav-drawer");
+    let drawer = debug_rect(window_cx, "lab-workspace-nav-drawer");
+    let g0 = debug_rect(window_cx, "lab-library-g0_phototroph");
+    assert!(left(&g0) >= left(&drawer) - 0.5);
+    assert!(right(&g0) <= right(&drawer) + 0.5);
+    view.update(window_cx, |view, _| {
+        assert_eq!(
+            view.lab_editor.workspace_drawer,
+            crate::genome_lab_ui::LabWorkspaceDrawer::Navigation
+        );
+    });
+    let toggle = debug_rect(window_cx, "lab-workspace-toggle-nav");
+    window_cx.simulate_click(toggle.center(), Modifiers::none());
+    draw_visual(window_cx);
+    assert!(window_cx.debug_bounds("lab-workspace-nav-drawer").is_none());
+}
+
+#[gpui::test]
+async fn detached_workspace_shared_three_pane_fills_height_and_collapses_narrow(
+    cx: &mut TestAppContext,
+) {
+    let (view, window_cx) = cx.add_window_view(|window, cx| {
+        let mut runtime = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        runtime.poll_requested = false;
+        runtime
+    });
+    load_valid_draft_visual(&view, window_cx);
+    view.update(window_cx, |view, cx| {
+        view.open_detached_genome_editor(cx);
+    });
+    window_cx.run_until_parked();
+    window_cx.cx.run_until_parked();
+    assert_eq!(window_cx.cx.windows().len(), 2);
+    let editor = window_cx
+        .cx
+        .windows()
+        .into_iter()
+        .find(|handle| handle.downcast::<GenomeEditorWindow>().is_some())
+        .expect("detached editor window");
+    let app_cx = window_cx.cx.clone();
+    let mut editor_cx = VisualTestContext::from_window(editor, &app_cx);
+
+    editor_cx.simulate_resize(size(px(1280.0), px(900.0)));
+    editor_cx.run_until_parked();
+    draw_visual(&mut editor_cx);
+    let (_, _center, _inspector, viewport_short) = assert_same_three_pane(&mut editor_cx);
+    let window_root = debug_rect(&mut editor_cx, "genome-editor-window-root");
+    let workspace_root = debug_rect(&mut editor_cx, "lab-workspace-root");
+    let window_height = editor_cx.update(|window, _| window.viewport_size().height.as_f32());
+    assert!((window_root.size.height.as_f32() - window_height).abs() <= 1.0);
+    assert!(bottom(&workspace_root) <= bottom(&window_root) + 0.5);
+
+    editor_cx.simulate_resize(size(px(1280.0), px(1040.0)));
+    editor_cx.run_until_parked();
+    draw_visual(&mut editor_cx);
+    let (_, _center_tall, _inspector_tall, viewport_tall) = assert_same_three_pane(&mut editor_cx);
+    assert!(
+        viewport_tall.size.height.as_f32() > viewport_short.size.height.as_f32() + 40.0,
+        "detached editor did not fill extra height: short={} tall={}",
+        viewport_short.size.height.as_f32(),
+        viewport_tall.size.height.as_f32()
+    );
+
+    editor_cx.simulate_resize(size(px(900.0), px(700.0)));
+    editor_cx.run_until_parked();
+    draw_visual(&mut editor_cx);
+    assert_narrow_collapsed(&mut editor_cx);
+    let toggle = debug_rect(&mut editor_cx, "lab-workspace-toggle-inspector");
+    editor_cx.simulate_click(toggle.center(), Modifiers::none());
+    draw_visual(&mut editor_cx);
+    assert_drawer_within_root(&mut editor_cx, "lab-workspace-inspector-drawer");
+    let window_root = debug_rect(&mut editor_cx, "genome-editor-window-root");
+    let drawer = debug_rect(&mut editor_cx, "lab-workspace-inspector-drawer");
+    assert!(right(&drawer) <= right(&window_root) + 0.5);
+}
+
+#[test]
+fn workspace_layout_is_shared_and_adaptive() {
+    let metrics = UiMetrics::from_percent(100);
+    let wide = LabWorkspaceLayout::for_width(1200.0, metrics);
+    assert!(!wide.narrow);
+    assert_eq!(wide.nav_width_px, Some(LAB_WORKSPACE_NAV_WIDTH_PX));
+    assert_eq!(
+        wide.inspector_width_px,
+        Some(LAB_WORKSPACE_INSPECTOR_WIDTH_PX)
+    );
+    assert_eq!(
+        wide.status_slot_height_px,
+        LAB_WORKSPACE_STATUS_SLOT_HEIGHT_PX
+    );
+    assert_eq!(
+        wide.center_min_width_px,
+        1200.0 - LAB_WORKSPACE_NAV_WIDTH_PX - LAB_WORKSPACE_INSPECTOR_WIDTH_PX
+    );
+    let narrow = LabWorkspaceLayout::for_width(999.0, metrics);
+    assert!(narrow.narrow);
+    assert_eq!(narrow.nav_width_px, None);
+    assert_eq!(narrow.inspector_width_px, None);
+    assert_eq!(narrow.center_min_width_px, 999.0);
+    let scaled = UiMetrics::from_percent(200);
+    assert!(LabWorkspaceLayout::for_width(1500.0, scaled).narrow);
+    let wide_scaled = LabWorkspaceLayout::for_width(2100.0, scaled);
+    assert!(!wide_scaled.narrow);
+    assert_eq!(wide_scaled.nav_width_px, Some(480.0));
+    assert_eq!(wide_scaled.inspector_width_px, Some(620.0));
+    assert_eq!(wide_scaled.status_slot_height_px, 48.0);
 }
 
 #[test]

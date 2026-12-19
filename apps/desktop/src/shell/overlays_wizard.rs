@@ -711,13 +711,17 @@ impl DesktopRuntime {
         self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
 
-    pub(crate) fn overlay_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn overlay_view(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         match self.ui.overlay {
             Overlay::None => None,
             Overlay::CommandPalette => Some(self.command_palette_overlay(cx)),
             Overlay::Settings => Some(self.settings_overlay(cx)),
             Overlay::WorldWizard => Some(self.world_wizard_overlay(cx)),
-            Overlay::GenomeLab => Some(self.genome_lab_overlay(cx)),
+            Overlay::GenomeLab => Some(self.genome_lab_overlay(window, cx)),
             Overlay::Checkpoints => Some(self.checkpoints_overlay(cx)),
             Overlay::Interventions => Some(self.interventions_overlay(cx)),
             Overlay::Timeline => Some(self.timeline_overlay(cx)),

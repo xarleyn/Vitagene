@@ -8,7 +8,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-use gpui::{KeyDownEvent, ScrollDelta, ScrollEvent};
+use gpui::KeyDownEvent;
 
 pub(crate) struct GenomeEditorWindow {
     runtime: Entity<DesktopRuntime>,
@@ -300,23 +300,6 @@ impl GenomeEditorWindow {
         cx.notify();
     }
 
-    fn on_scroll_wheel(
-        &mut self,
-        event: &ScrollEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let delta = match event.delta {
-            ScrollDelta::Pixels(delta) => delta.y.as_f32(),
-            ScrollDelta::Lines(delta) => delta.y * 16.0,
-        };
-        self.view_state.scroll_offset = (self.view_state.scroll_offset - delta).max(0.0);
-        let state = self.view_state.clone();
-        self.runtime
-            .update(cx, |rt, _| rt.store_detached_view_state(&state));
-        cx.notify();
-    }
-
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.handle_key(event, window, cx);
     }
@@ -523,7 +506,8 @@ impl Render for GenomeEditorWindow {
         let modal_active = runtime.read_with(cx, |rt, _| {
             rt.lab_guard.is_some() || rt.genome_lab.apply_state().open
         });
-        let (main_open_now, documents_bar, body, apply_overlay, guard_overlay, view_state_now) =
+        let viewport_width = window.viewport_size().width.as_f32();
+        let (main_open_now, documents_bar, workspace, apply_overlay, guard_overlay, view_state_now) =
             runtime.update(cx, |rt, cx| {
                 let _a11y_scope =
                     a11y_ui::enter_a11y_render(Rc::clone(&rt.a11y_focus), modal_active);
@@ -531,13 +515,11 @@ impl Render for GenomeEditorWindow {
                 rt.store_detached_view_state(&view_state);
                 rt.genome_lab.set_cursor(view_state.cursor);
                 let documents_bar = rt.genome_lab_documents_bar(cx).into_any_element();
-                let body = match view_state.tab {
-                    GenomeLabTab::Editor => rt.genome_lab_editor_tab(cx).into_any_element(),
-                    GenomeLabTab::Explorer => rt.genome_lab_explorer_tab(cx).into_any_element(),
-                    GenomeLabTab::Compare => rt.genome_lab_compare_tab(cx).into_any_element(),
-                    GenomeLabTab::Sandbox => rt.genome_lab_sandbox_tab(cx).into_any_element(),
-                    GenomeLabTab::Apply => rt.genome_lab_apply_tab(cx).into_any_element(),
-                };
+                let available_width =
+                    crate::genome_lab_ui::lab_detached_available_width(viewport_width, metrics);
+                let workspace = rt
+                    .genome_lab_workspace(available_width, view_state.tab, cx)
+                    .into_any_element();
                 let guard_overlay = if rt.lab_guard.is_some() {
                     Some(rt.genome_lab_guard_overlay(cx))
                 } else {
@@ -552,7 +534,7 @@ impl Render for GenomeEditorWindow {
                 (
                     rt.main_window_open && rt.main_window.is_some(),
                     documents_bar,
-                    body,
+                    workspace,
                     apply_overlay,
                     guard_overlay,
                     state,
@@ -601,6 +583,7 @@ impl Render for GenomeEditorWindow {
 
         let header = div()
             .flex()
+            .flex_none()
             .items_center()
             .justify_between()
             .gap_2()
@@ -655,6 +638,7 @@ impl Render for GenomeEditorWindow {
 
         let mut root = div()
             .id("genome-editor-window-root")
+            .debug_selector(|| "genome-editor-window-root".into())
             .track_focus(&self.focus_handle)
             .key_context("VitageneLab")
             .on_key_down(cx.listener(Self::on_key_down))
@@ -709,16 +693,19 @@ impl Render for GenomeEditorWindow {
             );
         }
 
-        root = root.child(div().px_3().pt_2().child(documents_bar));
+        root = root.child(div().flex_none().px_3().pt_2().child(documents_bar));
         root = root.child(
             div()
-                .id("genome-editor-scroll")
+                .id("genome-editor-workspace-host")
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
-                .on_scroll(cx.listener(Self::on_scroll_wheel))
-                .p_4()
-                .child(body),
+                .min_w(px(0.0))
+                .px_3()
+                .pb_2()
+                .overflow_hidden()
+                .child(workspace),
         );
         if let Some(overlay) = apply_overlay {
             root = root.child(overlay);

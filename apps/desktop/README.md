@@ -374,6 +374,20 @@ Genome Lab можно открыть в отдельном окне `GenomeEdito
   (overlay или окно), поэтому cursor/tab/scroll переносятся через
   `GenomeEditorViewState` при detach/reattach.
 
+## 3-зонная раскладка Genome Lab (VIT-174)
+
+Overlay и detached-окно рендерят один и тот же
+`genome_lab_ui::workspace`: слева навигация 240 px (эталонные геномы
+`G0..G15` и outline с внутренним скроллом), в центре редактор
+`flex_1`/`min_h(0)` (вкладки Editor/Explorer/Compare/Sandbox/Apply; высота
+viewport растёт вместе с окном, `LAB_EDITOR_VIEWPORT_HEIGHT_PX = 420` —
+только минимальная высота/fallback), справа инспектор 310 px (фенотип,
+детали, validation, problems; свой скролл). Общего page-level скролла вокруг
+Genome Lab нет; снизу зарезервирован слот статус-бара 24 px (наполнение —
+VIT-177). При ширине < 1000 px (с учётом UI scale) боковые панели
+сворачиваются в переключаемые drawers `NAV`/`INSPECTOR` с `aria_expanded` и
+keyboard-доступом; старые команды, шорткаты и i18n EN/RU сохранены.
+
 ## Документы и файлы Genome Editor (VIT-130)
 
 Genome Lab (и overlay, и detached-окно) работает как многодокументный

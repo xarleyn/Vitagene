@@ -34,6 +34,7 @@ mod explorer;
 mod helpers;
 mod overlay;
 mod sandbox;
+mod workspace;
 #[allow(unused_imports)]
 use actions::*;
 #[allow(unused_imports)]
@@ -49,7 +50,9 @@ use editor::*;
 #[allow(unused_imports)]
 use editor_surface::*;
 #[allow(unused_imports)]
-pub(crate) use editor_surface::{LabEditorState, LabFocusTarget, LabInputEvent, LabInputId};
+pub(crate) use editor_surface::{
+    LAB_EDITOR_VIEWPORT_HEIGHT_PX, LabEditorState, LabFocusTarget, LabInputEvent, LabInputId,
+};
 #[allow(unused_imports)]
 use explorer::*;
 #[allow(unused_imports)]
@@ -60,3 +63,12 @@ use helpers::*;
 use overlay::*;
 #[allow(unused_imports)]
 use sandbox::*;
+#[allow(unused_imports)]
+use workspace::*;
+#[allow(unused_imports)]
+pub(crate) use workspace::{
+    LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX, LAB_WORKSPACE_INSPECTOR_WIDTH_PX,
+    LAB_WORKSPACE_NARROW_WIDTH_PX, LAB_WORKSPACE_NAV_WIDTH_PX, LAB_WORKSPACE_STATUS_SLOT_HEIGHT_PX,
+    LabWorkspaceDrawer, LabWorkspaceLayout, lab_detached_available_width,
+    lab_overlay_available_width,
+};

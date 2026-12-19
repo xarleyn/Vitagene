@@ -5,7 +5,7 @@ impl DesktopRuntime {
     pub(crate) fn genome_lab_compare_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let compare = self.genome_lab.compare_state();
-        let mut body = div().flex().flex_col().gap_2();
+        let mut body = div().flex().flex_col().min_w(px(0.0)).gap_2();
         if self.genome_lab.draft().is_none() {
             return Self::lab_section(tr(lang, "lab.compare"), CYAN).child(
                 div()

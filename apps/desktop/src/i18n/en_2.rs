@@ -613,4 +613,11 @@ pub(super) const EN_2: &[(&str, &str)] = &[
         "lab.sandbox_trace",
         "Trace ring ({} stored · capacity {} · dropped {})",
     ),
+    ("lab.workspace.navigation", "NAVIGATION"),
+    ("lab.workspace.inspector", "INSPECTOR"),
+    ("lab.workspace.details", "DETAILS"),
+    ("lab.workspace.center", "Editor workspace"),
+    ("lab.workspace.toggle_nav", "NAV"),
+    ("lab.workspace.toggle_inspector", "INSPECTOR"),
+    ("lab.workspace.status_slot", "Genome Lab status"),
 ];

@@ -758,6 +758,19 @@ Inspector, delta/streaming (отдельный ADR), масштаб/доступ
   содержит **Reattach** и закрытие. Фокус/клавиатура обрабатываются
   собственным `FocusHandle` окна: `Ctrl+S` — commit draft, `Esc` — закрыть
   apply-dialog/вернуть фокус; мнемоники ISA/ID/единицы не переводятся.
+- **Общая 3-зонная раскладка (VIT-174):** overlay и `GenomeEditorWindow`
+  рендерят один `genome_lab_ui::workspace`: слева навигация 240 px
+  (`reference_library` G0..G15 + outline, собственный внутренний скролл),
+  в центре `flex_1`/`min_h(0)` — редактор (viewport `flex_1`;
+  `LAB_EDITOR_VIEWPORT_HEIGHT_PX = 420` остаётся только минимальной
+  высотой/fallback; Explorer/Compare/Sandbox/Apply — вкладки центра), справа
+  инспектор 310 px (фенотип, детали, validation, problems; собственный скролл).
+  Page-level `overflow_y_scroll` вокруг Genome Lab отсутствует; снизу —
+  слот единого статус-бара 24 px (детали статуса — VIT-177). На ширине
+  < 1000 px (с учётом UI scale) боковые панели сворачиваются в переключаемые
+  drawers `NAV`/`INSPECTOR` (`aria_expanded`, keyboard-only), центр остаётся
+  читаемым без горизонтального overflow; overlay-карточка берёт размер от
+  viewport (0.9×0.94, max 1320×920).
 - `WindowOptions` (GPUI 0.3.0): `TitlebarOptions.title = "VITAGENE · GENOME
   EDITOR"`, `window_bounds` из сохранённых bounds или
   `WindowBounds::centered(None, size(px(1280), px(900)), cx)`,
