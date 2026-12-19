@@ -17,7 +17,11 @@
 //! * [`mutate`]: safe deterministic mutation primitives for every mutation
 //!   type from `docs/04-cell-and-genevm.md` (point, substitution, insertion,
 //!   deletion, duplication, inversion, translocation, regulatory, crossover,
-//!   fragment exchange / HGT, genome duplication).
+//!   fragment exchange / HGT, genome duplication) plus opt-in `PHN1`
+//!   phenotype-cassette mutations.
+//! * [`phenotype`]: deterministic [`PhenotypeV1`] decoder/digest for the
+//!   23-byte `PHN1` cassette at the start of `noncoding` (visual derived data,
+//!   not part of `state_hash`).
 //! * [`fixed`]: deterministic Q16.16 literal parsing and formatting.
 //!
 //! Nothing in this crate uses floating point, `unsafe`, filesystem or network
@@ -31,6 +35,7 @@ pub mod genome;
 pub mod isa;
 pub mod mutate;
 pub mod mutator;
+pub mod phenotype;
 pub mod store;
 
 pub use asm::{AsmError, assemble, assemble_to_bytes, disassemble, disassemble_bytes};
@@ -57,6 +62,12 @@ pub use mutator::{
     DEFAULT_CROSSOVER_WEIGHT, DEFAULT_FIDELITY_Q16, DEFAULT_MUTATION_WEIGHT, FIDELITY_SCALE,
     LOCUS_BLOCK_MAGIC, LOCUS_BLOCK_VERSION, MUTATION_KIND_COUNT, MutationChoice, MutatorLocus,
     MutatorLocusError,
+};
+pub use phenotype::{
+    PHENOTYPE_DECODED_FIELDS_LEN, PHENOTYPE_DIGEST_DOMAIN, PHENOTYPE_MUTATION_PPM_SCALE,
+    PHENOTYPE_PALETTE_VERSION, PHN1_CASSETTE_LEN, PHN1_FLAGS_V1, PHN1_MAGIC, PHN1_RESERVED_V1,
+    PHN1_VERSION, PhenotypeMutationConfig, PhenotypeMutationKind, PhenotypeV1, SHAPE_CLASS_MAX,
+    SHAPE_CLASS_NAMES, phenotype_digest, q0_16_to_q16,
 };
 pub use store::{
     Digest, GenomeStore, GenomeStoreEntry, GenomeStoreSnapshot, StoreError, digest_bytes,

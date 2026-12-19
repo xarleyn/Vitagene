@@ -18,6 +18,10 @@ use crate::isa::{
     MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, Opcode, Q16_ONE,
 };
 use crate::mutator::MutationChoice;
+use crate::phenotype::{
+    PHENOTYPE_MUTATION_PPM_SCALE, PHN1_CASSETTE_LEN, PHN1_MAGIC, PhenotypeMutationConfig,
+    PhenotypeMutationKind, PhenotypeV1, SHAPE_CLASS_MAX,
+};
 
 /// Minimal deterministic RNG interface required by mutations.
 pub trait MutationRng {
@@ -561,6 +565,209 @@ impl Genome {
             .collect();
         out.genes.extend(copies);
         finalize(out)
+    }
+
+    /// Apply one `PHN1` phenotype-cassette mutation unconditionally.
+    ///
+    /// If the genome has no valid cassette, a canonical cassette is created
+    /// from [`PhenotypeV1::default`] first (repairing a corrupt leading
+    /// `PHN1` prefix in place or prepending a fresh cassette before unrelated
+    /// non-coding bytes). Every call changes the decoded phenotype. Genes,
+    /// constants and the VGEN v2 mutator locus are untouched.
+    pub fn mutate_phenotype(
+        &self,
+        kind: PhenotypeMutationKind,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        let mut out = self.clone();
+        prepare_mutatable(&mut out);
+        let base = out.phenotype();
+        let (mut cassette, tail) = cassette_base_for_mutation(&out.noncoding);
+        match kind {
+            PhenotypeMutationKind::Point => mutate_cassette_point(&mut cassette, rng),
+            PhenotypeMutationKind::Inversion => mutate_cassette_inversion(&mut cassette, base, rng),
+            PhenotypeMutationKind::Locus => mutate_cassette_locus(&mut cassette, rng),
+        }
+        normalise_cassette(&mut cassette);
+        out.noncoding = build_noncoding_with_cassette(&cassette, &tail);
+        finalize(out)
+    }
+
+    /// Apply a `PHN1` cassette mutation with a configurable probability in
+    /// parts per million (`0..=1_000_000`).
+    ///
+    /// Returns an identical clone (without consuming RNG) when the
+    /// probability is zero, and always mutates when it is `1_000_000`.
+    /// Otherwise one `rng.below(1_000_000)` draw decides whether to mutate.
+    pub fn mutate_phenotype_with_probability(
+        &self,
+        kind: PhenotypeMutationKind,
+        probability_ppm: u32,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        let config = PhenotypeMutationConfig::new(kind, probability_ppm);
+        if phenotype_target_hit(config, rng) {
+            self.mutate_phenotype(kind, rng)
+        } else {
+            self.clone()
+        }
+    }
+
+    /// Apply a standard unary mutation or, with the configured probability,
+    /// retarget the event to a `PHN1` cassette mutation.
+    ///
+    /// With `config.probability_ppm == 0` no probability draw is consumed and
+    /// this is identical to [`Genome::mutate`], preserving existing RNG
+    /// streams, mutation spectrum and VGEN bytes.
+    pub fn mutate_with_phenotype_config(
+        &self,
+        kind: MutationKind,
+        config: PhenotypeMutationConfig,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        let config = config.sanitized();
+        if phenotype_target_hit(config, rng) {
+            self.mutate_phenotype(config.kind, rng)
+        } else {
+            self.mutate(kind, rng)
+        }
+    }
+
+    /// Apply a mutator-locus-sampled mutation or, with the configured
+    /// probability, retarget the event to a `PHN1` cassette mutation.
+    ///
+    /// With `config.probability_ppm == 0` this is identical to
+    /// [`Genome::mutate_random`] with no extra RNG draws.
+    pub fn mutate_random_with_phenotype_config(
+        &self,
+        config: PhenotypeMutationConfig,
+        rng: &mut impl MutationRng,
+    ) -> Genome {
+        let config = config.sanitized();
+        if phenotype_target_hit(config, rng) {
+            self.mutate_phenotype(config.kind, rng)
+        } else {
+            self.mutate_random(rng)
+        }
+    }
+}
+
+fn phenotype_target_hit(config: PhenotypeMutationConfig, rng: &mut impl MutationRng) -> bool {
+    if config.probability_ppm == 0 {
+        false
+    } else if config.probability_ppm >= PHENOTYPE_MUTATION_PPM_SCALE {
+        true
+    } else {
+        rng.below(PHENOTYPE_MUTATION_PPM_SCALE as usize) < config.probability_ppm as usize
+    }
+}
+
+fn cassette_base_for_mutation(noncoding: &[u8]) -> ([u8; PHN1_CASSETTE_LEN], Vec<u8>) {
+    if let Some(phenotype) = PhenotypeV1::decode_cassette(noncoding) {
+        let tail = if noncoding.len() >= PHN1_CASSETTE_LEN {
+            noncoding[PHN1_CASSETTE_LEN..].to_vec()
+        } else {
+            Vec::new()
+        };
+        return (phenotype.encode_cassette(), tail);
+    }
+    let cassette = PhenotypeV1::default().encode_cassette();
+    if noncoding.len() >= PHN1_CASSETTE_LEN && noncoding[0..4] == PHN1_MAGIC {
+        // Corrupt leading PHN1 header: repair the fixed-size prefix in place.
+        (cassette, noncoding[PHN1_CASSETTE_LEN..].to_vec())
+    } else {
+        // Absent or truncated cassette: prepend a fresh cassette before any
+        // unrelated non-coding payload (kept after it within bounds).
+        (cassette, noncoding.to_vec())
+    }
+}
+
+fn build_noncoding_with_cassette(cassette: &[u8; PHN1_CASSETTE_LEN], tail: &[u8]) -> Vec<u8> {
+    let max_tail = MAX_NONCODING_BYTES.saturating_sub(PHN1_CASSETTE_LEN);
+    let keep = tail.len().min(max_tail);
+    let mut out = Vec::with_capacity(PHN1_CASSETTE_LEN + keep);
+    out.extend_from_slice(cassette);
+    out.extend_from_slice(&tail[..keep]);
+    out
+}
+
+const CASSETTE_PAYLOAD_START: usize = 6;
+const CASSETTE_PAYLOAD_END: usize = 21;
+const CASSETTE_SHAPE_CLASS_OFFSET: usize = 18;
+const CASSETTE_U16_OFFSETS: [usize; 7] = [6, 8, 10, 12, 14, 16, 19];
+
+fn normalise_cassette(cassette: &mut [u8; PHN1_CASSETTE_LEN]) {
+    if cassette[CASSETTE_SHAPE_CLASS_OFFSET] > SHAPE_CLASS_MAX {
+        cassette[CASSETTE_SHAPE_CLASS_OFFSET] = SHAPE_CLASS_MAX;
+    }
+    cassette[21] = 0;
+    cassette[22] = 0;
+}
+
+fn flip_cassette_u16_bit(
+    cassette: &mut [u8; PHN1_CASSETTE_LEN],
+    offset: usize,
+    rng: &mut impl MutationRng,
+) {
+    let value = u16::from_le_bytes([cassette[offset], cassette[offset + 1]]);
+    let bit = rng.below(16) as u32;
+    let new_value = value ^ (1u16 << bit);
+    let bytes = new_value.to_le_bytes();
+    cassette[offset] = bytes[0];
+    cassette[offset + 1] = bytes[1];
+}
+
+fn mutate_cassette_shape_class(cassette: &mut [u8; PHN1_CASSETTE_LEN], rng: &mut impl MutationRng) {
+    let old = cassette[CASSETTE_SHAPE_CLASS_OFFSET].min(SHAPE_CLASS_MAX);
+    // Pick one of the four classes different from `old` in 0..=4.
+    let pick = rng.below(SHAPE_CLASS_MAX as usize) as u8;
+    let new_class = if pick >= old { pick + 1 } else { pick };
+    cassette[CASSETTE_SHAPE_CLASS_OFFSET] = new_class;
+}
+
+fn mutate_cassette_point(cassette: &mut [u8; PHN1_CASSETTE_LEN], rng: &mut impl MutationRng) {
+    let field = rng.below(CASSETTE_U16_OFFSETS.len() + 1);
+    if field < CASSETTE_U16_OFFSETS.len() {
+        flip_cassette_u16_bit(cassette, CASSETTE_U16_OFFSETS[field], rng);
+    } else {
+        mutate_cassette_shape_class(cassette, rng);
+    }
+}
+
+fn mutate_cassette_locus(cassette: &mut [u8; PHN1_CASSETTE_LEN], rng: &mut impl MutationRng) {
+    let field = rng.below(CASSETTE_U16_OFFSETS.len() + 1);
+    if field < CASSETTE_U16_OFFSETS.len() {
+        let offset = CASSETTE_U16_OFFSETS[field];
+        let old_value = u16::from_le_bytes([cassette[offset], cassette[offset + 1]]);
+        let mut new_value = rng.below(u16::MAX as usize + 1) as u16;
+        if new_value == old_value {
+            new_value = old_value.wrapping_add(1);
+        }
+        let bytes = new_value.to_le_bytes();
+        cassette[offset] = bytes[0];
+        cassette[offset + 1] = bytes[1];
+    } else {
+        mutate_cassette_shape_class(cassette, rng);
+    }
+}
+
+fn mutate_cassette_inversion(
+    cassette: &mut [u8; PHN1_CASSETTE_LEN],
+    base: PhenotypeV1,
+    rng: &mut impl MutationRng,
+) {
+    const PAYLOAD_LEN: usize = CASSETTE_PAYLOAD_END - CASSETTE_PAYLOAD_START;
+    let start = rng.below(PAYLOAD_LEN - 1);
+    let max_len = PAYLOAD_LEN - start;
+    let len = 2 + rng.below(max_len - 1);
+    let begin = CASSETTE_PAYLOAD_START + start;
+    cassette[begin..begin + len].reverse();
+    normalise_cassette(cassette);
+    if PhenotypeV1::decode_cassette(cassette) == Some(base) {
+        // Reversing a constant/zero payload (for example a fresh default
+        // cassette) is a no-op; flip the pigment_warm LSB to guarantee a
+        // distinct allele.
+        cassette[CASSETTE_PAYLOAD_START] ^= 1;
     }
 }
 
