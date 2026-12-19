@@ -252,6 +252,19 @@ impl PhenotypeVisual {
         }
     }
 
+    /// Canonicalized copy: palette v1 fallback, clamped Q16 fields and shape.
+    pub fn sanitized(&self) -> Self {
+        Self::from_parts(
+            self.palette_version,
+            self.rgb8,
+            self.wall_thickness_q16,
+            self.wall_waviness_q16,
+            self.shape_class,
+            self.shape_param_q16,
+            self.phenotype_digest,
+        )
+    }
+
     /// Derive palette-v1 colour and Q16.16 shape/wall fields from raw loci.
     pub fn from_loci(loci: &PhenotypeLoci) -> Self {
         let loci = loci.clamped();

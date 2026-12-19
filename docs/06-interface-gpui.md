@@ -25,8 +25,9 @@ Rust UI-фреймворк с GPU-ускорением. GPUI отвечает з
 | Доступность | AccessKit (Windows UI Automation, macOS NSAccessibility и др.) |
 | Зрелость | До 1.0: API может меняться, версии закреплены (`=0.3.0`) |
 
-- **GPUI живёт только в `apps/desktop`.** Ни один крейт `crates/*` не импортирует
-  `gpui`; это гарантирует Headless First.
+- **GPUI живёт только в `apps/desktop` и UI-крейтах `vitagene-ui-*`** (см.
+  `AGENTS.md`, ADR-0001): ядро, протокол и `vitagene-render` не импортируют
+  `gpui`, это гарантирует Headless First.
 - **GPUI 0.3.0 не даёт публичного API для пользовательских шейдеров, инстансных
   GPU-примитивов или внешних GPU-текстур в сцене.** Сцена — фиксированный набор
   примитивов (`Quad`, `Path`, `Shadow`, спрайты, изображения, `NativeView`).
@@ -271,6 +272,18 @@ pending-флаги `Pausing…`/`Starting…` (ожидание ответа/`St
   отсутствии кассеты). В HUD показываются palette version и легенда; форма и
   толщина в v1 косметические и не меняют радиуса коллизии. `Damage`/selection/
   hover-паттерны рисуются поверх и сохраняют приоритет.
+- **Портреты и превью фенотипа (VIT-141):** `vitagene-render::preview` строит
+  детерминированный (целочисленный Q16.16, без RNG/`state_hash`) RGBA-портрет
+  из фактических `PhenotypeVisual`-полей для размеров 16/24/40/64+ px с LOD
+  `Compact`/`Standard`/`Detailed`, тёмной/светлой темой, нейтральным default
+  для отсутствующей/битой/усечённой `PHN1`, не-цветовыми паттернами пигментов
+  и контрастной мембраной, а также `aria_label`/`alt_text`. `PreviewCache` /
+  `PreviewAtlas` — LRU-кэш миниатюр по ключу
+  `(phenotype_digest, palette_version, shape, size, theme)` с `Arc`/borrow
+  хитами без рендера и аллокаций; `PreviewLayout` задаёт раскладку строки
+  лидерборда (24 px) и Inspector (64 px). GPUI-виджет `Role::Image` с
+  видимой подписью формы — в отдельном `vitagene-ui-phenotype`; golden PNG и
+  manifest лежат в `crates/vitagene-render/tests/goldens/preview/`.
 - Метаданные слоя поля: `field_id`, `layer`, channel/units, raw range, scale
   (`Absolute` по умолчанию; `Relative`/`Log` — будущее), derived flag, tick.
   Этап A может рисовать 1–2 низкоразрешённых слоя через CPU `RenderImage` с

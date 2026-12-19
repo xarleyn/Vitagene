@@ -36,6 +36,26 @@
 - `GlowAtlasSpec`, `Rgb8`, `GLOW_PALETTE`, `glow_atlas_rgba`, `glow_atlas_png`,
   `encode_png_rgba` — атлас мягкого свечения (8 тайлов) и минимальный
   PNG-энкодер без зависимостей.
+- `PreviewKey`, `PreviewRaster`, `PreviewDescription`, `PreviewTheme`,
+  `PreviewLod`, `PreviewPigmentCast`, `PreviewPattern`, `render_preview`,
+  `render_preview_optional`, `describe_preview`, `sanitize_preview_visual`,
+  `sanitize_preview_size` — детерминированные портреты фенотипа (VIT-141):
+  пигментный RGB, толщина/волнистость стенки, формы
+  `Round/Wavy/Lobed/Rod/Polygon`, LOD по размеру (`16/24/40/64+ px`), тёмная и
+  светлая темы, нейтральный default для отсутствующей/битой/усечённой `PHN1`.
+  Растеризация только целочисленная Q16.16 (без `f32`/RNG); для CVD есть
+  не-цветовые паттерны пигментов, контраст мембраны и `aria_label`/`alt_text`.
+  `PreviewRaster::to_png`/`to_ppm` не требуют внешних крейтов.
+- `PreviewCache`, `PreviewAtlas`, `PreviewCacheStats`, `PreviewBatchStats` —
+  LRU-кэш/атлас миниатюр по ключу
+  `(phenotype_digest, palette_version, shape, size, theme)`;
+  `get`/`get_arc`/`resolve_arc`/`get_or_render`/`render_batch`. Попадания
+  возвращают borrow/`Arc` без рендера и аллокации пикселей, батч переиспользует
+  `Vec<Arc<PreviewRaster>>`; `PreviewAtlas` не обращается к симуляции/хосту.
+- `PreviewLayout`, `PreviewRect` — headless-дескриптор раскладки превью для
+  Inspector/Genome Lab и будущего Leaderboard UI (VIT-142):
+  `leaderboard_row` (24 px), `inspector` (64 px), сетка
+  `cell_rect`/`sheet_size_px`, hit-target не меньше 24 px.
 
 ## LOD и совместимость
 
@@ -59,12 +79,20 @@
 - Индекс для picking (стабильные ID → экранные bounds); интерполяция между
   двумя последними `SimFrame`.
 - Генерация атласа мягкого свечения для этапа A вьюпорта.
+- Детерминированные портреты/превью фенотипа и LRU-кэш/атлас миниатюр
+  (VIT-141); `state_hash`, RNG и авторитетное состояние мира не затрагиваются.
+- Golden-артефакты превью в `tests/goldens/preview/`: PNG для 5 форм/размеров/
+  тем и `manifest.txt` с CRC32/Adler-32/FNV-1a и digest-ключами для матрицы
+  5 форм × 4 размера, 5 цветов, 4 толщин стенки и 2 тем.
 
 ## Границы
 
 - **Не импортирует `gpui`/`gpui_platform`.** `ViewFrame` не содержит UI-типов.
 - Не мутирует мир и не владеет состоянием симуляции.
 - Offscreen `wgpu`-рендер — в `vitagene-gpu`/`apps/desktop` (этап B, ADR-0004).
+- GPUI-виджет превью живёт в отдельном `vitagene-ui-phenotype` (зависит от
+  `gpui` + `vitagene-render`), `apps/desktop` и `vitagene-ui-editor` не
+  затронуты; интеграция в Inspector/Leaderboard — VIT-142.
 
 ## Проверки
 
@@ -72,7 +100,10 @@
 cargo test -p vitagene-render
 cargo clippy -p vitagene-render --all-targets -- -D warnings
 cargo fmt -p vitagene-render -- --check
+# Перегенерация golden-файлов после намеренного изменения рендера:
+UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test preview_goldens
 ```
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md),
-[ADR-0004](../../docs/adr/0004-viewport-rendering-strategy.md).
+[ADR-0004](../../docs/adr/0004-viewport-rendering-strategy.md),
+[ADR-0021](../../docs/adr/0021-cell-careers-and-leaderboards.md).

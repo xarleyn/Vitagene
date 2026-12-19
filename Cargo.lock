@@ -5809,6 +5809,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vitagene-ui-phenotype"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "vitagene-render",
+]
+
+[[package]]
 name = "vitagene-world"
 version = "0.1.0"
 dependencies = [

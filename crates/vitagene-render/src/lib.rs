@@ -25,6 +25,8 @@ pub mod frame;
 pub mod math;
 pub mod phenotype_visual;
 pub mod picking;
+pub mod preview;
+pub mod preview_cache;
 pub mod snapshot;
 pub mod visual_modes;
 
@@ -60,6 +62,15 @@ pub use phenotype_visual::{
     WALL_THICKNESS_MIN_RATIO, phenotype_boundary, phenotype_rgb8, q0_16_to_q16,
 };
 pub use picking::{PickHit, PickingIndex};
+pub use preview::PREVIEW_DEFAULT_CACHE_CAPACITY;
+pub use preview::{
+    PREVIEW_DEFAULT_CACHE_CAPACITY as PREVIEW_CACHE_DEFAULT_CAPACITY, PREVIEW_DEFAULT_GAP_PX,
+    PREVIEW_MIN_HIT_PX, PREVIEW_PALETTE_VERSION, PREVIEW_SIZE_MAX_PX, PREVIEW_SIZE_MIN_PX,
+    PREVIEW_SIZES_PX, PreviewDescription, PreviewKey, PreviewLayout, PreviewLod, PreviewPattern,
+    PreviewPigmentCast, PreviewRaster, PreviewRect, PreviewTheme, describe_preview, render_preview,
+    render_preview_optional, sanitize_preview_size, sanitize_preview_visual,
+};
+pub use preview_cache::{PreviewAtlas, PreviewBatchStats, PreviewCache, PreviewCacheStats};
 pub use snapshot::{
     FieldRange, FieldScale, RenderBond, RenderCell, RenderFieldLayer, WorldSnapshot,
     WorldSnapshotLike,

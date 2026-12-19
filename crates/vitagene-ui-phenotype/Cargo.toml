@@ -1,0 +1,15 @@
+[package]
+name = "vitagene-ui-phenotype"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "GPUI phenotype preview widget over the headless vitagene-render rasterizer"
+
+[dependencies]
+gpui.workspace = true
+vitagene-render = { path = "../vitagene-render" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
