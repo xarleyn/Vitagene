@@ -27,7 +27,7 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn try_load_selected_genome_into_lab(&mut self) {
-        if self.genome_lab.base().is_some() {
+        if self.genome_lab.base().is_some() || self.genome_lab.draft().is_some() {
             return;
         }
         if let (Some(genome), Some(bytes)) = (
@@ -353,7 +353,11 @@ impl DesktopRuntime {
     pub(crate) fn genome_lab_handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if key == "escape" {
-            if self.genome_lab.apply_state().open {
+            if self.lab_guard.is_some() {
+                self.genome_lab_guard_cancel(cx);
+            } else if self.lab_template_picker_open {
+                self.lab_template_picker_open = false;
+            } else if self.genome_lab.apply_state().open {
                 self.genome_lab.apply_close();
             } else {
                 self.ui.close_overlay();
@@ -361,7 +365,7 @@ impl DesktopRuntime {
             cx.notify();
             return;
         }
-        if self.genome_lab.apply_state().open {
+        if self.lab_guard.is_some() || self.genome_lab.apply_state().open {
             return;
         }
         if self.genome_lab.tab() != GenomeLabTab::Editor {

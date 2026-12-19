@@ -89,14 +89,37 @@ impl DesktopRuntime {
                 cx.stop_propagation();
                 return;
             }
-            if !modifiers.shift
-                && lower == "s"
-                && self.ui.overlay == Overlay::GenomeLab
-                && !self.genome_lab.apply_state().open
-            {
-                self.genome_lab_save_draft(cx);
-                cx.stop_propagation();
-                return;
+            if self.genome_lab_surface_active() {
+                if lower == "tab" {
+                    self.genome_lab_cycle_tab(!modifiers.shift, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if modifiers.shift && lower == "s" {
+                    self.genome_lab_save_as_action(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !modifiers.shift && lower == "s" {
+                    self.genome_lab_file_save_action(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !modifiers.shift && lower == "o" {
+                    self.genome_lab_open_prompt(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !modifiers.shift && lower == "n" {
+                    self.genome_lab_new_empty_tab(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !modifiers.shift && lower == "w" {
+                    self.genome_lab_request_close_active_tab(cx);
+                    cx.stop_propagation();
+                    return;
+                }
             }
             if !modifiers.shift && lower == "s" && self.ui.overlay == Overlay::Checkpoints {
                 self.checkpoints_save_action(cx);

@@ -56,6 +56,15 @@ pub enum PaletteAction {
     OpenWorldWizard,
     OpenGenomeLab,
     OpenGenomeEditorWindow,
+    GenomeNewTab,
+    GenomeNewFromTemplate,
+    GenomeOpenFile,
+    GenomeSaveFile,
+    GenomeSaveFileAs,
+    GenomeImportVgen,
+    GenomeExportVgen,
+    GenomeImportSelectedCell,
+    GenomeCloseTab,
     OpenCheckpoints,
     OpenInterventions,
     OpenTimeline,
@@ -468,6 +477,75 @@ pub fn build_palette_entries(
         ));
     }
 
+    // Genome Editor documents/files (VIT-130): UI-local file commands.
+    for (id, label_key, shortcut, action) in [
+        (
+            "settings.genome_new_tab",
+            "palette.action.genome_new_tab",
+            Some("Ctrl+N"),
+            PaletteAction::GenomeNewTab,
+        ),
+        (
+            "settings.genome_new_from_template",
+            "palette.action.genome_new_from_template",
+            None,
+            PaletteAction::GenomeNewFromTemplate,
+        ),
+        (
+            "settings.genome_open_file",
+            "palette.action.genome_open_file",
+            Some("Ctrl+O"),
+            PaletteAction::GenomeOpenFile,
+        ),
+        (
+            "settings.genome_save_file",
+            "palette.action.genome_save_file",
+            Some("Ctrl+S"),
+            PaletteAction::GenomeSaveFile,
+        ),
+        (
+            "settings.genome_save_file_as",
+            "palette.action.genome_save_file_as",
+            Some("Ctrl+Shift+S"),
+            PaletteAction::GenomeSaveFileAs,
+        ),
+        (
+            "settings.genome_import_vgen",
+            "palette.action.genome_import_vgen",
+            None,
+            PaletteAction::GenomeImportVgen,
+        ),
+        (
+            "settings.genome_export_vgen",
+            "palette.action.genome_export_vgen",
+            None,
+            PaletteAction::GenomeExportVgen,
+        ),
+        (
+            "settings.genome_import_cell",
+            "palette.action.genome_import_cell",
+            None,
+            PaletteAction::GenomeImportSelectedCell,
+        ),
+        (
+            "settings.genome_close_tab",
+            "palette.action.genome_close_tab",
+            Some("Ctrl+W"),
+            PaletteAction::GenomeCloseTab,
+        ),
+    ] {
+        entries.push(entry(
+            id,
+            PaletteGroup::Action,
+            tr(lang, label_key),
+            tr(lang, label_key),
+            shortcut,
+            Some(action),
+            PaletteAvailability::Available,
+            lang,
+        ));
+    }
+
     // Debugger v2.1 inspector sections (non-mutating focus shortcuts).
     for (id, label_key, section) in [
         (
@@ -602,6 +680,15 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.world_wizard" => &["palette.action.new_world"],
         "settings.genome_lab" => &["palette.action.open_genome_lab"],
         "settings.genome_editor_window" => &["palette.action.open_genome_editor_window"],
+        "settings.genome_new_tab" => &["palette.action.genome_new_tab"],
+        "settings.genome_new_from_template" => &["palette.action.genome_new_from_template"],
+        "settings.genome_open_file" => &["palette.action.genome_open_file"],
+        "settings.genome_save_file" => &["palette.action.genome_save_file"],
+        "settings.genome_save_file_as" => &["palette.action.genome_save_file_as"],
+        "settings.genome_import_vgen" => &["palette.action.genome_import_vgen"],
+        "settings.genome_export_vgen" => &["palette.action.genome_export_vgen"],
+        "settings.genome_import_cell" => &["palette.action.genome_import_cell"],
+        "settings.genome_close_tab" => &["palette.action.genome_close_tab"],
         "settings.checkpoints" => &["palette.action.open_checkpoints"],
         "settings.interventions" => &["palette.action.open_interventions"],
         "settings.timeline" => &["palette.action.open_timeline"],

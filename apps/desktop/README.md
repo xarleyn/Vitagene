@@ -238,7 +238,9 @@ Genome Lab можно открыть в отдельном окне `GenomeEdito
   первичного дисплея, по умолчанию — центрированные 1280×900.
 - **`UiSession` (аддитивные ключи `version=1`).** `genome_editor_detached`,
   `genome_editor_tab`, `genome_editor_bounds=<x>,<y>,<w>,<h>`,
-  `genome_editor_bounds_state=windowed|maximized|fullscreen`. Неизвестные ключи
+  `genome_editor_bounds_state=windowed|maximized|fullscreen`,
+  `genome_editor_active_document=<id>`, `genome_editor_recent_count=<n>` и
+  `genome_editor_recent_<i>=<path>` (не более 8 путей). Неизвестные ключи
   игнорируются; повреждённые/выходящие за экран bounds дают безопасный дефолт.
   При старте с `genome_editor_detached=true` открывается detached-окно с
   сохранённой вкладкой; черновик в `UiSession` не персистится, поэтому окно
@@ -264,6 +266,68 @@ Genome Lab можно открыть в отдельном окне `GenomeEdito
   тонкий root-view. В v1 одновременно показывается одна поверхность Genome Lab
   (overlay или окно), поэтому cursor/tab/scroll переносятся через
   `GenomeEditorViewState` при detach/reattach.
+
+## Документы и файлы Genome Editor (VIT-130)
+
+Genome Lab (и overlay, и detached-окно) работает как многодокументный
+workspace с общим для обоих окон состоянием в `DesktopRuntime`:
+
+- **Вкладки документов.** Модель `GenomeLabWorkspace`/`GenomeTab` в
+  `genome_lab/tabs.rs` хранит на вкладку `DocumentTabId`, заголовок, путь,
+  происхождение (`DocumentOrigin`), сохранённый baseline, независимый
+  `GenomeLabState` (draft FSM/ревизия/буфер/validation/compare/sandbox/apply)
+  и per-tab `selection`/`scroll` (курсор живёт в документе). Активная вкладка
+  общая для overlay и detached-окна; `Ctrl+Tab`/`Ctrl+Shift+Tab`, клик по
+  вкладке и кнопка `✕` переключают/закрывают вкладки. Новый документ/файл
+  открывается новой вкладкой и не уничтожает буфер других вкладок.
+- **Dirty-статус и guard.** Глиф + текст (`● unsaved`/`○ saved`, строка
+  `⚠ unsaved changes`/`✓ saved`), а также заголовок detached-окна
+  (`VITAGENE · GENOME EDITOR · <title> ● — <path>`). Закрытие dirty-вкладки
+  показывает in-window prompt `Cancel / Discard and close / Save and close`;
+  `Save and close` сохраняет файл (или просит путь через Save As), ошибки не
+  теряют данные. Dirty-вкладка (включая фоновые) также учитывается при
+  закрытии последнего окна. Закрытие overlay данные не теряет — вкладки живут
+  в runtime до выхода/закрытия вкладки. При открытом/выполняющемся safe-apply
+  переключение/закрытие/новые документы блокируются честным статусом.
+- **Шаблоны.** `Templates` в тулбаре (`New from template`) открывает выбор
+  встроенных детерминированных шаблонов `minimal` (`GENE Idle / HALT / END`)
+  и `phototroph` (embedded `genomes/reference/g0_phototroph.asm`); новый tab
+  создаётся как draft с немедленной официальной валидацией, EN/RU-подписи.
+- **Open/Save/Save As `.asm`.** Диалоги — реальные GPUI 0.3
+  `App::prompt_for_paths` / `prompt_for_new_path` (oneshot receiver ждётся в
+  `cx.spawn`); IO вынесен за `GenomeFileIo` (`StdFileIo` — атомарная запись
+  sibling temp + rename, лимит `MAX_ASM_FILE_BYTES = 1 MiB`, строгий UTF-8,
+  `std::fs`). Расширение `.asm` проверяется/добавляется кодом (в GPUI 0.3 у
+  `PathPromptOptions` нет фильтра расширений — честное ограничение платформы).
+  Save коммитит буфер в новую draft-ревизию и запускает валидацию
+  (`expected_revision`), затем пишет файл; при ошибке записи baseline/dirty не
+  сбрасываются. Save As всегда спрашивает новый путь. Recent-пути (dedup,
+  лимит 8) и id активной вкладки пишутся в `UiSession` аддитивно; содержимое
+  черновиков не персистится.
+- **Канонический `.vgen`.** Export собирает текущий `.asm` через публичный
+  `vitagene_genome::assemble_to_bytes` только при валидной ревизии; при
+  ошибке/невалидном asm показывает диагностику и ничего не пишет. Import
+  читает `.vgen` с лимитом `MAX_GENOME_BYTES` (128 KiB), валидирует
+  `Genome::decode`/`validate`, дизассемблирует и проверяет round-trip
+  `assemble(disassemble(bytes)) == bytes`; в новый tab попадает `.asm`-draft,
+  canonical bytes/digest сохраняются в `BaseGenome`.
+- **Импорт из клетки/библиотеки.** «Import selected cell» использует только
+  read-only `GetCell`/`GetGenome`-flow выбранной клетки (импорт откладывается
+  до ответа `GetGenome`; без выбранной клетки/данных — честная ошибка) и
+  открывает новый tab, не меняя мир/выделение/active draft. Кнопки библиотеки
+  `G0…G15` (существующий `REFERENCE_GENOMES`) открывают референс в новом tab
+  без автоматического apply. Импорт не мутирует мир, RNG и `state_hash`.
+- **Горячие клавиши и палитра.** На активной поверхности Genome Lab (overlay
+  или detached): `Ctrl+N` — новый пустой tab, `Ctrl+O` — Open `.asm`,
+  `Ctrl+S` — Save (коммит+валидация; без пути — Save As prompt), `Ctrl+Shift+S`
+  — Save As, `Ctrl+W` — закрыть активную вкладку (с dirty guard),
+  `Ctrl+Tab`/`Ctrl+Shift+Tab` — переключение вкладок; `Ctrl+C/V/Z` и обычный
+  ввод остаются редактору. В command palette добавлены Open/Save/Save As,
+  New from template, Import/Export `.vgen`, Import selected cell, Close tab.
+- **Тестируемость.** `GenomeFileIo` позволяет подменить IO в unit-тестах;
+  GPUI-пути диалогов проверяются через `TestAppContext::simulate_path_prompt_response`
+  / `simulate_new_path_selection`. Тесты документов/файлов —
+  `apps/desktop/tests/unit/genome_editor_documents_tests.rs`.
 
 ## Ограничения текущего этапа
 

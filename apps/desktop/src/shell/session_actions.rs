@@ -157,6 +157,52 @@ impl DesktopRuntime {
             PaletteAction::OpenGenomeEditorWindow => {
                 self.open_detached_genome_editor(cx);
             }
+            PaletteAction::GenomeNewTab => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_new_empty_tab(cx);
+            }
+            PaletteAction::GenomeNewFromTemplate => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.lab_template_picker_open = true;
+                cx.notify();
+            }
+            PaletteAction::GenomeOpenFile => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_open_prompt(cx);
+            }
+            PaletteAction::GenomeSaveFile => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_file_save_action(cx);
+            }
+            PaletteAction::GenomeSaveFileAs => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_save_as_action(cx);
+            }
+            PaletteAction::GenomeImportVgen => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_import_vgen_prompt(cx);
+            }
+            PaletteAction::GenomeExportVgen => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_export_prompt(cx);
+            }
+            PaletteAction::GenomeImportSelectedCell => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_import_selected_cell_action(cx);
+            }
+            PaletteAction::GenomeCloseTab => {
+                self.ui.close_overlay();
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_request_close_active_tab(cx);
+            }
             PaletteAction::OpenCheckpoints => {
                 self.open_checkpoints(cx);
             }

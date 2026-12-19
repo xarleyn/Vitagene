@@ -302,14 +302,11 @@ impl DesktopRuntime {
             return;
         }
         self.try_load_selected_genome_into_lab();
+        self.capture_active_tab_view_state();
         self.genome_lab.set_tab(tab);
         self.ui.genome_editor_tab = tab;
-        let view_state = GenomeEditorViewState {
-            tab,
-            cursor: self.genome_lab.cursor(),
-            selection: self.genome_lab_selection,
-            scroll_offset: self.genome_lab_scroll_offset,
-        };
+        self.genome_lab_sync_workspace_metadata();
+        let view_state = self.genome_lab_current_view_state(tab);
         let (persisted, window_bounds) = self.genome_editor_window_bounds(cx);
         self.ui.genome_editor_bounds = Some(persisted);
         {
@@ -396,6 +393,10 @@ impl DesktopRuntime {
         self.genome_lab.set_cursor(view_state.cursor);
         self.genome_lab_selection = view_state.selection;
         self.genome_lab_scroll_offset = view_state.scroll_offset;
+        let active = self.genome_lab.active_tab_mut();
+        active.selection = view_state.selection;
+        active.scroll_offset = view_state.scroll_offset;
+        active.document.set_tab(view_state.tab);
         self.ui.genome_editor_tab = view_state.tab;
         self.detached.genome_editor.active_tab = view_state.tab;
         self.detached.genome_editor.view_state = view_state.clone();
@@ -464,6 +465,12 @@ impl DesktopRuntime {
         if !self.ui.genome_editor_detached {
             return;
         }
+        self.genome_lab_selection = view_state.selection;
+        self.genome_lab_scroll_offset = view_state.scroll_offset;
+        let active = self.genome_lab.active_tab_mut();
+        active.selection = view_state.selection;
+        active.scroll_offset = view_state.scroll_offset;
+        active.document.set_tab(view_state.tab);
         self.detached.genome_editor.active_tab = view_state.tab;
         self.detached.genome_editor.view_state = view_state.clone();
     }

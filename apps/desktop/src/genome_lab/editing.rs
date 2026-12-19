@@ -138,6 +138,42 @@ impl GenomeLabState {
 
     // -- draft loading and editing ----------------------------------------
 
+    /// Load arbitrary assembly source into this document state, replacing the
+    /// previous local draft. Invalid assembly is still opened as a draft so
+    /// the editor can show diagnostics; `validate` runs the official validator
+    /// immediately when requested.
+    pub(crate) fn load_assembly_source(
+        &mut self,
+        source: &str,
+        validate: bool,
+    ) -> Result<DraftId, String> {
+        let mut next = Self::new();
+        let draft = next
+            .lab
+            .create_draft(DraftSource::Assembly(source.to_string()))
+            .map_err(|error| error.to_string())?;
+        let compiled = compile_draft_source(&DraftSource::Assembly(source.to_string())).ok();
+        next.base = compiled.as_ref().map(|assembled| BaseGenome {
+            genome_ref: None,
+            digest: assembled.digest,
+            bytes: assembled.bytes.clone(),
+            text: source.to_string(),
+        });
+        next.draft_id = Some(draft.id());
+        next.committed_source = source.to_string();
+        next.edit_buffer = source.to_string();
+        next.cursor = next.edit_buffer.chars().count();
+        next.line_map = analyze_source(&next.committed_source, compiled.as_ref());
+        next.compiled = compiled;
+        next.tab = GenomeLabTab::Editor;
+        next.last_message_key = Some("lab.loaded");
+        if validate {
+            let _ = next.validate();
+        }
+        *self = next;
+        Ok(draft.id())
+    }
+
     /// Load canonical VGEN v1 bytes from `GetGenome` into a new local draft.
     ///
     /// Returns `Ok(None)` when the same genome digest is already loaded (the

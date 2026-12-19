@@ -59,6 +59,11 @@ impl DesktopRuntime {
         let shared = Rc::new(RefCell::new(SharedViewport::new()));
         shared.borrow_mut().color_mode = color_mode;
         let ui_detached = ui.genome_editor_detached;
+        let untitled_label = tr(ui.language, "lab.doc.untitled");
+        let genome_lab = GenomeLabWorkspace::new_with_active_id(
+            &untitled_label,
+            ui.genome_editor_active_document,
+        );
         let weak_closed = cx.weak_entity();
         let window_closed_subscription = Some(cx.on_window_closed(move |app, window_id| {
             // Window-close notifications may fire during a nested
@@ -106,8 +111,14 @@ impl DesktopRuntime {
             live_debugger: LiveDebuggerState::default(),
             debugger_v2: DebuggerV2State::default(),
             field_layers: FieldLayerState::default(),
-            genome_lab: GenomeLabState::new(),
+            genome_lab,
             library: Default::default(),
+            lab_file_io: Rc::new(StdFileIo),
+            lab_notice: None,
+            lab_guard: None,
+            lab_template_picker_open: false,
+            lab_pending_cell_import: None,
+            lab_pending_close_after_save: None,
             color_mode,
             ui,
             session_path,

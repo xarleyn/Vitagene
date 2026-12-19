@@ -64,6 +64,11 @@ impl DesktopRuntime {
         self.genome_view.genome = Some(result.genome.clone());
         self.genome_view.last_error = None;
         self.record_onboarding_event(OnboardingEvent::GenomeLoaded);
+        // An explicit "Import selected cell" request opens a new draft tab
+        // instead of replacing the active draft.
+        if self.genome_lab_finish_pending_cell_import(&result) {
+            return;
+        }
         // Keep a visible applied result in the safe-apply dialog while the
         // post-apply GetCell/GetGenome refresh brings in the replacement
         // genome; a fresh genome selection still reloads the local draft.
@@ -91,6 +96,7 @@ impl DesktopRuntime {
         let _ = self
             .genome_lab
             .load_genome(Some(result.genome), &result.genome_bytes);
+        self.genome_lab_sync_workspace_metadata();
     }
 
     pub(crate) fn apply_disassembly_result(
@@ -119,13 +125,19 @@ impl DesktopRuntime {
                 Ok(_) => {
                     self.genome_view.last_error =
                         Some(tr(self.ui.language, "genome.debugger.unexpected_reply"));
+                    self.genome_lab_fail_pending_cell_import(tr(
+                        self.ui.language,
+                        "genome.debugger.unexpected_reply",
+                    ));
                 }
                 Err(error) => {
-                    self.genome_view.last_error = Some(tr_fmt(
+                    let detail = tr_fmt(
                         self.ui.language,
                         "genome.debugger.genome_error",
                         &[error.code.name(), &error.detail],
-                    ));
+                    );
+                    self.genome_view.last_error = Some(detail.clone());
+                    self.genome_lab_fail_pending_cell_import(detail);
                 }
             }
             return;

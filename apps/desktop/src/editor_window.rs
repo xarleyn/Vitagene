@@ -18,6 +18,7 @@ pub(crate) struct GenomeEditorWindow {
     pending_close_prompt: Option<ClosePromptKind>,
     close_allow: bool,
     frame_scheduled: bool,
+    last_window_title: String,
     #[allow(dead_code)]
     runtime_observe_sub: Subscription,
     #[allow(dead_code)]
@@ -52,6 +53,8 @@ impl GenomeEditorWindow {
                 .update(app, |editor, cx| editor.handle_should_close(cx))
                 .unwrap_or(true)
         });
+        let last_window_title = runtime.read_with(cx, |rt, _| rt.genome_lab_window_title());
+        window.set_window_title(&last_window_title);
         Self {
             runtime,
             focus_handle,
@@ -60,6 +63,7 @@ impl GenomeEditorWindow {
             pending_close_prompt: None,
             close_allow: false,
             frame_scheduled: false,
+            last_window_title,
             runtime_observe_sub,
             bounds_sub,
         }
@@ -188,16 +192,54 @@ impl GenomeEditorWindow {
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
         if modifiers.control && !modifiers.alt && !modifiers.platform {
-            if !modifiers.shift
-                && lower == "s"
-                && !self
-                    .runtime
-                    .read_with(cx, |rt, _| rt.genome_lab.apply_state().open)
-            {
+            if modifiers.shift && lower == "s" {
                 self.runtime
-                    .update(cx, |rt, cx| rt.genome_lab_save_draft(cx));
-                cx.notify();
+                    .update(cx, |rt, cx| rt.genome_lab_save_as_action(cx));
                 cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if modifiers.shift && lower == "tab" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_cycle_tab(false, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !modifiers.shift && lower == "tab" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_cycle_tab(true, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !modifiers.shift && lower == "s" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_file_save_action(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !modifiers.shift && lower == "o" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_open_prompt(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !modifiers.shift && lower == "n" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_new_empty_tab(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !modifiers.shift && lower == "w" {
+                self.runtime
+                    .update(cx, |rt, cx| rt.genome_lab_request_close_active_tab(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
             }
             return;
         }
@@ -205,16 +247,24 @@ impl GenomeEditorWindow {
             return;
         }
         if key == "escape" {
-            let mut closed_apply = false;
+            let mut closed_overlay = false;
             self.runtime.update(cx, |rt, cx| {
-                if rt.genome_lab.apply_state().open {
+                if rt.lab_guard.is_some() {
+                    rt.genome_lab_guard_cancel(cx);
+                    closed_overlay = true;
+                    cx.notify();
+                } else if rt.lab_template_picker_open {
+                    rt.lab_template_picker_open = false;
+                    closed_overlay = true;
+                    cx.notify();
+                } else if rt.genome_lab.apply_state().open {
                     rt.genome_lab.apply_close();
                     rt.poll_requested = true;
-                    closed_apply = true;
+                    closed_overlay = true;
                     cx.notify();
                 }
             });
-            if closed_apply {
+            if closed_overlay {
                 cx.stop_propagation();
                 cx.notify();
             } else {
@@ -432,38 +482,78 @@ impl Render for GenomeEditorWindow {
         let main_open =
             runtime.read_with(cx, |rt, _| rt.main_window_open && rt.main_window.is_some());
         let error_banner = runtime.read_with(cx, |rt, _| rt.genome_editor_error.clone());
-        let view_state = self.view_state.clone();
-        let focus_handle = self.focus_handle.clone();
-        let (main_open_now, body, apply_overlay, view_state_now) = runtime.update(cx, |rt, cx| {
-            rt.lab_focus = Some(focus_handle.clone());
-            rt.store_detached_view_state(&view_state);
-            rt.genome_lab.set_cursor(view_state.cursor);
-            let body = match view_state.tab {
-                GenomeLabTab::Editor => rt.genome_lab_editor_tab(cx).into_any_element(),
-                GenomeLabTab::Compare => rt.genome_lab_compare_tab(cx).into_any_element(),
-                GenomeLabTab::Sandbox => rt.genome_lab_sandbox_tab(cx).into_any_element(),
-                GenomeLabTab::Apply => rt.genome_lab_apply_tab(cx).into_any_element(),
-            };
-            let apply_overlay = if rt.genome_lab.apply_state().open {
-                Some(rt.genome_lab_apply_overlay(cx))
-            } else {
-                None
-            };
-            let state = rt.detached.genome_editor.view_state.clone();
+        let window_title = runtime.read_with(cx, |rt, _| rt.genome_lab_window_title());
+        if window_title != self.last_window_title {
+            self.last_window_title = window_title.clone();
+            window.set_window_title(&window_title);
+        }
+        let shared_view = runtime.read_with(cx, |rt, _| {
+            let active = rt.genome_lab.active_tab();
             (
-                rt.main_window_open && rt.main_window.is_some(),
-                body,
-                apply_overlay,
-                state,
+                active.id,
+                active.document.cursor(),
+                active.selection,
+                active.scroll_offset,
             )
         });
+        if self.view_state.document_tab_id != Some(shared_view.0) {
+            self.view_state.document_tab_id = Some(shared_view.0);
+            self.view_state.cursor = shared_view.1;
+            self.view_state.selection = shared_view.2;
+            self.view_state.scroll_offset = shared_view.3;
+            self.view_state.tab = runtime.read_with(cx, |rt, _| rt.ui.genome_editor_tab);
+        }
+        let view_state = self.view_state.clone();
+        let focus_handle = self.focus_handle.clone();
+        let (main_open_now, documents_bar, body, apply_overlay, guard_overlay, view_state_now) =
+            runtime.update(cx, |rt, cx| {
+                rt.lab_focus = Some(focus_handle.clone());
+                rt.store_detached_view_state(&view_state);
+                rt.genome_lab.set_cursor(view_state.cursor);
+                let documents_bar = rt.genome_lab_documents_bar(cx).into_any_element();
+                let body = match view_state.tab {
+                    GenomeLabTab::Editor => rt.genome_lab_editor_tab(cx).into_any_element(),
+                    GenomeLabTab::Compare => rt.genome_lab_compare_tab(cx).into_any_element(),
+                    GenomeLabTab::Sandbox => rt.genome_lab_sandbox_tab(cx).into_any_element(),
+                    GenomeLabTab::Apply => rt.genome_lab_apply_tab(cx).into_any_element(),
+                };
+                let guard_overlay = if rt.lab_guard.is_some() {
+                    Some(rt.genome_lab_guard_overlay(cx))
+                } else {
+                    None
+                };
+                let apply_overlay = if rt.lab_guard.is_none() && rt.genome_lab.apply_state().open {
+                    Some(rt.genome_lab_apply_overlay(cx))
+                } else {
+                    None
+                };
+                let state = rt.detached.genome_editor.view_state.clone();
+                (
+                    rt.main_window_open && rt.main_window.is_some(),
+                    documents_bar,
+                    body,
+                    apply_overlay,
+                    guard_overlay,
+                    state,
+                )
+            });
         let _ = main_open;
         let _ = main_open_now;
-        if view_state_now.cursor != self.view_state.cursor {
-            self.view_state.cursor = view_state_now.cursor;
-        }
-        if view_state_now.tab != self.view_state.tab {
-            self.view_state.tab = view_state_now.tab;
+        if view_state_now.document_tab_id.is_some()
+            && view_state_now.document_tab_id == self.view_state.document_tab_id
+        {
+            if view_state_now.cursor != self.view_state.cursor {
+                self.view_state.cursor = view_state_now.cursor;
+            }
+            if view_state_now.tab != self.view_state.tab {
+                self.view_state.tab = view_state_now.tab;
+            }
+            if view_state_now.selection != self.view_state.selection {
+                self.view_state.selection = view_state_now.selection;
+            }
+            if view_state_now.scroll_offset != self.view_state.scroll_offset {
+                self.view_state.scroll_offset = view_state_now.scroll_offset;
+            }
         }
 
         let tabs = GenomeLabTab::ALL
@@ -597,6 +687,7 @@ impl Render for GenomeEditorWindow {
             );
         }
 
+        root = root.child(div().px_3().pt_2().child(documents_bar));
         root = root.child(
             div()
                 .id("genome-editor-scroll")
@@ -612,6 +703,9 @@ impl Render for GenomeEditorWindow {
         }
         if let Some(prompt) = self.pending_close_prompt {
             root = root.child(self.close_prompt_overlay(prompt, cx));
+        }
+        if let Some(guard) = guard_overlay {
+            root = root.child(guard);
         }
         root
     }

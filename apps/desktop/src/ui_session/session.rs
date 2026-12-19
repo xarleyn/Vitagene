@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-use crate::genome_lab::GenomeLabTab;
+use crate::genome_lab::{GenomeLabTab, MAX_RECENT_FILES};
 use crate::help::HelpState;
 
 /// Default detached Genome Editor window size (logical pixels).
@@ -296,6 +296,11 @@ pub struct UiSession {
     pub genome_editor_detached: bool,
     pub genome_editor_tab: GenomeLabTab,
     pub genome_editor_bounds: Option<GenomeEditorBounds>,
+    /// Active Genome Lab document tab id (additive v1 key, no document
+    /// contents persisted).
+    pub genome_editor_active_document: Option<u64>,
+    /// Bounded recent `.asm`/`.vgen` document paths (additive v1 keys).
+    pub genome_editor_recent_files: Vec<PathBuf>,
 }
 
 impl Default for UiSession {
@@ -334,6 +339,8 @@ impl UiSession {
             genome_editor_detached: false,
             genome_editor_tab: GenomeLabTab::Editor,
             genome_editor_bounds: None,
+            genome_editor_active_document: None,
+            genome_editor_recent_files: Vec::new(),
         }
     }
 
@@ -564,6 +571,25 @@ impl UiSession {
                 bounds.state.id()
             ));
         }
+        if let Some(tab_id) = self.genome_editor_active_document
+            && tab_id != 0
+        {
+            out.push_str(&format!("genome_editor_active_document={tab_id}\n"));
+        }
+        let recent: Vec<String> = self
+            .genome_editor_recent_files
+            .iter()
+            .filter_map(|path| path.to_str())
+            .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
+            .take(MAX_RECENT_FILES)
+            .map(str::to_owned)
+            .collect();
+        if !recent.is_empty() {
+            out.push_str(&format!("genome_editor_recent_count={}\n", recent.len()));
+            for (index, path) in recent.iter().enumerate() {
+                out.push_str(&format!("genome_editor_recent_{index}={path}\n"));
+            }
+        }
         if let Some(intent) = &self.session_intent {
             out.push_str(&format!("intent_mode={}\n", intent.mode.id()));
             out.push_str(&format!("intent_scenario={}\n", intent.scenario.id()));
@@ -586,6 +612,7 @@ impl UiSession {
             staged.apply_local_entry(key, value, &mut intent_mode, &mut intent_scenario)?;
         }
         staged.apply_local_intent(intent_mode, intent_scenario);
+        staged.finalize_recent_files();
         *self = staged;
         Ok(())
     }
@@ -622,8 +649,30 @@ impl UiSession {
             }
         }
         staged.apply_local_intent(intent_mode, intent_scenario);
+        staged.finalize_recent_files();
         *self = staged;
         Ok(ignored)
+    }
+
+    /// Removes placeholder/duplicate/control-character/overflow entries from
+    /// restored recent document paths.
+    fn finalize_recent_files(&mut self) {
+        let mut clean: Vec<PathBuf> = Vec::new();
+        for path in std::mem::take(&mut self.genome_editor_recent_files) {
+            let Some(text) = path.to_str() else {
+                continue;
+            };
+            if text.is_empty() || text.chars().any(char::is_control) {
+                continue;
+            }
+            if !clean.iter().any(|existing| existing == &path) {
+                clean.push(path);
+            }
+            if clean.len() >= MAX_RECENT_FILES {
+                break;
+            }
+        }
+        self.genome_editor_recent_files = clean;
     }
 
     pub(super) fn apply_local_intent(
@@ -828,6 +877,40 @@ impl UiSession {
                 let mut bounds = self.genome_editor_bounds.unwrap_or_default();
                 bounds.state = state;
                 self.genome_editor_bounds = Some(bounds);
+            }
+            "genome_editor_active_document" => {
+                let raw = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid genome_editor_active_document: {value}"))?;
+                if raw == 0 {
+                    return Err(format!("invalid genome_editor_active_document: {value}"));
+                }
+                self.genome_editor_active_document = Some(raw);
+            }
+            "genome_editor_recent_count" => {
+                let count = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid genome_editor_recent_count: {value}"))?;
+                if count > MAX_RECENT_FILES {
+                    return Err(format!("out-of-range genome_editor_recent_count: {value}"));
+                }
+                self.genome_editor_recent_files = vec![PathBuf::new(); count];
+            }
+            key if key.starts_with("genome_editor_recent_") => {
+                let index = key["genome_editor_recent_".len()..]
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid recent key: {key}"))?;
+                if index >= MAX_RECENT_FILES {
+                    return Err(format!("out-of-range recent index: {index}"));
+                }
+                if value.is_empty() || value.chars().any(char::is_control) {
+                    return Err(format!("invalid recent path at index {index}"));
+                }
+                if self.genome_editor_recent_files.len() <= index {
+                    self.genome_editor_recent_files
+                        .resize(index + 1, PathBuf::new());
+                }
+                self.genome_editor_recent_files[index] = PathBuf::from(value);
             }
             _ => {}
         }

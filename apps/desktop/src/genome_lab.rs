@@ -45,14 +45,24 @@ use vitagene_protocol::{BranchId, Digest, GenomeV1, WorldId};
 
 mod apply;
 mod editing;
+mod files;
 mod model;
 mod sandbox;
 mod state;
+mod tabs;
+mod templates;
 mod validation_helpers;
 #[allow(unused_imports)]
 use apply::*;
 #[allow(unused_imports)]
 use editing::*;
+#[allow(unused_imports)]
+pub(crate) use files::{
+    ASM_EXTENSION, ExportedVgen, GenomeFileError, GenomeFileIo, ImportedVgen, MAX_ASM_FILE_BYTES,
+    MAX_RECENT_FILES, MAX_VGEN_FILE_BYTES, StdFileIo, VGEN_EXTENSION, assemble_vgen_bytes,
+    ensure_extension, file_name_lossy, import_vgen_file, push_recent_file, read_asm_file,
+    require_extension, write_asm_file, write_vgen_file,
+};
 #[allow(unused_imports)]
 pub(crate) use model::BaseGenome;
 #[allow(unused_imports)]
@@ -121,6 +131,13 @@ pub(crate) use state::ReferenceLibrary;
 pub(crate) use state::SelectedCellContext;
 #[allow(unused_imports)]
 use state::*;
+#[allow(unused_imports)]
+pub(crate) use tabs::{
+    DocumentBaseline, DocumentOrigin, DocumentTabId, GenomeLabWorkspace, GenomeTab, LabGuardKind,
+    LabGuardRequest, LabNotice, MAX_GENOME_TABS, WorkspaceError,
+};
+#[allow(unused_imports)]
+pub(crate) use templates::{GenomeTemplateId, MINIMAL_TEMPLATE_ASM, PHOTOTROPH_TEMPLATE_ASM};
 #[allow(unused_imports)]
 pub(crate) use validation_helpers::analyze_source;
 #[allow(unused_imports)]

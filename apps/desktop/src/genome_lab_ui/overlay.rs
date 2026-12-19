@@ -7,6 +7,9 @@ impl DesktopRuntime {
     // ------------------------------------------------------------------
 
     pub(crate) fn genome_lab_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.lab_guard.is_some() {
+            return self.genome_lab_guard_overlay(cx);
+        }
         if self.genome_lab.apply_state().open {
             return self.genome_lab_apply_overlay(cx);
         }
@@ -120,6 +123,7 @@ impl DesktopRuntime {
                     .gap_1()
                     .children(tabs),
             )
+            .child(self.genome_lab_documents_bar(cx))
             .child(body);
         Self::modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
     }
@@ -163,21 +167,11 @@ impl DesktopRuntime {
         use vitagene_scheduler::host::REFERENCE_GENOMES;
         let lang = self.ui.language;
         let title = tr(lang, "lab.library.title");
+        let active_reference = match &self.genome_lab.active_tab().origin {
+            crate::genome_lab::DocumentOrigin::Reference { index, .. } => Some(*index),
+            _ => None,
+        };
         let mut buttons = div().flex().flex_wrap().gap_1();
-        buttons = buttons.child(Self::lab_compact_button(
-            "lab-original",
-            tr(lang, "lab.library.my_draft"),
-            self.library.active().is_none(),
-            CYAN,
-            cx,
-            |this, _, cx| {
-                if this.genome_lab_apply_pending.is_none() {
-                    this.library.switch(&mut this.genome_lab, None);
-                    this.try_load_selected_genome_into_lab();
-                    cx.notify();
-                }
-            },
-        ));
         for (index, &(name, _)) in REFERENCE_GENOMES.iter().enumerate() {
             let key = match name {
                 "g0_phototroph" => Some("lab.library.g0_phototroph"),
@@ -204,14 +198,11 @@ impl DesktopRuntime {
             buttons = buttons.child(Self::lab_compact_button(
                 name,
                 format!("G{index} {text}"),
-                self.library.active() == Some(index),
+                active_reference == Some(index),
                 TEAL,
                 cx,
                 move |this, _, cx| {
-                    if this.genome_lab_apply_pending.is_none() {
-                        this.library.switch(&mut this.genome_lab, Some(index));
-                        cx.notify();
-                    }
+                    this.genome_lab_import_reference(index, cx);
                 },
             ));
         }

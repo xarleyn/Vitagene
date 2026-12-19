@@ -57,6 +57,9 @@ mod game_modes;
 #[path = "../tests/unit/game_ux_tests.rs"]
 mod game_ux_tests;
 #[cfg(test)]
+#[path = "../tests/unit/genome_editor_documents_tests.rs"]
+mod genome_editor_documents_tests;
+#[cfg(test)]
 #[path = "../tests/unit/genome_editor_window_tests.rs"]
 mod genome_editor_window_tests;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -152,7 +155,10 @@ use command_palette::{
 use debugger_v2::DebuggerV2State;
 use demo_world::WORLD_BOUNDS;
 use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
-use genome_lab::{GenomeLabState, GenomeLabTab};
+use genome_lab::{
+    DocumentTabId, GenomeFileIo, GenomeLabTab, GenomeLabWorkspace, LabGuardRequest, LabNotice,
+    StdFileIo,
+};
 use i18n::{Language, tr};
 use interventions::InterventionsState;
 use onboarding::{OnboardingBlock, OnboardingEvent, OnboardingStep};
@@ -882,6 +888,7 @@ pub(crate) enum ClosePromptKind {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GenomeEditorViewState {
     pub(crate) tab: GenomeLabTab,
+    pub(crate) document_tab_id: Option<DocumentTabId>,
     pub(crate) cursor: usize,
     pub(crate) selection: Option<(usize, usize)>,
     pub(crate) scroll_offset: f32,
@@ -891,6 +898,7 @@ impl Default for GenomeEditorViewState {
     fn default() -> Self {
         Self {
             tab: GenomeLabTab::Editor,
+            document_tab_id: None,
             cursor: 0,
             selection: None,
             scroll_offset: 0.0,
@@ -956,10 +964,24 @@ struct DesktopRuntime {
     /// Protocol v2.1 debugger state (`GetCellVm` + `GetTraceV2`, VIT-116).
     debugger_v2: DebuggerV2State,
     field_layers: FieldLayerState,
-    /// Local Genome Lab state (VIT-70): draft editor, validation, compare,
-    /// VM-only sandbox and safe apply dialog. Never sent to the world.
-    genome_lab: GenomeLabState,
+    /// Local Genome Lab document workspace (VIT-130/VIT-70): multi-tab draft
+    /// editor, validation, compare, VM-only sandbox and safe apply dialog.
+    /// Never sent to the world.
+    genome_lab: GenomeLabWorkspace,
+    #[allow(dead_code)]
     library: genome_lab::ReferenceLibrary,
+    /// Local file I/O seam for `.asm`/`.vgen` document workflows.
+    lab_file_io: Rc<dyn GenomeFileIo>,
+    /// Last document/file status notice (root-level, non-color glyph + text).
+    lab_notice: Option<LabNotice>,
+    /// Pending in-window dirty guard (tab close: Cancel/Discard/Save).
+    lab_guard: Option<LabGuardRequest>,
+    /// Whether the New-from-template picker is expanded in Genome Lab.
+    lab_template_picker_open: bool,
+    /// Selected cell id whose read-only GetGenome import is pending.
+    lab_pending_cell_import: Option<u64>,
+    /// Tab to close after a successful Save As invoked from the dirty guard.
+    lab_pending_close_after_save: Option<DocumentTabId>,
     /// Explicit, UI-local cell colour mode (never persisted in the world).
     color_mode: CellColorMode,
     /// UI-local session state: language, layout, onboarding, wizard, palette,

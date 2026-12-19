@@ -26,6 +26,8 @@ use crate::sim_bridge::{V2BridgeError, V2BridgeResult, V2Reply};
 mod actions;
 mod apply_ui;
 mod compare;
+mod documents;
+mod documents_ui;
 mod editor;
 mod helpers;
 mod overlay;
@@ -36,6 +38,10 @@ use actions::*;
 use apply_ui::*;
 #[allow(unused_imports)]
 use compare::*;
+#[allow(unused_imports)]
+use documents::*;
+#[allow(unused_imports)]
+use documents_ui::*;
 #[allow(unused_imports)]
 use editor::*;
 #[allow(unused_imports)]
