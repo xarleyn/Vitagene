@@ -686,7 +686,7 @@ impl Simulation {
             put_u64(&mut h, self.counters.attach_surface_rejections);
             put_u64(&mut h, self.counters.exchange_surface_rejections);
             put_u64(&mut h, self.counters.immune_rejections);
-            let table = self.surface_marker_table();
+            let table = self.kin_profile_table();
             put_u64(&mut h, table.len() as u64);
             for (cell_id, markers) in &table {
                 put_u64(&mut h, cell_id.raw());
@@ -695,9 +695,15 @@ impl Simulation {
         }
         // Additive kin-recognition threshold extension: omitted at the legacy
         // default so existing canonical state hashes stay byte-identical.
-        if !crate::config::kin_config_is_default(cfg) {
+        if !crate::config::kin_threshold_is_default(cfg) {
             put_u8(&mut h, 0x4b);
             put_i32(&mut h, cfg.mechanics.kin_relatedness_threshold_q16);
+        }
+        // Additive KIN1 mutation probability extension: omitted at the default
+        // 5000 ppm so legacy/default state hashes stay byte-identical.
+        if !crate::config::kin_mutation_probability_is_default(cfg) {
+            put_u8(&mut h, 0x59);
+            put_u32(&mut h, cfg.offspring.kin_mutation_probability_ppm);
         }
         // Additive transmission configuration hashes only when non-default so
         // legacy/default streams stay byte-identical.

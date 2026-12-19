@@ -1,7 +1,10 @@
 use super::*;
 impl Simulation {
-    /// Deterministic marker set for every live cell at the current state.
-    pub(crate) fn surface_marker_table(&self) -> BTreeMap<CellId, SurfaceMarkers> {
+    /// Derived identity/kin profile for every live cell at the current state.
+    ///
+    /// Built once per VM phase in O(1) per cell from its genome and effective
+    /// epigenome; shared by sensing and selectors of that phase.
+    pub(crate) fn kin_profile_table(&self) -> BTreeMap<CellId, KinProfile> {
         let mut table = BTreeMap::new();
         for cell in self.cells.iter() {
             if !cell.is_alive() {
@@ -10,21 +13,25 @@ impl Simulation {
             let Some(genome) = self.genomes.get(cell.genome) else {
                 continue;
             };
-            let markers = match self.vm_states.get(&cell.id) {
-                Some(vm) => SurfaceMarkers::from_genome(genome, &vm.epigenome),
-                None => SurfaceMarkers::from_genome(genome, &vitagene_genevm::Epigenome::default()),
+            let profile = match self.vm_states.get(&cell.id) {
+                Some(vm) => KinProfile::from_genome(genome, &vm.epigenome),
+                None => KinProfile::from_genome(genome, &vitagene_genevm::Epigenome::default()),
             };
-            table.insert(cell.id, markers);
+            table.insert(cell.id, profile);
         }
         table
     }
     /// Surface marker set of one live cell, or `None` if it is absent/dead.
     pub fn surface_markers(&self, id: CellId) -> Option<SurfaceMarkers> {
+        Some(self.kin_profile(id)?.surface().clone())
+    }
+    /// Derived identity/kin profile of one live cell.
+    pub fn kin_profile(&self, id: CellId) -> Option<KinProfile> {
         let cell = self.cells.get(id).filter(|cell| cell.is_alive())?;
         let genome = self.genomes.get(cell.genome)?;
         Some(match self.vm_states.get(&id) {
-            Some(vm) => SurfaceMarkers::from_genome(genome, &vm.epigenome),
-            None => SurfaceMarkers::from_genome(genome, &vitagene_genevm::Epigenome::default()),
+            Some(vm) => KinProfile::from_genome(genome, &vm.epigenome),
+            None => KinProfile::from_genome(genome, &vitagene_genevm::Epigenome::default()),
         })
     }
     /// Canonical 32-byte digest of one cell's active surface markers.
@@ -38,10 +45,15 @@ impl Simulation {
                 .similarity_q16(&self.surface_markers(b)?),
         )
     }
+    /// Pairwise Q16.16 relatedness of two live cells: `KIN1` similarity when
+    /// both genomes carry a valid cassette, otherwise surface Jaccard fallback.
+    pub fn relatedness_q16(&self, a: CellId, b: CellId) -> Option<i32> {
+        Some(self.kin_profile(a)?.relatedness_q16(&self.kin_profile(b)?))
+    }
     /// Builds the sensory inputs for one live cell including surface markers.
     pub fn sense_inputs(&self, id: CellId) -> Option<SenseInputs> {
         let cell = self.cells.get(id).filter(|cell| cell.is_alive())?;
-        let table = self.surface_marker_table();
+        let table = self.kin_profile_table();
         Some(sense_inputs_for_context(
             &self.world,
             cell,
@@ -112,7 +124,7 @@ impl Simulation {
         if !self.config.mechanics.surface_compatibility_enabled {
             return true;
         }
-        let similarity_raw = self.surface_similarity_q16(source, target).unwrap_or(0);
+        let similarity_raw = self.relatedness_q16(source, target).unwrap_or(0);
         if similarity_raw >= threshold_raw {
             return true;
         }

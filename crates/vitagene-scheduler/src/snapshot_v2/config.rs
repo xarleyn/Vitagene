@@ -98,6 +98,16 @@ pub(super) fn apply_surface_config_from_v2(
     config.combat.digest_min_surface_similarity_raw = dto.digest_min_similarity_raw;
     Ok(())
 }
+pub(super) fn kin_config_to_v2(config: &SimConfig) -> Option<KinRecognitionConfigV2> {
+    if crate::config::kin_config_is_default(config) {
+        return None;
+    }
+    Some(KinRecognitionConfigV2 {
+        relatedness_threshold_q16: config.mechanics.kin_relatedness_threshold_q16,
+        mutation_probability_ppm: config.offspring.kin_mutation_probability_ppm,
+    })
+}
+
 pub(super) fn conjugation_config_to_v2(
     config: &SimConfig,
 ) -> Option<vitagene_protocol::snapshot_v2::ConjugationConfigV2> {
@@ -641,6 +651,7 @@ pub(crate) fn world_config_to_v2(
         conjugation: conjugation_config_to_v2(config),
         differentiation: differentiation_config_to_v2(config),
         phenotype: phenotype_config_to_v2(config),
+        kin: kin_config_to_v2(config),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -844,9 +855,10 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             surface_compatibility_enabled: false,
             attach_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
             exchange_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
-            // Snapshot v2 has no additive kin threshold field yet; restoring a
-            // non-default threshold requires a protocol additive extension.
-            kin_relatedness_threshold_q16: crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
+            kin_relatedness_threshold_q16: dto.kin.map_or(
+                crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
+                |kin| kin.relatedness_threshold_q16,
+            ),
         },
         offspring: vitagene_evolution::OffspringConfig {
             mutation_enabled: dto.offspring.mutation_enabled,
@@ -856,6 +868,10 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
                     .map_err(|_| snap_err("offspring fidelity cost overflows i32"))?,
                 None => vitagene_evolution::DEFAULT_FIDELITY_COST_PER_FULL_RAW,
             },
+            kin_mutation_probability_ppm: dto.kin.map_or(
+                vitagene_evolution::DEFAULT_KIN_MUTATION_PROBABILITY_PPM,
+                |kin| kin.mutation_probability_ppm,
+            ),
         },
         metrics_max_rows,
     };

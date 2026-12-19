@@ -1271,10 +1271,23 @@ pub(crate) fn surface_config_is_default(config: &SimConfig) -> bool {
         && combat.digest_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
 }
 /// True when the additive kin-recognition threshold equals its legacy default.
-/// Default worlds omit the kin hash extension so canonical bytes stay
-/// unchanged.
-pub(crate) fn kin_config_is_default(config: &SimConfig) -> bool {
+/// Default worlds omit the `0x4b` hash/extended config bytes.
+pub(crate) fn kin_threshold_is_default(config: &SimConfig) -> bool {
     config.mechanics.kin_relatedness_threshold_q16 == DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16
+}
+
+/// True when the additive `KIN1` mutation probability equals its default
+/// (`5000` ppm). Default worlds omit the `0x59` hash/config bytes.
+pub(crate) fn kin_mutation_probability_is_default(config: &SimConfig) -> bool {
+    config.offspring.kin_mutation_probability_ppm
+        == vitagene_evolution::DEFAULT_KIN_MUTATION_PROBABILITY_PPM
+}
+
+/// True when both additive kin-recognition settings equal their legacy
+/// defaults. Default worlds omit the snapshot world-config extension v11 so
+/// canonical bytes and hashes stay unchanged.
+pub(crate) fn kin_config_is_default(config: &SimConfig) -> bool {
+    kin_threshold_is_default(config) && kin_mutation_probability_is_default(config)
 }
 impl SimConfig {
     /// Returns the effective morphogenesis configuration with its embedded

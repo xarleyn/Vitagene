@@ -445,7 +445,7 @@ impl Simulation {
         sim.restore_careers(snapshot.scheduler.careers.as_ref())?;
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
         if let Some(surface) = &snapshot.scheduler.surface {
-            let recomputed = sim.surface_marker_table();
+            let recomputed = sim.kin_profile_table();
             if surface.markers.len() != recomputed.len() {
                 return Err(snap_err("snapshot surface marker count mismatch"));
             }

@@ -129,7 +129,7 @@ use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimCon
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
 use crate::runtime::ExecutionRuntime;
-use crate::surface::{CompatibilityAction, SurfaceMarkers};
+use crate::surface::{CompatibilityAction, KinProfile, SurfaceMarkers};
 use vitagene_protocol::sim_v2_queries::SimV2PromoterReason;
 
 /// Lineage tag assigned to the founder lineage (all descendants of the
@@ -211,7 +211,7 @@ struct VmChunkOutput {
 struct SurfaceSenseContext<'a> {
     sensor_radius: Fx,
     kin_relatedness_threshold_q16: i32,
-    markers: &'a BTreeMap<CellId, SurfaceMarkers>,
+    profiles: &'a BTreeMap<CellId, KinProfile>,
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
 }
@@ -257,7 +257,7 @@ fn run_vm_chunk_tasks(
                 ruleset,
                 surface.sensor_radius,
                 surface.kin_relatedness_threshold_q16,
-                Some(surface.markers),
+                Some(surface.profiles),
                 transmission_receive,
             );
             let state_slot = &mut states[lane];
@@ -377,9 +377,11 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 ///   spatial index within `3 * radius`.
 /// * `DAMAGE` (13): `damage_raw`.
 /// * `WASTE` (14): cell detritus pool `d_raw`.
-/// * `KIN` (15): Q16.16 Jaccard similarity between this cell's active marker
-///   genes and its nearest local live neighbor (Ecology ruleset; `0` for
-///   Legacy or when no neighbor is within `surface_sensor_radius`).
+/// * `KIN` (15): Q16.16 relatedness (`r`) between this cell and its nearest
+///   local live neighbor: `KIN1` locus-match similarity when both genomes
+///   carry a valid cassette, else active-marker Jaccard fallback (Ecology
+///   ruleset; `0` for Legacy or when no neighbor is within
+///   `surface_sensor_radius`).
 ///
 /// Gradients for field-backed channels are the X central difference
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
@@ -441,7 +443,7 @@ pub(crate) fn sense_inputs_for_context(
     ruleset: crate::Ruleset,
     sensor_radius: Fx,
     kin_relatedness_threshold_q16: i32,
-    surface_markers: Option<&BTreeMap<CellId, SurfaceMarkers>>,
+    profiles: Option<&BTreeMap<CellId, KinProfile>>,
     transmission_receive: Option<(u8, i32)>,
 ) -> SenseInputs {
     let pos = cell.position;
@@ -486,7 +488,7 @@ pub(crate) fn sense_inputs_for_context(
         let search = sensor_radius;
         let nearby_sq = i128::from(query_radius.raw()).pow(2);
         let search_sq = i128::from(search.raw()).pow(2);
-        let own_markers = surface_markers.and_then(|table| table.get(&cell.id));
+        let own_profile = profiles.and_then(|table| table.get(&cell.id));
         let mut nearest: Option<(i128, CellId, i32)> = None;
         let mut nearest_kin: Option<(i128, CellId)> = None;
         let mut nearest_nonkin: Option<(i128, CellId)> = None;
@@ -499,11 +501,8 @@ pub(crate) fn sense_inputs_for_context(
         world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
             count += usize::from(sq <= nearby_sq);
             if sq <= search_sq {
-                let related_q16 = match (
-                    own_markers,
-                    surface_markers.and_then(|table| table.get(&id)),
-                ) {
-                    (Some(own), Some(other)) => own.similarity_q16(other),
+                let related_q16 = match (own_profile, profiles.and_then(|table| table.get(&id))) {
+                    (Some(own), Some(other)) => own.relatedness_q16(other),
                     _ => 0,
                 };
                 if nearest.is_none_or(|(nsq, nid, _)| (sq, id) < (nsq, nid)) {

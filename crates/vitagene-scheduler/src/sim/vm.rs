@@ -9,7 +9,7 @@ impl Simulation {
             return self.vm_and_actions_phase_fast();
         }
         let tick = self.tick;
-        let surface_table = self.surface_marker_table();
+        let profile_table = self.kin_profile_table();
         let transmission_potentials = self.transmission_potentials();
         let transmission_receive_slot = self
             .config
@@ -43,7 +43,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 self.config.mechanics.kin_relatedness_threshold_q16,
-                Some(&surface_table),
+                Some(&profile_table),
                 transmission_receive,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
@@ -239,8 +239,8 @@ impl Simulation {
         let ruleset = self.config.ruleset;
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let kin_relatedness_threshold_q16 = self.config.mechanics.kin_relatedness_threshold_q16;
-        let surface_table = self.surface_marker_table();
-        let surface_table_ref = &surface_table;
+        let profile_table = self.kin_profile_table();
+        let profile_table_ref = &profile_table;
         let transmission_potentials = self.transmission_potentials();
         let transmission_potentials_ref = &transmission_potentials;
         let transmission_receive_slot = self
@@ -262,7 +262,7 @@ impl Simulation {
                         SurfaceSenseContext {
                             sensor_radius,
                             kin_relatedness_threshold_q16,
-                            markers: surface_table_ref,
+                            profiles: profile_table_ref,
                             transmission_receive_slot,
                             transmission_potentials: transmission_potentials_ref,
                         },
@@ -383,7 +383,7 @@ impl Simulation {
     /// lookups for cell fields and energy write-back.
     pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
         let tick = self.tick;
-        let surface_table = self.surface_marker_table();
+        let profile_table = self.kin_profile_table();
         let transmission_potentials = self.transmission_potentials();
         let transmission_receive_slot = self
             .config
@@ -413,7 +413,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 self.config.mechanics.kin_relatedness_threshold_q16,
-                Some(&surface_table),
+                Some(&profile_table),
                 transmission_receive,
             );
             let mut vm = self

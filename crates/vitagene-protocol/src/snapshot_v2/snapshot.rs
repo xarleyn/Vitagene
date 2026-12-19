@@ -451,6 +451,7 @@ impl WorldSnapshotV2 {
             conjugation: None,
             differentiation: None,
             phenotype: None,
+            kin: None,
         };
         let cells = 4usize;
         let field_channels = (0..V2_FIELD_CHANNEL_COUNT as u8)

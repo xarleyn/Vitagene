@@ -507,6 +507,79 @@ impl SurfaceConfigV2 {
         Ok(value)
     }
 }
+/// Default kin relatedness threshold (`0.5` in Q16.16) used when a world
+/// config payload has no extension v11 kin section.
+pub const V2_DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16: i32 = 32_768;
+
+/// Default `KIN1` mutation retarget probability (`0.5%` in ppm) used when a
+/// world config payload has no extension v11 kin section.
+pub const V2_DEFAULT_KIN_MUTATION_PROBABILITY_PPM: u32 = 5_000;
+
+/// Denominator for [`KinRecognitionConfigV2::mutation_probability_ppm`].
+pub const V2_KIN_MUTATION_PROBABILITY_SCALE: u32 = 1_000_000;
+
+/// Additive v2 kin-recognition configuration extension (ADR-0026, VIT-157).
+///
+/// Encoded as world-config extension version 11 only when the scheduler has a
+/// non-default kin configuration; `None` keeps v1..v10 payloads byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KinRecognitionConfigV2 {
+    /// Relatedness threshold in Q16.16 (`0..=65_536`), default `32_768`.
+    pub relatedness_threshold_q16: i32,
+    /// `KIN1` mutation retarget probability in ppm (`0..=1_000_000`),
+    /// default `5_000`.
+    pub mutation_probability_ppm: u32,
+}
+
+impl Default for KinRecognitionConfigV2 {
+    fn default() -> Self {
+        Self {
+            relatedness_threshold_q16: V2_DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
+            mutation_probability_ppm: V2_DEFAULT_KIN_MUTATION_PROBABILITY_PPM,
+        }
+    }
+}
+
+impl KinRecognitionConfigV2 {
+    /// True when both fields equal the legacy defaults.
+    pub const fn is_default(&self) -> bool {
+        self.relatedness_threshold_q16 == V2_DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16
+            && self.mutation_probability_ppm == V2_DEFAULT_KIN_MUTATION_PROBABILITY_PPM
+    }
+
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if !(0..=65_536).contains(&self.relatedness_threshold_q16) {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "v2 kin relatedness threshold {} out of Q16.16 [0,1]",
+                self.relatedness_threshold_q16
+            )));
+        }
+        if self.mutation_probability_ppm > V2_KIN_MUTATION_PROBABILITY_SCALE {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "v2 kin mutation probability {} ppm exceeds {V2_KIN_MUTATION_PROBABILITY_SCALE}",
+                self.mutation_probability_ppm
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i32(self.relatedness_threshold_q16);
+        enc.write_u32(self.mutation_probability_ppm);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            relatedness_threshold_q16: dec.read_i32()?,
+            mutation_probability_ppm: dec.read_u32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffspringConfigV2 {
     pub mutation_enabled: bool,
@@ -1018,6 +1091,9 @@ pub struct WorldConfigV2 {
     /// Optional additive functional phenotype/wall mechanics configuration
     /// (VIT-87, ADR-0013); `None` means the legacy default config.
     pub phenotype: Option<PhenotypeMechanicsConfigV2>,
+    /// Optional additive kin-recognition configuration (ADR-0026, VIT-157);
+    /// `None` means the legacy defaults (`32768` threshold, `5000` ppm).
+    pub kin: Option<KinRecognitionConfigV2>,
 }
 // VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
@@ -1089,6 +1165,9 @@ impl WorldConfigV2 {
         }
         if let Some(phenotype) = &self.phenotype {
             phenotype.validate()?;
+        }
+        if let Some(kin) = &self.kin {
+            kin.validate()?;
         }
         if let Some(cost) = self.offspring.fidelity_cost_per_full_raw
             && cost < 0
@@ -1267,7 +1346,13 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(phenotype) = &self.phenotype {
+        if let Some(kin) = &self.kin {
+            // Additive extension v11 (ADR-0026, VIT-157): repeats the
+            // canonical v10 optional-section order (all existing optional
+            // payloads, trailing flags and phenotype layout) and appends the
+            // explicit phenotype layout flag plus the kin section.
+            encode_kin_extension_v11(self, kin, &mut enc)?;
+        } else if let Some(phenotype) = &self.phenotype {
             // Additive extension v9/v10: all existing optional sections +
             // VIT-111 offspring fidelity cost + VIT-112 conjugation + VIT-110
             // differentiation configuration + VIT-87 phenotype mechanics;
@@ -1721,6 +1806,7 @@ impl WorldConfigV2 {
         let mut conjugation = None;
         let mut differentiation = None;
         let mut phenotype = None;
+        let mut kin = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -1975,6 +2061,70 @@ impl WorldConfigV2 {
                     differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
+                11 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 11 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let has_signaling = read_flag(&mut dec, "signaling")?;
+                    let has_combat = read_flag(&mut dec, "combat")?;
+                    let has_surface = read_flag(&mut dec, "surface")?;
+                    let has_transmission = read_flag(&mut dec, "transmission")?;
+                    let has_abiotic = read_flag(&mut dec, "abiotic")?;
+                    let signaling = if has_signaling {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if has_combat {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if has_surface {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if has_transmission {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    if has_abiotic {
+                        abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "offspring_fidelity")? {
+                        offspring.fidelity_cost_per_full_raw = Some(dec.read_i64()?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(ConjugationConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
+                    }
+                    let phenotype_kind = dec.read_u8()?;
+                    phenotype = match phenotype_kind {
+                        0 => None,
+                        1 => Some(PhenotypeMechanicsConfigV2::decode_from(&mut dec)?),
+                        2 => Some(PhenotypeMechanicsConfigV2::decode_from_extended(&mut dec)?),
+                        other => {
+                            return Err(ProtocolError::InvalidPayload(format!(
+                                "v2 world config extension 11 phenotype flag {other} must be 0, 1 or 2"
+                            )));
+                        }
+                    };
+                    if read_flag(&mut dec, "kin")? {
+                        kin = Some(KinRecognitionConfigV2::decode_from(&mut dec)?);
+                    }
+                    (signaling, combat, surface, transmission)
+                }
                 version @ (9 | 10) => {
                     let read_flag = |dec: &mut Decoder<'_>,
                                      label: &str|
@@ -2080,10 +2230,79 @@ impl WorldConfigV2 {
             conjugation,
             differentiation,
             phenotype,
+            kin,
         };
         value.validate()?;
         Ok(value)
     }
+}
+
+fn encode_kin_extension_v11(
+    config: &WorldConfigV2,
+    kin: &KinRecognitionConfigV2,
+    enc: &mut Encoder,
+) -> Result<(), ProtocolError> {
+    kin.validate()?;
+    enc.write_u8(11);
+    for option in [
+        config.signaling.is_some(),
+        config.combat.is_some(),
+        config.surface.is_some(),
+        config.transmission.is_some(),
+        config.abiotic.is_some(),
+    ] {
+        enc.write_u8(u8::from(option));
+    }
+    if let Some(signaling) = &config.signaling {
+        signaling.encode_into(enc)?;
+    }
+    if let Some(combat) = &config.combat {
+        combat.encode_into(enc)?;
+    }
+    if let Some(surface) = &config.surface {
+        surface.encode_into(enc)?;
+    }
+    if let Some(transmission) = &config.transmission {
+        transmission.encode_into(enc)?;
+    }
+    if let Some(abiotic) = &config.abiotic {
+        abiotic.encode_into(enc)?;
+    }
+    match config.offspring.fidelity_cost_per_full_raw {
+        Some(cost) => {
+            enc.write_u8(1);
+            enc.write_i64(cost);
+        }
+        None => enc.write_u8(0),
+    }
+    match &config.conjugation {
+        Some(conjugation) => {
+            enc.write_u8(1);
+            conjugation.encode_into(enc)?;
+        }
+        None => enc.write_u8(0),
+    }
+    match &config.differentiation {
+        Some(differentiation) => {
+            enc.write_u8(1);
+            differentiation.encode_into(enc)?;
+        }
+        None => enc.write_u8(0),
+    }
+    match &config.phenotype {
+        Some(phenotype) if phenotype.has_pigment_extension() => {
+            enc.write_u8(2);
+            phenotype.encode_into_extended(enc)?;
+        }
+        Some(phenotype) => {
+            enc.write_u8(1);
+            phenotype.encode_into(enc)?;
+        }
+        None => enc.write_u8(0),
+    }
+    enc.write_u8(1);
+    kin.encode_into(enc)?;
+    Ok(())
 }
 
 fn encode_physics_config(enc: &mut Encoder, p: &PhysicsConfigV2) {

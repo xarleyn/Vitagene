@@ -6,7 +6,7 @@
 //! hidden flag: expression changes (`EXPRESS`/`SILENCE`) and genome changes
 //! (mutation/HGT) change the marker set directly.
 use vitagene_genevm::Epigenome;
-use vitagene_genome::Genome;
+use vitagene_genome::{Genome, Kin1Cassette};
 
 /// Domain separator for per-gene marker fingerprints.
 const MARKER_FINGERPRINT_DOMAIN: &[u8] = b"vitagene-surface-marker-v1";
@@ -141,5 +141,70 @@ impl SurfaceMarkers {
             hasher.update(&marker.to_le_bytes());
         }
         *hasher.finalize().as_bytes()
+    }
+}
+
+/// Derived per-cell identity used for kin relatedness.
+///
+/// Combines the legacy active-gene surface markers with the heritable neutral
+/// `KIN1` cassette, both decoded from the cell's genome and epigenome at the
+/// start of a tick. It is a derived cache (not authoritative state and never
+/// hashed directly): the genome bytes already cover `KIN1`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KinProfile {
+    /// Legacy active-gene surface marker set.
+    pub surface: SurfaceMarkers,
+    /// Decoded heritable `KIN1` cassette, if present and valid.
+    pub kin1: Option<Kin1Cassette>,
+}
+
+impl KinProfile {
+    /// Build a profile from a genome and its effective epigenome mask.
+    pub fn from_genome(genome: &Genome, epigenome: &Epigenome) -> Self {
+        Self {
+            surface: SurfaceMarkers::from_genome(genome, epigenome),
+            kin1: Kin1Cassette::decode(genome),
+        }
+    }
+
+    /// Legacy active-gene surface marker set.
+    pub fn surface(&self) -> &SurfaceMarkers {
+        &self.surface
+    }
+
+    /// Alias of [`KinProfile::surface`].
+    pub fn surface_markers(&self) -> &SurfaceMarkers {
+        &self.surface
+    }
+
+    /// Decoded `KIN1` cassette, or `None` when absent/invalid.
+    pub const fn kin1(&self) -> Option<Kin1Cassette> {
+        self.kin1
+    }
+
+    /// True when this genome carries a valid `KIN1` cassette.
+    pub const fn has_kin1(&self) -> bool {
+        self.kin1.is_some()
+    }
+
+    /// Relatedness in Q16.16 (ADR-0026):
+    /// * both profiles carry `KIN1` -> `KIN1` locus-match similarity;
+    /// * otherwise (at least one lacks `KIN1`) -> legacy surface Jaccard.
+    pub fn relatedness_q16(&self, other: &Self) -> i32 {
+        match (self.kin1, other.kin1) {
+            (Some(a), Some(b)) => a.similarity_q16(&b),
+            _ => self.surface.similarity_q16(&other.surface),
+        }
+    }
+
+    /// Alias of [`KinProfile::relatedness_q16`].
+    pub fn similarity_q16(&self, other: &Self) -> i32 {
+        self.relatedness_q16(other)
+    }
+
+    /// Derived surface-marker identity hash preserved for snapshot validation
+    /// and legacy `SurfaceMarkerV2` semantics.
+    pub fn identity_hash(&self) -> [u8; 32] {
+        self.surface.identity_hash()
     }
 }

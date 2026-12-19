@@ -169,6 +169,7 @@ fn repeated_vertical_mutation_events_keep_unique_ids_depths_and_snapshot_hash() 
         mutation_enabled: true,
         mutation_rate_ppm: MUTATION_RATE_SCALE,
         fidelity_cost_per_full_raw: DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+        ..OffspringConfig::default()
     };
 
     // Predict the deterministic first mutation of the parent with the same

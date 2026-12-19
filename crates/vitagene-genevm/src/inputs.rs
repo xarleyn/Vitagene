@@ -6,13 +6,15 @@ use vitagene_genome::{Channel, ScanChannel};
 ///
 /// Values are raw Q16.16 fixed-point integers. `channels` and `gradients`
 /// are indexed by [`Channel::as_u8`], `scan` by scan kind
-/// (`ScanChannel::as_u8`, values `8..15` reserved), and `received_signals` by
-/// the 4-bit slot used in `RECEIVE`.
+/// (`ScanChannel::as_u8`, named slots `0..15` including `KIN_MAX..KIN_STRANGER_MIN`),
+/// and `received_signals` by the 4-bit slot used in `RECEIVE`.
 ///
 /// Surface/local contact sensor slots (filled for the Ecology ruleset; the
 /// Legacy ruleset keeps them zero):
-/// * `Channel::Kin` and `SCAN KIN`: Jaccard similarity (Q16.16) between the
-///   cell's active marker set and its nearest local live neighbor's markers;
+/// * `Channel::Kin` and `SCAN KIN`: Q16.16 relatedness between the cell and
+///   its nearest local live neighbor — `KIN1` locus-match similarity
+///   (`matched * 65536 / 8`) when both genomes carry a valid cassette, else
+///   active-marker Jaccard fallback;
 /// * `SCAN NEAREST_DIST`: min-image Euclidean distance (Q16.16) to that
 ///   nearest local neighbor, or `0` when none is within the sensor radius;
 /// * `SCAN NEAREST_DIR`: absolute heading (Q16.16 turns) toward that neighbor,
@@ -95,7 +97,8 @@ impl SenseInputs {
     pub fn scan_value(&self, kind: ScanChannel) -> i32 {
         self.scan[kind.as_u8() as usize]
     }
-    /// Read `SCAN KIN`: nearest-neighbor surface marker similarity (Q16.16).
+    /// Read `SCAN KIN`: nearest-neighbor relatedness (Q16.16; `KIN1`-aware with
+    /// surface-marker Jaccard fallback).
     pub fn kin_similarity(&self) -> i32 {
         self.scan_value(ScanChannel::Kin)
     }

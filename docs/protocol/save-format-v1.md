@@ -336,6 +336,25 @@ Payload манифеста содержит как минимум:
   меняются; миграция v1→v2 оставляет `phenotype: None` и получает нейтральные
   дефолты при чтении.
 
+### Аддитивные расширения v2 (VIT-157, ADR-0026)
+
+- `WorldConfigV2.kin: Option<KinRecognitionConfigV2>` (`None` — legacy
+  defaults: `relatedness_threshold_q16 = 32768`, `mutation_probability_ppm =
+  5000`): хранит `relatedness_threshold_q16: i32` в `0..=65536` и
+  `mutation_probability_ppm: u32` в `0..=1_000_000`. `Some` кодируется
+  extension **v11**: маркер `11`, флаги/секции всех существующих опциональных
+  секций в каноническом порядке v10 (5 флагов signaling/combat/surface/
+  transmission/abiotic + payloads, затем флаги/секции offspring fidelity,
+  conjugation, differentiation, `phenotype_kind` `0/1/2` = отсутствует/v9/v10
+  extended + payload), затем флаг `kin` и секция. При `None` байты v1..v10 не
+  меняются; v1..v10 payload-ы декодируются с дефолтами `32768`/`5000`.
+- `state_hash`: при не-дефолтном пороге эмитится блок `0x4b` (уже в VIT-156),
+  при не-дефолтной вероятности — блок `0x59` (`u32` ppm). Оба блока
+  аддитивны и отсутствуют при дефолтах; `KIN1` хранится в `noncoding` генома
+  и уже покрыт каноническими байтами генома/`StateRootHash v2`.
+- `SchedulerStateV2` не меняется (авторитетного kin-состояния/счётчиков нет;
+  `KIN1` пересчитывается из восстановленных геномов).
+
 ### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
 
 - `WorldRepository::load_checkpoint_unified` выбирает схему строго по

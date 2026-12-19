@@ -54,6 +54,7 @@ fn ready_division_config(fidelity_cost_per_full_raw: i32) -> SimConfig {
         mutation_enabled: false,
         mutation_rate_ppm: 0,
         fidelity_cost_per_full_raw,
+        ..OffspringConfig::default()
     };
     config
 }
@@ -146,6 +147,7 @@ fn different_mutator_loci_same_seed_reproducibly_differ_in_spectrum_and_frequenc
             mutation_enabled: true,
             mutation_rate_ppm: MUTATION_RATE_SCALE,
             fidelity_cost_per_full_raw: DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+            ..OffspringConfig::default()
         };
         let mut sim = Simulation::new(config, genome).unwrap();
         for _ in 0..ticks {
@@ -234,6 +236,7 @@ fn vgen_v2_locus_is_inherited_across_generations_and_snapshot_roundtrips() {
         mutation_enabled: true,
         mutation_rate_ppm: MUTATION_RATE_SCALE,
         fidelity_cost_per_full_raw: 12_345,
+        ..OffspringConfig::default()
     };
     let mut sim = Simulation::new(config.clone(), &founder).unwrap();
     for _ in 0..420 {
@@ -430,6 +433,7 @@ fn vgen_v2_snapshot_persists_through_repository_and_vgs_roundtrip() {
         mutation_enabled: true,
         mutation_rate_ppm: 500_000,
         fidelity_cost_per_full_raw: DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+        ..OffspringConfig::default()
     };
     let mut sim = Simulation::new(config, &founder).unwrap();
     for _ in 0..140 {

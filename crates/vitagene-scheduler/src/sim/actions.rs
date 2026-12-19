@@ -374,15 +374,15 @@ impl Simulation {
             return candidates.get(rank).map(|(_, id)| *id);
         }
         let threshold = self.config.mechanics.kin_relatedness_threshold_q16;
-        let source_markers = self.surface_markers(cell_id);
+        let source_profile = self.kin_profile(cell_id);
         let related_q16 = |other_id: CellId| -> i32 {
-            let Some(own) = source_markers.as_ref() else {
+            let Some(own) = source_profile.as_ref() else {
                 return 0;
             };
-            let Some(other) = self.surface_markers(other_id) else {
+            let Some(other) = self.kin_profile(other_id) else {
                 return 0;
             };
-            own.similarity_q16(&other)
+            own.relatedness_q16(&other)
         };
         match mode {
             1 | 3 => {

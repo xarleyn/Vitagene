@@ -214,6 +214,7 @@ fn host_emits_versioned_mutation_event_from_committed_lineage_record() {
         mutation_enabled: true,
         mutation_rate_ppm: 1_000_000,
         fidelity_cost_per_full_raw: 0,
+        ..OffspringConfig::default()
     };
     let mut weights = [0u16; 9];
     weights[MutationKind::Point.index()] = 100;

@@ -183,6 +183,7 @@ pub use sim::{
     cell_radius, founder_positions,
 };
 pub use surface::{
-    CompatibilityAction, SURFACE_SIMILARITY_ONE_RAW, SurfaceMarkers, marker_fingerprint,
+    CompatibilityAction, KinProfile, SURFACE_SIMILARITY_ONE_RAW, SurfaceMarkers, marker_fingerprint,
 };
 pub use vitagene_cell::PhenotypeMechanicsConfig;
+pub use vitagene_evolution::DEFAULT_KIN_MUTATION_PROBABILITY_PPM;

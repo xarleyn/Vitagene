@@ -211,8 +211,15 @@ struct Epigenome {
 зарезервированные слоты `SCAN` `8..15` получили имена, а младшие 16 бит
 Q16.16-селектора партнёра — режим фильтрации по родству.
 
-- **Метрика.** `r` — Q16.16 Jaccard активных поверхностных маркеров клетки и
-  соседа (`SurfaceMarkers::similarity_q16`); порог
+- **Метрика родства (VIT-157, ADR-0026).** `r` — Q16.16 в `[0, 65536]`:
+  если у обоих геномов есть валидная кассета `KIN1` в `noncoding`, то
+  `r = matched_loci * 65536 / 8` (`matched * 8192`, 0/4/8 совпадений =
+  0/32768/65536); иначе (кассеты нет хотя бы у одного) — прежний Jaccard
+  активных поверхностных маркеров (`SurfaceMarkers::similarity_q16`). Смешение
+  `KIN1` и surface не используется. Профиль `KinProfile { surface: SurfaceMarkers,
+  kin1: Option<Kin1Cassette> }` выводится из генома и эпигенома на тик (кэш
+  `kin_profile_table`, O(1) на клетку) и используется сенсорами, селектором и
+  проверкой совместимости (`Simulation::relatedness_q16`). Порог
   `mechanics.kin_relatedness_threshold_q16` (default `32768` = `0.5`, валидация
   `0..=65536`). Kin — `r >= threshold`, non-kin — `r < threshold`.
 - **Слоты `SCAN`.** `KIN_MAX` (8) — max `r`; `KIN_COUNT` (9) — число kin как
@@ -254,15 +261,65 @@ Q16.16-селектора партнёра — режим фильтрации �
       HALT
   END
   ```
-- **Совместимость и хеш.** Дефолтный порог (`32768`) не добавляет байт в
-  `state_hash` (аддитивный доменный блок `0x4b` с порогом эмитится только при
-  не-дефолтном `kin_relatedness_threshold_q16`); legacy/default миры сохраняют
-  прежний `state_hash` и golden-хэши. Новые тесты: `vitagene-genome`
-  `tests/scan_channels.rs`, `vitagene-scheduler`
-  `tests/kin_recognition_tests.rs`. Новые поля конфига/snapshot v2 (kin threshold
-  в `WorldConfigV2`) аддитивны; persistence не-дефолтного порога через
-  snapshot v2 требует отдельного additive-поля в `vitagene-protocol` (не
-  входит в VIT-156; restore пока восстанавливает дефолтный порог).
+- **Совместимость и хеш.** Дефолтный порог (`32768`) и дефолтная вероятность
+  мутации `KIN1` (`5000` ppm) не добавляют байт в `state_hash`: аддитивные
+  доменные блоки `0x4b` (`kin_relatedness_threshold_q16`) и `0x59`
+  (`offspring.kin_mutation_probability_ppm`) эмитятся только при не-дефолте;
+  legacy/default миры сохраняют прежний `state_hash` и golden-хэши. Snapshot v2:
+  `WorldConfigV2.kin: Option<KinRecognitionConfigV2>` (`relatedness_threshold_q16`,
+  `mutation_probability_ppm`) кодируется аддитивным расширением **v11** только
+  при не-дефолтном kin-конфиге; v1..v10 декодируются с дефолтами `32768`/`5000`,
+  restore восстанавливает оба поля и совпадающий `state_hash`. Новые тесты:
+  `vitagene-genome` `tests/kin1_identity.rs`, `vitagene-scheduler`
+  `tests/kin_recognition_tests.rs`, `tests/kin_identity_integration.rs`,
+  `vitagene-evolution` `tests/kin_mutation.rs`, `vitagene-protocol`
+  `tests/kin_extension.rs`.
+
+### KIN1-идентичность, наследование и HGT (VIT-157, ADR-0026)
+
+- **Кассета `KIN1`.** Фиксированные 22 байта в `Genome::noncoding`:
+  magic `"KIN1"` (4), `version = 1` (1), `flags = 0` (1), `8 × u16` аллелей
+  little-endian (16). Каноническое размещение: offset `0`, если `noncoding`
+  начинается с `KIN1`; либо offset `23` сразу после ведущей 23-байтной кассеты
+  `PHN1` (`PHN1 || KIN1 || tail`). Поиск по произвольной середине не ведётся.
+  Отсутствующая/обрезанная/неизвестная версия/`flags != 0`/oversized кассета —
+  не ошибка генома: `Kin1Cassette::decode` возвращает `None`, и родство падает
+  на surface Jaccard. `Kin1Cassette::encode/to_bytes`, `loci/from_loci`,
+  `similarity_q16`, `identity_hash`/`digest`
+  (`blake3("vitagene-kin1-identity-v1" || canonical 22 bytes)`), helper'ы
+  `decode_from_noncoding`, `with_kin1_cassette`/`prepend_to_noncoding`
+  (`PHN1` не затирается).
+- **Мутации и наследование.** Обычные unary-мутации генома (`MutationKind::ALL`,
+  `mutate_random`) сохраняют `noncoding`/`KIN1` без изменений и не создают
+  кассету спонтанно. `Genome::mutate_kin1_locus` меняет ровно один аллель;
+  `mutate_kin1_with_probability`/`mutate_*_with_kin1_probability` —
+  вероятностная перенаправка (`0` ppm/нет `KIN1` — без лишних RNG-вызовов).
+  `offspring.kin_mutation_probability_ppm` (default `5000` = `0.5%`, валидация
+  `<= 1_000_000`) в `vitagene-evolution::OffspringConfig`: после успешного
+  мутационного события у родителя с валидной `KIN1` с этой вероятностью
+  мутация перенаправляется на один kin-локус (в линии отражается видом
+  `Point`); для генома без `KIN1` RNG-поток и результат прежние.
+- **Crossover.** `mutate_crossover` при наличии `KIN1` у обоих родителей
+  смешивает аллели в одной точке разрыва (`split = below(9)`: префикс от
+  первого, суффикс от второго) в контейнере `noncoding` выбранного родителя
+  (включая `PHN1`); при одном родителе с `KIN1` действует прежнее правило
+  выбора `noncoding` (кассета наследуется или теряется вместе с контейнером).
+  Для геномов без `KIN1` число RNG-вызовов и байты прежние.
+- **HGT (`EXCHANGE`/`mutate_fragment_exchange`).** Если у донора есть `KIN1`
+  и у реципиента её нет — реципиент получает кассету донора целиком в
+  каноническом префиксе (сохраняя свой `PHN1`/хвост). Если `KIN1` есть у обоих
+  — непрерывный случайный блок аллелей донора заменяет те же локусы
+  реципиента (мозаика; `start = below(8)`, `len = 1..=8-start`). Если у донора
+  `KIN1` нет — `KIN1` реципиента не меняется, RNG-поток прежний. Одиночный
+  `INTEGRATE`/`integrate_donor_gene` переносит только ген и не меняет
+  `noncoding` реципиента; обязательный crossover при конъюгации идёт через
+  `mutate_crossover`.
+- **Совместимость VIT-149.** При включённой `surface_compatibility_enabled`
+  пороги `attach/exchange/puncture/digest_min_surface_similarity_raw`
+  сравниваются с `relatedness_q16` (то есть с `KIN1` при наличии кассет у
+  обоих, иначе с Jaccard), поэтому одинаковый surface-маркер с чужим `KIN1`
+  блокируется, а совпавший `KIN1` с другим набором генов — допускается.
+  Legacy-миры без `KIN1` сохраняют прежний Jaccard.
 
 ## 4.5. Стоимость исполнения и топливо
 

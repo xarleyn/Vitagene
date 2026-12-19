@@ -20,11 +20,15 @@
 
 use vitagene_core::{GenomeId, Pcg32};
 use vitagene_genome::store::{GenomeStore, StoreError};
-use vitagene_genome::{FnRng, MutationChoice, MutationKind};
+use vitagene_genome::{FnRng, Kin1Cassette, MutationChoice, MutationKind};
 use vitagene_lineage::MutationKind as LineageMutationKind;
 
 /// Denominator for [`OffspringConfig::mutation_rate_ppm`] (parts per million).
 pub const MUTATION_RATE_SCALE: u32 = 1_000_000;
+
+/// Default probability (in parts per million, `0.5%`) that a successful
+/// vertical mutation event retargets a `KIN1`-bearing parent to one kin locus.
+pub const DEFAULT_KIN_MUTATION_PROBABILITY_PPM: u32 = 5_000;
 
 /// Default extra division cost per `1.0` copy fidelity, in raw Q16.16 energy
 /// (`32u`, half of the default `64u` physical division cost). Tuned so that
@@ -50,6 +54,10 @@ pub struct OffspringConfig {
     /// Extra raw energy/heat charged per division per `1.0` genome copy
     /// fidelity (`fidelity_q16 == 65_536`); non-negative.
     pub fidelity_cost_per_full_raw: i32,
+    /// Probability in parts per million (`0..=1_000_000`) that a successful
+    /// mutation event retargets a parent carrying a valid `KIN1` cassette to
+    /// one kin-locus mutation instead of the sampled unary mutation.
+    pub kin_mutation_probability_ppm: u32,
 }
 
 impl Default for OffspringConfig {
@@ -58,6 +66,7 @@ impl Default for OffspringConfig {
             mutation_enabled: false,
             mutation_rate_ppm: 0,
             fidelity_cost_per_full_raw: DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+            kin_mutation_probability_ppm: DEFAULT_KIN_MUTATION_PROBABILITY_PPM,
         }
     }
 }
@@ -75,13 +84,25 @@ impl OffspringConfig {
             mutation_enabled: true,
             mutation_rate_ppm: rate_ppm,
             fidelity_cost_per_full_raw: DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+            kin_mutation_probability_ppm: DEFAULT_KIN_MUTATION_PROBABILITY_PPM,
         }
     }
 
-    /// Validates the rate range and non-negative fidelity cost.
+    /// Sets the `KIN1` retarget probability in parts per million.
+    pub const fn with_kin_mutation_probability_ppm(mut self, ppm: u32) -> Self {
+        self.kin_mutation_probability_ppm = ppm;
+        self
+    }
+
+    /// Validates the rate ranges and non-negative fidelity cost.
     pub fn validate(&self) -> Result<(), EvolutionError> {
         if self.mutation_rate_ppm > MUTATION_RATE_SCALE {
             return Err(EvolutionError::InvalidMutationRate(self.mutation_rate_ppm));
+        }
+        if self.kin_mutation_probability_ppm > MUTATION_RATE_SCALE {
+            return Err(EvolutionError::InvalidKinMutationProbability(
+                self.kin_mutation_probability_ppm,
+            ));
         }
         if self.fidelity_cost_per_full_raw < 0 {
             return Err(EvolutionError::InvalidFidelityCost(
@@ -126,6 +147,9 @@ pub enum EvolutionError {
     /// Mutation rate exceeds the ppm scale.
     #[error("mutation rate {0} ppm exceeds {MUTATION_RATE_SCALE}")]
     InvalidMutationRate(u32),
+    /// Kin mutation probability exceeds the ppm scale.
+    #[error("kin mutation probability {0} ppm exceeds {MUTATION_RATE_SCALE}")]
+    InvalidKinMutationProbability(u32),
     /// Fidelity cost coefficient is negative.
     #[error("fidelity cost per full copy {0} raw is negative")]
     InvalidFidelityCost(i32),
@@ -266,10 +290,20 @@ fn reproduce_inner(
     let choice = locus
         .choice_for_draw(draw, include_crossover)
         .ok_or(EvolutionError::EmptyMutationSpectrum)?;
+    let mut applied_kind = None;
     let child = match choice {
         MutationChoice::Kind(kind) => {
+            let kin_hit = kin_retarget_hit(&parent, config.kin_mutation_probability_ppm, rng);
             let mut adapter = FnRng(|| rng.next_u64());
-            parent.mutate(kind, &mut adapter)
+            if kin_hit {
+                // A retargeted locus event is recorded with the existing Point
+                // lineage vocabulary; genes stay untouched.
+                applied_kind = Some(MutationKind::Point);
+                parent.mutate_kin1_locus(&mut adapter)
+            } else {
+                applied_kind = Some(kind);
+                parent.mutate(kind, &mut adapter)
+            }
         }
         MutationChoice::Crossover => {
             let donor = donor_id
@@ -281,8 +315,8 @@ fn reproduce_inner(
     };
     let child_id = store.intern_genome(&child)?;
     let mutated = child_id != parent_id;
-    let mutation_kind = match (mutated, choice) {
-        (true, MutationChoice::Kind(kind)) => Some(kind),
+    let mutation_kind = match (mutated, applied_kind) {
+        (true, Some(kind)) => Some(kind),
         _ => None,
     };
     let crossover_used = mutated && choice == MutationChoice::Crossover;
@@ -293,6 +327,22 @@ fn reproduce_inner(
         crossover_used,
         fidelity_cost_raw,
     })
+}
+
+/// Returns `true` when a successful unary mutation event should retarget a
+/// parent carrying a valid `KIN1` cassette to one kin-locus mutation.
+///
+/// Genomes without `KIN1` and a probability of zero return `false` without
+/// consuming RNG, preserving legacy reproduction streams and results.
+fn kin_retarget_hit(parent: &vitagene_genome::Genome, ppm: u32, rng: &mut Pcg32) -> bool {
+    if ppm == 0 || Kin1Cassette::decode(parent).is_none() {
+        return false;
+    }
+    if ppm >= MUTATION_RATE_SCALE {
+        true
+    } else {
+        rng.next_bounded_u32(MUTATION_RATE_SCALE) < ppm
+    }
 }
 
 /// Maps a genome-level mutation kind to the lineage DAG vocabulary.
