@@ -9,7 +9,9 @@
 use super::*;
 use std::cmp::Ordering;
 
-use vitagene_analytics::fitness::{ParetoAxes, career_age_ticks, metrics_for_group, pareto_flags};
+use vitagene_analytics::fitness::{
+    GroupFlows, career_age_ticks, metrics_and_flows_for_group, pareto_flags_ordered,
+};
 use vitagene_protocol::career::{CareerCounters, CellCareerSummary};
 use vitagene_protocol::sim_v2_queries::{
     LeaderboardPageV1, LeaderboardQueryV1, LifeFilter, MAX_LEADERBOARD_PAGE, MAX_LEADERBOARD_SCAN,
@@ -50,7 +52,7 @@ fn scorecard_from_group(
     mut careers: Vec<CellCareerSummary>,
     snapshot_tick: u64,
     base_hz: u32,
-) -> ScorecardV1 {
+) -> (ScorecardV1, GroupFlows) {
     // Input records are scanned in ascending cell_id order, so the first
     // record is the canonical representative (lowest cell_id) of the group.
     careers.sort_unstable_by_key(|career| career.cell_id);
@@ -83,8 +85,8 @@ fn scorecard_from_group(
     for career in &careers {
         totals.merge(&career.counts);
     }
-    let metrics = metrics_for_group(&careers, snapshot_tick, base_hz);
-    ScorecardV1 {
+    let (metrics, flows) = metrics_and_flows_for_group(&careers, snapshot_tick, base_hz);
+    let score = ScorecardV1 {
         sample,
         living: living as u32,
         dead: dead as u32,
@@ -98,7 +100,8 @@ fn scorecard_from_group(
         rank: 0,
         pareto: None,
         preview: None,
-    }
+    };
+    (score, flows)
 }
 
 impl HostCore {
@@ -168,7 +171,7 @@ impl HostCore {
             groups.entry(key).or_default().push(career);
         }
 
-        let mut rows: Vec<ScorecardV1> = Vec::with_capacity(groups.len());
+        let mut rows = Vec::with_capacity(groups.len());
         for group in groups.into_values() {
             if (group.len() as u64) < u64::from(query.min_observations) {
                 continue;
@@ -179,20 +182,25 @@ impl HostCore {
 
         // Pareto front is computed over the complete filtered result set,
         // before pagination, using the configurable axes.
-        let axes = ParetoAxes {
-            x: query.pareto_x,
-            y: query.pareto_y,
-        };
-        let flags = pareto_flags(&rows, axes);
-        for (row, flag) in rows.iter_mut().zip(flags) {
+        let keys: Vec<_> = rows
+            .iter()
+            .map(|(row, flows)| {
+                (
+                    flows.key(row, query.pareto_x),
+                    flows.key(row, query.pareto_y),
+                )
+            })
+            .collect();
+        let flags = pareto_flags_ordered(&keys);
+        for ((row, _), flag) in rows.iter_mut().zip(flags) {
             row.pareto = Some(flag);
         }
 
         // Sort by the requested metric (unavailable keys always sort last),
         // then by canonical group representative cell_id for determinism.
-        rows.sort_by(|left, right| {
-            let left_key = left.key(query.sort);
-            let right_key = right.key(query.sort);
+        rows.sort_by(|(left, left_flows), (right, right_flows)| {
+            let left_key = left_flows.key(left, query.sort);
+            let right_key = right_flows.key(right, query.sort);
             match (left_key, right_key) {
                 (Some(a), Some(b)) => {
                     let order = if query.descending {
@@ -215,7 +223,7 @@ impl HostCore {
                 "leaderboard total does not fit u32",
             )
         })?;
-        for (index, row) in rows.iter_mut().enumerate() {
+        for (index, (row, _)) in rows.iter_mut().enumerate() {
             row.rank = u32::try_from(index + 1).map_err(|_| {
                 qerr(
                     SimErrorCode::Internal,
@@ -286,11 +294,7 @@ impl HostCore {
             };
             (offset, end, next_cursor)
         };
-        let mut page_rows: Vec<ScorecardV1> = if single {
-            rows
-        } else {
-            rows.drain(start..end).collect()
-        };
+        let mut page_rows: Vec<ScorecardV1> = rows.drain(start..end).map(|(row, _)| row).collect();
 
         // Unique previews for the returned page only, sorted by canonical
         // GenomeRefV1 and resolved through one batched phenotype-cache lock.

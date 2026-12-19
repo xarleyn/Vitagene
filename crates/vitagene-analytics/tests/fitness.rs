@@ -100,6 +100,36 @@ fn scorecard(
 }
 
 #[test]
+fn lagoon_flow_rates_keep_precision_and_order_beyond_the_old_ceiling() {
+    use vitagene_analytics::fitness::{metrics_and_flows_for_group, pareto_flags_ordered};
+
+    let measure = |quantity, ticks| {
+        let mut row = career(0, 0, None);
+        row.counts.useful_raw = quantity;
+        row.counts.built_raw = quantity;
+        let (metrics, flows) = metrics_and_flows_for_group(&[row], ticks, 60);
+        let score = scorecard(metrics, ticks, 0, CareerCounters::default());
+        let keys = (
+            flows.key(&score, RankingMetric::EnergyRate),
+            flows.key(&score, RankingMetric::MatterRate),
+        );
+        (score.metrics, keys)
+    };
+    let (a, first) = measure(2_349_056, 917);
+    let (b, faster) = measure(368_640, 18);
+    assert_eq!(a.energy_rate_q16, Some(2_349_056 * 60 * 65_536 / 917));
+    assert_eq!(b.matter_rate_q16, Some(1_228_800 * 65_536));
+    assert!(first.0 < faster.0 && first.1 < faster.1);
+    assert_eq!(pareto_flags_ordered(&[first, faster]), [false, true]);
+    let (x, slow) = measure(u64::MAX - 1, 1);
+    let (y, fast) = measure(u64::MAX, 1);
+    assert_eq!(x.energy_rate_q16, Some(u64::MAX));
+    assert_eq!(x, y);
+    assert!(slow.0 < fast.0 && slow.1 < fast.1);
+    assert_eq!(measure(0, 0).1, (None, None));
+}
+
+#[test]
 fn golden_dead_career_formulas() {
     let row = golden_dead_career();
     let metrics = metrics_for_career(&row, 1000, 60);

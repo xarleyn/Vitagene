@@ -53,8 +53,8 @@
 //! - `matter_per_child_raw`: `converted_raw / offspring` (floor integer raw
 //!   converted matter per child); `None` when `offspring == 0`.
 //! - `energy_rate_q16`: `(useful_raw + prey_energy_raw) / observed_seconds` in
-//!   Q16.16; `None` when observed ticks or `base_hz` is zero.
-//! - `matter_rate_q16`: `built_raw / observed_seconds` in Q16.16; `None` when
+//!   unsigned Q48.16; `None` when observed ticks or `base_hz` is zero.
+//! - `matter_rate_q16`: `built_raw / observed_seconds` in unsigned Q48.16; `None` when
 //!   observed ticks or `base_hz` is zero.
 //! - `reproduction_q16`: `offspring / observed_seconds` in Q16.16; `None` when
 //!   observed ticks or `base_hz` is zero (zero offspring with positive
@@ -79,7 +79,8 @@
 //! `observed_ticks` for a complete record is `end_tick - birth_tick`, where
 //! `end_tick` is the observed death tick or `now_tick` for a living cell.
 //! Q16.16 values truncate toward zero and saturate at `Fx::MAX` raw
-//! (`i32::MAX`); raw per-child values saturate at `u64::MAX`.
+//! (`i32::MAX`); raw per-child values and unsigned Q48.16 flows saturate at
+//! `u64::MAX`. Flow ranking uses the original ratios before quantization.
 //!
 //! # Pareto dominance
 //!
@@ -151,6 +152,11 @@ pub fn career_observed_ticks(career: &CellCareerSummary, now_tick: u64) -> u64 {
 /// Exact floor of `numerator * 65536 / denominator` in Q16.16 raw units,
 /// saturating at `Fx::MAX` raw. Returns `None` for a zero denominator.
 fn q16_ratio(numerator: u128, denominator: u128) -> Option<u64> {
+    wide_q16_ratio(numerator, denominator).map(|value| value.min(MAX_Q16_RAW))
+}
+
+/// Keep all 64 bits of the existing protocol field for flows in raw units/s.
+fn wide_q16_ratio(numerator: u128, denominator: u128) -> Option<u64> {
     if denominator == 0 {
         return None;
     }
@@ -168,11 +174,75 @@ fn q16_ratio(numerator: u128, denominator: u128) -> Option<u64> {
         }
     }
     let scale = 1u128 << Fx::FRAC_BITS;
-    let raw = integer
-        .saturating_mul(scale)
-        .saturating_add(fraction)
-        .min(u128::from(MAX_Q16_RAW));
-    Some(raw as u64)
+    Some(clamp_u64(
+        integer.saturating_mul(scale).saturating_add(fraction),
+    ))
+}
+
+/// An exact nonnegative ordering key. Flow keys are in raw units per tick.
+/// All rows in the same query share the same positive clock frequency.
+#[derive(Clone, Copy, Debug)]
+pub struct RankingKey(u128, u128);
+
+impl Ord for RankingKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let (mut a, mut b) = (self.0, self.1);
+        let (mut c, mut d) = (other.0, other.1);
+        // Most products fit. For larger group totals, compare continued
+        // fractions, swapping sides on inversion to preserve ordering.
+        loop {
+            if let (Some(left), Some(right)) = (a.checked_mul(d), c.checked_mul(b)) {
+                return left.cmp(&right);
+            }
+            let order = (a / b).cmp(&(c / d));
+            if !order.is_eq() {
+                return order;
+            }
+            let (r, s) = (a % b, c % d);
+            if r == 0 || s == 0 {
+                return r.cmp(&s);
+            }
+            (a, b, c, d) = (d, s, b, r);
+        }
+    }
+}
+
+impl PartialOrd for RankingKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for RankingKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for RankingKey {}
+
+/// Query-local flow totals. Excludes partial careers exactly as the metrics do.
+#[derive(Clone, Copy, Debug)]
+pub struct GroupFlows {
+    energy: u128,
+    matter: u128,
+    ticks: u128,
+}
+
+impl GroupFlows {
+    /// Compare only keys for the same metric within one snapshot.
+    pub fn key(&self, score: &ScorecardV1, metric: RankingMetric) -> Option<RankingKey> {
+        let value = score.key(metric)?;
+        match metric {
+            RankingMetric::EnergyRate if self.ticks > 0 => {
+                Some(RankingKey(self.energy, self.ticks))
+            }
+            RankingMetric::MatterRate if self.ticks > 0 => {
+                Some(RankingKey(self.matter, self.ticks))
+            }
+            _ => Some(RankingKey(u128::from(value), 1)),
+        }
+    }
 }
 
 fn clamp_u64(value: u128) -> u64 {
@@ -270,9 +340,9 @@ impl GroupAccumulator {
         let consumed = self.external.saturating_add(self.chemical);
         let invested = consumed.saturating_add(self.spent);
         let time_ok = self.observed_ticks_sum > 0 && base_hz > 0;
-        let rate = |numerator: u128| -> Option<u64> {
+        let flow = |numerator: u128| -> Option<u64> {
             if time_ok {
-                q16_ratio(numerator.saturating_mul(hz), self.observed_ticks_sum)
+                wide_q16_ratio(numerator.saturating_mul(hz), self.observed_ticks_sum)
             } else {
                 None
             }
@@ -300,15 +370,15 @@ impl GroupAccumulator {
             matter_efficiency_q16: q16_ratio(self.built, self.converted),
             energy_per_child_raw,
             matter_per_child_raw,
-            energy_rate_q16: rate(gain),
-            matter_rate_q16: rate(self.built),
-            reproduction_q16: rate(self.offspring),
+            energy_rate_q16: flow(gain),
+            matter_rate_q16: flow(self.built),
+            reproduction_q16: flow(self.offspring).map(|value| value.min(MAX_Q16_RAW)),
             foraging_q16: q16_ratio(gain, invested),
             defense_q16: q16_ratio(
                 self.mitigated,
                 self.mitigated.saturating_add(self.damage_taken),
             ),
-            innovation_q16: rate(self.innovations),
+            innovation_q16: flow(self.innovations).map(|value| value.min(MAX_Q16_RAW)),
             absorption_success_q16: q16_ratio(self.absorptions, self.absorb_attempts),
             attack_success_q16: q16_ratio(self.attacks, self.attack_attempts),
             repair_success_q16: q16_ratio(self.repairs, self.repair_attempts),
@@ -343,11 +413,25 @@ pub fn metrics_for_group(
     now_tick: u64,
     base_hz: u32,
 ) -> FitnessMetricsV1 {
+    metrics_and_flows_for_group(careers, now_tick, base_hz).0
+}
+
+/// Collect presentation metrics and comparison inputs in a single pass.
+pub fn metrics_and_flows_for_group(
+    careers: &[CellCareerSummary],
+    now_tick: u64,
+    base_hz: u32,
+) -> (FitnessMetricsV1, GroupFlows) {
     let mut accumulator = GroupAccumulator::default();
     for career in careers {
         accumulator.add(career, now_tick);
     }
-    accumulator.metrics(base_hz)
+    let flows = GroupFlows {
+        energy: accumulator.useful.saturating_add(accumulator.prey_energy),
+        matter: accumulator.built,
+        ticks: accumulator.observed_ticks_sum,
+    };
+    (accumulator.metrics(base_hz), flows)
 }
 
 /// Returns the leaderboard key for one [`RankingMetric`] from fitness metrics.
@@ -416,8 +500,13 @@ pub fn pareto_flags_metrics(rows: &[FitnessMetricsV1], axes: ParetoAxes) -> Vec<
 /// other points. Equal points are all flagged `true`. Runtime is `O(n log n)`
 /// and deterministic, independent of input order.
 pub fn pareto_flags_from_keys(keys: &[(Option<u64>, Option<u64>)]) -> Vec<bool> {
+    pareto_flags_ordered(keys)
+}
+
+/// Compute a front without first rounding exact query keys to wire values.
+pub fn pareto_flags_ordered<T: Ord + Copy>(keys: &[(Option<T>, Option<T>)]) -> Vec<bool> {
     let mut flags = vec![false; keys.len()];
-    let mut points: Vec<(u64, u64, usize)> = Vec::new();
+    let mut points: Vec<(T, T, usize)> = Vec::new();
     for (index, &(x, y)) in keys.iter().enumerate() {
         if let (Some(x), Some(y)) = (x, y) {
             points.push((x, y, index));
@@ -430,7 +519,7 @@ pub fn pareto_flags_from_keys(keys: &[(Option<u64>, Option<u64>)]) -> Vec<bool> 
             .then_with(|| a.2.cmp(&b.2))
     });
 
-    let mut max_y_higher_x: Option<u64> = None;
+    let mut max_y_higher_x: Option<T> = None;
     let mut start = 0usize;
     while start < points.len() {
         let x = points[start].0;
@@ -459,6 +548,16 @@ pub fn pareto_flags_from_keys(keys: &[(Option<u64>, Option<u64>)]) -> Vec<bool> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_flow_keys_compare_even_when_cross_products_overflow() {
+        let m = u128::MAX;
+        assert!(RankingKey(m - 1, m) > RankingKey(m - 2, m - 1));
+        assert!(RankingKey(m, m - 1) < RankingKey(m - 1, m - 2));
+        assert_eq!(RankingKey(m, m), RankingKey(m - 2, m - 2));
+        assert_eq!(RankingKey(2, 6), RankingKey(1, 3));
+        assert_eq!(wide_q16_ratio(m, 1), Some(u64::MAX));
+    }
 
     #[test]
     fn q16_ratio_is_overflow_safe_for_u128_extremes() {
