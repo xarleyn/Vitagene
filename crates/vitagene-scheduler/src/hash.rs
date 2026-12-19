@@ -603,6 +603,28 @@ impl Simulation {
             put_i32(&mut h, combat.toxin_excretion_max_raw);
             put_i32(&mut h, combat.toxin_damage_per_q_tick_raw);
         }
+        // Additive surface/compatibility extension: only emitted when surface
+        // configuration or compatibility activity is non-default, preserving
+        // canonical bytes for legacy/default worlds.
+        if self.surface_extension_active() {
+            put_u8(&mut h, 0x54);
+            put_fx(&mut h, cfg.mechanics.surface_sensor_radius);
+            put_bool(&mut h, cfg.mechanics.surface_compatibility_enabled);
+            put_i32(&mut h, cfg.mechanics.attach_min_surface_similarity_raw);
+            put_i32(&mut h, cfg.mechanics.exchange_min_surface_similarity_raw);
+            put_i32(&mut h, cfg.combat.puncture_min_surface_similarity_raw);
+            put_i32(&mut h, cfg.combat.digest_min_surface_similarity_raw);
+            put_u64(&mut h, self.counters.surface_compatibility_rejections);
+            put_u64(&mut h, self.counters.attach_surface_rejections);
+            put_u64(&mut h, self.counters.exchange_surface_rejections);
+            put_u64(&mut h, self.counters.immune_rejections);
+            let table = self.surface_marker_table();
+            put_u64(&mut h, table.len() as u64);
+            for (cell_id, markers) in &table {
+                put_u64(&mut h, cell_id.raw());
+                h.update(&markers.identity_hash());
+            }
+        }
         // Active reinforcement protection sorted by CellId (omitted when empty).
         if !self.reinforcements.is_empty() {
             put_u8(&mut h, 0x52);

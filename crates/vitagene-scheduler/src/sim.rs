@@ -123,6 +123,7 @@ use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimCon
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 use crate::error::SimError;
 use crate::runtime::ExecutionRuntime;
+use crate::surface::{CompatibilityAction, SurfaceMarkers};
 use vitagene_protocol::sim_v2_queries::SimV2PromoterReason;
 
 /// Lineage tag assigned to the founder lineage (all descendants of the
@@ -201,6 +202,10 @@ struct VmChunkOutput {
 /// Runs independent GeneVM lanes for one worker. Reads immutable world,
 /// genome and cell snapshots only and writes into its disjoint state/result
 /// slices; no shared mutable state or RNG is touched.
+struct SurfaceSenseContext<'a> {
+    sensor_radius: Fx,
+    markers: &'a BTreeMap<CellId, SurfaceMarkers>,
+}
 fn run_vm_chunk_tasks(
     tasks: Vec<VmChunkTask<'_>>,
     world: &World,
@@ -208,6 +213,7 @@ fn run_vm_chunk_tasks(
     vm_config: &vitagene_genevm::VmConfig,
     ruleset: crate::Ruleset,
     tick: Tick,
+    surface: SurfaceSenseContext<'_>,
 ) -> Vec<VmChunkOutput> {
     let mut vm = GeneVm::with_fuel(vm_config.clone(), 0);
     let mut actions = CellActions::with_limit(vm_config.max_actions_per_tick);
@@ -225,7 +231,14 @@ fn run_vm_chunk_tasks(
                 .get(cell.genome)
                 .expect("genome presence prechecked before parallel VM phase");
             let energy_before = cell.energy_raw.max(0);
-            let inputs = sense_inputs_for(world, cell, tick, ruleset);
+            let inputs = sense_inputs_for_context(
+                world,
+                cell,
+                tick,
+                ruleset,
+                surface.sensor_radius,
+                Some(surface.markers),
+            );
             let state_slot = &mut states[lane];
             std::mem::swap(&mut vm.state, state_slot);
             vm.state.fuel = energy_before;
@@ -343,12 +356,16 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 ///   spatial index within `3 * radius`.
 /// * `DAMAGE` (13): `damage_raw`.
 /// * `WASTE` (14): cell detritus pool `d_raw`.
-/// * `KIN` (15): 0 (unused; kin recognition is a later stage).
+/// * `KIN` (15): Q16.16 Jaccard similarity between this cell's active marker
+///   genes and its nearest local live neighbor (Ecology ruleset; `0` for
+///   Legacy or when no neighbor is within `surface_sensor_radius`).
 ///
 /// Gradients for field-backed channels are the X central difference
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
-/// same local observations. Nearest distance and direction use the local index. Every `RECEIVE` slot
+/// same local observations. `ScanChannel::Kin`, `NearestDist` and `NearestDir`
+/// use the spatial index within the configured surface sensor radius; absent
+/// neighbors read zero. Every `RECEIVE` slot
 /// (`0..16`) is resolved through `world.signaling().receive_target(slot)` to a
 /// configured receptor's signal species and carries that species' local
 /// bilinear sample (unmapped slots read zero; the default legacy configuration
@@ -363,8 +380,26 @@ pub(crate) fn sense_inputs_for(
     tick: Tick,
     ruleset: crate::Ruleset,
 ) -> SenseInputs {
+    sense_inputs_for_context(
+        world,
+        cell,
+        tick,
+        ruleset,
+        Fx::from_raw(crate::config::DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
+        None,
+    )
+}
+pub(crate) fn sense_inputs_for_context(
+    world: &World,
+    cell: &Cell,
+    tick: Tick,
+    ruleset: crate::Ruleset,
+    sensor_radius: Fx,
+    surface_markers: Option<&BTreeMap<CellId, SurfaceMarkers>>,
+) -> SenseInputs {
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
+    let mut kin_q16 = 0i32;
 
     const SENSE_FIELDS: [FieldChannel; 6] = [
         FieldChannel::Nutrients,
@@ -401,7 +436,7 @@ pub(crate) fn sense_inputs_for(
     let neighbors = if ruleset == crate::Ruleset::Legacy {
         world.count_cells_within_radius_excluding(pos, query_radius, cell.id)
     } else {
-        let search = crate::config::NEAREST_RADIUS;
+        let search = sensor_radius;
         let nearby_sq = i128::from(query_radius.raw()).pow(2);
         let search_sq = i128::from(search.raw()).pow(2);
         let mut nearest = None;
@@ -430,6 +465,12 @@ pub(crate) fn sense_inputs_for(
             }
             inputs.set_scan(ScanChannel::NearestDist, sq.isqrt() as i32);
             inputs.set_scan(ScanChannel::NearestDir, heading);
+            if let Some(table) = surface_markers
+                && let (Some(own), Some(other)) = (table.get(&cell.id), table.get(&id))
+            {
+                kin_q16 = own.similarity_q16(other);
+                inputs.set_scan(ScanChannel::Kin, kin_q16);
+            }
         }
         count
     }
@@ -440,7 +481,7 @@ pub(crate) fn sense_inputs_for(
     inputs.set_channel(Channel::Pheromone, local_signal.raw());
     inputs.set_channel(Channel::Damage, cell.damage_raw);
     inputs.set_channel(Channel::Waste, cell.d_raw);
-    inputs.set_channel(Channel::Kin, 0);
+    inputs.set_channel(Channel::Kin, kin_q16);
 
     // Gradients share the plus/minus coordinate computation across channels;
     // per-channel differences are identical to calling `sample_field` twice.
@@ -607,6 +648,7 @@ mod construction;
 mod evolution;
 mod lifecycle;
 mod step;
+mod surface;
 mod vm;
 impl Simulation {}
 

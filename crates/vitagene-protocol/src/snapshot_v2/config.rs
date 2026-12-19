@@ -260,6 +260,61 @@ impl CombatConfigV2 {
     }
 }
 
+/// Additive v2 surface-identity receptor compatibility configuration extension.
+/// Encoded only when non-default so legacy/default payloads stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceConfigV2 {
+    pub surface_sensor_radius_raw: i32,
+    pub compatibility_enabled: bool,
+    pub attach_min_similarity_raw: i32,
+    pub exchange_min_similarity_raw: i32,
+    pub puncture_min_similarity_raw: i32,
+    pub digest_min_similarity_raw: i32,
+}
+impl SurfaceConfigV2 {
+    pub(crate) fn validate(&self) -> Result<(), ProtocolError> {
+        if self.surface_sensor_radius_raw <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 surface sensor radius must be positive".to_owned(),
+            ));
+        }
+        for (name, value) in [
+            ("attach", self.attach_min_similarity_raw),
+            ("exchange", self.exchange_min_similarity_raw),
+            ("puncture", self.puncture_min_similarity_raw),
+            ("digest", self.digest_min_similarity_raw),
+        ] {
+            if !(0..=65_536).contains(&value) {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "v2 surface {name} similarity threshold {value} out of Q16.16 [0,1]"
+                )));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i32(self.surface_sensor_radius_raw);
+        enc.write_bool(self.compatibility_enabled);
+        enc.write_i32(self.attach_min_similarity_raw);
+        enc.write_i32(self.exchange_min_similarity_raw);
+        enc.write_i32(self.puncture_min_similarity_raw);
+        enc.write_i32(self.digest_min_similarity_raw);
+        Ok(())
+    }
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            surface_sensor_radius_raw: dec.read_i32()?,
+            compatibility_enabled: dec.read_bool()?,
+            attach_min_similarity_raw: dec.read_i32()?,
+            exchange_min_similarity_raw: dec.read_i32()?,
+            puncture_min_similarity_raw: dec.read_i32()?,
+            digest_min_similarity_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffspringConfigV2 {
     pub mutation_enabled: bool,
@@ -444,6 +499,9 @@ pub struct WorldConfigV2 {
     /// Optional additive combat/defense configuration extension. `None`
     /// means the default combat configuration and omits extension bytes.
     pub combat: Option<CombatConfigV2>,
+    /// Optional additive surface-identity/compatibility configuration
+    /// extension; `None` means the default surface configuration.
+    pub surface: Option<SurfaceConfigV2>,
 }
 
 impl WorldConfigV2 {
@@ -496,6 +554,9 @@ impl WorldConfigV2 {
         }
         if let Some(combat) = &self.combat {
             combat.validate()?;
+        }
+        if let Some(surface) = &self.surface {
+            surface.validate()?;
         }
         Ok(())
     }
@@ -651,14 +712,14 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        match (&self.signaling, &self.combat) {
-            (Some(signaling), None) => {
+        match (&self.signaling, &self.combat, &self.surface) {
+            (Some(signaling), None, None) => {
                 // Additive extension v1: signaling config only. Legacy
                 // (`None`, `None`) payloads remain byte-identical to v2.
                 enc.write_u8(1);
                 signaling.encode_into(&mut enc)?;
             }
-            (signaling, Some(combat)) => {
+            (signaling, Some(combat), None) => {
                 // Additive extension v2: optional signaling + combat config.
                 enc.write_u8(2);
                 match signaling {
@@ -670,7 +731,26 @@ impl WorldConfigV2 {
                 }
                 combat.encode_into(&mut enc)?;
             }
-            (None, None) => {}
+            (signaling, combat, Some(surface)) => {
+                // Additive extension v3: optional signaling + combat + surface.
+                enc.write_u8(3);
+                match signaling {
+                    Some(signaling) => {
+                        enc.write_u8(1);
+                        signaling.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                match combat {
+                    Some(combat) => {
+                        enc.write_u8(1);
+                        combat.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                surface.encode_into(&mut enc)?;
+            }
+            (None, None, None) => {}
         }
         Ok(enc.into_bytes())
     }
@@ -836,7 +916,7 @@ impl WorldConfigV2 {
             mutation_rate_ppm: dec.read_u32()?,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
-        let (signaling, combat) = if dec.remaining() > 0 {
+        let (signaling, combat, surface) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
                 // Preserve strict trailing-byte rejection for legacy/unknown
@@ -844,7 +924,7 @@ impl WorldConfigV2 {
                 return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
             }
             match extension_version {
-                1 => (Some(SignalingConfigV2::decode_from(&mut dec)?), None),
+                1 => (Some(SignalingConfigV2::decode_from(&mut dec)?), None, None),
                 2 => {
                     let has_signaling = match dec.read_u8()? {
                         0 => false,
@@ -862,7 +942,40 @@ impl WorldConfigV2 {
                         None
                     };
                     let combat = Some(CombatConfigV2::decode_from(&mut dec)?);
-                    (signaling, combat)
+                    (signaling, combat, None)
+                }
+                3 => {
+                    let has_signaling = match dec.read_u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => {
+                            return Err(ProtocolError::InvalidPayload(
+                                "v2 world config extension 3 signaling flag must be 0 or 1"
+                                    .to_owned(),
+                            ));
+                        }
+                    };
+                    let signaling = if has_signaling {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let has_combat = match dec.read_u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => {
+                            return Err(ProtocolError::InvalidPayload(
+                                "v2 world config extension 3 combat flag must be 0 or 1".to_owned(),
+                            ));
+                        }
+                    };
+                    let combat = if has_combat {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = Some(SurfaceConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface)
                 }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
@@ -871,7 +984,7 @@ impl WorldConfigV2 {
                 }
             }
         } else {
-            (None, None)
+            (None, None, None)
         };
         dec.finish()?;
         let value = Self {
@@ -907,6 +1020,7 @@ impl WorldConfigV2 {
             metrics_max_rows,
             signaling,
             combat,
+            surface,
         };
         value.validate()?;
         Ok(value)

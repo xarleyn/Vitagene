@@ -9,6 +9,8 @@ impl Simulation {
             return self.vm_and_actions_phase_fast();
         }
         let tick = self.tick;
+        let surface_table = self.surface_marker_table();
+        let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let ids: Vec<CellId> = self.cells.ids().collect();
         let mut outgoing_metabolic: Vec<ActionEnvelope> = Vec::new();
         let mut resolved: Vec<ActionEnvelope> = Vec::new();
@@ -22,7 +24,14 @@ impl Simulation {
             }
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
-            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
+            let inputs = sense_inputs_for_context(
+                &self.world,
+                cell,
+                tick,
+                self.config.ruleset,
+                sensor_radius,
+                Some(&surface_table),
+            );
             let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
                 .vm_slot
@@ -210,11 +219,25 @@ impl Simulation {
         let genomes = &self.genomes;
         let vm_config = &self.config.vm;
         let ruleset = self.config.ruleset;
+        let sensor_radius = self.config.mechanics.surface_sensor_radius;
+        let surface_table = self.surface_marker_table();
+        let surface_table_ref = &surface_table;
         let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
             let mut handles = Vec::with_capacity(effective_workers);
             for bucket in buckets {
                 handles.push(scope.spawn(move || {
-                    run_vm_chunk_tasks(bucket, world, genomes, vm_config, ruleset, tick)
+                    run_vm_chunk_tasks(
+                        bucket,
+                        world,
+                        genomes,
+                        vm_config,
+                        ruleset,
+                        tick,
+                        SurfaceSenseContext {
+                            sensor_radius,
+                            markers: surface_table_ref,
+                        },
+                    )
                 }));
             }
             let mut all = Vec::new();
@@ -327,6 +350,8 @@ impl Simulation {
     /// lookups for cell fields and energy write-back.
     pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
         let tick = self.tick;
+        let surface_table = self.surface_marker_table();
+        let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let mut resolved: Vec<ActionEnvelope> = Vec::new();
 
         for cell in self.cells.iter_mut() {
@@ -336,7 +361,14 @@ impl Simulation {
             let id = cell.id;
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
-            let inputs = sense_inputs_for(&self.world, cell, tick, self.config.ruleset);
+            let inputs = sense_inputs_for_context(
+                &self.world,
+                cell,
+                tick,
+                self.config.ruleset,
+                sensor_radius,
+                Some(&surface_table),
+            );
             let mut vm = self
                 .vm_slot
                 .take()

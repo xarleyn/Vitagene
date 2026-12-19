@@ -282,6 +282,11 @@ pub const DEFAULT_HGT_INTEGRATE_COST_RAW: i32 = 512;
 pub const DEFAULT_HGT_CONTACT_FACTOR_RAW: i32 = 78_643;
 /// Default partner search radius for selector resolution (`4.0` world units).
 pub const DEFAULT_PARTNER_SEARCH_RADIUS_RAW: i32 = 4 * 65_536;
+/// Default local radius for nearest-neighbor and kin surface sensing (`6.0`).
+pub const DEFAULT_SURFACE_SENSOR_RADIUS_RAW: i32 = 6 * 65_536;
+/// Default minimum surface-marker Jaccard similarity for compatible contact
+/// (`0.5` Q16.16).
+pub const DEFAULT_SURFACE_MIN_SIMILARITY_RAW: i32 = 32_768;
 
 /// Validated configuration of physical cell mechanics owned by the scheduler.
 ///
@@ -322,6 +327,14 @@ pub struct MechanicsConfig {
     pub hgt_contact_factor: Fx,
     /// Radius within which selector ranks are collected.
     pub partner_search_radius: Fx,
+    /// Local radius used for nearest-neighbor and kin surface sensing.
+    pub surface_sensor_radius: Fx,
+    /// Enables marker-based receptor compatibility checks for contact actions.
+    pub surface_compatibility_enabled: bool,
+    /// Minimum Jaccard marker similarity required for `ATTACH` (Q16.16).
+    pub attach_min_surface_similarity_raw: i32,
+    /// Minimum Jaccard marker similarity required for `EXCHANGE` (Q16.16).
+    pub exchange_min_surface_similarity_raw: i32,
 }
 
 impl Default for MechanicsConfig {
@@ -342,6 +355,10 @@ impl Default for MechanicsConfig {
             hgt_integrate_cost_raw: DEFAULT_HGT_INTEGRATE_COST_RAW,
             hgt_contact_factor: Fx::from_raw(DEFAULT_HGT_CONTACT_FACTOR_RAW),
             partner_search_radius: Fx::from_raw(DEFAULT_PARTNER_SEARCH_RADIUS_RAW),
+            surface_sensor_radius: Fx::from_raw(DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
+            surface_compatibility_enabled: false,
+            attach_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+            exchange_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
         }
     }
 }
@@ -389,6 +406,18 @@ impl MechanicsConfig {
                 "partner_search_radius must be positive",
             ));
         }
+        if self.surface_sensor_radius <= Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "surface_sensor_radius must be positive",
+            ));
+        }
+        if !(0..=LIGHT_FULL_RAW).contains(&self.attach_min_surface_similarity_raw)
+            || !(0..=LIGHT_FULL_RAW).contains(&self.exchange_min_surface_similarity_raw)
+        {
+            return Err(SimConfigError::InvalidMechanics(
+                "surface similarity thresholds must be within Q16.16 [0, 1]",
+            ));
+        }
         Ok(())
     }
 }
@@ -409,7 +438,6 @@ pub(crate) const DIGEST_HEAT_DIVISOR: i32 = 4;
 pub(crate) const DIGEST_BIOMASS_RATIO: i32 = 2;
 pub(crate) const PUNCTURE_DAMAGE: i32 = Fx::ONE.raw() / 2;
 pub(crate) const DIGEST_DAMAGE: i32 = Fx::ONE.raw() / 4;
-pub(crate) const NEAREST_RADIUS: Fx = Fx::from_int(6);
 const WEAR_START_TICKS: u64 = 2400;
 const WEAR_INTERVAL_TICKS: u64 = 120;
 
@@ -472,6 +500,10 @@ pub struct CombatConfig {
     pub toxin_excretion_max_raw: i32,
     /// Toxin damage per full `1q` local concentration per base tick (Q16.16).
     pub toxin_damage_per_q_tick_raw: i32,
+    /// Minimum Jaccard marker similarity required for `PUNCTURE` (Q16.16).
+    pub puncture_min_surface_similarity_raw: i32,
+    /// Minimum Jaccard marker similarity required for `DIGEST` (Q16.16).
+    pub digest_min_surface_similarity_raw: i32,
 }
 
 impl Default for CombatConfig {
@@ -493,6 +525,8 @@ impl Default for CombatConfig {
             toxin_excretion_per_q_cost_raw: DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW,
             toxin_excretion_max_raw: DEFAULT_TOXIN_EXCRETION_MAX_RAW,
             toxin_damage_per_q_tick_raw: DEFAULT_TOXIN_DAMAGE_PER_Q_TICK_RAW,
+            puncture_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+            digest_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
         }
     }
 }
@@ -519,6 +553,13 @@ impl CombatConfig {
         {
             return Err(SimConfigError::InvalidCombat(
                 "combat costs/damage must be non-negative and bounds/durations positive",
+            ));
+        }
+        if !(0..=LIGHT_FULL_RAW).contains(&self.puncture_min_surface_similarity_raw)
+            || !(0..=LIGHT_FULL_RAW).contains(&self.digest_min_surface_similarity_raw)
+        {
+            return Err(SimConfigError::InvalidCombat(
+                "surface similarity thresholds must be within Q16.16 [0, 1]",
             ));
         }
         Ok(())
@@ -691,6 +732,19 @@ pub fn desktop_living_config() -> SimConfig {
     config
 }
 
+/// True when all additive surface-identity/compatibility settings equal their
+/// legacy defaults. Such worlds omit the surface snapshot/hash extension so
+/// existing canonical bytes and hashes stay unchanged.
+pub(crate) fn surface_config_is_default(config: &SimConfig) -> bool {
+    let mech = &config.mechanics;
+    let combat = &config.combat;
+    mech.surface_sensor_radius == Fx::from_raw(DEFAULT_SURFACE_SENSOR_RADIUS_RAW)
+        && !mech.surface_compatibility_enabled
+        && mech.attach_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
+        && mech.exchange_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
+        && combat.puncture_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
+        && combat.digest_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
+}
 impl SimConfig {
     /// Returns the effective morphogenesis configuration with its embedded
     /// physics copy synchronized from [`SimConfig::physics`].

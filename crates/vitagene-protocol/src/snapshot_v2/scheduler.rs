@@ -607,6 +607,74 @@ impl SchedulerCombatV2 {
     }
 }
 
+/// Per-cell surface identity digest stored in the additive scheduler surface
+/// extension (derived from genome + epigenome; validated on restore).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceMarkerV2 {
+    pub cell_id: u64,
+    pub identity_hash: Digest,
+}
+/// Additive scheduler surface/compatibility extension: marker-compatibility
+/// counters and derived per-cell surface identity digests (encoded only when
+/// non-default so legacy payloads stay byte-identical).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerSurfaceV2 {
+    pub surface_compatibility_rejections: u64,
+    pub attach_surface_rejections: u64,
+    pub exchange_surface_rejections: u64,
+    pub immune_rejections: u64,
+    pub markers: Vec<SurfaceMarkerV2>,
+}
+impl SchedulerSurfaceV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        ensure_strictly_sorted_by(&self.markers, |marker| marker.cell_id, "surface.markers")?;
+        if self.markers.len() > V2_MAX_CELLS {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "surface.markers",
+                actual: self.markers.len() as u64,
+                limit: V2_MAX_CELLS as u64,
+            });
+        }
+        Ok(())
+    }
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.surface_compatibility_rejections);
+        enc.write_u64(self.attach_surface_rejections);
+        enc.write_u64(self.exchange_surface_rejections);
+        enc.write_u64(self.immune_rejections);
+        enc.write_count_u32(self.markers.len(), V2_MAX_CELLS, "surface.markers")?;
+        for marker in &self.markers {
+            enc.write_u64(marker.cell_id);
+            enc.write_digest(&marker.identity_hash);
+        }
+        Ok(())
+    }
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let surface_compatibility_rejections = dec.read_u64()?;
+        let attach_surface_rejections = dec.read_u64()?;
+        let exchange_surface_rejections = dec.read_u64()?;
+        let immune_rejections = dec.read_u64()?;
+        let count = dec.read_count_u32(V2_MAX_CELLS, "surface.markers")?;
+        dec.ensure_remaining(count.saturating_mul(40))?;
+        let mut markers = Vec::with_capacity(count);
+        for _ in 0..count {
+            markers.push(SurfaceMarkerV2 {
+                cell_id: dec.read_u64()?,
+                identity_hash: dec.read_digest()?,
+            });
+        }
+        let value = Self {
+            surface_compatibility_rejections,
+            attach_surface_rejections,
+            exchange_surface_rejections,
+            immune_rejections,
+            markers,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -627,6 +695,8 @@ pub struct SchedulerStateV2 {
     pub pending_hgt: Vec<PendingHgtV2>,
     /// Optional additive combat extension; `None` omits trailing bytes.
     pub combat: Option<SchedulerCombatV2>,
+    /// Optional additive surface/compatibility extension; `None` omits it.
+    pub surface: Option<SchedulerSurfaceV2>,
 }
 
 impl SchedulerStateV2 {
@@ -655,6 +725,9 @@ impl SchedulerStateV2 {
         ensure_strictly_sorted_by(&self.pending_hgt, |p| p.cell_id, "pending_hgt")?;
         if let Some(combat) = &self.combat {
             combat.validate()?;
+        }
+        if let Some(surface) = &self.surface {
+            surface.validate()?;
         }
         Ok(())
     }
@@ -715,9 +788,23 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if let Some(combat) = &self.combat {
-            enc.write_u8(1);
-            combat.encode_into(&mut enc)?;
+        match (&self.combat, &self.surface) {
+            (Some(combat), None) => {
+                enc.write_u8(1);
+                combat.encode_into(&mut enc)?;
+            }
+            (combat, Some(surface)) => {
+                enc.write_u8(2);
+                match combat {
+                    Some(combat) => {
+                        enc.write_u8(1);
+                        combat.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                surface.encode_into(&mut enc)?;
+            }
+            (None, None) => {}
         }
         Ok(enc.into_bytes())
     }
@@ -778,21 +865,38 @@ impl SchedulerStateV2 {
                 tick: dec.read_u64()?,
             });
         }
-        let combat = if dec.remaining() > 0 {
+        let mut combat = None;
+        let mut surface = None;
+        if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
                 // Preserve strict trailing-byte rejection for unknown padding.
                 return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
             }
-            if version != 1 {
-                return Err(ProtocolError::InvalidPayload(format!(
-                    "unsupported v2 scheduler extension version {version}"
-                )));
+            match version {
+                1 => combat = Some(SchedulerCombatV2::decode_from(&mut dec)?),
+                2 => {
+                    let has_combat = match dec.read_u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => {
+                            return Err(ProtocolError::InvalidPayload(
+                                "v2 scheduler extension 2 combat flag must be 0 or 1".to_owned(),
+                            ));
+                        }
+                    };
+                    if has_combat {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                }
+                other => {
+                    return Err(ProtocolError::InvalidPayload(format!(
+                        "unsupported v2 scheduler extension version {other}"
+                    )));
+                }
             }
-            Some(SchedulerCombatV2::decode_from(&mut dec)?)
-        } else {
-            None
-        };
+        }
         dec.finish()?;
         let value = Self {
             tick,
@@ -810,6 +914,7 @@ impl SchedulerStateV2 {
             pending_attach,
             pending_hgt,
             combat,
+            surface,
         };
         value.validate()?;
         Ok(value)

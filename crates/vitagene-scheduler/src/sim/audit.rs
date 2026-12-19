@@ -189,6 +189,7 @@ impl Simulation {
                 .last_metrics
                 .as_ref()
                 .and_then(|metrics| metrics.max_birth_depth),
+            surface_compatibility_rejections: self.counters.surface_compatibility_rejections,
         }
     }
 

@@ -411,6 +411,15 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         };
+        let threshold = self.config.mechanics.attach_min_surface_similarity_raw;
+        if !self.surface_compatibility_allows(
+            cell_id,
+            partner,
+            CompatibilityAction::Attach,
+            threshold,
+        ) {
+            return Ok(());
+        }
         let tick = self.tick;
         self.pending_attach
             .insert(cell_id, AttachRequest::new(cell_id, partner, tick));
@@ -878,6 +887,20 @@ impl Simulation {
                 0,
             )
         };
+        let (action, threshold) = if digest {
+            (
+                CompatibilityAction::Digest,
+                combat.digest_min_surface_similarity_raw,
+            )
+        } else {
+            (
+                CompatibilityAction::Puncture,
+                combat.puncture_min_surface_similarity_raw,
+            )
+        };
+        if !self.surface_compatibility_allows(id, partner, action, threshold) {
+            return Ok(());
+        }
         if !self.spend_action_energy(id, cost)? {
             self.reject_mechanical_action();
             return Ok(());
@@ -959,23 +982,39 @@ impl Simulation {
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         };
-        let (Some(source), Some(target)) = (self.cells.get(cell_id), self.cells.get(partner))
-        else {
-            self.reject_mechanical_action();
-            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
-            return Ok(());
+        let (target_alive, in_contact, donor_genome) = {
+            let (Some(source), Some(target)) = (self.cells.get(cell_id), self.cells.get(partner))
+            else {
+                self.reject_mechanical_action();
+                self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+                return Ok(());
+            };
+            (
+                target.is_alive(),
+                self.in_contact(source, target),
+                target.genome,
+            )
         };
-        if !target.is_alive() || partner == cell_id {
+        if !target_alive || partner == cell_id {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
-        if !self.in_contact(source, target) {
+        if !in_contact {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
-        let donor_genome = target.genome;
+        let threshold = self.config.mechanics.exchange_min_surface_similarity_raw;
+        if !self.surface_compatibility_allows(
+            cell_id,
+            partner,
+            CompatibilityAction::Exchange,
+            threshold,
+        ) {
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+            return Ok(());
+        }
         if !self.genomes.contains(donor_genome) {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
@@ -1083,7 +1122,25 @@ impl Simulation {
         if self.pending_attach.is_empty() {
             return Ok(());
         }
-        let requests: Vec<AttachRequest> = self.pending_attach.values().copied().collect();
+        let all_requests: Vec<AttachRequest> = self.pending_attach.values().copied().collect();
+        let threshold = self.config.mechanics.attach_min_surface_similarity_raw;
+        let mut requests = Vec::with_capacity(all_requests.len());
+        for request in all_requests {
+            if !self.surface_compatibility_allows(
+                request.cell,
+                request.partner,
+                CompatibilityAction::Attach,
+                threshold,
+            ) {
+                self.pending_attach.remove(&request.cell);
+                self.pending_attach.remove(&request.partner);
+                continue;
+            }
+            requests.push(request);
+        }
+        if requests.is_empty() {
+            return Ok(());
+        }
         let mut balances: BTreeMap<CellId, CellBalance> = BTreeMap::new();
         for cell in self.cells.iter() {
             if cell.is_alive() {

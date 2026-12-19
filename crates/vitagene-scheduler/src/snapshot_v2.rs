@@ -45,10 +45,11 @@ use vitagene_protocol::snapshot_v2::{
     OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
     PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
     ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2, RngStreamStateV2,
-    SchedulerCombatV2, SchedulerStateV2, SignalChannelRateV2, SignalingConfigV2, SimCountersV2,
-    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
-    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
-    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    SchedulerCombatV2, SchedulerStateV2, SchedulerSurfaceV2, SignalChannelRateV2,
+    SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, V2_CELL_BOND_SLOTS,
+    V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID,
+    V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2,
+    VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -200,6 +201,10 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         digest_energy_spent_raw: 0,
         reinforce_energy_spent_raw: 0,
         toxin_excretion_energy_spent_raw: 0,
+        surface_compatibility_rejections: 0,
+        attach_surface_rejections: 0,
+        exchange_surface_rejections: 0,
+        immune_rejections: 0,
     }
 }
 
@@ -261,6 +266,39 @@ fn apply_combat_to_counters(
     counters.digest_energy_spent_raw = c.digest_energy_spent_raw;
     counters.reinforce_energy_spent_raw = c.reinforce_energy_spent_raw;
     counters.toxin_excretion_energy_spent_raw = c.toxin_excretion_energy_spent_raw;
+}
+fn scheduler_surface_to_v2(sim: &Simulation) -> Option<SchedulerSurfaceV2> {
+    if !sim.surface_extension_active() {
+        return None;
+    }
+    let c = &sim.counters;
+    let markers = sim
+        .surface_marker_table()
+        .into_iter()
+        .map(|(cell_id, markers)| SurfaceMarkerV2 {
+            cell_id: cell_id.raw(),
+            identity_hash: digest_from_array(markers.identity_hash()),
+        })
+        .collect();
+    Some(SchedulerSurfaceV2 {
+        surface_compatibility_rejections: c.surface_compatibility_rejections,
+        attach_surface_rejections: c.attach_surface_rejections,
+        exchange_surface_rejections: c.exchange_surface_rejections,
+        immune_rejections: c.immune_rejections,
+        markers,
+    })
+}
+fn apply_surface_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    surface: Option<&SchedulerSurfaceV2>,
+) {
+    let Some(s) = surface else {
+        return;
+    };
+    counters.surface_compatibility_rejections = s.surface_compatibility_rejections;
+    counters.attach_surface_rejections = s.attach_surface_rejections;
+    counters.exchange_surface_rejections = s.exchange_surface_rejections;
+    counters.immune_rejections = s.immune_rejections;
 }
 
 fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {

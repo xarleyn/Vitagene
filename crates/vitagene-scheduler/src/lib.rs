@@ -50,6 +50,7 @@ pub mod lod;
 mod runtime;
 mod sim;
 pub mod snapshot_v2;
+mod surface;
 
 #[cfg(test)]
 #[path = "../tests/unit/combat_tests.rs"]
@@ -64,6 +65,9 @@ mod signaling_tests;
 #[path = "../tests/unit/snapshot_v2_tests.rs"]
 mod snapshot_v2_tests;
 #[cfg(test)]
+#[path = "../tests/unit/surface_tests.rs"]
+mod surface_tests;
+#[cfg(test)]
 #[path = "../tests/unit/tests.rs"]
 mod tests;
 
@@ -74,9 +78,9 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
-    CapturedActivation, CapturedContact, CapturedDeath, CapturedDivision, CapturedExcretion,
-    CapturedMemoryDelta, CapturedRegisterDelta, CapturedReinforcement, CapturedToxinDamage,
-    CapturedTraceEntry, TickCapture, TickCapturePlan,
+    CapturedActivation, CapturedCompatibilityRejection, CapturedContact, CapturedDeath,
+    CapturedDivision, CapturedExcretion, CapturedMemoryDelta, CapturedRegisterDelta,
+    CapturedReinforcement, CapturedToxinDamage, CapturedTraceEntry, TickCapture, TickCapturePlan,
 };
 pub use config::{
     CadenceConfig, CombatConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
@@ -87,6 +91,7 @@ pub use config::{
     DEFAULT_PARTNER_SEARCH_RADIUS_RAW, DEFAULT_REINFORCE_BASE_COST_RAW,
     DEFAULT_REINFORCE_DURATION_TICKS, DEFAULT_REINFORCE_MAX_AMOUNT_RAW,
     DEFAULT_REINFORCE_PER_AMOUNT_COST_RAW, DEFAULT_ROTATE_COST_RAW, DEFAULT_SPACING_RAW,
+    DEFAULT_SURFACE_MIN_SIMILARITY_RAW, DEFAULT_SURFACE_SENSOR_RADIUS_RAW,
     DEFAULT_THRUST_BASE_COST_RAW, DEFAULT_THRUST_MAX_FORCE_RAW, DEFAULT_THRUST_PER_FORCE_COST_RAW,
     DEFAULT_TOXIN_DAMAGE_PER_Q_TICK_RAW, DEFAULT_TOXIN_EXCRETION_BASE_COST_RAW,
     DEFAULT_TOXIN_EXCRETION_MAX_RAW, DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW,
@@ -110,4 +115,7 @@ pub use runtime::ExecutionRuntime;
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_sense_inputs, cell_mass,
     cell_radius, founder_positions,
+};
+pub use surface::{
+    CompatibilityAction, SURFACE_SIMILARITY_ONE_RAW, SurfaceMarkers, marker_fingerprint,
 };

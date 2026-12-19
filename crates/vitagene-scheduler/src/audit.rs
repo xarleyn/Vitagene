@@ -140,6 +140,14 @@ pub struct SimCounters {
     pub reinforce_energy_spent_raw: i64,
     /// Raw energy spent on successful toxin excretion actions (charged to heat).
     pub toxin_excretion_energy_spent_raw: i64,
+    /// All contact intents rejected by marker compatibility/immune recognition.
+    pub surface_compatibility_rejections: u64,
+    /// `ATTACH` requests rejected by marker compatibility.
+    pub attach_surface_rejections: u64,
+    /// `EXCHANGE` intents rejected by marker compatibility.
+    pub exchange_surface_rejections: u64,
+    /// `PUNCTURE`/`DIGEST` intents rejected by immune marker recognition.
+    pub immune_rejections: u64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).
@@ -277,4 +285,6 @@ pub struct SimSummary {
     pub median_birth_depth_raw: Option<i32>,
     /// Maximum birth depth of live cells.
     pub max_birth_depth: Option<u32>,
+    /// Cumulative marker-compatibility/immune rejections.
+    pub surface_compatibility_rejections: u64,
 }

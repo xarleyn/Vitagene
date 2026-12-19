@@ -70,8 +70,41 @@ pub(super) fn signaling_from_v2(
         .map_err(|error| snap_err(format!("invalid snapshot signaling config: {error}")))
 }
 
+pub(super) fn surface_config_to_v2(config: &SimConfig) -> Option<SurfaceConfigV2> {
+    if crate::config::surface_config_is_default(config) {
+        return None;
+    }
+    Some(SurfaceConfigV2 {
+        surface_sensor_radius_raw: config.mechanics.surface_sensor_radius.raw(),
+        compatibility_enabled: config.mechanics.surface_compatibility_enabled,
+        attach_min_similarity_raw: config.mechanics.attach_min_surface_similarity_raw,
+        exchange_min_similarity_raw: config.mechanics.exchange_min_surface_similarity_raw,
+        puncture_min_similarity_raw: config.combat.puncture_min_surface_similarity_raw,
+        digest_min_similarity_raw: config.combat.digest_min_surface_similarity_raw,
+    })
+}
+pub(super) fn apply_surface_config_from_v2(
+    config: &mut SimConfig,
+    dto: Option<&SurfaceConfigV2>,
+) -> Result<(), SimError> {
+    let Some(dto) = dto else {
+        return Ok(());
+    };
+    config.mechanics.surface_sensor_radius = Fx::from_raw(dto.surface_sensor_radius_raw);
+    config.mechanics.surface_compatibility_enabled = dto.compatibility_enabled;
+    config.mechanics.attach_min_surface_similarity_raw = dto.attach_min_similarity_raw;
+    config.mechanics.exchange_min_surface_similarity_raw = dto.exchange_min_similarity_raw;
+    config.combat.puncture_min_surface_similarity_raw = dto.puncture_min_similarity_raw;
+    config.combat.digest_min_surface_similarity_raw = dto.digest_min_similarity_raw;
+    Ok(())
+}
 pub(super) fn combat_to_v2(config: &CombatConfig) -> Option<CombatConfigV2> {
-    (*config != CombatConfig::default()).then_some(CombatConfigV2 {
+    let legacy_default = CombatConfig {
+        puncture_min_surface_similarity_raw: config.puncture_min_surface_similarity_raw,
+        digest_min_surface_similarity_raw: config.digest_min_surface_similarity_raw,
+        ..CombatConfig::default()
+    };
+    (*config != legacy_default).then_some(CombatConfigV2 {
         puncture_cost_raw: config.puncture_cost_raw,
         puncture_damage_raw: config.puncture_damage_raw,
         digest_cost_raw: config.digest_cost_raw,
@@ -112,6 +145,8 @@ pub(super) fn combat_from_v2(dto: Option<&CombatConfigV2>) -> CombatConfig {
         toxin_excretion_per_q_cost_raw: dto.toxin_excretion_per_q_cost_raw,
         toxin_excretion_max_raw: dto.toxin_excretion_max_raw,
         toxin_damage_per_q_tick_raw: dto.toxin_damage_per_q_tick_raw,
+        puncture_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+        digest_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
     }
 }
 
@@ -345,6 +380,7 @@ pub(crate) fn world_config_to_v2(
         metrics_max_rows: config.metrics_max_rows.map(u64_from_usize),
         signaling: signaling_to_v2(&config.signaling),
         combat: combat_to_v2(&config.combat),
+        surface: surface_config_to_v2(config),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -377,7 +413,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         .metrics_max_rows
         .map(|value| usize_from_u64(value, "metrics_max_rows"))
         .transpose()?;
-    Ok(SimConfig {
+    let mut config = SimConfig {
         ruleset: match dto.ruleset_version {
             1 => crate::Ruleset::Legacy,
             2 => crate::Ruleset::Ecology,
@@ -539,11 +575,17 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             hgt_integrate_cost_raw: dto.mechanics.hgt_integrate_cost_raw,
             hgt_contact_factor: Fx::from_raw(dto.mechanics.hgt_contact_factor_raw),
             partner_search_radius: Fx::from_raw(dto.mechanics.partner_search_radius_raw),
+            surface_sensor_radius: Fx::from_raw(crate::config::DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
+            surface_compatibility_enabled: false,
+            attach_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+            exchange_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
         },
         offspring: vitagene_evolution::OffspringConfig {
             mutation_enabled: dto.offspring.mutation_enabled,
             mutation_rate_ppm: dto.offspring.mutation_rate_ppm,
         },
         metrics_max_rows,
-    })
+    };
+    apply_surface_config_from_v2(&mut config, dto.surface.as_ref())?;
+    Ok(config)
 }

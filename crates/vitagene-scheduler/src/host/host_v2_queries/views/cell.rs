@@ -48,12 +48,14 @@ impl HostCore {
                     .unwrap_or(true)
             })
             .collect();
-        let inputs = sense_inputs_for(
-            self.sim.world(),
-            cell,
-            self.sim.tick(),
-            self.sim.config().ruleset,
-        );
+        let inputs = self.sim.sense_inputs(cell_id).unwrap_or_else(|| {
+            sense_inputs_for(
+                self.sim.world(),
+                cell,
+                self.sim.tick(),
+                self.sim.config().ruleset,
+            )
+        });
         let mut gene_states = Vec::with_capacity(gene_count_usize);
         let mut promoter_reasons = Vec::with_capacity(gene_count_usize);
         for (index, gene) in genome.genes.iter().enumerate() {

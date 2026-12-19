@@ -383,6 +383,7 @@ impl Simulation {
             counters: {
                 let mut counters = counters_from_v2(&snapshot.scheduler.counters);
                 apply_combat_to_counters(&mut counters, snapshot.scheduler.combat.as_ref());
+                apply_surface_to_counters(&mut counters, snapshot.scheduler.surface.as_ref());
                 counters
             },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,
@@ -398,6 +399,21 @@ impl Simulation {
             runtime: crate::runtime::ExecutionRuntime::default(),
         };
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
+        if let Some(surface) = &snapshot.scheduler.surface {
+            let recomputed = sim.surface_marker_table();
+            if surface.markers.len() != recomputed.len() {
+                return Err(snap_err("snapshot surface marker count mismatch"));
+            }
+            for marker in &surface.markers {
+                let cell_id = CellId(marker.cell_id);
+                let expected = recomputed
+                    .get(&cell_id)
+                    .ok_or_else(|| snap_err("snapshot surface marker references missing cell"))?;
+                if expected.identity_hash() != *marker.identity_hash.as_bytes() {
+                    return Err(snap_err("snapshot surface marker digest mismatch"));
+                }
+            }
+        }
         let actual_hash = sim.state_hash();
         if digest_from_array(actual_hash) != snapshot.scheduler.sim_state_hash {
             return Err(snap_err(

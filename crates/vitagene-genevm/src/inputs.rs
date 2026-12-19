@@ -8,6 +8,17 @@ use vitagene_genome::{Channel, ScanChannel};
 /// are indexed by [`Channel::as_u8`], `scan` by scan kind
 /// (`ScanChannel::as_u8`, values `8..15` reserved), and `received_signals` by
 /// the 4-bit slot used in `RECEIVE`.
+///
+/// Surface/local contact sensor slots (filled for the Ecology ruleset; the
+/// Legacy ruleset keeps them zero):
+/// * `Channel::Kin` and `SCAN KIN`: Jaccard similarity (Q16.16) between the
+///   cell's active marker set and its nearest local live neighbor's markers;
+/// * `SCAN NEAREST_DIST`: min-image Euclidean distance (Q16.16) to that
+///   nearest local neighbor, or `0` when none is within the sensor radius;
+/// * `SCAN NEAREST_DIR`: absolute heading (Q16.16 turns) toward that neighbor,
+///   in the same 16-direction convention used by `MOVE`.
+/// * `SCAN KIN`, `SCAN NEAREST_DIST`, `SCAN NEAREST_DIR` read `0` when no
+///   local neighbor exists; this is a valid reading, not a VM fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenseInputs {
     /// External/internal channel values (Q16.16).
@@ -83,6 +94,20 @@ impl SenseInputs {
     /// Read a named scan result.
     pub fn scan_value(&self, kind: ScanChannel) -> i32 {
         self.scan[kind.as_u8() as usize]
+    }
+    /// Read `SCAN KIN`: nearest-neighbor surface marker similarity (Q16.16).
+    pub fn kin_similarity(&self) -> i32 {
+        self.scan_value(ScanChannel::Kin)
+    }
+    /// Read `SCAN NEAREST_DIST`: min-image distance to the nearest live cell
+    /// (Q16.16 world units; `0` when no local neighbor exists).
+    pub fn nearest_distance(&self) -> i32 {
+        self.scan_value(ScanChannel::NearestDist)
+    }
+    /// Read `SCAN NEAREST_DIR`: absolute heading toward the nearest live cell
+    /// in the same Q16.16 turn convention consumed by `MOVE`.
+    pub fn nearest_direction(&self) -> i32 {
+        self.scan_value(ScanChannel::NearestDir)
     }
 
     /// Set a received-signal slot (`slot >= 16` is ignored).

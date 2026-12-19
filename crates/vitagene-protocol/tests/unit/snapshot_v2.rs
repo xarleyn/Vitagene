@@ -283,6 +283,82 @@ fn combat_config_and_scheduler_combat_extensions_roundtrip_canonically() {
 }
 
 #[test]
+fn surface_config_and_scheduler_surface_extensions_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    assert!(snapshot.world_config.surface.is_none());
+    assert!(snapshot.scheduler.surface.is_none());
+    let base_config_payload = snapshot.world_config.encode_payload().unwrap();
+    let base_scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    snapshot.world_config.surface = Some(SurfaceConfigV2 {
+        surface_sensor_radius_raw: 5 * 65_536,
+        compatibility_enabled: true,
+        attach_min_similarity_raw: 32_768,
+        exchange_min_similarity_raw: 32_768,
+        puncture_min_similarity_raw: 49_152,
+        digest_min_similarity_raw: 16_384,
+    });
+    snapshot.scheduler.surface = Some(SchedulerSurfaceV2 {
+        surface_compatibility_rejections: 3,
+        attach_surface_rejections: 1,
+        exchange_surface_rejections: 1,
+        immune_rejections: 1,
+        markers: vec![
+            SurfaceMarkerV2 {
+                cell_id: 1,
+                identity_hash: Digest::from_bytes([0xAA; 32]),
+            },
+            SurfaceMarkerV2 {
+                cell_id: 2,
+                identity_hash: Digest::from_bytes([0xBB; 32]),
+            },
+        ],
+    });
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored, snapshot);
+    assert_eq!(restored.state_hash().unwrap(), manifest.state_hash);
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(
+        &config_payload[..base_config_payload.len()],
+        &base_config_payload[..]
+    );
+    assert_eq!(config_payload[base_config_payload.len()], 3);
+    let decoded = WorldConfigV2::decode_payload(&config_payload).unwrap();
+    assert_eq!(decoded.surface, snapshot.world_config.surface);
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        &scheduler_payload[..base_scheduler_payload.len()],
+        &base_scheduler_payload[..]
+    );
+    assert_eq!(scheduler_payload[base_scheduler_payload.len()], 2);
+    let decoded_scheduler = SchedulerStateV2::decode_payload(&scheduler_payload).unwrap();
+    assert_eq!(decoded_scheduler.surface, snapshot.scheduler.surface);
+    // Invalid surface config and unsorted markers are rejected.
+    let mut bad = snapshot.world_config.clone();
+    if let Some(surface) = &mut bad.surface {
+        surface.surface_sensor_radius_raw = 0;
+    }
+    assert!(bad.encode_payload().is_err());
+    let mut bad = snapshot.scheduler.surface.clone().unwrap();
+    bad.markers.reverse();
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+}
+#[test]
 fn v2_rejects_v1_manifest_snapshot_version() {
     let snapshot = crate::snapshot::WorldSnapshot::fixture_v1();
     let sections = snapshot.encode_sections().unwrap();

@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::surface::CompatibilityAction;
 use vitagene_core::{CellId, GenomeId};
 use vitagene_genevm::{ActionIntent, CmpFlags, FaultKind, StepOutcome, VmState};
 use vitagene_genome::{Genome, PromoterLogic};
@@ -139,6 +140,16 @@ pub struct CapturedToxinDamage {
     pub mitigated_raw: i32,
 }
 
+/// Contact action rejected by marker compatibility/immune recognition during a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedCompatibilityRejection {
+    pub source: CellId,
+    pub target: CellId,
+    pub action: CompatibilityAction,
+    pub similarity_raw: i32,
+    pub threshold_raw: i32,
+}
+
 /// Successful `REINFORCE` action during a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedReinforcement {
@@ -163,6 +174,7 @@ pub struct TickCapture {
     pub excretions: Vec<CapturedExcretion>,
     pub toxin_damage: Vec<CapturedToxinDamage>,
     pub reinforcements: Vec<CapturedReinforcement>,
+    pub compatibility_rejections: Vec<CapturedCompatibilityRejection>,
 }
 
 impl TickCapture {

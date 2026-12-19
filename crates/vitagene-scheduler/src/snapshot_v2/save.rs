@@ -268,6 +268,7 @@ impl Simulation {
             pending_attach,
             pending_hgt,
             combat: scheduler_combat_to_v2(self),
+            surface: scheduler_surface_to_v2(self),
         };
         Ok(WorldSnapshotV2 {
             world_config,
