@@ -127,11 +127,16 @@ impl DesktopRuntime {
                     a11y_ui::a11y_focus_handle(cx, row_key.clone(), a11y_ui::ControlKind::Row);
                 let focus_for_click = row_handle.clone();
                 let row_label = entry.label.clone();
+                let row_detail = entry.detail.clone();
+                let group_label = tr(lang, entry.group.label_key());
+                let shortcut = palette_shortcut_label(lang, entry.shortcut);
                 let mut row = div()
                     .id(SharedString::from(row_key.clone()))
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .w_full()
+                    .min_w(px(0.0))
                     .px_2()
                     .py_1()
                     .rounded_sm()
@@ -152,15 +157,20 @@ impl DesktopRuntime {
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
                             .gap_2()
+                            .w_full()
+                            .min_w(px(0.0))
                             .child(
                                 div()
                                     .flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .items_center()
                                     .gap_2()
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_xs()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(status_color))
@@ -168,6 +178,10 @@ impl DesktopRuntime {
                                     )
                                     .child(
                                         div()
+                                            .min_w(px(0.0))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .text_xs()
                                             .text_color(rgb(if executable { TEXT } else { MUTED }))
                                             .child(entry.label.clone()),
@@ -175,35 +189,51 @@ impl DesktopRuntime {
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .flex()
                                     .items_center()
+                                    .justify_end()
                                     .gap_2()
+                                    .pl_2()
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_xs()
                                             .text_color(rgb(MUTED))
-                                            .child(tr(lang, entry.group.label_key())),
+                                            .child(group_label),
                                     )
                                     .child(
                                         div()
+                                            .flex_none()
+                                            .min_w(px(0.0))
                                             .text_xs()
                                             .text_color(rgb(CYAN))
-                                            .child(palette_shortcut_label(lang, entry.shortcut)),
+                                            .child(shortcut),
                                     ),
                             ),
                     );
                 if active {
-                    let detail = if let Some(reason) = entry.availability.reason_key() {
-                        format!("{} · {}", entry.detail, tr(lang, reason))
-                    } else {
-                        entry.detail.clone()
-                    };
-                    row = row.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if executable { MUTED } else { AMBER }))
-                            .child(detail),
-                    );
+                    let reason = entry.availability.reason_key().map(|key| tr(lang, key));
+                    let has_visible_detail =
+                        !row_detail.trim().is_empty() && row_detail.trim() != row_label.trim();
+                    if has_visible_detail || reason.is_some() {
+                        let detail = match reason {
+                            Some(reason) if has_visible_detail => {
+                                format!("{} · {reason}", row_detail)
+                            }
+                            Some(reason) => reason.to_string(),
+                            None => row_detail,
+                        };
+                        row = row.child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .text_xs()
+                                .text_color(rgb(if executable { MUTED } else { AMBER }))
+                                .child(detail),
+                        );
+                    }
                 }
                 let row = a11y_ui::a11y_style_control(
                     row,
@@ -267,7 +297,8 @@ impl DesktopRuntime {
             .role(gpui::Role::Dialog)
             .aria_label(tr(lang, "palette.title"))
             .w(relative(0.72))
-            .max_w(px(self.metrics().scaled(980.0)))
+            .min_w(px(self.metrics().scaled(360.0)))
+            .max_w(px(self.metrics().scaled(620.0)))
             .max_h(px(self.metrics().scaled(860.0)))
             .flex()
             .flex_col()

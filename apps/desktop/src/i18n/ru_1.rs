@@ -42,10 +42,7 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ("rail.analytics", "Аналитика"),
     ("rail.settings", "Настройки"),
     ("panel.inspector", "ИНСПЕКТОР"),
-    (
-        "panel.timeline",
-        "ПОПУЛЯЦИЯ · СВОДКА КАДРОВ (КЛЕТКИ/СВЯЗИ) · SIMFRAMEV1",
-    ),
+    ("panel.timeline", "Популяция"),
     ("panel.genome_viewer", "ПРОСМОТР ГЕНОМА · ТОЛЬКО ЧТЕНИЕ"),
     ("panel.live_debugger", "ОТЛАДЧИК · ВЫБРАННАЯ КЛЕТКА"),
     (

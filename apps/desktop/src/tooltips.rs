@@ -55,7 +55,11 @@ pub fn button_tooltip(lang: Language, id: &str) -> String {
 /// Tooltip for one command palette row: label, localized detail and the
 /// availability/reference reason when present.
 pub fn palette_entry_tooltip(lang: Language, entry: &PaletteEntry) -> String {
-    let mut text = format!("{} · {}", entry.label, entry.detail);
+    let mut text = entry.label.clone();
+    if !entry.detail.trim().is_empty() && entry.detail.trim() != entry.label.trim() {
+        text.push_str(" · ");
+        text.push_str(&entry.detail);
+    }
     if entry.group == PaletteGroup::Reference {
         let suffix = if let Some(reason) = entry.availability.reason_key() {
             tr(lang, reason)

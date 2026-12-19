@@ -47,10 +47,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("rail.settings", "Settings"),
     // Panels
     ("panel.inspector", "INSPECTOR"),
-    (
-        "panel.timeline",
-        "POPULATION · FRAME SUMMARY (CELLS/BONDS) · SIMFRAMEV1",
-    ),
+    ("panel.timeline", "Population"),
     ("panel.genome_viewer", "GENOME VIEWER · READ-ONLY"),
     ("panel.live_debugger", "LIVE DEBUGGER · SELECTED CELL"),
     ("panel.visual_encoding", "VISUAL ENCODING · UI-LOCAL"),

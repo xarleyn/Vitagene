@@ -268,9 +268,25 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("palette.group.reference", "СПРАВКА ISA v1"),
     ("palette.action.play", "Запустить"),
     ("palette.action.pause", "Пауза"),
+    (
+        "palette.action.play_pause_detail",
+        "Переключить воспроизведение симуляции",
+    ),
     ("palette.action.step", "Шаг на один тик"),
+    (
+        "palette.action.step_detail",
+        "Продвинуть симуляцию на один тик",
+    ),
     ("palette.action.fit_world", "Вписать мир во вьюпорт"),
+    (
+        "palette.action.fit_world_detail",
+        "Вписать границы мира во вьюпорт",
+    ),
     ("palette.action.reset_zoom", "Сбросить масштаб к 1×"),
+    (
+        "palette.action.reset_zoom_detail",
+        "Вернуть камеру к масштабу 1×",
+    ),
     ("palette.action.new_world", "Мастер нового мира…"),
     ("palette.action.open_settings", "Открыть настройки…"),
     (

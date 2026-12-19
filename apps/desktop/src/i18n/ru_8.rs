@@ -78,11 +78,11 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ),
     (
         "palette.action.edit_environment",
-        "Правка среды через Interventions (EditEnvironment)…",
+        "Изменить среду в Interventions…",
     ),
     (
         "palette.action.inject_genome",
-        "Инъекция генома через Genome Lab / Interventions (InjectGenome)…",
+        "Внедрить геном через Genome Lab или Interventions…",
     ),
     (
         "palette.action.save_checkpoint",
@@ -90,7 +90,7 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ),
     (
         "palette.action.apply_genome",
-        "Применить черновик генома в Genome Lab (ReplaceGenomeResetVm / InjectGenome)…",
+        "Применить черновик генома в Genome Lab…",
     ),
     (
         "palette.action.analytics",

@@ -898,6 +898,56 @@ fn command_palette_lists_panels_visual_modes_and_honest_unavailable_actions() {
             .contains("Show panel")
     );
 
+    // Text hygiene: action titles stay human-readable (no internal protocol
+    // operation names), Play/Pause has a distinct detail instead of repeating
+    // the label, and long panel titles use their short human-readable names.
+    for lang in Language::ALL {
+        let localized = build_palette_entries(paused, &layout, lang);
+        let play = localized
+            .iter()
+            .find(|e| e.id == "action.play_pause")
+            .expect("play/pause entry");
+        assert_ne!(
+            play.detail.trim(),
+            play.label.trim(),
+            "Play/Pause detail must not repeat its label ({lang:?})"
+        );
+        for entry in &localized {
+            for internal in ["EditEnvironment", "InjectGenome", "ReplaceGenomeResetVm"] {
+                assert!(
+                    !entry.label.contains(internal),
+                    "internal name {internal} leaked into palette label {} ({lang:?})",
+                    entry.id
+                );
+            }
+            if entry.id.starts_with("panel.") {
+                assert!(
+                    !entry.label.contains("SIMFRAMEV1") && !entry.label.contains("FRAME SUMMARY"),
+                    "long technical panel title in palette label {} ({lang:?})",
+                    entry.id
+                );
+            }
+        }
+        let population = localized
+            .iter()
+            .find(|e| e.id == "panel.timeline")
+            .expect("population panel entry");
+        assert!(population.label.contains(&tr(lang, "panel.timeline")));
+    }
+
+    // Palette tooltips contain the full label and do not repeat an identical
+    // detail line ("Play · Play").
+    let play_tooltip = crate::tooltips::palette_entry_tooltip(
+        Language::En,
+        entries
+            .iter()
+            .find(|e| e.id == "action.play_pause")
+            .expect("play/pause entry"),
+    );
+    assert!(play_tooltip.contains("Play"));
+    assert!(play_tooltip.contains("Toggle simulation playback"));
+    assert!(!play_tooltip.contains("Play · Play"));
+
     // Palette editing state wraps selection deterministically.
     let mut palette = CommandPaletteState::new();
     palette.set_query("seed");

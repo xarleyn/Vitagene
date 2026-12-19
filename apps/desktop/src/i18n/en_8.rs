@@ -78,11 +78,11 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ),
     (
         "palette.action.edit_environment",
-        "Edit environment via Interventions (EditEnvironment)…",
+        "Edit environment in Interventions…",
     ),
     (
         "palette.action.inject_genome",
-        "Inject genome via Genome Lab / Interventions (InjectGenome)…",
+        "Inject genome via Genome Lab or Interventions…",
     ),
     (
         "palette.action.save_checkpoint",
@@ -90,7 +90,7 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ),
     (
         "palette.action.apply_genome",
-        "Apply genome draft via Genome Lab (ReplaceGenomeResetVm / InjectGenome)…",
+        "Apply genome draft via Genome Lab…",
     ),
     (
         "palette.action.analytics",

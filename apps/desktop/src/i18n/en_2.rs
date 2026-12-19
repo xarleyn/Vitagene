@@ -275,9 +275,25 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ("palette.group.reference", "ISA v1 REFERENCE"),
     ("palette.action.play", "Play"),
     ("palette.action.pause", "Pause"),
+    (
+        "palette.action.play_pause_detail",
+        "Toggle simulation playback",
+    ),
     ("palette.action.step", "Step one tick"),
+    (
+        "palette.action.step_detail",
+        "Advance the simulation by one tick",
+    ),
     ("palette.action.fit_world", "Fit world to viewport"),
+    (
+        "palette.action.fit_world_detail",
+        "Fit the world bounds into the viewport",
+    ),
     ("palette.action.reset_zoom", "Reset zoom to 1×"),
+    (
+        "palette.action.reset_zoom_detail",
+        "Return the camera to 1× zoom",
+    ),
     ("palette.action.new_world", "New world wizard…"),
     ("palette.action.open_settings", "Open settings…"),
     ("palette.action.toggle_onboarding", "Toggle guided tour"),
