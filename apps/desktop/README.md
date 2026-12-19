@@ -400,6 +400,17 @@ keyboard-доступом; старые команды, шорткаты и i18n
 компактной вертикальной секцией без горизонтального wrap-ряда; `Ctrl+Shift+O`
 Outline сохранён, узкие drawers показывают те же секции.
 
+Правая колонка инспектора Genome Lab (VIT-176) использует компактный
+`phenotype_inspector_compact` вместо растянутого `metric_row`: 64 px превью
+клетки (цвет, форма мембраны `Round/Wavy/Lobed/Rod/Polygon`, толщина стенки
+из `wall_thickness_ratio()`, нейтральный default без PHN1), swatch + RGB,
+глиф/класс формы, key-value карточки с фиксированным ключом 112 px,
+`ProgressBar` толщины, короткий 8-символьный digest с кнопкой Copy (в
+буфер копируется полный 64-символьный digest, полное значение в
+tooltip/aria), и раскрываемый Details (`InspectorSection`) с cassette hex,
+raw Q16.16 полями, архетипом, default notice и caveats. Общий
+`phenotype_block` HUD Inspector не изменён.
+
 ## Документы и файлы Genome Editor (VIT-130)
 
 Genome Lab (и overlay, и detached-окно) работает как многодокументный

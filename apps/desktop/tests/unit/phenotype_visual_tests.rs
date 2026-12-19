@@ -2,7 +2,7 @@
 
 use super::*;
 
-use gpui::{TestApp, TestAppWindow};
+use gpui::{Bounds, Pixels, TestApp, TestAppContext, TestAppWindow, VisualTestContext};
 use vitagene_protocol::Digest;
 use vitagene_protocol::sim::{GenomeRefV1, SimFrameV1, SimState, SnapshotRefV1};
 use vitagene_protocol::sim_v2_queries::{
@@ -392,4 +392,224 @@ fn phenotype_table_index_maps_cells_and_is_deterministic() {
     let block = PhenotypeBlockModel::from_genome_bytes(&assembled.bytes).expect("decoded genome");
     assert!(block.cassette_present);
     assert_eq!(block.cassette_hex.unwrap().len(), 46);
+}
+
+fn draw_visual(cx: &mut VisualTestContext) {
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+    });
+    cx.run_until_parked();
+}
+
+fn debug_rect(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing debug bounds for {selector}"))
+}
+
+fn left(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.x.as_f32()
+}
+
+fn right(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.origin.x.as_f32() + bounds.size.width.as_f32()
+}
+
+fn width(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.size.width.as_f32()
+}
+
+fn height(bounds: &Bounds<Pixels>) -> f32 {
+    bounds.size.height.as_f32()
+}
+
+#[test]
+fn phenotype_digest_short_and_full_formatting() {
+    use crate::phenotype_ui::{
+        PHENOTYPE_DIGEST_SHORT_CHARS, phenotype_full_digest, phenotype_short_digest,
+    };
+    let digest = [0xAB; 32];
+    let short = phenotype_short_digest(&digest);
+    let full = phenotype_full_digest(&digest);
+    assert_eq!(short.len(), PHENOTYPE_DIGEST_SHORT_CHARS);
+    assert_eq!(short, "ABABABAB");
+    assert_eq!(full.len(), 64);
+    assert_eq!(full, "AB".repeat(32));
+    assert!(full.starts_with(&short));
+    let other = phenotype_short_digest(&[0x01; 32]);
+    assert_eq!(other, "01010101");
+    assert_ne!(short, other);
+}
+
+#[gpui::test]
+async fn genome_lab_compact_phenotype_inspector_preview_digest_copy_and_details(
+    cx: &mut TestAppContext,
+) {
+    use crate::phenotype_ui::{phenotype_full_digest, phenotype_short_digest};
+
+    let (view, window_cx) = cx.add_window_view(|window, cx| {
+        let mut runtime = VitageneDesktop::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        runtime.poll_requested = false;
+        runtime
+    });
+    let assembled = vitagene_genome_lab::assemble(PHN1_ASM).expect("PHN1 assembly");
+    let digest = assembled.genome.phenotype_digest();
+    let short = phenotype_short_digest(&digest);
+    let full = phenotype_full_digest(&digest);
+    let genome_ref = GenomeRefV1::new(assembled.isa_version, Digest::from_bytes(assembled.digest));
+    view.update(window_cx, |view, cx| {
+        view.genome_lab
+            .load_genome(Some(genome_ref), &assembled.bytes)
+            .expect("load PHN1 genome")
+            .expect("new draft");
+        view.ui.open_overlay(Overlay::GenomeLab);
+        view.sync_lab_editor(cx);
+        cx.notify();
+    });
+    window_cx.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(1200.0)));
+    window_cx.run_until_parked();
+    window_cx.simulate_accessibility_activation();
+    draw_visual(window_cx);
+
+    let pane = debug_rect(window_cx, "lab-workspace-inspector");
+    let inspector = debug_rect(window_cx, "lab-phenotype-inspector");
+    assert!(left(&inspector) >= left(&pane) - 0.5);
+    assert!(right(&inspector) <= right(&pane) + 0.5);
+    assert!(width(&inspector) <= 310.0);
+
+    // Live 64 px preview and colour swatch are present and compact.
+    let preview = debug_rect(window_cx, "lab-phenotype-preview");
+    assert!((width(&preview) - 64.0).abs() <= 1.0);
+    assert!((height(&preview) - 64.0).abs() <= 1.0);
+    let swatch = debug_rect(window_cx, "lab-phenotype-swatch");
+    assert!(width(&swatch) >= 22.0);
+    assert!(right(&swatch) <= right(&inspector) + 0.5);
+
+    // Fixed ~112 px key column with the value adjacent (not stretched across
+    // the pane); long text keeps the full value in its tooltip/label.
+    let label = debug_rect(window_cx, "lab-phenotype-thickness:label");
+    let root = debug_rect(window_cx, "lab-phenotype-thickness:root");
+    let value = debug_rect(window_cx, "lab-phenotype-thickness:value");
+    assert!((width(&label) - 112.0).abs() <= 1.0);
+    assert!(width(&root) <= width(&pane));
+    assert!(left(&value) - right(&label) <= 12.0);
+    assert!(left(&value) >= right(&label) - 0.5);
+    assert!(
+        debug_rect(window_cx, "lab-phenotype-pigments:root")
+            .size
+            .width
+            .as_f32()
+            <= width(&pane)
+    );
+
+    // Digest row shows the 8-char short form while AccessKit carries the full
+    // canonical digest; Copy writes the full digest to the clipboard.
+    assert_eq!(short.len(), 8);
+    let digest_row = debug_rect(window_cx, "lab-phenotype-digest-short");
+    assert!(left(&digest_row) >= left(&inspector));
+    assert!(right(&digest_row) <= right(&inspector) + 0.5);
+    let tree_json = window_cx.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .expect("GPUI accessibility tree")
+    });
+    let tree: gpui::private::serde_json::Value =
+        gpui::private::serde_json::from_str(&tree_json).expect("valid a11y JSON");
+    let nodes = tree["nodes"].as_object().expect("a11y nodes");
+    let find_node = |needle: &str| {
+        nodes
+            .values()
+            .find(|node| {
+                node["element_id"]
+                    .as_str()
+                    .is_some_and(|element_id| element_id.contains(needle))
+            })
+            .unwrap_or_else(|| panic!("missing a11y node containing {needle}"))
+    };
+    let digest_node = find_node("lab-phenotype-digest-value");
+    assert_eq!(digest_node["aria"]["label"].as_str(), Some(full.as_str()));
+    let copy_node = find_node("lab-phenotype-copy-digest");
+    assert_eq!(copy_node["aria"]["role"].as_str(), Some("Button"));
+    assert!(
+        copy_node["aria"]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains(&full)),
+        "copy aria label must include full digest"
+    );
+
+    let copy = debug_rect(window_cx, "lab-phenotype-copy-digest");
+    assert!(height(&copy) >= 24.0);
+    window_cx.simulate_click(copy.center(), gpui::Modifiers::none());
+    draw_visual(window_cx);
+    let clipboard = window_cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert_eq!(clipboard, full, "Copy must copy the full 64-char digest");
+    view.update(window_cx, |view, _| {
+        assert_eq!(view.lab_editor.phenotype_digest_copied, Some(digest));
+    });
+
+    // Details accordion starts collapsed and reveals raw fields/caveats when
+    // activated (keyboard/mouse via InspectorSection button semantics).
+    assert!(
+        window_cx
+            .debug_bounds("lab-phenotype-detail-source:root")
+            .is_none()
+    );
+    let details_header = debug_rect(window_cx, "lab-phenotype-details:header");
+    assert!(height(&details_header) >= 24.0);
+    assert!(
+        window_cx
+            .debug_bounds("lab-phenotype-details:info")
+            .is_some()
+    );
+    window_cx.simulate_click(details_header.center(), gpui::Modifiers::none());
+    draw_visual(window_cx);
+    view.update(window_cx, |view, _| {
+        assert!(view.lab_editor.phenotype_details_open);
+    });
+    let detail_source = debug_rect(window_cx, "lab-phenotype-detail-source:root");
+    assert!(right(&detail_source) <= right(&pane) + 0.5);
+    assert!(
+        window_cx
+            .debug_bounds("lab-phenotype-detail-cassette:root")
+            .is_some()
+    );
+    let details_header = debug_rect(window_cx, "lab-phenotype-details:header");
+    window_cx.simulate_click(details_header.center(), gpui::Modifiers::none());
+    draw_visual(window_cx);
+    view.update(window_cx, |view, _| {
+        assert!(!view.lab_editor.phenotype_details_open);
+    });
+    assert!(
+        window_cx
+            .debug_bounds("lab-phenotype-detail-source:root")
+            .is_none()
+    );
+
+    // Plain genome without PHN1 keeps an honest neutral default preview/state.
+    let plain = vitagene_genome_lab::assemble(PLAIN_ASM).expect("plain assembly");
+    let plain_ref = GenomeRefV1::new(plain.isa_version, Digest::from_bytes(plain.digest));
+    view.update(window_cx, |view, cx| {
+        view.genome_lab
+            .load_genome(Some(plain_ref), &plain.bytes)
+            .expect("load plain genome")
+            .expect("new draft");
+        view.sync_lab_editor(cx);
+        cx.notify();
+    });
+    draw_visual(window_cx);
+    let preview = debug_rect(window_cx, "lab-phenotype-preview");
+    assert!((width(&preview) - 64.0).abs() <= 1.0);
+    let plain_model = PhenotypeBlockModel::from_genome(&plain.genome);
+    assert_eq!(plain_model.source, PhenotypeBlockSource::DefaultNoCassette);
+    assert!(!plain_model.cassette_present);
+    let details_header = debug_rect(window_cx, "lab-phenotype-details:header");
+    window_cx.simulate_click(details_header.center(), gpui::Modifiers::none());
+    draw_visual(window_cx);
+    assert!(
+        window_cx
+            .debug_bounds("lab-phenotype-detail-cassette:root")
+            .is_some()
+    );
 }

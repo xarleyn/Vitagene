@@ -346,6 +346,17 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
   лидерборда (24 px) и Inspector (64 px). GPUI-виджет `Role::Image` с
   видимой подписью формы — в отдельном `vitagene-ui-phenotype`; golden PNG и
   manifest лежат в `crates/vitagene-render/tests/goldens/preview/`.
+- **Компактный phenotype-инспектор Genome Lab (VIT-176):** правая колонка
+  310 px использует `phenotype_inspector_compact`: превью клетки 64 px
+  (`PreviewLayout::inspector`; заливка цветом фенотипа, геометрия мембраны
+  `Round/Wavy/Lobed/Rod/Polygon` и внутренняя стенка пропорционально
+  `wall_thickness_ratio()`, нейтральный default без `PHN1`), key-value
+  карточки с фиксированной колонкой ключа 112 px (`KeyValueRow`
+  `justify_start`), `ProgressBar` толщины, короткий 8-символьный digest с
+  кнопкой Copy (в clipboard попадает полный 64-символьный digest, полное
+  значение остаётся в tooltip/aria label) и раскрываемый `InspectorSection`
+  Details (cassette hex, raw Q16.16 поля, архетип, default notice, caveats и
+  legend). HUD Inspector сохраняет прежний `phenotype_block`/`metric_row`.
 - Метаданные слоя поля: `field_id`, `layer`, channel/units, raw range, scale
   (`Absolute` по умолчанию; `Relative`/`Log` — будущее), derived flag, tick.
   Этап A может рисовать 1–2 низкоразрешённых слоя через CPU `RenderImage` с
@@ -478,6 +489,11 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
   gene ID.
 - `InjectGenome`/`EditGenome`/`EditEnvironment`/`ReplaceGenome` в v1 только
   зарезервированы (бэклог); UI не показывает их как доступные.
+- **Phenotype inspector (VIT-176):** в 3-зонном Genome Lab (§6.10) правая
+  колонка рендерит компактный `phenotype_inspector_compact` (превью 64 px,
+  key-value карточки 112 px, 8-символьный digest + Copy полного digest,
+  Details accordion); общий `phenotype_block` и `metric_row` Inspector HUD
+  не изменены.
 
 ### Остальные инструменты (контрактные рамки)
 
@@ -804,6 +820,11 @@ Inspector, delta/streaming (отдельный ADR), масштаб/доступ
   focus ring, hit-area ≥24 px) и компактную секцию эталонных геномов G0..G15
   без горизонтального wrap-ряда. Существующий Outline (`Ctrl+Shift+O`)
   сохранён; узкие drawers рендерят те же секции.
+- **Phenotype inspector Genome Lab (VIT-176):** правая колонка 310 px
+  показывает компактный `phenotype_inspector_compact` (см. §6.7): превью
+  клетки 64 px, swatch+RGB, глиф/класс формы, `KeyValueRow` с ключом 112 px,
+  `ProgressBar` толщины, pigments/structure карточки, 8-символьный digest с
+  Copy полного digest, Details `InspectorSection`; HUD Inspector не изменён.
 - `WindowOptions` (GPUI 0.3.0): `TitlebarOptions.title = "VITAGENE · GENOME
   EDITOR"`, `window_bounds` из сохранённых bounds или
   `WindowBounds::centered(None, size(px(1280), px(900)), cx)`,

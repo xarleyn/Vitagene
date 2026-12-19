@@ -167,7 +167,7 @@ impl DesktopRuntime {
             .gap_2()
             .w_full()
             .min_w(px(0.0))
-            .child(self.phenotype_block(lang, Some(&phenotype_model)))
+            .child(self.phenotype_inspector_compact(lang, Some(&phenotype_model), cx))
             .child(self.lab_inspector_details(lang))
             .child(self.lab_validation_panel(cx));
         if tab == GenomeLabTab::Editor {
