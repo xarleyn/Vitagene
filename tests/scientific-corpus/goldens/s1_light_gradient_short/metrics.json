@@ -7,7 +7,7 @@
     "seed": 1000,
     "ticks": 60,
     "state_hash_algorithm": "blake3-256",
-    "state_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac"
+    "state_hash": "75fbe555c901c14dd27648204d6a09e9f2faf7e9f638ecfbc136a1c253d94fe6"
   },
   "sample_interval_ticks": 60,
   "units": {

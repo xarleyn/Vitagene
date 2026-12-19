@@ -49,6 +49,11 @@
 ; survives on its initial energy far longer than G0. See README.md for the
 ; measured scheduler test evidence.
 
+; PHN1 phenotype cassette (VIT-85): dark blue with a thin Rod wall. Visual
+; demonstration only: noncoding bytes are never executed by GeneVM and do not
+; change behaviour in the cosmetic-only phenotype contract (VIT-82/85).
+NONCODING PHN1 WARM 0 COOL 0.625 DARK 0.5 SAT 0.875 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 32768
+
 GENE Init PRIORITY 20
     LOAD R0, #1            ; Q16.16 1.0: one quantum (1q) reaction amount
     LOAD R4, 0.25          ; Q16.16 0.25: active metabolism light threshold

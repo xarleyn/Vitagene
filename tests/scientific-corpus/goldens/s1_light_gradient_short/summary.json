@@ -7,8 +7,8 @@
   "seed": 1000,
   "ticks": 60,
   "hash_every": 20,
-  "state_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac",
-  "genesis_digest": "04eb7baa3996f4bc21309593475d48dbb15f7ca30518a6e6773e47c3d2dac435",
+  "state_hash": "75fbe555c901c14dd27648204d6a09e9f2faf7e9f638ecfbc136a1c253d94fe6",
+  "genesis_digest": "649fbf876327e6a13cdc83ef86961fb63df08d86b06ad92a8f2efe2063f3b023",
   "final_summary": {
     "tick": 60,
     "live_cells": 8,
@@ -108,6 +108,6 @@
     "interval_ticks": 20,
     "count": 3,
     "last_tick": 60,
-    "last_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac"
+    "last_hash": "75fbe555c901c14dd27648204d6a09e9f2faf7e9f638ecfbc136a1c253d94fe6"
   }
 }

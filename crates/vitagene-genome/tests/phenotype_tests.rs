@@ -131,7 +131,9 @@ fn phn1_golden_vector_decodes_encodes_and_digests() {
     let assembled = assemble(&source).unwrap();
     assert_eq!(assembled.noncoding, GOLDEN_CASSETTE);
     assert_eq!(assembled.phenotype(), phenotype);
-    assert!(disassemble(&assembled).contains(&GOLDEN_CASSETTE_HEX.to_ascii_uppercase()));
+    let disassembled = disassemble(&assembled);
+    assert!(disassembled.contains("NONCODING PHN1"));
+    assert_eq!(assemble(&disassembled).unwrap().noncoding, GOLDEN_CASSETTE);
 }
 
 #[test]

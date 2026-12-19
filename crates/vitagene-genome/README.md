@@ -30,7 +30,7 @@
   начале `noncoding` (см. ниже), `phenotype_digest` и опциональные мутации
   кассеты (`point` / `inversion` / `locus`).
 
-## Фенотип `PHN1` (VIT-82)
+## Фенотип `PHN1` (VIT-82, VIT-85)
 
 Кассета — фиксированные 23 байта в начале `Genome::noncoding` (всё после них
 фенотипом игнорируется, но сохраняется в байтах генома). Multi-byte поля —
@@ -104,6 +104,45 @@ little-endian:
   `mutate_fragment_exchange`, `integrate_donor_gene`, `remap_donor_gene_at`
   сохраняют `noncoding` реципиента; `mutate_crossover` выбирает `noncoding`
   одного из родителей целиком. Обычные мутации генов кассету не трогают.
+
+### Ассемблерная запись `NONCODING PHN1` (VIT-85)
+
+Кассету можно задавать не только hex-байтами (`NONCODING <hex>`), но и
+читаемой директивой (поля необязательны, по умолчанию нули; порядок полей
+свободный, ключи/имена форм регистронезависимы):
+
+```text
+NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
+    [SAT <q16.16>] [WALL <q16.16>] [WAVINESS <q16.16>]
+    [SHAPE Round|Wavy|Lobed|Rod|Polygon|0..=4] [PARAM <u16>]
+```
+
+- `WARM`/`COOL`/`DARK`/`SAT`/`WALL`/`WAVINESS` принимают Q16.16-литерал в
+  диапазоне `[0, 1]` и преобразуются в канонический Q0.16-локус округлением
+  вверх к сетке `PHN1` (`0 -> 0`, `1.0 -> 65535`); `SHAPE` — имя класса или
+  индекс `0..=4`; `PARAM` — сырой `u16` (decimal или `0x...`).
+  Директива кодирует 23 канонических байта через
+  `PhenotypeV1::encode_cassette()` (magic `PHN1`, version 1, flags 0,
+  reserved 0).
+- Дизассемблер для канонической кассеты печатает `NONCODING PHN1 ...` в
+  фиксированном порядке полей (значения Q0.16 выводятся как точные
+  Q16.16-десятичные через `q0_16_to_q16`/`format_q16`); хвостовые байты после
+  23 байт печатаются отдельной строкой `NONCODING <hex>`. Невалидная или
+  неканоническая кассета (например, `shape_class > 4`, битый заголовок)
+  печатается hex-строкой целиком, чтобы сохранить байты при roundtrip.
+- Для любого валидного генома `assemble(&disassemble(&g))` даёт
+  байт-идентичный канонический VGEN.
+
+Эталонные геномы `genomes/reference/*.asm` несут демонстрационные кассеты
+(VIT-85; визуальное различие линий, не правило геймплея; `noncoding` не
+исполняется GeneVM и в косметическом контракте VIT-82/85 не меняет
+поведение):
+
+| Геном | `NONCODING PHN1 ...` | `phenotype_digest` |
+| --- | --- | --- |
+| `g0_phototroph` | `WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0` | `67651cb6fe27f3dfae856a351df0cffc599db79d5facc9a27e72fda41990408a` |
+| `g1_dark_response` | `WARM 0 COOL 0.625 DARK 0.5 SAT 0.875 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 32768` | `ceab9b9028f0a7fb6a3a08aca1940abcedbd80a13c8489522556a2d1a1dd297e` |
+| `g2_detritivore` | `WARM 0.75 COOL 0.25 DARK 0.25 SAT 0.875 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `661d14d0a0f097ecf48d4d7c2912013287e8b4081f250d47ee740aaa523bdc77` |
 
 ## Границы
 

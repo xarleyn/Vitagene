@@ -6,6 +6,10 @@
 //! ; comments start with ';' or '//'
 //! CONST <q16.16 literal>          ; optional, appends to genome constant pool
 //! NONCODING <hex bytes>           ; optional, appends non-coding bytes
+//! NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
+//!     [SAT <q16.16>] [WALL <q16.16>] [WAVINESS <q16.16>]
+//!     [SHAPE Round|Wavy|Lobed|Rod|Polygon|0..=4] [PARAM <u16>]
+//!                                 ; optional canonical 23-byte PHN1 cassette
 //! MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 x u16>
 //!                                 ; optional VGEN v2 mutator locus
 //!
@@ -42,6 +46,7 @@ use std::fmt::Write as _;
 use crate::fixed::format_q16;
 use crate::genome::{ConditionSource, Genome, GenomeError, PromoterLogic};
 use crate::isa::Channel;
+use crate::phenotype::{PHN1_CASSETTE_LEN, PhenotypeV1, SHAPE_CLASS_NAMES, q0_16_to_q16};
 
 use assembler::assemble_parsed;
 use disasm::format_instruction;
@@ -87,11 +92,40 @@ pub fn disassemble(genome: &Genome) -> String {
         out.push('\n');
     }
     if !genome.noncoding.is_empty() {
-        out.push_str("NONCODING ");
-        for byte in &genome.noncoding {
-            let _ = write!(out, "{byte:02X}");
+        let canonical_phn1 = (genome.noncoding.len() >= PHN1_CASSETTE_LEN)
+            .then(|| PhenotypeV1::decode_cassette(&genome.noncoding))
+            .flatten()
+            .filter(|phenotype| {
+                phenotype.encode_cassette().as_slice() == &genome.noncoding[..PHN1_CASSETTE_LEN]
+            });
+        if let Some(phenotype) = canonical_phn1 {
+            let _ = writeln!(
+                out,
+                "NONCODING PHN1 WARM {} COOL {} DARK {} SAT {} WALL {} WAVINESS {} SHAPE {} PARAM {}",
+                format_q16(q0_16_to_q16(phenotype.pigment_warm)),
+                format_q16(q0_16_to_q16(phenotype.pigment_cool)),
+                format_q16(q0_16_to_q16(phenotype.pigment_dark)),
+                format_q16(q0_16_to_q16(phenotype.pigment_sat)),
+                format_q16(q0_16_to_q16(phenotype.wall_thickness)),
+                format_q16(q0_16_to_q16(phenotype.wall_waviness)),
+                SHAPE_CLASS_NAMES[phenotype.shape_class as usize],
+                phenotype.shape_param
+            );
+            if genome.noncoding.len() > PHN1_CASSETTE_LEN {
+                out.push_str("NONCODING ");
+                for byte in &genome.noncoding[PHN1_CASSETTE_LEN..] {
+                    let _ = write!(out, "{byte:02X}");
+                }
+                out.push('\n');
+            }
+            out.push('\n');
+        } else {
+            out.push_str("NONCODING ");
+            for byte in &genome.noncoding {
+                let _ = write!(out, "{byte:02X}");
+            }
+            out.push_str("\n\n");
         }
-        out.push_str("\n\n");
     }
     for (gene_index, gene) in genome.genes.iter().enumerate() {
         if gene_index > 0 {

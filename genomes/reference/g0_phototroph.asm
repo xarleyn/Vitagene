@@ -62,6 +62,11 @@
 ;   returning B/M/F/D to local detritus, N to the Nutrients field, X to the
 ;   Toxins field, and remaining energy to heat per ADR-0009.
 
+; PHN1 phenotype cassette (VIT-85): green-cyan round. Visual demonstration
+; only: noncoding bytes are never executed by GeneVM and do not change
+; behaviour in the cosmetic-only phenotype contract (VIT-82/85).
+NONCODING PHN1 WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0
+
 GENE Init PRIORITY 20
     LOAD R0, #1            ; Q16.16 1.0: one quantum (1q) reaction amount
     SILENCE Init           ; run once per cell; R0 persists across VM ticks

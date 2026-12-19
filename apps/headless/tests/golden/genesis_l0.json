@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "12befedfe37a720f65f8fed0a16a2577039a30a46dfe853b21cecb311b328c22",
+  "state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,

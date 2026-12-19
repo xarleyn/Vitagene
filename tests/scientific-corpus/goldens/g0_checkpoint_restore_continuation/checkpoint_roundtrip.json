@@ -7,14 +7,14 @@
   "seed": 42,
   "ticks": 120,
   "checkpoint_tick": 60,
-  "checkpoint_id": "64f44831f249c95ef4b7684ae0aacc3e6c03fc00a908c333848dc62b83e8a060",
-  "checkpoint_state_hash": "a352e292e7ad984aeb6b35ea1c4f85af477c8ad4263878a91bda8142a9269232",
-  "checkpoint_manifest_state_hash": "f3ac960564ac348c2f28b145f9df7c0409d43bc2f20e23f92aad528efa24d9be",
+  "checkpoint_id": "dabc390521d01a21ea6e8d67efe5229f5d6503214036d889cf1a6101481b2d13",
+  "checkpoint_state_hash": "81f3707451382018e6e04f24a2976f428f7a31559d194b473682aee48925e8bd",
+  "checkpoint_manifest_state_hash": "4329eb408e4d93b153b62a75fe4ab879a571df6bec68ec3299858a8834daf68c",
   "snapshot_schema_version": 2,
   "verify_status": "ok",
-  "verify_restored_state_hash": "a352e292e7ad984aeb6b35ea1c4f85af477c8ad4263878a91bda8142a9269232",
-  "direct_state_hash": "12befedfe37a720f65f8fed0a16a2577039a30a46dfe853b21cecb311b328c22",
-  "restored_state_hash": "12befedfe37a720f65f8fed0a16a2577039a30a46dfe853b21cecb311b328c22",
+  "verify_restored_state_hash": "81f3707451382018e6e04f24a2976f428f7a31559d194b473682aee48925e8bd",
+  "direct_state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
+  "restored_state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
   "roundtrip_matches": true,
   "continuation": {
     "replay_status": "compatible",
@@ -29,7 +29,7 @@
     "hash_mismatch_count": 0,
     "ignored_prefix_check_count": 2,
     "compatibility_mode": "exact_replay",
-    "hash_checks_blake3": "cdc5742f6958fef7942dbbd10c085d0df7a1be6760d85a851e210abc65fcb7af",
+    "hash_checks_blake3": "c6b7d05f8f4352ad551078c4231df60df99268482181298a015ed815a3a73b47",
     "hash_checks_size_bytes": 554
   }
 }

@@ -130,8 +130,8 @@
     {
       "role": "founder",
       "path": "genomes/reference/g0_phototroph.asm",
-      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
-      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "source_blake3": "550e818706e38828dd111f5d141450e637f6d9da15c034e11a8f3199f7deb679",
+      "canonical_blake3": "d23bc9e28aa05f714bed59a06da8c8d95182e4d01f2f5ee14475cf9fb4e01099",
       "instructions": 7,
       "genes": 3
     }
@@ -228,6 +228,6 @@
     "first_tick": 0,
     "last_tick": 0
   },
-  "state_hash": "628ba9e39a3e43a5596d1b39612bf2934afdf4159fd99efec80f62a7671df798",
+  "state_hash": "0a00a6feb7b794fe1dc41668b20fe2e262de278913fb1ee28c11289984c623ca",
   "genesis_digest": "9b67c9fc80844243a79c2aa7f895a4be42a264922414504ed942ef48ec2e870b"
 }

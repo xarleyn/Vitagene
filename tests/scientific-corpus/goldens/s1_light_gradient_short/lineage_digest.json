@@ -4,14 +4,14 @@
   "case": "s1_light_gradient_short",
   "seed": 1000,
   "ticks": 60,
-  "state_hash": "a5730f97156dc4f0402099692c0b40683cea60bad91fa1ddddb3e3b906e73fac",
-  "genesis_digest": "04eb7baa3996f4bc21309593475d48dbb15f7ca30518a6e6773e47c3d2dac435",
+  "state_hash": "75fbe555c901c14dd27648204d6a09e9f2faf7e9f638ecfbc136a1c253d94fe6",
+  "genesis_digest": "649fbf876327e6a13cdc83ef86961fb63df08d86b06ad92a8f2efe2063f3b023",
   "genomes": [
     {
       "role": "founder",
       "path": "genomes/reference/g0_phototroph.asm",
-      "source_blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979",
-      "canonical_blake3": "d68105c9bae2b67c67af41c78768d3846b1135ab0af55593bbc37118efbc6d9d",
+      "source_blake3": "550e818706e38828dd111f5d141450e637f6d9da15c034e11a8f3199f7deb679",
+      "canonical_blake3": "d23bc9e28aa05f714bed59a06da8c8d95182e4d01f2f5ee14475cf9fb4e01099",
       "instructions": 7,
       "genes": 3
     }
@@ -28,12 +28,12 @@
     "replication_starts": 0,
     "division_attempts": 0
   },
-  "lineage_digest": "f373f463a10d3e4a9b4594ade3b9d0bdbe67b58a1d933c6903a893a977e61583",
+  "lineage_digest": "60c43c6e0de2bb95464839059b38abd4cf4c1134f274b4a91e37ae307ce6e171",
   "milestone_count": 3,
   "milestone_ticks": [
     20,
     40,
     60
   ],
-  "milestone_digest": "ce9efa9a8b6f1ef1354f150143b87431c07a50f31f2e81e29293c84933f75636"
+  "milestone_digest": "b3e10041d13bb7ce7926228d383a6d78432570471ebbd853ecad4d4b6cfb237d"
 }

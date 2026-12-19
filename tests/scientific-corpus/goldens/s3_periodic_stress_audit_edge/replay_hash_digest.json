@@ -5,7 +5,7 @@
   "seed": 3000,
   "ticks": 600,
   "replay": {
-    "blake3": "8add8654b969bfc0b0fc848f0fe02b3625168dd9d427eab0263c89a4558281b8",
+    "blake3": "326e58c16adc54a3839a88022701f1c96b410ea22e96fb0cc349eadeebcbb462",
     "size_bytes": 564,
     "total_records": 1,
     "sealed_segments": 0,
@@ -15,7 +15,7 @@
     "last_tick": 0
   },
   "hash_checks": {
-    "blake3": "b218d85e34b4668c1d2ab94244df71744ac3720811c55582ff202d181d298681",
+    "blake3": "9f501b8564b25003e2dc9b5eb612bd49529f68efe3157b1eefe9c0319a77bd33",
     "size_bytes": 3490,
     "interval_ticks": 20,
     "count": 30,
@@ -52,7 +52,7 @@
       600
     ],
     "last_tick": 600,
-    "last_hash": "9cdc2d2fe4a06da33b3adc6aea93673a97faf1c11ed3f3644c964415dbac0f97",
+    "last_hash": "48ef42479ed78e964339f0f761659cf6652c117d32b1b2eda337089418c57fda",
     "matches_manifest_state_hash": true
   }
 }

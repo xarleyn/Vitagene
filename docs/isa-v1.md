@@ -192,6 +192,10 @@ genes.len()` ставят/снимают бит и добавляют намер
 ; комментарий (также //)
 CONST <q16.16>                 ; вне GENE, добавляет элемент пула
 NONCODING <hex>                ; вне GENE, некодирующая область
+NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
+    [SAT <q16.16>] [WALL <q16.16>] [WAVINESS <q16.16>]
+    [SHAPE Round|Wavy|Lobed|Rod|Polygon|0..=4] [PARAM <u16>]
+                               ; вне GENE, каноническая 23-байтная кассета PHN1
 MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 × u16>
                                ; вне GENE, опциональный VGEN v2 mutator locus
 GENE <Name> [PRIORITY <i16>] [COST <q16.16>] [WHEN [ALL|ANY] <cond> [AND|OR <cond>]*]
@@ -223,6 +227,19 @@ END
   добавляется/переиспользуется); `LOAD Rd, <literal>` разворачивается так же.
   Нехватка регистров — ошибка. `INC Rd`/`DEC Rd` с одним операндом означают
   `rd=ra`. `EXPRESS/SILENCE <имя>` требуют уникального имени гена.
+- **Кассета `PHN1` (VIT-82/85).** `NONCODING PHN1 ...` — читаемая форма
+  23-байтной кассеты фенотипа в начале `noncoding`; поля необязательны
+  (по умолчанию `0`), порядок свободный. `WARM/COOL/DARK/SAT/WALL/WAVINESS`
+  принимают Q16.16-литерал в `[0, 1]` и кодируются каноническим Q0.16-локусом
+  (`0 → 0`, `1.0 → 65535`), `SHAPE` — именем или `0..=4`, `PARAM` — сырым
+  `u16` (decimal/`0x...`). Директива не исполняется GeneVM и не влияет на
+  ISA/исполнение; layout, `PhenotypeV1` и `phenotype_digest` определены в
+  [04-cell-and-genevm.md](04-cell-and-genevm.md) §4.11 и
+  [research/genome-visual-phenotype.md](research/genome-visual-phenotype.md).
+  Дизассемблер печатает каноническую кассету как `NONCODING PHN1 ...` с
+  точными Q16.16-значениями, а хвостовые байты после 23 байт — отдельной
+  строкой `NONCODING <hex>`; невалидная/неканоническая кассета печатается
+  hex-строкой целиком.
 - Дизассемблер печатает канонический текст (цели переходов — метки `L<n>:`,
   неканонические/неизвестные слова — `.word 0x........`); для валидного генома
   `assemble(&disassemble(&g)) == g` и VGEN-байты совпадают.

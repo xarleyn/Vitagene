@@ -7,6 +7,7 @@ use crate::isa::{
     ScanChannel,
 };
 use crate::mutator::{FIDELITY_SCALE, MUTATION_KIND_COUNT, MutatorLocus};
+use crate::phenotype::{PhenotypeV1, SHAPE_CLASS_MAX, SHAPE_CLASS_NAMES};
 
 use super::error::AsmError;
 
@@ -173,14 +174,18 @@ pub(super) fn parse_top_level(source: &str) -> Result<ParsedSource, AsmError> {
                 parsed.constants.push(value);
             }
             "NONCODING" => {
-                if tokens.len() > 2 {
-                    return Err(AsmError::syntax(
-                        line_no,
-                        "NONCODING expects one hex string",
-                    ));
-                }
-                let hex = if tokens.len() == 2 { &tokens[1] } else { "" };
-                let bytes = decode_hex(hex, line_no)?;
+                let bytes = if tokens.len() >= 2 && tokens[1].eq_ignore_ascii_case("PHN1") {
+                    parse_phn1_directive(&tokens[1..], line_no)?
+                } else {
+                    if tokens.len() > 2 {
+                        return Err(AsmError::syntax(
+                            line_no,
+                            "NONCODING expects one hex string or PHN1 <field value>...",
+                        ));
+                    }
+                    let hex = if tokens.len() == 2 { &tokens[1] } else { "" };
+                    decode_hex(hex, line_no)?
+                };
                 if parsed.noncoding.len() + bytes.len() > MAX_NONCODING_BYTES {
                     return Err(AsmError::limit(
                         line_no,
@@ -537,6 +542,113 @@ pub(super) fn parse_q16_literal(tok: &str, line: usize) -> Result<i32, AsmError>
         line,
         text: tok.to_string(),
         reason: err.to_string(),
+    })
+}
+
+fn parse_phn1_directive(tokens: &[String], line: usize) -> Result<Vec<u8>, AsmError> {
+    let mut phenotype = PhenotypeV1::default();
+    let mut seen_warm = false;
+    let mut seen_cool = false;
+    let mut seen_dark = false;
+    let mut seen_sat = false;
+    let mut seen_wall = false;
+    let mut seen_waviness = false;
+    let mut seen_shape = false;
+    let mut seen_param = false;
+
+    let mut index = 1usize;
+    while index < tokens.len() {
+        let key = tokens[index].to_ascii_uppercase();
+        let Some(value) = tokens.get(index + 1) else {
+            return Err(AsmError::syntax(
+                line,
+                format!("PHN1 field `{}` expects a value", tokens[index]),
+            ));
+        };
+        let duplicate = match key.as_str() {
+            "WARM" => std::mem::replace(&mut seen_warm, true),
+            "COOL" => std::mem::replace(&mut seen_cool, true),
+            "DARK" => std::mem::replace(&mut seen_dark, true),
+            "SAT" => std::mem::replace(&mut seen_sat, true),
+            "WALL" => std::mem::replace(&mut seen_wall, true),
+            "WAVINESS" => std::mem::replace(&mut seen_waviness, true),
+            "SHAPE" => std::mem::replace(&mut seen_shape, true),
+            "PARAM" => std::mem::replace(&mut seen_param, true),
+            _ => {
+                return Err(AsmError::syntax(
+                    line,
+                    format!(
+                        "unknown PHN1 field `{}` (expected WARM, COOL, DARK, SAT, WALL, WAVINESS, SHAPE, PARAM)",
+                        tokens[index]
+                    ),
+                ));
+            }
+        };
+        if duplicate {
+            return Err(AsmError::syntax(
+                line,
+                format!("duplicate PHN1 field `{key}`"),
+            ));
+        }
+        match key.as_str() {
+            "WARM" => phenotype.pigment_warm = parse_phn1_q0_16(value, line, "WARM")?,
+            "COOL" => phenotype.pigment_cool = parse_phn1_q0_16(value, line, "COOL")?,
+            "DARK" => phenotype.pigment_dark = parse_phn1_q0_16(value, line, "DARK")?,
+            "SAT" => phenotype.pigment_sat = parse_phn1_q0_16(value, line, "SAT")?,
+            "WALL" => phenotype.wall_thickness = parse_phn1_q0_16(value, line, "WALL")?,
+            "WAVINESS" => phenotype.wall_waviness = parse_phn1_q0_16(value, line, "WAVINESS")?,
+            "SHAPE" => phenotype.shape_class = parse_phn1_shape(value, line)?,
+            "PARAM" => phenotype.shape_param = parse_phn1_u16(value, line, "PARAM")?,
+            _ => unreachable!("key validated above"),
+        }
+        index += 2;
+    }
+
+    Ok(phenotype.encode_cassette().to_vec())
+}
+
+fn parse_phn1_q0_16(text: &str, line: usize, field: &str) -> Result<u16, AsmError> {
+    let raw = parse_q16_literal(text, line)?;
+    if !(0..=Q16_ONE).contains(&raw) {
+        return Err(AsmError::syntax(
+            line,
+            format!("PHN1 {field} expects a Q16.16 value in [0, 1], got `{text}`"),
+        ));
+    }
+    let locus = ((raw as u64 * u16::MAX as u64 + u16::MAX as u64) / Q16_ONE as u64) as u16;
+    Ok(locus)
+}
+
+fn parse_phn1_shape(text: &str, line: usize) -> Result<u8, AsmError> {
+    for (index, name) in SHAPE_CLASS_NAMES.iter().enumerate() {
+        if text.eq_ignore_ascii_case(name) {
+            return Ok(index as u8);
+        }
+    }
+    if let Ok(value) = text.parse::<u8>()
+        && value <= SHAPE_CLASS_MAX
+    {
+        return Ok(value);
+    }
+    Err(AsmError::syntax(
+        line,
+        format!(
+            "unknown PHN1 SHAPE `{text}` (expected Round, Wavy, Lobed, Rod, Polygon or 0..={SHAPE_CLASS_MAX})"
+        ),
+    ))
+}
+
+fn parse_phn1_u16(text: &str, line: usize, field: &str) -> Result<u16, AsmError> {
+    let parsed = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u16::from_str_radix(hex, 16)
+    } else {
+        text.parse::<u16>()
+    };
+    parsed.map_err(|_| {
+        AsmError::syntax(
+            line,
+            format!("PHN1 {field} expects a raw u16 value, got `{text}`"),
+        )
     })
 }
 

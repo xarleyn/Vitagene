@@ -169,8 +169,8 @@
     {
       "role": "founder",
       "path": "genomes/reference/g1_dark_response.asm",
-      "source_blake3": "554880f4a0240c342edfb3aa10daca0a342e4e357ad0df2730e7e98a5073310a",
-      "canonical_blake3": "8d8141c9c26b0d0558cc6b8e887c90df279de33d312fe4e5a0466ce6179bc488",
+      "source_blake3": "066befedd31cc42793757799e318f696705103c44e776d09dc9d2c5f411c2823",
+      "canonical_blake3": "281c5133e0b2faa120d2f4a46f1fac8323cdabfbc34aa9a4749e0e2efc47e989",
       "instructions": 12,
       "genes": 3
     }
@@ -273,6 +273,6 @@
     "first_tick": 0,
     "last_tick": 0
   },
-  "state_hash": "5cfc89f8f2416cb53c77bcad9755a9f5e31f11d956f155b4c829e2567324e9e8",
-  "genesis_digest": "bbb9ce00e6297213c7196be3d2c0b5e04db39aa1b6a79dc06ac503038c01e0a5"
+  "state_hash": "b5e10a7e6202f4e6c4666ead7a1a8062305452ccb0dd4b255bbea8dc1d2d86ae",
+  "genesis_digest": "0918373633314bf6a04e56df897782bbdf155f36a3eee3f332dc8a7e180a0dc1"
 }

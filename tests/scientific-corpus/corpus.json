@@ -30,17 +30,17 @@
     {
       "kind": "genome",
       "path": "genomes/reference/g0_phototroph.asm",
-      "blake3": "658b401a00f5e3186a8c54ae3ae84b1655b2ebe7aa5aaead02d3797fc785c979"
+      "blake3": "550e818706e38828dd111f5d141450e637f6d9da15c034e11a8f3199f7deb679"
     },
     {
       "kind": "genome",
       "path": "genomes/reference/g1_dark_response.asm",
-      "blake3": "554880f4a0240c342edfb3aa10daca0a342e4e357ad0df2730e7e98a5073310a"
+      "blake3": "066befedd31cc42793757799e318f696705103c44e776d09dc9d2c5f411c2823"
     },
     {
       "kind": "genome",
       "path": "genomes/reference/g2_detritivore.asm",
-      "blake3": "c5ad00a2975fb44b6335ae4810616bb5b10ccb2fe31caae50b60ee3239b53059"
+      "blake3": "b571ac8a5e20eec5775c4152a4cc9e6d3a7f40184b0d2237483c0bcd20b6e652"
     },
     {
       "kind": "scenario",
@@ -101,27 +101,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "d930ff709116030b380b69045804228ce76718e2faf621151ab8c366c7834b09",
+          "blake3": "aaf84e8597462092939052d1d83c63574831bd37282fd97696651939131f380e",
           "size_bytes": 1221
         },
         {
           "path": "metrics.json",
-          "blake3": "1260cc5f8b1e0609a68ef1611f31f0eaaa700ed4f2af1152e784e9015be95d18",
+          "blake3": "c5d941f6f0632ea64f3289b00c1ff5a4c3fdd8d2f441edbe7499a9f42f7362d5",
           "size_bytes": 4487
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "3bb0ca77b29bff2bd83050f92f5d47d08785cc16dcba5ced1fc1c08ff884bc42",
+          "blake3": "1f037c8b5d5a9d39f0098cc1fd0060d86050a7602366d90d102680df38739b81",
           "size_bytes": 818
         },
         {
           "path": "run_manifest.json",
-          "blake3": "56576f346e5b3bdd69f7c608fd59b68c913caf15e40087a73fbe79524e9bbc45",
+          "blake3": "af526705970f0efc9de4e1d5ce0fbc077dced62cac2f12b5af6852f9036242b3",
           "size_bytes": 5373
         },
         {
           "path": "summary.json",
-          "blake3": "be06b97fa82fcfeefa94ee7b7b6623c9389cb4fa98c5f0230a577c66309ddf19",
+          "blake3": "e8c73b4d680544c603e354e2e80c4599ab7ddbf0d52c2793fa46fbf56ffcc75c",
           "size_bytes": 2680
         }
       ]
@@ -142,32 +142,32 @@
       "artifacts": [
         {
           "path": "checkpoint_roundtrip.json",
-          "blake3": "a30c26e6158895959fb56b489867d68a24cc404f029bf5ad7db8c97426dfb2dc",
+          "blake3": "c1e4eee73db05547fdbbbadf451712496a54376c3a7b45d62f4fdd8bd2e004f7",
           "size_bytes": 1469
         },
         {
           "path": "lineage_digest.json",
-          "blake3": "25ec893705ecdf035debf50d6368c31c0bff22f2c50e28521adb97ce78d097fb",
+          "blake3": "a00d0f2f157c6f54ad269fe25cfceebfa15bf9d926cfb1a7ab0b9bc2ab2eaa3a",
           "size_bytes": 1218
         },
         {
           "path": "metrics.json",
-          "blake3": "1610da964e5c911e8c8a309a0a44a97730d8769f9ed900397436648819200c6f",
+          "blake3": "de46c312032de52671a33a678f5553827f840e0c546292ebcfac06854cbac3ca",
           "size_bytes": 2840
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "3b167f014ab706814446fadaac5cd2008bbd2a472c30120a6732b8fcc2d5fe00",
+          "blake3": "64e6995e98730c907739ed02a02734ea5a8f64851c21229ee9c670ed2d571984",
           "size_bytes": 816
         },
         {
           "path": "run_manifest.json",
-          "blake3": "a1267a940a6715570874145c19a8049ba129bb72420353e6dfd075944067b5aa",
+          "blake3": "c657a585aece3c4fbe8526c49b06ec0e4eeb917d9858899a47ff5727940645cf",
           "size_bytes": 5607
         },
         {
           "path": "summary.json",
-          "blake3": "ae718e388bcaa4d30f487411de4ea4d335cc81740d0cdde3c973df82d68fe68d",
+          "blake3": "ad599a771ece9de57b8d05db43d1a27aaa91a25a7d45497d84f4d3d110e81fcc",
           "size_bytes": 2892
         }
       ]
@@ -184,27 +184,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "f7e0d63298c25b10b280cc854749ab209d794476f56d386defb8c6e6fb9ec8ca",
+          "blake3": "2e8ab0faac4bee21e59a9e48a2b1864b08a6b3765e6c432c5ae184db5f390328",
           "size_bytes": 1203
         },
         {
           "path": "metrics.json",
-          "blake3": "1610da964e5c911e8c8a309a0a44a97730d8769f9ed900397436648819200c6f",
+          "blake3": "de46c312032de52671a33a678f5553827f840e0c546292ebcfac06854cbac3ca",
           "size_bytes": 2840
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "40a1d7a3a30050bcecd898dc6199acfc5a2e7dfb9134677d0a4516d17f31e7f5",
+          "blake3": "01b68eefe49da9b3a803ab415fbc26145e212cb1a9c4a67cdcdd4f14b345f702",
           "size_bytes": 801
         },
         {
           "path": "run_manifest.json",
-          "blake3": "a1267a940a6715570874145c19a8049ba129bb72420353e6dfd075944067b5aa",
+          "blake3": "c657a585aece3c4fbe8526c49b06ec0e4eeb917d9858899a47ff5727940645cf",
           "size_bytes": 5607
         },
         {
           "path": "summary.json",
-          "blake3": "955d462365f39d20a0393c634ab98d2442d617da327df236920f52b0f24c30e7",
+          "blake3": "e51b5002e7cbcba05a753c089bcb11a0d678874316b06a26f7487b06997c6fd9",
           "size_bytes": 2877
         }
       ]
@@ -230,27 +230,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "fd054051b0d13e46bf9e7113e3d2822e7d4acf86edde0c8e958d9d9e94b801df",
+          "blake3": "f4e485d9f847c518dd0756d49cfc3484161bc72bfc6114c51554c96433e1febe",
           "size_bytes": 1185
         },
         {
           "path": "metrics.json",
-          "blake3": "639e42dbad9d39df8aae8f5da2addfbaefca325320606a019b5867fd0a9680fe",
+          "blake3": "6ffe19eaa8a15831e8c4846911e30ed5b36902d8c7fe3ea6bf5ecb59d10ea24c",
           "size_bytes": 2267
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "0b48117ad577fec7798fe11dbc7703f881346154d5e574d7ced041e0389e8776",
+          "blake3": "e09ab5059ca4aa91c3faa60f4ab1e6ad24968cc0d922dbefd2e7b3ca8b4fd81e",
           "size_bytes": 775
         },
         {
           "path": "run_manifest.json",
-          "blake3": "2cd4b4540fa3d6b930159d1a38018b1251b8436821d49c2af9662e2e3782979e",
+          "blake3": "dcceede5bde7b61cb583df281c1388006705358c0781e3beb4929e088b282552",
           "size_bytes": 6190
         },
         {
           "path": "summary.json",
-          "blake3": "79e7a64e9658be4f2ca3557d453b47c4f9c381acfc2b35eae78ae8bb4f39c320",
+          "blake3": "d929570aa0c2456ac1b4af13400b1c50bea7bc0247a5197b8d5460f8e85db239",
           "size_bytes": 2873
         }
       ]
@@ -267,27 +267,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "8c9935b03b10bc7cbf6c20f06be89cad1c558f166a5f2dc8f59eb15d8788b2f2",
+          "blake3": "17ff0c5832c758ee94024b75a04136479d9feb13b613d2e615d2152262591b88",
           "size_bytes": 1203
         },
         {
           "path": "metrics.json",
-          "blake3": "91398d04e022a3588775ddff9cc2332cbf42d8e476c711514adc7798a7498100",
+          "blake3": "097ec865d7c5bc18e65488593c56019b1670bc0488b49a4a73590d63c96b9be0",
           "size_bytes": 2828
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "7e21f7c81a6ec935911448e8db28a9e8bc01f8d46638f3c4e7bd4a3377178aae",
+          "blake3": "eac26013814cc9fdbbda0f8cf559a9addab3657cb107d13388e4c8e8c65a2e99",
           "size_bytes": 803
         },
         {
           "path": "run_manifest.json",
-          "blake3": "794fc9f205936c13ce34dd830571ea636620333e0f50183a8dac0c667b1516af",
+          "blake3": "2f5091283741f11c79bd295fefc402afffd7787dfdc5a7397abad8227ce2f34f",
           "size_bytes": 5736
         },
         {
           "path": "summary.json",
-          "blake3": "c3647d20c5e899484003f2a8f9e43c151148a27818db9446dfebda031a44a4f0",
+          "blake3": "c1ad57b306a3821a4cee80c36d512821826c24febdce4a62b857b11cf826de5c",
           "size_bytes": 2885
         }
       ]
@@ -350,27 +350,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "34510f06193a66d7c72e6d1879c1521dba3b1840466b343933db0c18e8bedf6a",
+          "blake3": "5d85d66411923a73991bb8b4c28916c009cc90c07aefa21f2cfd5b84b186d101",
           "size_bytes": 1179
         },
         {
           "path": "metrics.json",
-          "blake3": "26280c1cb7cceb557df5a12fb591844585369dc95d424035fef55e27713d0733",
+          "blake3": "3a42b90ec97d30fe5de6c65513a5b2b0a3ba6752313bd48198cfd20db475e93b",
           "size_bytes": 2267
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "28ffb9f4c3f0b748ce775358f93d39bf7fa4a45fd11356c4bba77ca8660da2b6",
+          "blake3": "a06030decd779a5e7abc1839460ad8cf86cf21b2135bf06c9eaba64e27fd5b60",
           "size_bytes": 773
         },
         {
           "path": "run_manifest.json",
-          "blake3": "89a0944b41bea73992a26992524bf356f0f85e16fe5818939c0e32593a3a8c5a",
+          "blake3": "30a9f1681f7425e7b4310d5096aaace37b2a299bf4196854f5692c6c5498e508",
           "size_bytes": 6154
         },
         {
           "path": "summary.json",
-          "blake3": "73724aa0175ff7c241c9007bbf5407e137f6224b8203e03d84fbf66b4fae2d3d",
+          "blake3": "ef3dac161b50748fe70bb2784198768ccb5067bd5d4def6fc54469f7c8e0d4a7",
           "size_bytes": 2862
         }
       ]
@@ -387,27 +387,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "ed25019305572bf6420927ba28fb69d9692afa84433cc4eb1a6a90e4230f0edf",
+          "blake3": "e37c7a07fd765d8bb618f3400fb2af7dbe71fc74f29598f585c8379848f667f5",
           "size_bytes": 1236
         },
         {
           "path": "metrics.json",
-          "blake3": "6629b82061553e2d253106ebdbbcd0cd9b0274cd5f85ce52b4ed47d1b5ee7ef1",
+          "blake3": "339fb5925c15890c3adc5a0b6008804c1ca84dfdde772b1f9362f13f5f1ff77a",
           "size_bytes": 3414
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "e8074c49e01c650e5a6df6e5d9edbea84a5a3207b501c2f75951262c46643cd2",
+          "blake3": "cd479018929383b4d3e064a6247f5d42b153f619fcb360dbcdb73042ce3eafbc",
           "size_bytes": 838
         },
         {
           "path": "run_manifest.json",
-          "blake3": "84d617f92392177a0db4a8964aa7c8653458d9989f70065887e931bb1130e0b1",
+          "blake3": "d9a4d0af977001b927155f64c0c16098fae53c31f94ca63dfd967c36264f74ed",
           "size_bytes": 5929
         },
         {
           "path": "summary.json",
-          "blake3": "8eb72c1096e045742d69bb28936bb7876d29614e239ce1ff8e75b98883cd8965",
+          "blake3": "96ed146ee0502d4c170a7c0e57ef5456a9a67b720ccce3209ca92e3654c5dfaa",
           "size_bytes": 2910
         }
       ]
@@ -424,27 +424,27 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "683e67eac63ed1e9e7e7a08c446a5dd49f0b3c585b30ce0d892ec28bde44ccbf",
+          "blake3": "ab6a5e4a2c425b439aa75b7210a9a903bc84f07b74a850f451db22504fca5f4e",
           "size_bytes": 1439
         },
         {
           "path": "metrics.json",
-          "blake3": "aa15d4e2f618305a1d30a1af7c0568a1216b5ef76ace68567b3ced280af4c538",
+          "blake3": "f5ee6cd75feaf6b4baed604fefa360a2d199ac1fe00e53182c23c512a3d31fa4",
           "size_bytes": 7449
         },
         {
           "path": "replay_hash_digest.json",
-          "blake3": "525de676a26358a66988addb9f2c84bc5d75ae5f07d26b138b3b01e151c8f15f",
+          "blake3": "004affcb1b874003dd82948f333c6bb6df1820a6ea4a7abaa757a25ac0b3962a",
           "size_bytes": 1079
         },
         {
           "path": "run_manifest.json",
-          "blake3": "d02bb9ff07edada10de4590126b398064de88980248371edf9b93b2d2182f202",
+          "blake3": "1e6ea7f18fc016e2edb6f1f8f9cd316c47a6f3a6c933eaa9a3239e2f6f760eea",
           "size_bytes": 5990
         },
         {
           "path": "summary.json",
-          "blake3": "b3389b122acfc18f384bc582106709d2c87fc60f619aca316144903303d8cd08",
+          "blake3": "32e6eadfbe9f3f362bf3d6908d5d27ed3d3a96d484babf5eadeaa44a9bf819f2",
           "size_bytes": 2966
         }
       ]

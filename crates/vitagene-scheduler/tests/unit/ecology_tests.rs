@@ -174,7 +174,7 @@ fn living_world_reports_successes_and_survives_exact_restore() {
     assert_eq!(sim.state_hash(), restored.state_hash());
     assert_eq!(
         sim.state_hash_hex(),
-        "b6e51bc3852b8da2d8dc2d300024a5a9dbd9723782f317805e17fdb3e2293c3a"
+        "b0f58d86d59669396aef1e45cf181118c9ed5b0d179477e654e57d1232639451"
     );
 }
 

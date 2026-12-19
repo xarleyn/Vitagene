@@ -535,7 +535,13 @@ fn host_queries_match_simulation_state_and_validate_snapshots() {
     assert_eq!(details.cell_id, 1);
     assert_eq!(details.genome.isa_version, 1);
     assert_eq!(details.orientation_q16_16, 0);
-    assert_eq!(details.phenotype_q16_16, 0);
+    let g0_phenotype = vitagene_genome::assemble(G0_PHOTOTROPH_ASM)
+        .expect("reference G0 assembles")
+        .phenotype();
+    assert_eq!(
+        details.phenotype_q16_16,
+        vitagene_genome::q0_16_to_q16(g0_phenotype.wall_thickness)
+    );
     assert_eq!(details.age_ticks, 12);
     assert_eq!(details.birth_depth, 0);
     assert!(details.bond_ids.is_empty());

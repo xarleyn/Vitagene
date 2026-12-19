@@ -38,6 +38,11 @@
 ;
 ; See README.md for the scheduler test evidence (with vs without detritus).
 
+; PHN1 phenotype cassette (VIT-85): warm wavy. Visual demonstration only:
+; noncoding bytes are never executed by GeneVM and do not change behaviour in
+; the cosmetic-only phenotype contract (VIT-82/85).
+NONCODING PHN1 WARM 0.75 COOL 0.25 DARK 0.25 SAT 0.875 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384
+
 GENE Init PRIORITY 20
     LOAD R0, #1            ; Q16.16 1.0: one quantum (1q) amount
     SILENCE Init           ; run once per cell; R0 persists across VM ticks

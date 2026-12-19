@@ -396,6 +396,23 @@ END
 - **Наследование:** дочь получает геном (и локусы/цель), но не построенную
   стенку, не её целостность и не повреждения; `envelope_q16 = 0`,
   `envelope_integrity_q16 = 1.0`, `phenotype_maintained = false`.
+- **Совместимость, `state_hash` и snapshot v2 (VIT-87):**
+  `PhenotypeMechanicsConfig` входит в `SimConfig` и канонический
+  `WorldConfigV2` (аддитивное расширение конфига v9; при default не
+  кодируется, поэтому `ruleset_hash` старых миров не меняется). Доменный блок
+  `state_hash` `0x50` (`vitagene-phenotype-v1`: конфиг, счётчики стенки и
+  `(cell_id, envelope_q16, envelope_integrity_q16, phenotype_maintained)` всех
+  клеток) добавляется только при не-default конфиге, непустом состоянии
+  стенки или ненулевых счётчиках стенки; миры без `PHN1` с default-конфигом
+  сохраняют точный legacy `vitagene-sim-state-v2`. Snapshot v2 расширен
+  аддитивно: `WorldConfigV2.phenotype` (extension v9) и
+  `SchedulerStateV2.phenotype` (extension v9: счётчики стенки и
+  `CellEnvelopeStateV2` для клеток с отличием от neutral `(0, Q, false)`);
+  старые v1/v2 golden-байты и default-снимки не меняются. Будущий
+  `StateRootHash v2` обязан включить конфиг фенотипа, поля стенки клеток и
+  счётчики стенки в логические коллекции/листья; производные
+  `PhenotypeV1`/`VisualPhenotypeV1` и производная масса `M_env(e)` в корень не
+  входят.
 
 ### Эпигеном, дифференцировка и полярность (ADR-0019, VIT-110)
 
@@ -439,3 +456,47 @@ END
   формулы, конфиг `PhenotypeMechanicsConfig`, миграция схемы снапшота v3 и план
   тестов/калибровки — в
   [ADR-0013](adr/0013-functional-phenotype-and-trait-economy.md).
+
+## 4.11. Кассета `PHN1` и ассемблерная запись `NONCODING PHN1` (VIT-82/85)
+
+`PHN1` — фиксированные 23 байта в **начале** `Genome::noncoding` (всё после
+них фенотипом игнорируется, но сохраняется в VGEN-байтах и digest генома).
+Multi-byte поля little-endian: magic `"PHN1"` (4), `version = 1` (1),
+`flags = 0` (1), `pigment_warm`/`pigment_cool`/`pigment_dark`/`pigment_sat`
+(4 × u16 Q0.16), `wall_thickness` (u16 Q0.16), `wall_waviness` (u16 Q0.16),
+`shape_class` (u8 `0..=4`: `Round | Wavy | Lobed | Rod | Polygon`),
+`shape_param` (u16), `reserved = 0` (u16). Невалидная, обрезанная или
+отсутствующая кассета не ошибка генома: `PhenotypeV1::from_noncoding` даёт
+нейтральный `default`; `shape_class` клампится в `0..=4`, `reserved != 0` и
+неизвестная версия/flags дают `None` при строгом `decode_cassette`.
+`phenotype_digest = blake3("VPHN1" || palette_version_le || decoded_fields_le)`
+— производная визуальная величина для кэша/сравнения, не входящая в
+`state_hash` и не исполняемая GeneVM (подробности и формулы цвета/формы — в
+[research/genome-visual-phenotype.md](research/genome-visual-phenotype.md) и
+[ADR-0013](adr/0013-functional-phenotype-and-trait-economy.md)).
+
+Ассемблер (`crates/vitagene-genome/src/asm.rs`, §7
+[isa-v1.md](isa-v1.md)) принимает как сырой hex, так и читаемую директиву:
+
+```text
+NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
+    [SAT <q16.16>] [WALL <q16.16>] [WAVINESS <q16.16>]
+    [SHAPE Round|Wavy|Lobed|Rod|Polygon|0..=4] [PARAM <u16>]
+```
+
+Поля необязательны (default `0`), порядок свободный, ключи/имена форм
+регистронезависимы; Q16.16-литералы в `[0, 1]` переводятся в канонический
+Q0.16-локус (`0 → 0`, `1.0 → 65535`), `PARAM` — сырой `u16` (decimal/`0x...`).
+`PhenotypeV1::encode_cassette()` формирует канонический заголовок/reserved.
+Дизассемблер печатает каноническую кассету как `NONCODING PHN1 ...`, хвост
+после 23 байт — отдельной строкой `NONCODING <hex>`, а невалидную/неканоническую
+кассету — hex-строкой целиком; `assemble(&disassemble(&g))` байт-идентичен.
+
+Эталонные геномы `genomes/reference/*.asm` показывают различие линий
+(демонстрация, не правило геймплея; `noncoding` не исполняется GeneVM):
+
+| Геном | `PHN1`-кассета | `phenotype_digest` |
+| --- | --- | --- |
+| `g0_phototroph` | `WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0` | `67651cb6fe27f3dfae856a351df0cffc599db79d5facc9a27e72fda41990408a` |
+| `g1_dark_response` | `WARM 0 COOL 0.625 DARK 0.5 SAT 0.875 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 32768` | `ceab9b9028f0a7fb6a3a08aca1940abcedbd80a13c8489522556a2d1a1dd297e` |
+| `g2_detritivore` | `WARM 0.75 COOL 0.25 DARK 0.25 SAT 0.875 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `661d14d0a0f097ecf48d4d7c2912013287e8b4081f250d47ee740aaa523bdc77` |
