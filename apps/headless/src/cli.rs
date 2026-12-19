@@ -1,0 +1,258 @@
+use vitagene_scheduler::lod::LodLevel;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompareHashFormat {
+    Json,
+    Text,
+}
+
+fn parse_compare_hash_format(value: &str) -> Result<CompareHashFormat, String> {
+    match value {
+        "json" => Ok(CompareHashFormat::Json),
+        "text" => Ok(CompareHashFormat::Text),
+        other => Err(format!(
+            "invalid value `{other}` for --compare-hash-format: expected json or text"
+        )),
+    }
+}
+
+fn parse_lod_level(value: &str) -> Result<LodLevel, String> {
+    LodLevel::parse(value).ok_or_else(|| {
+        format!(
+            "invalid value `{value}` for --lod-level: expected 0..=3 (world, chunks, cells, cell_detail)"
+        )
+    })
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CliArgs {
+    pub(crate) seed: Option<u64>,
+    pub(crate) ticks: Option<u64>,
+    pub(crate) cells: Option<u32>,
+    pub(crate) width: Option<u32>,
+    pub(crate) height: Option<u32>,
+    pub(crate) max_cells: Option<u32>,
+    pub(crate) genome: Option<String>,
+    pub(crate) scenario: Option<String>,
+    pub(crate) summary_every: Option<u64>,
+    pub(crate) report_json: Option<String>,
+    pub(crate) lod_level: Option<LodLevel>,
+    pub(crate) lod_out: Option<String>,
+    pub(crate) lod_offset: Option<u32>,
+    pub(crate) lod_limit: Option<u32>,
+    pub(crate) lod_cell: Option<u64>,
+    pub(crate) hash_every: Option<u64>,
+    pub(crate) hash_checks: Option<String>,
+    pub(crate) compare_hash_files: Option<(String, String)>,
+    pub(crate) compare_hash_format: Option<CompareHashFormat>,
+    pub(crate) metrics_out: Option<String>,
+    pub(crate) checkpoint_out: Option<String>,
+    pub(crate) replay_out: Option<String>,
+    pub(crate) artifacts_out: Option<String>,
+    pub(crate) bundle_out: Option<String>,
+    pub(crate) verify_artifacts: Option<String>,
+    pub(crate) verify_bundle: Option<String>,
+    pub(crate) verify_report: Option<String>,
+    pub(crate) pre_registration: Option<String>,
+    pub(crate) device_info: Option<String>,
+    pub(crate) no_timing: bool,
+    pub(crate) bench: bool,
+    pub(crate) help: bool,
+    pub(crate) version: bool,
+}
+
+fn parse_value<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, String> {
+    iter.next()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_u64_flag(value: &str, flag: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("invalid value `{value}` for {flag}: expected unsigned integer"))
+}
+
+fn parse_u32_flag(value: &str, flag: &str) -> Result<u32, String> {
+    value.parse::<u32>().map_err(|_| {
+        format!("invalid value `{value}` for {flag}: expected unsigned 32-bit integer")
+    })
+}
+
+/// Parses command-line arguments (without program name). Supports
+/// `--flag value` pairs and boolean flags; rejects unknown arguments.
+pub(crate) fn parse_args<I>(iter: I) -> Result<CliArgs, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut args = CliArgs::default();
+    let mut iter = iter.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--seed" => {
+                let value = parse_value(&mut iter, "--seed")?;
+                args.seed = Some(parse_u64_flag(&value, "--seed")?);
+            }
+            "--ticks" => {
+                let value = parse_value(&mut iter, "--ticks")?;
+                args.ticks = Some(parse_u64_flag(&value, "--ticks")?);
+            }
+            "--cells" => {
+                let value = parse_value(&mut iter, "--cells")?;
+                args.cells = Some(parse_u32_flag(&value, "--cells")?);
+            }
+            "--width" => {
+                let value = parse_value(&mut iter, "--width")?;
+                args.width = Some(parse_u32_flag(&value, "--width")?);
+            }
+            "--height" => {
+                let value = parse_value(&mut iter, "--height")?;
+                args.height = Some(parse_u32_flag(&value, "--height")?);
+            }
+            "--max-cells" => {
+                let value = parse_value(&mut iter, "--max-cells")?;
+                args.max_cells = Some(parse_u32_flag(&value, "--max-cells")?);
+            }
+            "--genome" => {
+                args.genome = Some(parse_value(&mut iter, "--genome")?);
+            }
+            "--scenario" => {
+                args.scenario = Some(parse_value(&mut iter, "--scenario")?);
+            }
+            "--summary-every" => {
+                let value = parse_value(&mut iter, "--summary-every")?;
+                args.summary_every = Some(parse_u64_flag(&value, "--summary-every")?);
+            }
+            "--report-json" => {
+                args.report_json = Some(parse_value(&mut iter, "--report-json")?);
+            }
+            "--lod-level" => {
+                let value = parse_value(&mut iter, "--lod-level")?;
+                args.lod_level = Some(parse_lod_level(&value)?);
+            }
+            "--lod-out" => {
+                args.lod_out = Some(parse_value(&mut iter, "--lod-out")?);
+            }
+            "--lod-offset" => {
+                let value = parse_value(&mut iter, "--lod-offset")?;
+                args.lod_offset = Some(parse_u32_flag(&value, "--lod-offset")?);
+            }
+            "--lod-limit" => {
+                let value = parse_value(&mut iter, "--lod-limit")?;
+                args.lod_limit = Some(parse_u32_flag(&value, "--lod-limit")?);
+            }
+            "--lod-cell" => {
+                let value = parse_value(&mut iter, "--lod-cell")?;
+                args.lod_cell = Some(parse_u64_flag(&value, "--lod-cell")?);
+            }
+            "--hash-every" => {
+                let value = parse_value(&mut iter, "--hash-every")?;
+                args.hash_every = Some(parse_u64_flag(&value, "--hash-every")?);
+            }
+            "--hash-checks" => {
+                args.hash_checks = Some(parse_value(&mut iter, "--hash-checks")?);
+            }
+            "--compare-hash-files" => {
+                let expected = parse_value(&mut iter, "--compare-hash-files")?;
+                let actual = iter
+                    .next()
+                    .ok_or_else(|| "missing second value for --compare-hash-files".to_owned())?;
+                args.compare_hash_files = Some((expected, actual));
+            }
+            "--compare-hash-format" => {
+                let value = parse_value(&mut iter, "--compare-hash-format")?;
+                args.compare_hash_format = Some(parse_compare_hash_format(&value)?);
+            }
+            "--metrics-out" => {
+                args.metrics_out = Some(parse_value(&mut iter, "--metrics-out")?);
+            }
+            "--checkpoint-out" => {
+                args.checkpoint_out = Some(parse_value(&mut iter, "--checkpoint-out")?);
+            }
+            "--replay-out" => {
+                args.replay_out = Some(parse_value(&mut iter, "--replay-out")?);
+            }
+            "--artifacts-out" => {
+                args.artifacts_out = Some(parse_value(&mut iter, "--artifacts-out")?);
+            }
+            "--bundle-out" => {
+                args.bundle_out = Some(parse_value(&mut iter, "--bundle-out")?);
+            }
+            "--verify-artifacts" => {
+                args.verify_artifacts = Some(parse_value(&mut iter, "--verify-artifacts")?);
+            }
+            "--verify-bundle" => {
+                args.verify_bundle = Some(parse_value(&mut iter, "--verify-bundle")?);
+            }
+            "--verify-report" => {
+                args.verify_report = Some(parse_value(&mut iter, "--verify-report")?);
+            }
+            "--pre-registration" => {
+                args.pre_registration = Some(parse_value(&mut iter, "--pre-registration")?);
+            }
+            "--device-info" => {
+                args.device_info = Some(parse_value(&mut iter, "--device-info")?);
+            }
+            "--no-timing" => args.no_timing = true,
+            "--bench" => args.bench = true,
+            "--help" | "-h" => args.help = true,
+            "--version" | "-V" => args.version = true,
+            other => {
+                return Err(format!("unknown argument `{other}` (try --help)"));
+            }
+        }
+    }
+    Ok(args)
+}
+
+pub(crate) fn print_help() {
+    println!(
+        "vitagene-headless {} — deterministic headless simulation\n\
+\n\
+USAGE:\n\
+  vitagene-headless [OPTIONS]\n\
+\n\
+OPTIONS:\n\
+  --seed <u64>            master RNG seed (default 42)\n\
+  --ticks <u64>           base ticks to simulate (default 120 normal, 30 bench)\n\
+  --cells <u32>           initial cells (default 8 normal, 1000 bench)\n\
+  --width <u32>           world field grid width (default 32 normal; auto bench)\n\
+  --height <u32>          world field grid height (default 32 normal; auto bench)\n\
+  --max-cells <u32>       live-cell cap (default 4096 normal; 2*cells+16 bench)\n\
+  --genome <path>         founder genome assembly (default genomes/reference/g0_phototroph.asm)\n\
+  --scenario <json>       scenario JSON applied on top of defaults (CLI overrides)\n\
+  --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
+  --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
+  --lod-level <0..3>      semantic LOD JSON for final tick: 0 world, 1 chunks,\n\
+                          2 cells, 3 cell_detail (names accepted)\n\
+  --lod-out <path|->      write LOD JSON to path (stdout when omitted or `-`)\n\
+  --lod-offset <u32>      L2 cells page offset (default 0)\n\
+  --lod-limit <u32>       L2 cells page limit 1..=4096 (default 256)\n\
+  --lod-cell <u64>        target cell id for L3 cell_detail (default lowest live)\n\
+  --hash-checks <path>    write periodic state-hash checks JSON for the run\n\
+  --hash-every <ticks>    hash-check interval in ticks (default 1000; needs --hash-checks)\n\
+  --compare-hash-files <a.json> <b.json>\n\
+                          compare two hash-check files and print a report\n\
+  --compare-hash-format <json|text>\n\
+                          comparison report format (default json)\n\
+  --metrics-out <path>    write canonical metrics-series v1 JSON (Q16.16 raw values,\n\
+                          units, explicit null/Unavailable reasons)\n\
+  --checkpoint-out <dir>  commit a v2 snapshot checkpoint through persistence into\n\
+                          the world repository directory <dir>\n\
+  --replay-out <path>     write canonical replay journal JSONL importable by ReplayLog\n\
+  --artifacts-out <path>  write BLAKE3/size/schema-version artifact refs report\n\
+                          (manifest/metrics/replay/hash-checks/checkpoint)\n\
+  --bundle-out <path>     write canonical experiment-bundle v1 JSON\n\
+  --pre-registration <path> optional pre-registration file hashed into the bundle\n\
+  --device-info <path>    optional device-info file hashed into the bundle\n\
+  --verify-artifacts <path> verify artifact refs, files and checkpoint restore/hash\n\
+  --verify-bundle <path>  verify experiment bundle, files and checkpoint restore/hash\n\
+  --verify-report <path>  machine-readable verify report path (default <target>.verify.json)\n\
+  --no-timing             omit the non-deterministic runtime block from --report-json\n\
+  --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
+  --help, -h              show this help\n\
+  --version, -V           print version\n\
+\n\
+Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
+        env!("CARGO_PKG_VERSION")
+    );
+}

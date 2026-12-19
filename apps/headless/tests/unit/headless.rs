@@ -1,0 +1,282 @@
+
+use super::*;
+
+use crate::cli::{CliArgs, CompareHashFormat, parse_args};
+use crate::run::run;
+use crate::scenario::{ScenarioFile, apply_scenario, bench_config};
+use vitagene_core::Tick;
+use vitagene_scheduler::lod::LodLevel;
+use vitagene_scheduler::{LightAxis, LightGradient, SimConfig};
+
+#[test]
+fn parse_args_parses_all_flags() {
+    let args = parse_args(
+        [
+            "--seed",
+            "7",
+            "--ticks",
+            "15",
+            "--cells",
+            "3",
+            "--width",
+            "16",
+            "--height",
+            "20",
+            "--max-cells",
+            "50",
+            "--genome",
+            "g.asm",
+            "--scenario",
+            "s.json",
+            "--summary-every",
+            "5",
+            "--report-json",
+            "out.json",
+            "--lod-level",
+            "2",
+            "--lod-out",
+            "lod.json",
+            "--lod-offset",
+            "4",
+            "--lod-limit",
+            "8",
+            "--lod-cell",
+            "7",
+            "--hash-every",
+            "10",
+            "--hash-checks",
+            "checks.json",
+            "--compare-hash-files",
+            "a.json",
+            "b.json",
+            "--compare-hash-format",
+            "text",
+            "--metrics-out",
+            "metrics.json",
+            "--checkpoint-out",
+            "checkpoint",
+            "--replay-out",
+            "replay.jsonl",
+            "--artifacts-out",
+            "artifacts.json",
+            "--bundle-out",
+            "bundle.json",
+            "--verify-artifacts",
+            "verify-artifacts.json",
+            "--verify-bundle",
+            "verify-bundle.json",
+            "--verify-report",
+            "verify-report.json",
+            "--pre-registration",
+            "pre.json",
+            "--device-info",
+            "device.json",
+            "--no-timing",
+            "--bench",
+        ]
+        .into_iter()
+        .map(String::from),
+    )
+    .unwrap();
+    assert_eq!(
+        args,
+        CliArgs {
+            seed: Some(7),
+            ticks: Some(15),
+            cells: Some(3),
+            width: Some(16),
+            height: Some(20),
+            max_cells: Some(50),
+            genome: Some("g.asm".to_owned()),
+            scenario: Some("s.json".to_owned()),
+            summary_every: Some(5),
+            report_json: Some("out.json".to_owned()),
+            lod_level: Some(LodLevel::Cells),
+            lod_out: Some("lod.json".to_owned()),
+            lod_offset: Some(4),
+            lod_limit: Some(8),
+            lod_cell: Some(7),
+            hash_every: Some(10),
+            hash_checks: Some("checks.json".to_owned()),
+            compare_hash_files: Some(("a.json".to_owned(), "b.json".to_owned())),
+            compare_hash_format: Some(CompareHashFormat::Text),
+            metrics_out: Some("metrics.json".to_owned()),
+            checkpoint_out: Some("checkpoint".to_owned()),
+            replay_out: Some("replay.jsonl".to_owned()),
+            artifacts_out: Some("artifacts.json".to_owned()),
+            bundle_out: Some("bundle.json".to_owned()),
+            verify_artifacts: Some("verify-artifacts.json".to_owned()),
+            verify_bundle: Some("verify-bundle.json".to_owned()),
+            verify_report: Some("verify-report.json".to_owned()),
+            pre_registration: Some("pre.json".to_owned()),
+            device_info: Some("device.json".to_owned()),
+            no_timing: true,
+            bench: true,
+            help: false,
+            version: false,
+        }
+    );
+}
+
+#[test]
+fn parse_args_rejects_bad_input() {
+    assert!(parse_args(["--seed"].into_iter().map(String::from)).is_err());
+    assert!(parse_args(["--seed", "abc"].into_iter().map(String::from)).is_err());
+    assert!(parse_args(["--ticks", "-1"].into_iter().map(String::from)).is_err());
+    assert!(parse_args(["--lod-level", "9"].into_iter().map(String::from)).is_err());
+    assert!(
+        parse_args(
+            ["--compare-hash-files", "only.json"]
+                .into_iter()
+                .map(String::from)
+        )
+        .is_err()
+    );
+    assert!(
+        parse_args(
+            ["--compare-hash-format", "yaml"]
+                .into_iter()
+                .map(String::from)
+        )
+        .is_err()
+    );
+    assert!(parse_args(["--bogus"].into_iter().map(String::from)).is_err());
+    let help = parse_args(["--help"].into_iter().map(String::from)).unwrap();
+    assert!(help.help);
+}
+
+#[test]
+fn scenario_json_applies_overrides_and_rejects_unknown_fields() {
+    let text = r#"{
+            "name": "test",
+            "seed": 9,
+            "ticks": 12,
+            "initial_cells": 2,
+            "world_width_cells": 8,
+            "world_height_cells": 6,
+            "light_q16": 0,
+            "nutrients_q16": 65536,
+            "mutation_enabled": false
+        }"#;
+    let scenario: ScenarioFile = serde_json::from_str(text).unwrap();
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &scenario);
+    assert_eq!(config.seed, 9);
+    assert_eq!(config.initial_cells, 2);
+    assert_eq!(config.world.width_cells, 8);
+    assert_eq!(config.world.height_cells, 6);
+    assert_eq!(config.light_uniform_raw, 0);
+    assert_eq!(config.nutrients_uniform_raw, 65_536);
+    config.validate().unwrap();
+    let bad = serde_json::from_str::<ScenarioFile>(r#"{"unknown_field": 1}"#);
+    assert!(bad.is_err());
+
+    let patterned: ScenarioFile = serde_json::from_str(
+            r#"{
+                "name": "patterns",
+                "seeds_planned": [1, 2],
+                "light_gradient": {"min_q16": 6554, "max_q16": 65536, "axis": "x"},
+                "nutrient_patches": {"count": 2, "radius": 3, "inside_q16": 4194304, "outside_q16": 131072},
+                "light_cycle": {"period_ticks": 12, "on_ticks": 8, "on_level_q16": 65536, "off_level_q16": 0},
+                "seed": 77
+            }"#,
+        )
+        .unwrap();
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &patterned);
+    assert_eq!(
+        config.light_gradient,
+        Some(LightGradient {
+            min_raw: 6554,
+            max_raw: 65536,
+            axis: LightAxis::X
+        })
+    );
+    let patches = config.nutrient_patches.unwrap();
+    assert_eq!(patches.seed, 77);
+    assert_eq!(patches.count, 2);
+    let cycle = config.light_cycle.unwrap();
+    assert_eq!(cycle.period_ticks, 12);
+    assert_eq!(cycle.level_raw_at(Tick(8)), 0);
+    assert!(config.validate().is_err(), "gradient + cycle conflict");
+    config.light_gradient = None;
+    config.validate().unwrap();
+}
+
+#[test]
+fn bench_config_auto_sizes_world_for_thousand_and_ten_thousand_cells() {
+    let c1k = bench_config(1_000, 42, None, None, None).unwrap();
+    c1k.validate().unwrap();
+    assert_eq!(c1k.initial_cells, 1_000);
+    assert_eq!(c1k.max_cells, 2_016);
+    assert_eq!(c1k.cell.initial_energy_raw, BENCH_INITIAL_ENERGY_RAW);
+    assert!(c1k.world.width_cells >= 80);
+
+    let c10k = bench_config(10_000, 42, None, None, None).unwrap();
+    c10k.validate().unwrap();
+    assert_eq!(c10k.initial_cells, 10_000);
+    assert!(c10k.world.width_cells >= 224);
+    assert!(bench_config(0, 42, None, None, None).is_err());
+    assert!(bench_config(10, 42, None, None, Some(5)).is_err());
+}
+
+#[test]
+fn run_small_simulation_succeeds_and_reports_division() {
+    let args = CliArgs {
+        seed: Some(42),
+        ticks: Some(100),
+        cells: Some(2),
+        summary_every: Some(0),
+        ..CliArgs::default()
+    };
+    run(args).unwrap();
+}
+
+#[test]
+fn s2_uniform_control_scenario_has_equal_total_nutrient_mass() {
+    let patchy: ScenarioFile = serde_json::from_str(include_str!(
+        "../../../../scenarios/s2_patchy_nutrients.json"
+    ))
+    .unwrap();
+    let uniform: ScenarioFile = serde_json::from_str(include_str!(
+        "../../../../scenarios/s2_uniform_control.json"
+    ))
+    .unwrap();
+    let mut patchy_config = SimConfig::default();
+    apply_scenario(&mut patchy_config, &patchy);
+    patchy_config.validate().unwrap();
+    let mut uniform_config = SimConfig::default();
+    apply_scenario(&mut uniform_config, &uniform);
+    uniform_config.validate().unwrap();
+    assert_eq!(patchy_config.world.width_cells, 512);
+    assert_eq!(patchy_config.world.height_cells, 512);
+
+    let pattern = patchy_config.nutrient_patches.unwrap();
+    let width = patchy_config.world.width_cells;
+    let height = patchy_config.world.height_cells;
+    let mut grid = vec![false; (width * height) as usize];
+    for (cx, cy) in vitagene_scheduler::nutrient_patch_centers(&pattern, width, height) {
+        let r = i64::from(pattern.radius);
+        let y0 = (i64::from(cy) - r).max(0) as u32;
+        let y1 = (i64::from(cy) + r).min(i64::from(height) - 1) as u32;
+        let x0 = (i64::from(cx) - r).max(0) as u32;
+        let x1 = (i64::from(cx) + r).min(i64::from(width) - 1) as u32;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = i64::from(x) - i64::from(cx);
+                let dy = i64::from(y) - i64::from(cy);
+                if dx * dx + dy * dy <= r * r {
+                    grid[(y * width + x) as usize] = true;
+                }
+            }
+        }
+    }
+    let inside = grid.iter().filter(|value| **value).count() as i64;
+    let cells = i64::from(width) * i64::from(height);
+    let patchy_total =
+        inside * i64::from(pattern.inside_raw) + (cells - inside) * i64::from(pattern.outside_raw);
+    let uniform_total = cells * i64::from(uniform_config.nutrients_uniform_raw);
+    assert_eq!(inside, 5_654);
+    assert_eq!(patchy_total, uniform_total);
+    assert_eq!(patchy_total, 57_333_252_096);
+}
