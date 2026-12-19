@@ -131,7 +131,8 @@ impl Simulation {
             if dose <= 0 {
                 continue;
             }
-            let (applied, _mitigated) = self.apply_mitigated_damage(id, dose)?;
+            let (applied, _mitigated) =
+                self.apply_mitigated_damage(id, dose, crate::DamageKind::Thermal)?;
             if applied > 0 {
                 self.counters.thermal_damage_raw = self
                     .counters

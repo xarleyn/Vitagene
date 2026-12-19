@@ -92,6 +92,9 @@ mod tests;
 #[path = "../tests/unit/transmission_tests.rs"]
 mod transmission_tests;
 #[cfg(test)]
+#[path = "../tests/unit/vfx_capture_tests.rs"]
+mod vfx_capture_tests;
+#[cfg(test)]
 #[path = "../tests/unit/viewport_capture_tests.rs"]
 mod viewport_capture_tests;
 #[cfg(test)]
@@ -117,9 +120,10 @@ pub use actions::{
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
     CapturedActivation, CapturedCompatibilityRejection, CapturedConjugation, CapturedContact,
-    CapturedDeath, CapturedDivision, CapturedExcretion, CapturedMemoryDelta, CapturedRegisterDelta,
-    CapturedReinforcement, CapturedToxinDamage, CapturedTraceEntry, CapturedTransmission,
-    CapturedTransmissionFire, CapturedTransmissionPlasticity, TickCapture, TickCapturePlan,
+    CapturedDamage, CapturedDeath, CapturedDivision, CapturedExcretion, CapturedMemoryDelta,
+    CapturedRegisterDelta, CapturedReinforcement, CapturedSignalEmit, CapturedToxinDamage,
+    CapturedTraceEntry, CapturedTransfer, CapturedTransmission, CapturedTransmissionFire,
+    CapturedTransmissionPlasticity, DamageKind, TickCapture, TickCapturePlan,
 };
 pub use config::{
     AbioticConfig, CadenceConfig, CombatConfig, ConjugationConfig,

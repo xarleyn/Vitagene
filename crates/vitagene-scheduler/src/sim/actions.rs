@@ -791,6 +791,14 @@ impl Simulation {
             .counters
             .transfer_energy_spent_raw
             .saturating_add(cost_raw);
+        self.tick_capture.transfers.push(crate::CapturedTransfer {
+            tick: self.tick.get(),
+            source: cell_id,
+            target: partner,
+            bond_id: self.bonds.bond_between(cell_id, partner).map(|id| id.raw()),
+            substance: channel,
+            amount_raw: u64::try_from(amount_raw).unwrap_or(0),
+        });
         Ok(())
     }
 
@@ -846,6 +854,14 @@ impl Simulation {
         self.counters.emits = self.counters.emits.saturating_add(1);
         self.counters.emit_energy_spent_raw =
             self.counters.emit_energy_spent_raw.saturating_add(cost_raw);
+        self.tick_capture
+            .signal_emits
+            .push(crate::CapturedSignalEmit {
+                tick: self.tick.get(),
+                cell_id,
+                channel,
+                strength_raw: clamped,
+            });
         Ok(())
     }
 
@@ -1044,8 +1060,9 @@ impl Simulation {
         &mut self,
         cell_id: CellId,
         requested_raw: i32,
+        damage_kind: crate::DamageKind,
     ) -> Result<(i32, i32), SimError> {
-        self.apply_damage_chain(cell_id, requested_raw, true, 0, 0)
+        self.apply_damage_chain(cell_id, requested_raw, true, 0, 0, Some(damage_kind))
     }
 
     /// Shared incoming-damage chain:
@@ -1060,13 +1077,19 @@ impl Simulation {
     ///
     /// With zero pigments and `wall_protection = true` this is byte-for-byte
     /// the VIT-87/VIT-107 damage path. Returns `(applied_raw, mitigated_raw)`.
-    pub(super) fn apply_damage_chain(
+    ///
+    /// When `capture_kind` is `Some`, the observable per-layer stages are
+    /// appended to `tick_capture.damage` for a live target. Contact call sites
+    /// pass `None` because contact damage is already captured once via
+    /// `CapturedContact`; `CapturedDamage` is not a second source for it.
+    pub(crate) fn apply_damage_chain(
         &mut self,
         cell_id: CellId,
         requested_raw: i32,
         wall_protection: bool,
         dark_q16: i32,
         cool_q16: i32,
+        capture_kind: Option<crate::DamageKind>,
     ) -> Result<(i32, i32), SimError> {
         if requested_raw <= 0 {
             return Ok((0, 0));
@@ -1074,15 +1097,20 @@ impl Simulation {
         let tick = self.tick;
         let phenotype = self.config.phenotype;
         let mut remaining = requested_raw;
+        let mut envelope_mitigated = 0i32;
+        let mut pigment_mitigated = 0i32;
+        let mut live_target = false;
         if let Some(cell) = self.cells.get_mut(cell_id)
             && cell.is_alive()
         {
-            let mut residual = if wall_protection {
+            live_target = true;
+            let after_wall_protection = if wall_protection {
                 let effective = cell.effective_envelope_q16();
                 phenotype.protection_residual_raw(i64::from(remaining), effective)
             } else {
                 i64::from(remaining)
             };
+            let mut residual = after_wall_protection;
             if dark_q16 > 0 {
                 residual = phenotype.dark_protection_residual_raw(residual, dark_q16);
             }
@@ -1090,6 +1118,9 @@ impl Simulation {
                 residual = phenotype.cool_protection_residual_raw(residual, cool_q16);
             }
             let residual = residual.clamp(0, i64::from(remaining)) as i32;
+            let after_wall_protection = after_wall_protection.clamp(0, i64::from(remaining)) as i32;
+            pigment_mitigated = after_wall_protection.saturating_sub(residual);
+            let mut envelope_absorbed = 0i32;
             if wall_protection
                 && cell.envelope_q16 > 0
                 && cell.envelope_integrity_q16 > 0
@@ -1099,9 +1130,13 @@ impl Simulation {
                 let absorbed = residual.min(integrity);
                 cell.envelope_integrity_q16 = integrity - absorbed;
                 remaining = residual - absorbed;
+                envelope_absorbed = absorbed;
             } else {
                 remaining = residual;
             }
+            envelope_mitigated = requested_raw
+                .saturating_sub(after_wall_protection)
+                .saturating_add(envelope_absorbed);
         }
         let wall_mitigated = requested_raw - remaining;
         let mut mitigated = 0i32;
@@ -1134,6 +1169,18 @@ impl Simulation {
         } else {
             0
         };
+        if live_target && let Some(kind) = capture_kind {
+            self.tick_capture.damage.push(crate::CapturedDamage {
+                tick: self.tick.get(),
+                cell_id,
+                kind,
+                requested_raw,
+                envelope_mitigated_raw: envelope_mitigated,
+                pigment_mitigated_raw: pigment_mitigated,
+                reinforcement_mitigated_raw: mitigated,
+                applied_raw: applied,
+            });
+        }
         self.careers.record(cell_id, |c| {
             credit(&mut c.damage_taken_raw, applied);
             credit(&mut c.mitigated_raw, wall_mitigated + mitigated);
@@ -1408,8 +1455,10 @@ impl Simulation {
             target.m_raw -= m;
             target.energy_raw -= energy;
         }
+        // Contact damage is captured once via `CapturedContact`; do not
+        // duplicate it in `CapturedDamage`.
         let (damage_raw, mitigated_raw) =
-            match self.apply_damage_chain(partner, damage, true, 0, target_cool_q16) {
+            match self.apply_damage_chain(partner, damage, true, 0, target_cool_q16, None) {
                 Ok(result) => result,
                 Err(error) => {
                     self.reservations.release_batch(&ids);

@@ -196,8 +196,14 @@ impl Simulation {
             }
             let base = base.clamp(0, i64::from(i32::MAX)) as i32;
             let active = self.active_pigments_for_genome(genome, maintained)?;
-            let (applied, _mitigated) =
-                self.apply_damage_chain(id, base, false, active.dark_q16, active.cool_q16)?;
+            let (applied, _mitigated) = self.apply_damage_chain(
+                id,
+                base,
+                false,
+                active.dark_q16,
+                active.cool_q16,
+                Some(crate::DamageKind::Photo),
+            )?;
             if applied > 0 {
                 self.counters.photodamage_applied_raw = self
                     .counters

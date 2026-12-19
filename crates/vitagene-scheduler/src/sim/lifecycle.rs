@@ -129,8 +129,14 @@ impl Simulation {
                 continue;
             }
             let active = self.active_pigments_for_cell(id)?;
-            let (applied, mitigated) =
-                self.apply_damage_chain(id, dose, true, active.dark_q16, active.cool_q16)?;
+            let (applied, mitigated) = self.apply_damage_chain(
+                id,
+                dose,
+                true,
+                active.dark_q16,
+                active.cool_q16,
+                Some(crate::DamageKind::Toxin),
+            )?;
             // Keep the legacy counter and the ADR-0013 applied counter aligned.
             if applied > 0 {
                 self.counters.toxin_damage_raw = self
@@ -166,8 +172,14 @@ impl Simulation {
     pub(super) fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
         let phenotype = self.config.phenotype;
         let mut paid_total: i64 = 0;
-        let mut deaths: Vec<(CellId, Vec2, GenomeId, [i64; MATTER_RESOURCE_COUNT], i64)> =
-            Vec::new();
+        let mut deaths: Vec<(
+            CellId,
+            Vec2,
+            GenomeId,
+            Fx,
+            [i64; MATTER_RESOURCE_COUNT],
+            i64,
+        )> = Vec::new();
         for cell in self.cells.iter_mut() {
             cell.advance_age(1);
             if !cell.is_alive() {
@@ -202,6 +214,7 @@ impl Simulation {
                     cell.id,
                     cell.position,
                     cell.genome,
+                    cell.radius,
                     matter_snapshot,
                     energy_snapshot,
                 ));
@@ -217,11 +230,19 @@ impl Simulation {
                 .maintenance_paid_raw
                 .saturating_add(paid_total);
         }
-        for (id, pos, genome, matter_snapshot, energy_snapshot) in deaths {
+        for (id, pos, genome, radius, matter_snapshot, energy_snapshot) in deaths {
             let outcome =
                 self.cells
                     .kill_cell_with_config(id, DeathCause::MaintenanceUnpaid, &phenotype)?;
-            self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
+            self.finish_death(
+                id,
+                pos,
+                genome,
+                radius,
+                &outcome,
+                &matter_snapshot,
+                energy_snapshot,
+            )?;
         }
         Ok(())
     }
@@ -486,12 +507,20 @@ impl Simulation {
         }
         let pos = cell.position;
         let genome = cell.genome;
+        let radius = cell.radius;
         let phenotype = self.config.phenotype;
         let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell, &phenotype);
         let mut outcome = self.cells.kill_cell_with_config(id, cause, &phenotype)?;
         let local_heat = outcome.heat_raw;
-        let exact_heat =
-            self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
+        let exact_heat = self.finish_death(
+            id,
+            pos,
+            genome,
+            radius,
+            &outcome,
+            &matter_snapshot,
+            energy_snapshot,
+        )?;
         // Keep the returned diagnosis aligned with the exact ledger heat.
         // The cell crate's local conversion potential is rounded per cell;
         // the scheduler ledger rounds the global weighted matter stock, so
@@ -504,11 +533,13 @@ impl Simulation {
         Ok(Some(outcome))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_death(
         &mut self,
         id: CellId,
         pos: Vec2,
         genome: GenomeId,
+        radius: Fx,
         outcome: &DeathOutcome,
         matter_snapshot: &[i64; MATTER_RESOURCE_COUNT],
         energy_snapshot: i64,
@@ -588,6 +619,9 @@ impl Simulation {
             cell_id: id.raw(),
             genome_id: genome,
             cause: outcome.cause,
+            x_q16_16: pos.x.raw(),
+            y_q16_16: pos.y.raw(),
+            radius_q16_16: radius.raw(),
         });
         self.careers.seal(
             id,

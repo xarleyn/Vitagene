@@ -515,6 +515,36 @@ Read-only view для агентов/heads-up UI; не является сост
 limit, пагинацию, `Unavailable`, детерминизм JSON, неизменность
 `state_hash`/счётчиков и совпадение с контрольным прогоном после LOD.
 
+### Эфемерный VFX-capture (ADR-0025, VIT-161)
+
+`TickCapture` (доступен через `tick_capture()`/`take_tick_capture()`) фиксирует
+наблюдательные факты тика и полностью очищается в начале каждого `step()` (и
+при ошибке шага); capture не входит в `state_hash`, snapshots, `ManifestV1`,
+аудит, RNG и replay. Добавлены аддитивные записи:
+
+- `CapturedTransfer { tick, source, target, bond_id: Option<u64>, substance, amount_raw }`
+  — успешный `TRANSFER` по bond-соседу после списания/зачисления; `substance`
+  — канал `N/F/B/M/D/X` (`0..=5`), `amount_raw` — фактически перенесённое
+  положительное количество; `bond_id` ищется по паре клеток (`None` только в
+  деградированном состоянии). Отдельного переноса `energy_raw` нет.
+- `CapturedDamage { tick, cell_id, kind: DamageKind, requested_raw,
+  envelope_mitigated_raw, pigment_mitigated_raw, reinforcement_mitigated_raw,
+  applied_raw }` — разбивка стадий `apply_damage_chain`. Пишутся только
+  неконтактные виды (`Toxin`, `Photo`, `Thermal`, `Other`); контактный урон
+  `PUNCTURE`/`DIGEST` берётся из `CapturedContact` и в `damage` не дублируется.
+  Старый `CapturedToxinDamage` сохранён и заполняется вместе с `DamageKind::Toxin`.
+- `CapturedDeath` расширен последней позой до удаления (`x_q16_16`,
+  `y_q16_16`, `radius_q16_16`); цвет/фенотип не тащится — UI использует
+  последний отрисованный кадр или кэш фенотипа по `genome_id`.
+- `CapturedSignalEmit { tick, cell_id, channel, strength_raw }` — broadcast
+  `EMIT` в поле сигналов (`handle_emit`); neural bond-канал
+  `CapturedTransmission` остаётся отдельным и `CapturedSignalEmit` не порождает.
+
+Тесты `vfx_capture_tests` покрывают `TRANSFER` по всем веществам и отказы,
+контактный capture без дублирования, разбивку toxin/photo/thermal/envelope/
+pigment/`REINFORCE`, смерть с pose/причиной, разделение broadcast/neural
+`EMIT` и неизменность `state_hash`/аудита/кадра при наблюдении capture.
+
 ## Ограничения вертикального среза
 
 - Реализованы `MOVE`/`ROTATE`/`THRUST`, взаимный `ATTACH`/односторонний

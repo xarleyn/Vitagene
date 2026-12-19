@@ -101,12 +101,20 @@ pub struct CapturedDivision {
 
 /// Cell death observed during a tick (ephemeral capture; not persisted in
 /// snapshots or `state_hash`).
+///
+/// Pose fields are the cell's last authoritative position/radius before it
+/// was removed, so the UI can place a ghost without inventing coordinates.
+/// Phenotype/color is intentionally not captured: the host/UI keeps the last
+/// painted frame (or resolves the cached visual phenotype from `genome_id`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedDeath {
     pub tick: u64,
     pub cell_id: u64,
     pub genome_id: GenomeId,
     pub cause: vitagene_cell::DeathCause,
+    pub x_q16_16: i32,
+    pub y_q16_16: i32,
+    pub radius_q16_16: i32,
 }
 
 /// Successful accessory conjugation/crossover observed during a tick
@@ -137,6 +145,59 @@ pub struct CapturedContact {
     pub ruptured: bool,
 }
 
+/// Successful bond-mediated `TRANSFER` of one matter substance during a tick.
+///
+/// `substance` is the `ResourceKind` action channel (`0..=5` = `N/F/B/M/D/X`),
+/// `amount_raw` is the positive amount actually moved after capacity checks,
+/// and `bond_id` is resolved from the active bond between `source` and
+/// `target` (`None` only if that lookup fails in degraded state). `TRANSFER`
+/// moves matter pools only; there is no separate `energy_raw` substance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedTransfer {
+    pub tick: u64,
+    pub source: CellId,
+    pub target: CellId,
+    pub bond_id: Option<u64>,
+    pub substance: u8,
+    pub amount_raw: u64,
+}
+
+/// Damage source kind for [`CapturedDamage`].
+///
+/// `ContactPuncture`/`ContactDigest` mirror the wire taxonomy; scheduler
+/// contact damage is captured once via [`CapturedContact`] and is not
+/// duplicated through [`TickCapture::damage`]. Non-contact damage phases emit
+/// `Toxin`, `Photo`, `Thermal`, or `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DamageKind {
+    ContactPuncture,
+    ContactDigest,
+    Toxin,
+    Photo,
+    Thermal,
+    Other,
+}
+
+/// One damage-chain observation with per-layer mitigation breakdown
+/// (ephemeral capture; not persisted in snapshots or `state_hash`).
+///
+/// `envelope_mitigated_raw` covers saturating wall protection and wall
+/// integrity absorption; `pigment_mitigated_raw` covers `dark`/`cool`
+/// protection; `reinforcement_mitigated_raw` is active `REINFORCE` absorption;
+/// `applied_raw` is bounded by remaining membrane integrity exactly as
+/// returned by `Cell::apply_damage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedDamage {
+    pub tick: u64,
+    pub cell_id: CellId,
+    pub kind: DamageKind,
+    pub requested_raw: i32,
+    pub envelope_mitigated_raw: i32,
+    pub pigment_mitigated_raw: i32,
+    pub reinforcement_mitigated_raw: i32,
+    pub applied_raw: i32,
+}
+
 /// Successful material toxin excretion (`EMIT TOXINS`) during a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedExcretion {
@@ -146,6 +207,9 @@ pub struct CapturedExcretion {
 }
 
 /// Local toxin dose-response damage applied to a cell during a tick.
+///
+/// Kept in addition to [`CapturedDamage`] (`DamageKind::Toxin`) for existing
+/// consumers; `mitigated_raw` here remains the `REINFORCE` mitigation share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedToxinDamage {
     pub cell_id: CellId,
@@ -172,6 +236,19 @@ pub struct CapturedReinforcement {
     pub total_raw: i32,
     pub expires_tick: u64,
     pub energy_spent_raw: i64,
+}
+
+/// Broadcast signal written to the signal field by `EMIT`.
+///
+/// This is distinct from bond-mediated neural `EMIT` (`CapturedTransmission`):
+/// broadcast events never create a bond impulse, and neural impulses never
+/// create a `CapturedSignalEmit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedSignalEmit {
+    pub tick: u64,
+    pub cell_id: CellId,
+    pub channel: u8,
+    pub strength_raw: i32,
 }
 
 /// One bond-mediated neural impulse enqueued by an `EMIT` intent.
@@ -219,10 +296,14 @@ pub struct TickCapture {
     pub divisions: Vec<CapturedDivision>,
     pub deaths: Vec<CapturedDeath>,
     pub contacts: Vec<CapturedContact>,
+    pub transfers: Vec<CapturedTransfer>,
     pub excretions: Vec<CapturedExcretion>,
+    /// Non-contact damage-chain observations (`Contact*` stays in `contacts`).
+    pub damage: Vec<CapturedDamage>,
     pub toxin_damage: Vec<CapturedToxinDamage>,
     pub reinforcements: Vec<CapturedReinforcement>,
     pub compatibility_rejections: Vec<CapturedCompatibilityRejection>,
+    pub signal_emits: Vec<CapturedSignalEmit>,
     pub transmissions: Vec<CapturedTransmission>,
     pub transmission_fires: Vec<CapturedTransmissionFire>,
     pub transmission_plasticity: Vec<CapturedTransmissionPlasticity>,
