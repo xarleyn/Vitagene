@@ -8,6 +8,7 @@ pub mod progress_bar;
 pub mod status;
 pub mod tabs;
 pub mod tooltip;
+pub mod truncated_text;
 
 pub use button::{Button, ButtonVariant, IconButton};
 pub use glyph::{Glyph, Icon};
@@ -17,3 +18,4 @@ pub use progress_bar::ProgressBar;
 pub use status::{Badge, Status, StatusDot};
 pub use tabs::{SegmentedControl, Tabs};
 pub use tooltip::{Tooltip, attach_tooltip};
+pub use truncated_text::TruncatedText;

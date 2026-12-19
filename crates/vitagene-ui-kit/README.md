@@ -49,6 +49,10 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
   `StatusDot::new(label)` — семантические статусы с обязательными
   глифом/текстом (не только цветом), `Role::Status`.
 - `Tooltip` + `attach_tooltip(element, text)` — обёртка над GPUI tooltip.
+- `TruncatedText::new(id, text)` — однострочный текст с `min_w(0)` +
+  `overflow_hidden` + `text_ellipsis`, полным текстом в hover-тултипе и
+  AccessKit `Label` (правило «Truncate + Tooltip», VIT-200); `.mono(true)` для
+  чисел/ID, `.tooltip_text(...)` для отдельного полного текста.
 - `Tabs::new(id, labels, selected)` и `SegmentedControl::new(id, labels,
   selected)` — контролируемые вкладки/сегменты с `.on_select(...)`,
   `.focus_handle(...)`, клавиатурой Left/Right/Home/End/Enter/Space,
