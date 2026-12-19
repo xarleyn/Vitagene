@@ -14,6 +14,7 @@ mod error;
 mod hash_report;
 mod input;
 mod journal;
+mod jsonl;
 
 pub use compat::{
     CompatibilityField, CompatibilityMismatch, CompatibilityReport,
@@ -34,4 +35,8 @@ pub use journal::{
     DEFAULT_SEGMENT_MAX_BYTES, DEFAULT_SEGMENT_TARGET_BYTES, JournalSegment, JournalSummary,
     RECOMMENDED_SEGMENT_TARGET_MAX_BYTES, RECOMMENDED_SEGMENT_TARGET_MIN_BYTES, ReplayLog,
     ReplayLogMetadata, ReplayLogSnapshot, SegmentLimits,
+};
+pub use jsonl::{
+    REPLAY_JSONL_SCHEMA, REPLAY_JSONL_SCHEMA_VERSION, ReplayJsonlError, export_replay_jsonl,
+    import_replay_jsonl,
 };

@@ -2,9 +2,9 @@
 
 **Слой:** L5 · **Статус:** P0/P1 core + компоненты P2–P4
 (retention/quota, GC/leases/recovery, health/prune, `.vgs` import, sidecar v2
-policy/audit/idempotency/quota-ledger/research metadata, catalog backup/restore,
-crash-injection тесты, perf-пример); живая интеграция с Simulation/scheduler —
-отдельно.
+policy/audit/idempotency/quota-ledger/research metadata, CAS research artifact
+store с pin-aware prune, catalog backup/restore, crash-injection тесты,
+perf-пример); живая интеграция с Simulation/scheduler — отдельно.
 
 Долговременное хранение миров, checkpoint-ы и ветвление.
 
@@ -228,6 +228,38 @@ opaque-поля — только канонические protocol/result bytes 
   `soft_limit` только отражается `soft_limit_exceeded()`. Каждая мутация пишет
   ledger-строку в той же `IMMEDIATE` транзакции; `idempotency_key` защищает от
   повторного reserve/списания; ledger хранит контекст и append-only историю.
+
+### CAS research artifact store (VIT-95)
+
+- `ResearchArtifactStore::{open, with_limits}` — content-addressed хранилище
+  сырых байтов исследовательских артефактов в
+  `<root>/research_artifacts/objects/ab/cd/<blake3>.bin` (staging + fsync +
+  no-clobber publish, как у `.vgo` CAS). Адресация — сырой BLAKE3-256 digest;
+  `get_artifact`/`verify_object` пересчитывают hash и отклоняют подмену
+  (`CorruptObject`), `verify_all(catalog)` проверяет все blob-ы, на которые
+  ссылаются sidecar-метаданные.
+- `ResearchArtifactLimits { max_artifact_bytes (default 64 MiB), quota_scope
+  (default `research_artifacts`), quota_unit (default `bytes`) }` — явный
+  per-artifact лимит (`SizeLimitExceeded`) и квота через sidecar v2
+  `Catalog::{set_quota_limits, reserve_quota, consume_reserved_quota,
+  release_reserved_quota, adjust_consumed_quota}`.
+- `put_artifact(&catalog, &ResearchArtifact, bytes)` проверяет размер,
+  `content_hash == blake3(bytes)`, `size_bytes == len`, отклоняет
+  credential-like/секретные байты (`validate_opaque_payload`), делает
+  `reserve_quota` → публикация blob-а (или dedup существующего проверенного
+  blob-а) → `put_research_artifact` (sidecar metadata только hash/size/метки,
+  без байтов) → `consume_reserved_quota` для нового объекта или
+  `release_reserved_quota` при dedup/ошибке. Метаданные привязаны к
+  `ResearchJob`/`SidecarContext`, как в sidecar v2.
+- `prune_expired(&catalog, at_tick, &context)`: сначала
+  `Catalog::prune_expired_research(at_tick)` (удаляются только expired
+  unpinned metadata; pinned остаются), затем удаляются только blob-ы, на
+  которые не осталось ссылок ни одной выжившей metadata-записи (pinned и общие
+  blob-ы сохраняются), а освобождённые уникальные байты возвращаются в квоту
+  через `adjust_consumed_quota` (`ResearchArtifactPruneReport`:
+  metadata/objects_removed/bytes_freed/objects_retained/quota_refunded).
+- `Catalog::list_all_research_artifacts()` — детерминированный список metadata
+  по `artifact_id` для prune/verify.
 
 ### Catalog backup/restore и recovery hardening
 

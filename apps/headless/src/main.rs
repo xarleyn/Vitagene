@@ -11,6 +11,10 @@
 //!                   [--width <u32>] [--height <u32>] [--max-cells <u32>]
 //!                   [--genome <path>] [--scenario <json>]
 //!                   [--summary-every <ticks>] [--report-json <path|->]
+//!                   [--metrics-out <path>] [--checkpoint-out <dir>]
+//!                   [--replay-out <path>] [--artifacts-out <path>]
+//!                   [--bundle-out <path>] [--verify-artifacts <path>]
+//!                   [--verify-bundle <path>] [--verify-report <path>]
 //!                   [--no-timing] [--bench]
 //! ```
 //!
@@ -18,19 +22,36 @@
 //! founder cells, 120 ticks (2 seconds at 60 Hz), 60-tick summary cadence,
 //! genome `genomes/reference/g0_phototroph.asm`.
 
+mod artifacts;
+mod bundle;
 mod manifest;
+mod metrics;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use artifacts::{
+    ARTIFACTS_SCHEMA, ARTIFACTS_SCHEMA_VERSION, ArtifactsReport, ArtifactsRun,
+    CHECKPOINT_REF_SCHEMA, CHECKPOINT_REF_SCHEMA_VERSION, CheckpointRef, VerifyReport,
+    build_file_ref, verify_artifacts,
+};
+use bundle::{
+    BundleGenome, BundleInputs, BundleJournalSummary, build_experiment_bundle, bundle_to_json,
+    verify_experiment_bundle,
+};
 use manifest::{ManifestMeta, RuntimeInfo, build_run_manifest, manifest_to_json};
+use metrics::{
+    METRICS_SERIES_SCHEMA, METRICS_SERIES_SCHEMA_VERSION, build_metrics_series, metrics_to_json,
+};
 use serde::Deserialize;
 use vitagene_cell::{CellConfig, units::u_raw};
 use vitagene_core::{CellId, Fx, Tick};
+use vitagene_persistence::{CommitRequest, WorldRepository};
+use vitagene_protocol::{BranchId, WorldId};
 use vitagene_replay::{
     DEFAULT_HASH_CHECK_INTERVAL_TICKS, HashCheckCadence, HashCheckFile, StateHashCheck,
-    compare_hash_check_files,
+    compare_hash_check_files, export_replay_jsonl,
 };
 use vitagene_scheduler::lod::{LOD_DEFAULT_CELL_LIMIT, LodLevel, LodQuery};
 use vitagene_scheduler::{
@@ -56,6 +77,10 @@ const BENCH_INITIAL_ENERGY_RAW: i32 = u_raw(4_096);
 /// Benchmark founder spacing (~2.2 world units) to fit 1k/10k cells without
 /// overlapping soft-disc contacts in the auto-sized benchmark world.
 const BENCH_SPACING_RAW: i32 = 144_179;
+/// Deterministic world identity used for headless v2 checkpoint exports.
+const HEADLESS_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-head001");
+/// Deterministic branch identity used for headless v2 checkpoint exports.
+const HEADLESS_BRANCH_ID: BranchId = BranchId::from_bytes(*b"vitagene-br-0001");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompareHashFormat {
@@ -102,6 +127,16 @@ struct CliArgs {
     hash_checks: Option<String>,
     compare_hash_files: Option<(String, String)>,
     compare_hash_format: Option<CompareHashFormat>,
+    metrics_out: Option<String>,
+    checkpoint_out: Option<String>,
+    replay_out: Option<String>,
+    artifacts_out: Option<String>,
+    bundle_out: Option<String>,
+    verify_artifacts: Option<String>,
+    verify_bundle: Option<String>,
+    verify_report: Option<String>,
+    pre_registration: Option<String>,
+    device_info: Option<String>,
     no_timing: bool,
     bench: bool,
     help: bool,
@@ -208,6 +243,36 @@ where
             "--compare-hash-format" => {
                 let value = parse_value(&mut iter, "--compare-hash-format")?;
                 args.compare_hash_format = Some(parse_compare_hash_format(&value)?);
+            }
+            "--metrics-out" => {
+                args.metrics_out = Some(parse_value(&mut iter, "--metrics-out")?);
+            }
+            "--checkpoint-out" => {
+                args.checkpoint_out = Some(parse_value(&mut iter, "--checkpoint-out")?);
+            }
+            "--replay-out" => {
+                args.replay_out = Some(parse_value(&mut iter, "--replay-out")?);
+            }
+            "--artifacts-out" => {
+                args.artifacts_out = Some(parse_value(&mut iter, "--artifacts-out")?);
+            }
+            "--bundle-out" => {
+                args.bundle_out = Some(parse_value(&mut iter, "--bundle-out")?);
+            }
+            "--verify-artifacts" => {
+                args.verify_artifacts = Some(parse_value(&mut iter, "--verify-artifacts")?);
+            }
+            "--verify-bundle" => {
+                args.verify_bundle = Some(parse_value(&mut iter, "--verify-bundle")?);
+            }
+            "--verify-report" => {
+                args.verify_report = Some(parse_value(&mut iter, "--verify-report")?);
+            }
+            "--pre-registration" => {
+                args.pre_registration = Some(parse_value(&mut iter, "--pre-registration")?);
+            }
+            "--device-info" => {
+                args.device_info = Some(parse_value(&mut iter, "--device-info")?);
             }
             "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
@@ -708,6 +773,106 @@ fn config_spacing_raw(sim: &Simulation) -> i32 {
     sim.config().initial_spacing.raw()
 }
 
+struct CheckpointCommit {
+    repository_dir: PathBuf,
+    world_id: String,
+    branch_id: String,
+    checkpoint_id: String,
+    state_hash: String,
+    manifest_state_hash: String,
+    snapshot_schema_version: u16,
+    manifest_schema_version: u16,
+    tick: u64,
+}
+
+impl CheckpointCommit {
+    fn to_ref(&self, base_dir: &Path) -> CheckpointRef {
+        CheckpointRef {
+            schema: CHECKPOINT_REF_SCHEMA.to_owned(),
+            schema_version: CHECKPOINT_REF_SCHEMA_VERSION,
+            repository_path: artifacts::portable_path(&self.repository_dir, base_dir),
+            world_id: self.world_id.clone(),
+            branch_id: self.branch_id.clone(),
+            checkpoint_id: self.checkpoint_id.clone(),
+            state_hash: self.state_hash.clone(),
+            manifest_state_hash: self.manifest_state_hash.clone(),
+            snapshot_schema_version: self.snapshot_schema_version,
+            manifest_schema_version: self.manifest_schema_version,
+            tick: self.tick,
+        }
+    }
+}
+
+fn parent_or_dot(path: &str) -> PathBuf {
+    Path::new(path)
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+fn write_verify_report(
+    args: &CliArgs,
+    target_path: &str,
+    report: &VerifyReport,
+) -> Result<PathBuf, String> {
+    let report_path = args
+        .verify_report
+        .clone()
+        .unwrap_or_else(|| format!("{target_path}.verify.json"));
+    let json = report.to_json_pretty()?;
+    std::fs::write(&report_path, json.as_bytes())
+        .map_err(|error| format!("failed to write verify report `{report_path}`: {error}"))?;
+    print!("{json}");
+    Ok(PathBuf::from(report_path))
+}
+
+fn run_verify(args: &CliArgs) -> Result<(), String> {
+    let (is_bundle, target_path) = match (&args.verify_artifacts, &args.verify_bundle) {
+        (Some(path), None) => (false, path.as_str()),
+        (None, Some(path)) => (true, path.as_str()),
+        _ => {
+            return Err(
+                "exactly one of --verify-artifacts or --verify-bundle is required".to_owned(),
+            );
+        }
+    };
+    let base_dir = parent_or_dot(target_path);
+    let report = match std::fs::read_to_string(target_path) {
+        Ok(text) => {
+            if is_bundle {
+                verify_experiment_bundle(&text, target_path, &base_dir)
+            } else {
+                verify_artifacts(&text, target_path, &base_dir)
+            }
+        }
+        Err(error) => {
+            let schema = if is_bundle {
+                bundle::EXPERIMENT_BUNDLE_SCHEMA
+            } else {
+                ARTIFACTS_SCHEMA
+            };
+            let mut report = VerifyReport::new(schema, target_path);
+            report.push(
+                "target:read",
+                "file_missing",
+                Err(format!("failed to read `{target_path}`: {error}")),
+            );
+            report
+        }
+    };
+    let report_path = write_verify_report(args, target_path, &report)?;
+    if report.is_ok() {
+        Ok(())
+    } else {
+        Err(format!(
+            "verification failed (report `{}`): {:?}",
+            report_path.display(),
+            report.failures
+        ))
+    }
+}
+
 fn run_normal(args: &CliArgs) -> Result<(), String> {
     let run_started = Instant::now();
     if args.lod_out.is_some() && args.lod_level.is_none() {
@@ -892,6 +1057,33 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         std::fs::write(path, json.as_bytes())
             .map_err(|error| format!("failed to write hash checks `{path}`: {error}"))?;
     }
+    let scenario_meta = scenario.as_ref();
+    let meta = ManifestMeta {
+        scenario_name,
+        scenario_path: args.scenario.as_deref(),
+        description: scenario_meta.and_then(|value| value.description.as_deref()),
+        seeds_planned: scenario_meta
+            .and_then(|value| value.seeds_planned.as_deref())
+            .unwrap_or(&[]),
+        ticks,
+        summary_every,
+        founders,
+    };
+    let canonical_manifest = build_run_manifest(&sim, &meta, None);
+    let canonical_manifest_value = serde_json::to_value(&canonical_manifest)
+        .map_err(|error| format!("failed to serialize canonical run manifest: {error}"))?;
+    let report_manifest_path: Option<PathBuf> = args
+        .report_json
+        .as_deref()
+        .filter(|path| *path != "-")
+        .map(PathBuf::from);
+    let auto_manifest_path = if report_manifest_path.is_none() && args.artifacts_out.is_some() {
+        args.artifacts_out
+            .as_deref()
+            .map(|path| PathBuf::from(format!("{path}.manifest.json")))
+    } else {
+        None
+    };
     if let Some(report_path) = args.report_json.as_deref() {
         let runtime = if args.no_timing {
             None
@@ -899,18 +1091,6 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             Some(RuntimeInfo {
                 elapsed_ms: u64::try_from(run_started.elapsed().as_millis()).unwrap_or(u64::MAX),
             })
-        };
-        let scenario_meta = scenario.as_ref();
-        let meta = ManifestMeta {
-            scenario_name,
-            scenario_path: args.scenario.as_deref(),
-            description: scenario_meta.and_then(|value| value.description.as_deref()),
-            seeds_planned: scenario_meta
-                .and_then(|value| value.seeds_planned.as_deref())
-                .unwrap_or(&[]),
-            ticks,
-            summary_every,
-            founders,
         };
         let manifest = build_run_manifest(&sim, &meta, runtime);
         let json = manifest_to_json(&manifest)?;
@@ -922,6 +1102,282 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             })?;
         }
     }
+    if let Some(path) = &auto_manifest_path {
+        let json = manifest_to_json(&canonical_manifest)?;
+        std::fs::write(path, json.as_bytes()).map_err(|error| {
+            format!(
+                "failed to write canonical run manifest `{}`: {error}",
+                path.display()
+            )
+        })?;
+    }
+    let manifest_file_path = report_manifest_path.or(auto_manifest_path);
+
+    // Canonical metrics-series v1 export.
+    let metrics_series = if args.metrics_out.is_some() || args.bundle_out.is_some() {
+        Some(build_metrics_series(&sim))
+    } else {
+        None
+    };
+    let metrics_last_sample = metrics_series
+        .as_ref()
+        .and_then(|series| series.samples.last())
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| format!("failed to serialize last metrics sample: {error}"))?;
+    if let (Some(path), Some(series)) = (args.metrics_out.as_deref(), metrics_series.as_ref()) {
+        let json = metrics_to_json(series)?;
+        std::fs::write(path, json.as_bytes())
+            .map_err(|error| format!("failed to write metrics series `{path}`: {error}"))?;
+    }
+    let metrics_sample_count = metrics_series
+        .as_ref()
+        .map(|series| series.samples.len() as u64);
+    let metrics_sample_interval = metrics_series
+        .as_ref()
+        .map(|series| series.sample_interval_ticks);
+
+    // Canonical replay journal JSONL export.
+    if let Some(path) = args.replay_out.as_deref() {
+        let jsonl = export_replay_jsonl(sim.replay_log())
+            .map_err(|error| format!("failed to export replay JSONL: {error}"))?;
+        std::fs::write(path, jsonl.as_bytes())
+            .map_err(|error| format!("failed to write replay JSONL `{path}`: {error}"))?;
+    }
+
+    // Committed v2 checkpoint export through the persistence repository.
+    let checkpoint_commit = if let Some(dir) = args.checkpoint_out.as_deref() {
+        let repo = WorldRepository::open(dir)
+            .map_err(|error| format!("failed to open checkpoint repository `{dir}`: {error}"))?;
+        let snapshot = sim
+            .to_snapshot_v2(HEADLESS_WORLD_ID)
+            .map_err(|error| format!("failed to capture v2 snapshot: {error}"))?;
+        let expected_head = match repo.branch_head(HEADLESS_BRANCH_ID) {
+            Ok(head) => head,
+            Err(vitagene_persistence::PersistenceError::BranchNotFound { .. }) => None,
+            Err(error) => {
+                return Err(format!(
+                    "failed to read checkpoint branch head in `{dir}`: {error}"
+                ));
+            }
+        };
+        let engine_build = format!("vitagene-headless/{}", env!("CARGO_PKG_VERSION"));
+        let request = CommitRequest::manual(HEADLESS_BRANCH_ID, expected_head, engine_build)
+            .with_branch_name("headless")
+            .with_pinned(true)
+            .with_tags(vec!["headless".to_owned(), "reproducibility".to_owned()]);
+        let checkpoint_id = repo
+            .commit_snapshot_v2(&snapshot, request)
+            .map_err(|error| format!("failed to commit v2 checkpoint in `{dir}`: {error}"))?;
+        let manifest = repo.load_manifest(checkpoint_id).map_err(|error| {
+            format!("failed to load committed checkpoint manifest in `{dir}`: {error}")
+        })?;
+        Some(CheckpointCommit {
+            repository_dir: PathBuf::from(dir),
+            world_id: manifest.world_id.to_hex(),
+            branch_id: manifest.branch_id.to_hex(),
+            checkpoint_id: checkpoint_id.to_hex(),
+            state_hash: sim.state_hash_hex(),
+            manifest_state_hash: manifest.state_hash.to_hex(),
+            snapshot_schema_version: manifest.snapshot_schema_version,
+            manifest_schema_version: 1,
+            tick: sim.tick().get(),
+        })
+    } else {
+        None
+    };
+
+    // Canonical artifacts references (`vitagene.run-artifacts` v1).
+    if let Some(artifacts_path) = args.artifacts_out.as_deref() {
+        let base_dir = parent_or_dot(artifacts_path);
+        let manifest_ref = match &manifest_file_path {
+            Some(path) => Some(build_file_ref(
+                "manifest",
+                path,
+                Some("vitagene.run-manifest"),
+                Some(1),
+                &base_dir,
+            )?),
+            None => None,
+        };
+        let metrics_ref = match args.metrics_out.as_deref() {
+            Some(path) => Some(build_file_ref(
+                "metrics",
+                Path::new(path),
+                Some(METRICS_SERIES_SCHEMA),
+                Some(METRICS_SERIES_SCHEMA_VERSION),
+                &base_dir,
+            )?),
+            None => None,
+        };
+        let replay_ref = match args.replay_out.as_deref() {
+            Some(path) => Some(build_file_ref(
+                "replay",
+                Path::new(path),
+                Some("vitagene.replay-journal"),
+                Some(1),
+                &base_dir,
+            )?),
+            None => None,
+        };
+        let hash_checks_ref = match args.hash_checks.as_deref() {
+            Some(path) => Some(build_file_ref(
+                "hash_checks",
+                Path::new(path),
+                Some("vitagene.hash-checks"),
+                Some(1),
+                &base_dir,
+            )?),
+            None => None,
+        };
+        let checkpoint_ref = checkpoint_commit
+            .as_ref()
+            .map(|commit| commit.to_ref(&base_dir));
+        let mut unavailable = std::collections::BTreeMap::new();
+        if manifest_ref.is_none() {
+            unavailable.insert(
+                "manifest".to_owned(),
+                "Unavailable: no manifest file written".to_owned(),
+            );
+        }
+        if metrics_ref.is_none() {
+            unavailable.insert(
+                "metrics".to_owned(),
+                "Unavailable: --metrics-out not supplied".to_owned(),
+            );
+        }
+        if replay_ref.is_none() {
+            unavailable.insert(
+                "replay".to_owned(),
+                "Unavailable: --replay-out not supplied".to_owned(),
+            );
+        }
+        if hash_checks_ref.is_none() {
+            unavailable.insert(
+                "hash_checks".to_owned(),
+                "Unavailable: --hash-checks not supplied".to_owned(),
+            );
+        }
+        if checkpoint_ref.is_none() {
+            unavailable.insert(
+                "checkpoint".to_owned(),
+                "Unavailable: --checkpoint-out not supplied".to_owned(),
+            );
+        }
+        let mut report = ArtifactsReport {
+            schema: ARTIFACTS_SCHEMA.to_owned(),
+            schema_version: ARTIFACTS_SCHEMA_VERSION,
+            generator: "vitagene-headless".to_owned(),
+            generator_version: env!("CARGO_PKG_VERSION").to_owned(),
+            run: ArtifactsRun {
+                seed: canonical_manifest.seed,
+                ticks: canonical_manifest.ticks,
+                state_hash: canonical_manifest.state_hash.clone(),
+                state_hash_algorithm: "blake3-256".to_owned(),
+                replay_total_records: canonical_manifest.replay.total_records,
+                replay_cursor: canonical_manifest.replay.cursor,
+            },
+            manifest: manifest_ref,
+            metrics: metrics_ref,
+            replay: replay_ref,
+            hash_checks: hash_checks_ref,
+            checkpoint: checkpoint_ref,
+            files: Vec::new(),
+            unavailable,
+        };
+        report.finalize_files();
+        let json = report.to_json_pretty()?;
+        std::fs::write(artifacts_path, json.as_bytes()).map_err(|error| {
+            format!("failed to write artifacts report `{artifacts_path}`: {error}")
+        })?;
+    }
+
+    // Canonical experiment bundle (`vitagene.experiment-bundle` v1).
+    if let Some(bundle_path) = args.bundle_out.as_deref() {
+        let base_dir = parent_or_dot(bundle_path);
+        let scenario_source = match args.scenario.as_deref() {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|error| format!("failed to read scenario `{path}`: {error}"))?;
+                Some((
+                    PathBuf::from(path),
+                    artifacts::blake3_hex(&bytes),
+                    bytes.len() as u64,
+                ))
+            }
+            None => None,
+        };
+        let genomes = canonical_manifest
+            .genomes
+            .iter()
+            .map(|genome| BundleGenome {
+                role: genome.role.to_owned(),
+                path: genome.path.clone(),
+                source_blake3: genome.source_blake3.clone(),
+                canonical_blake3: genome.canonical_blake3.clone(),
+                instructions: genome.instructions as u64,
+                genes: genome.genes as u64,
+            })
+            .collect();
+        let replay = &canonical_manifest.replay;
+        let journal = BundleJournalSummary {
+            total_records: replay.total_records,
+            sealed_segments: replay.sealed_segments,
+            active_records: replay.active_records,
+            sealed_bytes: replay.sealed_bytes,
+            active_bytes: replay.active_bytes,
+            cursor: replay.cursor,
+            next_seq: replay.next_seq,
+            first_seq: replay.first_seq,
+            last_seq: replay.last_seq,
+            first_tick: replay.first_tick,
+            last_tick: replay.last_tick,
+        };
+        let checkpoint_ref = checkpoint_commit
+            .as_ref()
+            .map(|commit| commit.to_ref(&base_dir));
+        let inputs = BundleInputs {
+            run: bundle::BundleRun {
+                seed: canonical_manifest.seed,
+                ticks: canonical_manifest.ticks,
+                state_hash: canonical_manifest.state_hash.clone(),
+                state_hash_algorithm: "blake3-256".to_owned(),
+            },
+            manifest_manifest: canonical_manifest_value.clone(),
+            manifest_file: manifest_file_path.clone(),
+            ruleset_version: canonical_manifest.engine.ruleset_version,
+            world_id: HEADLESS_WORLD_ID.to_hex(),
+            protocol_schema_version: canonical_manifest.engine.protocol_schema_version,
+            scenario_name: meta.scenario_name.to_owned(),
+            scenario_path: meta.scenario_path.map(str::to_owned),
+            scenario_description: meta.description.map(str::to_owned),
+            scenario_source,
+            seeds_planned: meta.seeds_planned.to_vec(),
+            summary_every: meta.summary_every,
+            genomes,
+            journal,
+            replay_file: args.replay_out.as_ref().map(PathBuf::from),
+            hash_checks_file: args.hash_checks.as_ref().map(PathBuf::from),
+            metrics_file: args.metrics_out.as_ref().map(PathBuf::from),
+            metrics_sample_count,
+            metrics_sample_interval_ticks: metrics_sample_interval,
+            metrics_last_sample: metrics_last_sample.clone(),
+            final_summary: canonical_manifest_value["final_summary"].clone(),
+            audit: canonical_manifest_value["audit"].clone(),
+            counters: canonical_manifest_value["counters"].clone(),
+            checkpoint: checkpoint_ref,
+            artifacts_report_file: args.artifacts_out.as_ref().map(PathBuf::from),
+            pre_registration_file: args.pre_registration.as_ref().map(PathBuf::from),
+            device_info_file: args.device_info.as_ref().map(PathBuf::from),
+            base_dir,
+        };
+        let bundle = build_experiment_bundle(inputs)?;
+        let json = bundle_to_json(&bundle)?;
+        std::fs::write(bundle_path, json.as_bytes()).map_err(|error| {
+            format!("failed to write experiment bundle `{bundle_path}`: {error}")
+        })?;
+    }
+
     if let Some(query) = &lod_query {
         let report = sim
             .lod_view(query)
@@ -974,6 +1430,38 @@ fn run(args: CliArgs) -> Result<(), String> {
         println!("vitagene-headless {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.verify_artifacts.is_some() || args.verify_bundle.is_some() {
+        if args.verify_artifacts.is_some() && args.verify_bundle.is_some() {
+            return Err("--verify-artifacts and --verify-bundle are mutually exclusive".to_owned());
+        }
+        if args.bench
+            || args.compare_hash_files.is_some()
+            || args.compare_hash_format.is_some()
+            || args.report_json.is_some()
+            || args.lod_level.is_some()
+            || args.lod_out.is_some()
+            || args.lod_offset.is_some()
+            || args.lod_limit.is_some()
+            || args.lod_cell.is_some()
+            || args.hash_checks.is_some()
+            || args.hash_every.is_some()
+            || args.metrics_out.is_some()
+            || args.checkpoint_out.is_some()
+            || args.replay_out.is_some()
+            || args.artifacts_out.is_some()
+            || args.bundle_out.is_some()
+            || args.pre_registration.is_some()
+            || args.device_info.is_some()
+        {
+            return Err(
+                "verification options cannot be combined with simulation/output options".to_owned(),
+            );
+        }
+        return run_verify(&args);
+    }
+    if args.verify_report.is_some() {
+        return Err("--verify-report requires --verify-artifacts or --verify-bundle".to_owned());
+    }
     if args.compare_hash_files.is_some() {
         if args.bench
             || args.report_json.is_some()
@@ -984,6 +1472,13 @@ fn run(args: CliArgs) -> Result<(), String> {
             || args.lod_cell.is_some()
             || args.hash_checks.is_some()
             || args.hash_every.is_some()
+            || args.metrics_out.is_some()
+            || args.checkpoint_out.is_some()
+            || args.replay_out.is_some()
+            || args.artifacts_out.is_some()
+            || args.bundle_out.is_some()
+            || args.pre_registration.is_some()
+            || args.device_info.is_some()
         {
             return Err(
                 "--compare-hash-files cannot be combined with simulation output options".to_owned(),
@@ -1008,6 +1503,16 @@ fn run(args: CliArgs) -> Result<(), String> {
         }
         if args.hash_checks.is_some() || args.hash_every.is_some() {
             return Err("--hash-checks/--hash-every are not supported with --bench".to_owned());
+        }
+        if args.metrics_out.is_some()
+            || args.checkpoint_out.is_some()
+            || args.replay_out.is_some()
+            || args.artifacts_out.is_some()
+            || args.bundle_out.is_some()
+            || args.pre_registration.is_some()
+            || args.device_info.is_some()
+        {
+            return Err("reproducibility export options are not supported with --bench".to_owned());
         }
         run_bench(&args)
     } else {
@@ -1045,6 +1550,19 @@ OPTIONS:\n\
                           compare two hash-check files and print a report\n\
   --compare-hash-format <json|text>\n\
                           comparison report format (default json)\n\
+  --metrics-out <path>    write canonical metrics-series v1 JSON (Q16.16 raw values,\n\
+                          units, explicit null/Unavailable reasons)\n\
+  --checkpoint-out <dir>  commit a v2 snapshot checkpoint through persistence into\n\
+                          the world repository directory <dir>\n\
+  --replay-out <path>     write canonical replay journal JSONL importable by ReplayLog\n\
+  --artifacts-out <path>  write BLAKE3/size/schema-version artifact refs report\n\
+                          (manifest/metrics/replay/hash-checks/checkpoint)\n\
+  --bundle-out <path>     write canonical experiment-bundle v1 JSON\n\
+  --pre-registration <path> optional pre-registration file hashed into the bundle\n\
+  --device-info <path>    optional device-info file hashed into the bundle\n\
+  --verify-artifacts <path> verify artifact refs, files and checkpoint restore/hash\n\
+  --verify-bundle <path>  verify experiment bundle, files and checkpoint restore/hash\n\
+  --verify-report <path>  machine-readable verify report path (default <target>.verify.json)\n\
   --no-timing             omit the non-deterministic runtime block from --report-json\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
@@ -1119,6 +1637,26 @@ mod tests {
                 "b.json",
                 "--compare-hash-format",
                 "text",
+                "--metrics-out",
+                "metrics.json",
+                "--checkpoint-out",
+                "checkpoint",
+                "--replay-out",
+                "replay.jsonl",
+                "--artifacts-out",
+                "artifacts.json",
+                "--bundle-out",
+                "bundle.json",
+                "--verify-artifacts",
+                "verify-artifacts.json",
+                "--verify-bundle",
+                "verify-bundle.json",
+                "--verify-report",
+                "verify-report.json",
+                "--pre-registration",
+                "pre.json",
+                "--device-info",
+                "device.json",
                 "--no-timing",
                 "--bench",
             ]
@@ -1148,6 +1686,16 @@ mod tests {
                 hash_checks: Some("checks.json".to_owned()),
                 compare_hash_files: Some(("a.json".to_owned(), "b.json".to_owned())),
                 compare_hash_format: Some(CompareHashFormat::Text),
+                metrics_out: Some("metrics.json".to_owned()),
+                checkpoint_out: Some("checkpoint".to_owned()),
+                replay_out: Some("replay.jsonl".to_owned()),
+                artifacts_out: Some("artifacts.json".to_owned()),
+                bundle_out: Some("bundle.json".to_owned()),
+                verify_artifacts: Some("verify-artifacts.json".to_owned()),
+                verify_bundle: Some("verify-bundle.json".to_owned()),
+                verify_report: Some("verify-report.json".to_owned()),
+                pre_registration: Some("pre.json".to_owned()),
+                device_info: Some("device.json".to_owned()),
                 no_timing: true,
                 bench: true,
                 help: false,

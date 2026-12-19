@@ -256,6 +256,24 @@ impl Catalog {
         Ok(out)
     }
 
+    /// List all research artifact metadata rows in deterministic
+    /// `artifact_id` order (used by pin-aware content-addressed pruning).
+    pub fn list_all_research_artifacts(&self) -> Result<Vec<ResearchArtifact>, PersistenceError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT artifact_id, job_id, world_id, branch_id, context_tick, context_phase, \
+                    context_command_seq, label, media_type, content_hash, size_bytes, pinned, \
+                    expires_at_tick, created_at \
+             FROM sidecar_research_artifacts ORDER BY artifact_id ASC",
+        )?;
+        let rows = stmt.query_map([], map_artifact_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row??);
+        }
+        Ok(out)
+    }
+
     /// Prune expired unpinned research metadata at `at_tick`. Pinned rows are
     /// always retained, and no external artifact files are touched.
     pub fn prune_expired_research(

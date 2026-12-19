@@ -13,6 +13,7 @@ pub mod error;
 pub mod gc;
 pub mod migration;
 pub mod repository;
+pub mod research_store;
 pub mod retention;
 pub mod sidecar;
 pub mod vgs;
@@ -43,6 +44,12 @@ pub use repository::{
     BranchInfo, CheckpointFilter, CheckpointHealth, CheckpointState, CheckpointSummary,
     CommitRequest, CorruptObject, LoadedCheckpoint, LoadedCheckpointUnified, LoadedCheckpointV2,
     LoadedSnapshot, VerifyReport, WorldRepository,
+};
+pub use research_store::{
+    DEFAULT_RESEARCH_ARTIFACT_MAX_BYTES, RESEARCH_ARTIFACT_OBJECT_DIR,
+    RESEARCH_ARTIFACT_QUOTA_SCOPE, RESEARCH_ARTIFACT_QUOTA_UNIT, ResearchArtifactLimits,
+    ResearchArtifactPruneReport, ResearchArtifactStore, ResearchArtifactVerification,
+    StoredResearchArtifact,
 };
 pub use retention::{
     CATALOG_COMMIT_RESERVATION_BASE_BYTES, CATALOG_COMMIT_RESERVATION_PER_OBJECT_BYTES,

@@ -36,6 +36,18 @@ vitagene-headless [OPTIONS]
                           сравнить два файла hash-check и напечатать отчёт
   --compare-hash-format <json|text>
                           формат отчёта сравнения (по умолчанию json)
+  --metrics-out <path>    записать канонический metrics-series v1 JSON
+  --checkpoint-out <dir>  commit v2 snapshot checkpoint через persistence в каталог репозитория
+  --replay-out <path>     записать канонический replay JSONL, импортируемый ReplayLog
+  --artifacts-out <path>  записать BLAKE3/размеры/schema-версии и ссылки на
+                          manifest/metrics/replay/hash-checks/checkpoint
+  --bundle-out <path>     записать канонический experiment-bundle v1 JSON
+  --pre-registration <path> необязательный pre-registration файл (хеш в bundle)
+  --device-info <path>    необязательный device-info файл (хеш в bundle)
+  --verify-artifacts <path> проверить хеши файлов и restore/state_hash checkpoint
+  --verify-bundle <path>  проверить experiment bundle, файлы и checkpoint
+  --verify-report <path>  путь machine-readable verify-report (по умолчанию
+                          `<target>.verify.json`)
   --no-timing             не включать недетерминированный блок `runtime` в манифест
   --bench                 режим бенчмарка (пассивный HALT-геном, 4096u клетки)
   --help, -h              справка
@@ -248,6 +260,87 @@ json|text`, по умолчанию json) печатает отчёт
 ограничивает интервал `[prior_matching_check_tick, mismatch_tick]` и не
 заявляет большего.
 
+## Reproducibility pack (`--metrics-out`, `--checkpoint-out`, `--replay-out`, `--artifacts-out`, `--bundle-out`, `--verify-*`)
+
+Новые флаги не меняют существующий `vitagene.run-manifest` v1 и golden LOD
+выходы; манифест остаётся `schema_version = 1`.
+
+- **`--metrics-out <path>`** — канонический JSON `vitagene.metrics-series` v1:
+  `engine` (seed/ticks/state_hash), `sample_interval_ticks`, `units` (единицы
+  для каждого поля), `samples` в строгом порядке возрастания `tick` и сырыми
+  целочисленными/Q16.16 значениями (`*_raw`). Опциональные метрики при
+  отсутствии живых клеток сериализуются как `null`, а причина указывается в
+  `samples[i].unavailable[field]`; метрики, которых нет в scheduler
+  (например, `chemical_potential_eta`, `chemotactic_index_ci`), перечислены в
+  `unavailable_metrics` с причиной `Unavailable: ...`. Повторный запуск даёт
+  побайтово тот же файл.
+- **`--replay-out <path>`** — канонический JSONL
+  `vitagene.replay-journal` v1: первая строка `header` (schema/version, лимиты
+  сегментов, `cursor`, счётчики), далее по одной строке `record` на запись
+  (`segment`: индекс sealed-сегмента или `null` для active, `seq`, `tick`,
+  `phase`, `kind`, `other_tag`, `payload_hex`). Импортируется
+  `vitagene_replay::import_replay_jsonl` в `ReplayLog` с сохранением сегментов,
+  active-записей и курсора; `export_replay_jsonl` воспроизводит те же байты.
+- **`--checkpoint-out <dir>`** — открывает/создаёт `WorldRepository` в `<dir>`
+  (детерминированные `world_id`/`branch_id` headless), снимает
+  `Simulation::to_snapshot_v2` и коммитит v2 checkpoint (`commit_snapshot_v2`,
+  pinned, branch `headless`). В отчётах фиксируются `checkpoint_id`,
+  `snapshot_schema_version = 2`, `manifest_state_hash` и ожидаемый
+  `state_hash` симуляции.
+- **`--artifacts-out <path>`** — JSON `vitagene.run-artifacts` v1: `run`
+  (seed/ticks/state_hash/replay counts), ссылки `manifest`, `metrics`, `replay`,
+  `hash_checks`, `checkpoint` с `blake3`/`size_bytes`/`schema`/`schema_version`,
+  отсортированный `files` и `unavailable` с причинами для отсутствующих
+  опций. Пути записываются относительными к каталогу отчёта, если файлы лежат
+  рядом/внутри него (это делает отчёт и bundle воспроизводимыми между
+  каталогами). Если `--report-json` не задан, канонический манифест без
+  `runtime` автоматически пишется в `<artifacts>.manifest.json`.
+- **`--verify-artifacts <path>`** — проверяет schema, наличие/размер/BLAKE3
+  каждого файла, импортирует replay JSONL в `ReplayLog`, валидирует
+  metrics-series (порядок тиков, причины null), проверяет manifest
+  `state_hash`/seed/ticks, затем открывает checkpoint-репозиторий, проверяет
+  `verify_checkpoint` (health), загружает v2 snapshot, восстанавливает
+  `Simulation::from_snapshot_v2` и сравнивает `state_hash_hex` и тик.
+  Результат — machine-readable `vitagene.verify-report` v1 (stdout и файл
+  `--verify-report` или `<target>.verify.json`); при любой ошибке — ненулевой
+  код выхода и `status = "failed"` с кодами (`file_missing`,
+  `file_hash_mismatch`, `checkpoint_unhealthy`, `state_hash_mismatch` и т.д.).
+- **`--bundle-out <path>`** — канонический `vitagene.experiment-bundle` v1:
+  `bundle_id` (BLAKE3 канонического тела без `bundle_id`), `run` (seed/ticks/
+  state_hash), встроенный канонический manifest (без `runtime`) + его hash/
+  файл, `scenario` (schema `vitagene.scenario` v1, path/description/source
+  blake3/size или причина `Unavailable`), `config` (schema
+  `vitagene.world-config-summary` v1, ruleset, world_id,
+  `protocol_schema_version`, `snapshot_schema_version = 2`, `world`), `genomes`
+  digests, `journal` (сводка + опциональный replay file ref), `hash_checks`
+  (Present/Unavailable с причиной), `metrics` (Present/Unavailable + последний
+  sample), `aggregates` (`final_summary`/`audit`/`counters` из manifest),
+  `checkpoint`/`artifacts` refs, `pre_registration`/`device_info` (Provided с
+  blake3/size/schema_version или Unavailable с причиной) и явный `unavailable`
+  блок для несделанных частей (multi-seed CI, CAS research store).
+  Кодирование детерминированное (pretty JSON с фиксированным порядком полей,
+  сортированными ключами в `Value`, trailing newline).
+- **`--verify-bundle <path>`** — пересчитывает `bundle_id`, проверяет
+  встроенный manifest/агрегаты (`balanced`), scenario/config/genome digests,
+  file refs (manifest/replay/hash-checks/metrics/artifacts) и их семантику,
+  вложенный artifacts verify, checkpoint restore/state_hash, а также
+  hash/size опциональных pre-registration/device-info документов. Пишет тот же
+  `vitagene.verify-report` и возвращает ненулевой код при провале.
+- **`--pre-registration`/`--device-info`** — только метаданные документа в
+  bundle (путь/hash/size/опциональный `schema_version` из JSON); содержимое не
+  встраивается.
+
+```sh
+cargo run -q -p vitagene-headless -- --seed 42 --ticks 120 --cells 8 \
+  --summary-every 0 --no-timing --report-json out/manifest.json \
+  --metrics-out out/metrics.json --replay-out out/replay.jsonl \
+  --hash-checks out/hash_checks.json --hash-every 20 \
+  --checkpoint-out out/checkpoint --artifacts-out out/artifacts.json \
+  --bundle-out out/bundle.json
+cargo run -q -p vitagene-headless -- --verify-artifacts out/artifacts.json
+cargo run -q -p vitagene-headless -- --verify-bundle out/bundle.json
+```
+
 ## Тесты
 
 `cargo test -p vitagene-headless` — юнит-тесты парсинга аргументов, сценария
@@ -265,7 +358,12 @@ bench-мира, малого прогона и равенства суммарн
 hash-check файлы: одинаковые прогоны дают совпадающие проверки, сравнение
 совместимо, подмена хеша даёт `first_mismatching_check` с интервалом
 `[20, 30]`, удалённая проверка — `missing_in_actual` с `[30, 40]`, text-отчёт
-содержит honesty caveat.
+содержит honesty caveat. `tests/reproducibility.rs` покрывает canonical
+metrics-series (units, null + причины `Unavailable`, порядок тиков),
+replay JSONL roundtrip в `ReplayLog`, checkpoint/artifacts/verify
+success + tamper-fail с ненулевым кодом и machine-readable отчётом, а также
+побайтовый детерминизм experiment-bundle v1 между разными каталогами и
+verify-bundle (включая Provided pre-registration/device-info и порчу файлов).
 
 Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md)
 (раздел 12), [docs/08-roadmap-and-quality.md](../../docs/08-roadmap-and-quality.md).

@@ -13,6 +13,7 @@ vitagene-cell = { path = "../../crates/vitagene-cell" }
 vitagene-genome = { path = "../../crates/vitagene-genome" }
 vitagene-protocol = { path = "../../crates/vitagene-protocol" }
 vitagene-replay = { path = "../../crates/vitagene-replay" }
+vitagene-persistence = { path = "../../crates/vitagene-persistence" }
 blake3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
