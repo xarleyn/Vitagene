@@ -14,6 +14,7 @@ vitagene-genevm.workspace = true
 vitagene-genome.workspace = true
 vitagene-scheduler.workspace = true
 vitagene-world.workspace = true
+vitagene-render.workspace = true
 
 [features]
 gpu = ["dep:vitagene-gpu"]
@@ -48,3 +49,7 @@ harness = false
 name = "gpu_readback"
 harness = false
 required-features = ["gpu"]
+
+[[bench]]
+name = "vfx_fx"
+harness = false

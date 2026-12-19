@@ -156,7 +156,7 @@ Full-кадры с протокольным конвертом, явно пом�
 cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В консоль каждые
 90 кадров пишется строка `[vitagene-desktop] simbridge ...` с метриками.
 
-## Событийные VFX клеток (VIT-164, VIT-165, ADR-0025, docs/18)
+## Событийные VFX клеток (VIT-164, VIT-165, VIT-166, ADR-0025, docs/18)
 
 - **Доставка событий.** `SimBridge` держит отдельную ограниченную очередь
   наблюдательных VFX-событий (`MAX_VFX_EVENTS = 1024`) независимо от
@@ -231,6 +231,19 @@ cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В к�
     одноразовый штрих и текстовый вес, не переписывая `BondInstance`.
     Полный текст эффекта в 10k-сцене доступен через selected/hover, а не для
     каждого видимого потока одновременно.
+  - **QA/polish VIT-166:** `VfxPlayer` передаёт `max_flashes_per_cell_per_second`
+    (по умолчанию 3/с на клетку, скользящее окно 1000 мс; одинаковый UI-мс —
+    один burst) в `FxTimeline`; превышение возвращает
+    `FxIngestStatus::SuppressedFlash`, сохраняет dedup и учитывается в
+    `stats.flashes_suppressed`/`TimelineCounters`, а `clear_active`/gap/loss
+    сбрасывает историю вспышек. Reduced motion статичен для всех видов
+    (глифы/направления/`+`/`−`/`×` сохраняются), палитра v1 проходит WCAG AA
+    на тёмном фоне. Golden дескрипторов и perf/PHN1-smoke — на стороне
+    `vitagene-render` (`tests/fx_goldens.rs`, `fx_accessibility.rs`,
+    `fx_performance.rs`, `fx_phenotype_smoke.rs`); desktop QA-тесты
+    `vfx_tests.rs` дополнительно проверяют лимит вспышек, 10k-пик (`active=384`,
+    `culled=384`, `emitted<=384`), сброс истории на gap/reset и отрисовку VFX
+    поверх default + PHN1 phenotype таблицы (`PhenotypeNatural`).
 
 ## Тесты и проверка
 
@@ -267,6 +280,11 @@ cargo check -p vitagene-desktop -p vitagene-render
 cargo test -p vitagene-desktop
 cargo test -p vitagene-desktop vfx_tests
 cargo test -p vitagene-render
+cargo test -p vitagene-render --test fx_goldens
+cargo test -p vitagene-render --test fx_accessibility
+cargo test -p vitagene-render --test fx_performance -- --nocapture
+cargo test -p vitagene-render --test fx_phenotype_smoke
+UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test fx_goldens
 cargo clippy -p vitagene-desktop -p vitagene-render --all-targets -- -D warnings
 cargo run -p vitagene-desktop
 ```

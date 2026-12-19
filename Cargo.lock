@@ -5547,6 +5547,7 @@ dependencies = [
  "vitagene-gpu",
  "vitagene-persistence",
  "vitagene-protocol",
+ "vitagene-render",
  "vitagene-scheduler",
  "vitagene-world",
 ]

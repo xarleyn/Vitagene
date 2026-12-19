@@ -77,11 +77,17 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
   `FxEvent::validate` and `FxEvent::sanitize` (negative/unknown/huge values
   never panic; structural rejects become `Unavailable` records).
 - **Config/palette:** `FxConfig { palette, style, reduced_motion,
-  max_active_effects, coalesce_window_ms, keep_selected_death_marker }`,
-  `FxStyle` (timing defaults from docs/18 §4), `FxPalette::v1` with
-  `palette_version = FX_PALETTE_VERSION (1)`, `FxLodTier::{Near, Mid, Far}`.
-  Default active budget is `FX_DEFAULT_ACTIVE_BUDGET = 384` (recommended range
-  256–512; sanitization allows `1..=4096` for constrained hosts/tests).
+  max_active_effects, coalesce_window_ms, max_flashes_per_cell_per_second,
+  keep_selected_death_marker }`, `FxStyle` (timing defaults from docs/18 §4.6),
+  `FxPalette::v1` with `palette_version = FX_PALETTE_VERSION (1)`,
+  `FxLodTier::{Near, Mid, Far}`. Default active budget is
+  `FX_DEFAULT_ACTIVE_BUDGET = 384` (recommended range 256–512; sanitization
+  allows `1..=4096` for constrained hosts/tests). The per-cell flash limiter
+  defaults to `FX_MAX_FLASHES_PER_CELL_PER_SECOND = 3` in a sliding
+  `FX_FLASH_WINDOW_MS = 1000` ms window (same effective UI ms counts as one
+  burst; `0` disables it for diagnostics); excess flash events stay in the log
+  and dedup memory, return `FxIngestStatus::SuppressedFlash` and increment
+  `FxFrameStats::flashes_suppressed` / `FxTimelineCounters::flashes_suppressed`.
 - **Timeline:** `FxTimeline::ingest`/`ingest_batch` deduplicates identical
   event ids and coalesces transfers by `(bond_id, substance, source, target)`
   in `~100 ms`, damage by `(target, kind)`, and impulses by
@@ -150,7 +156,24 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
 ## Ответственность
 - Headless VFX-модель `vitagene_render::fx`: нормализация событий, тайминги,
   коалесценция, LOD/reduced motion, детерминированные дескрипторы
-  (`tests/fx_descriptors.rs`), без влияния на `state_hash`, RNG и мир.
+  (`tests/fx_descriptors.rs`), лимит вспышек 3/с на клетку, без влияния на
+  `state_hash`, RNG и мир.
+- Golden-манифест дескрипторов `tests/goldens/fx/manifest.txt` (VIT-166):
+  PUNCTURE/DIGEST, двухслойный урон contact/toxin/photo/thermal, 4 группы
+  смерти + toxin, TRANSFER всех 6 веществ × направление/интенсивность,
+  импульсы excite/inhibit/late/paused, fire, plasticity, signal, Mid/Far LOD и
+  reduced motion; ключевые поля/геометрия/глифы/тайминги + FNV-1a digest на
+  кейс (`tests/fx_goldens.rs`, перегенерация через `UPDATE_VITAGENE_GOLDENS=1`).
+- QA-тесты VFX: `tests/fx_accessibility.rs` (reduced motion статичен для всех
+  видов, не-цветовые глифы/подписи/aria для всех видов, WCAG AA ≥ 4.5:1
+  палитры на тёмном фоне `#0B0F14`, лимит 3 вспышки/с), `tests/fx_performance.rs`
+  (10k сцена, пиковый поток 10k событий, budget 384, early cull, Far LOD,
+  steady-state без роста, замер без хрупкого CI-порога) и
+  `tests/fx_phenotype_smoke.rs` (default + PHN1 `PhenotypeVisual` через
+  `ViewFrame`/`build_view_frame` и ghost-цвет/геном). Rendered release-замер
+  10k: ingest 10k событий 22.8 мс, update 384 дескрипторов
+  0.29 мс, early cull 384 0.04 мс; см. docs/18 §6/§10; Criterion-бенч
+  `cargo bench -p vitagene-bench --bench vfx_fx`.
 
 - Камера и преобразование мир → экран; pan/zoom (включая zoom-to-cursor).
 - LOD, culling, упаковка видимых клеток, связей и полей в `ViewFrame`.
@@ -178,10 +201,16 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
 
 ```sh
 cargo test -p vitagene-render
+cargo test -p vitagene-render --test fx_goldens
+cargo test -p vitagene-render --test fx_accessibility
+cargo test -p vitagene-render --test fx_performance -- --nocapture
+cargo test -p vitagene-render --test fx_phenotype_smoke
 cargo clippy -p vitagene-render --all-targets -- -D warnings
 cargo fmt -p vitagene-render -- --check
+cargo bench -p vitagene-bench --bench vfx_fx
 # Перегенерация golden-файлов после намеренного изменения рендера:
 UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test preview_goldens
+UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test fx_goldens
 ```
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md),

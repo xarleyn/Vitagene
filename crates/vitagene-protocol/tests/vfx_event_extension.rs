@@ -575,3 +575,104 @@ fn vfx_events_mix_with_legacy_and_mutation_batch_in_canonical_order() {
         ProtocolError::TrailingBytes(1)
     );
 }
+
+#[test]
+fn legacy_v1_v2_event_batch_bytes_match_golden_fixtures() {
+    use std::fs;
+    use std::path::PathBuf;
+
+    let v1_events = vec![
+        event(
+            1,
+            SimEventPayloadV1::StateChanged(StateChangedEventV1 {
+                state: SimState::Running,
+                revision: 4,
+            }),
+        ),
+        event(
+            2,
+            SimEventPayloadV1::CellBorn(CellBornEventV1 {
+                cell_id: 30,
+                parent_cell_id: Some(10),
+                genome: GenomeRefV1::new(1, vitagene_protocol::Digest::from_bytes([0x22; 32])),
+                birth_depth: 1,
+                x_q16_16: 65_536,
+                y_q16_16: -65_536,
+            }),
+        ),
+        event(
+            3,
+            SimEventPayloadV1::CellDied(CellDiedEventV1 {
+                cell_id: 20,
+                cause_code: 2,
+                age_ticks: 10,
+                returned_matter_raw: 1_024,
+            }),
+        ),
+        event(
+            4,
+            SimEventPayloadV1::FrameGap(FrameGapEventV1 {
+                subscription_id: SubscriptionId(7),
+                last_frame_id: 11,
+                next_available_frame_id: 15,
+            }),
+        ),
+    ];
+    let v2_events = vec![event(
+        1,
+        SimEventPayloadV1::Mutation(MutationEventV2 {
+            lineage_event_id: 1,
+            mutation_kind: MutationKindV2::Point,
+            cell_id: 20,
+            parent_cell_id: Some(10),
+            genome: GenomeRefV1::new(1, vitagene_protocol::Digest::from_bytes([0xAA; 32])),
+            parent_genomes: vec![GenomeRefV1::new(
+                1,
+                vitagene_protocol::Digest::from_bytes([0x11; 32]),
+            )],
+            lineage_id: 2,
+            birth_depth: 1,
+        }),
+    )];
+    let v1_bytes = batch_bytes(v1_events.clone());
+    let v2_bytes = batch_bytes(v2_events.clone());
+    assert_eq!(&v1_bytes[6..8], &SIM_EVENT_SCHEMA_VERSION_V1.to_le_bytes());
+    assert_eq!(&v2_bytes[6..8], &SIM_EVENT_SCHEMA_VERSION_V2.to_le_bytes());
+    assert_eq!(
+        SimEventBatchV1::decode(&v1_bytes).unwrap().events,
+        v1_events
+    );
+    assert_eq!(
+        SimEventBatchV1::decode(&v2_bytes).unwrap().events,
+        v2_events
+    );
+
+    // VFX schema v3 is additive: these legacy canonical byte streams must stay
+    // byte-for-byte unchanged. Regenerate intentionally with
+    // UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-protocol --test vfx_event_extension.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures");
+    let update = std::env::var_os("UPDATE_VITAGENE_GOLDENS").is_some();
+    for (name, bytes) in [
+        ("legacy_event_batch_v1.bin", v1_bytes),
+        ("legacy_event_batch_v2.bin", v2_bytes),
+    ] {
+        let path = dir.join(name);
+        if update {
+            fs::create_dir_all(&dir).expect("create fixture directory");
+            fs::write(&path, &bytes).expect("write legacy event fixture");
+        } else {
+            let expected = fs::read(&path).unwrap_or_else(|error| {
+                panic!(
+                    "missing legacy event fixture {}: {error}; run UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-protocol --test vfx_event_extension",
+                    path.display()
+                )
+            });
+            assert_eq!(
+                bytes, expected,
+                "legacy event bytes changed for {name}; v1/v2 encoding must stay additive"
+            );
+        }
+    }
+}

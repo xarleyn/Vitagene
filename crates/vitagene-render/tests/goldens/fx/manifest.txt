@@ -1,0 +1,560 @@
+# vitagene-render fx goldens v1
+# palette_version=1 default_budget=384 flash_limit_per_cell_per_second=3 flash_window_ms=1000 coalesce_window_ms=100
+[case attack_puncture_near] fnv1a64=b9fc8711d393222b
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Attack(Puncture) palette=1 progress=0.3846 eased=0.7670 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=✦ label=PUNCTURE color=#FF7A59
+short_description=PUNCTURE cell 1 -> 2: applied 30000, mitigated 20000
+aria_text=PUNCTURE attack from cell 1 to cell 2: damage applied raw 30000, mitigated raw 20000, energy received raw 0, biomass raw 0, membrane raw 0, ruptured false
+attack kind=Puncture source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] contact_from=112.0000,100.0000 contact_to=186.0000,100.0000 contact_dir=1.0000,0.0000 wedge=[base_a=112.0000,103.0800 base_b=112.0000,96.9200 tip=186.0000,100.0000 double=0 progress=1.0000 alpha=1.0000 color=#FF7A59] ring=[center=200.0000,100.0000 r=33.7750 stroke=1.6000 progress=0.8750 alpha=0.5000 dashed=0 color=#FF7A59] notches=[a=187.8333,104.5796 b=179.4103,107.7500 width=1.5000 alpha=0.5000 color=#FF7A59 ; a=187.0935,101.5563 b=178.1582,102.6337 width=1.5000 alpha=0.5000 color=#FF7A59 ; a=187.0935,98.4437 b=178.1582,97.3663 width=1.5000 alpha=0.5000 color=#FF7A59 ; a=187.8333,95.4204 b=179.4103,92.2500 width=1.5000 alpha=0.5000 color=#FF7A59] packets=[none] mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=4.3633 sweep=1.7000 width=2.5000 progress=0.9122 alpha=0.4444 dashed=0 color=#6FA8FF] ruptured=0 shards=[none] applied_raw=30000 mitigated_raw=20000 applied_severity=pronounced mitigated_severity=pronounced energy=0 biomass=0 membrane=0
+
+[case attack_digest_near] fnv1a64=e4a6c238b2d2932b
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(200,1,0)
+frame effective_ms=200 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Attack(Digest) palette=1 progress=0.6250 eased=0.9473 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=◈ label=DIGEST color=#FFB347
+short_description=DIGEST cell 1 -> 2: applied 50000, biomass 9000, membrane 5000, fuel 25000
+aria_text=DIGEST attack from cell 1 to cell 2: damage applied raw 50000, mitigated raw 0, energy received raw 25000, biomass raw 9000, membrane raw 5000, ruptured false
+attack kind=Digest source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] contact_from=112.0000,100.0000 contact_to=186.0000,100.0000 contact_dir=1.0000,0.0000 wedge=[base_a=112.0000,104.3120 base_b=112.0000,95.6880 tip=186.0000,100.0000 double=1 progress=1.0000 alpha=1.0000 color=#FFB347] ring=[center=200.0000,100.0000 r=36.6000 stroke=2.2000 progress=1.0000 alpha=0.0000 dashed=0 color=#FFB347] notches=[a=187.8333,104.5796 b=179.4103,107.7500 width=1.5000 alpha=0.0000 color=#FFB347 ; a=187.0935,101.5563 b=178.1582,102.6337 width=1.5000 alpha=0.0000 color=#FFB347 ; a=187.0935,98.4437 b=178.1582,97.3663 width=1.5000 alpha=0.0000 color=#FFB347 ; a=187.8333,95.4204 b=179.4103,92.2500 width=1.5000 alpha=0.0000 color=#FFB347] packets=[substance=B shape=square glyph=B extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=100.3993,100.0000 dir=-1.0000,0.0000 progress=0.8413 intensity=1 amount=9000 size=6.3000 alpha=1.0000 color=#2AE6B4 ; substance=M shape=arc glyph=M extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=108.5128,100.0000 dir=-1.0000,0.0000 progress=0.5601 intensity=1 amount=5000 size=6.3000 alpha=1.0000 color=#FF5CD6 ; substance=F shape=zigzag glyph=F extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=137.5045,100.0000 dir=-1.0000,0.0000 progress=0.2788 intensity=2 amount=25000 size=7.6000 alpha=1.0000 color=#FF9F43] mitigated_arc=[none] ruptured=0 shards=[none] applied_raw=50000 mitigated_raw=0 applied_severity=critical mitigated_severity=none energy=25000 biomass=9000 membrane=5000
+
+[case attack_puncture_ruptured_near] fnv1a64=22abb30245a4c682
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(250,1,0)
+frame effective_ms=250 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Attack(Puncture) palette=1 progress=0.6250 eased=0.9473 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=✦ label=PUNCTURE color=#FF7A59
+short_description=PUNCTURE cell 1 -> 2: applied 30000, mitigated 20000, ruptured
+aria_text=PUNCTURE attack from cell 1 to cell 2: damage applied raw 30000, mitigated raw 20000, energy received raw 0, biomass raw 0, membrane raw 0, ruptured true
+attack kind=Puncture source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] contact_from=112.0000,100.0000 contact_to=186.0000,100.0000 contact_dir=1.0000,0.0000 wedge=[base_a=112.0000,103.0800 base_b=112.0000,96.9200 tip=186.0000,100.0000 double=0 progress=1.0000 alpha=1.0000 color=#FF7A59] ring=[center=200.0000,100.0000 r=35.4082 stroke=1.6000 progress=0.9473 alpha=0.3750 dashed=0 color=#FF7A59] notches=[a=187.8333,104.5796 b=179.4103,107.7500 width=1.5000 alpha=0.0000 color=#FF7A59 ; a=187.0935,101.5563 b=178.1582,102.6337 width=1.5000 alpha=0.0000 color=#FF7A59 ; a=187.0935,98.4437 b=178.1582,97.3663 width=1.5000 alpha=0.0000 color=#FF7A59 ; a=187.8333,95.4204 b=179.4103,92.2500 width=1.5000 alpha=0.0000 color=#FF7A59] packets=[none] mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=4.3633 sweep=1.7000 width=2.5000 progress=1.0000 alpha=0.0000 dashed=0 color=#6FA8FF] ruptured=1 shards=[origin=201.4036,113.9295 dir=0.1003,0.9950 len=4.9000 width=1.1200 distance=27.8496 alpha=0.3750 color=#FF7A59 ; origin=186.1536,102.0680 dir=-0.9890,0.1477 len=4.9000 width=1.1200 distance=27.8496 alpha=0.3750 color=#FF7A59 ; origin=193.2327,87.7443 dir=-0.4834,-0.8754 len=4.9000 width=1.1200 distance=27.8496 alpha=0.3750 color=#FF7A59 ; origin=213.8301,97.8255 dir=0.9879,-0.1553 len=4.9000 width=1.1200 distance=27.8496 alpha=0.3750 color=#FF7A59] applied_raw=30000 mitigated_raw=20000 applied_severity=pronounced mitigated_severity=pronounced energy=0 biomass=0 membrane=0
+
+[case attack_digest_mid_lod] fnv1a64=e711cf665031ef6e
+tier=Mid
+reduced_motion=0
+clocks=start(0,1,0),update(200,1,0)
+frame effective_ms=200 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Attack(Digest) palette=1 progress=0.6250 eased=0.9473 easing=EaseOut alpha=1.0000 severity=critical lod=Mid reduced=0 frozen=0 glyph=◈ label=DIGEST color=#FFB347
+short_description=DIGEST cell 1 -> 2: applied 50000, biomass 9000, membrane 5000, fuel 25000
+aria_text=DIGEST attack from cell 1 to cell 2: damage applied raw 50000, mitigated raw 0, energy received raw 25000, biomass raw 9000, membrane raw 5000, ruptured false
+attack kind=Digest source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Mid] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Mid] contact_from=112.0000,100.0000 contact_to=186.0000,100.0000 contact_dir=1.0000,0.0000 wedge=[base_a=112.0000,104.3120 base_b=112.0000,95.6880 tip=186.0000,100.0000 double=1 progress=1.0000 alpha=1.0000 color=#FFB347] ring=[center=200.0000,100.0000 r=36.6000 stroke=2.2000 progress=1.0000 alpha=0.0000 dashed=0 color=#FFB347] notches=[none] packets=[substance=B shape=square glyph=B extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=109.8316,100.0000 dir=-1.0000,0.0000 progress=0.5385 intensity=1 amount=9000 size=6.3000 alpha=1.0000 color=#2AE6B4] mitigated_arc=[none] ruptured=0 shards=[none] applied_raw=50000 mitigated_raw=0 applied_severity=critical mitigated_severity=none energy=25000 biomass=9000 membrane=5000
+
+[case attack_puncture_far_lod_suppressed] fnv1a64=b2b13cf23a6159e7
+tier=Far
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=0 unavailable=0 stats(active=1,emitted=0,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=1,flash_suppressed=0,unavailable=0)
+
+[case damage_contact_two_layers] fnv1a64=10f1b011a7994543
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(50,1,0)
+frame effective_ms=50 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Damage(Contact) palette=1 progress=0.1786 eased=0.4457 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=✦ label=Contact color=#FF7A59
+short_description=Contact damage to cell 2: applied 25000, mitigated 15000
+aria_text=Contact damage to cell 2: requested raw 40000, mitigated raw 15000 (envelope 10000, pigment 5000, reinforcement 0), applied raw 25000, severity pronounced
+damage kind=Contact shape=contact target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] requested=40000 applied=25000 envelope=10000 pigment=5000 reinforcement=0 mitigated=15000 applied_severity=pronounced mitigated_severity=mild mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=0.1571 sweep=1.7671 width=1.5000 progress=0.6233 alpha=0.7222 dashed=0 color=#6FA8FF] applied_arc=[center=200.0000,100.0000 r=10.9200 start=4.1558 sweep=1.7000 width=2.5000 progress=0.5781 alpha=1.0000 dashed=0 color=#FF7A59] rays=[none] droplets=[none] wave=[none] cross=[center=200.0000,100.0000 size=7.7000 rotation=1.2785 width=2.5000 alpha=1.0000 color=#FF7A59]
+
+[case damage_toxin_two_layers] fnv1a64=4a7699a9d6476add
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(50,1,0)
+frame effective_ms=50 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Damage(Toxin) palette=1 progress=0.1786 eased=0.4457 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=☠ label=Toxin color=#9BE564
+short_description=Toxin damage to cell 2: applied 25000, mitigated 15000
+aria_text=Toxin damage to cell 2: requested raw 40000, mitigated raw 15000 (envelope 10000, pigment 5000, reinforcement 0), applied raw 25000, severity pronounced
+damage kind=Toxin shape=toxin_droplets target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] requested=40000 applied=25000 envelope=10000 pigment=5000 reinforcement=0 mitigated=15000 applied_severity=pronounced mitigated_severity=mild mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=0.1571 sweep=1.7671 width=1.5000 progress=0.6233 alpha=0.7222 dashed=0 color=#6FA8FF] applied_arc=[center=200.0000,100.0000 r=10.9200 start=4.1558 sweep=1.7000 width=2.5000 progress=0.5781 alpha=1.0000 dashed=1 color=#9BE564] rays=[none] droplets=[a=200.7329,120.9872 b=200.5584,115.9902 width=1.5000 alpha=1.0000 color=#9BE564 ; a=199.2671,79.0128 b=199.4416,84.0098 width=1.5000 alpha=1.0000 color=#9BE564] wave=[none] cross=[none]
+
+[case damage_photo_two_layers] fnv1a64=3162db8c2a10fa5c
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(50,1,0)
+frame effective_ms=50 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Damage(Photo) palette=1 progress=0.1786 eased=0.4457 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=☀ label=Photo color=#FFE066
+short_description=Photo damage to cell 2: applied 25000, mitigated 15000
+aria_text=Photo damage to cell 2: requested raw 40000, mitigated raw 15000 (envelope 10000, pigment 5000, reinforcement 0), applied raw 25000, severity pronounced
+damage kind=Photo shape=photo_rays target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] requested=40000 applied=25000 envelope=10000 pigment=5000 reinforcement=0 mitigated=15000 applied_severity=pronounced mitigated_severity=mild mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=0.1571 sweep=1.7671 width=1.5000 progress=0.6233 alpha=0.7222 dashed=0 color=#6FA8FF] applied_arc=[center=200.0000,100.0000 r=10.9200 start=4.1558 sweep=1.7000 width=2.5000 progress=0.5781 alpha=1.0000 dashed=0 color=#FFE066] rays=[a=214.5652,94.6987 b=219.7336,92.8176 width=1.5000 alpha=1.0000 color=#FFE066 ; a=211.8737,109.9632 b=216.0869,113.4985 width=1.5000 alpha=1.0000 color=#FFE066 ; a=197.3084,115.2645 b=196.3534,120.6810 width=1.5000 alpha=1.0000 color=#FFE066 ; a=185.4348,105.3013 b=180.2664,107.1824 width=1.5000 alpha=1.0000 color=#FFE066 ; a=188.1263,90.0368 b=183.9131,86.5015 width=1.5000 alpha=1.0000 color=#FFE066 ; a=202.6915,84.7355 b=203.6466,79.3190 width=1.5000 alpha=1.0000 color=#FFE066] droplets=[none] wave=[none] cross=[none]
+
+[case damage_thermal_two_layers] fnv1a64=2778b793452f0be9
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(50,1,0)
+frame effective_ms=50 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Damage(Thermal) palette=1 progress=0.1786 eased=0.4457 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=≈ label=Thermal color=#FF9F43
+short_description=Thermal damage to cell 2: applied 25000, mitigated 15000
+aria_text=Thermal damage to cell 2: requested raw 40000, mitigated raw 15000 (envelope 10000, pigment 5000, reinforcement 0), applied raw 25000, severity pronounced
+damage kind=Thermal shape=thermal_wave target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] requested=40000 applied=25000 envelope=10000 pigment=5000 reinforcement=0 mitigated=15000 applied_severity=pronounced mitigated_severity=mild mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=0.1571 sweep=1.7671 width=1.5000 progress=0.6233 alpha=0.7222 dashed=0 color=#6FA8FF] applied_arc=[center=200.0000,100.0000 r=10.9200 start=4.1558 sweep=1.7000 width=2.5000 progress=0.5781 alpha=1.0000 dashed=0 color=#FF9F43] rays=[none] droplets=[none] wave=[center=200.0000,100.0000 r=12.8800 start=8.0865 sweep=1.2000 width=1.8000 progress=0.5781 alpha=1.0000 dashed=0 color=#FF9F43] cross=[none]
+
+[case death_rupture] fnv1a64=ae212370d7e6cf76
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(MembraneRuptured) palette=1 progress=0.2500 eased=0.5781 easing=EaseOut alpha=0.7500 severity=none lod=Near reduced=0 frozen=0 glyph=✸ label=MembraneRuptured color=#C7D2DE
+short_description=MembraneRuptured death: cell 77 (Rupture)
+aria_text=cell 77 died from MembraneRuptured (Rupture), ghost pose at world 200, 130, radius 14, group Rupture, progress 0.25
+death cause=MembraneRuptured group=Rupture ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=14.0000 color=#C7D2DE genome=none alpha=0.7500] ring=[center=200.0000,130.0000 r=26.2563 stroke=1.5000 progress=0.2500 alpha=0.7500 dashed=0 color=#C7D2DE] shards=[origin=201.4036,143.9295 dir=0.1003,0.9950 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=186.1536,132.0680 dir=-0.9890,0.1477 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=193.2327,117.7443 dir=-0.4834,-0.8754 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=213.8301,127.8255 dir=0.9879,-0.1553 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE] cross=[none] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=✸ size=10.0000 alpha=0.7500 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_damage_limit] fnv1a64=d792b2769d1fa073
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(DamageLimitExceeded) palette=1 progress=0.2857 eased=0.0233 easing=EaseIn alpha=0.7143 severity=none lod=Near reduced=0 frozen=0 glyph=× label=DamageLimitExceeded color=#C7D2DE
+short_description=DamageLimitExceeded death: cell 77 (DamageLimit+Toxin)
+aria_text=cell 77 died from DamageLimitExceeded (DamageLimit+Toxin), ghost pose at world 200, 130, radius 14, group DamageLimit+Toxin, progress 0.29
+death cause=DamageLimitExceeded group=DamageLimit+Toxin ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=13.8857 color=#C7D2DE genome=none alpha=0.7143] ring=[center=200.0000,130.0000 r=13.8857 stroke=1.5000 progress=0.2857 alpha=0.7143 dashed=0 color=#C7D2DE] shards=[none] cross=[center=200.0000,130.0000 size=6.9429 rotation=0.1501 width=2.0000 alpha=0.7143 color=#C7D2DE] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=× size=10.0000 alpha=0.7143 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_toxin] fnv1a64=68e1dc5d13b91482
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(ToxinDamage) palette=1 progress=0.2857 eased=0.0233 easing=EaseIn alpha=0.7143 severity=none lod=Near reduced=0 frozen=0 glyph=☠ label=ToxinDamage color=#C7D2DE
+short_description=ToxinDamage death: cell 77 (DamageLimit+Toxin)
+aria_text=cell 77 died from ToxinDamage (DamageLimit+Toxin), ghost pose at world 200, 130, radius 14, group DamageLimit+Toxin, progress 0.29
+death cause=ToxinDamage group=DamageLimit+Toxin ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=13.8857 color=#C7D2DE genome=none alpha=0.7143] ring=[center=200.0000,130.0000 r=13.8857 stroke=1.5000 progress=0.2857 alpha=0.7143 dashed=0 color=#C7D2DE] shards=[none] cross=[center=200.0000,130.0000 size=6.9429 rotation=0.1501 width=2.0000 alpha=0.7143 color=#C7D2DE] evap=[a=199.4416,145.9902 b=199.2322,151.9866 width=1.5000 alpha=0.7143 color=#9BE564 ; a=186.4312,121.5213 b=181.3429,118.3418 width=1.5000 alpha=0.7143 color=#9BE564 ; a=214.1272,122.4885 b=219.4249,119.6716 width=1.5000 alpha=0.7143 color=#9BE564] glyphs=[pos=200.0000,130.0000 glyph=☠ size=10.0000 alpha=0.7143 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_starvation] fnv1a64=7c1c36287e18e976
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(MaintenanceUnpaid) palette=1 progress=0.2500 eased=0.0625 easing=EaseInOut alpha=0.7500 severity=none lod=Near reduced=0 frozen=0 glyph=↓ label=MaintenanceUnpaid color=#C7D2DE
+short_description=MaintenanceUnpaid death: cell 77 (Starvation+Biomass)
+aria_text=cell 77 died from MaintenanceUnpaid (Starvation+Biomass), ghost pose at world 200, 130, radius 14, group Starvation+Biomass, progress 0.25
+death cause=MaintenanceUnpaid group=Starvation+Biomass ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=13.6062 color=#C7D2DE genome=none alpha=0.7500] ring=[center=200.0000,130.0000 r=13.6062 stroke=1.5000 progress=0.2500 alpha=0.7500 dashed=0 color=#C7D2DE] shards=[none] cross=[none] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=↓ size=10.0000 alpha=0.7500 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_biomass] fnv1a64=b0b9bbfd0601c179
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(BiomassCollapsed) palette=1 progress=0.2500 eased=0.0625 easing=EaseInOut alpha=0.7500 severity=none lod=Near reduced=0 frozen=0 glyph=▽ label=BiomassCollapsed color=#C7D2DE
+short_description=BiomassCollapsed death: cell 77 (Starvation+Biomass)
+aria_text=cell 77 died from BiomassCollapsed (Starvation+Biomass), ghost pose at world 200, 130, radius 14, group Starvation+Biomass, progress 0.25
+death cause=BiomassCollapsed group=Starvation+Biomass ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=13.6062 color=#C7D2DE genome=none alpha=0.7500] ring=[center=200.0000,130.0000 r=13.6062 stroke=1.5000 progress=0.2500 alpha=0.7500 dashed=0 color=#C7D2DE] shards=[none] cross=[none] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=▽ size=10.0000 alpha=0.7500 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_environmental] fnv1a64=a775fd50f283e966
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(Environmental) palette=1 progress=0.3333 eased=0.7037 easing=EaseOut alpha=0.6667 severity=none lod=Near reduced=0 frozen=0 glyph=? label=Environmental color=#C7D2DE
+short_description=Environmental death: cell 77 (Environmental+UserCommand)
+aria_text=cell 77 died from Environmental (Environmental+UserCommand), ghost pose at world 200, 130, radius 14, group Environmental+UserCommand, progress 0.33
+death cause=Environmental group=Environmental+UserCommand ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=14.0000 color=#C7D2DE genome=none alpha=0.6667] ring=[center=200.0000,130.0000 r=16.8148 stroke=1.5000 progress=0.3333 alpha=0.6667 dashed=1 color=#C7D2DE] shards=[none] cross=[center=200.0000,130.0000 size=7.0000 rotation=0.7086 width=2.0000 alpha=0.6667 color=#C7D2DE] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=? size=10.0000 alpha=0.6667 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_user_command] fnv1a64=a68aad3bf974c224
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(UserCommand) palette=1 progress=0.3333 eased=0.7037 easing=EaseOut alpha=0.6667 severity=none lod=Near reduced=0 frozen=0 glyph=× label=UserCommand color=#C7D2DE
+short_description=UserCommand death: cell 77 (Environmental+UserCommand)
+aria_text=cell 77 died from UserCommand (Environmental+UserCommand), ghost pose at world 200, 130, radius 14, group Environmental+UserCommand, progress 0.33
+death cause=UserCommand group=Environmental+UserCommand ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=14.0000 color=#C7D2DE genome=none alpha=0.6667] ring=[center=200.0000,130.0000 r=16.8148 stroke=1.5000 progress=0.3333 alpha=0.6667 dashed=1 color=#C7D2DE] shards=[none] cross=[center=200.0000,130.0000 size=7.0000 rotation=0.7086 width=2.0000 alpha=0.6667 color=#C7D2DE] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=× size=10.0000 alpha=0.6667 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case death_rupture_far_lod] fnv1a64=7a71afb5cfea7533
+tier=Far
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(MembraneRuptured) palette=1 progress=0.2500 eased=0.5781 easing=EaseOut alpha=0.7500 severity=none lod=Near reduced=0 frozen=0 glyph=✸ label=MembraneRuptured color=#C7D2DE
+short_description=MembraneRuptured death: cell 77 (Rupture)
+aria_text=cell 77 died from MembraneRuptured (Rupture), ghost pose at world 200, 130, radius 14, group Rupture, progress 0.25
+death cause=MembraneRuptured group=Rupture ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=14.0000 color=#C7D2DE genome=none alpha=0.7500] ring=[center=200.0000,130.0000 r=26.2563 stroke=1.5000 progress=0.2500 alpha=0.7500 dashed=0 color=#C7D2DE] shards=[origin=201.4036,143.9295 dir=0.1003,0.9950 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=186.1536,132.0680 dir=-0.9890,0.1477 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=193.2327,117.7443 dir=-0.4834,-0.8754 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE ; origin=213.8301,127.8255 dir=0.9879,-0.1553 len=4.9000 width=1.1200 distance=16.9969 alpha=0.7500 color=#C7D2DE] cross=[none] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=✸ size=10.0000 alpha=0.7500 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case transfer_N_forward_i1] fnv1a64=7dcdbb0707a74049
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(N) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=N label=TRANSFER N color=#4DE8FF
+short_description=TRANSFER N cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance N (N, shape diamond) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=N shape=diamond glyph=N source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=N shape=diamond glyph=N extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#4DE8FF] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#4DE8FF] arrival=[none] color=#4DE8FF
+
+[case transfer_N_forward_i2] fnv1a64=9af622dbbdbe246a
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(N) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=N label=TRANSFER N color=#4DE8FF
+short_description=TRANSFER N cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance N (N, shape diamond) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=N shape=diamond glyph=N source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=N shape=diamond glyph=N extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#4DE8FF ; substance=N shape=diamond glyph=N extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#4DE8FF] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#4DE8FF] arrival=[none] color=#4DE8FF
+
+[case transfer_N_reverse_i3] fnv1a64=40f69de0d34e4a5f
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(N) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=N label=TRANSFER N color=#4DE8FF
+short_description=TRANSFER N cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance N (N, shape diamond) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=N shape=diamond glyph=N source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=N shape=diamond glyph=N extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#4DE8FF ; substance=N shape=diamond glyph=N extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#4DE8FF ; substance=N shape=diamond glyph=N extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#4DE8FF] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#4DE8FF] arrival=[none] color=#4DE8FF
+
+[case transfer_F_forward_i1] fnv1a64=c7a0f02a68d9ad55
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(F) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=F label=TRANSFER F color=#FF9F43
+short_description=TRANSFER F (fuel) cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance F (F (fuel), shape zigzag) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=F shape=zigzag glyph=F source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#FF9F43] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF9F43] arrival=[none] color=#FF9F43
+
+[case transfer_F_forward_i2] fnv1a64=b8be21e0eb782433
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(F) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=F label=TRANSFER F color=#FF9F43
+short_description=TRANSFER F (fuel) cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance F (F (fuel), shape zigzag) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=F shape=zigzag glyph=F source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF9F43 ; substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF9F43] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF9F43] arrival=[none] color=#FF9F43
+
+[case transfer_F_reverse_i3] fnv1a64=48cf349f3918b853
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(F) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=F label=TRANSFER F color=#FF9F43
+short_description=TRANSFER F (fuel) cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance F (F (fuel), shape zigzag) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=F shape=zigzag glyph=F source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=F shape=zigzag glyph=F extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF9F43 ; substance=F shape=zigzag glyph=F extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF9F43 ; substance=F shape=zigzag glyph=F extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF9F43] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF9F43] arrival=[none] color=#FF9F43
+
+[case transfer_B_forward_i1] fnv1a64=4df0740c466597ec
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(B) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=B label=TRANSFER B color=#2AE6B4
+short_description=TRANSFER B (biomass) cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance B (B (biomass), shape square) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=B shape=square glyph=B source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=B shape=square glyph=B extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#2AE6B4] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#2AE6B4] arrival=[none] color=#2AE6B4
+
+[case transfer_B_forward_i2] fnv1a64=742f5fe39cc8c4d3
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(B) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=B label=TRANSFER B color=#2AE6B4
+short_description=TRANSFER B (biomass) cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance B (B (biomass), shape square) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=B shape=square glyph=B source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=B shape=square glyph=B extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#2AE6B4 ; substance=B shape=square glyph=B extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#2AE6B4] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#2AE6B4] arrival=[none] color=#2AE6B4
+
+[case transfer_B_reverse_i3] fnv1a64=61d61d56778938fa
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(B) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=B label=TRANSFER B color=#2AE6B4
+short_description=TRANSFER B (biomass) cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance B (B (biomass), shape square) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=B shape=square glyph=B source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=B shape=square glyph=B extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#2AE6B4 ; substance=B shape=square glyph=B extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#2AE6B4 ; substance=B shape=square glyph=B extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#2AE6B4] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#2AE6B4] arrival=[none] color=#2AE6B4
+
+[case transfer_M_forward_i1] fnv1a64=63c0bf1f2792609f
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(M) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=M label=TRANSFER M color=#FF5CD6
+short_description=TRANSFER M (membrane) cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance M (M (membrane), shape arc) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=M shape=arc glyph=M source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=M shape=arc glyph=M extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#FF5CD6] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF5CD6] arrival=[none] color=#FF5CD6
+
+[case transfer_M_forward_i2] fnv1a64=d8eb747d7fb4b80d
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(M) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=M label=TRANSFER M color=#FF5CD6
+short_description=TRANSFER M (membrane) cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance M (M (membrane), shape arc) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=M shape=arc glyph=M source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=M shape=arc glyph=M extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF5CD6 ; substance=M shape=arc glyph=M extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF5CD6] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF5CD6] arrival=[none] color=#FF5CD6
+
+[case transfer_M_reverse_i3] fnv1a64=d221bb6d06bab1b5
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(M) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=M label=TRANSFER M color=#FF5CD6
+short_description=TRANSFER M (membrane) cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance M (M (membrane), shape arc) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=M shape=arc glyph=M source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=M shape=arc glyph=M extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF5CD6 ; substance=M shape=arc glyph=M extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF5CD6 ; substance=M shape=arc glyph=M extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF5CD6] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF5CD6] arrival=[none] color=#FF5CD6
+
+[case transfer_D_forward_i1] fnv1a64=2c26077af14745cb
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(D) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=D label=TRANSFER D color=#FFE08A
+short_description=TRANSFER D cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance D (D, shape granule) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=D shape=granule glyph=D source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=D shape=granule glyph=D extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#FFE08A] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FFE08A] arrival=[none] color=#FFE08A
+
+[case transfer_D_forward_i2] fnv1a64=1645a386300ddf3b
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(D) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=D label=TRANSFER D color=#FFE08A
+short_description=TRANSFER D cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance D (D, shape granule) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=D shape=granule glyph=D source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=D shape=granule glyph=D extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FFE08A ; substance=D shape=granule glyph=D extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FFE08A] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FFE08A] arrival=[none] color=#FFE08A
+
+[case transfer_D_reverse_i3] fnv1a64=972db5cddabd7751
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(D) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=D label=TRANSFER D color=#FFE08A
+short_description=TRANSFER D cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance D (D, shape granule) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=D shape=granule glyph=D source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=D shape=granule glyph=D extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FFE08A ; substance=D shape=granule glyph=D extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FFE08A ; substance=D shape=granule glyph=D extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FFE08A] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#FFE08A] arrival=[none] color=#FFE08A
+
+[case transfer_X_forward_i1] fnv1a64=a6398bc21f803ec1
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(X) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=X label=TRANSFER X color=#B39DFF
+short_description=TRANSFER X cell 1 -> 2: amount_raw 100 (raw units, intensity 1)
+aria_text=TRANSFER substance X (X, shape cross) from cell 1 to cell 2 along bond 10, amount raw 100 (raw units), intensity step 1/3
+transfer substance=X shape=cross glyph=X source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=100 intensity=1 packets=[substance=X shape=cross glyph=X extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=1 amount=100 size=6.3000 alpha=1.0000 color=#B39DFF] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#B39DFF] arrival=[none] color=#B39DFF
+
+[case transfer_X_forward_i2] fnv1a64=6e9819c97b0b5d67
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(X) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=0 frozen=0 glyph=X label=TRANSFER X color=#B39DFF
+short_description=TRANSFER X cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance X (X, shape cross) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=X shape=cross glyph=X source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=X shape=cross glyph=X extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=194.0570,100.0000 dir=1.0000,0.0000 progress=0.6098 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#B39DFF ; substance=X shape=cross glyph=X extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=177.3291,100.0000 dir=1.0000,0.0000 progress=0.3902 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#B39DFF] chevrons=[194.0570,100.0000 ; 177.3291,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#B39DFF] arrival=[none] color=#B39DFF
+
+[case transfer_X_reverse_i3] fnv1a64=b24a93063b0733eb
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(X) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=0 frozen=0 glyph=X label=TRANSFER X color=#B39DFF
+short_description=TRANSFER X cell 2 -> 1: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance X (X, shape cross) from cell 2 to cell 1 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=X shape=cross glyph=X source=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] target=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] bond=10 line_start=200.0000,100.0000 line_end=100.0000,100.0000 dir=-1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=X shape=cross glyph=X extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=101.0468,100.0000 dir=-1.0000,0.0000 progress=0.7813 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#B39DFF ; substance=X shape=cross glyph=X extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=112.5000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#B39DFF ; substance=X shape=cross glyph=X extraction=0 from=200.0000,100.0000 to=100.0000,100.0000 pos=147.6837,100.0000 dir=-1.0000,0.0000 progress=0.2187 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#B39DFF] chevrons=[101.0468,100.0000 ; 112.5000,100.0000 ; 147.6837,100.0000] baseline=[a=200.0000,100.0000 b=100.0000,100.0000 width=1.0000 alpha=0.2500 color=#B39DFF] arrival=[none] color=#B39DFF
+
+[case transfer_f_mid_lod] fnv1a64=de5e8faaa00cf8cc
+tier=Mid
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(F) palette=1 progress=0.3043 eased=0.6634 easing=EaseOut alpha=1.0000 severity=critical lod=Mid reduced=0 frozen=0 glyph=F label=TRANSFER F color=#FF9F43
+short_description=TRANSFER F (fuel) cell 1 -> 2: amount_raw 1000000 (raw units, intensity 3)
+aria_text=TRANSFER substance F (F (fuel), shape zigzag) from cell 1 to cell 2 along bond 10, amount raw 1000000 (raw units), intensity step 3/3
+transfer substance=F shape=zigzag glyph=F source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Mid] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Mid] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=1000000 intensity=3 packets=[substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=187.5000,100.0000 dir=1.0000,0.0000 progress=0.5000 intensity=3 amount=1000000 size=8.9000 alpha=1.0000 color=#FF9F43] chevrons=[187.5000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF9F43] arrival=[none] color=#FF9F43
+
+[case transfer_f_far_lod_suppressed] fnv1a64=22cecda2c0058faf
+tier=Far
+reduced_motion=0
+clocks=start(0,1,0),update(140,1,0)
+frame effective_ms=140 effective_tick=1 paused=0 reduced=0 palette=1 instances=0 unavailable=0 stats(active=1,emitted=0,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=1,flash_suppressed=0,unavailable=0)
+
+[case impulse_excite_midflight] fnv1a64=263a23696b75f3d9
+tier=Near
+reduced_motion=0
+clocks=start(0,10,0),update(50,15,0)
+frame effective_ms=50 effective_tick=15 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,10,1 kind=TransmissionImpulse palette=1 progress=0.5000 eased=0.5000 easing=Linear alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=+ label=Impulse color=#4DE8FF
+short_description=Transmission impulse cell 1 -> 2: tick 15/20 (excite), amplitude 5000 (raw units)
+aria_text=excite transmission impulse from cell 1 to cell 2 on bond 10, emitted at tick 10, due tick 20, amplitude raw 5000, progress 0.50
+impulse source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 source_tick=10 due_tick=20 amplitude=5000 polarity=excite glyph=+ filled=1 progress=0.5000 position=150.0000,100.0000 dir=1.0000,0.0000 radius=4.0000 arrival_only=0 frozen=0 color=#4DE8FF
+
+[case impulse_inhibit_midflight] fnv1a64=e27960ad3f561390
+tier=Near
+reduced_motion=0
+clocks=start(0,10,0),update(50,15,0)
+frame effective_ms=50 effective_tick=15 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,10,1 kind=TransmissionImpulse palette=1 progress=0.5000 eased=0.5000 easing=Linear alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=− label=Impulse color=#FF5CD6
+short_description=Transmission impulse cell 1 -> 2: tick 15/20 (inhibit), amplitude -5000 (raw units)
+aria_text=inhibit transmission impulse from cell 1 to cell 2 on bond 10, emitted at tick 10, due tick 20, amplitude raw -5000, progress 0.50
+impulse source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 source_tick=10 due_tick=20 amplitude=-5000 polarity=inhibit glyph=− filled=0 progress=0.5000 position=150.0000,100.0000 dir=1.0000,0.0000 radius=4.0000 arrival_only=0 frozen=0 color=#FF5CD6
+
+[case impulse_late_arrival_marker] fnv1a64=72c7b56e4b8623af
+tier=Near
+reduced_motion=0
+clocks=start(0,20,0),update(10,20,0)
+frame effective_ms=10 effective_tick=20 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,10,3 kind=TransmissionImpulse palette=1 progress=1.0000 eased=1.0000 easing=Linear alpha=0.9444 severity=mild lod=Near reduced=0 frozen=0 glyph=+ label=Impulse color=#4DE8FF
+short_description=Transmission impulse cell 1 -> 2 arrived: amplitude 4000 (excite)
+aria_text=excite transmission impulse from cell 1 to cell 2 on bond 10, due tick 15, amplitude raw 4000, arrived at target
+impulse source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 source_tick=10 due_tick=15 amplitude=4000 polarity=excite glyph=+ filled=1 progress=1.0000 position=200.0000,100.0000 dir=1.0000,0.0000 radius=4.0000 arrival_only=1 frozen=0 color=#4DE8FF
+
+[case impulse_excite_paused] fnv1a64=19f7124fd0ef89d3
+tier=Near
+reduced_motion=0
+clocks=start(0,10,0),update(100,15,1)
+frame effective_ms=100 effective_tick=15 paused=1 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,10,1 kind=TransmissionImpulse palette=1 progress=0.5000 eased=0.5000 easing=Linear alpha=1.0000 severity=mild lod=Near reduced=0 frozen=1 glyph=+ label=Impulse color=#4DE8FF
+short_description=Transmission impulse cell 1 -> 2: tick 15/20 (excite), amplitude 5000 (raw units)
+aria_text=excite transmission impulse from cell 1 to cell 2 on bond 10, emitted at tick 10, due tick 20, amplitude raw 5000, progress 0.50, frozen
+impulse source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 source_tick=10 due_tick=20 amplitude=5000 polarity=excite glyph=+ filled=1 progress=0.5000 position=150.0000,100.0000 dir=1.0000,0.0000 radius=4.0000 arrival_only=0 frozen=1 color=#4DE8FF
+
+[case fire_excite] fnv1a64=de683c4576c4a743
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(90,1,0)
+frame effective_ms=90 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionFire palette=1 progress=0.5000 eased=0.8750 easing=EaseOut alpha=0.5000 severity=mild lod=Near reduced=0 frozen=0 glyph=+ label=TransmissionFire color=#4DE8FF
+short_description=Transmission fire cell 2 bond 10: potential 1000 / threshold 800 -> -50 (raw units, excite)
+aria_text=excite transmission threshold fire at cell 2 on bond 10: potential before raw 1000, threshold raw 800, potential after raw -50, sign +
+fire cell=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 before=1000 threshold=800 after=-50 polarity=excite glyph=+ filled=1 threshold_ratio=1.2500 ring=[center=200.0000,100.0000 r=28.3500 stroke=1.5000 progress=0.8750 alpha=0.5000 dashed=0 color=#4DE8FF] threshold_ring=[center=200.0000,100.0000 r=18.3750 stroke=1.0000 progress=0.8750 alpha=0.3750 dashed=1 color=#4DE8FF] color=#4DE8FF
+
+[case fire_inhibit] fnv1a64=4bf9a01609fd3635
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(90,1,0)
+frame effective_ms=90 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionFire palette=1 progress=0.5000 eased=0.8750 easing=EaseOut alpha=0.5000 severity=mild lod=Near reduced=0 frozen=0 glyph=− label=TransmissionFire color=#FF5CD6
+short_description=Transmission fire cell 2 bond 10: potential -1000 / threshold 0 -> -50 (raw units, inhibit)
+aria_text=inhibit transmission threshold fire at cell 2 on bond 10: potential before raw -1000, threshold raw 0, potential after raw -50, sign −
+fire cell=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 before=-1000 threshold=0 after=-50 polarity=inhibit glyph=− filled=0 threshold_ratio=none ring=[center=200.0000,100.0000 r=28.3500 stroke=1.5000 progress=0.8750 alpha=0.5000 dashed=0 color=#FF5CD6] threshold_ring=[none] color=#FF5CD6
+
+[case plasticity_strengthen] fnv1a64=b61f04624376cb14
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionPlasticity palette=1 progress=0.2857 eased=0.6356 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=↑ label=Plasticity ↑ color=#2AE6B4
+short_description=Transmission plasticity bond 10: weight 100 -> 200 (strengthened, raw units)
+aria_text=Transmission plasticity at cell 1 on bond 10: old weight raw 100, new weight raw 200, delta raw 100, strengthened up, energy spent raw 30
+plasticity cell=1 bond=10 midpoint=150.0000,100.0000 dir=1.0000,0.0000 old=100 new=200 delta=100 strengthened=1 energy=30 glyph=↑ size=14.0000 alpha=1.0000 color=#2AE6B4
+
+[case plasticity_weaken] fnv1a64=19e09771e1357979
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionPlasticity palette=1 progress=0.2857 eased=0.6356 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=0 frozen=0 glyph=↓ label=Plasticity ↓ color=#FF9F43
+short_description=Transmission plasticity bond 10: weight 200 -> 150 (weakened, raw units)
+aria_text=Transmission plasticity at cell 1 on bond 10: old weight raw 200, new weight raw 150, delta raw -50, weakened down, energy spent raw 5
+plasticity cell=1 bond=10 midpoint=150.0000,100.0000 dir=1.0000,0.0000 old=200 new=150 delta=-50 strengthened=0 energy=5 glyph=↓ size=14.0000 alpha=1.0000 color=#FF9F43
+
+[case signal_emit_near] fnv1a64=c92298a4040b2904
+tier=Near
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=SignalEmit palette=1 progress=0.2632 eased=0.5999 easing=EaseOut alpha=0.7368 severity=mild lod=Near reduced=0 frozen=0 glyph=((•)) label=SignalEmit color=#9AF3FF
+short_description=SignalEmit cell 3 channel 7: strength_raw 12000 (raw units)
+aria_text=Broadcast signal emitted at cell 3 on channel 7 with strength raw 12000; field broadcast ring, not a bond flow
+signal emitter=[cell=3 world=300.0000,100.0000 screen=300.0000,100.0000 r=10.0000 tier=Near] channel=7 strength=12000 rings=[center=300.0000,100.0000 r=30.3983 stroke=1.5000 progress=0.5999 alpha=0.7368 dashed=0 color=#9AF3FF ; center=300.0000,100.0000 r=17.5523 stroke=1.5000 progress=0.1570 alpha=0.9447 dashed=0 color=#9AF3FF] glyph=((•)) color=#9AF3FF
+
+[case signal_emit_mid] fnv1a64=b89d4b88a8f00aba
+tier=Mid
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=SignalEmit palette=1 progress=0.2632 eased=0.5999 easing=EaseOut alpha=0.7368 severity=mild lod=Mid reduced=0 frozen=0 glyph=((•)) label=SignalEmit color=#9AF3FF
+short_description=SignalEmit cell 3 channel 7: strength_raw 12000 (raw units)
+aria_text=Broadcast signal emitted at cell 3 on channel 7 with strength raw 12000; field broadcast ring, not a bond flow
+signal emitter=[cell=3 world=300.0000,100.0000 screen=300.0000,100.0000 r=10.0000 tier=Mid] channel=7 strength=12000 rings=[center=300.0000,100.0000 r=30.3983 stroke=1.5000 progress=0.5999 alpha=0.7368 dashed=0 color=#9AF3FF] glyph=((•)) color=#9AF3FF
+
+[case signal_emit_far_lod_suppressed] fnv1a64=b2b13cf23a6159e7
+tier=Far
+reduced_motion=0
+clocks=start(0,1,0),update(100,1,0)
+frame effective_ms=100 effective_tick=1 paused=0 reduced=0 palette=1 instances=0 unavailable=0 stats(active=1,emitted=0,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=1,flash_suppressed=0,unavailable=0)
+
+[case reduced_attack_digest] fnv1a64=143575a28b60c3fe
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Attack(Digest) palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=critical lod=Near reduced=1 frozen=0 glyph=◈ label=DIGEST color=#FFB347
+short_description=DIGEST cell 1 -> 2: applied 50000, biomass 9000, membrane 5000, fuel 25000
+aria_text=DIGEST attack from cell 1 to cell 2: damage applied raw 50000, mitigated raw 0, energy received raw 25000, biomass raw 9000, membrane raw 5000, ruptured false
+attack kind=Digest source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] contact_from=112.0000,100.0000 contact_to=186.0000,100.0000 contact_dir=1.0000,0.0000 wedge=[base_a=112.0000,104.3120 base_b=112.0000,95.6880 tip=186.0000,100.0000 double=1 progress=1.0000 alpha=1.0000 color=#FFB347] ring=[center=200.0000,100.0000 r=36.6000 stroke=2.2000 progress=1.0000 alpha=1.0000 dashed=0 color=#FFB347] notches=[a=187.8333,104.5796 b=179.4103,107.7500 width=1.5000 alpha=1.0000 color=#FFB347 ; a=187.0935,101.5563 b=178.1582,102.6337 width=1.5000 alpha=1.0000 color=#FFB347 ; a=187.0935,98.4437 b=178.1582,97.3663 width=1.5000 alpha=1.0000 color=#FFB347 ; a=187.8333,95.4204 b=179.4103,92.2500 width=1.5000 alpha=1.0000 color=#FFB347] packets=[substance=B shape=square glyph=B extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=170.0000,100.0000 dir=-1.0000,0.0000 progress=0.3000 intensity=1 amount=9000 size=6.3000 alpha=1.0000 color=#2AE6B4 ; substance=M shape=arc glyph=M extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=150.0000,100.0000 dir=-1.0000,0.0000 progress=0.5000 intensity=1 amount=5000 size=6.3000 alpha=1.0000 color=#FF5CD6 ; substance=F shape=zigzag glyph=F extraction=1 from=200.0000,100.0000 to=100.0000,100.0000 pos=130.0000,100.0000 dir=-1.0000,0.0000 progress=0.7000 intensity=2 amount=25000 size=7.6000 alpha=1.0000 color=#FF9F43] mitigated_arc=[none] ruptured=0 shards=[none] applied_raw=50000 mitigated_raw=0 applied_severity=critical mitigated_severity=none energy=25000 biomass=9000 membrane=5000
+
+[case reduced_damage_toxin] fnv1a64=bd84ee63a9fa2679
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Damage(Toxin) palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=1 frozen=0 glyph=☠ label=Toxin color=#9BE564
+short_description=Toxin damage to cell 2: applied 25000, mitigated 15000
+aria_text=Toxin damage to cell 2: requested raw 40000, mitigated raw 15000 (envelope 10000, pigment 5000, reinforcement 0), applied raw 25000, severity pronounced
+damage kind=Toxin shape=toxin_droplets target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] requested=40000 applied=25000 envelope=10000 pigment=5000 reinforcement=0 mitigated=15000 applied_severity=pronounced mitigated_severity=mild mitigated_arc=[center=200.0000,100.0000 r=17.0000 start=0.1571 sweep=1.7671 width=1.5000 progress=1.0000 alpha=1.0000 dashed=0 color=#6FA8FF] applied_arc=[center=200.0000,100.0000 r=10.9200 start=4.1558 sweep=1.7000 width=2.5000 progress=1.0000 alpha=1.0000 dashed=1 color=#9BE564] rays=[none] droplets=[a=200.7329,120.9872 b=200.5584,115.9902 width=1.5000 alpha=1.0000 color=#9BE564 ; a=199.2671,79.0128 b=199.4416,84.0098 width=1.5000 alpha=1.0000 color=#9BE564] wave=[none] cross=[none]
+
+[case reduced_death_rupture] fnv1a64=7beacfee3c72571d
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(MembraneRuptured) palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=none lod=Near reduced=1 frozen=0 glyph=✸ label=MembraneRuptured color=#C7D2DE
+short_description=MembraneRuptured death: cell 77 (Rupture)
+aria_text=cell 77 died from MembraneRuptured (Rupture), ghost pose at world 200, 130, radius 14, group Rupture, progress 1.00
+death cause=MembraneRuptured group=Rupture ghost=[world=200.0000,130.0000 screen=200.0000,130.0000 r=14.0000 color=#C7D2DE genome=none alpha=1.0000] ring=[center=200.0000,130.0000 r=35.2000 stroke=1.5000 progress=1.0000 alpha=1.0000 dashed=0 color=#C7D2DE] shards=[origin=201.4036,143.9295 dir=0.1003,0.9950 len=4.9000 width=1.1200 distance=13.2300 alpha=1.0000 color=#C7D2DE ; origin=186.1536,132.0680 dir=-0.9890,0.1477 len=4.9000 width=1.1200 distance=13.2300 alpha=1.0000 color=#C7D2DE ; origin=193.2327,117.7443 dir=-0.4834,-0.8754 len=4.9000 width=1.1200 distance=13.2300 alpha=1.0000 color=#C7D2DE ; origin=213.8301,127.8255 dir=0.9879,-0.1553 len=4.9000 width=1.1200 distance=13.2300 alpha=1.0000 color=#C7D2DE] cross=[none] evap=[none] glyphs=[pos=200.0000,130.0000 glyph=✸ size=10.0000 alpha=1.0000 color=#C7D2DE] persistent=0 marker=none genome=none
+
+[case reduced_transfer_f] fnv1a64=0706c669072e77f8
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Transfer(F) palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=pronounced lod=Near reduced=1 frozen=0 glyph=F label=TRANSFER F color=#FF9F43
+short_description=TRANSFER F (fuel) cell 1 -> 2: amount_raw 20000 (raw units, intensity 2)
+aria_text=TRANSFER substance F (F (fuel), shape zigzag) from cell 1 to cell 2 along bond 10, amount raw 20000 (raw units), intensity step 2/3
+transfer substance=F shape=zigzag glyph=F source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 line_start=100.0000,100.0000 line_end=200.0000,100.0000 dir=1.0000,0.0000 amount=20000 intensity=2 packets=[substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=130.0000,100.0000 dir=1.0000,0.0000 progress=0.3000 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF9F43 ; substance=F shape=zigzag glyph=F extraction=0 from=100.0000,100.0000 to=200.0000,100.0000 pos=170.0000,100.0000 dir=1.0000,0.0000 progress=0.7000 intensity=2 amount=20000 size=7.6000 alpha=1.0000 color=#FF9F43] chevrons=[130.0000,100.0000 ; 170.0000,100.0000] baseline=[a=100.0000,100.0000 b=200.0000,100.0000 width=1.0000 alpha=0.2500 color=#FF9F43] arrival=[center=200.0000,100.0000 r=19.0000 stroke=1.8000 progress=1.0000 alpha=1.0000 dashed=0 color=#FF9F43] color=#FF9F43
+
+[case reduced_impulse_excite] fnv1a64=22fcdf11c97e892c
+tier=Near
+reduced_motion=1
+clocks=start(0,10,0),update(10,12,0)
+frame effective_ms=10 effective_tick=12 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,10,1 kind=TransmissionImpulse palette=1 progress=0.0000 eased=0.0000 easing=Linear alpha=1.0000 severity=mild lod=Near reduced=1 frozen=0 glyph=+ label=Impulse color=#4DE8FF
+short_description=Transmission impulse cell 1 -> 2: tick 12/20 (excite), amplitude 5000 (raw units)
+aria_text=excite transmission impulse from cell 1 to cell 2 on bond 10, emitted at tick 10, due tick 20, amplitude raw 5000, progress 0.00
+impulse source=[cell=1 world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 tier=Near] target=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 source_tick=10 due_tick=20 amplitude=5000 polarity=excite glyph=+ filled=1 progress=0.0000 position=100.0000,100.0000 dir=1.0000,0.0000 radius=4.0000 arrival_only=0 frozen=0 color=#4DE8FF
+
+[case reduced_fire_inhibit] fnv1a64=cbc18f4b8d8dd857
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionFire palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=1 frozen=0 glyph=− label=TransmissionFire color=#FF5CD6
+short_description=Transmission fire cell 2 bond 10: potential -1000 / threshold 0 -> 0 (raw units, inhibit)
+aria_text=inhibit transmission threshold fire at cell 2 on bond 10: potential before raw -1000, threshold raw 0, potential after raw 0, sign −
+fire cell=[cell=2 world=200.0000,100.0000 screen=200.0000,100.0000 r=14.0000 tier=Near] bond=10 before=-1000 threshold=0 after=0 polarity=inhibit glyph=− filled=0 threshold_ratio=none ring=[center=200.0000,100.0000 r=30.4000 stroke=1.5000 progress=1.0000 alpha=1.0000 dashed=0 color=#FF5CD6] threshold_ring=[none] color=#FF5CD6
+
+[case reduced_plasticity_strengthen] fnv1a64=eebad59970496c1b
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=TransmissionPlasticity palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=1 frozen=0 glyph=↑ label=Plasticity ↑ color=#2AE6B4
+short_description=Transmission plasticity bond 10: weight 100 -> 200 (strengthened, raw units)
+aria_text=Transmission plasticity at cell 1 on bond 10: old weight raw 100, new weight raw 200, delta raw 100, strengthened up, energy spent raw 30
+plasticity cell=1 bond=10 midpoint=150.0000,100.0000 dir=1.0000,0.0000 old=100 new=200 delta=100 strengthened=1 energy=30 glyph=↑ size=14.0000 alpha=1.0000 color=#2AE6B4
+
+[case reduced_signal_emit] fnv1a64=e5089c865ca29b6e
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=SignalEmit palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=mild lod=Near reduced=1 frozen=0 glyph=((•)) label=SignalEmit color=#9AF3FF
+short_description=SignalEmit cell 3 channel 7: strength_raw 12000 (raw units)
+aria_text=Broadcast signal emitted at cell 3 on channel 7 with strength raw 12000; field broadcast ring, not a bond flow
+signal emitter=[cell=3 world=300.0000,100.0000 screen=300.0000,100.0000 r=10.0000 tier=Near] channel=7 strength=12000 rings=[center=300.0000,100.0000 r=36.0000 stroke=1.5000 progress=1.0000 alpha=1.0000 dashed=0 color=#9AF3FF ; center=300.0000,100.0000 r=44.0000 stroke=1.5000 progress=1.0000 alpha=1.0000 dashed=0 color=#9AF3FF] glyph=((•)) color=#9AF3FF
+
+[case reduced_death_selected_persistent] fnv1a64=1701d1e71474f79d
+tier=Near
+reduced_motion=1
+clocks=start(0,1,0),update(10,1,0)
+frame effective_ms=10 effective_tick=1 paused=0 reduced=1 palette=1 instances=1 unavailable=0 stats(active=1,emitted=1,expired=0,evicted=0,coalesced=0,culled=0,suppressed_lod=0,flash_suppressed=0,unavailable=0)
+instance event=0,0,0,1,1 kind=Death(Environmental) palette=1 progress=1.0000 eased=1.0000 easing=EaseOut alpha=1.0000 severity=none lod=Near reduced=1 frozen=0 glyph=? label=Environmental color=#C7D2DE
+short_description=DEAD / NOT IN CURRENT FRAME: cell 42 (Environmental)
+aria_text=DEAD / NOT IN CURRENT FRAME: cell 42 died from Environmental (Environmental+UserCommand), persistent ghost marker at last pose
+death cause=Environmental group=Environmental+UserCommand ghost=[world=100.0000,100.0000 screen=100.0000,100.0000 r=12.0000 color=#C7D2DE genome=none alpha=1.0000] ring=[center=100.0000,100.0000 r=15.0000 stroke=1.5000 progress=1.0000 alpha=1.0000 dashed=1 color=#C7D2DE] shards=[none] cross=[center=100.0000,100.0000 size=6.0000 rotation=0.7854 width=2.0000 alpha=1.0000 color=#C7D2DE] evap=[none] glyphs=[pos=100.0000,100.0000 glyph=? size=10.0000 alpha=1.0000 color=#C7D2DE] persistent=1 marker=DEAD / NOT IN CURRENT FRAME genome=none
+

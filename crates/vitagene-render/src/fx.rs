@@ -17,7 +17,7 @@
 //! - duplicate event identities are ignored, repeated events coalesce by the
 //!   documented keys, and the active set is bounded with deterministic eviction.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
 use crate::atlas::Rgb8;
@@ -41,6 +41,13 @@ pub const FX_BUDGET_RECOMMENDED_MIN: usize = 256;
 pub const FX_BUDGET_RECOMMENDED_MAX: usize = 512;
 /// Coalescence window (UI ms) for repeated transfer/damage events.
 pub const FX_COALESCE_WINDOW_MS: u32 = 100;
+/// Maximum flash-producing onsets per cell in a sliding one-second window
+/// (docs/18 §1 accessibility rule: no more than ~3 flashes/s per cell).
+pub const FX_MAX_FLASHES_PER_CELL_PER_SECOND: u32 = 3;
+/// Sliding window for [`FX_MAX_FLASHES_PER_CELL_PER_SECOND`] in UI ms.
+pub const FX_FLASH_WINDOW_MS: u64 = 1_000;
+/// Upper bound of cells remembered by the per-cell flash limiter.
+const FX_MAX_TRACKED_FLASH_CELLS: usize = 8_192;
 
 /// Puncture/Digest wedge/spike formation duration (70–90 ms).
 pub const FX_ATTACK_SPIKE_MS: u32 = 80;
@@ -1209,6 +1216,9 @@ pub struct FxConfig {
     pub max_active_effects: usize,
     /// Coalescence window in UI milliseconds (default 100).
     pub coalesce_window_ms: u32,
+    /// Maximum flash-producing onsets per cell in a sliding one-second window
+    /// (default 3; `0` disables the limiter for diagnostic scenes).
+    pub max_flashes_per_cell_per_second: u32,
     /// Keep a selected death ghost as a static dashed ring + `×` marker.
     pub keep_selected_death_marker: bool,
 }
@@ -1221,6 +1231,7 @@ impl Default for FxConfig {
             reduced_motion: false,
             max_active_effects: FX_DEFAULT_ACTIVE_BUDGET,
             coalesce_window_ms: FX_COALESCE_WINDOW_MS,
+            max_flashes_per_cell_per_second: FX_MAX_FLASHES_PER_CELL_PER_SECOND,
             keep_selected_death_marker: true,
         }
     }
@@ -1231,6 +1242,7 @@ impl FxConfig {
         self.style = self.style.sanitized();
         self.max_active_effects = self.max_active_effects.clamp(1, 4096);
         self.coalesce_window_ms = self.coalesce_window_ms.min(60_000);
+        self.max_flashes_per_cell_per_second = self.max_flashes_per_cell_per_second.min(60);
         self
     }
 }
@@ -2200,6 +2212,10 @@ pub enum FxIngestStatus {
     Accepted,
     Coalesced,
     Duplicate,
+    /// The event was structurally valid and identity-deduplicated, but its
+    /// flash onset exceeded the per-cell one-second flash budget. The event
+    /// remains in the caller's log; only the visual flash is suppressed.
+    SuppressedFlash,
     Rejected(FxUnavailableReason),
 }
 
@@ -2214,6 +2230,7 @@ pub struct FxFrameStats {
     pub coalesced: usize,
     pub culled_offscreen: usize,
     pub suppressed_lod: usize,
+    pub flashes_suppressed: usize,
     pub unavailable: usize,
 }
 
@@ -2310,6 +2327,7 @@ pub struct FxTimelineCounters {
     pub coalesced: u64,
     pub evicted: u64,
     pub expired: u64,
+    pub flashes_suppressed: u64,
     pub rejected: u64,
 }
 
@@ -2321,8 +2339,11 @@ pub struct FxTimeline {
     seen_ids: HashSet<FxEventId>,
     seen_order: VecDeque<FxEventId>,
     seen_impulse_keys: HashSet<ImpulseCoalesceKey>,
+    /// Per-cell flash onset times (effective UI ms) within the sliding window.
+    flash_history: HashMap<u64, VecDeque<u64>>,
     pending_coalesced: usize,
     pending_evicted: usize,
+    pending_flashes_suppressed: usize,
     pending_unavailable: Vec<FxUnavailableEffect>,
     counters: FxTimelineCounters,
     clock_seen: bool,
@@ -2347,8 +2368,10 @@ impl FxTimeline {
             seen_ids: HashSet::new(),
             seen_order: VecDeque::new(),
             seen_impulse_keys: HashSet::new(),
+            flash_history: HashMap::new(),
             pending_coalesced: 0,
             pending_evicted: 0,
+            pending_flashes_suppressed: 0,
             pending_unavailable: Vec::new(),
             counters: FxTimelineCounters::default(),
             clock_seen: false,
@@ -2401,9 +2424,11 @@ impl FxTimeline {
     pub fn clear_active(&mut self) {
         self.active.clear();
         self.seen_impulse_keys.clear();
+        self.flash_history.clear();
         self.pending_unavailable.clear();
         self.pending_coalesced = 0;
         self.pending_evicted = 0;
+        self.pending_flashes_suppressed = 0;
     }
 
     /// Full reset: active effects, dedup memory, impulse coalescence keys,
@@ -2413,8 +2438,10 @@ impl FxTimeline {
         self.seen_ids.clear();
         self.seen_order.clear();
         self.seen_impulse_keys.clear();
+        self.flash_history.clear();
         self.pending_coalesced = 0;
         self.pending_evicted = 0;
+        self.pending_flashes_suppressed = 0;
         self.pending_unavailable.clear();
         self.counters = FxTimelineCounters::default();
         self.clock_seen = false;
@@ -2491,6 +2518,87 @@ impl FxTimeline {
             self.pending_evicted += 1;
             self.counters.evicted = self.counters.evicted.saturating_add(1);
         }
+    }
+
+    /// Cells that receive a flash-like transient for this event (attack impact,
+    /// damage flash, death burst, threshold fire, broadcast signal). Directed
+    /// flows (`TRANSFER`) and neural impulse markers are not counted as flashes.
+    fn flash_cells_for(kind: &FxEventKind) -> ([u64; 2], usize) {
+        match kind {
+            FxEventKind::Attack(attack) => ([attack.target_cell, 0], 1),
+            FxEventKind::Damage(damage) => ([damage.target_cell, 0], 1),
+            FxEventKind::Death(death) => ([death.cell_id, 0], 1),
+            FxEventKind::TransmissionFire(fire) => ([fire.cell_id, 0], 1),
+            FxEventKind::SignalEmit(signal) => ([signal.cell_id, 0], 1),
+            FxEventKind::Transfer(_)
+            | FxEventKind::TransmissionImpulse(_)
+            | FxEventKind::TransmissionPlasticity(_) => ([0, 0], 0),
+        }
+    }
+
+    /// Applies the per-cell flash limiter (docs/18 §1: no more than ~3 flashes
+    /// per second per cell). Events sharing the same effective UI millisecond
+    /// belong to one visual burst and count once. Returns `true` when the new
+    /// onset must be suppressed.
+    fn note_flash(&mut self, now: u64, cells: &[u64]) -> bool {
+        let limit = self.config.max_flashes_per_cell_per_second.min(60);
+        if limit == 0 || cells.is_empty() {
+            return false;
+        }
+        let window = FX_FLASH_WINDOW_MS;
+        for &cell in cells {
+            let Some(history) = self.flash_history.get(&cell) else {
+                continue;
+            };
+            let mut onsets_in_window = 0u32;
+            let mut same_burst = false;
+            for &onset in history.iter().rev() {
+                if now.saturating_sub(onset) >= window {
+                    break;
+                }
+                if onset == now {
+                    same_burst = true;
+                }
+                onsets_in_window = onsets_in_window.saturating_add(1);
+            }
+            if !same_burst && onsets_in_window >= limit {
+                return true;
+            }
+        }
+        for &cell in cells {
+            if !self.flash_history.contains_key(&cell)
+                && self.flash_history.len() >= FX_MAX_TRACKED_FLASH_CELLS
+            {
+                self.flash_history.retain(|_, history| {
+                    while let Some(&front) = history.front() {
+                        if now.saturating_sub(front) >= window {
+                            history.pop_front();
+                        } else {
+                            break;
+                        }
+                    }
+                    !history.is_empty()
+                });
+                if !self.flash_history.contains_key(&cell)
+                    && self.flash_history.len() >= FX_MAX_TRACKED_FLASH_CELLS
+                    && let Some(oldest_cell) = self.flash_history.keys().min().copied()
+                {
+                    self.flash_history.remove(&oldest_cell);
+                }
+            }
+            let history = self.flash_history.entry(cell).or_default();
+            while let Some(&front) = history.front() {
+                if now.saturating_sub(front) >= window {
+                    history.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if history.back().copied() != Some(now) {
+                history.push_back(now);
+            }
+        }
+        false
     }
 
     fn push_unavailable(
@@ -2657,6 +2765,12 @@ impl FxTimeline {
             | FxEventKind::SignalEmit(_) => {}
         }
 
+        let (flash_cells, flash_len) = Self::flash_cells_for(&event.kind);
+        if flash_len > 0 && self.note_flash(now, &flash_cells[..flash_len]) {
+            self.pending_flashes_suppressed += 1;
+            self.counters.flashes_suppressed = self.counters.flashes_suppressed.saturating_add(1);
+            return FxIngestStatus::SuppressedFlash;
+        }
         let kind = event.kind;
         self.active.push(ActiveEffect {
             event_id: id,
@@ -2750,6 +2864,7 @@ impl FxTimeline {
             expired,
             evicted: std::mem::take(&mut self.pending_evicted),
             coalesced: std::mem::take(&mut self.pending_coalesced),
+            flashes_suppressed: std::mem::take(&mut self.pending_flashes_suppressed),
             ..FxFrameStats::default()
         };
         let mut unavailable = std::mem::take(&mut self.pending_unavailable);

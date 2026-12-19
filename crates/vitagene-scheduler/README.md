@@ -579,7 +579,9 @@ pigment/`REINFORCE`, смерть с pose/причиной, разделение
 
 Тесты `vfx_events_tests` проверяют roundtrip `TickCapture → SimEventBatchV1`
 для всех VFX-типов, `CellBorn`/`CellDied`, порядок `sequence`, схему v3,
-неизменность state_hash/RNG/аудита/кадра и счётчик потерь.
+неизменность state_hash/RNG/аудита/кадра и счётчик потерь; VIT-166 добавляет
+проверку, что capture/события не меняют `snapshot_v2` (байты секций),
+`state_root_v2` и `replay_log().snapshot()`.
 
 ## Ограничения вертикального среза
 

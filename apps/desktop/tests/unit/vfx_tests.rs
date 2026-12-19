@@ -1823,3 +1823,277 @@ fn desktop_viewport_draws_transfer_and_signal_vfx() {
     });
     close_desktop(&mut app, window);
 }
+
+#[test]
+fn desktop_flash_limiter_suppresses_rapid_flashes_and_reset_clears_history() {
+    let map = scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let fire = |sequence: u64| fire_event(1, sequence, 2, 10, 900, 800, 100);
+    let mut statuses = Vec::new();
+    for (sequence, now_ms) in [(1, 0), (2, 250), (3, 500), (4, 750), (5, 900)] {
+        player.timeline_mut().set_clock(clock(now_ms, 1, false));
+        statuses.push(
+            player
+                .ingest_sim_event(&fire(sequence))
+                .expect("fire event converts"),
+        );
+    }
+    assert_eq!(
+        statuses,
+        vec![
+            FxIngestStatus::Accepted,
+            FxIngestStatus::Accepted,
+            FxIngestStatus::Accepted,
+            FxIngestStatus::SuppressedFlash,
+            FxIngestStatus::SuppressedFlash,
+        ]
+    );
+    assert_eq!(player.timeline().counters().flashes_suppressed, 2);
+    // Suppressed ids stay in the dedup set.
+    player.timeline_mut().set_clock(clock(950, 1, false));
+    assert_eq!(
+        player.ingest_sim_event(&fire(4)),
+        Some(FxIngestStatus::Duplicate)
+    );
+    let out = player.update_scene(clock(950, 1, false), &map, None);
+    assert_eq!(out.stats.flashes_suppressed, 2);
+    assert!(out.instances.len() <= 3);
+
+    // Gap/loss clear resets the sliding flash history, like active effects.
+    player.clear_active();
+    player.timeline_mut().set_clock(clock(1_200, 1, false));
+    assert_eq!(
+        player.ingest_sim_event(&fire(6)),
+        Some(FxIngestStatus::Accepted)
+    );
+    let out = player.update_scene(clock(1_210, 1, false), &map, None);
+    assert_eq!(out.stats.flashes_suppressed, 0);
+    assert_eq!(out.instances.len(), 1);
+
+    // Full reset also clears flash history and counters.
+    player.reset();
+    assert_eq!(player.timeline().counters().flashes_suppressed, 0);
+    player.ingest_events_at(clock(0, 1, false), &[fire(1), fire(2), fire(3), fire(4)]);
+    assert_eq!(player.timeline().counters().flashes_suppressed, 0);
+}
+
+fn qa_big_scene() -> FxSceneMap {
+    let mut map = FxSceneMap::new();
+    for index in 0..10_000u64 {
+        let col = index % 100;
+        let row = index / 100;
+        let x = col as f32 * 40.0 + 20.0;
+        let y = row as f32 * 40.0 + 20.0;
+        map.add_cell(vitagene_render::fx::FxCellAnchor::new(
+            index + 1,
+            Vec2::new(x, y),
+            Vec2::new(x, y),
+            8.0,
+            FxLodTier::Near,
+        ));
+    }
+    map.add_bond(FxBondAnchor::new(
+        10,
+        1,
+        2,
+        Vec2::new(20.0, 20.0),
+        Vec2::new(60.0, 20.0),
+        FxLodTier::Near,
+    ));
+    map
+}
+
+#[test]
+fn desktop_vfx_10k_peak_stream_budget_and_early_cull() {
+    let budget = vitagene_render::fx::FX_DEFAULT_ACTIVE_BUDGET;
+    let map = qa_big_scene();
+    let started = Instant::now();
+    // Targets 5_001..=7_000 are offscreen for a 400x400 viewport.
+    let offscreen_events: Vec<_> = (1..=2_000u64)
+        .map(|sequence| damage_event(1, sequence, 5_000 + sequence, DamageKindV1::Toxin))
+        .collect();
+    let mut player = VfxPlayer::default();
+    player.ingest_events_at(clock(0, 1, false), &offscreen_events);
+    assert_eq!(player.active_count(), budget);
+    let out = player.update_scene_with_options(
+        clock(50, 1, false),
+        &map,
+        FxUpdateOptions {
+            viewport: Some(ScreenRect::new(0.0, 0.0, 400.0, 400.0)),
+            ..FxUpdateOptions::default()
+        },
+    );
+    assert!(out.instances.is_empty());
+    assert_eq!(out.stats.active_effects, budget);
+    assert_eq!(out.stats.culled_offscreen, budget);
+    assert_eq!(out.stats.emitted_instances, 0);
+    assert!(out.stats.evicted >= 2_000 - budget);
+
+    // Visible subset stays bounded by the budget and emits descriptors.
+    let visible_events: Vec<_> = (1..=2_000u64)
+        .map(|sequence| damage_event(1, sequence, sequence, DamageKindV1::Toxin))
+        .collect();
+    let mut visible = VfxPlayer::default();
+    visible.ingest_events_at(clock(0, 1, false), &visible_events);
+    let visible_stats = {
+        let visible_out = visible.update_scene_with_options(
+            clock(50, 1, false),
+            &map,
+            FxUpdateOptions {
+                viewport: Some(ScreenRect::new(0.0, 0.0, 1_000.0, 1_000.0)),
+                ..FxUpdateOptions::default()
+            },
+        );
+        let stats = visible_out.stats;
+        assert_eq!(stats.active_effects, budget);
+        assert!(!visible_out.instances.is_empty());
+        assert!(visible_out.instances.len() <= budget);
+        stats
+    };
+    let culled_stats = out.stats;
+    assert_eq!(visible.timeline().counters().evicted, 2_000 - budget as u64);
+    assert_eq!(visible.timeline().counters().flashes_suppressed, 0);
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    eprintln!(
+        "desktop_vfx_10k_peak_stream: build+both_runs={elapsed_ms:.2}ms active={} emitted={} culled={}",
+        budget, visible_stats.emitted_instances, culled_stats.culled_offscreen
+    );
+}
+
+#[test]
+fn desktop_viewport_paints_vfx_with_default_and_phn1_phenotype() {
+    use crate::phenotype_view::phenotype_visual_from_dto;
+    use vitagene_protocol::Digest;
+    use vitagene_protocol::sim::{GenomeRefV1, SnapshotRefV1};
+    use vitagene_protocol::sim_v2_queries::{
+        CellPhenotypeSlotV1, GenomeSlotV1, PhenotypeSlotV1, PhenotypeTableV1,
+        VISUAL_PHENOTYPE_PALETTE_VERSION, VISUAL_PHENOTYPE_SCHEMA_VERSION, VisualPhenotypeV1,
+        visual_phenotype_color_index,
+    };
+
+    let (mut app, mut window) = open_desktop();
+    let world = crate::demo_world::DemoWorld::new(4);
+    let frame = Arc::new(world.build_frame(1, 1, 1, SimState::Paused, 1, 1));
+    let source = frame.cells[0].cell_id;
+    let target = frame.cells[1].cell_id;
+    let dto = VisualPhenotypeV1 {
+        schema_version: VISUAL_PHENOTYPE_SCHEMA_VERSION,
+        palette_version: VISUAL_PHENOTYPE_PALETTE_VERSION,
+        rgb8: [200, 120, 80],
+        wall_thickness_q16: 32_768,
+        wall_waviness_q16: 16_384,
+        shape_class: 2,
+        shape_param_q16: 8_192,
+        phenotype_digest: [0xAA; 32],
+    };
+    let table = PhenotypeTableV1 {
+        snapshot: SnapshotRefV1 {
+            world_epoch: frame.world_epoch,
+            branch_id: frame.branch_id,
+            tick: frame.tick,
+            revision: frame.revision,
+            snapshot_token: None,
+        },
+        schema_version: VISUAL_PHENOTYPE_SCHEMA_VERSION,
+        palette_version: VISUAL_PHENOTYPE_PALETTE_VERSION,
+        palette: vec![PhenotypeSlotV1 {
+            slot: 0,
+            color_index: visual_phenotype_color_index(dto.rgb8),
+            phenotype: dto,
+        }],
+        genomes: vec![GenomeSlotV1 {
+            slot: 0,
+            genome: GenomeRefV1::new(1, Digest::from_bytes([0x11; 32])),
+        }],
+        cells: frame
+            .cells
+            .iter()
+            .map(|cell| CellPhenotypeSlotV1 {
+                cell_id: cell.cell_id,
+                genome_slot: 0,
+                phenotype_slot: 0,
+            })
+            .collect(),
+    };
+
+    window.update(|view, _window, cx| {
+        view.accept_delivery(
+            FrameDelivery {
+                frame: Arc::clone(&frame),
+                gap: None,
+            },
+            false,
+            Instant::now(),
+        );
+        view.set_color_mode(vitagene_render::CellColorMode::PhenotypeNatural, cx);
+        view.phenotype_ui.table_request = Some(88);
+        view.handle_phenotype_table_reply(V2Reply {
+            request_id: 88,
+            result: Ok(V2BridgeResult::PhenotypeTable(Box::new(table))),
+        });
+        assert_eq!(
+            view.phenotype_ui
+                .table
+                .as_ref()
+                .and_then(|table| table.visual_for(target)),
+            Some(phenotype_visual_from_dto(&dto))
+        );
+        let mut shared = view.shared.borrow_mut();
+        let clock = shared.vfx.clock_at(Instant::now());
+        shared.vfx.ingest_events_at(
+            clock,
+            &[
+                attack_event(1, 1, source, target, AttackKindV1::Digest),
+                damage_event(1, 2, target, DamageKindV1::Toxin),
+                death_event(1, 3, source, 2),
+            ],
+        );
+        shared.vfx.set_playback(false, 1);
+    });
+
+    // Draw twice to exercise prepaint (frame + phenotype + VFX text) and paint.
+    window.draw();
+    window.draw();
+    window.update(|view, _window, _cx| {
+        let shared = view.shared.borrow();
+        let view_frame = shared.frame.as_ref().expect("view frame with phenotypes");
+        assert_eq!(
+            view_frame.phenotype_palette_version,
+            Some(vitagene_render::PHENOTYPE_PALETTE_VERSION)
+        );
+        assert!(view_frame.cells.iter().all(|cell| cell.phenotype.is_some()));
+        let target_cell = view_frame
+            .cells
+            .iter()
+            .find(|cell| cell.id == target)
+            .expect("target view cell");
+        let phenotype = target_cell.phenotype.as_ref().unwrap();
+        let expected_rgb8 = phenotype_visual_from_dto(&dto).rgb8;
+        assert_eq!(phenotype.color.to_rgb_hex(), {
+            let [r, g, b] = expected_rgb8;
+            (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+        });
+        assert!(!target_cell.phenotype_boundary().unwrap().is_empty());
+
+        let output: &FxFrameOutput = shared.vfx.output().expect("vfx output updated");
+        assert!(
+            output
+                .instances
+                .iter()
+                .any(|instance| matches!(instance.descriptor, FxDescriptor::Attack(_)))
+        );
+        assert!(
+            output
+                .instances
+                .iter()
+                .any(|instance| matches!(instance.descriptor, FxDescriptor::Damage(_)))
+        );
+        assert!(
+            output
+                .instances
+                .iter()
+                .any(|instance| matches!(instance.descriptor, FxDescriptor::Death(_)))
+        );
+    });
+    close_desktop(&mut app, window);
+}

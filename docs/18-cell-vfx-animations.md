@@ -93,9 +93,11 @@
 
 ## 4. Визуальная спецификация
 
-Все длительности — стартовые значения для UI-времени (подлежат настройке по
-замерам и визуальному ревью); easing — `ease-out` для расширения/полёта,
-`ease-in` для сжатия/растворения, `linear` для импульса с реальной задержкой.
+Финальные значения v1 зафиксированы константами `FX_*_MS` в
+`crates/vitagene-render/src/fx.rs` (см. сводную таблицу §4.6); easing —
+`ease-out` для расширения/полёта, `ease-in` для сжатия/растворения,
+`ease-in-out` для тихого сжатия смерти, `linear` для импульса с реальной
+задержкой.
 
 ### 4.1. Атака и удар
 
@@ -197,6 +199,48 @@ ghost удаляется, кроме выбранной клетки.
 - Сигнал и поток массы не смешиваются: импульс — один дискретный маркер,
   поток — серия направленных шевронов/пакетов с формой вещества.
 
+### 4.6. Финальные длительности, easing, палитра и глифы v1
+
+Сводка действующих констант (`FX_PALETTE_VERSION = 1`,
+`FX_DEFAULT_ACTIVE_BUDGET = 384`, `FX_MAX_FLASHES_PER_CELL_PER_SECOND = 3`):
+
+| Эффект | Длительность (UI мс) | Easing |
+| --- | --- | --- |
+| `PUNCTURE` | шип 80, кольцо 200, общий fade до 260 | `ease-out` |
+| `DIGEST` | удар 260–320 (пакеты стартуют через 60, летят 260) | `ease-out` |
+| `CellAttack.ruptured` | не меньше 400 | `ease-out` |
+| Урон: mitigated / applied / fade | 180 / 200 / 280 | `ease-out` |
+| Смерть: rupture / damage-limit+toxin / starvation+biomass / environmental+user | 400 / 350 / 400 / 300 | `ease-out` / `ease-in` / `ease-in-out` / `ease-out` |
+| `TRANSFER` пакет + прибытие | 280 + 180 = 460 | `ease-out` |
+| `TransmissionImpulse` late/arrival маркер | 180 | `linear` (tick-bound) |
+| `TransmissionFire` | 180 | `ease-out` |
+| `TransmissionPlasticity` | 350 (hold 75%, затем fade) | `ease-out` |
+| `SignalEmit` | 380 | `ease-out` |
+
+Палитра v1 (`FxPalette::v1()`, версия входит в `fx_visual_hash`): attack
+`#FF7A59`, digest `#FFB347`, damage contact `#FF7A59`, toxin `#9BE564`, photo
+`#FFE066`, thermal `#FF9F43`, other `#B8C7D9`, mitigated `#6FA8FF`, death /
+ghost `#C7D2DE`, signal excite `#4DE8FF`, inhibit `#FF5CD6`, emit `#9AF3FF`,
+plasticity up `#2AE6B4`, down `#FF9F43`; transfer `N/F/B/M/D/X` —
+`#4DE8FF/#FF9F43/#2AE6B4/#FF5CD6/#FFE08A/#B39DFF`. Все цвета палитры проходят
+WCAG AA-контраст ≥ 4.5:1 на тёмном фоне вьюпорта `#0B0F14`
+(`tests/fx_accessibility.rs`), но цвет вторичен — форма/глиф/подпись заданы
+для каждого вида.
+
+Не-цветовые глифы и формы v1:
+
+| Вид | Глиф / подпись / форма |
+| --- | --- |
+| Атака | `PUNCTURE`: `✦` + острый клин; `DIGEST`: `◈` + двойной контур и обратные пакеты `B/M/F` |
+| Урон | Contact `✦` крест, Toxin `☠` капли + dashed-дуга, Photo `☀` 6 лучей, Thermal `≈` волна, Other `?` нейтральное кольцо/крест |
+| Смерть | MembraneRuptured `✸`, DamageLimitExceeded `×`, ToxinDamage `☠`, MaintenanceUnpaid `↓`, BiomassCollapsed `▽`, Environmental `?`, UserCommand `×`; выбранный ghost — `DEAD / NOT IN CURRENT FRAME` + причина |
+| `TRANSFER` | `N` ромб/diamond, `F` зигзаг/zigzag (`F (fuel)`), `B` квадрат/square (`B (biomass)`), `M` дуга/arc (`M (membrane)`), `D` гранула/granule, `X` крест/cross |
+| Сигналы | Impulse/Fire: `+` заполненный (excite) / `−` полый (inhibit) / `•` neutral; Plasticity: `↑`/`↓`; SignalEmit: `((•))` (кольца поля, не bond-поток) |
+
+Каждый `FxInstance` несёт `glyph`, `label`, `short_description` и `aria_text`;
+глифы и направления сохраняются в reduced motion и на Mid LOD (на Far
+остаются только короткие кольца смерти/выбранного ghost либо запись в логе).
+
 ## 5. Время, пауза, разрывы и reduced motion
 
 - **Источник времени:** `tick`/`due_tick`/`frame.tick` и UI-время кадров.
@@ -221,9 +265,22 @@ ghost удаляется, кроме выбранной клетки.
 | Mid | Упрощённо: кольца, один шеврон/пакет, 3 осколка, без мелких насечек |
 | Far | Без частиц/осколков и без потоков; только короткое кольцо/точка для смерти/выбранной клетки (или ничего, если выбрано скрывать) |
 
-- Стартовый бюджет активных эффектов — 256–512 на кадр (финальное значение
-  определить замером на 10k клеток); early cull по viewport до построения
-  геометрии; offscreen-эффекты не создают `PathBuilder`/аллокаций.
+- **Финальный бюджет активных эффектов — 384 на кадр** (`FX_DEFAULT_ACTIVE_BUDGET`,
+  в рекомендованном диапазоне 256–512); early cull по viewport до построения
+  геометрии; offscreen-эффекты не создают `PathBuilder`/аллокаций
+  (`FxFrameStats::culled_offscreen`); `Far` LOD подавляет transient-эффекты до
+  геометрии (`suppressed_lod`). Детерминированное вытеснение — по
+  `(protected, started_ms, event_id)`.
+- **Лимит вспышек:** не более 3 flash-onsets/с на клетку
+  (`FX_MAX_FLASHES_PER_CELL_PER_SECOND = 3`, скользящее окно 1000 мс,
+  `FxConfig::max_flashes_per_cell_per_second`, `0` отключает для диагностики).
+  Flash-события: удар `CellAttack` по цели, `CellDamage` по цели, смерть
+  `CellDied`, `TransmissionFire`, `SignalEmit`; события в одном эффективном
+  UI-мс считаются одним burst. Превышение не ломает dedup: событие остаётся в
+  логе, получает `FxIngestStatus::SuppressedFlash` и учитывается в
+  `FxFrameStats::flashes_suppressed` / `FxTimelineCounters::flashes_suppressed`.
+  `TRANSFER`/импульсы/пластичность лимитируются бюджетом и коалесценцией.
+  Полноэкранных вспышек нет.
 - `PathBuilder`/GPUI-примитивы: избегать тысяч коротких путей; кап сегментов
   на эффект, повторное использование буферов `Vec`, батчинг по цвету/слою.
 - Коалесценция: `(bond_id, substance, direction)` для `CellTransfer`;
@@ -232,6 +289,24 @@ ghost удаляется, кроме выбранной клетки.
   пропускать с сохранением записи в логе.
 - `visual_flags` (`STRIKE`/`DAMAGED`/`TRANSFER`/`NEWBORN`) остаются fallback и
   не должны дублировать событийные эффекты одновременно.
+- **Замер 10k (VIT-166, release, debuginfo off):**
+  `cargo test --release -p vitagene-render --test fx_performance -- --nocapture`:
+  пиковый поток 10 000 событий (attack/damage/transfer/fire/signal/impulse/
+  plasticity) на 10 000 клетках — ingest 22.8 мс, update/descriptors для 384
+  активных 0.29 мс, active=384/emitted=384, evicted=9616; steady-state 60
+  кадров × 500 событий (30k событий) — 104.6 мс суммарно, active ≤ 384,
+  max_emitted=384, total_emitted=23 040, flashes_suppressed=60; early cull
+  384 offscreen — 0.04 мс (`culled_offscreen=384`, `emitted=0`), Far LOD —
+  0.02 мс (`suppressed_lod=384`). Desktop `VfxPlayer` на 10k сцене с пиком
+  2 000 событий: active=384, emitted=88, culled=384 (debug-тест
+  `desktop_vfx_10k_peak_stream_budget_and_early_cull`). Абсолютные тайминги —
+  информационные (не CI-порог); CI проверяет детерминированные счётчики,
+  границы бюджета/раннего cull/LOD и отсутствие роста active между кадрами.
+  Criterion `cargo bench -p vitagene-bench --bench vfx_fx` на той же машине:
+  ingest 10k событий 11.7 мс, update 384 дескрипторов 305 мкс, steady-frame
+  500 событий + update 1.69 мс. Повтор:
+  `cargo test -p vitagene-render --test fx_performance -- --nocapture` или
+  `cargo bench -p vitagene-bench --bench vfx_fx`.
 
 ## 7. Архитектурные точки интеграции
 
@@ -264,18 +339,77 @@ ghost удаляется, кроме выбранной клетки.
   лимит активных эффектов и отсутствие аллокаций у offscreen-эффектов;
   бюджет кадра не хуже согласованного в `docs/02`/ADR-0020.
 
-## 9. Этапы реализации
+## 9. Этапы реализации (статус)
 
-1. **Core + protocol:** capture-поля, новые типы событий/схема, эмиссия
-   хостом, тесты; `state_hash` неизменен.
-2. **Render FX:** `vitagene-render::fx`, тайминги/LOD/reduced-motion,
-   коалесценция, golden-дескрипторы.
-3. **Desktop core:** доставка событий, `FxPlayer`, painter
-   attack/damage/death, ghost-кэш, пауза/gap/reset.
-4. **Desktop bonds:** `TRANSFER`-потоки, нейронные импульсы/порог/пластичность,
-   broadcast-сигнал, коалесценция/бюджет.
-5. **QA/polish:** golden-кадры, доступность, 10k-замер, README/доки.
+1. **Core + protocol (VIT-161, VIT-162):** выполнено — capture-поля
+   `CapturedTransfer`/`CapturedDamage`/`CapturedDeath` pose/`CapturedSignalEmit`,
+   протокольные события `0x200C..=0x2012` schema v3, эмиссия хостом,
+   golden-фикстуры старых v1/v2 байтов; `state_hash`, RNG, аудит, snapshot v2,
+   replay log и кадры не изменены (`vfx_capture_tests`, `vfx_events_tests`,
+   `vfx_event_extension`).
+2. **Render FX (VIT-163):** выполнено — `vitagene_render::fx`, тайминги/LOD/
+   reduced-motion, коалесценция, детерминированные дескрипторы
+   (`fx_descriptors`).
+3. **Desktop core (VIT-164):** выполнено — доставка событий, `VfxPlayer`,
+   painter attack/damage/death, ghost-кэш, пауза/gap/loss/restore/fork reset.
+4. **Desktop bonds (VIT-165):** выполнено — `TRANSFER` всех веществ и
+   направлений, нейронные импульсы/порог/пластичность, broadcast-сигнал,
+   коалесценция/бюджет.
+5. **QA/polish (VIT-166):** выполнено — golden-манифест дескрипторов
+   `tests/goldens/fx/manifest.txt` (PUNCTURE/DIGEST, двухслойный урон, 4 группы
+   смерти + toxin, `TRANSFER` 6 веществ × направления/интенсивности, импульсы
+   excite/inhibit/late/paused, fire, plasticity, signal, LOD и reduced motion),
+   accessibility-тесты (reduced motion, глифы/aria, контраст, лимит 3 вспышки/с),
+   10k-замер и Criterion-бенч `vfx_fx`, PHN1/default smoke, обновление доков и
+   README. Golden перегенерируются намеренно:
+   `UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test fx_goldens`.
 
-Открытые параметры, которые уточняются на этапе 2–4: финальные длительности и
-easing после визуального ревью, точный бюджет активных эффектов на 10k, форма
-конкретных глифов и финальная палитра VFX (с версией палитры).
+Все открытые параметры этапа 2–4 закрыты: финальные длительности/easing — §4.6,
+бюджет — 384, лимит вспышек — 3/с на клетку, форма/глифы и палитра v1 — §4.6.
+
+## 10. Проверка, golden и известные ограничения
+
+Команды (Rust 1.100.1, из корня репозитория):
+
+```sh
+cargo test -p vitagene-render -p vitagene-desktop --no-fail-fast
+cargo test -p vitagene-render --test fx_goldens
+cargo test -p vitagene-render --test fx_accessibility
+cargo test -p vitagene-render --test fx_performance -- --nocapture
+cargo test -p vitagene-render --test fx_phenotype_smoke
+cargo test -p vitagene-desktop vfx_tests
+cargo clippy -p vitagene-render -p vitagene-desktop --all-targets -- -D warnings
+cargo fmt -p vitagene-render -p vitagene-desktop -- --check
+dotnet run --file scripts/check-doc-links.cs
+cargo bench -p vitagene-bench --bench vfx_fx
+# Намеренная перегенерация golden (только после осознанного изменения визуала):
+UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test fx_goldens
+# Protocol golden старых v1/v2 байтов:
+UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-protocol --test vfx_event_extension
+```
+
+Golden-артефакты:
+
+- `crates/vitagene-render/tests/goldens/fx/manifest.txt` — канонические
+  блоки дескрипторов (геометрия, глифы, тайминги, LOD, reduced motion,
+  `short_description`/`aria_text`) и FNV-1a digest на кейс; повторный запуск
+  без изменений байт-идентичен.
+- `crates/vitagene-protocol/tests/fixtures/legacy_event_batch_v1.bin`,
+  `legacy_event_batch_v2.bin` — побайтовые golden старых v1/v2 событий.
+
+Известные ограничения v1:
+
+- `REPAIR`/`REINFORCE`-события в потоке VFX пока не выделены отдельными
+  `EventType` (описаны в §4.2 как возможное расширение); `visual_flags`
+  остаются fallback без дублирования активных событийных эффектов.
+- Пластичность показывает одноразовый штрих `↑`/`↓` и текст веса, но не
+  переписывает `BondInstance`; толщина связи приходит из снапшота.
+- В больших сценах (10k) полный текст `fx_detail_text` доступен для
+  selected/hovered клеток; остальные эффекты ограничены глифами и компактными
+  подписями (≤24 активных эффектов).
+- Лимит вспышек считает flash-onsets по эффективному UI-времени и намеренно
+  не подавляет направленные потоки `TRANSFER` и маркеры импульсов; они
+  ограничены коалесценцией, LOD и общим бюджетом 384.
+- PHN1-цвет/форма влияет на отрисовку клетки и ghost-цвета там, где цвет
+  передан в событие/кэш; desktop `VfxPlayer` не перекрашивает живые клетки
+  событием и не подменяет фенотип.

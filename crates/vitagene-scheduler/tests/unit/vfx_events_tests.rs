@@ -845,3 +845,130 @@ fn host_counts_loss_instead_of_inventing_death_fields_when_career_missing() {
     );
     let _ = id;
 }
+
+#[test]
+fn vfx_events_and_capture_do_not_change_snapshot_v2_state_root_or_replay_log() {
+    let world_id = vitagene_protocol::WorldId::from_u128(0x1660_0001);
+    let branch_id = vitagene_protocol::BranchId::from_u128(0x1660_0002);
+
+    let assert_isolated = |mut observed: Simulation,
+                           mut cleared: Simulation,
+                           steps: u64,
+                           label: &str|
+     -> (bool, bool) {
+        assert_eq!(observed.state_hash(), cleared.state_hash(), "{label}");
+        let mut saw_contacts = false;
+        let mut saw_deaths = false;
+        for tick in 1..=steps {
+            step_checked(&mut observed);
+            step_checked(&mut cleared);
+            let capture = observed.tick_capture().clone();
+            saw_contacts |= !capture.contacts.is_empty();
+            saw_deaths |= !capture.deaths.is_empty();
+            // Drop the ephemeral VFX capture on the twin, then prove every
+            // persisted/authoritative projection stays identical.
+            cleared.tick_capture = TickCapture::default();
+            assert_eq!(
+                observed.state_hash(),
+                cleared.state_hash(),
+                "{label} state_hash at tick {tick}"
+            );
+            assert_eq!(
+                observed.audit(),
+                cleared.audit(),
+                "{label} audit at tick {tick}"
+            );
+            assert_eq!(
+                observed.replay_log().snapshot(),
+                cleared.replay_log().snapshot(),
+                "{label} replay log at tick {tick}"
+            );
+            assert_eq!(
+                observed
+                    .snapshot_frame(tick, world_id, branch_id, tick)
+                    .unwrap(),
+                cleared
+                    .snapshot_frame(tick, world_id, branch_id, tick)
+                    .unwrap(),
+                "{label} frame at tick {tick}"
+            );
+            let observed_snapshot = observed.to_snapshot_v2(world_id).unwrap();
+            let cleared_snapshot = cleared.to_snapshot_v2(world_id).unwrap();
+            assert_eq!(
+                observed_snapshot, cleared_snapshot,
+                "{label} snapshot v2 at tick {tick}"
+            );
+            assert_eq!(
+                observed_snapshot.encode_sections().unwrap(),
+                cleared_snapshot.encode_sections().unwrap(),
+                "{label} snapshot v2 bytes at tick {tick}"
+            );
+            assert_eq!(
+                observed.state_root_v2(world_id).unwrap(),
+                cleared.state_root_v2(world_id).unwrap(),
+                "{label} state root v2 at tick {tick}"
+            );
+        }
+        (saw_contacts, saw_deaths)
+    };
+
+    // Attack + death capture.
+    let build_attack = || {
+        let p1 = Vec2::new(Fx::from_int(2), Fx::from_int(2));
+        let p2 = Vec2::new(Fx::from_int(3), Fx::from_int(2));
+        spawn_two(base_config(), STRIKE_ASM, PASSIVE_ASM, p1, p2).0
+    };
+    let (saw_contacts, saw_deaths) = assert_isolated(build_attack(), build_attack(), 6, "attack");
+    assert!(saw_contacts, "attack capture must be observed");
+    assert!(saw_deaths, "death capture must be observed");
+
+    // TRANSFER capture on a bond.
+    let build_transfer = || {
+        let (mut sim, c1, _c2) = form_bond_pair(base_config());
+        replace_genome(&mut sim, c1, &transfer_asm(ResourceKind::Fuel.channel()));
+        grant_cell_pool(&mut sim, c1, ResourceKind::Fuel, 65_536);
+        sim
+    };
+    let _ = assert_isolated(build_transfer(), build_transfer(), 5, "transfer");
+
+    // Host emission of these events must not change the committed frame /
+    // state hash compared with a twin simulation stepped without a host.
+    let p1 = Vec2::new(Fx::from_int(2), Fx::from_int(2));
+    let p2 = Vec2::new(Fx::from_int(3), Fx::from_int(2));
+    let (observed_sim, _, _) = spawn_two(base_config(), STRIKE_ASM, PASSIVE_ASM, p1, p2);
+    let (mut twin, _, _) = spawn_two(base_config(), STRIKE_ASM, PASSIVE_ASM, p1, p2);
+    let mut harness = HostHarness::spawn(observed_sim);
+    let subscribe = harness.command(SimCommandV1::SubscribeFrames(SubscribeFramesCommandV1 {
+        max_rate_hz: 30,
+        frame_kind: FrameKindV1::Full,
+    }));
+    assert_eq!(subscribe.status, SimStatus::Applied, "{subscribe:?}");
+    let _ = harness.host.take_latest_frame();
+    harness.step(4);
+    let host_frame = harness.host.take_latest_frame().expect("step frame");
+    let events = harness.drain();
+    assert_sequences_and_batch_roundtrip(&events);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event.payload, SimEventPayloadV1::CellAttack(_)))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event.payload, SimEventPayloadV1::CellDied(_)))
+    );
+    for _ in 0..4 {
+        step_checked(&mut twin);
+    }
+    let mut expected = twin
+        .snapshot_frame(
+            host_frame.frame_id,
+            harness.host.world_id(),
+            harness.host.branch_id(),
+            host_frame.revision,
+        )
+        .unwrap();
+    expected.world_epoch = harness.host.world_epoch();
+    assert_eq!(host_frame, expected);
+}

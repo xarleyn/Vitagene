@@ -64,6 +64,10 @@
   `event_type` — `UnknownMessageType`. Строгая валидация enum-тегов,
   ненулевых id/bond, диапазонов/разбивки урона и `substance/channel`
   описана в [docs/protocol/sim-protocol-v1.md](../../docs/protocol/sim-protocol-v1.md).
+  Побайтовая неизменность старых v1/v2 событий закреплена golden-фикстурами
+  `tests/fixtures/legacy_event_batch_v1.bin` и
+  `legacy_event_batch_v2.bin` (`tests/vfx_event_extension.rs`, перегенерация —
+  `UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-protocol --test vfx_event_extension`).
 - Канонический архивный снимок рейтинга (VIT-143, ADR-0021): модуль
   `leaderboard_archive` (`LeaderboardSnapshotV1`,
   `LeaderboardSnapshotQueryV1`, `LeaderboardSnapshotSummaryV1`,
