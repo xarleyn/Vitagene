@@ -209,3 +209,51 @@
   desktop, ISA/VGEN, `state_hash`, RNG и apply не меняются. Наполнение
   (VIT-124 language service, VIT-125 editing core, VIT-126+ UI/IntelliSense)
   и миграция `GenomeLabState`/`genome_lab_ui/editor.rs` — отдельные карточки.
+
+## 13.14. Detachable Genome Editor window (VIT-133)
+
+Нормативное решение по окнам/владению — [ADR-0016](adr/0016-detachable-genome-editor-window.md),
+UI-архитектура — [06-interface-gpui.md](06-interface-gpui.md) §6.10. Раздел
+аддитивен и не меняет контракт editor core/ISA/протоколов.
+
+- **Единый источник состояния.** Genome Lab (draft FSM с `draft_id` и
+  монотонным `revision`, committed source, edit buffer, validation, compare,
+  VM-only sandbox, apply state machine, `ReferenceLibrary`) живёт в одном
+  `DesktopRuntime`-entity, общем для главного окна и отсоединённого
+  `GenomeEditorWindow`. Окна не хранят копий draft/apply; per-window только
+  view-state (активная вкладка с сохранением в `UiSession`, курсор/выделение,
+  scroll, focus). Открытие/закрытие/reattach окна — наблюдение: не меняет
+  мир, RNG, `state_hash` и не является интервенцией.
+- **Ревизии и синхронизация.** Любой commit/patch проверяет
+  `expected_revision`; успешный commit создаёт новую ревизию, видимую обоим
+  окнам, и инвалидирует validation/compare/sandbox/apply preview.
+  Результат validation/compare/sandbox для старой ревизии отклоняется
+  (stale), а не применяется к новой. `Apply` недоступен, пока текущая
+  ревизия не валидна; stale-контекст мира (`world_epoch/branch_id/tick/
+  revision`) отклоняется хостом/UI, ошибка не меняет ветку.
+- **Apply из любого окна.** Двухфазный flow `Propose` → trusted local UI
+  approval → `Execute` (ADR-0012) использует один общий `ApplyState` и не
+  более одного in-flight `PendingLabApply` на сессию; повторный клик в
+  другом окне блокируется, ответ хоста обрабатывается runtime pump ровно
+  один раз и отражается во всех окнах. Trust boundary не меняется:
+  редактор не получает прямого доступа к миру/ECS/CAS/SQLite, approval
+  остаётся доверенным локальным UI, host обеспечивает
+  policy/approval/single-use/expiry/idempotency/checkpoint-before-after/
+  provenance. `ApplyWorldContext` строится из последнего committed
+  `SnapshotRef` и выбранной клетки в runtime; смена selection/epoch/branch
+  сбрасывает apply-прогресс во всех окнах. При недоступном/остановленном
+  мосте apply показывает честный `Unavailable`/ошибку, локальные
+  validate/compare/sandbox остаются доступны; второй `SimBridge`/`SimHost`
+  не создаётся.
+- **Жизненный цикл.** Pop-out скрывает overlay и открывает одно
+  `GenomeEditorWindow` (повторная команда фокусирует существующее);
+  reattach закрывает его и возвращает overlay, сохраняя draft/revision/tab;
+  закрытие главного окна при открытом редакторе сохраняет `DesktopRuntime`,
+  `SimBridge`, мир и draft, а редактор предлагает reopen main. Закрытие
+  последнего окна следует `QuitMode::LastWindowClosed`; при несохранённом
+  черновике (draft не персистится в `UiSession`) или in-flight apply
+  используется in-window prompt/блокировка через
+  `Window::on_window_should_close`; принудительный `App::quit()` не
+  отменяется GPUI (честное ограничение). Bounds/detached/tab хранятся
+  аддитивными ключами `UiSession` (`version=1`) и восстанавливаются с
+  зажимом в видимый дисплей.

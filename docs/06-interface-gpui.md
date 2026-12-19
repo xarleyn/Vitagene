@@ -544,3 +544,115 @@ cell-scoped breakpoints, tick-boundary); клавиатура/фокус/non-col
 Browser/`.vgs` staged import, Lineage/Species/Analytics/Milestones, Organism
 Inspector, delta/streaming (отдельный ADR), масштаб/доступность-полировка
 сверх этапа 3. Подробнее — [08-roadmap-and-quality.md](08-roadmap-and-quality.md).
+
+## 6.10. Отсоединяемые панели: Genome Editor window (VIT-133)
+
+Нормативное решение — [ADR-0016](adr/0016-detachable-genome-editor-window.md);
+контракт редактора — [13-debugger-contract.md](13-debugger-contract.md)
+(§13.14). Раздел аддитивен и не меняет существующий overlay-режим Genome Lab.
+
+### Архитектура владения
+
+- **`DesktopRuntime`** — один `Entity` на процесс, создаётся в
+  `application().run` до окон и живёт в `App` global (`Global`). Это
+  единственный владелец `SimBridge`/worker-thread, приёма кадров и ответов,
+  общей сессии Genome Lab (`draft_id`/`revision`, buffer, validation,
+  compare, sandbox, apply FSM, `ReferenceLibrary`), `UiSession` и записи
+  `ui_session.txt`, а также реестра отсоединённых окон.
+- **`VitageneDesktop`** (главное окно) и **`GenomeEditorWindow`** (отдельный
+  root-view) — тонкие представления, держат `Entity<DesktopRuntime>` и
+  per-window view-state. Второй `SimBridge`/`SimHost` не создаётся никогда:
+  редактор не дублирует мир и не владеет протоколом. Наблюдение/открытие/
+  перетаскивание окон не отправляет команды симуляции и не меняет
+  `state_hash`/RNG (UX-инварианты 6.4).
+- **Общее vs per-window:** общие — мост, последний committed frame/
+  `SnapshotRef`, selection/`GetCell`-кэш, draft FSM и edit buffer, validation/
+  compare/sandbox, apply state и `PendingLabApply` (не более одного in-flight),
+  язык/масштаб/`UiSession`. Per-window — `active_tab` (с сохранением в
+  `UiSession`), курсор/выделение текста, scroll offsets, hover/focus,
+  `FocusHandle`/key-context, геометрия и pending-close prompt. В v1
+  одновременно видима одна поверхность Genome Lab: overlay **или** detached
+  окно; повторная команда «Open Genome Lab» при открытом редакторе
+  активирует его через `Window::activate_window()`.
+- **Pump:** `FramePipeline`/pump ответов и кадров живёт в runtime и
+  идемпотентен; рендер любого живого окна проверяет `runtime.needs_pump()` и
+  планирует `cx.on_next_frame`, callback вызывает `runtime.update(...)`.
+  Поэтому закрытие главного окна не останавливает pump и доставку
+  v2-ответов, пока открыт редактор. Симуляция всегда исполняется в
+  worker-thread и не блокируется окнами.
+
+### Окно и UX
+
+- Overlay карточка (`max_w 1320`, `max_h 920`) остаётся fallback/компактным
+  режимом. Кнопка **Pop out** в заголовке Genome Lab (и команда палитры)
+  скрывает overlay (`Overlay::None`) и открывает `GenomeEditorWindow`.
+  Корневой контейнер окна — `size_full()`, те же токены v0 (6.6), без
+  затемнённого backdrop; вкладки Editor/Compare/Sandbox/Apply, заголовок
+  содержит **Reattach** и закрытие. Фокус/клавиатура обрабатываются
+  собственным `FocusHandle` окна: `Ctrl+S` — commit draft, `Esc` — закрыть
+  apply-dialog/вернуть фокус; мнемоники ISA/ID/единицы не переводятся.
+- `WindowOptions` (GPUI 0.3.0): `TitlebarOptions.title = "VITAGENE · GENOME
+  EDITOR"`, `window_bounds` из сохранённых bounds или
+  `WindowBounds::centered(None, size(px(1280), px(900)), cx)`,
+  `window_min_size: Some(size(px(900), px(600)))`, `is_resizable: true`,
+  `is_minimizable: true`, `focus: true`, `show: true`,
+  `kind: WindowKind::Normal`, `app_id: Some("vitagene".into())`. В GPUI
+  0.3.0 нет owner/parent/transient и `window_max_size`; `icon` — X11-only,
+  задаётся упаковкой. `App::open_window` возвращает
+  `Task<Result<WindowHandle<_>>>`; pending `Task` нельзя ронять (отмена
+  открытия), ошибка открытия → остаётся overlay + явная ошибка.
+- **Персистентность `UiSession`** (тот же `version=1`, аддитивные ключи,
+  неизвестные ключи игнорируются): `genome_editor_detached=true|false`,
+  `genome_editor_tab=editor|compare|sandbox|apply`,
+  `genome_editor_bounds=x,y,w,h` (+ при необходимости
+  `genome_editor_bounds_state=windowed|maximized|fullscreen`). Bounds
+  обновляются по `Context::observe_window_bounds`/`window.window_bounds()`,
+  при восстановлении зажимаются в `PlatformDisplay::visible_bounds()`
+  (`App::displays()`); повреждённые/внеэкранные значения → дефолт 1280×900.
+  Пишет только runtime (атомарный `save_session_file`, dedupe по
+  `last_persisted_ui`); flush на tab/detach/reattach/close/`on_app_quit`.
+  При старте `detached=true` открывает detached-окно с восстановленным tab
+  и bounds; содержимое черновика в `UiSession` не персистится (пустое
+  честное состояние до загрузки генома).
+
+### Жизненный цикл окон
+
+| Событие | Поведение |
+| --- | --- |
+| Pop-out | Overlay скрыт, открыто одно `GenomeEditorWindow`; draft/apply/validation остаются в runtime; `detached=true`; повторный pop-out фокусирует окно |
+| Закрытие главного окна при открытом редакторе | Main-view освобождается, runtime/`SimBridge`/мир/черновик живут; редактор показывает баннер и **Reopen main window** (новое main-окно на том же runtime, без второго bridge) |
+| Reattach | Runtime снимает `detached`, переносит tab/cursor, открывает overlay Genome Lab в главном окне (при закрытом main — сначала открывает main), затем закрывает detached-окно через `remove_window()` |
+| Закрытие detached-окна (X) | Если main открыт — reattach в overlay; если main закрыт — это закрытие последнего окна (prompt при dirty draft) |
+| Закрытие последнего окна | `QuitMode::LastWindowClosed` → `cx.quit()`; при dirty draft/in-flight apply окно перехватывает нативный close через `Window::on_window_should_close` и показывает in-window modal (Cancel / Discard and close); программное закрытие идёт через тот же `request_close_window` helper |
+| Выход приложения | `on_app_quit` — не отменяется GPUI; session-файл пишется синхронно/атомарно заранее; `Drop for SimBridge` шлёт `Shutdown` и `join()` worker |
+
+GPUI 0.3.0 не предоставляет нативного confirm-диалога и межпроцессного
+single-instance/focus-forwarding API. Внутри процесса — один runtime, один
+`SimBridge`, одно detached-окно на панель; межпроцессный guard — отдельная
+задача упаковки (риск/ограничение, не маскируется под реализованное).
+
+### Bridge-safe операции и тесты
+
+- Validate/Compare/VM-only Sandbox — локальные CPU-операции
+  `vitagene-genome-lab`, не обращаются к `SimBridge`, не меняют мир/RNG;
+  результаты привязаны к `revision`, stale-результаты отклоняются.
+- Apply — только существующий protocol v2 flow (`Propose` → trusted local UI
+  approve → `Execute`, host policy/approval/checkpoint/провенанс, ADR-0012);
+  `ApplyWorldContext` берётся из общего runtime (последний committed frame +
+  выбранная клетка), не из локального мнения окна. Один in-flight
+  `PendingLabApply`; кнопки заблокированы во всех окнах; смена epoch/branch/
+  selection сбрасывает apply-прогресс во всех окнах. При
+  `worker_stopped`/ошибке моста apply недоступен с причиной, локальные
+  validate/compare/sandbox работают, второй `SimHost` не создаётся.
+- Тесты (`gpui` `test-support`, `TestApp`/`TestAppWindow` +
+  `TestAppContext` где нужен `simulate_close`): pop-out→2 окна и фокус
+  существующего; синхронизация draft/revision/validation/apply между окнами;
+  stale-revision/двойной apply; reattach сохраняет tab/cursor/state;
+  закрытие main при открытом редакторе + reopen без второго bridge;
+  dirty-prompt (should_close `false` → Cancel/Discard → `remove_window`);
+  in-flight apply блокирует закрытие; round-trip `UiSession`
+  detached/tab/bounds и безопасный дефолт; детерминизм/`state_hash`
+  неизменны от открытия/закрытия окон, validate/compare/sandbox. Помнить:
+  `TestAppWindow::title()` в 0.3.0 возвращает `None` (TODO), а
+  `VisualTestContext::simulate_close` лишь вызывает should_close handler и
+  окно не удаляет.
