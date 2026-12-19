@@ -13,6 +13,7 @@ pub mod diff;
 pub mod error;
 pub mod fsck;
 pub mod gc;
+pub mod leaderboard_archive;
 pub mod migration;
 pub mod repository;
 pub mod research_store;
@@ -45,6 +46,13 @@ pub use gc::{
     BranchRecovery, DEFAULT_GC_GRACE_PERIOD_SECS, DEFAULT_STAGING_MAX_AGE_SECS, GC_LOCK_FILENAME,
     GcObjectCandidate, GcOptions, GcPlan, GcReport, RecoveryOptions, RecoveryReport,
     StagingCleanupReport, StagingFileCandidate,
+};
+pub use leaderboard_archive::{
+    LEADERBOARD_ARCHIVE_JOB_LABEL, LEADERBOARD_ARCHIVE_JOB_STATE, LEADERBOARD_SNAPSHOT_LABEL,
+    LEADERBOARD_SNAPSHOT_MEDIA_TYPE, LEADERBOARD_SNAPSHOT_SCHEMA_ID,
+    LEADERBOARD_SNAPSHOT_SCHEMA_REVISION, LeaderboardArchive, LeaderboardArchiveVerification,
+    LeaderboardArtifactIssue, LoadedLeaderboardSnapshot, PublishLeaderboardSnapshot,
+    PublishedLeaderboardSnapshot,
 };
 pub use migration::{
     MigrationPlanV1ToV2, MigrationProvenanceOptions, MigrationResultV1ToV2, MigrationV1ToV2Request,

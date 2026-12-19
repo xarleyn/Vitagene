@@ -891,6 +891,17 @@ limit }`; никакие длинные поля не читаются/не ал
   v2.2 проверен новым `tests/leaderboard_extension.rs`, host-тесты — в
   `vitagene-scheduler` (scorecards, leaderboard, partial/censored, Pareto,
   cursor/staleness/budget); старые golden v1/v2/v2.1 не изменены;
+- VIT-143 (ADR-0021): архивный `LeaderboardSnapshotV1`
+  (`vitagene_protocol::leaderboard_archive`) — не новый wire-запрос, а
+  канонический JSON-артефакт (BLAKE3 digest, `deny_unknown_fields`,
+  побайтовая проверка каноничности при импорте) поверх семантики
+  `LeaderboardQueryV1`/`ScorecardV1`; хранится в sidecar v2/research artifact
+  store, вне `ObjectKind`/`ManifestV1`/`.vgs`/`state_hash`. Экспорт
+  JSON/CSV/Markdown, сравнение с явным `Incomparable` и Hall of Fame — в
+  `vitagene-analytics::leaderboard_archive`; CLI — `--leaderboard-out` и
+  `vitagene-headless leaderboard ...` (подробнее в
+  [persistence-spec.md](../persistence-spec.md) и
+  [07-evolution-analytics.md](../07-evolution-analytics.md));
 - limits/pagination/cursors/staleness: `Busy`, `InvalidState`, `NotFound`,
   `StaleEpoch`, `StaleSnapshot`, `RevisionConflict`, `RequestIdConflict`,
   `InvalidPayload`, `QuotaExceeded`; read-only запросы не мутируют состояние.

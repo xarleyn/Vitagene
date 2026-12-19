@@ -60,6 +60,18 @@ pub(crate) struct CliArgs {
     pub(crate) pre_registration: Option<String>,
     pub(crate) device_info: Option<String>,
     pub(crate) assets_dir: Option<String>,
+    pub(crate) leaderboard_out: Option<String>,
+    pub(crate) leaderboard_group: Option<String>,
+    pub(crate) leaderboard_life: Option<String>,
+    pub(crate) leaderboard_sort: Option<String>,
+    pub(crate) leaderboard_top: Option<u32>,
+    pub(crate) leaderboard_from_tick: Option<u64>,
+    pub(crate) leaderboard_to_tick: Option<u64>,
+    pub(crate) leaderboard_min_age: Option<u64>,
+    pub(crate) leaderboard_min_observations: Option<u32>,
+    pub(crate) leaderboard_pareto_x: Option<String>,
+    pub(crate) leaderboard_pareto_y: Option<String>,
+    pub(crate) leaderboard_asc: bool,
     pub(crate) no_timing: bool,
     pub(crate) bench: bool,
     pub(crate) help: bool,
@@ -212,6 +224,47 @@ where
             "--assets-dir" => {
                 args.assets_dir = Some(parse_value(&mut iter, "--assets-dir")?);
             }
+            "--leaderboard-out" => {
+                args.leaderboard_out = Some(parse_value(&mut iter, "--leaderboard-out")?);
+            }
+            "--leaderboard-group" => {
+                args.leaderboard_group = Some(parse_value(&mut iter, "--leaderboard-group")?);
+            }
+            "--leaderboard-life" => {
+                args.leaderboard_life = Some(parse_value(&mut iter, "--leaderboard-life")?);
+            }
+            "--leaderboard-sort" => {
+                args.leaderboard_sort = Some(parse_value(&mut iter, "--leaderboard-sort")?);
+            }
+            "--leaderboard-top" => {
+                let value = parse_value(&mut iter, "--leaderboard-top")?;
+                args.leaderboard_top = Some(parse_u32_flag(&value, "--leaderboard-top")?);
+            }
+            "--leaderboard-from-tick" => {
+                let value = parse_value(&mut iter, "--leaderboard-from-tick")?;
+                args.leaderboard_from_tick =
+                    Some(parse_u64_flag(&value, "--leaderboard-from-tick")?);
+            }
+            "--leaderboard-to-tick" => {
+                let value = parse_value(&mut iter, "--leaderboard-to-tick")?;
+                args.leaderboard_to_tick = Some(parse_u64_flag(&value, "--leaderboard-to-tick")?);
+            }
+            "--leaderboard-min-age" => {
+                let value = parse_value(&mut iter, "--leaderboard-min-age")?;
+                args.leaderboard_min_age = Some(parse_u64_flag(&value, "--leaderboard-min-age")?);
+            }
+            "--leaderboard-min-observations" => {
+                let value = parse_value(&mut iter, "--leaderboard-min-observations")?;
+                args.leaderboard_min_observations =
+                    Some(parse_u32_flag(&value, "--leaderboard-min-observations")?);
+            }
+            "--leaderboard-pareto-x" => {
+                args.leaderboard_pareto_x = Some(parse_value(&mut iter, "--leaderboard-pareto-x")?);
+            }
+            "--leaderboard-pareto-y" => {
+                args.leaderboard_pareto_y = Some(parse_value(&mut iter, "--leaderboard-pareto-y")?);
+            }
+            "--leaderboard-asc" => args.leaderboard_asc = true,
             "--no-timing" => args.no_timing = true,
             "--bench" => args.bench = true,
             "--help" | "-h" => args.help = true,
@@ -272,6 +325,17 @@ OPTIONS:\n\
   --verify-artifacts <path> verify artifact refs, files and checkpoint restore/hash\n\
   --verify-bundle <path>  verify experiment bundle, files and checkpoint restore/hash\n\
   --verify-report <path>  machine-readable verify report path (default <target>.verify.json)\n\
+  --leaderboard-out <path|-> write canonical leaderboard snapshot JSON (sidecar/research\n\
+                          archive artifact; not part of state_hash)\n\
+  --leaderboard-group <cells|genomes|lineages> leaderboard grouping (default cells)\n\
+  --leaderboard-life <all|alive|dead> career life filter (default all)\n\
+  --leaderboard-sort <metric> ranking metric (default age; see docs)\n\
+  --leaderboard-top <1..=256> top-N rows retained (default 256)\n\
+  --leaderboard-asc        sort ascending (default descending)\n\
+  --leaderboard-from-tick <u64> --leaderboard-to-tick <u64> lifetime overlap window\n\
+  --leaderboard-min-age <u64> minimum age ticks\n\
+  --leaderboard-min-observations <u32> minimum records per group\n\
+  --leaderboard-pareto-x <metric> --leaderboard-pareto-y <metric> Pareto axes\n\
   --no-timing             omit the non-deterministic runtime block from --report-json\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
@@ -282,7 +346,7 @@ REPLAY RUNNER COMMAND (run `vitagene-headless replay --help`):\n\
 \n\
 MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
   worlds, checkpoints, verify, fsck, gc, retention, backup, restore,\n\
-  quota, research, pin, tag, export, import, migrate\n\
+  quota, research, leaderboard, pin, tag, export, import, migrate\n\
 \n\
 Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
         env!("CARGO_PKG_VERSION")

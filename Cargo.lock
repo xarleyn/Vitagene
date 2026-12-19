@@ -5526,6 +5526,8 @@ name = "vitagene-analytics"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "serde",
+ "serde_json",
  "vitagene-core",
  "vitagene-protocol",
 ]
@@ -5657,6 +5659,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vitagene-analytics",
  "vitagene-cell",
  "vitagene-core",
  "vitagene-genome",
@@ -5744,6 +5747,8 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "proptest",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

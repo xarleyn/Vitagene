@@ -12,6 +12,7 @@
 mod derived;
 mod differentiation;
 pub mod fitness;
+pub mod leaderboard_archive;
 mod metrics;
 mod milestones;
 mod observation;
@@ -27,6 +28,17 @@ pub use fitness::{
     DEFAULT_PARETO_AXES, ParetoAxes, career_age_ticks, career_observed_ticks, metric_key,
     metrics_for_career, metrics_for_group, pareto_flags, pareto_flags_from_keys,
     pareto_flags_metrics, pareto_keys, scorecard_pareto_keys,
+};
+pub use leaderboard_archive::{
+    CompatibilityMismatchV1, HallOfFameArchiveV1, HallOfFameBestV1, HallOfFameBoardV1,
+    HallOfFameCategoryValueV1, HallOfFameEvolutionPointV1, HallOfFameSnapshotRefV1,
+    LeaderboardComparisonReportV1, LeaderboardComparisonRowV1, LeaderboardComparisonV1,
+    LeaderboardExportCensoringV1, LeaderboardExportCounterV1, LeaderboardExportDocumentV1,
+    LeaderboardExportFormat, LeaderboardExportMetricV1, LeaderboardExportRowV1,
+    LeaderboardMetricDeltaV1, LeaderboardSnapshotBuildParams, METRIC_SPECS, MetricDerivedKind,
+    MetricSpec, SnapshotIdentityV1, build_export_document, build_hall_of_fame,
+    build_leaderboard_snapshot, compare_snapshots, export_leaderboard, export_units,
+    format_q16_unsigned, hall_of_fame_to_json, snapshot_group_key,
 };
 pub use metrics::{
     DEFAULT_SAMPLE_INTERVAL_TICKS, MetricRow, MetricsTimeSeries, OrganismSizeStats,

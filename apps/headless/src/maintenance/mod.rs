@@ -6,11 +6,12 @@
 
 mod common;
 mod inspect;
+mod leaderboard;
 mod maintain;
 
 pub(crate) use common::MaintenanceError;
 
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "worlds",
     "checkpoints",
     "verify",
@@ -21,6 +22,7 @@ const COMMANDS: [&str; 16] = [
     "restore",
     "quota",
     "research",
+    "leaderboard",
     "pin",
     "tag",
     "export",
@@ -50,6 +52,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<u8, MaintenanceError> {
             Some("restore") => maintain::cmd_restore(&["--help".to_owned()]),
             Some("quota") => maintain::cmd_quota(&["--help".to_owned()]),
             Some("research") => maintain::cmd_research(&["--help".to_owned()]),
+            Some("leaderboard") => leaderboard::cmd_leaderboard(&["--help".to_owned()]),
             Some("pin") => maintain::cmd_pin(&["--help".to_owned()]),
             Some("tag") => maintain::cmd_tag(&["--help".to_owned()]),
             Some("export") => maintain::cmd_export(&["--help".to_owned()]),
@@ -70,6 +73,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<u8, MaintenanceError> {
         "restore" => maintain::cmd_restore(&rest),
         "quota" => maintain::cmd_quota(&rest),
         "research" => maintain::cmd_research(&rest),
+        "leaderboard" => leaderboard::cmd_leaderboard(&rest),
         "pin" => maintain::cmd_pin(&rest),
         "tag" => maintain::cmd_tag(&rest),
         "export" => maintain::cmd_export(&rest),

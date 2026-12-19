@@ -14,6 +14,7 @@ vitagene-world = { path = "../../crates/vitagene-world" }
 vitagene-cell = { path = "../../crates/vitagene-cell" }
 vitagene-genome = { path = "../../crates/vitagene-genome" }
 vitagene-protocol = { path = "../../crates/vitagene-protocol" }
+vitagene-analytics = { path = "../../crates/vitagene-analytics" }
 vitagene-replay = { path = "../../crates/vitagene-replay" }
 vitagene-persistence = { path = "../../crates/vitagene-persistence" }
 blake3 = { workspace = true }

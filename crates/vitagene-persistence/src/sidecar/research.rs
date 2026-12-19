@@ -113,6 +113,43 @@ impl Catalog {
         })
     }
 
+    /// Set or clear the pin flag on an existing research job. Pinned rows are
+    /// always retained by expiry pruning.
+    pub fn set_research_job_pinned(
+        &self,
+        job_id: &str,
+        pinned: bool,
+    ) -> Result<ResearchJob, PersistenceError> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "UPDATE sidecar_research_jobs SET pinned = ?1 WHERE job_id = ?2",
+            params![if pinned { 1i64 } else { 0i64 }, job_id],
+        )?;
+        if changed == 0 {
+            return Err(PersistenceError::SidecarNotFound {
+                kind: "research_job",
+                id: job_id.to_owned(),
+            });
+        }
+        drop(conn);
+        self.get_research_job(job_id)
+    }
+
+    /// Delete a research job row only if it has no remaining artifact rows.
+    pub(crate) fn delete_research_job_if_empty(
+        &self,
+        job_id: &str,
+    ) -> Result<(), PersistenceError> {
+        let conn = self.conn()?;
+        conn.execute(
+            "DELETE FROM sidecar_research_jobs \
+             WHERE job_id = ?1 AND NOT EXISTS ( \
+                 SELECT 1 FROM sidecar_research_artifacts WHERE job_id = ?1)",
+            params![job_id],
+        )?;
+        Ok(())
+    }
+
     /// Load research job metadata by id.
     pub fn get_research_job(&self, job_id: &str) -> Result<ResearchJob, PersistenceError> {
         let conn = self.conn()?;
@@ -272,6 +309,53 @@ impl Catalog {
             out.push(row??);
         }
         Ok(out)
+    }
+
+    /// Load one research artifact metadata row by id.
+    pub fn get_research_artifact(
+        &self,
+        artifact_id: &str,
+    ) -> Result<ResearchArtifact, PersistenceError> {
+        let conn = self.conn()?;
+        let row = conn
+            .query_row(
+                "SELECT artifact_id, job_id, world_id, branch_id, context_tick, context_phase, \
+                        context_command_seq, label, media_type, content_hash, size_bytes, pinned, \
+                        expires_at_tick, created_at \
+                 FROM sidecar_research_artifacts WHERE artifact_id = ?1",
+                params![artifact_id],
+                map_artifact_row,
+            )
+            .optional()?;
+        let Some(row) = row else {
+            return Err(PersistenceError::SidecarNotFound {
+                kind: "research_artifact",
+                id: artifact_id.to_owned(),
+            });
+        };
+        row
+    }
+
+    /// Set or clear the pin flag on an existing research artifact. Pinned
+    /// artifacts survive expiry pruning and their blobs are never swept.
+    pub fn set_research_artifact_pinned(
+        &self,
+        artifact_id: &str,
+        pinned: bool,
+    ) -> Result<ResearchArtifact, PersistenceError> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "UPDATE sidecar_research_artifacts SET pinned = ?1 WHERE artifact_id = ?2",
+            params![if pinned { 1i64 } else { 0i64 }, artifact_id],
+        )?;
+        if changed == 0 {
+            return Err(PersistenceError::SidecarNotFound {
+                kind: "research_artifact",
+                id: artifact_id.to_owned(),
+            });
+        }
+        drop(conn);
+        self.get_research_artifact(artifact_id)
     }
 
     /// Prune expired unpinned research metadata at `at_tick`. Pinned rows are

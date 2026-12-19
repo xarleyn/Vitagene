@@ -37,6 +37,33 @@
   Только целочисленные/Q16.16/raw значения, `Option`/`None` при
   неопределённых знаменателях и недостаточных наблюдениях, без составного
   балла с весами.
+- Архив/экспорт рейтингов (модуль `leaderboard_archive`, VIT-143, ADR-0021):
+  - `LeaderboardSnapshotBuildParams` + `build_leaderboard_snapshot` — чистая
+    сборка канонического `LeaderboardSnapshotV1` из `CellCareerSummary` с теми
+    же фильтрами/группировкой/сортировкой/Парето, что у host-запроса v2.2;
+    top-N, `total`/`evicted`/`truncated`, summary по эмитированным строкам и
+    явные `career_refs`.
+  - `build_export_document` / `export_leaderboard` (JSON, CSV, Markdown):
+    `METRIC_SPECS` задаёт единицы (`ticks`, `ratio_q16.16`, `energy_raw/...`,
+    `events/s_q16.16`, …), сырые значения (`Option<u64>`) и
+    детерминированное derived-представление (целочисленное форматирование
+    Q16.16, без float). Отсутствующие значения — `null`/`Unavailable: reason`,
+    а не нули; цензурирование/partial/evicted/truncated выводятся явными
+    пометками. CSV экранирует запятые/кавычки/переводы строк и содержит
+    единицы в заголовках; строки идут в порядке ранга; Markdown содержит
+    таблицы units/notes/metrics/counters.
+  - `compare_snapshots` → `LeaderboardComparisonV1::Comparable{report}` только
+    при совпадении версий ruleset/ISA/snapshot schema/palette/phenotype/
+    fitness/protocol minor, query-дескриптора и `base_hz`; иначе явный
+    `Incomparable { reasons, .. }` без тихого diff. `ruleset_hash` остаётся
+    провенансом (включает seed/геометрию конфига), поэтому seed-прогоны с
+    одинаковыми версиями сравнимы. Различия по строкам/метрикам сопоставляются
+    по group key; отсутствующая сторона даёт `Unavailable`/`delta=null`, а
+    censored/partial/truncated/evicted отражаются в notes.
+  - `build_hall_of_fame` / `hall_of_fame_to_json`: детерминированные доски по
+    `(world_id, branch_id, versions, query, base_hz)` с best-by-category по
+    всем `RankingMetric` (или явный `Unavailable`), эволюцией по тикам и
+    поколениям (`max_depth`) и дедупликацией одинаковых digest-ов.
 - Milestone-детекторы (`MilestoneDetector`, `DetectorState`):
   - **Generation:** пороги по умолчанию каждые 100 шагов медианы глубины
     рождения; состояние хранит `next_generation_threshold`,
@@ -146,7 +173,9 @@
 - Производные данные: не влияют на симуляцию и отбор.
 - Lossy-сводки — только отдельные объекты аналитики, не авторитетное состояние.
 - Не владеет историей происхождения (это `vitagene-lineage`) и checkpoint-ами
-  (это `vitagene-persistence`).
+  (это `vitagene-persistence`); архивные артефакты рейтингов хранит
+  `vitagene-persistence` через research artifact store, а экспорт/сравнение/
+  Hall of Fame остаются чистыми функциями.
 - Протокольные DTO `DetectorState` и Parquet/Arrow-выгрузки — вне этого
   крейта (отдельные слои).
 - Формулы C, η, R, L принимают агрегаты/наблюдения отдельными аргументами:

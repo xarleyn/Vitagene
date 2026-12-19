@@ -1,8 +1,11 @@
 use super::*;
 
+use serde::{Deserialize, Serialize};
+
 /// Address of an immutable genome by ISA version and domain-separated genome
 /// digest (`GenomeV1::genome_hash()`, domain `VGEG1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenomeRefV1 {
     pub isa_version: u32,
     pub digest: Digest,
@@ -39,7 +42,8 @@ impl GenomeRefV1 {
 
 /// Binding of a query/reply to a committed snapshot (`epoch`/`revision` are
 /// ephemeral gateway state, not persisted snapshot fields).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotRefV1 {
     pub world_epoch: u64,
     pub branch_id: BranchId,
@@ -93,7 +97,8 @@ impl SnapshotRefV1 {
 /// Pagination request for list/range queries (`limit` in `1..=4096`, default
 /// `256`; opaque cursor bound by the gateway to snapshot, sort, filters and
 /// epoch).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PageRequestV1 {
     pub limit: u32,
     pub cursor: Option<Vec<u8>>,

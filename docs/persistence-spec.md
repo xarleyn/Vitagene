@@ -537,6 +537,7 @@ vitagene-headless backup --world W --output NEW_FILE
 vitagene-headless restore --backup FILE (--target NEW_FILE | --target-dir NEW_DIR | --world NEW_DIR)
 vitagene-headless quota show|set|ledger [--scope S] [--unit U] [--soft N] [--hard N] [--limit N]
 vitagene-headless research prune --world W --tick N [--branch B] [--dry-run]
+vitagene-headless leaderboard import|export|verify|list|pin|hall-of-fame|compare ... [--json]
 vitagene-headless pin --world W --checkpoint ID [--unpin]
 vitagene-headless tag --world W --checkpoint ID [--add T]... [--remove T]... [--list]
 vitagene-headless export --world W --checkpoint ID... --output FILE.vgs [--container v1|v2]
@@ -557,6 +558,60 @@ vitagene-headless replay --journal FILE [--checkpoint REPO[#ID]] [--ticks N] [--
   неразрешённые проблемы оставляют exit code `1`.
 - Backup/restore каталога: restore разрешён только в новый путь; CAS-объекты в
   каталожный backup не входят.
+
+### Leaderboard snapshot archive (VIT-143, ADR-0021)
+
+- **DTO/канонический артефакт:** `vitagene_protocol::leaderboard_archive::
+  LeaderboardSnapshotV1` (`vitagene.leaderboard-snapshot` v1) фиксирует
+  `world_id`, `branch_id`, `tick`, `state_hash`, `SnapshotRefV1`, версии
+  ruleset/ISA/snapshot schema/palette/phenotype/fitness/protocol minor,
+  query filters/sort/top-N, top-N строк с явными `career_ref` +
+  `ScorecardV1`-агрегатами и summary (`partial`/right-censored/evicted/
+  truncated). Канонический JSON — pretty JSON с фиксированным порядком полей и
+  завершающим `\n`; `digest` = BLAKE3 hex канонического тела с пустым
+  `digest`. Импорт принимает только побайтово-канонический JSON с известными
+  полями и проверяет digest; подмена поля/digest/байтов отклоняется
+  `ProtocolError::DigestMismatch`/`InvalidPayload`.
+- **Хранение:** `LeaderboardArchive` (`vitagene-persistence`) кладёт JSON в
+  существующий `ResearchArtifactStore`
+  (`<world>/research_artifacts/objects/...`), а в sidecar v2 SQLite — только
+  bounded metadata (`ResearchJob`/`ResearchArtifact`, label
+  `leaderboard-snapshot`, media type
+  `application/vnd.vitagene.leaderboard-snapshot.v1+json`, content hash, size,
+  pin/expiry, `SidecarContext`). Снимок отсутствует в `ManifestV1`,
+  `state_hash`, `ObjectKind`, `.vgo`/`.vgs`; промптов/секретов и свободного
+  текста не хранит. `publish_snapshot`/`import_snapshot_bytes` проверяют digest
+  до записи, идемпотентны для того же `artifact_id`/содержимого и возвращают
+  `SidecarConflict` при конфликте. `load_snapshot`/`verify_all` проверяют blob
+  BLAKE3 (`CorruptObject`), размер метаданных, каноничность JSON и digest
+  (`PersistenceError::Protocol(DigestMismatch)`).
+- **Retention/pin/quota:** `set_snapshot_pinned` +
+  `Catalog::{set_research_artifact_pinned, set_research_job_pinned}`
+  управляют pin-флагом. `prune_expired` использует существующий pin-aware
+  research prune: pinned expired metadata и их blob-ы (включая общие)
+  сохраняются, unpinned unique blob-ы удаляются с возвратом байтов в квоту
+  через `adjust_consumed_quota`; при жёсткой квоте новые записи отклоняются
+  `SidecarQuotaExceeded`, а существующие pinned данные не удаляются.
+- **Экспорт/сравнение/Hall of Fame:** `vitagene-analytics::leaderboard_archive`
+  даёт чистые функции `build_leaderboard_snapshot`,
+  `export_leaderboard`/`build_export_document` (JSON/CSV/Markdown с
+  units/raw/derived, явными `Unavailable`/censored-пометками,
+  детерминированным порядком строк и CSV-экранированием),
+  `compare_snapshots` (`Comparable` только при совпадающих
+  версиях/query/base_hz; иначе `Incomparable { reasons }`, без тихого diff;
+  seed-прогоны с одинаковыми версиями сравнимы, `ruleset_hash` — провенанс),
+  `build_hall_of_fame` (доски best-by-category + эволюция по тикам/поколениям).
+- **CLI:** `vitagene-headless --leaderboard-out FILE [--leaderboard-group ...]`
+  пишет канонический снимок из финального состояния прогона, не меняя
+  `state_hash`/RNG; `vitagene-headless leaderboard
+  import|export|verify|list|pin|hall-of-fame|compare` работает поверх
+  `--world`; import по умолчанию pinned, `--unpinned --expires-at-tick N`
+  участвует в `research prune`. `compare` возвращает exit code `1` при явном
+  `Incomparable` или ошибке проверки. Тесты:
+  `crates/vitagene-protocol/tests/leaderboard_archive.rs`,
+  `crates/vitagene-analytics/tests/leaderboard_archive.rs`,
+  `crates/vitagene-persistence/tests/leaderboard_archive.rs`,
+  `apps/headless/tests/leaderboard.rs`.
 
 ### Diff/compare checkpoint-ов и веток (VIT-106)
 

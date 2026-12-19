@@ -63,6 +63,7 @@ pub(crate) fn maintenance_help() -> &'static str {
   restore --backup <file> --target <new-file> | --target-dir <new-dir> [--json]\n\
   quota show|set|ledger --world <id|dir> [options] [--json]\n\
   research prune --world <id|dir> --tick <n> [--dry-run] [--json]\n\
+  leaderboard import|export|verify|list|pin|hall-of-fame|compare ... [--json]\n\
   pin --world <id|dir> --checkpoint <id> [--unpin] [--json]\n\
   tag --world <id|dir> --checkpoint <id> [--add <tag>]... [--remove <tag>]... [--json]\n\
   export --world <id|dir> --checkpoint <id>... --output <file.vgs> [--container v1|v2] [--json]\n\

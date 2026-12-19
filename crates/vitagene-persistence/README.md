@@ -214,9 +214,12 @@ opaque-поля — только канонические protocol/result bytes 
   опциональный `max_uses` и состояния `active/revoked/expired`; consumo проверяет
   точное совпадение actor/capability/context, expiry и лимит использований.
 - **Research jobs/artifacts metadata:** `Catalog::{put_research_job,
-  get_research_job, put_research_artifact, list_research_artifacts,
-  prune_expired_research, revoke_research_job}` + `ResearchJob`/
-  `ResearchArtifact`/`ResearchPruneReport`. Хранятся только метаданные и
+  get_research_job, set_research_job_pinned, put_research_artifact,
+  get_research_artifact, list_research_artifacts,
+  list_all_research_artifacts, set_research_artifact_pinned,
+  prune_expired_research, preview_prune_expired_research,
+  revoke_research_job}` + `ResearchJob`/`ResearchArtifact`/
+  `ResearchPruneReport`. Хранятся только метаданные и
   `content_hash`/`size_bytes` (без байтов артефактов); expired unpinned metadata
   удаляется prune-ом, pinned записи сохраняются и учитываются в
   `pinned_retained`; внешние файлы не трогаются.
@@ -260,6 +263,38 @@ opaque-поля — только канонические protocol/result bytes 
   metadata/objects_removed/bytes_freed/objects_retained/quota_refunded).
 - `Catalog::list_all_research_artifacts()` — детерминированный список metadata
   по `artifact_id` для prune/verify.
+
+### Leaderboard snapshot archive (VIT-143)
+
+- `LeaderboardArchive::{open, open_existing, from_store}` поверх
+  `ResearchArtifactStore` + sidecar v2 research metadata. Снимок
+  `vitagene_protocol::leaderboard_archive::LeaderboardSnapshotV1` хранится как
+  канонический JSON-артефакт (`label = "leaderboard-snapshot"`, media type
+  `application/vnd.vitagene.leaderboard-snapshot.v1+json`) в
+  `<world>/research_artifacts/objects/...`; в SQLite лежат только job/artifact
+  метаданные, digest/размер, pin/expiry и `SidecarContext`. Это вне
+  `ManifestV1`, `state_hash`, `ObjectKind`, `.vgo`/`.vgs`; промптов/секретов и
+  свободного текста нет.
+- `publish_snapshot(&catalog, &snapshot, &PublishLeaderboardSnapshot)` /
+  `import_snapshot_bytes` проверяют канонический JSON и digest до записи,
+  создают `ResearchJob` (`leaderboard-archive`/`archived`) при необходимости,
+  резервируют/списывают квоту через существующий `put_artifact`, поддерживают
+  идемпотентный повтор того же `artifact_id` с тем же содержимым
+  (`deduplicated=true`) и отклоняют конфликт содержимого
+  `SidecarConflict`. Context world/branch должен совпадать со снимком.
+- `load_snapshot` / `load_all_snapshots` / `verify_all` перечитывают blob с
+  проверкой BLAKE3 (`CorruptObject` при подмене файла), размера из метаданных,
+  каноничности JSON и `LeaderboardSnapshotV1.digest`
+  (`PersistenceError::Protocol(ProtocolError::DigestMismatch)` при подмене
+  digest/полей; `InvalidPayload` для неканонического JSON). `list_snapshot_artifacts`
+  возвращает метаданные в `artifact_id` порядке.
+- `ResearchArtifactPruneReport`/`prune_expired` делегируют существующему
+  pin-aware prune: pinned expired метаданные и их blob-ы (включая общие)
+  переживают prune; removed unpinned unique bytes возвращаются в квоту через
+  `adjust_consumed_quota`. `set_snapshot_pinned` (и
+  `Catalog::set_research_artifact_pinned`/`set_research_job_pinned`) управляет
+  pin-флагом; квота может отклонять новые записи `SidecarQuotaExceeded`, но
+  никогда не удаляет pinned данные.
 
 ### Catalog backup/restore и recovery hardening
 

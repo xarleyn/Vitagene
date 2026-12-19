@@ -52,6 +52,23 @@
   `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400D`,
   `SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500D`; v2.1/v2.0/v1 байты,
   реестры и golden-фикстуры не изменены.
+- Канонический архивный снимок рейтинга (VIT-143, ADR-0021): модуль
+  `leaderboard_archive` (`LeaderboardSnapshotV1`,
+  `LeaderboardSnapshotQueryV1`, `LeaderboardSnapshotSummaryV1`,
+  `LeaderboardSnapshotRowV1`/`LeaderboardCareerRefV1`,
+  `LeaderboardVersionsV1`, `LeaderboardSnapshotQueryV1`, константы
+  `LEADERBOARD_SNAPSHOT_SCHEMA`, `LEADERBOARD_EXPORT_SCHEMA`,
+  `HALL_OF_FAME_SCHEMA`). Снимок связывает `world_id`/`branch_id`/`tick`/
+  `state_hash`/`SnapshotRefV1`, версии ruleset/ISA/palette/phenotype/
+  fitness/protocol minor, фильтры/сортировку/top-N, агрегаты и явные
+  career refs. Канонический JSON — pretty-print с фиксированным порядком
+  полей и завершающим `\n`; `digest` — BLAKE3 hex канонического тела с пустым
+  `digest`, проверяется при импорте (`ProtocolError::DigestMismatch`) вместе
+  с побайтовой каноничностью и `deny_unknown_fields`. Снимок не входит в
+  `ObjectKind`, `ManifestV1`, `.vgo`/`.vgs` и `state_hash`; хранится только
+  как JSON-артефакт исследовательского хранилища. Для DTO добавлены
+  `serde::Serialize`/`Deserialize` derive и hex-сериализация `Digest`/
+  `WorldId`/`BranchId` без изменения бинарных кодеков.
 
 ## Границы
 

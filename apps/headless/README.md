@@ -445,6 +445,55 @@ CAS-манифестов, меняет head только с `--repair-head`, н�
 CAS-объекты, а `--dry-run` не создаёт и не меняет файлы. Тесты —
 `tests/maintenance.rs`.
 
+## Leaderboard snapshots: генерация, архив и экспорт (VIT-143)
+
+Симуляционный прогон может сохранить канонический снимок лидерборда вне
+`state_hash` и `.vgs` (JSON в research artifact store):
+
+```sh
+vitagene-headless --seed 42 --ticks 60 --cells 4 --summary-every 0 \
+  --leaderboard-out out/leaderboard.json \
+  [--leaderboard-group cells|genomes|lineages] \
+  [--leaderboard-life all|alive|dead] \
+  [--leaderboard-sort longevity|efficiency|reproduction|foraging|defense|innovation|energy_rate|matter_rate|offspring|actions|mutations|matter_efficiency|age] \
+  [--leaderboard-top 1..=256] [--leaderboard-asc] \
+  [--leaderboard-from-tick N] [--leaderboard-to-tick N] \
+  [--leaderboard-min-age N] [--leaderboard-min-observations N] \
+  [--leaderboard-pareto-x <metric>] [--leaderboard-pareto-y <metric>]
+```
+
+Снимок содержит `world_id`/`branch_id`/`tick`/`state_hash`/`SnapshotRefV1`,
+версии ruleset/ISA/snapshot/palette/phenotype/fitness/protocol minor, query
+filters/sort/top-N, top-N строк с `career_ref` + scorecard-агрегатами, summary
+с `partial`/right-censored/evicted/truncated и BLAKE3 digest канонического JSON.
+Опциональные флаги требуют `--leaderboard-out`; с `--bench`/verify/compare-hash
+не комбинируются. Генерация не меняет `state_hash` и RNG.
+
+Офлайн-архив и экспорт (`leaderboard` — maintenance-команда, `--json` для
+машинного вывода; ошибки аргументов — код 2, провал проверки/tamper — код 1):
+
+```sh
+vitagene-headless leaderboard import --world W --input snapshot.json [--artifact id] [--job id] [--unpinned] [--expires-at-tick N] [--json]
+vitagene-headless leaderboard list --world W [--json]
+vitagene-headless leaderboard verify (--input snapshot.json | --world W [--artifact id]) [--json]
+vitagene-headless leaderboard export (--input snapshot.json | --world W --artifact id) --format json|csv|markdown|snapshot [--output path|-]
+vitagene-headless leaderboard pin --world W --artifact id [--unpin] [--json]
+vitagene-headless leaderboard hall-of-fame (--world W | --input snapshot.json...) [--output path|-]
+vitagene-headless leaderboard compare --left a.json --right b.json [--output path|-]
+```
+
+`export` в форматах `json`/`csv`/`markdown` отдаёт units/raw/derived и явные
+`Unavailable`/censored-пометки (CSV экранирует запятые/кавычки/переносы, пустые
+метрики не заменяются нулём); `snapshot` печатает канонический JSON снимка.
+`import` по умолчанию `pinned=true`: pinned-артефакты переживают
+`research prune` и давление квоты; `--unpinned --expires-at-tick` удаляются
+prune-ом с возвратом квоты. `compare` возвращает `status=comparable` только при
+совпадающих версиях/query/base_hz (разные миры/ветки/seed-ы сравнимы при
+одинаковых правилах), иначе печатает `status=incomparable` и выходит с кодом 1.
+`hall-of-fame` строит по загруженным/архивным снимкам доски с
+best-by-category и эволюцией по тикам/поколениям. Тесты —
+`tests/leaderboard.rs`.
+
 ## Тесты
 
 `cargo test -p vitagene-headless` — юнит-тесты парсинга аргументов, сценария

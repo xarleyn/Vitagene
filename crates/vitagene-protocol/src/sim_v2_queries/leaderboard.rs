@@ -1,6 +1,7 @@
 //! Snapshot-bound v2.2 read-only requests and typed pages.
 use super::*;
 use crate::career::{CareerCounters, CellCareerSummary};
+use serde::{Deserialize, Serialize};
 
 pub const LEADERBOARD_MINOR: u16 = 2;
 pub const MAX_LEADERBOARD_PAGE: usize = 256;
@@ -12,7 +13,8 @@ fn invalid() -> ProtocolError {
 }
 macro_rules! tags{
     ($name:ident,$($variant:ident=$value:literal),+) => {
-        #[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+        #[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
+        #[serde(rename_all = "snake_case")]
         #[repr(u8)]
         pub enum $name{$($variant=$value),+}
         impl $name{
@@ -42,7 +44,85 @@ tags!(
     Age = 12
 );
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl RankingGroup {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Cells => "cells",
+            Self::Genomes => "genomes",
+            Self::Lineages => "lineages",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "cells" => Self::Cells,
+            "genomes" => Self::Genomes,
+            "lineages" => Self::Lineages,
+            _ => return None,
+        })
+    }
+}
+
+impl LifeFilter {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Alive => "alive",
+            Self::Dead => "dead",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "all" => Self::All,
+            "alive" => Self::Alive,
+            "dead" => Self::Dead,
+            _ => return None,
+        })
+    }
+}
+
+impl RankingMetric {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Longevity => "longevity",
+            Self::Efficiency => "efficiency",
+            Self::Reproduction => "reproduction",
+            Self::Foraging => "foraging",
+            Self::Defense => "defense",
+            Self::Innovation => "innovation",
+            Self::EnergyRate => "energy_rate",
+            Self::MatterRate => "matter_rate",
+            Self::Offspring => "offspring",
+            Self::Actions => "actions",
+            Self::Mutations => "mutations",
+            Self::MatterEfficiency => "matter_efficiency",
+            Self::Age => "age",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "longevity" => Self::Longevity,
+            "efficiency" => Self::Efficiency,
+            "reproduction" => Self::Reproduction,
+            "foraging" => Self::Foraging,
+            "defense" => Self::Defense,
+            "innovation" => Self::Innovation,
+            "energy_rate" => Self::EnergyRate,
+            "matter_rate" => Self::MatterRate,
+            "offspring" => Self::Offspring,
+            "actions" => Self::Actions,
+            "mutations" => Self::Mutations,
+            "matter_efficiency" => Self::MatterEfficiency,
+            "age" => Self::Age,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaderboardQueryV1 {
     pub snapshot: SnapshotRefV1,
     pub group: RankingGroup,
@@ -189,7 +269,8 @@ impl LeaderboardQueryV1 {
 }
 macro_rules! measurements{
     ($($name:ident),+) => {
-        #[derive(Clone,Debug,Default,PartialEq,Eq)]
+        #[derive(Clone,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
+        #[serde(deny_unknown_fields)]
         pub struct FitnessMetricsV1{$(pub $name:Option<u64>,)+}
         impl FitnessMetricsV1{
             pub fn fields(&self)->impl Iterator<Item=(&'static str,Option<u64>)>{
@@ -221,7 +302,8 @@ measurements!(
     transfer_success_q16
 );
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScorecardV1 {
     /// Canonical representative, actual cell for a one-cell row.
     pub sample: CellCareerSummary,

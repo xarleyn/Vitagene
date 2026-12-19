@@ -354,6 +354,16 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             summary.energy_residual_raw
         ));
     }
+    if let Some(path) = args.leaderboard_out.as_deref() {
+        let json = crate::leaderboard::build_run_leaderboard_json(&sim, args)?;
+        if path == "-" {
+            println!("\n{json}");
+        } else {
+            std::fs::write(path, json.as_bytes()).map_err(|error| {
+                format!("failed to write leaderboard snapshot `{path}`: {error}")
+            })?;
+        }
+    }
     if let Some(path) = args.hash_checks.as_deref() {
         write_hash_checks(path, hash_interval, &hash_checks)?;
     }
@@ -537,6 +547,8 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
             || args.bundle_out.is_some()
             || args.pre_registration.is_some()
             || args.device_info.is_some()
+            || args.leaderboard_out.is_some()
+            || crate::leaderboard::has_tuning_flags(&args)
         {
             return Err(
                 "verification options cannot be combined with simulation/output options".to_owned(),
@@ -574,6 +586,8 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
             || args.bundle_out.is_some()
             || args.pre_registration.is_some()
             || args.device_info.is_some()
+            || args.leaderboard_out.is_some()
+            || crate::leaderboard::has_tuning_flags(&args)
         {
             return Err(
                 "--compare-hash-files cannot be combined with simulation output options".to_owned(),
@@ -583,6 +597,9 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
     }
     if args.compare_hash_format.is_some() {
         return Err("--compare-hash-format requires --compare-hash-files".to_owned());
+    }
+    if args.leaderboard_out.is_none() && crate::leaderboard::has_tuning_flags(&args) {
+        return Err("--leaderboard-* options require --leaderboard-out".to_owned());
     }
     if args.bench {
         if args.report_json.is_some() {
@@ -606,6 +623,8 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
             || args.bundle_out.is_some()
             || args.pre_registration.is_some()
             || args.device_info.is_some()
+            || args.leaderboard_out.is_some()
+            || crate::leaderboard::has_tuning_flags(&args)
         {
             return Err("reproducibility export options are not supported with --bench".to_owned());
         }

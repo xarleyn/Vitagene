@@ -21,6 +21,7 @@ pub mod career;
 pub mod dto;
 pub mod error;
 pub mod ids;
+pub mod leaderboard_archive;
 pub mod manifest;
 pub mod migration_v2;
 pub mod registry;

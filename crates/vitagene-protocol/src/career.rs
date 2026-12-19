@@ -5,6 +5,7 @@
 //! `state_hash`, or selection, and are persisted only as an additive,
 //! versioned snapshot extension.
 use crate::{Decoder, Encoder, ProtocolError, sim::GenomeRefV1};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Version tag of the career snapshot extension payload.
@@ -19,7 +20,8 @@ macro_rules! counters {
         /// Per-cell lifetime counters in raw simulation units (or event counts
         /// for count-like fields). All increments saturate; they are
         /// observational only and never affect simulation behavior.
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
+        #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
         pub struct CareerCounters { $(pub $field: u64,)+ }
         impl CareerCounters {
             /// Adds another record's counters component-wise with saturation.
@@ -107,7 +109,8 @@ impl CareerCounters {
     }
 }
 /// One observed cell life record.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CellCareerSummary {
     pub cell_id: u64,
     /// Last observed genome reference; genome replacement updates this in
@@ -198,7 +201,8 @@ impl CellCareerSummary {
 }
 
 /// Additive, versioned career ledger extension payload.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CareerSnapshotV1 {
     /// Maximum archived death records retained (bounded retention policy).
     pub capacity: u32,

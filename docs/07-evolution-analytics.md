@@ -203,6 +203,44 @@ Scorecards лидерборда (модуль `fitness`, ADR-0021) считаю�
 хранится в checkpoint-е (`DetectorState`), а полные временные ряды — в
 Parquet/аналитике.
 
+### 7.4.1. История рейтингов, экспорт и Hall of Fame (VIT-143)
+
+Наблюдательные снимки рейтинга — канонический JSON-артефакт
+`LeaderboardSnapshotV1` (`vitagene_protocol::leaderboard_archive`,
+`vitagene.leaderboard-snapshot` v1) с BLAKE3 digest и версиями
+ruleset/ISA/snapshot schema/palette/phenotype/fitness/protocol minor. Он
+хранит `world_id`/`branch_id`/`tick`/`state_hash`/`SnapshotRefV1`, query
+filters/sort/top-N, top-N строк с `career_ref` и scorecard-агрегатами, а также
+явные `partial`/right-censored/evicted/truncated счётчики. Снимок не входит в
+`state_hash`, `ManifestV1`, `ObjectKind`, `.vgo`/`.vgs` и не расходует RNG;
+хранится только в sidecar v2/research artifact store
+(`vitagene-persistence::LeaderboardArchive`, см.
+[persistence-spec.md](persistence-spec.md)).
+
+Чистые функции `vitagene_analytics::leaderboard_archive`:
+`build_leaderboard_snapshot` повторяет семантику фильтров/групп/сортировки/
+Парето host-запроса v2.2; `export_leaderboard` отдаёт детерминированные
+JSON/CSV/Markdown с units/raw/derived, явными `Unavailable: <reason>` и
+censored/partial-пометками (отсутствующие значения — `null`/пометка, не ноль;
+CSV экранирует запятые/кавычки/переводы строк). `compare_snapshots` возвращает
+`Comparable` только при совпадающих версиях ruleset/ISA/snapshot/palette/
+phenotype/fitness/protocol minor, query-дескрипторе и `base_hz`, иначе явный
+`Incomparable { reasons }` без тихого diff; разные миры/ветки/seed-прогоны с
+одинаковыми версиями сравнимы (полный `ruleset_hash` конфига включает seed и
+остаётся провенансом). `build_hall_of_fame` строит доски best-by-category по
+`RankingMetric` с `Unavailable` для неопределённых категорий и эволюцией по
+тикам и поколениям (`max_depth`), детерминированно дедуплицируя одинаковые
+digest-ы.
+
+CLI: `vitagene-headless --leaderboard-out FILE ...` генерирует снимок из
+финального состояния прогона; `vitagene-headless leaderboard
+import|export|verify|list|pin|hall-of-fame|compare` архивирует/проверяет/
+экспортирует снимки. Pinned-артефакты переживают prune и давление квоты;
+unpinned expired удаляются с возвратом квоты. Подмена blob-а/JSON/digest
+отклоняется типизированными ошибками. Тесты — `tests/leaderboard.rs` в
+`vitagene-protocol`, `vitagene-analytics`, `vitagene-persistence` и
+`apps/headless`.
+
 ## 7.5. Визуализация
 
 - **Графики популяций и метрик** во вкладке Timeline: население, виды,

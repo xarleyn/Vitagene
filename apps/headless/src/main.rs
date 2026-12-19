@@ -15,6 +15,8 @@
 //!                   [--replay-out <path>] [--artifacts-out <path>]
 //!                   [--bundle-out <path>] [--verify-artifacts <path>]
 //!                   [--verify-bundle <path>] [--verify-report <path>]
+//!                   [--leaderboard-out <path>] [--leaderboard-group <name>]
+//!                   [--leaderboard-sort <metric>] [--leaderboard-top <n>]
 //!                   [--no-timing] [--bench]
 //! ```
 //!
@@ -28,6 +30,7 @@ mod bundle;
 mod cli;
 mod data_dir;
 mod export;
+mod leaderboard;
 mod maintenance;
 mod manifest;
 mod metrics;
