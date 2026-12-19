@@ -31,6 +31,7 @@ mod export;
 mod maintenance;
 mod manifest;
 mod metrics;
+mod replay;
 mod run;
 mod scenario;
 mod verify;
@@ -67,6 +68,31 @@ const HEADLESS_BRANCH_ID: BranchId = BranchId::from_bytes(*b"vitagene-br-0001");
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.first().map(String::as_str) == Some("replay") {
+        let replay_args = raw_args[1..].to_vec();
+        let args = match parse_args(replay_args) {
+            Ok(args) => args,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(2);
+            }
+        };
+        if args.help {
+            cli::print_replay_help();
+            return ExitCode::SUCCESS;
+        }
+        if args.version {
+            println!("{}", version::version_line("vitagene-headless replay"));
+            return ExitCode::SUCCESS;
+        }
+        return match replay::run_replay_command(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if maintenance::is_command(raw_args.first().map(String::as_str)) {
         return match maintenance::run(raw_args) {
             Ok(code) => ExitCode::from(code),

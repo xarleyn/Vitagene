@@ -4,6 +4,7 @@ use vitagene_core::Tick;
 
 use super::validate::{usize_to_u64, validate_sequence};
 use super::{JournalSegment, JournalSummary, ReplayLogMetadata, ReplayLogSnapshot, SegmentLimits};
+use crate::compat::ReplayCompatibility;
 use crate::error::ReplayError;
 use crate::input::{ExternalInputKind, InputRecord, Phase};
 
@@ -23,6 +24,7 @@ pub struct ReplayLog {
     last_seq: Option<u64>,
     last_tick: Option<Tick>,
     cursor: u64,
+    compatibility: Option<ReplayCompatibility>,
 }
 
 impl Default for ReplayLog {
@@ -43,6 +45,7 @@ impl ReplayLog {
             last_seq: None,
             last_tick: None,
             cursor: 0,
+            compatibility: None,
         }
     }
 
@@ -131,7 +134,24 @@ impl ReplayLog {
             last_seq,
             last_tick,
             cursor: 0,
+            compatibility: None,
         })
+    }
+
+    /// Optional compatibility metadata carried by canonical JSONL headers.
+    pub fn compatibility(&self) -> Option<&ReplayCompatibility> {
+        self.compatibility.as_ref()
+    }
+
+    /// Attaches or clears compatibility metadata (not part of sealed segments).
+    pub fn set_compatibility(&mut self, compatibility: Option<ReplayCompatibility>) {
+        self.compatibility = compatibility;
+    }
+
+    /// Builder-style variant of [`ReplayLog::set_compatibility`].
+    pub fn with_compatibility(mut self, compatibility: Option<ReplayCompatibility>) -> Self {
+        self.compatibility = compatibility;
+        self
     }
 
     /// Configured segment limits.
@@ -276,6 +296,11 @@ impl ReplayLog {
     /// Peeks the next record at the current cursor.
     pub fn peek_next(&self) -> Option<&InputRecord> {
         self.record_at(self.cursor)
+    }
+
+    /// Alias for [`ReplayLog::peek_next`]: the next unconsumed record.
+    pub fn next_record(&self) -> Option<&InputRecord> {
+        self.peek_next()
     }
 
     /// Advances the cursor by one record if not at the end; returns whether it moved.

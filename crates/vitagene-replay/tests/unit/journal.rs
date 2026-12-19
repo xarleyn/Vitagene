@@ -70,6 +70,81 @@ fn append_order_cursor_and_handle_queries() {
 }
 
 #[test]
+fn rejects_sequence_gaps_and_missing_segments() {
+    let mut log = ReplayLog::with_default_limits();
+    log.append(record(0, 0, ExternalInputKind::Command, 1))
+        .unwrap();
+    // Sequence 0 -> 2 must fail (previous implementation skipped gaps).
+    assert_eq!(
+        log.append(record(2, 1, ExternalInputKind::Command, 1)),
+        Err(ReplayError::SequenceGap {
+            expected: 1,
+            actual: 2
+        })
+    );
+    assert_eq!(log.total_records(), 1);
+    assert_eq!(log.last_seq(), Some(0));
+    log.append(record(1, 1, ExternalInputKind::Command, 1))
+        .unwrap();
+    assert_eq!(
+        log.append(record(3, 2, ExternalInputKind::Command, 1)),
+        Err(ReplayError::SequenceGap {
+            expected: 2,
+            actual: 3
+        })
+    );
+    assert_eq!(
+        JournalSegment::from_records(
+            0,
+            vec![
+                record(0, 0, ExternalInputKind::Command, 0),
+                record(2, 1, ExternalInputKind::Command, 0),
+            ],
+        ),
+        Err(ReplayError::SequenceGap {
+            expected: 1,
+            actual: 2
+        })
+    );
+
+    // Restoring a snapshot with a gap is rejected too.
+    let snapshot = ReplayLogSnapshot {
+        limits: SegmentLimits::default(),
+        sealed_segments: Vec::new(),
+        active_records: vec![
+            record(0, 0, ExternalInputKind::Command, 0),
+            record(2, 1, ExternalInputKind::Command, 0),
+        ],
+        cursor: 0,
+    };
+    assert_eq!(
+        ReplayLog::restore(&snapshot),
+        Err(ReplayError::SequenceGap {
+            expected: 1,
+            actual: 2
+        })
+    );
+
+    // Missing sealed segment indices are rejected explicitly.
+    let segment0 =
+        JournalSegment::from_records(0, vec![record(0, 0, ExternalInputKind::Command, 0)]).unwrap();
+    let segment2 =
+        JournalSegment::from_records(2, vec![record(1, 1, ExternalInputKind::Command, 0)]).unwrap();
+    assert_eq!(
+        ReplayLog::from_sealed_segments(SegmentLimits::default(), vec![segment0.clone(), segment2]),
+        Err(ReplayError::InvalidSegmentOrder {
+            expected: 1,
+            actual: 2
+        })
+    );
+    let segment1 =
+        JournalSegment::from_records(1, vec![record(1, 1, ExternalInputKind::Command, 0)]).unwrap();
+    assert!(
+        ReplayLog::from_sealed_segments(SegmentLimits::default(), vec![segment0, segment1]).is_ok()
+    );
+}
+
+#[test]
 fn rejects_non_monotonic_sequences_and_regressed_ticks() {
     let mut log = ReplayLog::with_default_limits();
     log.append(record(5, 10, ExternalInputKind::Command, 1))

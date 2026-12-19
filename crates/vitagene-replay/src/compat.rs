@@ -35,6 +35,31 @@ impl DeterminismProfile {
     pub const fn is_bit_exact(self) -> bool {
         !matches!(self, DeterminismProfile::SnapshotOnly)
     }
+
+    /// Parses a profile name from persisted metadata.
+    ///
+    /// Accepts the canonical snake_case names plus the legacy checkpoint
+    /// profile string `cpu-reference-q16.16` and hyphenated aliases.
+    pub fn parse(value: &str) -> Result<Self, ReplayError> {
+        match value {
+            "reference_cpu" | "cpu-reference-q16.16" | "reference-cpu" => {
+                Ok(DeterminismProfile::ReferenceCpu)
+            }
+            "verified_parallel" | "verified-parallel" => Ok(DeterminismProfile::VerifiedParallel),
+            "snapshot_only" | "snapshot-only" => Ok(DeterminismProfile::SnapshotOnly),
+            other => Err(ReplayError::UnknownDeterminismProfile {
+                value: other.to_owned(),
+            }),
+        }
+    }
+}
+
+impl std::str::FromStr for DeterminismProfile {
+    type Err = ReplayError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
 }
 
 impl fmt::Display for DeterminismProfile {

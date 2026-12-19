@@ -591,7 +591,7 @@ fn positional_view(divergence: FirstDivergence) -> PositionalFirstDivergence {
     }
 }
 
-fn hash_hex(hash: &[u8; 32]) -> String {
+pub(crate) fn hash_hex(hash: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for byte in hash {

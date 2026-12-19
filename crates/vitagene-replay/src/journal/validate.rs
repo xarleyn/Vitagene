@@ -8,13 +8,20 @@ pub(super) fn validate_sequence(
     last_tick: Option<Tick>,
     record: &InputRecord,
 ) -> Result<(Option<u64>, Option<Tick>), ReplayError> {
-    if let Some(previous) = last_seq
-        && record.seq <= previous
-    {
-        return Err(ReplayError::NonMonotonicSeq {
-            previous,
-            next: record.seq,
-        });
+    if let Some(previous) = last_seq {
+        if record.seq <= previous {
+            return Err(ReplayError::NonMonotonicSeq {
+                previous,
+                next: record.seq,
+            });
+        }
+        let expected = previous.saturating_add(1);
+        if record.seq != expected {
+            return Err(ReplayError::SequenceGap {
+                expected,
+                actual: record.seq,
+            });
+        }
     }
     if let Some(previous) = last_tick
         && record.tick < previous

@@ -78,6 +78,7 @@ pub(crate) enum InterventionError {
         energy_residual_raw: i64,
     },
     Replay(String),
+    ReplayPayload(String),
     Overflow(&'static str),
 }
 
@@ -453,7 +454,7 @@ fn chunk_rect(
     })
 }
 
-fn encode_journal_payload(
+pub(crate) fn encode_journal_payload(
     external_delta: ExternalConservationDeltaV1,
     kind: &InterventionKindV1,
 ) -> Result<Vec<u8>, InterventionError> {
@@ -543,13 +544,56 @@ impl Simulation {
         &mut self,
         kind: &InterventionKindV1,
     ) -> Result<AppliedIntervention, InterventionError> {
+        self.apply_intervention_with_mode(kind, None)
+    }
+
+    /// Replays an already-journaled intervention without appending a duplicate
+    /// journal record. The stored external delta must match the canonical plan;
+    /// validation happens before any world mutation.
+    pub(crate) fn apply_intervention_for_replay(
+        &mut self,
+        kind: &InterventionKindV1,
+        expected_delta: ExternalConservationDeltaV1,
+    ) -> Result<AppliedIntervention, InterventionError> {
+        self.apply_intervention_with_mode(kind, Some(expected_delta))
+    }
+
+    fn apply_intervention_with_mode(
+        &mut self,
+        kind: &InterventionKindV1,
+        replay_delta: Option<ExternalConservationDeltaV1>,
+    ) -> Result<AppliedIntervention, InterventionError> {
         match kind {
-            InterventionKindV1::InjectGenome(params) => self.apply_inject_genome(params, kind),
+            InterventionKindV1::InjectGenome(params) => {
+                self.apply_inject_genome(params, kind, replay_delta)
+            }
             InterventionKindV1::ReplaceGenomeResetVm(params) => {
-                self.apply_replace_genome(params, kind)
+                self.apply_replace_genome(params, kind, replay_delta)
             }
             InterventionKindV1::EditEnvironment(params) => {
-                self.apply_edit_environment(params, kind)
+                self.apply_edit_environment(params, kind, replay_delta)
+            }
+        }
+    }
+
+    fn check_replay_delta(
+        replay_delta: Option<ExternalConservationDeltaV1>,
+        actual: ExternalConservationDeltaV1,
+        label: &'static str,
+    ) -> Result<bool, InterventionError> {
+        match replay_delta {
+            None => Ok(true),
+            Some(expected) => {
+                if expected != actual {
+                    return Err(InterventionError::ReplayPayload(format!(
+                        "{label} journal external delta mismatch: stored matter={} energy={}, canonical matter={} energy={}",
+                        expected.matter_raw,
+                        expected.energy_raw,
+                        actual.matter_raw,
+                        actual.energy_raw
+                    )));
+                }
+                Ok(false)
             }
         }
     }
@@ -558,10 +602,13 @@ impl Simulation {
         &mut self,
         params: &InjectGenomeProposalV1,
         kind: &InterventionKindV1,
+        replay_delta: Option<ExternalConservationDeltaV1>,
     ) -> Result<AppliedIntervention, InterventionError> {
         let plan = plan_inject(self, params)?;
         let external_delta = ExternalConservationDeltaV1::new(plan.matter_raw, plan.energy_raw);
-        append_journal(self, external_delta, kind)?;
+        if Self::check_replay_delta(replay_delta, external_delta, "inject")? {
+            append_journal(self, external_delta, kind)?;
+        }
 
         let genome_id = self
             .genomes
@@ -644,10 +691,13 @@ impl Simulation {
         &mut self,
         params: &ReplaceGenomeResetVmProposalV1,
         kind: &InterventionKindV1,
+        replay_delta: Option<ExternalConservationDeltaV1>,
     ) -> Result<AppliedIntervention, InterventionError> {
         let (replacement, cell_id) = plan_replace(self, params)?;
         let external_delta = ExternalConservationDeltaV1::new(0, 0);
-        append_journal(self, external_delta, kind)?;
+        if Self::check_replay_delta(replay_delta, external_delta, "replace_genome")? {
+            append_journal(self, external_delta, kind)?;
+        }
         let previous_genome_id = self
             .cells
             .get(cell_id)
@@ -708,10 +758,13 @@ impl Simulation {
         &mut self,
         params: &EditEnvironmentProposalV1,
         kind: &InterventionKindV1,
+        replay_delta: Option<ExternalConservationDeltaV1>,
     ) -> Result<AppliedIntervention, InterventionError> {
         let plan = plan_edit_environment(self, params)?;
         let external_delta = params.declared_external_delta;
-        append_journal(self, external_delta, kind)?;
+        if Self::check_replay_delta(replay_delta, external_delta, "edit_environment")? {
+            append_journal(self, external_delta, kind)?;
+        }
         let weighted_before = self.weighted_matter_sum;
         let weighted_after = weighted_before
             .checked_add(plan.weighted_delta)

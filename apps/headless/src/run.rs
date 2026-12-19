@@ -444,7 +444,15 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
 
     // Canonical replay journal JSONL export.
     if let Some(path) = args.replay_out.as_deref() {
-        let jsonl = export_replay_jsonl(sim.replay_log())
+        let mut log = sim.replay_log().clone();
+        let compatibility = vitagene_scheduler::runtime_replay_compatibility(
+            crate::replay::engine_build_id(),
+            sim.config(),
+            crate::HEADLESS_WORLD_ID,
+        )
+        .map_err(|error| format!("failed to derive replay compatibility: {error}"))?;
+        log.set_compatibility(Some(compatibility));
+        let jsonl = export_replay_jsonl(&log)
             .map_err(|error| format!("failed to export replay JSONL: {error}"))?;
         std::fs::write(path, jsonl.as_bytes())
             .map_err(|error| format!("failed to write replay JSONL `{path}`: {error}"))?;
@@ -539,6 +547,16 @@ pub(crate) fn run(args: CliArgs) -> Result<(), String> {
     }
     if args.verify_report.is_some() {
         return Err("--verify-report requires --verify-artifacts or --verify-bundle".to_owned());
+    }
+    if args.replay_journal.is_some()
+        || args.checkpoint_in.is_some()
+        || args.json_out.is_some()
+        || args.hash_checks_out.is_some()
+    {
+        return Err(
+            "--journal/--checkpoint/--json-out/--hash-checks-out require the `replay` subcommand"
+                .to_owned(),
+        );
     }
     if args.compare_hash_files.is_some() {
         if args.bench

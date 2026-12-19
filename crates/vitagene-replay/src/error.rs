@@ -13,6 +13,20 @@ pub enum ReplayError {
         /// Rejected sequence number.
         next: u64,
     },
+    /// Sequence numbers must be consecutive; a record is missing.
+    #[error("sequence gap: expected {expected}, got {actual}")]
+    SequenceGap {
+        /// Expected next sequence number (`previous + 1`).
+        expected: u64,
+        /// Rejected sequence number.
+        actual: u64,
+    },
+    /// A determinism profile string is not recognized.
+    #[error("unknown determinism profile `{value}`")]
+    UnknownDeterminismProfile {
+        /// Raw profile string.
+        value: String,
+    },
     /// Ticks must be non-decreasing.
     #[error("tick {next} regressed below previous tick {previous}")]
     TickRegressed {

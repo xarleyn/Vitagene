@@ -43,6 +43,10 @@ pub(crate) struct CliArgs {
     pub(crate) lod_cell: Option<u64>,
     pub(crate) hash_every: Option<u64>,
     pub(crate) hash_checks: Option<String>,
+    pub(crate) hash_checks_out: Option<String>,
+    pub(crate) replay_journal: Option<String>,
+    pub(crate) checkpoint_in: Option<String>,
+    pub(crate) json_out: Option<String>,
     pub(crate) compare_hash_files: Option<(String, String)>,
     pub(crate) compare_hash_format: Option<CompareHashFormat>,
     pub(crate) metrics_out: Option<String>,
@@ -152,6 +156,18 @@ where
             "--hash-checks" => {
                 args.hash_checks = Some(parse_value(&mut iter, "--hash-checks")?);
             }
+            "--hash-checks-out" => {
+                args.hash_checks_out = Some(parse_value(&mut iter, "--hash-checks-out")?);
+            }
+            "--journal" => {
+                args.replay_journal = Some(parse_value(&mut iter, "--journal")?);
+            }
+            "--checkpoint" => {
+                args.checkpoint_in = Some(parse_value(&mut iter, "--checkpoint")?);
+            }
+            "--json-out" => {
+                args.json_out = Some(parse_value(&mut iter, "--json-out")?);
+            }
             "--compare-hash-files" => {
                 let expected = parse_value(&mut iter, "--compare-hash-files")?;
                 let actual = iter
@@ -237,6 +253,7 @@ OPTIONS:\n\
   --lod-limit <u32>       L2 cells page limit 1..=4096 (default 256)\n\
   --lod-cell <u64>        target cell id for L3 cell_detail (default lowest live)\n\
   --hash-checks <path>    write periodic state-hash checks JSON for the run\n\
+  --hash-checks-out <path> write actual hash checks from `replay` command\n\
   --hash-every <ticks>    hash-check interval in ticks (default 1000; needs --hash-checks)\n\
   --compare-hash-files <a.json> <b.json>\n\
                           compare two hash-check files and print a report\n\
@@ -260,11 +277,44 @@ OPTIONS:\n\
   --help, -h              show this help\n\
   --version, -V           print version, commit and build info\n\
 \n\
+REPLAY RUNNER COMMAND (run `vitagene-headless replay --help`):\n\
+  replay                  replay/verify external journal from genesis or checkpoint\n\
+\n\
 MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
   worlds, checkpoints, verify, fsck, gc, retention, backup, restore,\n\
   quota, research, pin, tag, export, import, migrate\n\
 \n\
 Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+pub(crate) fn print_replay_help() {
+    println!(
+        "vitagene-headless replay {} — replay/verify external journal\n\
+\n\
+USAGE:\n\
+  vitagene-headless replay --journal <path> [OPTIONS]\n\
+  vitagene-headless replay --checkpoint <repo[#id]> [--journal <path>] [OPTIONS]\n\
+\n\
+OPTIONS:\n\
+  --journal <path>        canonical replay journal JSONL to apply/verify\n\
+  --checkpoint <repo[#id]> load a v2 checkpoint from a repository (head by default)\n\
+  --ticks <u64>           absolute end tick to replay to (default: last expected\n\
+                          check / journal record tick)\n\
+  --hash-checks <path>    expected hash-check file to compare (existing file), or\n\
+                          output path for actual checks when the path is absent\n\
+  --hash-checks-out <path> write actual replay hash checks JSON\n\
+  --hash-every <ticks>    replay hash-check interval (default: expected interval\n\
+                          or 1000)\n\
+  --json-out <path|->     write deterministic replay report JSON to path/stdout\n\
+  --checkpoint-out <dir>  commit the replayed state as a v2 checkpoint\n\
+  --seed/--cells/--width/--height/--max-cells/--genome/--scenario/--assets-dir\n\
+                          genesis simulation inputs (with --journal, no checkpoint)\n\
+  --help, -h              show this help\n\
+\n\
+Exit code 0 only when replay completed compatibly; nonzero on typed errors,\n\
+incompatible/snapshot-only metadata, or hash-check mismatches.",
         env!("CARGO_PKG_VERSION")
     );
 }

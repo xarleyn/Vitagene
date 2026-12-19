@@ -11,7 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::compat::{DeterminismProfile, ReplayCompatibility};
 use crate::error::ReplayError;
+use crate::hash_report::{hash_hex, parse_hash_hex};
 use crate::input::{ExternalInputKind, InputRecord, Phase};
 use crate::journal::{JournalSegment, ReplayLog, ReplayLogSnapshot, SegmentLimits};
 use vitagene_core::Tick;
@@ -47,6 +49,43 @@ struct JsonlHeader {
     sealed_segments: u64,
     active_records: u64,
     total_records: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compatibility: Option<JsonlCompatibility>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct JsonlCompatibility {
+    engine_build_id: String,
+    ruleset_hash: String,
+    isa_version: u32,
+    determinism_profile: String,
+}
+
+impl JsonlCompatibility {
+    fn from_compatibility(value: &ReplayCompatibility) -> Self {
+        Self {
+            engine_build_id: value.engine_build_id.clone(),
+            ruleset_hash: hash_hex(&value.ruleset_hash),
+            isa_version: value.isa_version,
+            determinism_profile: value.determinism_profile.as_str().to_owned(),
+        }
+    }
+
+    fn to_compatibility(&self) -> Result<ReplayCompatibility, ReplayJsonlError> {
+        let ruleset_hash = parse_hash_hex(&self.ruleset_hash).map_err(|reason| {
+            ReplayJsonlError::Invalid(format!(
+                "header compatibility ruleset_hash is invalid: {reason}"
+            ))
+        })?;
+        let determinism_profile = DeterminismProfile::parse(&self.determinism_profile)
+            .map_err(|error| ReplayJsonlError::Invalid(error.to_string()))?;
+        Ok(ReplayCompatibility {
+            engine_build_id: self.engine_build_id.clone(),
+            ruleset_hash,
+            isa_version: self.isa_version,
+            determinism_profile,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -173,6 +212,9 @@ pub fn export_replay_jsonl(log: &ReplayLog) -> Result<String, ReplayJsonlError> 
         sealed_segments: metadata.sealed_segment_count,
         active_records: metadata.active_record_count,
         total_records: metadata.total_records,
+        compatibility: log
+            .compatibility()
+            .map(JsonlCompatibility::from_compatibility),
     };
     out.push_str(&serde_json::to_string(&header)?);
     out.push('\n');
@@ -334,7 +376,14 @@ pub fn import_replay_jsonl(text: &str) -> Result<ReplayLog, ReplayJsonlError> {
         active_records: active,
         cursor: header.cursor,
     };
-    Ok(ReplayLog::restore(&snapshot)?)
+    let mut log = ReplayLog::restore(&snapshot)?;
+    let compatibility = header
+        .compatibility
+        .as_ref()
+        .map(JsonlCompatibility::to_compatibility)
+        .transpose()?;
+    log.set_compatibility(compatibility);
+    Ok(log)
 }
 
 #[cfg(test)]

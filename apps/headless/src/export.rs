@@ -88,7 +88,7 @@ pub(crate) fn commit_checkpoint(sim: &Simulation, dir: &str) -> Result<Checkpoin
             ));
         }
     };
-    let engine_build = format!("vitagene-headless/{}", env!("CARGO_PKG_VERSION"));
+    let engine_build = crate::replay::engine_build_id();
     let request = CommitRequest::manual(HEADLESS_BRANCH_ID, expected_head, engine_build)
         .with_branch_name("headless")
         .with_pinned(true)

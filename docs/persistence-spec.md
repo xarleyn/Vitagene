@@ -542,6 +542,7 @@ vitagene-headless tag --world W --checkpoint ID [--add T]... [--remove T]... [--
 vitagene-headless export --world W --checkpoint ID... --output FILE.vgs [--container v1|v2]
 vitagene-headless import FILE.vgs --world W [--collision fail|skip] [--head never|fill|replace] [--created-at N]
 vitagene-headless migrate --world W --checkpoint ID --target-branch HEX [--dry-run] [--pinned] [--tag] [--created-at N]
+vitagene-headless replay --journal FILE [--checkpoint REPO[#ID]] [--ticks N] [--hash-checks FILE] [--hash-checks-out FILE] [--hash-every N] [--json-out FILE] [--checkpoint-out DIR]
 ```
 
 - `verify --full` декодирует все секции v1/v2, проверяет canonical re-encode,
@@ -573,6 +574,47 @@ LCA/divergence вычисляется по parent links, затем по fork me
 None`. Смешанный diff v1/v2 отклоняется typed-ошибкой `InvalidRequest`;
 отсутствующие/повреждённые/припруненные checkpoint-ы дают существующие
 typed-ошибки; репозиторий и `state_hash` не мутируются.
+
+### Replay runner/player (VIT-102)
+
+`vitagene-replay` экспортирует `ReplayReport` (`vitagene.replay-report` v1,
+переиспользует `FirstMismatchingCheck`, интервал
+`[prior_matching_tick, mismatch_tick]` и `HONESTY_CAVEAT`) и закрывает разрывы
+`seq` (`ReplayError::SequenceGap`: последовательность должна быть непрерывной,
+`0 -> 2` отклоняется; пропуск индекса сегмента — `InvalidSegmentOrder`).
+`ReplayLog` хранит необязательные `ReplayCompatibility`-метаданные, которые
+добавляются в заголовок canonical JSONL аддитивно (`compatibility`); старые
+JSONL без поля читаются, layout v1/v2 сохранений не меняется.
+
+`vitagene-scheduler::run_replay` (и `apply_replay_input`) — runner/player:
+- проверяет `ReplayCompatibility` (engine_build_id, ruleset_hash, isa_version,
+  determinism_profile): `Incompatible`/`SnapshotOnly` возвращаются typed
+  ошибкой до первого шага;
+- выравнивает внешний журнал с журналом симуляции/checkpoint: полный журнал
+  обязан совпасть с применённым префиксом, суффикс может начинаться с
+  `last_seq + 1`, позиция курсора ведётся через `ReplayLog::next_record`;
+- декодирует канонические внешние входы (`ScenarioChange` genesis и
+  `VGV2INT1`-интервенции `GenomeInject`/`EnvironmentEdit`) и применяет их по
+  тику/фазе до шага/проверки; неизвестный kind, повреждённый/неканонический
+  payload, разрыв или неверный порядок — typed ошибки без мутации мира
+  (preflight + откат по снимку при ошибке после шагов);
+- снимает периодические `state_hash` с шагом `HashCheckCadence`, сравнивает с
+  ожидаемым файлом/последовательностью и останавливается на первом
+  расхождении; при mid-checkpoint replay ожидаемые проверки до стартового тика
+  считаются согласованным префиксом (`ignored_prefix_check_count`), проверка на
+  стартовом тике включается;
+- применённые записи дописываются в журнал симуляции, поэтому
+  checkpoint -> replay N -> checkpoint -> продолжение совпадает с непрерывным
+  прогоном и даёт те же hash-check.
+
+CLI `vitagene-headless replay` поддерживает genesis-replay по JSONL (`--journal`)
+и продолжение из v2 checkpoint-репозитория (`--checkpoint REPO[#ID]`, по
+умолчанию head ветки headless), пишет детерминированный JSON-отчёт
+(`--json-out`), фактические hash-check (`--hash-checks-out`; существующий файл
+в `--hash-checks` трактуется как ожидаемый, отсутствующий — как выходной), и
+новый checkpoint (`--checkpoint-out`). Exit code `0` только при
+`status=compatible`; несовпадение/ошибка печатают отчёт с
+`first_mismatching_check=null` для typed-ошибок и возвращают ненулевой код.
 
 Зависимости (подобрать совместимые версии в workspace, без непроверенных пинов):
 `zstd`, `blake3`, `rusqlite` (bundled при необходимости), `thiserror`, `tempfile`;

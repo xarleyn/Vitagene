@@ -101,6 +101,24 @@ fn compatibility_match_mismatch_and_snapshot_only() {
     );
     assert!(!DeterminismProfile::SnapshotOnly.is_bit_exact());
     assert!(DeterminismProfile::VerifiedParallel.is_bit_exact());
+
+    // Persisted legacy profile string and aliases parse; unknown values fail.
+    assert_eq!(
+        DeterminismProfile::parse("cpu-reference-q16.16").unwrap(),
+        DeterminismProfile::ReferenceCpu
+    );
+    assert_eq!(
+        DeterminismProfile::parse("verified-parallel").unwrap(),
+        DeterminismProfile::VerifiedParallel
+    );
+    assert_eq!(
+        DeterminismProfile::parse("snapshot_only").unwrap(),
+        DeterminismProfile::SnapshotOnly
+    );
+    assert!(matches!(
+        DeterminismProfile::parse("mystery"),
+        Err(ReplayError::UnknownDeterminismProfile { .. })
+    ));
 }
 
 #[test]

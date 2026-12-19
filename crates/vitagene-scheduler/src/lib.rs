@@ -47,6 +47,7 @@ mod hash;
 pub mod host;
 mod intervention;
 pub mod lod;
+mod replay;
 mod runtime;
 mod sim;
 pub mod snapshot_v2;
@@ -64,6 +65,9 @@ mod mechanics_tests;
 #[cfg(test)]
 #[path = "../tests/unit/mutation_v2_tests.rs"]
 mod mutation_v2_tests;
+#[cfg(test)]
+#[path = "../tests/unit/replay_tests.rs"]
+mod replay_tests;
 #[cfg(test)]
 #[path = "../tests/unit/signaling_tests.rs"]
 mod signaling_tests;
@@ -138,6 +142,12 @@ pub use host::{
     QUOTA_SCOPE_ACTOR_PREFIX, QUOTA_UNIT_REQUEST_COUNT, SimHost, TrustedUiContext,
     default_genesis_simulation, desktop_living_simulation, spawn_desktop_living,
     spawn_desktop_living_with_repository,
+};
+pub use replay::{
+    ReplayCompatibilityCheck, ReplayEngineError, ReplayRunOptions, ReplayRunOutcome,
+    apply_replay_input, compatibility_from_manifest, compatibility_from_snapshot,
+    ruleset_hash_for_config, run_replay, runtime_replay_compatibility,
+    validate_replay_compatibility,
 };
 pub use runtime::ExecutionRuntime;
 pub use sim::{

@@ -15,6 +15,7 @@ mod hash_report;
 mod input;
 mod journal;
 mod jsonl;
+mod report;
 
 pub use compat::{
     CompatibilityField, CompatibilityMismatch, CompatibilityReport,
@@ -39,4 +40,8 @@ pub use journal::{
 pub use jsonl::{
     REPLAY_JSONL_SCHEMA, REPLAY_JSONL_SCHEMA_VERSION, ReplayJsonlError, export_replay_jsonl,
     import_replay_jsonl,
+};
+pub use report::{
+    CompatibilityMismatchJson, CompatibilityReportJson, REPLAY_REPORT_SCHEMA,
+    REPLAY_REPORT_SCHEMA_VERSION, ReplayReport, ReplayReportContext, ReplayReportError,
 };

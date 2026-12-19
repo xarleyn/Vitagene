@@ -304,6 +304,9 @@ fn map_intervention_to_v2(error: &InterventionError) -> SimV2ErrorV1 {
         InterventionError::Replay(detail) => {
             v2_core(SimErrorCode::PersistenceFailure, false, detail.clone())
         }
+        InterventionError::ReplayPayload(detail) => {
+            v2_core(SimErrorCode::InvalidPayload, false, detail.clone())
+        }
         InterventionError::Overflow(field) => v2_core(
             SimErrorCode::InvalidArgument,
             false,
