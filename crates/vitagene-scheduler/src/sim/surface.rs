@@ -48,6 +48,7 @@ impl Simulation {
             self.tick,
             self.config.ruleset,
             self.config.mechanics.surface_sensor_radius,
+            self.config.mechanics.kin_relatedness_threshold_q16,
             Some(&table),
             self.transmission_receive_input(id),
         ))

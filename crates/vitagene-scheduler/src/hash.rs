@@ -693,6 +693,12 @@ impl Simulation {
                 h.update(&markers.identity_hash());
             }
         }
+        // Additive kin-recognition threshold extension: omitted at the legacy
+        // default so existing canonical state hashes stay byte-identical.
+        if !crate::config::kin_config_is_default(cfg) {
+            put_u8(&mut h, 0x4b);
+            put_i32(&mut h, cfg.mechanics.kin_relatedness_threshold_q16);
+        }
         // Additive transmission configuration hashes only when non-default so
         // legacy/default streams stay byte-identical.
         let transmission = &cfg.transmission;

@@ -844,6 +844,9 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             surface_compatibility_enabled: false,
             attach_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
             exchange_min_surface_similarity_raw: crate::config::DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+            // Snapshot v2 has no additive kin threshold field yet; restoring a
+            // non-default threshold requires a protocol additive extension.
+            kin_relatedness_threshold_q16: crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
         },
         offspring: vitagene_evolution::OffspringConfig {
             mutation_enabled: dto.offspring.mutation_enabled,

@@ -659,6 +659,9 @@ pub const DEFAULT_SURFACE_SENSOR_RADIUS_RAW: i32 = 6 * 65_536;
 /// Default minimum surface-marker Jaccard similarity for compatible contact
 /// (`0.5` Q16.16).
 pub const DEFAULT_SURFACE_MIN_SIMILARITY_RAW: i32 = 32_768;
+/// Default surface-marker relatedness threshold separating kin (`r >=
+/// threshold`) from non-kin (`r < threshold`), `0.5` Q16.16.
+pub const DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16: i32 = 32_768;
 /// Default extra raw energy/heat cost of an obligate crossover conjugation
 /// (`1u`) charged on top of the `INTEGRATE` cost.
 pub const DEFAULT_CONJUGATION_CROSSOVER_COST_RAW: i32 = 256;
@@ -780,9 +783,12 @@ impl DifferentiationConfig {
 ///
 /// All costs are raw Q16.16 energy (`1u = 256 raw`); distances, forces and
 /// signal strengths are raw Q16.16 world units. Selector-based mechanics
-/// (`ATTACH`/`DETACH`/`TRANSFER`/`EXCHANGE`) resolve their Q16.16 selector as
-/// a non-negative integer rank (integer part) into the deterministic neighbor
-/// list within `partner_search_radius`, ordered by `(distance_sq, CellId)`.
+/// (`DIGEST`/`PUNCTURE`/`ATTACH`/`DETACH`/`TRANSFER`/`EXCHANGE`) resolve their
+/// Q16.16 selector as `rank = selector >> 16` (upper 16 bits) plus `flags =
+/// selector & 0xFFFF` (lower 16 bits). Flags bits `[2:0]` select the candidate
+/// mode (`0` any, `1` kin-only, `2` non-kin-only, `3` closest kin, `4` most
+/// different); bits `[15:3]` must be zero. Candidates are ordered by
+/// `(distance_sq, CellId)` within `partner_search_radius`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MechanicsConfig {
     /// Base energy cost of `MOVE` per intent.
@@ -823,6 +829,9 @@ pub struct MechanicsConfig {
     pub attach_min_surface_similarity_raw: i32,
     /// Minimum Jaccard marker similarity required for `EXCHANGE` (Q16.16).
     pub exchange_min_surface_similarity_raw: i32,
+    /// Relatedness threshold (`r >= threshold` means kin) for kin scan
+    /// channels and partner-selector flags (Q16.16 in `[0, 1]`).
+    pub kin_relatedness_threshold_q16: i32,
 }
 
 impl Default for MechanicsConfig {
@@ -847,6 +856,7 @@ impl Default for MechanicsConfig {
             surface_compatibility_enabled: false,
             attach_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
             exchange_min_surface_similarity_raw: DEFAULT_SURFACE_MIN_SIMILARITY_RAW,
+            kin_relatedness_threshold_q16: DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
         }
     }
 }
@@ -904,6 +914,11 @@ impl MechanicsConfig {
         {
             return Err(SimConfigError::InvalidMechanics(
                 "surface similarity thresholds must be within Q16.16 [0, 1]",
+            ));
+        }
+        if !(0..=LIGHT_FULL_RAW).contains(&self.kin_relatedness_threshold_q16) {
+            return Err(SimConfigError::InvalidMechanics(
+                "kin_relatedness_threshold_q16 must be within Q16.16 [0, 1]",
             ));
         }
         Ok(())
@@ -1254,6 +1269,12 @@ pub(crate) fn surface_config_is_default(config: &SimConfig) -> bool {
         && mech.exchange_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
         && combat.puncture_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
         && combat.digest_min_surface_similarity_raw == DEFAULT_SURFACE_MIN_SIMILARITY_RAW
+}
+/// True when the additive kin-recognition threshold equals its legacy default.
+/// Default worlds omit the kin hash extension so canonical bytes stay
+/// unchanged.
+pub(crate) fn kin_config_is_default(config: &SimConfig) -> bool {
+    config.mechanics.kin_relatedness_threshold_q16 == DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16
 }
 impl SimConfig {
     /// Returns the effective morphogenesis configuration with its embedded

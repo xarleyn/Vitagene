@@ -210,6 +210,7 @@ struct VmChunkOutput {
 /// slices; no shared mutable state or RNG is touched.
 struct SurfaceSenseContext<'a> {
     sensor_radius: Fx,
+    kin_relatedness_threshold_q16: i32,
     markers: &'a BTreeMap<CellId, SurfaceMarkers>,
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
@@ -255,6 +256,7 @@ fn run_vm_chunk_tasks(
                 tick,
                 ruleset,
                 surface.sensor_radius,
+                surface.kin_relatedness_threshold_q16,
                 Some(surface.markers),
                 transmission_receive,
             );
@@ -383,8 +385,12 @@ pub fn cell_mass(cell: &Cell, config: &PhysicsConfig) -> Fx {
 /// `sample(pos + cell_size) - sample(pos - cell_size)` in raw Q16.16.
 /// `ScanChannel::Neighbors`, `Food`, `Danger`, `Signal` are filled from the
 /// same local observations. `ScanChannel::Kin`, `NearestDist` and `NearestDir`
-/// use the spatial index within the configured surface sensor radius; absent
-/// neighbors read zero. Every `RECEIVE` slot
+/// and the additive kin channels (`KinMax`, `KinCount`, `KinNearestDist`,
+/// `KinNearestDir`, `NonKinNearestDist`, `NonKinNearestDir`, `KinAvg`,
+/// `KinStrangerMin`) use the spatial index within the configured surface
+/// sensor radius in one local pass; absent neighbors read zero except
+/// `KinStrangerMin` which reads `1.0` (`65_536`) when no neighbor is present.
+/// Legacy rulesets leave all surface/kin scan slots at zero. Every `RECEIVE` slot
 /// (`0..16`) is resolved through `world.signaling().receive_target(slot)` to a
 /// configured receptor's signal species and carries that species' local
 /// bilinear sample (unmapped slots read zero; the default legacy configuration
@@ -405,10 +411,28 @@ pub(crate) fn sense_inputs_for(
         tick,
         ruleset,
         Fx::from_raw(crate::config::DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
+        crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
         None,
         None,
     )
 }
+
+fn scan_heading_toward(world: &World, from: Vec2, to: Vec2) -> i32 {
+    let delta = world.min_image_delta(from, to);
+    let mut best = i64::MIN;
+    let mut heading = 0;
+    let directions = vitagene_morphogenesis::DIVISION_DIRECTIONS;
+    for (index, dir) in directions.iter().enumerate() {
+        let score = i64::from(delta.x.raw()) * i64::from(dir.x.raw())
+            + i64::from(delta.y.raw()) * i64::from(dir.y.raw());
+        if score > best {
+            best = score;
+            heading = index as i32 * HEADING_FULL_TURN_RAW / directions.len() as i32;
+        }
+    }
+    heading
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sense_inputs_for_context(
     world: &World,
@@ -416,6 +440,7 @@ pub(crate) fn sense_inputs_for_context(
     tick: Tick,
     ruleset: crate::Ruleset,
     sensor_radius: Fx,
+    kin_relatedness_threshold_q16: i32,
     surface_markers: Option<&BTreeMap<CellId, SurfaceMarkers>>,
     transmission_receive: Option<(u8, i32)>,
 ) -> SenseInputs {
@@ -461,39 +486,83 @@ pub(crate) fn sense_inputs_for_context(
         let search = sensor_radius;
         let nearby_sq = i128::from(query_radius.raw()).pow(2);
         let search_sq = i128::from(search.raw()).pow(2);
-        let mut nearest = None;
+        let own_markers = surface_markers.and_then(|table| table.get(&cell.id));
+        let mut nearest: Option<(i128, CellId, i32)> = None;
+        let mut nearest_kin: Option<(i128, CellId)> = None;
+        let mut nearest_nonkin: Option<(i128, CellId)> = None;
+        let mut kin_count = 0usize;
+        let mut kin_max = 0i32;
+        let mut kin_min: Option<i32> = None;
+        let mut kin_sum = 0i64;
+        let mut kin_neighbors = 0usize;
         let mut count = 0usize;
         world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
             count += usize::from(sq <= nearby_sq);
-            if sq <= search_sq && nearest.is_none_or(|key| (sq, id) < key) {
-                nearest = Some((sq, id));
+            if sq <= search_sq {
+                let related_q16 = match (
+                    own_markers,
+                    surface_markers.and_then(|table| table.get(&id)),
+                ) {
+                    (Some(own), Some(other)) => own.similarity_q16(other),
+                    _ => 0,
+                };
+                if nearest.is_none_or(|(nsq, nid, _)| (sq, id) < (nsq, nid)) {
+                    nearest = Some((sq, id, related_q16));
+                }
+                kin_neighbors += 1;
+                kin_sum += i64::from(related_q16);
+                kin_max = kin_max.max(related_q16);
+                kin_min = Some(kin_min.map_or(related_q16, |min| min.min(related_q16)));
+                if related_q16 >= kin_relatedness_threshold_q16 {
+                    kin_count += 1;
+                    if nearest_kin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
+                        nearest_kin = Some((sq, id));
+                    }
+                } else if nearest_nonkin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
+                    nearest_nonkin = Some((sq, id));
+                }
             }
             false
         });
-        if let Some((sq, id)) = nearest
+        if let Some((sq, id, related_q16)) = nearest
             && let Some(other) = world.cell_position(id)
         {
-            let delta = world.min_image_delta(pos, other);
-            let mut best = i64::MIN;
-            let mut heading = 0;
-            let directions = vitagene_morphogenesis::DIVISION_DIRECTIONS;
-            for (index, dir) in directions.iter().enumerate() {
-                let score = i64::from(delta.x.raw()) * i64::from(dir.x.raw())
-                    + i64::from(delta.y.raw()) * i64::from(dir.y.raw());
-                if score > best {
-                    best = score;
-                    heading = index as i32 * HEADING_FULL_TURN_RAW / directions.len() as i32;
-                }
-            }
             inputs.set_scan(ScanChannel::NearestDist, sq.isqrt() as i32);
-            inputs.set_scan(ScanChannel::NearestDir, heading);
-            if let Some(table) = surface_markers
-                && let (Some(own), Some(other)) = (table.get(&cell.id), table.get(&id))
-            {
-                kin_q16 = own.similarity_q16(other);
-                inputs.set_scan(ScanChannel::Kin, kin_q16);
-            }
+            inputs.set_scan(
+                ScanChannel::NearestDir,
+                scan_heading_toward(world, pos, other),
+            );
+            kin_q16 = related_q16;
+            inputs.set_scan(ScanChannel::Kin, kin_q16);
         }
+        if let Some((sq, id)) = nearest_kin
+            && let Some(other) = world.cell_position(id)
+        {
+            inputs.set_scan(ScanChannel::KinNearestDist, sq.isqrt() as i32);
+            inputs.set_scan(
+                ScanChannel::KinNearestDir,
+                scan_heading_toward(world, pos, other),
+            );
+        }
+        if let Some((sq, id)) = nearest_nonkin
+            && let Some(other) = world.cell_position(id)
+        {
+            inputs.set_scan(ScanChannel::NonKinNearestDist, sq.isqrt() as i32);
+            inputs.set_scan(
+                ScanChannel::NonKinNearestDir,
+                scan_heading_toward(world, pos, other),
+            );
+        }
+        inputs.set_scan(ScanChannel::KinMax, kin_max);
+        let kin_count_q16 = (kin_count.min(32_767) as i64 * 65_536) as i32;
+        inputs.set_scan(ScanChannel::KinCount, kin_count_q16);
+        let kin_avg = if kin_neighbors == 0 {
+            0
+        } else {
+            (kin_sum / kin_neighbors as i64) as i32
+        };
+        inputs.set_scan(ScanChannel::KinAvg, kin_avg);
+        inputs.set_scan(ScanChannel::KinStrangerMin, kin_min.unwrap_or(Fx::ONE_RAW));
         count
     }
     .min(32_767);

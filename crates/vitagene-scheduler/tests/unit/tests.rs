@@ -1513,6 +1513,13 @@ fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
         let distance = (i64::from(delta.x.raw()).pow(2) + i64::from(delta.y.raw()).pow(2)).isqrt();
         reference.set_scan(vitagene_genome::ScanChannel::NearestDist, distance as i32);
         reference.set_scan(vitagene_genome::ScanChannel::NearestDir, 15 * 4096);
+        // No surface marker table is supplied, so every neighbor has r = 0 and
+        // is non-kin under the default threshold (VIT-156).
+        reference.set_scan(
+            vitagene_genome::ScanChannel::NonKinNearestDist,
+            distance as i32,
+        );
+        reference.set_scan(vitagene_genome::ScanChannel::NonKinNearestDir, 15 * 4096);
         assert_eq!(optimized, reference, "boundary={boundary:?}");
     }
 }

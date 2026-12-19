@@ -396,7 +396,7 @@ fn describe_operand(name: &str, opcode: Opcode) -> (String, String) {
     if name == "KIND" {
         return (
             "scan channel".to_string(),
-            "Scan kind name (`NEIGHBORS`, `KIN`, `NEAREST_DIST`, `NEAREST_DIR`, `SIGNAL`, `DANGER`, `FOOD`, `EMPTY`) or numeric id `0..15` (8..15 reserved).".to_string(),
+            "Scan kind name (`NEIGHBORS`, `KIN`, `NEAREST_DIST`, `NEAREST_DIR`, `SIGNAL`, `DANGER`, `FOOD`, `EMPTY`, `KIN_MAX`, `KIN_COUNT`, `KIN_NEAREST_DIST`, `KIN_NEAREST_DIR`, `NONKIN_NEAREST_DIST`, `NONKIN_NEAREST_DIR`, `KIN_AVG`, `KIN_STRANGER_MIN`) or numeric id `0..15`.".to_string(),
         );
     }
     if name == "slot" {

@@ -470,22 +470,30 @@ fn channel_numeric_hover(token: &Token, channel: Channel, raw: &str) -> HoverInf
 fn scan_channel_role(channel: ScanChannel) -> &'static str {
     match channel {
         ScanChannel::Neighbors => "number of neighbors returned by `SCAN`",
-        ScanChannel::Kin => "number/strength of kin neighbors",
+        ScanChannel::Kin => "similarity of the nearest local neighbor",
         ScanChannel::NearestDist => "distance to the nearest relevant object",
         ScanChannel::NearestDir => "direction to the nearest relevant object",
         ScanChannel::Signal => "signal strength in the scan result",
         ScanChannel::Danger => "danger level in the scan result",
         ScanChannel::Food => "food availability in the scan result",
         ScanChannel::Empty => "amount of empty space in the scan result",
+        ScanChannel::KinMax => "maximum neighbor relatedness within the sensor radius",
+        ScanChannel::KinCount => "number of related neighbors within the sensor radius",
+        ScanChannel::KinNearestDist => "distance to the nearest related neighbor",
+        ScanChannel::KinNearestDir => "direction to the nearest related neighbor",
+        ScanChannel::NonKinNearestDist => "distance to the nearest unrelated neighbor",
+        ScanChannel::NonKinNearestDir => "direction to the nearest unrelated neighbor",
+        ScanChannel::KinAvg => "average neighbor relatedness within the sensor radius",
+        ScanChannel::KinStrangerMin => "minimum neighbor relatedness (1.0 when alone)",
     }
 }
 
 fn scan_channel_hover(token: &Token, channel: ScanChannel) -> HoverInfo {
     let markdown = format!(
         "### Scan channel `{}`\n\n\
-- **Id:** {} (0..7 named; 8..15 reserved)\n\
+- **Id:** {} (0..15 named)\n\
 - **Role:** {}\n\
-- **Usage:** accepted by `SCAN KIND -> Rd`; numeric ids `0..7` are equivalent.\n",
+- **Usage:** accepted by `SCAN KIND -> Rd`; numeric ids `0..15` are equivalent.\n",
         channel.name(),
         channel.as_u8(),
         scan_channel_role(channel),
@@ -500,7 +508,7 @@ fn scan_numeric_hover(token: &Token, index: u8, raw: &str) -> HoverInfo {
     let markdown = if let Some(channel) = ScanChannel::from_u8(index) {
         format!(
             "### Scan channel `{}` (from numeric id `{raw}`)\n\n\
-- **Id:** {index} (0..7)\n\
+- **Id:** {index} (0..15)\n\
 - **Role:** {}\n\
 - **Canonical name:** `{}`\n",
             channel.name(),
@@ -509,9 +517,9 @@ fn scan_numeric_hover(token: &Token, index: u8, raw: &str) -> HoverInfo {
         )
     } else {
         format!(
-            "### Reserved scan slot `{index}` (from numeric id `{raw}`)\n\n\
-- **Id:** {index} (8..15 reserved for future scan kinds)\n\
-- **Behavior:** the VM returns the numeric scan slot `scan[{index}]` without a named meaning.\n",
+            "### Unknown scan slot `{index}` (from numeric id `{raw}`)\n\n\
+- **Id:** {index} (out of range 0..15)\n\
+- **Behavior:** no named scan kind; valid `SCAN` accepts 0..15 only.\n",
         )
     };
     HoverInfo {

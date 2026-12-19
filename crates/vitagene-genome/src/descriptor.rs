@@ -371,7 +371,7 @@ pub static OPCODE_DESCRIPTORS: [InstructionDescriptor; 45] = [
         Opcode::Scan,
         "SCAN KIND -> Rd",
         "rd, ra = scan kind 0..15; rb unused",
-        "Read scan result ra from SenseInputs::scan into rd (kinds 8..15 are reserved slots).",
+        "Read scan result ra from SenseInputs::scan into rd (named kinds 0..15; see ScanChannel).",
         FlagEffect::None,
         MemoryAccessKind::SenseInput,
         ControlFlowKind::None

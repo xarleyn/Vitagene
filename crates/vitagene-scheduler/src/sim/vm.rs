@@ -42,6 +42,7 @@ impl Simulation {
                 tick,
                 self.config.ruleset,
                 sensor_radius,
+                self.config.mechanics.kin_relatedness_threshold_q16,
                 Some(&surface_table),
                 transmission_receive,
             );
@@ -237,6 +238,7 @@ impl Simulation {
         let vm_config = &self.config.vm;
         let ruleset = self.config.ruleset;
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
+        let kin_relatedness_threshold_q16 = self.config.mechanics.kin_relatedness_threshold_q16;
         let surface_table = self.surface_marker_table();
         let surface_table_ref = &surface_table;
         let transmission_potentials = self.transmission_potentials();
@@ -259,6 +261,7 @@ impl Simulation {
                         tick,
                         SurfaceSenseContext {
                             sensor_radius,
+                            kin_relatedness_threshold_q16,
                             markers: surface_table_ref,
                             transmission_receive_slot,
                             transmission_potentials: transmission_potentials_ref,
@@ -409,6 +412,7 @@ impl Simulation {
                 tick,
                 self.config.ruleset,
                 sensor_radius,
+                self.config.mechanics.kin_relatedness_threshold_q16,
                 Some(&surface_table),
                 transmission_receive,
             );

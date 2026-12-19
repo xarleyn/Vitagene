@@ -59,7 +59,7 @@ raw, по умолчанию `default_opcode_cost_u(op)*256`, `opcode_cost_for`)
 | Пам | `INC` | 19 | `rd, ra` | `rd = sat(ra + 65536)` (`+1.0`) | — | — | 1 |
 | Пам | `DEC` | 20 | `rd, ra` | `rd = sat(ra - 65536)` (`-1.0`) | — | — | 1 |
 | Воспр | `SENSE` | 21 | `rd, ra=канал` | `rd = inputs.channels[ra]` | — | — | 2 |
-| Воспр | `SCAN` | 22 | `rd, ra=вид` | `rd = inputs.scan[ra]` (8..15 — резервные слоты) | — | — | 4 |
+| Воспр | `SCAN` | 22 | `rd, ra=вид` | `rd = inputs.scan[ra]` (виды `0..15`, см. §2.1) | — | — | 4 |
 | Воспр | `GRADIENT` | 23 | `rd, ra=канал` | `rd = inputs.gradients[ra]` | — | — | 3 |
 | Движ | `MOVE` | 24 | `ra=heading, rb=distance` | намерение `Move { heading, distance }` | — | — | 2 |
 | Движ | `ROTATE` | 25 | `ra=delta` | намерение `Rotate { delta }` | — | — | 2 |
@@ -84,6 +84,89 @@ raw, по умолчанию `default_opcode_cost_u(op)*256`, `opcode_cost_for`)
 | Ген | `INTEGRATE` | 44 | `unsigned imm14=locus` | намерение `Integrate { locus }` | — | — | 3 |
 
 Намерения пишутся в `CellActions` (лимит по умолчанию 64 за такт); VM мир не меняет.
+
+### 2.1. Каналы `SCAN`, kin-сенсоры и селектор партнёра
+
+`SCAN KIND -> Rd` читает `inputs.scan[kind]`; допустимы именованные виды
+`ScanChannel` (или числовой id `0..15`). Слоты `0..7` — исходные; `8..15`
+добавлены аддитивно (VIT-156, ISA v1 без новых opcode/изменения бинарного
+формата). Kin-величины — Q16.16-сходство `r` поверхностных маркеров клетки и
+соседа (Jaccard, `0..=65536`), порог родства
+`mechanics.kin_relatedness_threshold_q16` (default `32768` = `0.5`).
+
+| Слот | Имя | Значение (Q16.16) |
+| --- | --- | --- |
+| 0 | `NEIGHBORS` | число соседей в радиусе `3 * radius`, `count * 65536` |
+| 1 | `KIN` | сходство `r` с ближайшим любым соседом в `surface_sensor_radius`; `0`, если соседей нет |
+| 2 | `NEAREST_DIST` | расстояние до ближайшего любого соседа; `0` — валидный sentinel «соседей нет», не fault |
+| 3 | `NEAREST_DIR` | направление на ближайшего любого соседа (16 направлений `DIVISION_DIRECTIONS`) |
+| 4 | `SIGNAL` | локальный сэмпл поля `Signal` |
+| 5 | `DANGER` | локальный сэмпл поля `Toxins` |
+| 6 | `FOOD` | локальный сэмпл поля `Nutrients` |
+| 7 | `EMPTY` | зарезервировано/читается как `0` |
+| 8 | `KIN_MAX` | максимальное `r` среди соседей в радиусе; `0`, если соседей нет |
+| 9 | `KIN_COUNT` | число соседей с `r >= threshold`, `count * 65536` |
+| 10 | `KIN_NEAREST_DIST` | расстояние до ближайшего kin; `0`, если kin нет |
+| 11 | `KIN_NEAREST_DIR` | направление на ближайшего kin (как `NEAREST_DIR`; `0`, если нет) |
+| 12 | `NONKIN_NEAREST_DIST` | расстояние до ближайшего non-kin (`r < threshold`); `0`, если нет |
+| 13 | `NONKIN_NEAREST_DIR` | направление на ближайшего non-kin (как `NEAREST_DIR`; `0`, если нет) |
+| 14 | `KIN_AVG` | среднее `r` по соседям (`sum / count`, целочисленно); `0`, если соседей нет |
+| 15 | `KIN_STRANGER_MIN` | минимальное `r` среди соседей (`0..65536`); `65536` (`1.0`), если соседей нет |
+
+- Радиус kin-слотов и `NEAREST_*`/`KIN` — `mechanics.surface_sensor_radius`
+  (default `6.0` wu). Один локальный проход по пространственному индексу на
+  клетку, O(числа соседей), без глобального скана; tie-break по
+  `(distance_sq, CellId)`.
+- `KIN`/`NEAREST_*` и слоты `8..15` заполняются в `Ruleset::Ecology`; в
+  `Ruleset::Legacy` поверхностные слоты читаются как `0` (включая
+  `KIN_STRANGER_MIN`), как и раньше. При отсутствии таблицы маркеров `r = 0`
+  для каждого соседа.
+- Если в `surface_sensor_radius` нет соседей: `NEAREST_DIST = 0`,
+  `KIN_NEAREST_DIST = 0`, `NONKIN_NEAREST_DIST = 0`, `KIN_MAX = 0`,
+  `KIN_COUNT = 0`, `KIN_AVG = 0`, `KIN_STRANGER_MIN = 65536`. `0` у дистанций —
+  валидный sentinel, а не fault.
+
+**Селектор партнёра.** `DIGEST`, `PUNCTURE`, `ATTACH`, `DETACH`, `TRANSFER` и
+`EXCHANGE` принимают Q16.16-селектор, кодирующий ранг и флаги:
+
+```text
+selector = (rank << 16) | flags          ; rank >= 0, flags в младших 16 битах
+flags bits[2:0]:
+  0 = Any          — текущее поведение (ранг по (distance_sq, CellId))
+  1 = KinOnly      — только кандидаты с r >= threshold, rank по списку
+  2 = NonKinOnly   — только кандидаты с r < threshold, rank по списку
+  3 = ClosestKin   — ближайший kin (то же, что KinOnly с rank=0; rank игнорируется)
+  4 = MostDifferent— минимальное r среди кандидатов; tie-break (distance, CellId)
+bits[15:3] должны быть 0; неизвестный mode > 4 отклоняет действие.
+```
+
+Кандидаты — живые клетки в `mechanics.partner_search_radius`, упорядоченные
+`(distance_sq, CellId)`; для `DETACH`/`TRANSFER` только связанные партнёры, для
+`ATTACH` в Ecology — только ещё не связанные. Отрицательный селектор, ненулевые
+резервные биты или неизвестный режим отклоняют действие без паники (как
+невалидный/out-of-range селектор). `flags = 0` даёт байт-в-байт прежнее
+поведение. Пример kin-aware хищника:
+
+```asm
+GENE Hunt PRIORITY 30
+    SCAN KIN -> R1                  ; сходство с ближайшим соседом (0..1)
+    SCAN KIN_MAX -> R2              ; максимальное родство рядом
+    SCAN NONKIN_NEAREST_DIST -> R3  ; ближайший чужой
+    CMP R3, 0
+    JEQ Exit                        ; чужих рядом нет
+    ; selector = (0 << 16) | NonKinOnly(2) = raw 2
+    LOAD R4, 0.000030517578125
+    LOAD R5, #1                     ; доза DIGEST
+    DIGEST R4, R5                   ; rank 0 среди non-kin
+    HALT
+Exit:
+    HALT
+END
+```
+
+`ATTACH` с `flags = KinOnly (1)` строит связи только со своими,
+`EXCHANGE NonKinOnly (2)` — HGT с чужими. Если подходящих кандидатов нет,
+действие отклоняется как обычно.
 
 ## 3. Память, `LOAD`, переходы
 **RAM.** `base = R[ra] >> 16` (целая часть Q16.16), `addr = sat(base + signed
@@ -214,7 +297,9 @@ END
   `PRIORITY=0`, `COST=0`, пустой промотор всегда истинен.
 - Каналы и scan-виды принимаются по именам (`NUTRIENTS`, `ENERGY`, ..., `KIN`;
   scan `NEIGHBORS`, `KIN`, `NEAREST_DIST`, `NEAREST_DIR`, `SIGNAL`, `DANGER`,
-  `FOOD`, `EMPTY`) или числом `0..15`; полные списки — `Channel::ALL`/
+  `FOOD`, `EMPTY`, `KIN_MAX`, `KIN_COUNT`, `KIN_NEAREST_DIST`,
+  `KIN_NEAREST_DIR`, `NONKIN_NEAREST_DIST`, `NONKIN_NEAREST_DIR`, `KIN_AVG`,
+  `KIN_STRANGER_MIN`) или числом `0..15`; полные списки — `Channel::ALL`/
   `ScanChannel::ALL` в `isa.rs`.
 - Синтаксис следует таблице §2: `ADD Rd, Ra, Rb`; `CMP Ra, Rb`; `LOAD Rd,
   [Rbase + off]` / `POOL[idx]` / `#imm`; `STORE Rsrc, [Rbase + off]`; `SENSE

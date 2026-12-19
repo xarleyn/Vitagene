@@ -286,7 +286,11 @@ impl Simulation {
     /// Deterministic neighbor list within `partner_search_radius`, sorted by
     /// `(distance_sq, CellId)`. With `only_bonded`, only bonded partners are
     /// included.
-    pub(super) fn selector_candidates(&self, cell_id: CellId, only_bonded: bool) -> Vec<CellId> {
+    pub(super) fn selector_candidates_with_distance(
+        &self,
+        cell_id: CellId,
+        only_bonded: bool,
+    ) -> Vec<(i128, CellId)> {
         let Some(cell) = self.cells.get(cell_id) else {
             return Vec::new();
         };
@@ -315,24 +319,94 @@ impl Simulation {
             }
         }
         candidates.sort_unstable();
-        candidates.into_iter().map(|(_, id)| id).collect()
+        candidates
     }
 
-    /// Resolves a Q16.16 selector as a non-negative rank into the neighbor
-    /// list. Negative selectors and out-of-range ranks fail.
+    /// Parsed partner-selector flags (lower 16 bits of the Q16.16 selector).
+    fn partner_selector_flags(selector: i32) -> Option<(usize, u16)> {
+        if selector < 0 {
+            return None;
+        }
+        let raw = selector as u32;
+        let rank = (raw >> 16) as usize;
+        let flags = (raw & 0xFFFF) as u16;
+        if flags & !0x0007 != 0 {
+            return None;
+        }
+        let mode = flags & 0x0007;
+        if mode > 4 {
+            return None;
+        }
+        Some((rank, mode))
+    }
+
+    /// Resolves a Q16.16 selector into the deterministic candidate list.
+    ///
+    /// Upper 16 bits encode a non-negative rank into the filtered candidate
+    /// list. Lower 16 bits encode flags: bits `[2:0]` select the mode (`0`
+    /// any, `1` kin-only `r >= threshold`, `2` non-kin-only `r < threshold`,
+    /// `3` closest kin, `4` most different by minimal `r` with `(distance,
+    /// CellId)` tie-break); bits `[15:3]` must be zero. Negative selectors,
+    /// reserved flag bits and unknown modes fail without panicking.
     pub(super) fn resolve_partner_selector(
         &self,
         cell_id: CellId,
         selector: i32,
         only_bonded: bool,
     ) -> Option<CellId> {
-        if selector < 0 {
-            return None;
+        self.resolve_partner_selector_excluding_bonds(cell_id, selector, only_bonded, false)
+    }
+
+    pub(super) fn resolve_partner_selector_excluding_bonds(
+        &self,
+        cell_id: CellId,
+        selector: i32,
+        only_bonded: bool,
+        exclude_bonded: bool,
+    ) -> Option<CellId> {
+        let (rank, mode) = Self::partner_selector_flags(selector)?;
+        self.cells.get(cell_id)?;
+        let mut candidates = self.selector_candidates_with_distance(cell_id, only_bonded);
+        if exclude_bonded {
+            candidates.retain(|(_, id)| !self.bonds.has_bond(cell_id, *id));
         }
-        let rank = (selector as u32 >> 16) as usize;
-        self.selector_candidates(cell_id, only_bonded)
-            .get(rank)
-            .copied()
+        if mode == 0 {
+            return candidates.get(rank).map(|(_, id)| *id);
+        }
+        let threshold = self.config.mechanics.kin_relatedness_threshold_q16;
+        let source_markers = self.surface_markers(cell_id);
+        let related_q16 = |other_id: CellId| -> i32 {
+            let Some(own) = source_markers.as_ref() else {
+                return 0;
+            };
+            let Some(other) = self.surface_markers(other_id) else {
+                return 0;
+            };
+            own.similarity_q16(&other)
+        };
+        match mode {
+            1 | 3 => {
+                let kin = candidates
+                    .into_iter()
+                    .filter(|(_, id)| related_q16(*id) >= threshold);
+                if mode == 3 {
+                    kin.map(|(_, id)| id).next()
+                } else {
+                    kin.map(|(_, id)| id).nth(rank)
+                }
+            }
+            2 => candidates
+                .into_iter()
+                .filter(|(_, id)| related_q16(*id) < threshold)
+                .map(|(_, id)| id)
+                .nth(rank),
+            4 => candidates
+                .into_iter()
+                .map(|(dist_sq, id)| (related_q16(id), dist_sq, id))
+                .min()
+                .map(|(_, _, id)| id),
+            _ => None,
+        }
     }
 
     pub(super) fn sync_body_position(&mut self, cell_id: CellId, pos: Vec2) {
@@ -520,14 +594,12 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let partner = if self.config.ruleset == crate::Ruleset::Ecology && target >= 0 {
-            self.selector_candidates(cell_id, false)
-                .into_iter()
-                .filter(|&id| !self.bonds.has_bond(cell_id, id))
-                .nth((target >> 16) as usize)
-        } else {
-            self.resolve_partner_selector(cell_id, target, false)
-        };
+        let partner = self.resolve_partner_selector_excluding_bonds(
+            cell_id,
+            target,
+            false,
+            self.config.ruleset == crate::Ruleset::Ecology,
+        );
         let Some(partner) = partner else {
             self.reject_mechanical_action();
             return Ok(());

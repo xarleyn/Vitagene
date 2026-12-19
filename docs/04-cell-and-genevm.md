@@ -205,6 +205,65 @@ struct Epigenome {
   память / пул констант / малое целое. Точный источник истины по номерам opcode —
   `crates/vitagene-genome/src/isa.rs`.
 
+### Kin-распознавание: `SCAN` 8..15 и флаги селектора (VIT-156)
+
+Аддитивное расширение без новых opcode и без изменения формата инструкций:
+зарезервированные слоты `SCAN` `8..15` получили имена, а младшие 16 бит
+Q16.16-селектора партнёра — режим фильтрации по родству.
+
+- **Метрика.** `r` — Q16.16 Jaccard активных поверхностных маркеров клетки и
+  соседа (`SurfaceMarkers::similarity_q16`); порог
+  `mechanics.kin_relatedness_threshold_q16` (default `32768` = `0.5`, валидация
+  `0..=65536`). Kin — `r >= threshold`, non-kin — `r < threshold`.
+- **Слоты `SCAN`.** `KIN_MAX` (8) — max `r`; `KIN_COUNT` (9) — число kin как
+  `count * 65536`; `KIN_NEAREST_DIST`/`KIN_NEAREST_DIR` (10/11) — ближайший
+  kin; `NONKIN_NEAREST_DIST`/`NONKIN_NEAREST_DIR` (12/13) — ближайший non-kin;
+  `KIN_AVG` (14) — среднее `r` по соседям (`sum / count`); `KIN_STRANGER_MIN`
+  (15) — min `r` (`65536` при отсутствии соседей). Слоты `0..7` и их индексы
+  не изменились: `KIN` (1) остаётся сходством с ближайшим *любым* соседом,
+  `NEAREST_DIST` (2) — расстояние до ближайшего любого соседа, `0` — валидный
+  sentinel «соседей нет» (не fault).
+- **Радиус и детерминизм.** Kin-слоты, `KIN`, `NEAREST_DIST/DIR` считаются в
+  одном локальном проходе по пространственному индексу в
+  `surface_sensor_radius` (default `6.0` wu), O(числа соседей) на клетку,
+  tie-break `(distance_sq, CellId)`, направления — 16-направленная таблица
+  `DIVISION_DIRECTIONS`. При отсутствии соседей: дистанции/`KIN_MAX`/
+  `KIN_COUNT`/`KIN_AVG` = `0`, `KIN_STRANGER_MIN = 65536`. В `Ruleset::Legacy`
+  поверхностные слоты (как и раньше) читаются нулями. При отсутствии таблицы
+  маркеров `r = 0`.
+- **Селектор партнёра.** `selector = (rank << 16) | flags` для `DIGEST`,
+  `PUNCTURE`, `ATTACH`, `DETACH`, `TRANSFER`, `EXCHANGE`. `flags bits[2:0]`:
+  `0 Any` (прежний ранговый выбор), `1 KinOnly`, `2 NonKinOnly`,
+  `3 ClosestKin` (ближайший kin), `4 MostDifferent` (min `r`, tie-break
+  `(distance_sq, CellId)`). `bits[15:3] != 0` или неизвестный mode `> 4` —
+  действие отклоняется (reject без паники), как отрицательный/out-of-range
+  селектор. При `flags = 0` поведение и `state_hash` legacy-миров не меняются.
+  Пример kin-aware хищника:
+  ```asm
+  GENE Hunt
+      SCAN KIN -> R1                  ; сходство с ближайшим соседом
+      SCAN KIN_MAX -> R2              ; максимальное родство рядом
+      SCAN NONKIN_NEAREST_DIST -> R3
+      CMP R3, 0
+      JEQ Rest
+      ; selector = (0 << 16) | NonKinOnly(2) = raw 2
+      LOAD R4, 0.000030517578125
+      LOAD R5, #1                     ; доза DIGEST
+      DIGEST R4, R5                   ; rank 0 среди non-kin
+  Rest:
+      HALT
+  END
+  ```
+- **Совместимость и хеш.** Дефолтный порог (`32768`) не добавляет байт в
+  `state_hash` (аддитивный доменный блок `0x4b` с порогом эмитится только при
+  не-дефолтном `kin_relatedness_threshold_q16`); legacy/default миры сохраняют
+  прежний `state_hash` и golden-хэши. Новые тесты: `vitagene-genome`
+  `tests/scan_channels.rs`, `vitagene-scheduler`
+  `tests/kin_recognition_tests.rs`. Новые поля конфига/snapshot v2 (kin threshold
+  в `WorldConfigV2`) аддитивны; persistence не-дефолтного порога через
+  snapshot v2 требует отдельного additive-поля в `vitagene-protocol` (не
+  входит в VIT-156; restore пока восстанавливает дефолтный порог).
+
 ## 4.5. Стоимость исполнения и топливо
 
 - Введена единица `u = 1/256 E` (`1u = 256 raw Q16.16`). VM-стоимости задаются
@@ -517,3 +576,16 @@ Q0.16-локус (`0 → 0`, `1.0 → 65535`), `PARAM` — сырой `u16` (dec
 | `g0_phototroph` | `WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0` | `67651cb6fe27f3dfae856a351df0cffc599db79d5facc9a27e72fda41990408a` |
 | `g1_dark_response` | `WARM 0 COOL 0.625 DARK 0.5 SAT 0.875 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 32768` | `ceab9b9028f0a7fb6a3a08aca1940abcedbd80a13c8489522556a2d1a1dd297e` |
 | `g2_detritivore` | `WARM 0.75 COOL 0.25 DARK 0.25 SAT 0.875 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `661d14d0a0f097ecf48d4d7c2912013287e8b4081f250d47ee740aaa523bdc77` |
+| `g3_sunseed` | `WARM 1 COOL 0.375 DARK 0.3125 SAT 1 WALL 0.125 WAVINESS 0 SHAPE Round PARAM 0` | `b9d9a0c6253bec5eec7f5bbc2f5c213f16bf05d0ccd6eb11b9a7a6ba062b396a` |
+| `g4_drifter` | `WARM 0.625 COOL 0.8125 DARK 0.4375 SAT 1 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `235e61d741feffcdf68cc3ab248121b432ad9d43b6dafb5558c89bad252249f7` |
+| `g5_skittish` | `WARM 0.625 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 49152` | `c3c54d7daa67c8db729756fde8f64f7e3fbb8a4eb6aaef085abb2ebcd82915c3` |
+| `g6_filament` | `WARM 0 COOL 1 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0 SHAPE Rod PARAM 16384` | `3f00089e05049989941b7d51fae6248d3931e0949fb416fcd7c3ff0887cb1580` |
+| `g7_rosette` | `WARM 0.125 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.25 WAVINESS 0.5 SHAPE Lobed PARAM 16384` | `1d70f8a2e1fccff701fa0c2d87c628449205970d10d3ad00784eed452509b17b` |
+| `g8_recycler` | `WARM 0.6 COOL 0.6 DARK 0.625 SAT 0.9 WALL 0.15625 WAVINESS 0.75 SHAPE Wavy PARAM 32768` | `4893650a8bb949c6a0dc0f4ee3a9272446d8aa4b5599ef4d2a42417a184c29dd` |
+| `g9_reservoir` | `WARM 0.625 COOL 0.3125 DARK 0.625 SAT 0.6875 WALL 0.3125 WAVINESS 0 SHAPE Round PARAM 0` | `80bb1ca9c6bed89bf428b28ef5039ac35167ea194aa4064f02806e47fb964a10` |
+| `g10_stalker` | `WARM 0.6875 COOL 0.0625 DARK 0.625 SAT 1 WALL 0.4375 WAVINESS 0 SHAPE Rod PARAM 32768` | `5bbeabb5ffab328533928b57e9e709269193c4598a3983d9dd2c6ccbc832072f` |
+| `g11_ambush` | `WARM 0.875 COOL 0 DARK 0.625 SAT 1 WALL 0.5 WAVINESS 0.125 SHAPE Lobed PARAM 16384` | `dc00cb7d15b1434957154405b1d3507acbe2793c133c05609a0cd94f7801cae0` |
+| `g12_lancer` | `WARM 0.375 COOL 0.5625 DARK 0.75 SAT 1 WALL 0.375 WAVINESS 0 SHAPE Polygon PARAM 0` | `f638433e6dad4114b59fa1e6311bd215c0f4d91703aa85a6b8afb1b55bc08057` |
+| `g13_reef` | `WARM 0.125 COOL 0.875 DARK 0.5 SAT 0.9375 WALL 0.4375 WAVINESS 0.75 SHAPE Lobed PARAM 32768` | `7c14f46ebfe17c6ef81c20b51610cb212090c8e1f95aef0f9e574c858736ee80` |
+| `g14_tide` | `WARM 1 COOL 0 DARK 0.4375 SAT 1 WALL 0.25 WAVINESS 0.25 SHAPE Wavy PARAM 8192` | `a82262db353c1ba49b7c6203bc48dd076d980db41a56738cd6fa7d005f330e95` |
+| `g15_siphon` | `WARM 0.5 COOL 0.875 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `f658b991ad317077eb79de9138377e333f6f9eb20f90a8d030fc570987f818ba` |

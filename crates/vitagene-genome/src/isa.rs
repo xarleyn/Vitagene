@@ -621,10 +621,12 @@ impl Channel {
     }
 }
 
-/// Named results of the `SCAN` instruction (`ra` field, values `0..=7`).
+/// Named results of the `SCAN` instruction (`ra` field, values `0..=15`).
 ///
-/// Values `8..=15` are reserved for future scan kinds and read as numeric
-/// indexes into the VM's scan input array.
+/// Slots `0..=7` are the original neighborhood/field scan kinds; slots
+/// `8..=15` are additive kin-recognition scans over neighbors within the
+/// configured `surface_sensor_radius`. All kin values are Q16.16 similarity
+/// `r` between the cell and each neighbor's surface markers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ScanChannel {
@@ -636,14 +638,22 @@ pub enum ScanChannel {
     Danger = 5,
     Food = 6,
     Empty = 7,
+    KinMax = 8,
+    KinCount = 9,
+    KinNearestDist = 10,
+    KinNearestDir = 11,
+    NonKinNearestDist = 12,
+    NonKinNearestDir = 13,
+    KinAvg = 14,
+    KinStrangerMin = 15,
 }
 
 impl ScanChannel {
     /// Number of named scan channels.
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 16;
 
     /// All named scan channels in numeric order.
-    pub const ALL: [ScanChannel; 8] = [
+    pub const ALL: [ScanChannel; 16] = [
         ScanChannel::Neighbors,
         ScanChannel::Kin,
         ScanChannel::NearestDist,
@@ -652,9 +662,17 @@ impl ScanChannel {
         ScanChannel::Danger,
         ScanChannel::Food,
         ScanChannel::Empty,
+        ScanChannel::KinMax,
+        ScanChannel::KinCount,
+        ScanChannel::KinNearestDist,
+        ScanChannel::KinNearestDir,
+        ScanChannel::NonKinNearestDist,
+        ScanChannel::NonKinNearestDir,
+        ScanChannel::KinAvg,
+        ScanChannel::KinStrangerMin,
     ];
 
-    /// Scan kind index `0..8`.
+    /// Scan kind index `0..16`.
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
@@ -670,6 +688,14 @@ impl ScanChannel {
             5 => Some(ScanChannel::Danger),
             6 => Some(ScanChannel::Food),
             7 => Some(ScanChannel::Empty),
+            8 => Some(ScanChannel::KinMax),
+            9 => Some(ScanChannel::KinCount),
+            10 => Some(ScanChannel::KinNearestDist),
+            11 => Some(ScanChannel::KinNearestDir),
+            12 => Some(ScanChannel::NonKinNearestDist),
+            13 => Some(ScanChannel::NonKinNearestDir),
+            14 => Some(ScanChannel::KinAvg),
+            15 => Some(ScanChannel::KinStrangerMin),
             _ => None,
         }
     }
@@ -685,6 +711,14 @@ impl ScanChannel {
             ScanChannel::Danger => "DANGER",
             ScanChannel::Food => "FOOD",
             ScanChannel::Empty => "EMPTY",
+            ScanChannel::KinMax => "KIN_MAX",
+            ScanChannel::KinCount => "KIN_COUNT",
+            ScanChannel::KinNearestDist => "KIN_NEAREST_DIST",
+            ScanChannel::KinNearestDir => "KIN_NEAREST_DIR",
+            ScanChannel::NonKinNearestDist => "NONKIN_NEAREST_DIST",
+            ScanChannel::NonKinNearestDir => "NONKIN_NEAREST_DIR",
+            ScanChannel::KinAvg => "KIN_AVG",
+            ScanChannel::KinStrangerMin => "KIN_STRANGER_MIN",
         }
     }
 
