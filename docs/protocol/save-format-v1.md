@@ -232,7 +232,25 @@ Payload манифеста содержит как минимум:
   v1-лоадеры явно отвергают v2-снимки, а строгий `VersionRegistry::V1` остаётся
   v1-only (`VersionRegistry::V2` добавляет v2-секции).
 - `.vgs` v1 (`major/minor`) остаётся v1-only контейнером и явно отвергает v2
-  checkpoints; переносимый v2-контейнер — отдельная задача.
+  checkpoints.
+
+### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
+
+- `WorldRepository::load_checkpoint_unified` выбирает схему строго по
+  `ManifestV1.snapshot_schema_version` (`LoadedSnapshot::V1/V2`); неизвестная
+  будущая версия отвергается `UnsupportedSnapshotSchemaVersion` до чтения секций.
+- Явная lossless-миграция `migrate_v1_to_v2` / `WorldRepository::migrate_v1_to_v2`:
+  dry-run, CAS staging + одна catalog-транзакция, новая ветка с parent-link,
+  pin/tag policy только на новом checkpoint, provenance sidecar, canonical
+  roundtrip и сверка `state_hash`; невыполнимость — typed `LosslessImpossible`,
+  повтор идемпотентен, исходный checkpoint/pins/tags/ветка не меняются.
+- Понижение v2→v1 запрещено (`DowngradeNotSupported`) без мутаций; v1-reader
+  отвергает v2.
+- `.vgs` major `2` (`VGIX` v2): сохраняет checkpoint id, манифест, journal
+  segments и branch metadata; roots могут быть v1 или v2 по манифесту; v1
+  golden-фикстуры и байты не меняются. Неизвестный major отвергается; неизвестный
+  minor принимается только при `flags == 0` и понятных схемах; любой ненулевой
+  required flag отвергается.
 
 ## 8. Внешние ссылки
 

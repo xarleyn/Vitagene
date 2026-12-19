@@ -24,6 +24,12 @@ north-star для внешнего AI-доступа, а не текущая п�
   меняет `state_hash` и не потребляет RNG; `request_id` идемпотентен только в
   сессии; `TraceDropped`/`FrameGap` честны; относительные ссылки skills валидны.
 
+> **Актуализация (VIT-41/104):** локальный read-only MCP адаптер реализован в
+> `crates/vitagene-mcp` и расширен на v2.1 запросы (14 read-only tools;
+> capability filtering, ingress limits, opt-in sidecar policy/quota).
+> `GetTraceV2` честно `Unavailable` без read-only подписки; mutation/network
+> tools по-прежнему не входят.
+
 ## 15.2. Карта SYN-0…SYN-7 → существующие этапы и бэклог
 
 | Этап Synapse | Решение | Где в Vitagene |
