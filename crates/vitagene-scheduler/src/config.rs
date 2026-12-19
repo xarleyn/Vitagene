@@ -3,7 +3,7 @@
 //! Every scalar is an integer or raw Q16.16 value; there are no floats in the
 //! configuration or in authoritative simulation state.
 
-use vitagene_cell::CellConfig;
+use vitagene_cell::{CellConfig, PhenotypeMechanicsConfig};
 use vitagene_chemistry::{ChemistryConfig, ChemistryError};
 use vitagene_core::{
     BASE_TICK_HZ, ENVIRONMENT_TICK_HZ, Fx, GENEVM_TICK_HZ, METABOLISM_TICK_HZ, PERCEPTION_TICK_HZ,
@@ -1124,6 +1124,9 @@ pub struct SimConfig {
     pub cadence: CadenceConfig,
     /// Cell lifecycle, physical costs, and initial cell state.
     pub cell: CellConfig,
+    /// Functional cell-wall/envelope mechanics (VIT-87, ADR-0013). Neutral
+    /// defaults preserve legacy genomes without a `PHN1` cassette exactly.
+    pub phenotype: PhenotypeMechanicsConfig,
     /// Metabolism capacities and reaction rules.
     pub metabolism: MetabolismConfig,
     /// GeneVM configuration (costs, per-tick budget, trace capacity).
@@ -1191,6 +1194,7 @@ impl Default for SimConfig {
             transmission: TransmissionConfig::default(),
             cadence: CadenceConfig::default(),
             cell: CellConfig::default(),
+            phenotype: PhenotypeMechanicsConfig::default(),
             metabolism: MetabolismConfig::default(),
             vm,
             physics: PhysicsConfig::default(),
@@ -1351,6 +1355,9 @@ impl SimConfig {
             return Err(SimConfigError::InvalidVmConfig);
         }
         self.metabolism.validate()?;
+        self.phenotype
+            .validate()
+            .map_err(SimConfigError::InvalidPhenotypeConfig)?;
         self.offspring.validate()?;
         self.conjugation.validate()?;
         self.abiotic.validate()?;
@@ -1372,6 +1379,12 @@ pub(crate) fn conjugation_config_is_default(config: &SimConfig) -> bool {
 /// True when all VIT-110 differentiation settings equal their legacy defaults.
 pub(crate) fn differentiation_config_is_default(config: &SimConfig) -> bool {
     config.differentiation.is_default()
+}
+
+/// True when all VIT-87 phenotype/envelope mechanics settings equal their
+/// neutral defaults.
+pub(crate) fn phenotype_config_is_default(config: &SimConfig) -> bool {
+    config.phenotype.is_default()
 }
 
 /// Configuration validation errors.
@@ -1476,4 +1489,7 @@ pub enum SimConfigError {
     /// Invalid differentiation/oriented-division configuration.
     #[error("invalid differentiation config: {0}")]
     InvalidDifferentiationConfig(&'static str),
+    /// Invalid functional phenotype/envelope mechanics configuration.
+    #[error("invalid phenotype mechanics config: {0}")]
+    InvalidPhenotypeConfig(&'static str),
 }

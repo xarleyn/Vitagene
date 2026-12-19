@@ -206,6 +206,47 @@ pub(super) fn combat_from_v2(dto: Option<&CombatConfigV2>) -> CombatConfig {
     }
 }
 
+pub(super) fn phenotype_config_is_neutral(phenotype: &PhenotypeMechanicsConfig) -> bool {
+    phenotype.is_default()
+}
+
+pub(super) fn phenotype_config_to_v2(config: &SimConfig) -> Option<PhenotypeMechanicsConfigV2> {
+    if phenotype_config_is_neutral(&config.phenotype) {
+        return None;
+    }
+    let phenotype = &config.phenotype;
+    Some(PhenotypeMechanicsConfigV2 {
+        version: phenotype.version,
+        envelope_full_mass_q_raw: phenotype.envelope_full_mass_q_raw,
+        envelope_build_rate_q16: phenotype.envelope_build_rate_q16,
+        envelope_build_energy_per_full_raw: phenotype.envelope_build_energy_per_full_raw,
+        envelope_maint_linear_raw: phenotype.envelope_maint_linear_raw,
+        envelope_maint_quadratic_raw: phenotype.envelope_maint_quadratic_raw,
+        envelope_decay_rate_q16: phenotype.envelope_decay_rate_q16,
+        envelope_protect_k_q16: phenotype.envelope_protect_k_q16,
+        envelope_diffusion_penalty_k_q16: phenotype.envelope_diffusion_penalty_k_q16,
+    })
+}
+
+pub(super) fn phenotype_from_v2(
+    dto: Option<&PhenotypeMechanicsConfigV2>,
+) -> PhenotypeMechanicsConfig {
+    match dto {
+        Some(dto) => PhenotypeMechanicsConfig {
+            version: dto.version,
+            envelope_full_mass_q_raw: dto.envelope_full_mass_q_raw,
+            envelope_build_rate_q16: dto.envelope_build_rate_q16,
+            envelope_build_energy_per_full_raw: dto.envelope_build_energy_per_full_raw,
+            envelope_maint_linear_raw: dto.envelope_maint_linear_raw,
+            envelope_maint_quadratic_raw: dto.envelope_maint_quadratic_raw,
+            envelope_decay_rate_q16: dto.envelope_decay_rate_q16,
+            envelope_protect_k_q16: dto.envelope_protect_k_q16,
+            envelope_diffusion_penalty_k_q16: dto.envelope_diffusion_penalty_k_q16,
+        },
+        None => PhenotypeMechanicsConfig::default(),
+    }
+}
+
 pub(super) fn abiotic_to_v2(config: &AbioticConfig) -> Option<AbioticConfigV2> {
     if *config == AbioticConfig::default() {
         return None;
@@ -581,6 +622,7 @@ pub(crate) fn world_config_to_v2(
         abiotic: abiotic_to_v2(&config.abiotic),
         conjugation: conjugation_config_to_v2(config),
         differentiation: differentiation_config_to_v2(config),
+        phenotype: phenotype_config_to_v2(config),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -716,6 +758,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             max_damage_raw: dto.cell.max_damage_raw,
             repair_cost_per_unit_raw: dto.cell.repair_cost_per_unit_raw,
         },
+        phenotype: phenotype_from_v2(dto.phenotype.as_ref()),
         metabolism: vitagene_metabolism::MetabolismConfig {
             max_energy_raw: dto.metabolism.max_energy_raw,
             max_nutrients_raw: dto.metabolism.max_nutrients_raw,

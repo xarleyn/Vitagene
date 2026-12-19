@@ -855,6 +855,36 @@ impl Simulation {
             put_u64(&mut h, counters.oriented_divisions);
         }
 
+        // Additive VIT-87 phenotype/envelope extension: omitted when the
+        // phenotype config is default, no wall state exists and all wall
+        // counters are zero, so legacy/default hashes remain byte-identical.
+        if self.phenotype_extension_active() {
+            put_u8(&mut h, 0x50);
+            put_bytes(&mut h, b"vitagene-phenotype-v1");
+            let phenotype = &cfg.phenotype;
+            put_u16(&mut h, phenotype.version);
+            put_i64(&mut h, phenotype.envelope_full_mass_q_raw);
+            put_i32(&mut h, phenotype.envelope_build_rate_q16);
+            put_i64(&mut h, phenotype.envelope_build_energy_per_full_raw);
+            put_i64(&mut h, phenotype.envelope_maint_linear_raw);
+            put_i64(&mut h, phenotype.envelope_maint_quadratic_raw);
+            put_i32(&mut h, phenotype.envelope_decay_rate_q16);
+            put_i32(&mut h, phenotype.envelope_protect_k_q16);
+            put_i32(&mut h, phenotype.envelope_diffusion_penalty_k_q16);
+            put_i64(&mut h, counters.envelope_build_energy_spent_raw);
+            put_i64(&mut h, counters.envelope_maint_paid_raw);
+            put_u64(&mut h, counters.envelope_maint_unpaid_ticks);
+            put_u64(&mut h, counters.envelope_thickness_degraded_q16);
+            put_i64(&mut h, counters.envelope_repair_energy_spent_raw);
+            put_u64(&mut h, self.cells.len() as u64);
+            for cell in self.cells.iter() {
+                put_u64(&mut h, cell.id.raw());
+                put_i32(&mut h, cell.envelope_q16);
+                put_i32(&mut h, cell.envelope_integrity_q16);
+                put_bool(&mut h, cell.phenotype_maintained);
+            }
+        }
+
         // Phase tag sanity: pending envelopes always use Phase::TICK; include
         // constant for domain separation of future phases.
         put_u8(&mut h, Phase::TICK.code());

@@ -29,6 +29,7 @@ impl Simulation {
             if new_energy < old_energy {
                 let delta = old_energy - new_energy;
                 cell.energy_raw = new_energy as i32;
+                self.careers.record(id, |c| credit(&mut c.bonds_raw, delta));
                 total_spent = total_spent.saturating_add(delta);
             }
         }
@@ -65,8 +66,10 @@ impl Simulation {
             .is_due(self.tick, self.config.cadence.metabolism_hz);
         if metabolic_due {
             self.counters.metabolism_steps += 1;
+            self.phenotype_maintenance_phase()?;
             self.accumulate_light_for_cells();
             self.apply_pending_metabolic()?;
+            self.envelope_build_phase()?;
         }
         let cell_cfg = self.config.cell.clone();
         self.maintenance_paid_part(&cell_cfg)?;
@@ -146,6 +149,7 @@ impl Simulation {
     }
 
     pub(super) fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+        let phenotype = self.config.phenotype;
         let mut paid_total: i64 = 0;
         let mut deaths: Vec<(CellId, Vec2, GenomeId, [i64; MATTER_RESOURCE_COUNT], i64)> =
             Vec::new();
@@ -171,12 +175,14 @@ impl Simulation {
                 base_cost
             };
             if i64::from(cell.energy_raw) >= cost {
+                self.careers.age(cell.id, cell.age_ticks, cost);
                 cell.energy_raw -= cost as i32;
                 paid_total = paid_total
                     .checked_add(cost)
                     .ok_or(SimError::Overflow("heat"))?;
             } else {
-                let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell);
+                self.careers.age(cell.id, cell.age_ticks, 0);
+                let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell, &phenotype);
                 deaths.push((
                     cell.id,
                     cell.position,
@@ -197,7 +203,9 @@ impl Simulation {
                 .saturating_add(paid_total);
         }
         for (id, pos, genome, matter_snapshot, energy_snapshot) in deaths {
-            let outcome = self.cells.kill_cell(id, DeathCause::MaintenanceUnpaid)?;
+            let outcome =
+                self.cells
+                    .kill_cell_with_config(id, DeathCause::MaintenanceUnpaid, &phenotype)?;
             self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
         }
         Ok(())
@@ -287,12 +295,28 @@ impl Simulation {
                 .raw();
             let ecology = self.config.ruleset == crate::Ruleset::Ecology;
             let temperature_config = self.config.abiotic.temperature;
+            let phenotype_config = self.config.phenotype;
             let metabolic_ordinal = self.counters.metabolism_steps;
             let mut deferred_here = 0u64;
             let cell = self
                 .cells
                 .get_mut(*cell_id)
                 .ok_or(SimError::MissingCell(*cell_id))?;
+            // Built wall mass is held implicitly outside `m_raw`, so free
+            // membrane storage must retain the legacy whole-quantum capacity.
+            // A fractional wall mass would otherwise leave a sub-quantum gap
+            // at the pool cap and make whole-quantum `SYNTHESIZE 3` impossible
+            // forever (for example 0.0625 wall = 0.25q stuck at 7.75q < 8q).
+            // Rounding the wall's membrane allowance up to the next quantum
+            // keeps cells without a wall (bonus 0) byte-identical.
+            let wall_mass_raw = phenotype_config.envelope_mass_raw(cell.envelope_q16);
+            let membrane_quantum_raw = vitagene_cell::units::Q_RAW;
+            let membrane_bonus_raw = (membrane_quantum_raw - wall_mass_raw % membrane_quantum_raw)
+                % membrane_quantum_raw;
+            let mut cell_metabolism = self.config.metabolism.clone();
+            cell_metabolism.max_membrane_raw = cell_metabolism
+                .max_membrane_raw
+                .saturating_add(membrane_bonus_raw);
             for &(key, envelope) in &first_by_key {
                 // Re-check liveness: nothing in v1 metabolism kills the cell,
                 // but keep the invariant explicit.
@@ -311,6 +335,17 @@ impl Simulation {
                         continue;
                     }
                 }
+                let intent = match envelope.intent {
+                    ActionIntent::Absorb { channel, amount } => {
+                        let effective = cell.effective_envelope_q16();
+                        let scaled = phenotype_config.scale_absorb_amount_raw(amount, effective);
+                        ActionIntent::Absorb {
+                            channel,
+                            amount: scaled,
+                        }
+                    }
+                    other => other,
+                };
                 let result = {
                     let mut env = WorldEnv::new(
                         &mut self.world,
@@ -320,17 +355,29 @@ impl Simulation {
                         fy,
                         light_raw,
                     );
-                    apply_intent_compact(
-                        cell,
-                        &envelope.intent,
-                        &mut env,
-                        &self.catalog,
-                        &self.config.metabolism,
-                    )
+                    apply_intent_compact(cell, &intent, &mut env, &self.catalog, &cell_metabolism)
                 };
                 let _ = key;
                 match result {
                     Ok(summary) => {
+                        self.careers.record(*cell_id, |c| {
+                            credit(&mut c.absorbed_raw, summary.absorbed_raw);
+                            credit(&mut c.converted_raw, summary.converted_raw);
+                            credit(&mut c.built_raw, summary.built_raw);
+                            credit(&mut c.lost_raw, summary.released_raw);
+                            credit(&mut c.external_raw, summary.external_energy_raw);
+                            credit(
+                                &mut c.chemical_raw,
+                                potential_from_weighted_matter(-summary.weighted_matter_delta),
+                            );
+                            credit(&mut c.useful_raw, summary.energy_delta_raw);
+                            credit(&mut c.metabolism_raw, -summary.energy_delta_raw);
+                            if summary.reaction_id.is_some() {
+                                credit(&mut c.reactions, 1)
+                            } else if summary.absorbed_raw > 0 {
+                                credit(&mut c.absorptions, 1)
+                            }
+                        });
                         self.counters.metabolic_applied += 1;
                         match summary.reaction_id {
                             Some(vitagene_metabolism::REACTION_PHOTOSYNTHESIS) => {
@@ -410,8 +457,9 @@ impl Simulation {
         }
         let pos = cell.position;
         let genome = cell.genome;
-        let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell);
-        let mut outcome = self.cells.kill_cell(id, cause)?;
+        let phenotype = self.config.phenotype;
+        let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell, &phenotype);
+        let mut outcome = self.cells.kill_cell_with_config(id, cause, &phenotype)?;
         let local_heat = outcome.heat_raw;
         let exact_heat =
             self.finish_death(id, pos, genome, &outcome, &matter_snapshot, energy_snapshot)?;
@@ -512,6 +560,13 @@ impl Simulation {
             genome_id: genome,
             cause: outcome.cause,
         });
+        self.careers.seal(
+            id,
+            self.tick,
+            outcome.cause,
+            matter_snapshot.iter().sum(),
+            energy_snapshot,
+        );
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
         if !self.cells.iter().any(|cell| cell.genome == genome) {

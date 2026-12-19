@@ -62,6 +62,9 @@ mod abiotic_tests;
 #[path = "../tests/unit/combat_tests.rs"]
 mod combat_tests;
 #[cfg(test)]
+#[path = "../tests/unit/envelope_tests.rs"]
+mod envelope_tests;
+#[cfg(test)]
 #[path = "../tests/unit/mechanics_tests.rs"]
 mod mechanics_tests;
 #[cfg(test)]
@@ -171,3 +174,4 @@ pub use sim::{
 pub use surface::{
     CompatibilityAction, SURFACE_SIMILARITY_ONE_RAW, SurfaceMarkers, marker_fingerprint,
 };
+pub use vitagene_cell::PhenotypeMechanicsConfig;

@@ -317,16 +317,18 @@ fn first_division_of_g0_phototroph_within_120_ticks_and_audit_closes() {
 }
 
 #[test]
-fn g0_eight_cells_default_world_divides_by_tick_100_and_stays_balanced() {
+fn g0_eight_cells_default_world_divides_by_tick_120_and_stays_balanced() {
+    // VIT-87: reference G0 carries a PHN1 wall (0.25), so division shifted
+    // from tick 100 to the familiar horizon around tick 116-120.
     let mut sim = g0_sim(SimConfig::default());
-    for _ in 0..100 {
+    for _ in 0..120 {
         step_checked(&mut sim);
     }
-    assert_eq!(sim.tick(), Tick(100));
+    assert_eq!(sim.tick(), Tick(120));
     assert_eq!(
         sim.counters().births,
         8,
-        "every founder divides on tick 100"
+        "every founder divides by tick 120"
     );
     assert_eq!(sim.cells().len(), 16);
     assert_eq!(sim.counters().deaths, 0);
@@ -430,14 +432,14 @@ fn explicit_kill_cell_with_fuel_returns_detritus_and_heat() {
     let mut config = SimConfig::default();
     config.initial_cells = 1;
     let mut sim = g0_sim(config);
-    sim.run_ticks(80).unwrap();
+    sim.run_ticks(100).unwrap();
     let id = vitagene_core::CellId(1);
     let f_before = sim.cells().get(id).unwrap().f_raw;
     assert!(
         f_before > 0,
         "cell should hold free F after capacities fill"
     );
-    assert_eq!(sim.counters().births, 0, "no division before tick 100");
+    assert_eq!(sim.counters().births, 0, "no division by tick 100");
     let before = sim.audit();
     let outcome = sim
         .kill_cell(id, DeathCause::Environmental)
@@ -576,14 +578,14 @@ fn chemistry_cadence_diffusion_conserves_fields() {
 #[test]
 fn snapshot_frame_validates_encodes_and_roundtrips() {
     let mut sim = g0_sim(SimConfig::default());
-    sim.run_ticks(100).unwrap();
+    sim.run_ticks(120).unwrap();
     let world_id = WorldId::from_u128(0x1234);
     let branch_id = BranchId::from_u128(0x5678);
     let frame = sim
-        .snapshot_frame(9, world_id, branch_id, 100)
+        .snapshot_frame(9, world_id, branch_id, 120)
         .expect("frame builds");
     frame.validate().unwrap();
-    assert_eq!(frame.tick, 100);
+    assert_eq!(frame.tick, 120);
     assert_eq!(frame.cells.len(), sim.cells().len());
     assert_eq!(frame.cells.len(), 16);
     assert_eq!(frame.summary.cell_count as usize, frame.cells.len());
@@ -597,7 +599,7 @@ fn snapshot_frame_validates_encodes_and_roundtrips() {
     assert_eq!(decoded, frame);
     assert_eq!(frame.encode().unwrap(), encoded);
     // frame_id 0 is invalid.
-    assert!(sim.snapshot_frame(0, world_id, branch_id, 100).is_err());
+    assert!(sim.snapshot_frame(0, world_id, branch_id, 120).is_err());
     // At tick 0 with no cells, empty frame is valid.
     let mut empty_cfg = SimConfig::default();
     empty_cfg.initial_cells = 0;
@@ -752,7 +754,7 @@ fn g1_under_light_grows_and_divides_with_closed_audit() {
     assert_eq!(first.instruction_count(), 12);
     assert_eq!(first.genes.len(), 3);
     let initial_energy = sim.cells().iter().next().expect("founder cell").energy_raw;
-    for _ in 0..160 {
+    for _ in 0..200 {
         step_checked(&mut sim);
     }
     assert!(
@@ -1227,9 +1229,9 @@ fn prom512_growth_audit_closes_through_tick_2143_and_2200() {
             sim.counters().deaths
         );
         if tick == 2143 {
-            assert_eq!(audit.live_cells, 138);
+            assert_eq!(audit.live_cells, 134);
             assert_eq!(sim.counters().births, 432);
-            assert_eq!(sim.counters().deaths, 302);
+            assert_eq!(sim.counters().deaths, 306);
         }
     }
     let audit = sim.audit();

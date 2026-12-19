@@ -4,7 +4,7 @@
   "case": "s1_light_gradient_short",
   "seed": 1000,
   "ticks": 60,
-  "state_hash": "75fbe555c901c14dd27648204d6a09e9f2faf7e9f638ecfbc136a1c253d94fe6",
+  "state_hash": "b9e895cbc94d5d3562c56f1477a64d40511d3ba1535a7a5330700f3d3cbe1fb1",
   "genesis_digest": "649fbf876327e6a13cdc83ef86961fb63df08d86b06ad92a8f2efe2063f3b023",
   "genomes": [
     {
@@ -35,5 +35,5 @@
     40,
     60
   ],
-  "milestone_digest": "b3e10041d13bb7ce7926228d383a6d78432570471ebbd853ecad4d4b6cfb237d"
+  "milestone_digest": "8b781197453c16330639c637e6123f77f75e67952896f2326550d0fe937af2fc"
 }

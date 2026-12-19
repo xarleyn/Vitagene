@@ -243,6 +243,17 @@
 - **Косметика.** `pigment_sat`, `shape_class`, `shape_param`, `wall_waviness` не
   входят в механику v1; свет/тепло/токсины/атаки идут через локальные
   поля/сенсоры и пространственный индекс, без `O(N²)`.
+- **Реализация VIT-87.** В `PhenotypeMechanicsConfig` сейчас входят поля
+  стенки (`version`, `envelope_full_mass_q_raw`, `envelope_build_rate_q16`,
+  `envelope_build_energy_per_full_raw`, `envelope_maint_linear_raw`,
+  `envelope_maint_quadratic_raw`, `envelope_decay_rate_q16`,
+  `envelope_protect_k_q16`, `envelope_diffusion_penalty_k_q16`); пигментные
+  коэффициенты/фотоповреждение добавляются VIT-88, токсин/`PUNCTURE`/`DIGEST`
+  сценарии — VIT-89. Защита стенки уже подключена к общему входящему урону
+  (токсины/тепло/контакт), диффузионный множитель масштабирует все
+  материальные `ABSORB` (`N/F/D/X`). При `e = 0`, в том числе у геномов без
+  валидной `PHN1`, механика вырождается в тождество, а `state_hash` и
+  snapshot v2 байты legacy-миров не меняются.
 
 ## 3.10. Абиотическая экология v1 (VIT-113, ruleset 2)
 

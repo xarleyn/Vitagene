@@ -86,8 +86,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use vitagene_analytics::{
     CellObservation, FieldTotal, MetricsTimeSeries, PopulationMetrics, PopulationSample,
 };
+use vitagene_cell::envelope::Q16_ONE_RAW;
 use vitagene_cell::units::{Q_RAW, U_RAW};
-use vitagene_cell::{Cell, CellConfig, CellStore, DeathCause, DeathOutcome, ReplicationAdvance};
+use vitagene_cell::{
+    Cell, CellConfig, CellStore, DeathCause, DeathOutcome, PhenotypeMechanicsConfig,
+    ReplicationAdvance,
+};
 use vitagene_chemistry::{Chemistry, StepReport};
 use vitagene_core::{
     BondId, CellId, Fx, GenomeId, OrganismId, Pcg32, STREAM_MUTATION, STREAM_SIMULATION, Tick, Vec2,
@@ -591,12 +595,15 @@ fn weighted_matter_of(matter: &[i64; MATTER_RESOURCE_COUNT]) -> i128 {
     weighted
 }
 
-fn cell_matter_snapshot(cell: &Cell) -> ([i64; MATTER_RESOURCE_COUNT], i64) {
+fn cell_matter_snapshot(
+    cell: &Cell,
+    phenotype: &PhenotypeMechanicsConfig,
+) -> ([i64; MATTER_RESOURCE_COUNT], i64) {
     let matter = [
         i64::from(cell.n_raw.max(0)),
         i64::from(cell.f_raw.max(0)),
         i64::from(cell.b_raw.max(0)),
-        i64::from(cell.m_raw.max(0)),
+        i64::from(cell.m_raw.max(0)).saturating_add(cell.envelope_mass_raw(phenotype)),
         i64::from(cell.d_raw.max(0)),
         i64::from(cell.x_raw.max(0)),
     ];
@@ -609,6 +616,7 @@ fn cell_matter_snapshot(cell: &Cell) -> ([i64; MATTER_RESOURCE_COUNT], i64) {
 /// See the module documentation for the tick pipeline and conservation audit.
 /// All state is integer/Q16.16; iteration order is ascending stable IDs.
 pub struct Simulation {
+    pub(crate) careers: career::CareerLedger,
     pub(crate) config: SimConfig,
     pub(crate) tick: Tick,
     pub(crate) world: World,
@@ -677,9 +685,12 @@ impl std::fmt::Debug for Simulation {
 }
 
 mod abiotic;
+mod career;
+use career::credit;
 mod actions;
 mod audit;
 mod construction;
+mod envelope;
 mod evolution;
 mod lifecycle;
 mod step;

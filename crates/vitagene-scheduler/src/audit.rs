@@ -205,6 +205,17 @@ pub struct SimCounters {
     pub epigenome_inheritance_energy_spent_raw: i64,
     /// Successful divisions oriented by the parent's heading (VIT-110).
     pub oriented_divisions: u64,
+    /// Raw energy spent building envelope thickness (VIT-87, recorded as heat).
+    pub envelope_build_energy_spent_raw: i64,
+    /// Raw energy paid for envelope maintenance (VIT-87, recorded as heat).
+    pub envelope_maint_paid_raw: i64,
+    /// Metabolic ticks where phenotype/envelope maintenance was unpaid (VIT-87).
+    pub envelope_maint_unpaid_ticks: u64,
+    /// Total envelope thickness degraded by unpaid maintenance in Q16.16
+    /// units (VIT-87).
+    pub envelope_thickness_degraded_q16: u64,
+    /// Raw energy charged by `REPAIR` for wall integrity restoration (VIT-87).
+    pub envelope_repair_energy_spent_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

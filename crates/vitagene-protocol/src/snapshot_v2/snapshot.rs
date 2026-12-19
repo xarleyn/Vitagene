@@ -450,6 +450,7 @@ impl WorldSnapshotV2 {
             abiotic: None,
             conjugation: None,
             differentiation: None,
+            phenotype: None,
         };
         let cells = 4usize;
         let field_channels = (0..V2_FIELD_CHANNEL_COUNT as u8)
@@ -484,6 +485,8 @@ impl WorldSnapshotV2 {
                 conjugation: None,
                 differentiation: None,
                 action_state: None,
+                phenotype: None,
+                careers: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

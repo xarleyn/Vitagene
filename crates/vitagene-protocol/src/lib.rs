@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod canonical;
+pub mod career;
 pub mod dto;
 pub mod error;
 pub mod ids;

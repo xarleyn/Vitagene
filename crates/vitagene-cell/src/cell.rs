@@ -3,10 +3,11 @@
 use vitagene_core::{BondId, CellId, Fx, GenomeId, Tick, Vec2};
 
 use crate::config::{BOND_SLOTS, CellConfig};
+use crate::envelope::{PhenotypeMechanicsConfig, Q16_ONE_RAW, effective_thickness_q16};
 use crate::error::CellError;
 use crate::lifecycle::{
-    DeathCause, DeathOutcome, LifecycleState, RepairOutcome, ReplicationAdvance,
-    ReplicationCancellation, ReplicationStart,
+    DeathCause, DeathOutcome, EnvelopeRepairOutcome, LifecycleState, RepairOutcome,
+    ReplicationAdvance, ReplicationCancellation, ReplicationStart,
 };
 use crate::units::{
     POTENTIAL_B_U_PER_Q, POTENTIAL_D_U_PER_Q, POTENTIAL_F_U_PER_Q, POTENTIAL_M_U_PER_Q,
@@ -59,6 +60,12 @@ pub struct Cell {
     pub membrane_integrity_raw: i32,
     /// Accumulated non-heritable damage in Q16.16 units.
     pub damage_raw: i32,
+    /// Built cell-wall/envelope thickness in Q16.16 (`0..=Q`; ADR-0013).
+    pub envelope_q16: i32,
+    /// Cell-wall/envelope structural integrity in Q16.16 (`0..=Q`; ADR-0013).
+    pub envelope_integrity_q16: i32,
+    /// Whether phenotype maintenance was paid on the last metabolic tick.
+    pub phenotype_maintained: bool,
     /// Light accumulator `a` in Q16.16 `[0, 1]`.
     pub light_accumulator_raw: i32,
     /// Whether the cell is alive (mirrors `!Dead`; maintained by cell methods).
@@ -97,6 +104,9 @@ impl Cell {
             birth_depth,
             membrane_integrity_raw: config.max_membrane_integrity_raw.max(0),
             damage_raw: 0,
+            envelope_q16: 0,
+            envelope_integrity_q16: Q16_ONE_RAW,
+            phenotype_maintained: false,
             light_accumulator_raw: 0,
             alive: true,
             lifecycle: LifecycleState::Active,
@@ -156,16 +166,102 @@ impl Cell {
         self.m_raw.saturating_sub(self.reserved_m_raw()).max(0)
     }
 
-    /// Total matter held by the cell across all pools (raw Q16.16 `q`),
+    /// Total matter held by the explicit cell pools (raw Q16.16 `q`),
     /// counting reserved pools exactly once because reserves stay in `b_raw`
     /// and `m_raw`.
-    pub fn total_matter_raw(&self) -> i64 {
+    pub fn explicit_matter_raw(&self) -> i64 {
         self.n_raw as i64
             + self.f_raw as i64
             + self.b_raw as i64
             + self.m_raw as i64
             + self.d_raw as i64
             + self.x_raw as i64
+    }
+
+    /// Implicit wall mass `M_env(e)` in raw Q16.16 `q` for `phenotype`.
+    pub fn envelope_mass_raw(&self, phenotype: &PhenotypeMechanicsConfig) -> i64 {
+        phenotype.envelope_mass_raw(self.envelope_q16)
+    }
+
+    /// Total matter held by the cell including the built wall mass `M_env(e)`
+    /// exactly once (raw Q16.16 `q`).
+    pub fn total_matter_raw_with(&self, phenotype: &PhenotypeMechanicsConfig) -> i64 {
+        self.explicit_matter_raw()
+            .saturating_add(self.envelope_mass_raw(phenotype))
+    }
+
+    /// Total matter held by the cell in raw Q16.16 `q`, including wall mass
+    /// under the default phenotype mechanics configuration.
+    ///
+    /// Callers with a custom [`PhenotypeMechanicsConfig`] must use
+    /// [`Cell::total_matter_raw_with`] so the wall mass uses the configured
+    /// `envelope_full_mass_q_raw`.
+    pub fn total_matter_raw(&self) -> i64 {
+        self.total_matter_raw_with(&PhenotypeMechanicsConfig::default())
+    }
+
+    /// Effective wall thickness `x_eff = floor(e * q_env / Q)` used by
+    /// protection and diffusion penalties.
+    pub fn effective_envelope_q16(&self) -> i32 {
+        effective_thickness_q16(self.envelope_q16, self.envelope_integrity_q16)
+    }
+
+    /// Restores wall integrity first and then cell damage using the combined
+    /// energy cost (ADR-0013 §3.6). Validation is atomic.
+    ///
+    /// For legacy cells (`q_env = Q`, `damage_raw` reduced integrity by the
+    /// same amount), restoring cell damage adds it back to
+    /// `membrane_integrity_raw` via `saturating_add`, matching the existing
+    /// `Cell::repair` contract exactly.
+    pub fn repair_with_envelope(
+        &mut self,
+        envelope_repaired_raw: i32,
+        cell_repaired_raw: i32,
+        energy_cost_raw: i32,
+    ) -> Result<EnvelopeRepairOutcome, CellError> {
+        if !self.is_alive() {
+            return Err(CellError::CellDead(self.id));
+        }
+        if envelope_repaired_raw < 0 {
+            return Err(CellError::InvalidAmount(envelope_repaired_raw));
+        }
+        if cell_repaired_raw < 0 {
+            return Err(CellError::InvalidAmount(cell_repaired_raw));
+        }
+        if energy_cost_raw < 0 {
+            return Err(CellError::InvalidEnergyCost(energy_cost_raw));
+        }
+        if envelope_repaired_raw == 0 && cell_repaired_raw == 0 {
+            return Ok(EnvelopeRepairOutcome {
+                envelope_repaired_raw: 0,
+                cell_repaired_raw: 0,
+                energy_paid_raw: 0,
+            });
+        }
+        let integrity = self.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
+        if envelope_repaired_raw > Q16_ONE_RAW - integrity {
+            return Err(CellError::InvalidAmount(envelope_repaired_raw));
+        }
+        if cell_repaired_raw > self.damage_raw.max(0) {
+            return Err(CellError::InvalidAmount(cell_repaired_raw));
+        }
+        if self.energy_raw < energy_cost_raw {
+            return Err(CellError::InsufficientEnergy {
+                required_raw: i64::from(energy_cost_raw),
+                available_raw: i64::from(self.energy_raw),
+            });
+        }
+        self.energy_raw -= energy_cost_raw;
+        self.envelope_integrity_q16 = integrity + envelope_repaired_raw;
+        self.damage_raw -= cell_repaired_raw;
+        self.membrane_integrity_raw = self
+            .membrane_integrity_raw
+            .saturating_add(cell_repaired_raw);
+        Ok(EnvelopeRepairOutcome {
+            envelope_repaired_raw,
+            cell_repaired_raw,
+            energy_paid_raw: energy_cost_raw,
+        })
     }
 
     /// Structural mass (`B + M`) in raw Q16.16 `q` units.
@@ -459,10 +555,22 @@ impl Cell {
     /// Computes the death outcome and resource return without mutating the cell.
     ///
     /// Reserves are already part of `b_raw`/`m_raw` and are therefore included
-    /// once. Return rules (ADR-0009): `B, M, F, D -> detritus`; `F` additionally
-    /// loses `16u` potential per full q as heat; `N -> nutrient field`;
-    /// `X -> toxin field`; remaining free energy `E -> heat`.
+    /// once. Built wall mass `M_env(e)` is returned to detritus with the same
+    /// `48u/q` potential (ADR-0013 §3.1/§7). Return rules (ADR-0009):
+    /// `B, M, M_env(e), F, D -> detritus`; `F` additionally loses `16u` potential
+    /// per full q as heat; `N -> nutrient field`; `X -> toxin field`; remaining
+    /// free energy `E -> heat`.
     pub fn preview_death(&self, cause: DeathCause) -> Result<DeathOutcome, CellError> {
+        self.preview_death_with_config(cause, &PhenotypeMechanicsConfig::default())
+    }
+
+    /// Computes the death outcome with an explicit phenotype mechanics config
+    /// so implicit wall mass uses the configured `envelope_full_mass_q_raw`.
+    pub fn preview_death_with_config(
+        &self,
+        cause: DeathCause,
+        phenotype: &PhenotypeMechanicsConfig,
+    ) -> Result<DeathOutcome, CellError> {
         if !self.is_alive() {
             return Err(CellError::CellDead(self.id));
         }
@@ -470,21 +578,23 @@ impl Cell {
         let f = i64::from(self.f_raw.max(0));
         let b = i64::from(self.b_raw.max(0));
         let m = i64::from(self.m_raw.max(0));
+        let wall = self.envelope_mass_raw(phenotype);
         let d = i64::from(self.d_raw.max(0));
         let x = i64::from(self.x_raw.max(0));
         let energy = i64::from(self.energy_raw.max(0));
 
-        let to_detritus_q = b + m + f + d;
-        let matter_in_raw = n + f + b + m + d + x;
+        let to_detritus_q = b + m + wall + f + d;
+        let matter_in_raw = n + f + b + m + wall + d + x;
         let matter_out_raw = to_detritus_q + n + x;
 
         let pot_n = potential_raw(n, POTENTIAL_N_U_PER_Q);
         let pot_f = potential_raw(f, POTENTIAL_F_U_PER_Q);
         let pot_b = potential_raw(b, POTENTIAL_B_U_PER_Q);
         let pot_m = potential_raw(m, POTENTIAL_M_U_PER_Q);
+        let pot_wall = potential_raw(wall, POTENTIAL_M_U_PER_Q);
         let pot_d = potential_raw(d, POTENTIAL_D_U_PER_Q);
         let pot_x = potential_raw(x, POTENTIAL_X_U_PER_Q);
-        let potential_in = pot_n + pot_f + pot_b + pot_m + pot_d + pot_x;
+        let potential_in = pot_n + pot_f + pot_b + pot_m + pot_wall + pot_d + pot_x;
         let potential_out = potential_raw(to_detritus_q, POTENTIAL_D_U_PER_Q)
             + potential_raw(x, POTENTIAL_X_U_PER_Q);
         let energy_in_raw = energy + potential_in;

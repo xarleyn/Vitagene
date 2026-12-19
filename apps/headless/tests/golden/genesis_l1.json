@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
+  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,
@@ -26,9 +26,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 258048,
-            "u": 1008,
-            "e_q16": 258048
+            "raw": 243127,
+            "u": 949,
+            "e_q16": 243127
           },
           "derived": true
         },
@@ -40,11 +40,11 @@
         "bounds": {
           "status": "available",
           "value": {
-            "min_x_raw": 603886,
-            "min_y_raw": 698885,
-            "max_x_raw": 1121557,
-            "max_y_raw": 1026558,
-            "max_radius_raw": 80264
+            "min_x_raw": 610772,
+            "min_y_raw": 704129,
+            "max_x_raw": 1122279,
+            "max_y_raw": 1025442,
+            "max_radius_raw": 78003
           },
           "derived": true
         }
@@ -56,9 +56,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 258176,
-            "u": 1008,
-            "e_q16": 258176
+            "raw": 243507,
+            "u": 951,
+            "e_q16": 243507
           },
           "derived": true
         },
@@ -70,11 +70,11 @@
         "bounds": {
           "status": "available",
           "value": {
-            "min_x_raw": 572530,
-            "min_y_raw": 975594,
-            "max_x_raw": 1121557,
-            "max_y_raw": 1493265,
-            "max_radius_raw": 80264
+            "min_x_raw": 580301,
+            "min_y_raw": 974872,
+            "max_x_raw": 1122279,
+            "max_y_raw": 1486379,
+            "max_radius_raw": 78003
           },
           "derived": true
         }
@@ -86,9 +86,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 257728,
-            "u": 1006,
-            "e_q16": 257728
+            "raw": 242175,
+            "u": 945,
+            "e_q16": 242175
           },
           "derived": true
         },
@@ -100,11 +100,11 @@
         "bounds": {
           "status": "available",
           "value": {
-            "min_x_raw": 1070593,
-            "min_y_raw": 572530,
-            "max_x_raw": 1446339,
-            "max_y_raw": 1026558,
-            "max_radius_raw": 80264
+            "min_x_raw": 1071709,
+            "min_y_raw": 580301,
+            "max_x_raw": 1440776,
+            "max_y_raw": 1025442,
+            "max_radius_raw": 78003
           },
           "derived": true
         }
@@ -116,9 +116,9 @@
         "mean_energy": {
           "status": "available",
           "value": {
-            "raw": 258261,
-            "u": 1008,
-            "e_q16": 258261
+            "raw": 243761,
+            "u": 952,
+            "e_q16": 243761
           },
           "derived": true
         },
@@ -130,11 +130,11 @@
         "bounds": {
           "status": "available",
           "value": {
-            "min_x_raw": 975594,
-            "min_y_raw": 968312,
-            "max_x_raw": 1535631,
-            "max_y_raw": 1383701,
-            "max_radius_raw": 80264
+            "min_x_raw": 974872,
+            "min_y_raw": 970573,
+            "max_x_raw": 1527550,
+            "max_y_raw": 1384423,
+            "max_radius_raw": 78003
           },
           "derived": true
         }

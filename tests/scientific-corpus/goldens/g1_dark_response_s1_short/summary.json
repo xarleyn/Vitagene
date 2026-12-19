@@ -7,7 +7,7 @@
   "seed": 1000,
   "ticks": 60,
   "hash_every": 20,
-  "state_hash": "b5e10a7e6202f4e6c4666ead7a1a8062305452ccb0dd4b255bbea8dc1d2d86ae",
+  "state_hash": "ddcf6759c350973893d3ef51e0d3e76012c1c782fe0c357aee95b84a1e7b2c63",
   "genesis_digest": "0918373633314bf6a04e56df897782bbdf155f36a3eee3f332dc8a7e180a0dc1",
   "final_summary": {
     "tick": 60,
@@ -17,9 +17,9 @@
     "genomes": 1,
     "lineage_nodes": 1,
     "bonds": 0,
-    "free_energy_raw": 1071104,
+    "free_energy_raw": 1060176,
     "matter_total_raw": 1616904192,
-    "heat_raw": 1091584,
+    "heat_raw": 1102512,
     "external_energy_input_raw": 1531904,
     "matter_residual_raw": 0,
     "energy_residual_raw": 0,
@@ -28,11 +28,11 @@
     "median_birth_depth_raw": 0,
     "max_birth_depth": 0,
     "bounds": {
-      "min_x_raw": 713161,
-      "min_y_raw": 708429,
-      "max_x_raw": 1388723,
-      "max_y_raw": 1388723,
-      "max_radius_raw": 78003
+      "min_x_raw": 713774,
+      "min_y_raw": 709005,
+      "max_x_raw": 1388147,
+      "max_y_raw": 1388147,
+      "max_radius_raw": 77427
     }
   },
   "audit": {
@@ -54,12 +54,12 @@
     "matter_initial_raw": 1616904192,
     "matter_decay_sink_raw": 0,
     "matter_residual_raw": 0,
-    "cell_free_energy_raw": 1071104,
+    "cell_free_energy_raw": 1060176,
     "potential_raw": 1597440,
-    "energy_pool_raw": 2668544,
+    "energy_pool_raw": 2657616,
     "initial_energy_pool_raw": 2228224,
     "external_energy_input_raw": 1531904,
-    "heat_raw": 1091584,
+    "heat_raw": 1102512,
     "energy_residual_raw": 0,
     "balanced": true
   },
@@ -108,6 +108,6 @@
     "interval_ticks": 20,
     "count": 3,
     "last_tick": 60,
-    "last_hash": "b5e10a7e6202f4e6c4666ead7a1a8062305452ccb0dd4b255bbea8dc1d2d86ae"
+    "last_hash": "ddcf6759c350973893d3ef51e0d3e76012c1c782fe0c357aee95b84a1e7b2c63"
   }
 }

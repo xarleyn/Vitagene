@@ -61,6 +61,8 @@ pub const V2_UNMAPPED_SIGNAL_ID: u8 = u8::MAX;
 pub const V2_MAX_TRANSMISSION_DELAY_TICKS: u32 = 1_024;
 /// Largest per-direction pending impulse queue capacity accepted in v2 DTOs.
 pub const V2_MAX_TRANSMISSION_QUEUE_CAPACITY: u32 = 64;
+/// Q16.16 value of `1.0` used for phenotype/envelope validation bounds.
+pub const V2_Q16_ONE_RAW: i32 = 65_536;
 
 /// Maximum cells in a v2 snapshot page.
 pub const V2_MAX_CELLS: usize = 1_048_576;

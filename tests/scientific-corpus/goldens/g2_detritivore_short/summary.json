@@ -7,7 +7,7 @@
   "seed": 200,
   "ticks": 120,
   "hash_every": 20,
-  "state_hash": "345d1d38722b628c77217d68844d7c9aed691cb337b003f507c271393a731347",
+  "state_hash": "2c73e75b2c08f0ae76970268a05a83a6235b6c999fdce594fb55a2422b721b4a",
   "genesis_digest": "363f18ca65ead7fa4641fd48d4971ffb814336b96a213b2ad141bedd83d24306",
   "final_summary": {
     "tick": 120,
@@ -17,9 +17,9 @@
     "genomes": 1,
     "lineage_nodes": 1,
     "bonds": 0,
-    "free_energy_raw": 260096,
+    "free_energy_raw": 230736,
     "matter_total_raw": 73400320,
-    "heat_raw": 886784,
+    "heat_raw": 916144,
     "external_energy_input_raw": 0,
     "matter_residual_raw": 0,
     "energy_residual_raw": 0,
@@ -28,11 +28,11 @@
     "median_birth_depth_raw": 0,
     "max_birth_depth": 0,
     "bounds": {
-      "min_x_raw": 720896,
-      "min_y_raw": 720896,
-      "max_x_raw": 1376256,
-      "max_y_raw": 1376256,
-      "max_radius_raw": 65536
+      "min_x_raw": 722277,
+      "min_y_raw": 722277,
+      "max_x_raw": 1374875,
+      "max_y_raw": 1374875,
+      "max_radius_raw": 64155
     }
   },
   "audit": {
@@ -54,12 +54,12 @@
     "matter_initial_raw": 73400320,
     "matter_decay_sink_raw": 0,
     "matter_residual_raw": 0,
-    "cell_free_energy_raw": 260096,
+    "cell_free_energy_raw": 230736,
     "potential_raw": 13664256,
-    "energy_pool_raw": 13924352,
+    "energy_pool_raw": 13894992,
     "initial_energy_pool_raw": 14811136,
     "external_energy_input_raw": 0,
-    "heat_raw": 886784,
+    "heat_raw": 916144,
     "energy_residual_raw": 0,
     "balanced": true
   },
@@ -108,6 +108,6 @@
     "interval_ticks": 20,
     "count": 6,
     "last_tick": 120,
-    "last_hash": "345d1d38722b628c77217d68844d7c9aed691cb337b003f507c271393a731347"
+    "last_hash": "2c73e75b2c08f0ae76970268a05a83a6235b6c999fdce594fb55a2422b721b4a"
   }
 }

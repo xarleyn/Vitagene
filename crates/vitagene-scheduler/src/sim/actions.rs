@@ -11,6 +11,9 @@ impl Simulation {
         &mut self,
         envelopes: &[ActionEnvelope],
     ) -> Result<(), SimError> {
+        for e in envelopes {
+            self.careers.intent(e.source_cell, &e.intent);
+        }
         self.resolve_action_batch(envelopes.to_vec())
     }
     pub(crate) fn resolve_action_batch(
@@ -79,6 +82,9 @@ impl Simulation {
                     .start_replication(cell_id, self.tick, length, cell_cfg)
                 {
                     Ok(start) => {
+                        self.careers.record(cell_id, |c| {
+                            credit(&mut c.division_raw, start.copy_cost_raw)
+                        });
                         self.counters.replication_starts += 1;
                         self.counters.replication_energy_spent_raw = self
                             .counters
@@ -387,6 +393,8 @@ impl Simulation {
             cell.velocity = old_velocity;
         }
         self.sync_body_position(cell_id, target);
+        self.careers
+            .record(cell_id, |c| credit(&mut c.movement_raw, cost_raw));
         self.counters.moves = self.counters.moves.saturating_add(1);
         self.counters.move_energy_spent_raw =
             self.counters.move_energy_spent_raw.saturating_add(cost_raw);
@@ -407,6 +415,8 @@ impl Simulation {
         let full = i64::from(HEADING_FULL_TURN_RAW.max(1));
         let updated = (current + i64::from(delta)).rem_euclid(full) as i32;
         self.headings.insert(cell_id, updated);
+        self.careers
+            .record(cell_id, |c| credit(&mut c.movement_raw, cost_raw));
         self.counters.rotates = self.counters.rotates.saturating_add(1);
         self.counters.rotate_energy_spent_raw = self
             .counters
@@ -456,6 +466,8 @@ impl Simulation {
             cell.velocity = velocity;
         }
         self.sync_body_velocity(cell_id, velocity);
+        self.careers
+            .record(cell_id, |c| credit(&mut c.movement_raw, cost_raw));
         self.counters.thrusts = self.counters.thrusts.saturating_add(1);
         self.counters.thrust_energy_spent_raw = self
             .counters
@@ -694,6 +706,13 @@ impl Simulation {
         }
         self.reservations.settle_batch(&ids);
         self.activity.entry(cell_id).or_default().transfer = self.tick.get();
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.transfers, 1);
+            credit(&mut c.actions_raw, cost_raw);
+            credit(&mut c.transferred_raw, amount_raw);
+        });
+        self.careers
+            .record(partner, |c| credit(&mut c.received_raw, amount_raw));
         self.counters.transfers = self.counters.transfers.saturating_add(1);
         self.counters.transfer_energy_spent_raw = self
             .counters
@@ -747,6 +766,10 @@ impl Simulation {
             .clamp(0, i64::from(i32::MAX)) as i32;
         self.world
             .set_signal_field(species, fx, fy, Fx::from_raw(updated));
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.signals, 1);
+            credit(&mut c.actions_raw, cost_raw)
+        });
         self.counters.emits = self.counters.emits.saturating_add(1);
         self.counters.emit_energy_spent_raw =
             self.counters.emit_energy_spent_raw.saturating_add(cost_raw);
@@ -833,6 +856,10 @@ impl Simulation {
         }
         self.add_field_raw(FieldChannel::Toxins, fx, fy, i64::from(actual))?;
         self.reservations.settle_batch(&ids);
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.lost_raw, actual);
+            credit(&mut c.actions_raw, cost_raw)
+        });
         self.counters.toxin_excretions = self.counters.toxin_excretions.saturating_add(1);
         self.counters.toxin_excreted_raw = self
             .counters
@@ -915,6 +942,8 @@ impl Simulation {
             },
         );
         self.reservations.settle_batch(&ids);
+        self.careers
+            .record(cell_id, |c| credit(&mut c.reinforce_raw, cost_raw));
         self.counters.reinforces = self.counters.reinforces.saturating_add(1);
         self.counters.reinforce_energy_spent_raw = self
             .counters
@@ -932,9 +961,12 @@ impl Simulation {
         Ok(())
     }
 
-    /// Applies damage through active `REINFORCE` protection. Returns
-    /// `(applied_raw, mitigated_raw)`, where `applied_raw` is bounded by the
-    /// remaining membrane integrity (matching `Cell::apply_damage`).
+    /// Applies incoming damage through wall protection/absorption and active
+    /// `REINFORCE` protection (ADR-0013 §3.4). Returns
+    /// `(applied_raw, mitigated_raw)`, where `applied_raw` is cell damage
+    /// bounded by the remaining membrane integrity (matching
+    /// `Cell::apply_damage`) and `mitigated_raw` is damage absorbed by
+    /// `REINFORCE`.
     pub(super) fn apply_mitigated_damage(
         &mut self,
         cell_id: CellId,
@@ -944,12 +976,30 @@ impl Simulation {
             return Ok((0, 0));
         }
         let tick = self.tick;
+        let phenotype = self.config.phenotype;
+        let mut remaining = requested_raw;
+        if let Some(cell) = self.cells.get_mut(cell_id)
+            && cell.is_alive()
+        {
+            let effective = cell.effective_envelope_q16();
+            let residual = phenotype.protection_residual_raw(i64::from(remaining), effective);
+            let residual = residual.clamp(0, i64::from(remaining)) as i32;
+            if cell.envelope_q16 > 0 && cell.envelope_integrity_q16 > 0 && residual > 0 {
+                let integrity = cell.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
+                let absorbed = residual.min(integrity);
+                cell.envelope_integrity_q16 = integrity - absorbed;
+                remaining = residual - absorbed;
+            } else {
+                remaining = residual;
+            }
+        }
+        let wall_mitigated = requested_raw - remaining;
         let mut mitigated = 0i32;
         if let Some(entry) = self.reinforcements.get_mut(&cell_id)
             && tick < entry.expires_tick
             && entry.amount_raw > 0
         {
-            mitigated = requested_raw.min(entry.amount_raw);
+            mitigated = remaining.min(entry.amount_raw);
             entry.amount_raw -= mitigated;
         }
         if self
@@ -965,7 +1015,7 @@ impl Simulation {
                 .damage_mitigated_raw
                 .saturating_add(i64::from(mitigated));
         }
-        let remaining = requested_raw - mitigated;
+        let remaining = remaining - mitigated;
         let applied = if remaining > 0 {
             match self.cells.get_mut(cell_id) {
                 Some(cell) if cell.is_alive() => cell.apply_damage(remaining)?,
@@ -974,6 +1024,10 @@ impl Simulation {
         } else {
             0
         };
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.damage_taken_raw, applied);
+            credit(&mut c.mitigated_raw, wall_mitigated + mitigated);
+        });
         Ok((applied, mitigated))
     }
 
@@ -986,36 +1040,64 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         };
-        let actual = amount.min(cell.damage_raw.max(0));
-        if actual <= 0 {
+        // REPAIR restores wall integrity first, then cell damage (ADR-0013
+        // §3.6); cost uses the existing combined per-unit rate.
+        let integrity = cell.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
+        let envelope_actual = amount.min(Q16_ONE_RAW - integrity);
+        let remaining = amount - envelope_actual;
+        let cell_actual = remaining.min(cell.damage_raw.max(0));
+        let total_actual = envelope_actual + cell_actual;
+        if total_actual <= 0 {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let cost_raw = self.config.cell.repair_cost_raw(actual);
+        let cost_raw = self.config.cell.repair_cost_raw(total_actual);
         if cost_raw <= 0 || cost_raw > i64::from(i32::MAX) {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let outcome = match self
-            .cells
-            .get_mut(cell_id)
-            .map(|cell| cell.repair(actual, cost_raw as i32))
-        {
-            Some(Ok(outcome)) => outcome,
-            _ => {
-                self.reject_mechanical_action();
-                return Ok(());
-            }
-        };
+        if i64::from(cell.energy_raw) < cost_raw {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let outcome =
+            match self.cells.get_mut(cell_id).map(|cell| {
+                cell.repair_with_envelope(envelope_actual, cell_actual, cost_raw as i32)
+            }) {
+                Some(Ok(outcome)) => outcome,
+                _ => {
+                    self.reject_mechanical_action();
+                    return Ok(());
+                }
+            };
         self.heat_raw = self
             .heat_raw
-            .checked_add(i64::from(outcome.energy_paid_raw))
+            .checked_add(cost_raw)
             .ok_or(SimError::Overflow("heat"))?;
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.repairs, 1);
+            credit(&mut c.repair_raw, outcome.energy_paid_raw);
+            credit(
+                &mut c.healed_raw,
+                outcome.cell_repaired_raw + outcome.envelope_repaired_raw,
+            );
+        });
         self.counters.repairs = self.counters.repairs.saturating_add(1);
         self.counters.repair_energy_spent_raw = self
             .counters
             .repair_energy_spent_raw
             .saturating_add(i64::from(outcome.energy_paid_raw));
+        if outcome.envelope_repaired_raw > 0 {
+            let envelope_cost = cost_raw.min(
+                self.config
+                    .cell
+                    .repair_cost_raw(outcome.envelope_repaired_raw),
+            );
+            self.counters.envelope_repair_energy_spent_raw = self
+                .counters
+                .envelope_repair_energy_spent_raw
+                .saturating_add(envelope_cost);
+        }
         Ok(())
     }
 
@@ -1231,6 +1313,19 @@ impl Simulation {
         source.b_raw += b;
         source.m_raw += m;
         source.energy_raw += energy - lost;
+        self.careers.record(id, |c| {
+            credit(&mut c.actions_raw, cost);
+            if damage_raw > 0 || energy > lost || b > 0 || m > 0 {
+                credit(&mut c.attacks, 1)
+            }
+            credit(&mut c.damage_dealt_raw, damage_raw);
+            credit(&mut c.prey_energy_raw, energy - lost);
+            credit(&mut c.absorbed_raw, i64::from(b) + i64::from(m));
+        });
+        self.careers.record(partner, |c| {
+            credit(&mut c.energy_lost_raw, energy);
+            credit(&mut c.lost_raw, i64::from(b) + i64::from(m));
+        });
         self.heat_raw = self
             .heat_raw
             .checked_add(i64::from(lost))
@@ -1334,6 +1429,10 @@ impl Simulation {
                 tick: self.tick,
             },
         );
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.hgt_exchanges, 1);
+            credit(&mut c.actions_raw, cost_raw)
+        });
         self.counters.hgt_exchanges = self.counters.hgt_exchanges.saturating_add(1);
         self.counters.hgt_energy_spent_raw =
             self.counters.hgt_energy_spent_raw.saturating_add(cost_raw);
@@ -1415,6 +1514,11 @@ impl Simulation {
                 let _ = self.lineage.mark_extinct(recipient_id);
             }
             self.pending_hgt.remove(&cell_id);
+            self.observe_genome(cell_id, new_genome_id);
+            self.careers.record(cell_id, |c| {
+                credit(&mut c.hgt_integrations, 1);
+                credit(&mut c.actions_raw, total_cost_raw)
+            });
             self.counters.hgt_integrations = self.counters.hgt_integrations.saturating_add(1);
             self.counters.hgt_energy_spent_raw = self
                 .counters
@@ -1476,6 +1580,11 @@ impl Simulation {
             let _ = self.lineage.mark_extinct(recipient_id);
         }
         self.pending_hgt.remove(&cell_id);
+        self.observe_genome(cell_id, new_genome_id);
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.hgt_integrations, 1);
+            credit(&mut c.actions_raw, cost_raw)
+        });
         self.counters.hgt_integrations = self.counters.hgt_integrations.saturating_add(1);
         self.counters.hgt_energy_spent_raw =
             self.counters.hgt_energy_spent_raw.saturating_add(cost_raw);
@@ -1569,6 +1678,7 @@ impl Simulation {
                     cell.energy_raw = new_energy as i32;
                 }
                 total_energy_spent = total_energy_spent.saturating_add(delta);
+                self.careers.record(id, |c| credit(&mut c.bonds_raw, delta));
             }
             let old_matter = self
                 .cells
@@ -1590,6 +1700,7 @@ impl Simulation {
                 }
                 let (fx, fy, _) = field_cell_coords(&self.world, position);
                 matter_deposits.push((fx, fy, delta));
+                self.careers.record(id, |c| credit(&mut c.lost_raw, delta));
             }
         }
         if total_energy_spent > 0 {
@@ -1613,6 +1724,9 @@ impl Simulation {
         }
         for bond in &report.formed {
             let bond_id = bond.bond_id;
+            for id in [bond.cell_a, bond.cell_b] {
+                self.careers.record(id, |c| credit(&mut c.bonds, 1));
+            }
             if let Some(cell_a) = self.cells.get_mut(bond.cell_a) {
                 let _ = cell_a.attach_bond(bond.slot_a as usize, bond_id);
             }

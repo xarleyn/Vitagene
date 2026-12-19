@@ -119,6 +119,7 @@ impl Simulation {
                 cell.energy_raw = fuel_after;
             }
             let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
+            self.careers.record(id, |c| credit(&mut c.vm_raw, spent));
             if spent > 0 {
                 self.heat_raw = self
                     .heat_raw
@@ -137,6 +138,7 @@ impl Simulation {
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                 let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                self.careers.intent(id, intent);
                 self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
                 if is_metabolic_intent(intent) {
                     outgoing_metabolic.push(envelope);
@@ -304,6 +306,7 @@ impl Simulation {
                     energy_before
                 };
                 let spent = i64::from(energy_before).saturating_sub(i64::from(lane.fuel_after));
+                self.careers.record(id, |c| credit(&mut c.vm_raw, spent));
                 if spent > 0 {
                     self.heat_raw = self
                         .heat_raw
@@ -329,6 +332,7 @@ impl Simulation {
                 for (ordinal, intent) in action_slice.iter().enumerate() {
                     let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                     let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                    self.careers.intent(id, intent);
                     self.counters.action_envelopes =
                         self.counters.action_envelopes.saturating_add(1);
                     if is_metabolic_intent(intent) {
@@ -418,6 +422,7 @@ impl Simulation {
             self.vm_slot = Some(vm);
             cell.energy_raw = fuel_after;
             let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
+            self.careers.record(id, |c| credit(&mut c.vm_raw, spent));
             if spent > 0 {
                 self.heat_raw = self
                     .heat_raw
@@ -437,6 +442,7 @@ impl Simulation {
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                 let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
+                self.careers.intent(id, intent);
                 self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
                 if is_metabolic_intent(intent) {
                     let entry = match pending_entry {

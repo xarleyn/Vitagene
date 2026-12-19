@@ -4,7 +4,7 @@
   "case": "g0_genesis_division",
   "seed": 42,
   "ticks": 120,
-  "state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
+  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
   "genesis_digest": "6878a0ca571d609746f73fb3f8157f9a2db664942410ecdf855beb6697a946de",
   "genomes": [
     {
@@ -21,14 +21,14 @@
     "genomes": 1,
     "births": 8,
     "deaths": 0,
-    "last_birth_tick": 100,
+    "last_birth_tick": 104,
     "max_birth_depth": 1,
     "median_birth_depth_raw": 32768,
     "mutation_events": 0,
     "replication_starts": 8,
     "division_attempts": 8
   },
-  "lineage_digest": "840f099d76dc80ff788b62a83fdbefacd68be5145040782366cfb0c31db4e3a5",
+  "lineage_digest": "3fb851dc368bd67edbf1266a916fb072beff06cc74e0691f4cf323b87a30b1db",
   "milestone_count": 6,
   "milestone_ticks": [
     20,
@@ -38,5 +38,5 @@
     100,
     120
   ],
-  "milestone_digest": "66be4eac1dc0389079cce8e8f31306e32693f6ef11d5eb2790b704df04e62552"
+  "milestone_digest": "51c60ace94a1607cd504c5487be69d392301a40e507d21234546741e39930218"
 }

@@ -50,17 +50,20 @@ impl Simulation {
         let mut matter = [0i64; MATTER_RESOURCE_COUNT];
         let mut matter_cells = 0i64;
         let mut free_energy = 0i64;
+        let phenotype = self.config.phenotype;
         for cell in self.cells.iter() {
+            let wall = cell.envelope_mass_raw(&phenotype);
             matter[0] += i64::from(cell.n_raw);
             matter[1] += i64::from(cell.f_raw);
             matter[2] += i64::from(cell.b_raw);
-            matter[3] += i64::from(cell.m_raw);
+            matter[3] += i64::from(cell.m_raw) + wall;
             matter[4] += i64::from(cell.d_raw);
             matter[5] += i64::from(cell.x_raw);
             matter_cells += i64::from(cell.n_raw)
                 + i64::from(cell.f_raw)
                 + i64::from(cell.b_raw)
                 + i64::from(cell.m_raw)
+                + wall
                 + i64::from(cell.d_raw)
                 + i64::from(cell.x_raw);
             free_energy += i64::from(cell.energy_raw);

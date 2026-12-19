@@ -759,6 +759,90 @@ impl DifferentiationConfigV2 {
     }
 }
 
+/// Additive v2 functional phenotype/wall mechanics configuration (VIT-87,
+/// ADR-0013). Encoded only when non-default (extension version 9) so legacy
+/// payloads stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhenotypeMechanicsConfigV2 {
+    pub version: u16,
+    pub envelope_full_mass_q_raw: i64,
+    pub envelope_build_rate_q16: i32,
+    pub envelope_build_energy_per_full_raw: i64,
+    pub envelope_maint_linear_raw: i64,
+    pub envelope_maint_quadratic_raw: i64,
+    pub envelope_decay_rate_q16: i32,
+    pub envelope_protect_k_q16: i32,
+    pub envelope_diffusion_penalty_k_q16: i32,
+}
+
+impl PhenotypeMechanicsConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.version != 1 {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "v2 phenotype config version {} is not supported",
+                self.version
+            )));
+        }
+        if self.envelope_full_mass_q_raw < 0
+            || self.envelope_build_energy_per_full_raw < 0
+            || self.envelope_maint_linear_raw < 0
+            || self.envelope_maint_quadratic_raw < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype wall costs/mass must be non-negative".to_owned(),
+            ));
+        }
+        if !(0..=V2_Q16_ONE_RAW).contains(&self.envelope_build_rate_q16)
+            || !(0..=V2_Q16_ONE_RAW).contains(&self.envelope_decay_rate_q16)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype build/decay rates must be within Q16.16 [0, 1]".to_owned(),
+            ));
+        }
+        if self.envelope_protect_k_q16 <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype protect K must be positive".to_owned(),
+            ));
+        }
+        if !(0..V2_Q16_ONE_RAW).contains(&self.envelope_diffusion_penalty_k_q16) {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype diffusion penalty must be within Q16.16 [0, 1)".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u16(self.version);
+        enc.write_i64(self.envelope_full_mass_q_raw);
+        enc.write_i32(self.envelope_build_rate_q16);
+        enc.write_i64(self.envelope_build_energy_per_full_raw);
+        enc.write_i64(self.envelope_maint_linear_raw);
+        enc.write_i64(self.envelope_maint_quadratic_raw);
+        enc.write_i32(self.envelope_decay_rate_q16);
+        enc.write_i32(self.envelope_protect_k_q16);
+        enc.write_i32(self.envelope_diffusion_penalty_k_q16);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            version: dec.read_u16()?,
+            envelope_full_mass_q_raw: dec.read_i64()?,
+            envelope_build_rate_q16: dec.read_i32()?,
+            envelope_build_energy_per_full_raw: dec.read_i64()?,
+            envelope_maint_linear_raw: dec.read_i64()?,
+            envelope_maint_quadratic_raw: dec.read_i64()?,
+            envelope_decay_rate_q16: dec.read_i32()?,
+            envelope_protect_k_q16: dec.read_i32()?,
+            envelope_diffusion_penalty_k_q16: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldConfigV2 {
@@ -813,6 +897,9 @@ pub struct WorldConfigV2 {
     /// Optional additive differentiation/epigenome-inheritance configuration
     /// (VIT-110, ADR-0019); `None` means the legacy default.
     pub differentiation: Option<DifferentiationConfigV2>,
+    /// Optional additive functional phenotype/wall mechanics configuration
+    /// (VIT-87, ADR-0013); `None` means the legacy default config.
+    pub phenotype: Option<PhenotypeMechanicsConfigV2>,
 }
 // VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
@@ -881,6 +968,9 @@ impl WorldConfigV2 {
         }
         if let Some(differentiation) = &self.differentiation {
             differentiation.validate()?;
+        }
+        if let Some(phenotype) = &self.phenotype {
+            phenotype.validate()?;
         }
         if let Some(cost) = self.offspring.fidelity_cost_per_full_raw
             && cost < 0
@@ -1043,7 +1133,58 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(differentiation) = &self.differentiation {
+        if let Some(phenotype) = &self.phenotype {
+            // Additive extension v9: all existing optional sections + VIT-111
+            // offspring fidelity cost + VIT-112 conjugation + VIT-110
+            // differentiation configuration + VIT-87 phenotype mechanics.
+            enc.write_u8(9);
+            for option in [
+                self.signaling.is_some(),
+                self.combat.is_some(),
+                self.surface.is_some(),
+                self.transmission.is_some(),
+                self.abiotic.is_some(),
+            ] {
+                enc.write_u8(u8::from(option));
+            }
+            if let Some(signaling) = &self.signaling {
+                signaling.encode_into(&mut enc)?;
+            }
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            match self.offspring.fidelity_cost_per_full_raw {
+                Some(cost) => {
+                    enc.write_u8(1);
+                    enc.write_i64(cost);
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.conjugation {
+                Some(conjugation) => {
+                    enc.write_u8(1);
+                    conjugation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.differentiation {
+                Some(differentiation) => {
+                    enc.write_u8(1);
+                    differentiation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            phenotype.encode_into(&mut enc)?;
+        } else if let Some(differentiation) = &self.differentiation {
             // Additive extension v8: all existing optional sections + VIT-111
             // offspring fidelity cost + VIT-112 conjugation + VIT-110
             // differentiation configuration.
@@ -1439,6 +1580,7 @@ impl WorldConfigV2 {
         let mut abiotic = None;
         let mut conjugation = None;
         let mut differentiation = None;
+        let mut phenotype = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -1693,6 +1835,52 @@ impl WorldConfigV2 {
                     differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
+                9 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 9 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let signaling = if read_flag(&mut dec, "signaling")? {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if read_flag(&mut dec, "combat")? {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if read_flag(&mut dec, "surface")? {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if read_flag(&mut dec, "transmission")? {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "offspring_fidelity")? {
+                        offspring.fidelity_cost_per_full_raw = Some(dec.read_i64()?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(ConjugationConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
+                    }
+                    phenotype = Some(PhenotypeMechanicsConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 world config extension version {other}"
@@ -1741,6 +1929,7 @@ impl WorldConfigV2 {
             abiotic,
             conjugation,
             differentiation,
+            phenotype,
         };
         value.validate()?;
         Ok(value)

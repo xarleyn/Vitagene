@@ -238,6 +238,10 @@ impl Simulation {
         }
         self.counters.transmission_emits = self.counters.transmission_emits.saturating_add(1);
         self.counters.emits = self.counters.emits.saturating_add(1);
+        self.careers.record(cell_id, |c| {
+            credit(&mut c.signals, 1);
+            credit(&mut c.actions_raw, cost)
+        });
         self.counters.transmission_energy_spent_raw = self
             .counters
             .transmission_energy_spent_raw
@@ -328,6 +332,9 @@ impl Simulation {
                             .transmission_plasticity_weakened
                             .saturating_add(1);
                     }
+                    self.careers.record(target, |c| {
+                        credit(&mut c.bonds_raw, config.plasticity_cost_raw)
+                    });
                     self.counters.transmission_plasticity_energy_spent_raw = self
                         .counters
                         .transmission_plasticity_energy_spent_raw
@@ -374,6 +381,9 @@ impl Simulation {
                         continue;
                     }
                     if self.spend_action_energy(cell_id, config.maintenance_cost_per_side_raw)? {
+                        self.careers.record(cell_id, |c| {
+                            credit(&mut c.bonds_raw, config.maintenance_cost_per_side_raw)
+                        });
                         self.counters.transmission_maintenance_charged = self
                             .counters
                             .transmission_maintenance_charged

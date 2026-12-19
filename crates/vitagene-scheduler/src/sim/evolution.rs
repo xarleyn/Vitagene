@@ -288,6 +288,14 @@ impl Simulation {
                     }
                 }
                 let child = outcome.child;
+                self.careers.record(parent_id, |c| {
+                    credit(&mut c.division_raw, total_division_cost);
+                    credit(&mut c.offspring, 1);
+                    if offspring.mutated {
+                        credit(&mut c.mutations, 1)
+                    }
+                });
+                self.observe_birth(child.id, Some(parent_id));
                 self.tick_capture.divisions.push(CapturedDivision {
                     tick: self.tick.get(),
                     parent_cell_id: parent_id.raw(),

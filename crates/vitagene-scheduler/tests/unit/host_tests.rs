@@ -799,15 +799,16 @@ fn host_queries_match_simulation_state_and_validate_snapshots() {
     assert_eq!(trace.status, SimStatus::Rejected);
     assert_eq!(error_of(trace).code, SimErrorCode::NotFound);
 
-    // Real G0 division: after 100 ticks from tick 0 the population grows.
+    // Real G0 division: with the VIT-87 PHN1 wall the population grows by
+    // the familiar horizon around tick 116-120; check after 140 ticks.
     let host2 = new_host(small_config(), G0_PHOTOTROPH_ASM);
     subscribe(&host2, world, branch, epoch, 0, 1, 30);
     let _ = host2.take_latest_frame();
-    let (_, grown) = step(&host2, world, branch, epoch, 0, 2, 100);
-    assert_eq!(grown.tick, 100);
-    let grown_frame = host2.take_latest_frame().expect("tick 100 frame");
+    let (_, grown) = step(&host2, world, branch, epoch, 0, 2, 140);
+    assert_eq!(grown.tick, 140);
+    let grown_frame = host2.take_latest_frame().expect("tick 140 frame");
     grown_frame.validate().unwrap();
-    assert_eq!(grown_frame.tick, 100);
+    assert_eq!(grown_frame.tick, 140);
     assert!(grown_frame.summary.cell_count > 4);
     assert_eq!(
         grown_frame.summary.cell_count as usize,

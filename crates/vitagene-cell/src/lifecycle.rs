@@ -180,6 +180,17 @@ pub struct ReplicationCancellation {
     pub energy_refunded_raw: i64,
 }
 
+/// Result of a successful envelope + cell repair action (`REPAIR`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvelopeRepairOutcome {
+    /// Wall integrity restored (raw Q16.16 integrity units).
+    pub envelope_repaired_raw: i32,
+    /// Cell damage repaired (raw Q16.16 damage units).
+    pub cell_repaired_raw: i32,
+    /// Energy charged for the combined repair (raw energy).
+    pub energy_paid_raw: i32,
+}
+
 /// Result of a successful repair operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepairOutcome {
@@ -199,7 +210,7 @@ pub struct DeathOutcome {
     pub cell_id: vitagene_core::CellId,
     /// Cause of death.
     pub cause: DeathCause,
-    /// Matter returned to the detritus pool: `B + M + F + D`.
+    /// Matter returned to the detritus pool: `B + M + M_env(wall) + F + D`.
     pub to_detritus_q: i64,
     /// Matter returned to the nutrient field (`N`).
     pub to_field_nutrients_q: i64,

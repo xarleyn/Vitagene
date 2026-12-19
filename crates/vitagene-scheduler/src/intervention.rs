@@ -665,6 +665,7 @@ impl Simulation {
         self.lineage
             .add_user_injection(genome_id, self.tick, cell_id, LineageId(lineage_id), digest)
             .map_err(|error| InterventionError::InvalidGenome(error.to_string()))?;
+        self.observe_birth(cell_id, None);
         self.weighted_matter_sum = self
             .weighted_matter_sum
             .checked_add(plan.weighted_delta)
@@ -743,6 +744,7 @@ impl Simulation {
         self.lineage
             .add_user_injection(new_genome_id, self.tick, cell_id, lineage_id, digest)
             .map_err(|error| InterventionError::InvalidGenome(error.to_string()))?;
+        self.observe_genome(cell_id, new_genome_id);
         self.verify_intervention_audit()?;
         Ok(AppliedIntervention {
             external_delta,

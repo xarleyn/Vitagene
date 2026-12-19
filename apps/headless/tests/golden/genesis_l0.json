@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
+  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,
@@ -20,26 +20,26 @@
     "genomes": 1,
     "lineage_nodes": 1,
     "bonds": 0,
-    "free_energy_raw": 4128768,
+    "free_energy_raw": 3890032,
     "matter_total_raw": 1616904192,
-    "heat_raw": 3211264,
-    "external_energy_input_raw": 8650752,
+    "heat_raw": 3187856,
+    "external_energy_input_raw": 8290304,
     "matter_residual_raw": 0,
     "energy_residual_raw": 0,
     "balanced": true,
     "bounds": {
-      "min_x_raw": 572530,
-      "min_y_raw": 572530,
-      "max_x_raw": 1535631,
-      "max_y_raw": 1493265,
-      "max_radius_raw": 80264
+      "min_x_raw": 580301,
+      "min_y_raw": 580301,
+      "max_x_raw": 1527550,
+      "max_y_raw": 1486379,
+      "max_radius_raw": 78003
     },
     "mean_energy": {
       "status": "available",
       "value": {
-        "raw": 258048,
-        "u": 1008,
-        "e_q16": 258048
+        "raw": 243127,
+        "u": 949,
+        "e_q16": 243127
       },
       "derived": true
     },

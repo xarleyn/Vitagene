@@ -1020,6 +1020,107 @@ impl SchedulerDifferentiationV2 {
     }
 }
 
+/// Per-cell authoritative envelope state stored by the additive VIT-87
+/// scheduler phenotype extension (cells at neutral default `(0, Q, false)`
+/// may be omitted; restore fills defaults).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellEnvelopeStateV2 {
+    pub cell_id: u64,
+    pub envelope_q16: i32,
+    pub envelope_integrity_q16: i32,
+    pub phenotype_maintained: bool,
+}
+
+/// Additive scheduler phenotype/envelope extension (VIT-87, ADR-0013):
+/// wall maintenance/build/degradation/repair counters and per-cell envelope
+/// state. Encoded only when non-default (extension version 9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerPhenotypeV2 {
+    pub envelope_build_energy_spent_raw: i64,
+    pub envelope_maint_paid_raw: i64,
+    pub envelope_maint_unpaid_ticks: u64,
+    pub envelope_thickness_degraded_q16: u64,
+    pub envelope_repair_energy_spent_raw: i64,
+    pub cells: Vec<CellEnvelopeStateV2>,
+}
+
+impl SchedulerPhenotypeV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.envelope_build_energy_spent_raw < 0
+            || self.envelope_maint_paid_raw < 0
+            || self.envelope_repair_energy_spent_raw < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 phenotype energy ledgers must be non-negative".to_owned(),
+            ));
+        }
+        ensure_strictly_sorted_by(&self.cells, |cell| cell.cell_id, "phenotype.cells")?;
+        if self.cells.len() > V2_MAX_CELLS {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "phenotype.cells",
+                actual: self.cells.len() as u64,
+                limit: V2_MAX_CELLS as u64,
+            });
+        }
+        for cell in &self.cells {
+            if !(0..=V2_Q16_ONE_RAW).contains(&cell.envelope_q16)
+                || !(0..=V2_Q16_ONE_RAW).contains(&cell.envelope_integrity_q16)
+            {
+                return Err(ProtocolError::InvalidPayload(
+                    "v2 phenotype envelope state must be within Q16.16 [0, 1]".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i64(self.envelope_build_energy_spent_raw);
+        enc.write_i64(self.envelope_maint_paid_raw);
+        enc.write_u64(self.envelope_maint_unpaid_ticks);
+        enc.write_u64(self.envelope_thickness_degraded_q16);
+        enc.write_i64(self.envelope_repair_energy_spent_raw);
+        enc.write_count_u32(self.cells.len(), V2_MAX_CELLS, "phenotype.cells")?;
+        for cell in &self.cells {
+            enc.write_u64(cell.cell_id);
+            enc.write_i32(cell.envelope_q16);
+            enc.write_i32(cell.envelope_integrity_q16);
+            enc.write_bool(cell.phenotype_maintained);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let envelope_build_energy_spent_raw = dec.read_i64()?;
+        let envelope_maint_paid_raw = dec.read_i64()?;
+        let envelope_maint_unpaid_ticks = dec.read_u64()?;
+        let envelope_thickness_degraded_q16 = dec.read_u64()?;
+        let envelope_repair_energy_spent_raw = dec.read_i64()?;
+        let count = dec.read_count_u32(V2_MAX_CELLS, "phenotype.cells")?;
+        dec.ensure_remaining(count.saturating_mul(17))?;
+        let mut cells = Vec::with_capacity(count);
+        for _ in 0..count {
+            cells.push(CellEnvelopeStateV2 {
+                cell_id: dec.read_u64()?,
+                envelope_q16: dec.read_i32()?,
+                envelope_integrity_q16: dec.read_i32()?,
+                phenotype_maintained: dec.read_bool()?,
+            });
+        }
+        let value = Self {
+            envelope_build_energy_spent_raw,
+            envelope_maint_paid_raw,
+            envelope_maint_unpaid_ticks,
+            envelope_thickness_degraded_q16,
+            envelope_repair_energy_spent_raw,
+            cells,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1056,6 +1157,10 @@ pub struct SchedulerStateV2 {
     /// Optional additive VIT-33 action-state extension: commit phase,
     /// next-tick marker and active reservation ledger.
     pub action_state: Option<SchedulerActionStateV2>,
+    /// Optional additive VIT-87 phenotype/envelope extension: wall state and
+    /// maintenance/build/degradation/repair counters.
+    pub phenotype: Option<SchedulerPhenotypeV2>,
+    pub careers: Option<crate::career::CareerSnapshotV1>,
 }
 
 impl SchedulerStateV2 {
@@ -1105,6 +1210,12 @@ impl SchedulerStateV2 {
         }
         if let Some(action_state) = &self.action_state {
             action_state.validate(self.tick)?;
+        }
+        if let Some(phenotype) = &self.phenotype {
+            phenotype.validate()?;
+        }
+        if let Some(careers) = &self.careers {
+            careers.validate(self.tick)?;
         }
         Ok(())
     }
@@ -1165,7 +1276,68 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if let Some(action_state) = &self.action_state {
+        if let Some(careers) = &self.careers {
+            enc.write_u8(10);
+            macro_rules! optional {
+                ($($section:ident),+) => {$(
+                    enc.write_bool(self.$section.is_some());
+                    if let Some(section)=&self.$section { section.encode_into(&mut enc)?; }
+                )+};
+            }
+            optional!(
+                combat,
+                surface,
+                transmission,
+                abiotic,
+                mutation,
+                conjugation,
+                differentiation,
+                action_state,
+                phenotype
+            );
+            careers.encode_into(&mut enc)?;
+        } else if let Some(phenotype) = &self.phenotype {
+            // Additive extension v9: all existing optional sections + VIT-87
+            // phenotype/envelope state and counters.
+            enc.write_u8(9);
+            for option in [
+                self.combat.is_some(),
+                self.surface.is_some(),
+                self.transmission.is_some(),
+                self.abiotic.is_some(),
+                self.mutation.is_some(),
+                self.conjugation.is_some(),
+                self.differentiation.is_some(),
+                self.action_state.is_some(),
+            ] {
+                enc.write_u8(u8::from(option));
+            }
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            if let Some(mutation) = &self.mutation {
+                mutation.encode_into(&mut enc)?;
+            }
+            if let Some(conjugation) = &self.conjugation {
+                conjugation.encode_into(&mut enc)?;
+            }
+            if let Some(differentiation) = &self.differentiation {
+                differentiation.encode_into(&mut enc)?;
+            }
+            if let Some(action_state) = &self.action_state {
+                action_state.encode_into(&mut enc)?;
+            }
+            phenotype.encode_into(&mut enc)?;
+        } else if let Some(action_state) = &self.action_state {
             // Additive extension v8: all existing optional sections + VIT-33
             // action-state/reservation ledger extension. Flags and sections
             // are interleaved exactly like extensions v1..v7.
@@ -1444,6 +1616,8 @@ impl SchedulerStateV2 {
         let mut conjugation = None;
         let mut differentiation = None;
         let mut action_state = None;
+        let mut phenotype = None;
+        let mut careers = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -1626,6 +1800,48 @@ impl SchedulerStateV2 {
                     }
                     action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
                 }
+                version @ (9 | 10) => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 9 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "mutation")? {
+                        mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(SchedulerConjugationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "action_state")? {
+                        action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
+                    }
+                    if version == 9 || dec.read_bool()? {
+                        phenotype = Some(SchedulerPhenotypeV2::decode_from(&mut dec)?);
+                    }
+                    if version == 10 {
+                        careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
+                    }
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 scheduler extension version {other}"
@@ -1657,6 +1873,8 @@ impl SchedulerStateV2 {
             conjugation,
             differentiation,
             action_state,
+            phenotype,
+            careers,
         };
         value.validate()?;
         Ok(value)

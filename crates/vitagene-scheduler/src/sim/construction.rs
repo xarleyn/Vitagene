@@ -111,6 +111,7 @@ impl Simulation {
             tick_capture: TickCapture::default(),
             activity: BTreeMap::new(),
             phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
+            careers: Default::default(),
             runtime: ExecutionRuntime::default(),
         };
         let mut sim = sim;
@@ -306,6 +307,7 @@ impl Simulation {
         } else {
             let _ = self.lineage.mark_extant(genome);
         }
+        self.observe_birth(cell_id, None);
         Ok(cell_id)
     }
 

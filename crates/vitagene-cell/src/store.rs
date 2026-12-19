@@ -6,6 +6,7 @@ use vitagene_core::{CellId, GenomeId, Tick, Vec2};
 
 use crate::cell::Cell;
 use crate::config::{BOND_SLOTS, CellConfig};
+use crate::envelope::{PhenotypeMechanicsConfig, Q16_ONE_RAW};
 use crate::error::CellError;
 use crate::lifecycle::{
     DeathCause, DeathOutcome, LifecycleState, MaintenanceOutcome, ReplicationAdvance,
@@ -221,9 +222,19 @@ impl CellStore {
             .sum()
     }
 
-    /// Sum of all cell matter across all pools in raw Q16.16 `q` units.
+    /// Sum of all cell matter across all pools in raw Q16.16 `q` units,
+    /// including implicit wall mass under the default phenotype config.
     pub fn total_matter_raw(&self) -> i64 {
-        self.cells.values().map(Cell::total_matter_raw).sum()
+        self.total_matter_raw_with(&PhenotypeMechanicsConfig::default())
+    }
+
+    /// Sum of all cell matter including implicit wall mass `M_env(e)` under
+    /// an explicit phenotype mechanics configuration.
+    pub fn total_matter_raw_with(&self, phenotype: &PhenotypeMechanicsConfig) -> i64 {
+        self.cells
+            .values()
+            .map(|cell| cell.total_matter_raw_with(phenotype))
+            .sum()
     }
 
     /// Starts replication for `id` via [`Cell::start_replication`].
@@ -283,21 +294,45 @@ impl CellStore {
         }
     }
 
-    /// Computes death resource return for `id` without mutating the store.
+    /// Computes death resource return for `id` without mutating the store
+    /// using the default phenotype configuration.
     pub fn preview_death(&self, id: CellId, cause: DeathCause) -> Result<DeathOutcome, CellError> {
+        self.preview_death_with_config(id, cause, &PhenotypeMechanicsConfig::default())
+    }
+
+    /// Computes death resource return for `id` without mutating the store
+    /// using an explicit phenotype configuration for implicit wall mass.
+    pub fn preview_death_with_config(
+        &self,
+        id: CellId,
+        cause: DeathCause,
+        phenotype: &PhenotypeMechanicsConfig,
+    ) -> Result<DeathOutcome, CellError> {
         let cell = self.get(id).ok_or(CellError::CellNotFound(id))?;
-        cell.preview_death(cause)
+        cell.preview_death_with_config(cause, phenotype)
     }
 
     /// Kills and removes a cell, returning its matter/energy return outcome.
     ///
     /// Reserves are included exactly once because they remain inside the
-    /// cell's `b_raw`/`m_raw` pools. A second call returns `CellNotFound`
+    /// cell's `b_raw`/`m_raw` pools. Built wall mass `M_env(e)` is returned to
+    /// detritus with the same potential. A second call returns `CellNotFound`
     /// (no double release).
     pub fn kill_cell(&mut self, id: CellId, cause: DeathCause) -> Result<DeathOutcome, CellError> {
+        self.kill_cell_with_config(id, cause, &PhenotypeMechanicsConfig::default())
+    }
+
+    /// Kills and removes a cell with an explicit phenotype configuration so
+    /// implicit wall mass is accounted with `envelope_full_mass_q_raw`.
+    pub fn kill_cell_with_config(
+        &mut self,
+        id: CellId,
+        cause: DeathCause,
+        phenotype: &PhenotypeMechanicsConfig,
+    ) -> Result<DeathOutcome, CellError> {
         let outcome = {
             let cell = self.cells.get(&id).ok_or(CellError::CellNotFound(id))?;
-            cell.preview_death(cause)?
+            cell.preview_death_with_config(cause, phenotype)?
         };
         self.cells.remove(&id);
         Ok(outcome)
@@ -319,8 +354,11 @@ impl CellStore {
     /// * all other free pools (`N`, `F`, `D`, `X`) are split with floor half
     ///   to the child and the remainder to the parent;
     /// * the parent returns to `Active`; the child starts `Active` with
-    ///   `damage == 0`, full membrane integrity, empty bonds, and
-    ///   `birth_depth = parent.birth_depth + 1`.
+    ///   `damage == 0`, full membrane integrity, empty bonds, zero built wall
+    ///   (`envelope_q16 = 0`, `envelope_integrity_q16 = Q`,
+    ///   `phenotype_maintained = false`), and `birth_depth = parent.birth_depth + 1`.
+    ///   The parent's built wall and its implicit mass remain with the parent;
+    ///   the child inherits the genome target and rebuilds from its own pools.
     ///
     /// `child_genome` is supplied by the caller (mutation/evolution logic
     /// lives outside this crate). `mutated` in the outcome is
@@ -443,6 +481,9 @@ impl CellStore {
             birth_depth: parent.birth_depth.saturating_add(1),
             membrane_integrity_raw: config.max_membrane_integrity_raw.max(0),
             damage_raw: 0,
+            envelope_q16: 0,
+            envelope_integrity_q16: Q16_ONE_RAW,
+            phenotype_maintained: false,
             light_accumulator_raw: 0,
             alive: true,
             lifecycle: LifecycleState::Active,

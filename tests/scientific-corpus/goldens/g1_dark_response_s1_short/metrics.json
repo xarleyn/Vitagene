@@ -7,7 +7,7 @@
     "seed": 1000,
     "ticks": 60,
     "state_hash_algorithm": "blake3-256",
-    "state_hash": "b5e10a7e6202f4e6c4666ead7a1a8062305452ccb0dd4b255bbea8dc1d2d86ae"
+    "state_hash": "ddcf6759c350973893d3ef51e0d3e76012c1c782fe0c357aee95b84a1e7b2c63"
   },
   "sample_interval_ticks": 60,
   "units": {
@@ -39,8 +39,8 @@
       "median_birth_depth_x2": 0,
       "p95_birth_depth_raw": 0,
       "max_birth_depth": 0,
-      "mean_energy_raw": 133888,
-      "median_energy_raw": 152320,
+      "mean_energy_raw": 132522,
+      "median_energy_raw": 150954,
       "mean_age_ticks": 60,
       "diversity_raw": 8192,
       "gini_simpson_raw": 0,

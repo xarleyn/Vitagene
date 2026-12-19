@@ -137,6 +137,11 @@ pub struct IntentSummary {
     pub external_energy_raw: i64,
     /// Exact weighted matter delta `sum(out_raw*pot) - sum(in_raw*pot)`.
     pub weighted_matter_delta: i128,
+    pub absorbed_raw: i64,
+    pub converted_raw: i64,
+    pub built_raw: i64,
+    pub released_raw: i64,
+    pub energy_delta_raw: i64,
 }
 
 const COMPACT_TERM_LIMIT: usize = 8;
@@ -532,8 +537,11 @@ pub fn apply_intent_compact(
     }
     match *intent {
         ActionIntent::Absorb { channel, amount } => {
-            absorb_compact(cell, channel, amount, env, config)?;
-            Ok(IntentSummary::default())
+            let absorbed_raw = absorb_compact(cell, channel, amount, env, config)?;
+            Ok(IntentSummary {
+                absorbed_raw,
+                ..Default::default()
+            })
         }
         ActionIntent::Synthesize { product, amount } => {
             let resource = ResourceKind::from_channel(product)
@@ -563,7 +571,7 @@ fn absorb_compact(
     amount_raw: i32,
     env: &mut dyn EnvironmentExchange,
     config: &MetabolismConfig,
-) -> Result<(), MetabolicError> {
+) -> Result<i64, MetabolicError> {
     if amount_raw <= 0 {
         return Err(MetabolicError::InvalidAmount(amount_raw));
     }
@@ -608,7 +616,7 @@ fn absorb_compact(
         });
     }
     resource.set_cell_raw(cell, (current + transfer) as i32);
-    Ok(())
+    Ok(transfer)
 }
 
 fn summary_from_reaction(reaction: &ReactionDef, effect: Option<&ReactionEffect>) -> IntentSummary {
@@ -642,6 +650,24 @@ fn summary_from_reaction(reaction: &ReactionDef, effect: Option<&ReactionEffect>
         heat_raw: reaction.heat_raw,
         external_energy_raw: reaction.external_energy_raw,
         weighted_matter_delta,
+        energy_delta_raw: reaction.energy_delta_raw,
+        converted_raw: reaction.inputs.iter().map(|t| t.raw_per_quantum).sum(),
+        built_raw: reaction
+            .outputs
+            .iter()
+            .filter(|t| {
+                matches!(t.site, FlowSite::Cell)
+                    && matches!(t.resource, ResourceKind::Biomass | ResourceKind::Membrane)
+            })
+            .map(|t| t.raw_per_quantum)
+            .sum(),
+        released_raw: reaction
+            .outputs
+            .iter()
+            .filter(|t| matches!(t.site, FlowSite::Local))
+            .map(|t| t.raw_per_quantum)
+            .sum(),
+        absorbed_raw: 0,
     }
 }
 
@@ -846,7 +872,9 @@ fn execute_reaction_compact(
         cell.light_accumulator_raw -= light_required;
     }
 
-    Ok(summary_from_reaction(reaction, None))
+    let mut summary = summary_from_reaction(reaction, None);
+    summary.absorbed_raw = plans[..plan_count].iter().map(|p| p.local_take).sum();
+    Ok(summary)
 }
 
 pub fn apply_intent(

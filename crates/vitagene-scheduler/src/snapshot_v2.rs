@@ -19,7 +19,10 @@
 use std::array;
 
 use vitagene_analytics::MetricsTimeSeries;
-use vitagene_cell::{BOND_SLOTS, Cell, CellStore, CellStoreSnapshot, DeathCause, LifecycleState};
+use vitagene_cell::{
+    BOND_SLOTS, Cell, CellStore, CellStoreSnapshot, DeathCause, LifecycleState,
+    PhenotypeMechanicsConfig, Q16_ONE_RAW,
+};
 use vitagene_chemistry::{Chemistry, ChemistryConfig};
 use vitagene_core::{
     BondId, CellId, Fx, GenomeId, OrganismId, Pcg32, STREAM_MUTATION, STREAM_SIMULATION, Tick, Vec2,
@@ -38,22 +41,22 @@ use vitagene_morphogenesis::{
 use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
     AbioticConfigV2, ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2,
-    CellConfigV2, CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2,
-    CombatConfigV2, DifferentiationConfigV2, FieldChannelBufferV2, FieldPatchPatternV2,
+    CellConfigV2, CellEnvelopeStateV2, CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2,
+    CmpFlagsV2, CombatConfigV2, DifferentiationConfigV2, FieldChannelBufferV2, FieldPatchPatternV2,
     FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, JunctionStateV2, LightCycleV2,
     LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2,
     MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
     OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
-    PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
-    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, ReservationV2, RngStateV2,
-    RngStreamStateV2, SchedulerAbioticV2, SchedulerActionStateV2, SchedulerCombatV2,
-    SchedulerConjugationV2, SchedulerDifferentiationV2, SchedulerMutationV2, SchedulerStateV2,
-    SchedulerSurfaceV2, SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2,
-    SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, TemperatureCycleV2, TransmissionConfigV2,
-    TransmissionDirectionV2, TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
-    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
-    V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
-    WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    PhenotypeMechanicsConfigV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2,
+    PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2,
+    ReservationV2, RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerActionStateV2,
+    SchedulerCombatV2, SchedulerConjugationV2, SchedulerDifferentiationV2, SchedulerMutationV2,
+    SchedulerPhenotypeV2, SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2,
+    SignalChannelRateV2, SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2,
+    TemperatureCycleV2, TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2,
+    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
+    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
+    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -239,6 +242,11 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         epigenome_inheritance_marks: 0,
         epigenome_inheritance_energy_spent_raw: 0,
         oriented_divisions: 0,
+        envelope_build_energy_spent_raw: 0,
+        envelope_maint_paid_raw: 0,
+        envelope_maint_unpaid_ticks: 0,
+        envelope_thickness_degraded_q16: 0,
+        envelope_repair_energy_spent_raw: 0,
     }
 }
 
@@ -319,6 +327,80 @@ fn apply_differentiation_to_counters(
     counters.epigenome_inheritance_marks = d.epigenome_inheritance_marks;
     counters.epigenome_inheritance_energy_spent_raw = d.epigenome_inheritance_energy_spent_raw;
     counters.oriented_divisions = d.oriented_divisions;
+}
+
+fn scheduler_phenotype_to_v2(sim: &Simulation) -> Option<SchedulerPhenotypeV2> {
+    if !sim.phenotype_extension_active() {
+        return None;
+    }
+    let c = &sim.counters;
+    let cells = sim
+        .cells
+        .iter()
+        .filter(|cell| {
+            cell.envelope_q16 != 0
+                || cell.envelope_integrity_q16 != Q16_ONE_RAW
+                || cell.phenotype_maintained
+        })
+        .map(|cell| CellEnvelopeStateV2 {
+            cell_id: cell.id.raw(),
+            envelope_q16: cell.envelope_q16,
+            envelope_integrity_q16: cell.envelope_integrity_q16,
+            phenotype_maintained: cell.phenotype_maintained,
+        })
+        .collect();
+    Some(SchedulerPhenotypeV2 {
+        envelope_build_energy_spent_raw: c.envelope_build_energy_spent_raw,
+        envelope_maint_paid_raw: c.envelope_maint_paid_raw,
+        envelope_maint_unpaid_ticks: c.envelope_maint_unpaid_ticks,
+        envelope_thickness_degraded_q16: c.envelope_thickness_degraded_q16,
+        envelope_repair_energy_spent_raw: c.envelope_repair_energy_spent_raw,
+        cells,
+    })
+}
+
+fn apply_phenotype_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    phenotype: Option<&SchedulerPhenotypeV2>,
+) {
+    let Some(p) = phenotype else {
+        return;
+    };
+    counters.envelope_build_energy_spent_raw = p.envelope_build_energy_spent_raw;
+    counters.envelope_maint_paid_raw = p.envelope_maint_paid_raw;
+    counters.envelope_maint_unpaid_ticks = p.envelope_maint_unpaid_ticks;
+    counters.envelope_thickness_degraded_q16 = p.envelope_thickness_degraded_q16;
+    counters.envelope_repair_energy_spent_raw = p.envelope_repair_energy_spent_raw;
+}
+
+fn apply_phenotype_to_cells(
+    cells: &mut CellStore,
+    phenotype: Option<&SchedulerPhenotypeV2>,
+) -> Result<(), SimError> {
+    let Some(p) = phenotype else {
+        return Ok(());
+    };
+    let mut previous: Option<u64> = None;
+    for state in &p.cells {
+        if previous.is_some_and(|prior| state.cell_id <= prior) {
+            return Err(snap_err("snapshot phenotype cells must be strictly sorted"));
+        }
+        previous = Some(state.cell_id);
+        if !(0..=Q16_ONE_RAW).contains(&state.envelope_q16)
+            || !(0..=Q16_ONE_RAW).contains(&state.envelope_integrity_q16)
+        {
+            return Err(snap_err(
+                "snapshot phenotype envelope state outside Q16.16 [0, 1]",
+            ));
+        }
+        let cell = cells
+            .get_mut(CellId(state.cell_id))
+            .ok_or_else(|| snap_err("snapshot phenotype references missing or dead cell"))?;
+        cell.envelope_q16 = state.envelope_q16;
+        cell.envelope_integrity_q16 = state.envelope_integrity_q16;
+        cell.phenotype_maintained = state.phenotype_maintained;
+    }
+    Ok(())
 }
 
 fn scheduler_abiotic_to_v2(sim: &Simulation) -> Option<SchedulerAbioticV2> {
@@ -1034,6 +1116,9 @@ fn cell_from_v2(dto: &CellStateV2) -> Result<Cell, SimError> {
         birth_depth: dto.birth_depth,
         membrane_integrity_raw: dto.membrane_integrity_raw,
         damage_raw: dto.damage_raw,
+        envelope_q16: 0,
+        envelope_integrity_q16: Q16_ONE_RAW,
+        phenotype_maintained: false,
         light_accumulator_raw: dto.light_accumulator_raw,
         alive: dto.alive,
         lifecycle: lifecycle_from_v2(dto.lifecycle)?,

@@ -6,7 +6,7 @@
   "read_only": true,
   "authoritative": false,
   "tick": 120,
-  "state_hash": "bd465cd6feb22203296f716ccd5c3abd992de73450b2d8d6bd3df016f68f2167",
+  "state_hash": "78ed0a68cb50732f88233aebb9f5c406255243f34806780a449eadc0aba47e37",
   "units": {
     "energy_raw_per_u": 256,
     "energy_raw_per_e": 65536,
@@ -21,23 +21,23 @@
       "value": {
         "cell_id": 3,
         "position_raw": {
-          "x_raw": 1306778,
-          "y_raw": 795946
+          "x_raw": 1308393,
+          "y_raw": 792049
         },
         "velocity_raw": {
-          "x_raw": -12945,
-          "y_raw": 31249
+          "x_raw": -14313,
+          "y_raw": 34551
         },
-        "radius_raw": 80264,
-        "energy_raw": 258688,
+        "radius_raw": 78003,
+        "energy_raw": 245030,
         "energy_u": {
           "status": "available",
-          "value": 1010,
+          "value": 957,
           "derived": true
         },
         "energy_e_q16": {
           "status": "available",
-          "value": 258688,
+          "value": 245030,
           "derived": true
         },
         "age_ticks": 120,
@@ -52,7 +52,7 @@
         "pools_raw": {
           "n_raw": 0,
           "f_raw": 0,
-          "b_raw": 786432,
+          "b_raw": 720896,
           "m_raw": 393216,
           "d_raw": 0,
           "x_raw": 0

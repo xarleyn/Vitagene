@@ -91,10 +91,11 @@ impl Simulation {
         for cell in &snapshot.cells.cells {
             cells.push(cell_from_v2(cell)?);
         }
-        let cell_store = CellStore::restore(CellStoreSnapshot {
+        let mut cell_store = CellStore::restore(CellStoreSnapshot {
             next_cell_id: snapshot.cells.next_cell_id,
             cells,
         })?;
+        apply_phenotype_to_cells(&mut cell_store, snapshot.scheduler.phenotype.as_ref())?;
         for cell in cell_store.iter() {
             world
                 .insert_cell(cell.id, cell.position)
@@ -407,6 +408,7 @@ impl Simulation {
                     &mut counters,
                     snapshot.scheduler.differentiation.as_ref(),
                 );
+                apply_phenotype_to_counters(&mut counters, snapshot.scheduler.phenotype.as_ref());
                 counters
             },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,
@@ -420,8 +422,10 @@ impl Simulation {
             tick_capture: TickCapture::default(),
             activity: Default::default(),
             phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
+            careers: Default::default(),
             runtime: crate::runtime::ExecutionRuntime::default(),
         };
+        sim.restore_careers(snapshot.scheduler.careers.as_ref())?;
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
         if let Some(surface) = &snapshot.scheduler.surface {
             let recomputed = sim.surface_marker_table();

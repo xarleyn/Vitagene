@@ -1315,9 +1315,9 @@ fn regression_seed_prom512_audit_closes_through_tick_2143_and_2200() {
         );
         assert!(audit.live_cells <= sim.config().max_cells);
         if tick == 2143 {
-            assert_eq!(audit.live_cells, 138);
+            assert_eq!(audit.live_cells, 134);
             assert_eq!(sim.counters().births, 432);
-            assert_eq!(sim.counters().deaths, 302);
+            assert_eq!(sim.counters().deaths, 306);
         }
     }
     assert!(sim.audit().live_cells > 0);
