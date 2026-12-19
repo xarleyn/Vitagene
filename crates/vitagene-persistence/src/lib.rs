@@ -9,6 +9,7 @@
 pub mod backup;
 pub mod cas;
 pub mod catalog;
+pub mod diff;
 pub mod error;
 pub mod gc;
 pub mod migration;
@@ -30,6 +31,12 @@ pub use catalog::CommitProvenance;
 pub use catalog::{
     CATALOG_FILENAME, CATALOG_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION_V1, CheckpointStatus,
     ImportCollisionPolicy, ImportHeadPolicy, Lease, LeaseId,
+};
+pub use diff::{
+    AncestorInfo, AncestorSource, AncestorStatus, BranchCompareReport, BranchIdentity,
+    CheckpointDiff, CheckpointIdentity, CollectionDiff, DEFAULT_DIFF_LIMIT,
+    DEFAULT_DIFF_PAGE_LIMIT, DiffChangeKind, DiffCollection, DiffEntry, DiffKey, DiffOptions,
+    FieldChange, MAX_DIFF_LIMIT,
 };
 pub use error::PersistenceError;
 pub use gc::{
