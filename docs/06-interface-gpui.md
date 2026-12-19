@@ -471,8 +471,12 @@ preview/restore/fork; replay Unavailable). Подключён World Browser (VIT
 каталог branches/checkpoints/tags/pins, usage/dedup/physical bytes, verify,
 staged `.vgs` import/export preview без мутации, Lineage DAG с различением
 vertical/HGT, species heuristic и extinct archive с честными caveats;
-`.vgs` apply и replay — Unavailable). Ещё не подключены: отдельные
-`Sensors`/`ActionResolution` DTO, durable полная история Division/Death и
+`.vgs` apply и replay — Unavailable). Подключён AI Activity & Provenance
+overlay (VIT-73: read-only track агентских действий/interventions/research
+metadata, approval inbox с пересчётом content hash и trusted approve,
+policy-гранты и двухшаговый pause/revoke действий агента, честный локальный
+статус без fake online). Ещё не подключены: отдельные `Sensors`/
+`ActionResolution` DTO, durable полная история Division/Death и
 MCP/remote транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
