@@ -251,6 +251,15 @@ fn run_vm_chunk_tasks(
     outputs
 }
 
+/// Active `REINFORCE` membrane protection on one cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reinforcement {
+    /// Remaining protection in Q16.16 damage units.
+    pub amount_raw: i32,
+    /// Tick at which the protection expires (captured at maintenance).
+    pub expires_tick: Tick,
+}
+
 /// Staged horizontal gene transfer acquired by a successful `EXCHANGE` and
 /// waiting for the recipient's next `INTEGRATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -553,6 +562,7 @@ pub struct Simulation {
     pub(crate) headings: BTreeMap<CellId, i32>,
     pub(crate) pending_attach: BTreeMap<CellId, AttachRequest>,
     pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
+    pub(crate) reinforcements: BTreeMap<CellId, Reinforcement>,
     pub(crate) organic_fuel: Vec<i64>,
     pub(crate) organic_detritus: Vec<i64>,
     /// Exact global matter weight `sum(matter_raw * potential_u_per_q)`.

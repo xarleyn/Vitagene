@@ -229,6 +229,27 @@ impl Simulation {
                 return Err(snap_err("duplicate pending HGT cell id"));
             }
         }
+        let mut reinforcements = std::collections::BTreeMap::new();
+        if let Some(combat) = &snapshot.scheduler.combat {
+            for reinforcement in &combat.reinforcements {
+                if reinforcement.amount_raw <= 0 {
+                    return Err(snap_err("reinforcement amount must be positive"));
+                }
+                let cell_id = CellId(reinforcement.cell_id);
+                if reinforcements
+                    .insert(
+                        cell_id,
+                        Reinforcement {
+                            amount_raw: reinforcement.amount_raw,
+                            expires_tick: Tick(reinforcement.expires_tick),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(snap_err("duplicate reinforcement cell id"));
+                }
+            }
+        }
 
         let reng_stream = |stream_id: u64| -> Result<Pcg32, SimError> {
             let stream = snapshot
@@ -350,6 +371,7 @@ impl Simulation {
             headings,
             pending_attach,
             pending_hgt,
+            reinforcements,
             organic_fuel: snapshot.fields.organic_fuel.clone(),
             organic_detritus: snapshot.fields.organic_detritus.clone(),
             weighted_matter_sum: 0,
@@ -358,7 +380,11 @@ impl Simulation {
             replay,
             metrics,
             last_metrics: None,
-            counters: counters_from_v2(&snapshot.scheduler.counters),
+            counters: {
+                let mut counters = counters_from_v2(&snapshot.scheduler.counters);
+                apply_combat_to_counters(&mut counters, snapshot.scheduler.combat.as_ref());
+                counters
+            },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,
             initial_energy_pool_raw: snapshot.scheduler.initial_energy_pool_raw,
             heat_raw: snapshot.scheduler.heat_raw,

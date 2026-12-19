@@ -581,6 +581,39 @@ impl Simulation {
             }
         }
 
+        // Additive combat configuration hashes only when non-default so the
+        // canonical v2 stream for existing worlds remains byte-identical.
+        if cfg.combat != crate::config::CombatConfig::default() {
+            let combat = &cfg.combat;
+            put_u8(&mut h, 0x43);
+            put_i64(&mut h, combat.puncture_cost_raw);
+            put_i32(&mut h, combat.puncture_damage_raw);
+            put_i64(&mut h, combat.digest_cost_raw);
+            put_i32(&mut h, combat.digest_max_dose_raw);
+            put_i32(&mut h, combat.digest_damage_raw);
+            put_i32(&mut h, combat.digest_energy_raw);
+            put_i32(&mut h, combat.digest_heat_divisor);
+            put_i32(&mut h, combat.digest_biomass_ratio);
+            put_i32(&mut h, combat.reinforce_base_cost_raw);
+            put_i32(&mut h, combat.reinforce_per_amount_cost_raw);
+            put_i32(&mut h, combat.reinforce_max_amount_raw);
+            put_u64(&mut h, combat.reinforce_duration_ticks);
+            put_i32(&mut h, combat.toxin_excretion_base_cost_raw);
+            put_i32(&mut h, combat.toxin_excretion_per_q_cost_raw);
+            put_i32(&mut h, combat.toxin_excretion_max_raw);
+            put_i32(&mut h, combat.toxin_damage_per_q_tick_raw);
+        }
+        // Active reinforcement protection sorted by CellId (omitted when empty).
+        if !self.reinforcements.is_empty() {
+            put_u8(&mut h, 0x52);
+            put_u64(&mut h, self.reinforcements.len() as u64);
+            for (cell_id, entry) in &self.reinforcements {
+                put_u64(&mut h, cell_id.raw());
+                put_i32(&mut h, entry.amount_raw);
+                put_u64(&mut h, entry.expires_tick.get());
+            }
+        }
+
         // Phase tag sanity: pending envelopes always use Phase::TICK; include
         // constant for domain separation of future phases.
         put_u8(&mut h, Phase::TICK.code());

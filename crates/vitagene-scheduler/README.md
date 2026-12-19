@@ -19,7 +19,8 @@
   MetabolismConfig`, `vm: VmConfig` (в `Default` `trace_capacity = 0` для
   пропускной способности; стоимости/бюджет прежние), `physics: PhysicsConfig`,
   `morphogenesis: MorphogenesisConfig`, `mechanics: MechanicsConfig`,
-  `offspring: OffspringConfig`, `metrics_max_rows`. `Default` — малый
+  `combat: CombatConfig`, `offspring: OffspringConfig`, `metrics_max_rows`.
+  `Default` — малый
   Genesis-подобный мир 32×32 поля (1 wu), 8 стартовых клеток, свет 1.0,
   нутриенты 24q на поле-ячейку, `max_cells = 4096`. `SimConfig::validate() ->
   Result<(), SimConfigError>`; `SimConfig::morphogenesis_config()` возвращает
@@ -37,6 +38,19 @@
   Q16.16: `1.0 = полный оборот`, направление движения/тяги квантуется в
   16 фиксированных направлений `division_direction((heading_raw >> 12) & 15)`
   (шаг 22.5°, 0 = `+X`).
+- `CombatConfig` — параметры базовых атак/защиты и дозового ответа токсинов
+  (ruleset 2, `Ruleset::Ecology`): `PUNCTURE` (`puncture_cost_raw = 8u`,
+  `puncture_damage_raw = 0.5`), `DIGEST` (`digest_cost_raw = 4u`,
+  `digest_max_dose_raw = 1.0`, `digest_damage_raw = 0.25`,
+  `digest_energy_raw = 192u`, `digest_heat_divisor = 4`,
+  `digest_biomass_ratio = 2`), `REINFORCE` (`reinforce_base_cost_raw = 2u`,
+  `reinforce_per_amount_cost_raw = 2u` за `1.0`, `reinforce_max_amount_raw =
+  1.0`, `reinforce_duration_ticks = 120`), материальная экскреция токсина
+  (`toxin_excretion_base_cost_raw = 1u`, `toxin_excretion_per_q_cost_raw = 2u`
+  за `1q`, `toxin_excretion_max_raw = 1q`) и дозовый урон поля `Toxins`
+  (`toxin_damage_per_q_tick_raw = 512` Q16.16 повреждения за `1q` на базовый
+  тик). Константы `DEFAULT_*` и `TOXIN_EXCRETION_CHANNEL = 5` (`EMIT TOXINS`)
+  публичны. Значения по умолчанию сохраняют поведение и хеши ADR-0014.
 - Детерминированные паттерны полей (целые/Fx, без float):
   `LightGradient { min_raw, max_raw, axis: LightAxis::{X,Y} }` +
   `light_gradient_raw_at(...)` (точные концы, целочисленная интерполяция по
@@ -81,8 +95,11 @@
   `attach_rejections`, `detaches`, `transfers`, `emits`, `receives`, `repairs`,
   `hgt_exchanges`, `hgt_integrations`, `hgt_rejections`,
   `bond_upkeep_charged`, `bond_upkeep_ruptures` и raw-энергия по каждой
-  механике), счётчики фаз (chemistry/metabolism/evolution/physics/stats),
-  диагностическое `physics_heat_raw`.
+  механике), боевые счётчики (`punctures`, `digests`, `reinforces`,
+  `toxin_excretions`, `toxin_excreted_raw`, `toxin_damage_raw`,
+  `damage_mitigated_raw` и raw-энергия по каждой боевой механике), счётчики
+  фаз (chemistry/metabolism/evolution/physics/stats), диагностическое
+  `physics_heat_raw`.
 - `BalanceAudit`, `SimSummary`, `WorldBounds`, `SimConfigError`, `SimError`.
 - `ActionEnvelope`, `order_action_envelopes`, `intent_priority`,
   `metabolic_key`, `encode_envelope`/`encode_intent` — канонический конверт
@@ -188,7 +205,14 @@ asc, тик asc, `action_ordinal` asc.
   `Signal` в поле-ячейке клетки (насыщение `i32`); стоимость
   `emit_base + ceil(emit_per_strength * strength)` → `heat_raw`. `Signal` —
   нематериальный канал, вне материального/энергетического реестра; распад и
-  диффузия — химией (`decay_rate=1/4`, `diffusion_rate=1/4`).
+  диффузия — химией (`decay_rate=1/4`, `diffusion_rate=1/4`). В ruleset 2
+  (`Ecology`) канал `TOXIN_EXCRETION_CHANNEL = 5` (`EMIT TOXINS, Ramount`)
+  зарезервирован под материальную экскрецию: до `strength` (≤
+  `toxin_excretion_max_raw`) из пула клетки `X` переносится в локальную
+  поле-ячейку `Toxins` без потери массы (тот же ресурс меняет корзину),
+  стоимость `toxin_excretion_base + ceil(per_q * amount)` → `heat_raw`;
+  при `X <= 0` — атомарный отказ. В legacy-правилах канал 5 сохраняет
+  прежнюю сигнальную маршрутизацию.
 - `REPAIR { amount }` — лечит `min(amount, damage_raw)` через `Cell::repair`
   по цене `CellConfig::repair_cost_raw(actual)` (12u за 1.0 повреждения);
   энергия списывается `Cell::repair`, то же значение добавляется в `heat_raw`;
@@ -208,8 +232,31 @@ asc, тик asc, `action_ordinal` asc.
   ребро не увеличивает `birth_depth`), платит `hgt_integrate_cost_raw` →
   `heat_raw` и снимает `pending_hgt`. Отказы инкрементируют
   `hgt_rejections`/`action_rejected`.
-- `REINFORCE`, `DIGEST`, `PUNCTURE` пока не реализованы: атомарно
-  отклоняются без стоимости (`action_rejected`, `unsupported_actions`).
+- `PUNCTURE { target }` (ruleset 2) — выбирает живого соседа по селектору и
+  требует физический контакт; при неоплате/вне контакта — атомарный отказ.
+  Списывает `puncture_cost_raw` (8u) в `heat_raw`, наносит
+  `puncture_damage_raw` (1/2 целостности) через `Cell::apply_damage` с учётом
+  активного `REINFORCE`; при `membrane_integrity <= 0` или
+  `damage >= max_damage_raw` немедленно убивает цель (`MembraneRuptured`/
+  `DamageLimitExceeded`) с полным возвратом вещества/тепла.
+- `DIGEST { target, amount }` (ruleset 2) — тот же выбор цели/контакт; доза
+  `amount` ограничена `digest_max_dose_raw` (1.0), стоимость
+  `digest_cost_raw` (4u) → `heat_raw`; переносит до `2q B`, `1q M` и `192u`
+  свободной энергии цели (не трогая резерв дочери) в пулы атакующего; из
+  изъятой энергии `ceil(E / digest_heat_divisor)` уходит в тепло; урон
+  `0.25 * dose` (минимум 1 raw) применяется через `REINFORCE` и может убить
+  цель немедленно. Аудит массы/энергии закрыт точно.
+- `REINFORCE { amount }` (ruleset 2) — за
+  `reinforce_base + ceil(reinforce_per_amount * granted)` энергии (→
+  `heat_raw`) добавляет ограниченную (до `reinforce_max_amount_raw`) защиту
+  `amount_raw` на `reinforce_duration_ticks` базовых тиков; повторное
+  действие суммирует остаток (с потолком) и обновляет срок. Защита 1:1
+  поглощает входящий урон `PUNCTURE`/`DIGEST` и локальных токсинов, уменьшает
+  `damage_mitigated_raw`, удаляется при исчерпании/истечении и входит в
+  `state_hash`/snapshot v2.
+- В legacy-правилах `PUNCTURE`/`DIGEST`/`REINFORCE` по-прежнему атомарно
+  отклоняются (`action_rejected`, `unsupported_actions`), а поле `Toxins` не
+  наносит дозового урона.
 - Любая стоимость механики списывается из `cell.energy_raw` и ровно на ту же
   raw-величину добавляется в `heat_raw` (энергетический аудит закрыт);
   материальный перенос/конвертация `B→D` при создании связи сохраняют
@@ -242,9 +289,14 @@ asc, тик asc, `action_ordinal` asc.
    и `organic_detritus` по поле-ячейке); отказ атомарен (`metabolic_rejected`).
    Из `ReactionEffect` в леджер пишутся `heat_raw` и `external_energy_raw`.
 3. Поддержка: каждый базовый тик `advance_age(1)` и `charge_maintenance` (1u);
-   при нехватке энергии `MaintenanceOutcome::Died` → смерть; затем sweep
-   нежизнеспособных (`energy_raw <= 0` → `MaintenanceUnpaid`,
-   `membrane_integrity_raw <= 0` → `MembraneRuptured`,
+   при нехватке энергии `MaintenanceOutcome::Died` → смерть; затем истечение
+   `REINFORCE`, в ruleset 2 — дозовый урон токсинов: для каждой живой клетки
+   `dose = floor(local_toxins_raw * toxin_damage_per_q_tick_raw / 1.0)` по
+   билинейной локальной пробе поля `Toxins` (учитывается длительность —
+   урон накапливается каждый базовый тик, и защита `REINFORCE`); при
+   достижении порога целостности/повреждений клетка умирает с причиной
+   `ToxinDamage`. После этого sweep нежизнеспособных (`energy_raw <= 0` →
+   `MaintenanceUnpaid`, `membrane_integrity_raw <= 0` → `MembraneRuptured`,
    `damage_raw >= max_damage_raw` → `DamageLimitExceeded`).
 
 Смерть (`kill_cell` / `charge_maintenance` outcome): `B+M+F+D` → локальная
@@ -328,7 +380,11 @@ BLAKE3-256 по канонической байтовой сериализаци
 `headings` (курсы клеток), `pending_attach`, `pending_hgt`, параметры
 `MorphogenesisConfig`/`MechanicsConfig`, тела (позиция/скорость/радиус/масса/
 remainders) и связи, отображение клетка→организм + `next_organism_id`, записи
-линии в порядке `(birth_depth, genome_id)`. Метрики и replay-журнал намеренно
+линии в порядке `(birth_depth, genome_id)`. Non-default `CombatConfig` и
+активные записи `REINFORCE` добавляются в конец канонического потока с
+маркерами (`0x43`/`0x52`), поэтому дефолтные миры (включая golden VIT-121)
+сохраняют прежний хеш; боевые счётчики — диагностические и переносятся
+snapshot-расширением, не меняя legacy-поток. Метрики и replay-журнал намеренно
 не входят (производные/внешний журнал).
 
 ### `SimFrameV1`
@@ -393,11 +449,14 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
 - Реализованы `MOVE`/`ROTATE`/`THRUST`, взаимный `ATTACH`/односторонний
   `DETACH` с созданием/обслуживанием связей и разрывом, `TRANSFER` по связи,
   `EMIT`/`RECEIVE` через поле `Signal`, `REPAIR`, `EXCHANGE`/`INTEGRATE` с
-  HGT-записью в линии. `REINFORCE`, `DIGEST`, `PUNCTURE` по-прежнему
-  отклоняются (`unsupported_actions`). `FlowField` не заполняется.
-- В v1 один физический канал `Signal`: `EMIT channel` проверяет `channel < 16`,
-  но все `RECEIVE slot` читают одну локальную пробу `Signal`; отдельные
-  каналы/эмиссия токсинов и метаболических веществ не моделируются.
+  HGT-записью в линии, а в ruleset 2 — `PUNCTURE`/`DIGEST`/`REINFORCE`,
+  материальная экскреция `EMIT TOXINS` и дозовый урон поля `Toxins`
+  (в legacy-правилах эти намерения по-прежнему отклоняются). `FlowField` не
+  заполняется.
+- Множественные сигнальные каналы (`SignalingConfig`) реализованы; в legacy
+  конфигурации один физический канал `Signal`, а `EMIT TOXINS` в ruleset 2
+  зарезервирован под экскрецию `X`. Множители оболочки/пигментов и геномная
+  устойчивость к токсинам относятся к VIT-87/88/89 и здесь не добавлены.
 - `INTEGRATE` переносит один ген донора без переноса/ремаппинга пула констант
   донора: ссылки `LOAD POOL[idx]` в перенесённом гене трактуются в пуле
   констант реципиента (выход за границы даёт безопасный VM-fault
@@ -415,7 +474,10 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
 - `reproduce_genome` выбирает вид мутации равномерно; mutation profile/
   copy-fidelity/HGT — позже (VGEN v2); HGT-мутации в scheduler детерминированы
   без RNG (`locus`), но постоянный пользовательский профиль HGT не добавлен.
-- Нет checkpoint/restore и `.vgo`-сериализации `Simulation` (этап 4+).
+- Snapshot v2 и `.vgo`-сериализация реализованы в `snapshot_v2`; аддитивные
+  расширения `WorldConfig` (маркер 2: signaling+combat) и `SchedulerState`
+  (маркер 1: боевые счётчики и `REINFORCE`) сохраняют байты дефолтных
+  снимков и восстанавливаются без replay.
 
 ## Проверка
 

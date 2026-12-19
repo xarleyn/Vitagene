@@ -14,6 +14,8 @@ pub enum DeathCause {
     BiomassCollapsed,
     /// An environmental hazard or scripted event killed the cell.
     Environmental,
+    /// Local toxin field exposure reached the lethal damage threshold.
+    ToxinDamage,
     /// An explicit user/administrative command killed the cell.
     UserCommand,
 }
@@ -27,6 +29,7 @@ impl DeathCause {
             DeathCause::DamageLimitExceeded => "damage_limit_exceeded",
             DeathCause::BiomassCollapsed => "biomass_collapsed",
             DeathCause::Environmental => "environmental",
+            DeathCause::ToxinDamage => "toxin_damage",
             DeathCause::UserCommand => "user_command",
         }
     }

@@ -38,17 +38,17 @@ use vitagene_morphogenesis::{
 use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
     ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2, CellConfigV2,
-    CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2, FieldChannelBufferV2,
-    FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, LightCycleV2, LightGradientV2,
-    LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2, MetabolismConfigV2,
-    MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2,
-    OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2, PhysicsBodyV2,
-    PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReplayInputRecordV2, ReplaySegmentV2,
-    ReplayStateV2, RngStateV2, RngStreamStateV2, SchedulerStateV2, SignalChannelRateV2,
-    SignalingConfigV2, SimCountersV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
-    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
-    V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
-    WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2, CombatConfigV2,
+    FieldChannelBufferV2, FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, LightCycleV2,
+    LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2,
+    MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
+    OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
+    PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
+    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2, RngStreamStateV2,
+    SchedulerCombatV2, SchedulerStateV2, SignalChannelRateV2, SignalingConfigV2, SimCountersV2,
+    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
+    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
+    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -60,11 +60,11 @@ use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
 use crate::capture::{TickCapture, TickCapturePlan};
 use crate::config::{
-    CadenceConfig, LightAxis, LightCycle, LightGradient, MechanicsConfig, NutrientPatchPattern,
-    SimConfig,
+    CadenceConfig, CombatConfig, LightAxis, LightCycle, LightGradient, MechanicsConfig,
+    NutrientPatchPattern, SimConfig,
 };
 use crate::error::SimError;
-use crate::sim::{PendingHgt, Simulation};
+use crate::sim::{PendingHgt, Reinforcement, Simulation};
 
 mod config;
 pub(crate) use config::world_config_to_v2;
@@ -189,7 +189,78 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         physics_steps: dto.physics_steps,
         stats_samples: dto.stats_samples,
         physics_heat_raw: dto.physics_heat_raw,
+        punctures: 0,
+        digests: 0,
+        reinforces: 0,
+        toxin_excretions: 0,
+        toxin_excreted_raw: 0,
+        toxin_damage_raw: 0,
+        damage_mitigated_raw: 0,
+        puncture_energy_spent_raw: 0,
+        digest_energy_spent_raw: 0,
+        reinforce_energy_spent_raw: 0,
+        toxin_excretion_energy_spent_raw: 0,
     }
+}
+
+fn scheduler_combat_to_v2(sim: &Simulation) -> Option<SchedulerCombatV2> {
+    let c = &sim.counters;
+    let has_counters = c.punctures != 0
+        || c.digests != 0
+        || c.reinforces != 0
+        || c.toxin_excretions != 0
+        || c.toxin_excreted_raw != 0
+        || c.toxin_damage_raw != 0
+        || c.damage_mitigated_raw != 0
+        || c.puncture_energy_spent_raw != 0
+        || c.digest_energy_spent_raw != 0
+        || c.reinforce_energy_spent_raw != 0
+        || c.toxin_excretion_energy_spent_raw != 0;
+    if !has_counters && sim.reinforcements.is_empty() {
+        return None;
+    }
+    Some(SchedulerCombatV2 {
+        punctures: c.punctures,
+        digests: c.digests,
+        reinforces: c.reinforces,
+        toxin_excretions: c.toxin_excretions,
+        toxin_excreted_raw: c.toxin_excreted_raw,
+        toxin_damage_raw: c.toxin_damage_raw,
+        damage_mitigated_raw: c.damage_mitigated_raw,
+        puncture_energy_spent_raw: c.puncture_energy_spent_raw,
+        digest_energy_spent_raw: c.digest_energy_spent_raw,
+        reinforce_energy_spent_raw: c.reinforce_energy_spent_raw,
+        toxin_excretion_energy_spent_raw: c.toxin_excretion_energy_spent_raw,
+        reinforcements: sim
+            .reinforcements
+            .iter()
+            .map(|(cell_id, entry)| ReinforcementV2 {
+                cell_id: cell_id.raw(),
+                amount_raw: entry.amount_raw,
+                expires_tick: entry.expires_tick.get(),
+            })
+            .collect(),
+    })
+}
+
+fn apply_combat_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    combat: Option<&SchedulerCombatV2>,
+) {
+    let Some(c) = combat else {
+        return;
+    };
+    counters.punctures = c.punctures;
+    counters.digests = c.digests;
+    counters.reinforces = c.reinforces;
+    counters.toxin_excretions = c.toxin_excretions;
+    counters.toxin_excreted_raw = c.toxin_excreted_raw;
+    counters.toxin_damage_raw = c.toxin_damage_raw;
+    counters.damage_mitigated_raw = c.damage_mitigated_raw;
+    counters.puncture_energy_spent_raw = c.puncture_energy_spent_raw;
+    counters.digest_energy_spent_raw = c.digest_energy_spent_raw;
+    counters.reinforce_energy_spent_raw = c.reinforce_energy_spent_raw;
+    counters.toxin_excretion_energy_spent_raw = c.toxin_excretion_energy_spent_raw;
 }
 
 fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {
@@ -306,6 +377,7 @@ fn death_cause_code(cause: DeathCause) -> u8 {
         DeathCause::BiomassCollapsed => 3,
         DeathCause::Environmental => 4,
         DeathCause::UserCommand => 5,
+        DeathCause::ToxinDamage => 6,
     }
 }
 
@@ -317,6 +389,7 @@ fn death_cause_from_code(code: u8) -> Result<DeathCause, SimError> {
         3 => DeathCause::BiomassCollapsed,
         4 => DeathCause::Environmental,
         5 => DeathCause::UserCommand,
+        6 => DeathCause::ToxinDamage,
         other => return Err(snap_err(format!("unknown death cause code {other}"))),
     })
 }

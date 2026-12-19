@@ -413,6 +413,118 @@ pub(crate) const NEAREST_RADIUS: Fx = Fx::from_int(6);
 const WEAR_START_TICKS: u64 = 2400;
 const WEAR_INTERVAL_TICKS: u64 = 120;
 
+/// Default base energy cost of `REINFORCE` (`2u`).
+pub const DEFAULT_REINFORCE_BASE_COST_RAW: i32 = 2 * vitagene_cell::units::U_RAW as i32;
+/// Default `REINFORCE` cost per Q16.16 protection unit (`2u` per full `1.0`).
+pub const DEFAULT_REINFORCE_PER_AMOUNT_COST_RAW: i32 = 2 * vitagene_cell::units::U_RAW as i32;
+/// Default maximum accumulated membrane protection (`1.0` damage unit).
+pub const DEFAULT_REINFORCE_MAX_AMOUNT_RAW: i32 = Fx::ONE.raw();
+/// Default protection duration in base ticks (`2s` at 60 Hz).
+pub const DEFAULT_REINFORCE_DURATION_TICKS: u64 = 120;
+/// Default base energy cost of material toxin excretion via `EMIT TOXINS`.
+pub const DEFAULT_TOXIN_EXCRETION_BASE_COST_RAW: i32 = vitagene_cell::units::U_RAW as i32;
+/// Default excretion cost per full `1q` of toxin (`2u`).
+pub const DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW: i32 = 2 * vitagene_cell::units::U_RAW as i32;
+/// Default maximum toxin amount moved by one excretion action (`1q`).
+pub const DEFAULT_TOXIN_EXCRETION_MAX_RAW: i32 = Fx::ONE.raw();
+/// Default toxin damage per full `1q` local concentration per base tick.
+///
+/// `512` raw Q16.16 damage units = `1/128` membrane integrity per base tick
+/// at `1q` concentration (lethal from full integrity after 128 ticks).
+pub const DEFAULT_TOXIN_DAMAGE_PER_Q_TICK_RAW: i32 = 512;
+/// Genome `Channel::Toxins` id (5) used as the material `EMIT` excretion channel.
+pub const TOXIN_EXCRETION_CHANNEL: u8 = vitagene_genome::Channel::Toxins as u8;
+
+/// Validated configuration of base attack/defense primitives and toxin
+/// dose-response. All values are raw integer/Q16.16 units; defaults preserve
+/// the ADR-0014 contact-feeding constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CombatConfig {
+    /// Successful `PUNCTURE` energy cost (raw energy, charged to heat).
+    pub puncture_cost_raw: i64,
+    /// Membrane integrity damage of one unmitigated `PUNCTURE` (Q16.16).
+    pub puncture_damage_raw: i32,
+    /// Successful `DIGEST` energy cost (raw energy, charged to heat).
+    pub digest_cost_raw: i64,
+    /// Maximum `DIGEST` dose (Q16.16, `1.0` full dose).
+    pub digest_max_dose_raw: i32,
+    /// Membrane integrity damage at full `DIGEST` dose (Q16.16).
+    pub digest_damage_raw: i32,
+    /// Maximum free energy extracted at full `DIGEST` dose (raw energy).
+    pub digest_energy_raw: i32,
+    /// Heat dissipation divisor for extracted energy (ceil(energy / divisor)).
+    pub digest_heat_divisor: i32,
+    /// Biomass transfer multiplier per Q16.16 dose (`2q` at full dose).
+    pub digest_biomass_ratio: i32,
+    /// `REINFORCE` base energy cost (raw energy, charged to heat).
+    pub reinforce_base_cost_raw: i32,
+    /// `REINFORCE` energy cost per Q16.16 protection unit.
+    pub reinforce_per_amount_cost_raw: i32,
+    /// Upper bound on active membrane protection (Q16.16 damage units).
+    pub reinforce_max_amount_raw: i32,
+    /// Reinforcement duration in base ticks from the last `REINFORCE`.
+    pub reinforce_duration_ticks: u64,
+    /// Material toxin excretion base energy cost (raw energy).
+    pub toxin_excretion_base_cost_raw: i32,
+    /// Material toxin excretion energy cost per Q16.16 `q` excreted.
+    pub toxin_excretion_per_q_cost_raw: i32,
+    /// Maximum toxin `X` amount moved per excretion action (Q16.16 `q`).
+    pub toxin_excretion_max_raw: i32,
+    /// Toxin damage per full `1q` local concentration per base tick (Q16.16).
+    pub toxin_damage_per_q_tick_raw: i32,
+}
+
+impl Default for CombatConfig {
+    fn default() -> Self {
+        Self {
+            puncture_cost_raw: PUNCTURE_COST,
+            puncture_damage_raw: PUNCTURE_DAMAGE,
+            digest_cost_raw: DIGEST_COST,
+            digest_max_dose_raw: Fx::ONE.raw(),
+            digest_damage_raw: DIGEST_DAMAGE,
+            digest_energy_raw: DIGEST_ENERGY,
+            digest_heat_divisor: DIGEST_HEAT_DIVISOR,
+            digest_biomass_ratio: DIGEST_BIOMASS_RATIO,
+            reinforce_base_cost_raw: DEFAULT_REINFORCE_BASE_COST_RAW,
+            reinforce_per_amount_cost_raw: DEFAULT_REINFORCE_PER_AMOUNT_COST_RAW,
+            reinforce_max_amount_raw: DEFAULT_REINFORCE_MAX_AMOUNT_RAW,
+            reinforce_duration_ticks: DEFAULT_REINFORCE_DURATION_TICKS,
+            toxin_excretion_base_cost_raw: DEFAULT_TOXIN_EXCRETION_BASE_COST_RAW,
+            toxin_excretion_per_q_cost_raw: DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW,
+            toxin_excretion_max_raw: DEFAULT_TOXIN_EXCRETION_MAX_RAW,
+            toxin_damage_per_q_tick_raw: DEFAULT_TOXIN_DAMAGE_PER_Q_TICK_RAW,
+        }
+    }
+}
+
+impl CombatConfig {
+    /// Validates non-negative costs/damage and positive bounds/durations.
+    pub fn validate(&self) -> Result<(), SimConfigError> {
+        if self.puncture_cost_raw < 0
+            || self.digest_cost_raw < 0
+            || self.puncture_damage_raw < 0
+            || self.digest_max_dose_raw <= 0
+            || self.digest_damage_raw < 0
+            || self.digest_energy_raw < 0
+            || self.digest_heat_divisor <= 0
+            || self.digest_biomass_ratio < 0
+            || self.reinforce_base_cost_raw < 0
+            || self.reinforce_per_amount_cost_raw < 0
+            || self.reinforce_max_amount_raw <= 0
+            || self.reinforce_duration_ticks == 0
+            || self.toxin_excretion_base_cost_raw < 0
+            || self.toxin_excretion_per_q_cost_raw < 0
+            || self.toxin_excretion_max_raw <= 0
+            || self.toxin_damage_per_q_tick_raw < 0
+        {
+            return Err(SimConfigError::InvalidCombat(
+                "combat costs/damage must be non-negative and bounds/durations positive",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Ruleset {
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
         let wear = match self {
@@ -489,6 +601,8 @@ pub struct SimConfig {
     /// Physical cell mechanics costs and limits (move/rotate/thrust, bonds,
     /// transfer, signaling, HGT).
     pub mechanics: MechanicsConfig,
+    /// Base attack/defense primitives and toxin dose-response parameters.
+    pub combat: CombatConfig,
     /// Offspring genome mutation configuration.
     pub offspring: OffspringConfig,
     /// Optional bound on stored analytics metric rows (`None` = unbounded).
@@ -537,6 +651,7 @@ impl Default for SimConfig {
             physics: PhysicsConfig::default(),
             morphogenesis: MorphogenesisConfig::default(),
             mechanics: MechanicsConfig::default(),
+            combat: CombatConfig::default(),
             offspring: OffspringConfig::default(),
             metrics_max_rows: Some(4_096),
         }
@@ -662,6 +777,7 @@ impl SimConfig {
         self.physics.validate()?;
         self.morphogenesis_config().validate()?;
         self.mechanics.validate()?;
+        self.combat.validate()?;
         if self.cell.initial_energy_raw < 0
             || self.cell.maintenance_cost_raw < 0
             || self.cell.division_cost_raw < 0
@@ -700,6 +816,9 @@ pub enum SimConfigError {
     /// Invalid mechanics configuration.
     #[error("invalid mechanics config: {0}")]
     InvalidMechanics(&'static str),
+    /// Invalid combat/defense configuration.
+    #[error("invalid combat config: {0}")]
+    InvalidCombat(&'static str),
     /// Invalid metabolism configuration.
     #[error("invalid metabolism config: {0}")]
     Metabolism(#[from] MetabolismConfigError),

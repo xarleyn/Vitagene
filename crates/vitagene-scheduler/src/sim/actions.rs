@@ -119,6 +119,12 @@ impl Simulation {
             } => {
                 self.handle_transfer(cell_id, substance, amount, target)?;
             }
+            ActionIntent::Emit { channel, strength }
+                if self.config.ruleset == crate::Ruleset::Ecology
+                    && channel == crate::config::TOXIN_EXCRETION_CHANNEL =>
+            {
+                self.handle_excrete_toxin(cell_id, strength)?;
+            }
             ActionIntent::Emit { channel, strength } => {
                 self.handle_emit(cell_id, channel, strength)?;
             }
@@ -145,10 +151,15 @@ impl Simulation {
             ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
                 self.handle_contact(cell_id, target, None)?;
             }
+            ActionIntent::Reinforce { amount }
+                if self.config.ruleset == crate::Ruleset::Ecology =>
+            {
+                self.handle_reinforce(cell_id, amount)?;
+            }
             ActionIntent::Reinforce { .. }
             | ActionIntent::Digest { .. }
             | ActionIntent::Puncture { .. } => {
-                // Not implemented in this vertical slice; rejected atomically.
+                // Legacy ruleset preserves inert attack/defense intents.
                 self.counters.action_rejected += 1;
                 self.counters.unsupported_actions += 1;
             }
@@ -566,6 +577,178 @@ impl Simulation {
         Ok(())
     }
 
+    /// Moves toxin `X` from a live cell into the local Toxins field cell and
+    /// charges the configured energy cost to heat. Mass is preserved exactly:
+    /// the same `X` resource changes bucket (cell -> field), so the global
+    /// weighted-matter potential is unchanged.
+    pub(super) fn handle_excrete_toxin(
+        &mut self,
+        cell_id: CellId,
+        strength: i32,
+    ) -> Result<(), SimError> {
+        if strength <= 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let Some(cell) = self.cells.get(cell_id) else {
+            self.reject_mechanical_action();
+            return Ok(());
+        };
+        let available = cell.x_raw.max(0);
+        if available <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let combat = self.config.combat;
+        let requested = strength.min(combat.toxin_excretion_max_raw.max(0));
+        let actual = requested.min(available);
+        if actual <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let pos = cell.position;
+        let (fx, fy, _) = field_cell_coords(&self.world, pos);
+        let current = i64::from(self.world.get_field(FieldChannel::Toxins, fx, fy).raw());
+        if current.saturating_add(i64::from(actual)) > i64::from(i32::MAX) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = proportional_energy_cost_raw(
+            combat.toxin_excretion_base_cost_raw,
+            combat.toxin_excretion_per_q_cost_raw,
+            actual,
+        );
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        if let Some(cell) = self.cells.get_mut(cell_id) {
+            cell.x_raw -= actual;
+        }
+        self.add_field_raw(FieldChannel::Toxins, fx, fy, i64::from(actual))?;
+        self.counters.toxin_excretions = self.counters.toxin_excretions.saturating_add(1);
+        self.counters.toxin_excreted_raw = self
+            .counters
+            .toxin_excreted_raw
+            .saturating_add(i64::from(actual));
+        self.counters.toxin_excretion_energy_spent_raw = self
+            .counters
+            .toxin_excretion_energy_spent_raw
+            .saturating_add(cost_raw);
+        self.tick_capture.excretions.push(crate::CapturedExcretion {
+            cell_id,
+            amount_raw: actual,
+            energy_spent_raw: cost_raw,
+        });
+        Ok(())
+    }
+
+    /// `REINFORCE`: pay energy into bounded, time-limited membrane protection.
+    /// Protection stacks up to `reinforce_max_amount_raw` and refreshes the
+    /// expiry to `tick + reinforce_duration_ticks`.
+    pub(super) fn handle_reinforce(
+        &mut self,
+        cell_id: CellId,
+        amount: i32,
+    ) -> Result<(), SimError> {
+        let combat = self.config.combat;
+        if amount <= 0 || !self.cell_is_live(cell_id) {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let granted = amount.min(combat.reinforce_max_amount_raw.max(0));
+        if granted <= 0 {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let cost_raw = proportional_energy_cost_raw(
+            combat.reinforce_base_cost_raw,
+            combat.reinforce_per_amount_cost_raw,
+            granted,
+        );
+        if !self.spend_action_energy(cell_id, cost_raw)? {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let tick = self.tick;
+        let existing = self
+            .reinforcements
+            .get(&cell_id)
+            .filter(|entry| tick < entry.expires_tick)
+            .map_or(0, |entry| entry.amount_raw.max(0));
+        let total = existing
+            .saturating_add(granted)
+            .min(combat.reinforce_max_amount_raw.max(0));
+        let expires_tick = Tick::new(tick.get().saturating_add(combat.reinforce_duration_ticks));
+        self.reinforcements.insert(
+            cell_id,
+            Reinforcement {
+                amount_raw: total,
+                expires_tick,
+            },
+        );
+        self.counters.reinforces = self.counters.reinforces.saturating_add(1);
+        self.counters.reinforce_energy_spent_raw = self
+            .counters
+            .reinforce_energy_spent_raw
+            .saturating_add(cost_raw);
+        self.tick_capture
+            .reinforcements
+            .push(crate::CapturedReinforcement {
+                cell_id,
+                granted_raw: granted,
+                total_raw: total,
+                expires_tick: expires_tick.get(),
+                energy_spent_raw: cost_raw,
+            });
+        Ok(())
+    }
+
+    /// Applies damage through active `REINFORCE` protection. Returns
+    /// `(applied_raw, mitigated_raw)`, where `applied_raw` is bounded by the
+    /// remaining membrane integrity (matching `Cell::apply_damage`).
+    pub(super) fn apply_mitigated_damage(
+        &mut self,
+        cell_id: CellId,
+        requested_raw: i32,
+    ) -> Result<(i32, i32), SimError> {
+        if requested_raw <= 0 {
+            return Ok((0, 0));
+        }
+        let tick = self.tick;
+        let mut mitigated = 0i32;
+        if let Some(entry) = self.reinforcements.get_mut(&cell_id)
+            && tick < entry.expires_tick
+            && entry.amount_raw > 0
+        {
+            mitigated = requested_raw.min(entry.amount_raw);
+            entry.amount_raw -= mitigated;
+        }
+        if self
+            .reinforcements
+            .get(&cell_id)
+            .is_some_and(|entry| entry.amount_raw <= 0 || tick >= entry.expires_tick)
+        {
+            self.reinforcements.remove(&cell_id);
+        }
+        if mitigated > 0 {
+            self.counters.damage_mitigated_raw = self
+                .counters
+                .damage_mitigated_raw
+                .saturating_add(i64::from(mitigated));
+        }
+        let remaining = requested_raw - mitigated;
+        let applied = if remaining > 0 {
+            match self.cells.get_mut(cell_id) {
+                Some(cell) if cell.is_alive() => cell.apply_damage(remaining)?,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        Ok((applied, mitigated))
+    }
+
     pub(super) fn handle_repair(&mut self, cell_id: CellId, amount: i32) -> Result<(), SimError> {
         if amount <= 0 || !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
@@ -628,10 +811,7 @@ impl Simulation {
         selector: i32,
         dose: Option<i32>,
     ) -> Result<(), SimError> {
-        use crate::config::{
-            DIGEST_BIOMASS_RATIO, DIGEST_COST, DIGEST_DAMAGE, DIGEST_ENERGY, DIGEST_HEAT_DIVISOR,
-            PUNCTURE_COST, PUNCTURE_DAMAGE,
-        };
+        let combat = self.config.combat;
         if !self.cell_is_live(id) || dose.is_some_and(|v| v <= 0) {
             self.reject_mechanical_action();
             return Ok(());
@@ -649,9 +829,13 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
+        let digest = dose.is_some();
         let (cost, damage, b, m, energy) = if let Some(raw) = dose {
-            let amount = raw.min(Fx::ONE.raw());
-            let scaled = |rate: i32| (i64::from(rate) * i64::from(amount) / Q_RAW) as i32;
+            let amount = raw.min(combat.digest_max_dose_raw.max(1)).max(0);
+            let scaled = |rate: i32| -> i32 {
+                let value = i64::from(rate).saturating_mul(i64::from(amount)) / Q_RAW;
+                value.clamp(0, i64::from(i32::MAX)) as i32
+            };
             let room = |pool: ResourceKind| {
                 let cap = self
                     .config
@@ -660,7 +844,11 @@ impl Simulation {
                     .clamp(0, i64::from(i32::MAX)) as i32;
                 cap.saturating_sub(cell_pool_raw(source, pool)).max(0)
             };
-            let b = (amount * DIGEST_BIOMASS_RATIO)
+            let biomass_requested = i32::try_from(
+                i64::from(amount).saturating_mul(i64::from(combat.digest_biomass_ratio)),
+            )
+            .unwrap_or(i32::MAX);
+            let b = biomass_requested
                 .min(target.free_biomass_raw())
                 .min(room(ResourceKind::Biomass));
             let m = amount
@@ -671,32 +859,51 @@ impl Simulation {
                 .metabolism
                 .max_energy_raw
                 .min(i64::from(i32::MAX)) as i32;
-            let energy = scaled(DIGEST_ENERGY)
+            let energy = scaled(combat.digest_energy_raw)
                 .min(target.energy_raw.max(0))
                 .min(capacity.saturating_sub(source.energy_raw).max(0));
-            (DIGEST_COST, scaled(DIGEST_DAMAGE).max(1), b, m, energy)
+            (
+                combat.digest_cost_raw,
+                scaled(combat.digest_damage_raw).max(1),
+                b,
+                m,
+                energy,
+            )
         } else {
-            (PUNCTURE_COST, PUNCTURE_DAMAGE, 0, 0, 0)
+            (
+                combat.puncture_cost_raw,
+                combat.puncture_damage_raw,
+                0,
+                0,
+                0,
+            )
         };
         if !self.spend_action_energy(id, cost)? {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let lost = (energy + DIGEST_HEAT_DIVISOR - 1) / DIGEST_HEAT_DIVISOR;
-        let target = self
-            .cells
-            .get_mut(partner)
-            .ok_or(SimError::MissingCell(partner))?;
-        target.b_raw -= b;
-        target.m_raw -= m;
-        target.energy_raw -= energy;
-        let damage_raw = target.apply_damage(damage)?;
-        let cause = if target.membrane_integrity_raw <= 0 {
-            Some(DeathCause::MembraneRuptured)
-        } else if target.damage_raw >= self.config.cell.max_damage_raw.max(1) {
-            Some(DeathCause::DamageLimitExceeded)
+        let lost = if energy > 0 {
+            (energy + combat.digest_heat_divisor - 1) / combat.digest_heat_divisor
         } else {
-            None
+            0
+        };
+        if let Some(target) = self.cells.get_mut(partner) {
+            target.b_raw -= b;
+            target.m_raw -= m;
+            target.energy_raw -= energy;
+        }
+        let (damage_raw, mitigated_raw) = self.apply_mitigated_damage(partner, damage)?;
+        let cause = match self.cells.get(partner) {
+            Some(target) if target.is_alive() => {
+                if target.membrane_integrity_raw <= 0 {
+                    Some(DeathCause::MembraneRuptured)
+                } else if target.damage_raw >= self.config.cell.max_damage_raw.max(1) {
+                    Some(DeathCause::DamageLimitExceeded)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         };
         let source = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
         source.b_raw += b;
@@ -711,11 +918,21 @@ impl Simulation {
         if energy > lost || b > 0 || m > 0 {
             activity.feeding = self.tick.get();
         }
+        if digest {
+            self.counters.digests = self.counters.digests.saturating_add(1);
+            self.counters.digest_energy_spent_raw =
+                self.counters.digest_energy_spent_raw.saturating_add(cost);
+        } else {
+            self.counters.punctures = self.counters.punctures.saturating_add(1);
+            self.counters.puncture_energy_spent_raw =
+                self.counters.puncture_energy_spent_raw.saturating_add(cost);
+        }
         self.tick_capture.contacts.push(crate::CapturedContact {
             source: id,
             target: partner,
-            digest: dose.is_some(),
+            digest,
             damage_raw,
+            mitigated_raw,
             energy_received_raw: energy - lost,
             biomass_raw: b,
             membrane_raw: m,

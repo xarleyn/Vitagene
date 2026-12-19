@@ -494,6 +494,119 @@ pub struct HeadingV2 {
     pub heading_raw: i32,
 }
 
+/// Active reinforcement protection on one live cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReinforcementV2 {
+    pub cell_id: u64,
+    pub amount_raw: i32,
+    pub expires_tick: u64,
+}
+
+/// Additive scheduler combat extension: defensive/attack/toxin counters and
+/// active reinforcement entries (encoded only when non-default).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerCombatV2 {
+    pub punctures: u64,
+    pub digests: u64,
+    pub reinforces: u64,
+    pub toxin_excretions: u64,
+    pub toxin_excreted_raw: i64,
+    pub toxin_damage_raw: i64,
+    pub damage_mitigated_raw: i64,
+    pub puncture_energy_spent_raw: i64,
+    pub digest_energy_spent_raw: i64,
+    pub reinforce_energy_spent_raw: i64,
+    pub toxin_excretion_energy_spent_raw: i64,
+    pub reinforcements: Vec<ReinforcementV2>,
+}
+
+impl SchedulerCombatV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        ensure_strictly_sorted_by(&self.reinforcements, |r| r.cell_id, "reinforcements")?;
+        if self.reinforcements.len() > V2_MAX_PENDING_ENTRIES {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "reinforcements",
+                actual: self.reinforcements.len() as u64,
+                limit: V2_MAX_PENDING_ENTRIES as u64,
+            });
+        }
+        for reinforcement in &self.reinforcements {
+            if reinforcement.amount_raw <= 0 {
+                return Err(ProtocolError::InvalidPayload(
+                    "v2 reinforcement amount must be positive".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.punctures);
+        enc.write_u64(self.digests);
+        enc.write_u64(self.reinforces);
+        enc.write_u64(self.toxin_excretions);
+        enc.write_i64(self.toxin_excreted_raw);
+        enc.write_i64(self.toxin_damage_raw);
+        enc.write_i64(self.damage_mitigated_raw);
+        enc.write_i64(self.puncture_energy_spent_raw);
+        enc.write_i64(self.digest_energy_spent_raw);
+        enc.write_i64(self.reinforce_energy_spent_raw);
+        enc.write_i64(self.toxin_excretion_energy_spent_raw);
+        enc.write_count_u32(
+            self.reinforcements.len(),
+            V2_MAX_PENDING_ENTRIES,
+            "reinforcements",
+        )?;
+        for reinforcement in &self.reinforcements {
+            enc.write_u64(reinforcement.cell_id);
+            enc.write_i32(reinforcement.amount_raw);
+            enc.write_u64(reinforcement.expires_tick);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let punctures = dec.read_u64()?;
+        let digests = dec.read_u64()?;
+        let reinforces = dec.read_u64()?;
+        let toxin_excretions = dec.read_u64()?;
+        let toxin_excreted_raw = dec.read_i64()?;
+        let toxin_damage_raw = dec.read_i64()?;
+        let damage_mitigated_raw = dec.read_i64()?;
+        let puncture_energy_spent_raw = dec.read_i64()?;
+        let digest_energy_spent_raw = dec.read_i64()?;
+        let reinforce_energy_spent_raw = dec.read_i64()?;
+        let toxin_excretion_energy_spent_raw = dec.read_i64()?;
+        let count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "reinforcements")?;
+        dec.ensure_remaining(count.saturating_mul(20))?;
+        let mut reinforcements = Vec::with_capacity(count);
+        for _ in 0..count {
+            reinforcements.push(ReinforcementV2 {
+                cell_id: dec.read_u64()?,
+                amount_raw: dec.read_i32()?,
+                expires_tick: dec.read_u64()?,
+            });
+        }
+        let value = Self {
+            punctures,
+            digests,
+            reinforces,
+            toxin_excretions,
+            toxin_excreted_raw,
+            toxin_damage_raw,
+            damage_mitigated_raw,
+            puncture_energy_spent_raw,
+            digest_energy_spent_raw,
+            reinforce_energy_spent_raw,
+            toxin_excretion_energy_spent_raw,
+            reinforcements,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -512,6 +625,8 @@ pub struct SchedulerStateV2 {
     pub headings: Vec<HeadingV2>,
     pub pending_attach: Vec<PendingAttachV2>,
     pub pending_hgt: Vec<PendingHgtV2>,
+    /// Optional additive combat extension; `None` omits trailing bytes.
+    pub combat: Option<SchedulerCombatV2>,
 }
 
 impl SchedulerStateV2 {
@@ -538,6 +653,9 @@ impl SchedulerStateV2 {
         ensure_strictly_sorted_by(&self.headings, |h| h.cell_id, "headings")?;
         ensure_strictly_sorted_by(&self.pending_attach, |p| p.cell_id, "pending_attach")?;
         ensure_strictly_sorted_by(&self.pending_hgt, |p| p.cell_id, "pending_hgt")?;
+        if let Some(combat) = &self.combat {
+            combat.validate()?;
+        }
         Ok(())
     }
 
@@ -596,6 +714,10 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_genome_id);
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
+        }
+        if let Some(combat) = &self.combat {
+            enc.write_u8(1);
+            combat.encode_into(&mut enc)?;
         }
         Ok(enc.into_bytes())
     }
@@ -656,6 +778,21 @@ impl SchedulerStateV2 {
                 tick: dec.read_u64()?,
             });
         }
+        let combat = if dec.remaining() > 0 {
+            let version = dec.read_u8()?;
+            if version == 0 {
+                // Preserve strict trailing-byte rejection for unknown padding.
+                return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
+            }
+            if version != 1 {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "unsupported v2 scheduler extension version {version}"
+                )));
+            }
+            Some(SchedulerCombatV2::decode_from(&mut dec)?)
+        } else {
+            None
+        };
         dec.finish()?;
         let value = Self {
             tick,
@@ -672,6 +809,7 @@ impl SchedulerStateV2 {
             headings,
             pending_attach,
             pending_hgt,
+            combat,
         };
         value.validate()?;
         Ok(value)

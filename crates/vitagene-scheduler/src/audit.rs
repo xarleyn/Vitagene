@@ -118,6 +118,28 @@ pub struct SimCounters {
     /// Diagnostic physics dissipation sum (`PhysicsStepReport::total_heat`, raw Fx).
     /// Not part of the chemical energy audit (kinetic energy is not in `U`).
     pub physics_heat_raw: i64,
+    /// Successful `PUNCTURE` actions (ruleset 2).
+    pub punctures: u64,
+    /// Successful `DIGEST` actions (ruleset 2).
+    pub digests: u64,
+    /// Successful `REINFORCE` actions (ruleset 2).
+    pub reinforces: u64,
+    /// Successful material toxin excretions via `EMIT TOXINS` (ruleset 2).
+    pub toxin_excretions: u64,
+    /// Total toxin `X` moved from cells to the Toxins field (raw Q16.16 q).
+    pub toxin_excreted_raw: i64,
+    /// Total damage applied to cells by local Toxins field exposure (Q16.16).
+    pub toxin_damage_raw: i64,
+    /// Total incoming damage absorbed by active `REINFORCE` protection (Q16.16).
+    pub damage_mitigated_raw: i64,
+    /// Raw energy spent on successful `PUNCTURE` actions (charged to heat).
+    pub puncture_energy_spent_raw: i64,
+    /// Raw energy spent on successful `DIGEST` actions (charged to heat).
+    pub digest_energy_spent_raw: i64,
+    /// Raw energy spent on successful `REINFORCE` actions (charged to heat).
+    pub reinforce_energy_spent_raw: i64,
+    /// Raw energy spent on successful toxin excretion actions (charged to heat).
+    pub toxin_excretion_energy_spent_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

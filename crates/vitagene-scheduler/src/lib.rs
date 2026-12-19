@@ -52,6 +52,9 @@ mod sim;
 pub mod snapshot_v2;
 
 #[cfg(test)]
+#[path = "../tests/unit/combat_tests.rs"]
+mod combat_tests;
+#[cfg(test)]
 #[path = "../tests/unit/mechanics_tests.rs"]
 mod mechanics_tests;
 #[cfg(test)]
@@ -71,22 +74,27 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
-    CapturedActivation, CapturedContact, CapturedDeath, CapturedDivision, CapturedMemoryDelta,
-    CapturedRegisterDelta, CapturedTraceEntry, TickCapture, TickCapturePlan,
+    CapturedActivation, CapturedContact, CapturedDeath, CapturedDivision, CapturedExcretion,
+    CapturedMemoryDelta, CapturedRegisterDelta, CapturedReinforcement, CapturedToxinDamage,
+    CapturedTraceEntry, TickCapture, TickCapturePlan,
 };
 pub use config::{
-    CadenceConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
+    CadenceConfig, CombatConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,
     DEFAULT_EMIT_PER_STRENGTH_COST_RAW, DEFAULT_HGT_CONTACT_FACTOR_RAW,
     DEFAULT_HGT_EXCHANGE_COST_RAW, DEFAULT_HGT_INTEGRATE_COST_RAW, DEFAULT_INITIAL_CELLS,
     DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS, DEFAULT_MOVE_BASE_COST_RAW,
     DEFAULT_MOVE_MAX_DISTANCE_RAW, DEFAULT_MOVE_PER_UNIT_COST_RAW, DEFAULT_NUTRIENTS_RAW,
-    DEFAULT_PARTNER_SEARCH_RADIUS_RAW, DEFAULT_ROTATE_COST_RAW, DEFAULT_SPACING_RAW,
+    DEFAULT_PARTNER_SEARCH_RADIUS_RAW, DEFAULT_REINFORCE_BASE_COST_RAW,
+    DEFAULT_REINFORCE_DURATION_TICKS, DEFAULT_REINFORCE_MAX_AMOUNT_RAW,
+    DEFAULT_REINFORCE_PER_AMOUNT_COST_RAW, DEFAULT_ROTATE_COST_RAW, DEFAULT_SPACING_RAW,
     DEFAULT_THRUST_BASE_COST_RAW, DEFAULT_THRUST_MAX_FORCE_RAW, DEFAULT_THRUST_PER_FORCE_COST_RAW,
+    DEFAULT_TOXIN_DAMAGE_PER_Q_TICK_RAW, DEFAULT_TOXIN_EXCRETION_BASE_COST_RAW,
+    DEFAULT_TOXIN_EXCRETION_MAX_RAW, DEFAULT_TOXIN_EXCRETION_PER_Q_COST_RAW,
     DEFAULT_TRANSFER_COST_RAW, DEFAULT_WORLD_CELLS, DESKTOP_LIVING_INITIAL_CELLS,
     DESKTOP_LIVING_MAX_CELLS, DESKTOP_LIVING_MUTATION_RATE_PPM, DESKTOP_LIVING_WORLD_CELLS,
     EVOLUTION_TICK_HZ, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, LightAxis, LightCycle, LightGradient,
     MechanicsConfig, NUTRIENT_PATCH_STREAM, NutrientPatchPattern, Ruleset, SimConfig,
-    SimConfigError, light_gradient_raw_at, nutrient_patch_centers,
+    SimConfigError, TOXIN_EXCRETION_CHANNEL, light_gradient_raw_at, nutrient_patch_centers,
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;

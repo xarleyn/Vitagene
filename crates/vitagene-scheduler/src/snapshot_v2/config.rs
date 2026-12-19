@@ -70,6 +70,51 @@ pub(super) fn signaling_from_v2(
         .map_err(|error| snap_err(format!("invalid snapshot signaling config: {error}")))
 }
 
+pub(super) fn combat_to_v2(config: &CombatConfig) -> Option<CombatConfigV2> {
+    (*config != CombatConfig::default()).then_some(CombatConfigV2 {
+        puncture_cost_raw: config.puncture_cost_raw,
+        puncture_damage_raw: config.puncture_damage_raw,
+        digest_cost_raw: config.digest_cost_raw,
+        digest_max_dose_raw: config.digest_max_dose_raw,
+        digest_damage_raw: config.digest_damage_raw,
+        digest_energy_raw: config.digest_energy_raw,
+        digest_heat_divisor: config.digest_heat_divisor,
+        digest_biomass_ratio: config.digest_biomass_ratio,
+        reinforce_base_cost_raw: config.reinforce_base_cost_raw,
+        reinforce_per_amount_cost_raw: config.reinforce_per_amount_cost_raw,
+        reinforce_max_amount_raw: config.reinforce_max_amount_raw,
+        reinforce_duration_ticks: config.reinforce_duration_ticks,
+        toxin_excretion_base_cost_raw: config.toxin_excretion_base_cost_raw,
+        toxin_excretion_per_q_cost_raw: config.toxin_excretion_per_q_cost_raw,
+        toxin_excretion_max_raw: config.toxin_excretion_max_raw,
+        toxin_damage_per_q_tick_raw: config.toxin_damage_per_q_tick_raw,
+    })
+}
+
+pub(super) fn combat_from_v2(dto: Option<&CombatConfigV2>) -> CombatConfig {
+    let Some(dto) = dto else {
+        return CombatConfig::default();
+    };
+    CombatConfig {
+        puncture_cost_raw: dto.puncture_cost_raw,
+        puncture_damage_raw: dto.puncture_damage_raw,
+        digest_cost_raw: dto.digest_cost_raw,
+        digest_max_dose_raw: dto.digest_max_dose_raw,
+        digest_damage_raw: dto.digest_damage_raw,
+        digest_energy_raw: dto.digest_energy_raw,
+        digest_heat_divisor: dto.digest_heat_divisor,
+        digest_biomass_ratio: dto.digest_biomass_ratio,
+        reinforce_base_cost_raw: dto.reinforce_base_cost_raw,
+        reinforce_per_amount_cost_raw: dto.reinforce_per_amount_cost_raw,
+        reinforce_max_amount_raw: dto.reinforce_max_amount_raw,
+        reinforce_duration_ticks: dto.reinforce_duration_ticks,
+        toxin_excretion_base_cost_raw: dto.toxin_excretion_base_cost_raw,
+        toxin_excretion_per_q_cost_raw: dto.toxin_excretion_per_q_cost_raw,
+        toxin_excretion_max_raw: dto.toxin_excretion_max_raw,
+        toxin_damage_per_q_tick_raw: dto.toxin_damage_per_q_tick_raw,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Config mapping
 // ---------------------------------------------------------------------------
@@ -299,6 +344,7 @@ pub(crate) fn world_config_to_v2(
         },
         metrics_max_rows: config.metrics_max_rows.map(u64_from_usize),
         signaling: signaling_to_v2(&config.signaling),
+        combat: combat_to_v2(&config.combat),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -391,6 +437,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             advection_strength: Fx::from_raw(dto.chemistry.advection_strength_raw),
         },
         signaling: signaling_from_v2(dto.signaling.as_ref())?,
+        combat: combat_from_v2(dto.combat.as_ref()),
         cadence: CadenceConfig {
             base_hz: dto.cadence.base_hz,
             environment_hz: dto.cadence.environment_hz,

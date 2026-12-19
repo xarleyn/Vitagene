@@ -443,6 +443,7 @@ impl WorldSnapshotV2 {
             },
             metrics_max_rows: Some(4096),
             signaling: None,
+            combat: None,
         };
         let cells = 4usize;
         let field_channels = (0..V2_FIELD_CHANNEL_COUNT as u8)
@@ -469,6 +470,7 @@ impl WorldSnapshotV2 {
                 headings: Vec::new(),
                 pending_attach: Vec::new(),
                 pending_hgt: Vec::new(),
+                combat: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

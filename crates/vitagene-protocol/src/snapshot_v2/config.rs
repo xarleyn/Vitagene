@@ -168,6 +168,98 @@ pub struct MechanicsConfigV2 {
     pub partner_search_radius_raw: i32,
 }
 
+/// Additive v2 combat/defense configuration extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CombatConfigV2 {
+    pub puncture_cost_raw: i64,
+    pub puncture_damage_raw: i32,
+    pub digest_cost_raw: i64,
+    pub digest_max_dose_raw: i32,
+    pub digest_damage_raw: i32,
+    pub digest_energy_raw: i32,
+    pub digest_heat_divisor: i32,
+    pub digest_biomass_ratio: i32,
+    pub reinforce_base_cost_raw: i32,
+    pub reinforce_per_amount_cost_raw: i32,
+    pub reinforce_max_amount_raw: i32,
+    pub reinforce_duration_ticks: u64,
+    pub toxin_excretion_base_cost_raw: i32,
+    pub toxin_excretion_per_q_cost_raw: i32,
+    pub toxin_excretion_max_raw: i32,
+    pub toxin_damage_per_q_tick_raw: i32,
+}
+
+impl CombatConfigV2 {
+    pub(crate) fn validate(&self) -> Result<(), ProtocolError> {
+        if self.puncture_cost_raw < 0
+            || self.digest_cost_raw < 0
+            || self.puncture_damage_raw < 0
+            || self.digest_max_dose_raw <= 0
+            || self.digest_damage_raw < 0
+            || self.digest_energy_raw < 0
+            || self.digest_heat_divisor <= 0
+            || self.digest_biomass_ratio < 0
+            || self.reinforce_base_cost_raw < 0
+            || self.reinforce_per_amount_cost_raw < 0
+            || self.reinforce_max_amount_raw <= 0
+            || self.reinforce_duration_ticks == 0
+            || self.toxin_excretion_base_cost_raw < 0
+            || self.toxin_excretion_per_q_cost_raw < 0
+            || self.toxin_excretion_max_raw <= 0
+            || self.toxin_damage_per_q_tick_raw < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 combat config contains negative or zero-bounded values".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_i64(self.puncture_cost_raw);
+        enc.write_i32(self.puncture_damage_raw);
+        enc.write_i64(self.digest_cost_raw);
+        enc.write_i32(self.digest_max_dose_raw);
+        enc.write_i32(self.digest_damage_raw);
+        enc.write_i32(self.digest_energy_raw);
+        enc.write_i32(self.digest_heat_divisor);
+        enc.write_i32(self.digest_biomass_ratio);
+        enc.write_i32(self.reinforce_base_cost_raw);
+        enc.write_i32(self.reinforce_per_amount_cost_raw);
+        enc.write_i32(self.reinforce_max_amount_raw);
+        enc.write_u64(self.reinforce_duration_ticks);
+        enc.write_i32(self.toxin_excretion_base_cost_raw);
+        enc.write_i32(self.toxin_excretion_per_q_cost_raw);
+        enc.write_i32(self.toxin_excretion_max_raw);
+        enc.write_i32(self.toxin_damage_per_q_tick_raw);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            puncture_cost_raw: dec.read_i64()?,
+            puncture_damage_raw: dec.read_i32()?,
+            digest_cost_raw: dec.read_i64()?,
+            digest_max_dose_raw: dec.read_i32()?,
+            digest_damage_raw: dec.read_i32()?,
+            digest_energy_raw: dec.read_i32()?,
+            digest_heat_divisor: dec.read_i32()?,
+            digest_biomass_ratio: dec.read_i32()?,
+            reinforce_base_cost_raw: dec.read_i32()?,
+            reinforce_per_amount_cost_raw: dec.read_i32()?,
+            reinforce_max_amount_raw: dec.read_i32()?,
+            reinforce_duration_ticks: dec.read_u64()?,
+            toxin_excretion_base_cost_raw: dec.read_i32()?,
+            toxin_excretion_per_q_cost_raw: dec.read_i32()?,
+            toxin_excretion_max_raw: dec.read_i32()?,
+            toxin_damage_per_q_tick_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffspringConfigV2 {
     pub mutation_enabled: bool,
@@ -349,6 +441,9 @@ pub struct WorldConfigV2 {
     /// Optional additive signaling extension; `None` is the legacy
     /// single-channel configuration and omits the trailing extension bytes.
     pub signaling: Option<SignalingConfigV2>,
+    /// Optional additive combat/defense configuration extension. `None`
+    /// means the default combat configuration and omits extension bytes.
+    pub combat: Option<CombatConfigV2>,
 }
 
 impl WorldConfigV2 {
@@ -398,6 +493,9 @@ impl WorldConfigV2 {
         }
         if let Some(signaling) = &self.signaling {
             signaling.validate()?;
+        }
+        if let Some(combat) = &self.combat {
+            combat.validate()?;
         }
         Ok(())
     }
@@ -553,11 +651,26 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(signaling) = &self.signaling {
-            // Additive extension: one version byte followed by the signaling
-            // config. Legacy (`None`) payloads remain byte-identical to v2.
-            enc.write_u8(1);
-            signaling.encode_into(&mut enc)?;
+        match (&self.signaling, &self.combat) {
+            (Some(signaling), None) => {
+                // Additive extension v1: signaling config only. Legacy
+                // (`None`, `None`) payloads remain byte-identical to v2.
+                enc.write_u8(1);
+                signaling.encode_into(&mut enc)?;
+            }
+            (signaling, Some(combat)) => {
+                // Additive extension v2: optional signaling + combat config.
+                enc.write_u8(2);
+                match signaling {
+                    Some(signaling) => {
+                        enc.write_u8(1);
+                        signaling.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                combat.encode_into(&mut enc)?;
+            }
+            (None, None) => {}
         }
         Ok(enc.into_bytes())
     }
@@ -723,21 +836,42 @@ impl WorldConfigV2 {
             mutation_rate_ppm: dec.read_u32()?,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
-        let signaling = if dec.remaining() > 0 {
+        let (signaling, combat) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
                 // Preserve strict trailing-byte rejection for legacy/unknown
                 // payload padding (zero is never a valid extension marker).
                 return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
             }
-            if extension_version != 1 {
-                return Err(ProtocolError::InvalidPayload(format!(
-                    "unsupported v2 world config extension version {extension_version}"
-                )));
+            match extension_version {
+                1 => (Some(SignalingConfigV2::decode_from(&mut dec)?), None),
+                2 => {
+                    let has_signaling = match dec.read_u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => {
+                            return Err(ProtocolError::InvalidPayload(
+                                "v2 world config extension 2 signaling flag must be 0 or 1"
+                                    .to_owned(),
+                            ));
+                        }
+                    };
+                    let signaling = if has_signaling {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = Some(CombatConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat)
+                }
+                other => {
+                    return Err(ProtocolError::InvalidPayload(format!(
+                        "unsupported v2 world config extension version {other}"
+                    )));
+                }
             }
-            Some(SignalingConfigV2::decode_from(&mut dec)?)
         } else {
-            None
+            (None, None)
         };
         dec.finish()?;
         let value = Self {
@@ -772,6 +906,7 @@ impl WorldConfigV2 {
             offspring,
             metrics_max_rows,
             signaling,
+            combat,
         };
         value.validate()?;
         Ok(value)

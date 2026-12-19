@@ -66,6 +66,7 @@ impl Simulation {
             headings: BTreeMap::new(),
             pending_attach: BTreeMap::new(),
             pending_hgt: BTreeMap::new(),
+            reinforcements: BTreeMap::new(),
             organic_fuel: Vec::new(),
             organic_detritus: Vec::new(),
             weighted_matter_sum: 0,

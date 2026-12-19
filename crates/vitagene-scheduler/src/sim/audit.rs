@@ -282,6 +282,11 @@ impl Simulation {
         &self.counters
     }
 
+    /// Number of active reinforcement entries (including not-yet-swept ones).
+    pub fn active_reinforcement_count(&self) -> usize {
+        self.reinforcements.len()
+    }
+
     /// Analytics metrics time series.
     pub fn metrics(&self) -> &MetricsTimeSeries {
         &self.metrics
@@ -370,5 +375,13 @@ impl Simulation {
         self.pending_hgt
             .get(&id)
             .map(|pending| pending.donor_genome)
+    }
+
+    /// Active `REINFORCE` protection as `(remaining_raw, expires_tick)`.
+    pub fn reinforcement_of(&self, id: CellId) -> Option<(i32, Tick)> {
+        self.reinforcements
+            .get(&id)
+            .filter(|entry| entry.amount_raw > 0 && self.tick < entry.expires_tick)
+            .map(|entry| (entry.amount_raw, entry.expires_tick))
     }
 }

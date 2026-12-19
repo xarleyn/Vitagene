@@ -70,7 +70,77 @@ impl Simulation {
         }
         let cell_cfg = self.config.cell.clone();
         self.maintenance_paid_part(&cell_cfg)?;
+        self.expire_reinforcements();
+        if self.config.ruleset == crate::Ruleset::Ecology {
+            self.toxin_dose_phase(&cell_cfg)?;
+        }
         self.sweep_unviable(&cell_cfg)?;
+        Ok(())
+    }
+
+    pub(super) fn expire_reinforcements(&mut self) {
+        let tick = self.tick;
+        self.reinforcements
+            .retain(|_, entry| entry.amount_raw > 0 && tick < entry.expires_tick);
+    }
+
+    /// Deterministic per-base-tick dose-response damage from the local
+    /// `Toxins` field sample: `damage = floor(local_raw * rate / 1.0)`
+    /// truncated to Q16.16 damage units. Exposure duration accumulates
+    /// naturally tick by tick, and active `REINFORCE` mitigation applies.
+    pub(super) fn toxin_dose_phase(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+        let rate = self.config.combat.toxin_damage_per_q_tick_raw;
+        if rate <= 0 {
+            return Ok(());
+        }
+        let ids: Vec<CellId> = self.cells.ids().collect();
+        for id in ids {
+            let Some(position) = self
+                .cells
+                .get(id)
+                .filter(|cell| cell.is_alive())
+                .map(|cell| cell.position)
+            else {
+                continue;
+            };
+            let local = self
+                .world
+                .sample_field(FieldChannel::Toxins, position)
+                .raw()
+                .max(0);
+            if local <= 0 {
+                continue;
+            }
+            let dose =
+                (i64::from(local) * i64::from(rate) / Q_RAW).clamp(0, i64::from(i32::MAX)) as i32;
+            if dose <= 0 {
+                continue;
+            }
+            let (applied, mitigated) = self.apply_mitigated_damage(id, dose)?;
+            if applied > 0 {
+                self.counters.toxin_damage_raw = self
+                    .counters
+                    .toxin_damage_raw
+                    .saturating_add(i64::from(applied));
+            }
+            if applied > 0 || mitigated > 0 {
+                self.tick_capture
+                    .toxin_damage
+                    .push(crate::CapturedToxinDamage {
+                        cell_id: id,
+                        requested_raw: dose,
+                        applied_raw: applied,
+                        mitigated_raw: mitigated,
+                    });
+            }
+            let lethal = self.cells.get(id).is_some_and(|cell| {
+                cell.membrane_integrity_raw <= 0
+                    || cell.damage_raw >= cell_cfg.max_damage_raw.max(1)
+            });
+            if lethal {
+                let _ = self.kill_cell(id, DeathCause::ToxinDamage)?;
+            }
+        }
         Ok(())
     }
 
@@ -394,11 +464,13 @@ impl Simulation {
         self.pending_attach
             .retain(|_, request| request.partner != id);
         self.pending_hgt.remove(&id);
+        self.reinforcements.remove(&id);
         self.tick_capture.dead_cells.insert(id.raw());
         self.tick_capture.deaths.push(CapturedDeath {
             tick: self.tick.get(),
             cell_id: id.raw(),
             genome_id: genome,
+            cause: outcome.cause,
         });
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);

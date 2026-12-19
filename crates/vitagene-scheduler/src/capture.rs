@@ -105,6 +105,7 @@ pub struct CapturedDeath {
     pub tick: u64,
     pub cell_id: u64,
     pub genome_id: GenomeId,
+    pub cause: vitagene_cell::DeathCause,
 }
 
 /// Successful physical contact. All amounts are Q16.16 raw, after capacity limits.
@@ -114,10 +115,38 @@ pub struct CapturedContact {
     pub target: CellId,
     pub digest: bool,
     pub damage_raw: i32,
+    pub mitigated_raw: i32,
     pub energy_received_raw: i32,
     pub biomass_raw: i32,
     pub membrane_raw: i32,
     pub ruptured: bool,
+}
+
+/// Successful material toxin excretion (`EMIT TOXINS`) during a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedExcretion {
+    pub cell_id: CellId,
+    pub amount_raw: i32,
+    pub energy_spent_raw: i64,
+}
+
+/// Local toxin dose-response damage applied to a cell during a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedToxinDamage {
+    pub cell_id: CellId,
+    pub requested_raw: i32,
+    pub applied_raw: i32,
+    pub mitigated_raw: i32,
+}
+
+/// Successful `REINFORCE` action during a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedReinforcement {
+    pub cell_id: CellId,
+    pub granted_raw: i32,
+    pub total_raw: i32,
+    pub expires_tick: u64,
+    pub energy_spent_raw: i64,
 }
 
 /// Per-tick capture output. Replaced/cleared at the start of every step.
@@ -131,6 +160,9 @@ pub struct TickCapture {
     pub divisions: Vec<CapturedDivision>,
     pub deaths: Vec<CapturedDeath>,
     pub contacts: Vec<CapturedContact>,
+    pub excretions: Vec<CapturedExcretion>,
+    pub toxin_damage: Vec<CapturedToxinDamage>,
+    pub reinforcements: Vec<CapturedReinforcement>,
 }
 
 impl TickCapture {

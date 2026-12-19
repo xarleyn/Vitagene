@@ -191,6 +191,98 @@ fn signaling_extension_and_extra_field_layers_roundtrip_canonically() {
 }
 
 #[test]
+fn combat_config_and_scheduler_combat_extensions_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    assert!(snapshot.world_config.combat.is_none());
+    assert!(snapshot.scheduler.combat.is_none());
+    let base_config_payload = snapshot.world_config.encode_payload().unwrap();
+
+    snapshot.world_config.combat = Some(CombatConfigV2 {
+        puncture_cost_raw: 2048,
+        puncture_damage_raw: 32_768,
+        digest_cost_raw: 1024,
+        digest_max_dose_raw: 65_536,
+        digest_damage_raw: 16_384,
+        digest_energy_raw: 49_152,
+        digest_heat_divisor: 4,
+        digest_biomass_ratio: 2,
+        reinforce_base_cost_raw: 512,
+        reinforce_per_amount_cost_raw: 512,
+        reinforce_max_amount_raw: 65_536,
+        reinforce_duration_ticks: 90,
+        toxin_excretion_base_cost_raw: 256,
+        toxin_excretion_per_q_cost_raw: 512,
+        toxin_excretion_max_raw: 65_536,
+        toxin_damage_per_q_tick_raw: 1024,
+    });
+    snapshot.scheduler.combat = Some(SchedulerCombatV2 {
+        punctures: 3,
+        digests: 2,
+        reinforces: 1,
+        toxin_excretions: 4,
+        toxin_excreted_raw: 131_072,
+        toxin_damage_raw: 4_096,
+        damage_mitigated_raw: 512,
+        puncture_energy_spent_raw: 6_144,
+        digest_energy_spent_raw: 2_048,
+        reinforce_energy_spent_raw: 768,
+        toxin_excretion_energy_spent_raw: 1_024,
+        reinforcements: vec![
+            ReinforcementV2 {
+                cell_id: 1,
+                amount_raw: 16_384,
+                expires_tick: 120,
+            },
+            ReinforcementV2 {
+                cell_id: 4,
+                amount_raw: 32_768,
+                expires_tick: 180,
+            },
+        ],
+    });
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored, snapshot);
+    assert_eq!(restored.state_hash().unwrap(), manifest.state_hash);
+
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(
+        &config_payload[..base_config_payload.len()],
+        &base_config_payload[..]
+    );
+    assert_eq!(config_payload[base_config_payload.len()], 2);
+    let decoded = WorldConfigV2::decode_payload(&config_payload).unwrap();
+    assert_eq!(decoded.combat, snapshot.world_config.combat);
+
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    let decoded_scheduler = SchedulerStateV2::decode_payload(&scheduler_payload).unwrap();
+    assert_eq!(decoded_scheduler.combat, snapshot.scheduler.combat);
+
+    // Unsorted or zero-amount reinforcements are rejected on encode.
+    let mut bad = snapshot.scheduler.combat.clone().unwrap();
+    bad.reinforcements.reverse();
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+    let mut bad = snapshot.scheduler.combat.clone().unwrap();
+    bad.reinforcements[0].amount_raw = 0;
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+}
+
+#[test]
 fn v2_rejects_v1_manifest_snapshot_version() {
     let snapshot = crate::snapshot::WorldSnapshot::fixture_v1();
     let sections = snapshot.encode_sections().unwrap();
