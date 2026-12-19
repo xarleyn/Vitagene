@@ -56,4 +56,4 @@ fidelity и crossover-hook.
 
 Спецификация: [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md),
 [docs/07-evolution-analytics.md](../../docs/07-evolution-analytics.md),
-[ADR-0015](../../docs/adr/0015-vgen-v2-mutator-locus.md).
+[ADR-0018](../../docs/adr/0018-vgen-v2-mutator-locus.md).

@@ -656,6 +656,42 @@ impl SignalingConfigV2 {
     }
 }
 
+/// Additive v2 conjugation/crossover configuration extension (VIT-112,
+/// ADR-0017). Encoded only when non-default (extension version 7) so legacy
+/// payloads stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConjugationConfigV2 {
+    pub enabled: bool,
+    pub crossover_cost_raw: i32,
+}
+
+impl ConjugationConfigV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.crossover_cost_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 conjugation crossover cost must be non-negative".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_bool(self.enabled);
+        enc.write_i32(self.crossover_cost_raw);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            enabled: dec.read_bool()?,
+            crossover_cost_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldConfigV2 {
@@ -704,6 +740,9 @@ pub struct WorldConfigV2 {
     /// Optional additive abiotic configuration (VIT-113); `None` means the
     /// neutral default.
     pub abiotic: Option<AbioticConfigV2>,
+    /// Optional additive conjugation/crossover configuration (VIT-112,
+    /// ADR-0017); `None` means the disabled legacy default.
+    pub conjugation: Option<ConjugationConfigV2>,
 }
 // VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
@@ -766,6 +805,9 @@ impl WorldConfigV2 {
         }
         if let Some(abiotic) = &self.abiotic {
             abiotic.validate()?;
+        }
+        if let Some(conjugation) = &self.conjugation {
+            conjugation.validate()?;
         }
         if let Some(cost) = self.offspring.fidelity_cost_per_full_raw
             && cost < 0
@@ -928,7 +970,43 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(fidelity_cost) = self.offspring.fidelity_cost_per_full_raw {
+        if let Some(conjugation) = &self.conjugation {
+            // Additive extension v7: all existing optional sections + VIT-111
+            // offspring fidelity cost + VIT-112 conjugation configuration.
+            enc.write_u8(7);
+            for option in [
+                self.signaling.is_some(),
+                self.combat.is_some(),
+                self.surface.is_some(),
+                self.transmission.is_some(),
+                self.abiotic.is_some(),
+            ] {
+                enc.write_u8(u8::from(option));
+            }
+            if let Some(signaling) = &self.signaling {
+                signaling.encode_into(&mut enc)?;
+            }
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            match self.offspring.fidelity_cost_per_full_raw {
+                Some(cost) => {
+                    enc.write_u8(1);
+                    enc.write_i64(cost);
+                }
+                None => enc.write_u8(0),
+            }
+            conjugation.encode_into(&mut enc)?;
+        } else if let Some(fidelity_cost) = self.offspring.fidelity_cost_per_full_raw {
             // Additive extension v6: all existing optional sections + the
             // VIT-111 offspring copy-fidelity cost coefficient.
             enc.write_u8(6);
@@ -1242,6 +1320,7 @@ impl WorldConfigV2 {
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
         let mut abiotic = None;
+        let mut conjugation = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -1413,6 +1492,46 @@ impl WorldConfigV2 {
                     }
                     (signaling, combat, surface, transmission)
                 }
+                7 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 7 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let signaling = if read_flag(&mut dec, "signaling")? {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if read_flag(&mut dec, "combat")? {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if read_flag(&mut dec, "surface")? {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if read_flag(&mut dec, "transmission")? {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "offspring_fidelity")? {
+                        offspring.fidelity_cost_per_full_raw = Some(dec.read_i64()?);
+                    }
+                    conjugation = Some(ConjugationConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 world config extension version {other}"
@@ -1459,6 +1578,7 @@ impl WorldConfigV2 {
             surface,
             transmission,
             abiotic,
+            conjugation,
         };
         value.validate()?;
         Ok(value)

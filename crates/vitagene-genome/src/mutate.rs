@@ -564,6 +564,188 @@ impl Genome {
     }
 }
 
+/// Deterministically integrates one donor gene into a recipient genome.
+///
+/// The donor gene is selected by `locus % donor.genes.len()`. The recipient
+/// insertion slot is `locus % (recipient.genes.len() + 1)` when the resulting
+/// genome is valid; otherwise the gene at `locus % recipient.genes.len()` is
+/// replaced. The returned genome is validated and always differs from both
+/// parents. Neither `recipient` nor `donor` is modified.
+///
+/// The donor gene is relocated into the recipient constant pool and gene
+/// index space:
+/// * every `LOAD Rd, POOL[idx]` reference is remapped to a recipient pool
+///   slot holding the same raw constant (deduplicated, appended when needed);
+///   if the pool is full and the constant is absent the splice is refused;
+/// * `EXPRESS`/`SILENCE` operands and promoter `ACTIVE:` conditions pointing
+///   at the transferred donor gene are remapped to its new recipient index;
+///   other donor gene indexes are clamped into the recipient gene range;
+/// * when inserting in the middle of the recipient, existing recipient gene
+///   references at or after the insertion slot are shifted by one.
+///
+/// The recipient's VGEN v2 mutator locus is inherited unchanged (the donor
+/// locus is not transferred). Returns `None` when no changed, valid genome can
+/// be produced.
+pub fn integrate_donor_gene(recipient: &Genome, donor: &Genome, locus: u16) -> Option<Genome> {
+    if recipient.genes.is_empty() || donor.genes.is_empty() {
+        return None;
+    }
+    let donor_index = (locus as usize) % donor.genes.len();
+    let insert_at = (locus as usize) % (recipient.genes.len() + 1);
+    if let Some(candidate) = remap_donor_gene_at(recipient, donor, donor_index, insert_at, true)
+        && candidate != *recipient
+        && candidate.validate().is_ok()
+    {
+        return Some(candidate);
+    }
+    let replace_at = (locus as usize) % recipient.genes.len();
+    if let Some(candidate) = remap_donor_gene_at(recipient, donor, donor_index, replace_at, false)
+        && candidate != *recipient
+        && candidate.validate().is_ok()
+    {
+        return Some(candidate);
+    }
+    None
+}
+
+/// Low-level single-gene remap: clone `recipient`, copy one donor gene into
+/// `target_index` (inserting or replacing), remap its constant-pool and gene
+/// references, and validate the result. Parent genomes are left untouched.
+pub fn remap_donor_gene_at(
+    recipient: &Genome,
+    donor: &Genome,
+    donor_gene_index: usize,
+    target_index: usize,
+    insert: bool,
+) -> Option<Genome> {
+    if donor_gene_index >= donor.genes.len() || recipient.genes.is_empty() {
+        return None;
+    }
+    if recipient.constants.len() > MAX_CONSTANTS || recipient.genes.len() > MAX_GENES {
+        return None;
+    }
+    let resulting_gene_count = if insert {
+        recipient.genes.len().checked_add(1)?
+    } else {
+        recipient.genes.len()
+    };
+    if resulting_gene_count > MAX_GENES {
+        return None;
+    }
+    let max_target = if insert {
+        recipient.genes.len()
+    } else {
+        recipient.genes.len().saturating_sub(1)
+    };
+    if target_index > max_target {
+        return None;
+    }
+
+    let mut transferred = donor.genes[donor_gene_index].clone();
+    let mut merged_constants = recipient.constants.clone();
+    if !remap_pool_refs_strict(&mut transferred, &donor.constants, &mut merged_constants) {
+        return None;
+    }
+    remap_donor_gene_refs(
+        &mut transferred,
+        donor_gene_index,
+        target_index,
+        resulting_gene_count,
+    );
+
+    let mut genes = recipient.genes.clone();
+    if insert {
+        shift_gene_refs_after_insert(&mut genes, target_index, resulting_gene_count);
+        genes.insert(target_index, transferred);
+    } else {
+        genes[target_index] = transferred;
+    }
+    let candidate = Genome {
+        genes,
+        constants: merged_constants,
+        noncoding: recipient.noncoding.clone(),
+        mutator: recipient.mutator,
+    };
+    candidate.validate().ok()?;
+    Some(candidate)
+}
+
+fn merge_constant_strict(merged: &mut Vec<i32>, value: i32) -> Option<u16> {
+    if let Some(pos) = merged.iter().position(|c| *c == value) {
+        return Some(pos as u16);
+    }
+    if merged.len() >= MAX_CONSTANTS {
+        return None;
+    }
+    merged.push(value);
+    Some((merged.len() - 1) as u16)
+}
+
+fn remap_pool_refs_strict(
+    gene: &mut Gene,
+    source_constants: &[i32],
+    merged: &mut Vec<i32>,
+) -> bool {
+    for insn in &mut gene.instructions {
+        if let Some(Opcode::Load) = insn.opcode()
+            && insn.rb() == 1
+        {
+            let old_idx = insn.imm14_raw() as usize;
+            if old_idx < source_constants.len() {
+                let value = source_constants[old_idx];
+                let Some(new_idx) = merge_constant_strict(merged, value) else {
+                    return false;
+                };
+                *insn = Instruction::encode_unsigned(
+                    Opcode::Load,
+                    insn.rd(),
+                    insn.ra(),
+                    insn.rb(),
+                    new_idx,
+                );
+            }
+        }
+    }
+    true
+}
+
+fn remap_donor_gene_refs(
+    gene: &mut Gene,
+    donor_index: usize,
+    target_index: usize,
+    resulting_gene_count: usize,
+) {
+    let max_index = resulting_gene_count.saturating_sub(1);
+    for cond in &mut gene.promoter.conditions {
+        if let ConditionSource::GeneActive(idx) = cond.source {
+            let old = idx as usize;
+            let mapped = if old == donor_index {
+                target_index
+            } else {
+                old.min(max_index)
+            };
+            cond.source = ConditionSource::GeneActive(mapped.min(255) as u8);
+        }
+    }
+    for insn in &mut gene.instructions {
+        if let Some(op @ (Opcode::Express | Opcode::Silence)) = insn.opcode() {
+            let old = insn.imm14_raw() as usize;
+            let mapped = if old == donor_index {
+                target_index
+            } else {
+                old.min(max_index)
+            };
+            *insn = Instruction::encode_unsigned(
+                op,
+                insn.rd(),
+                insn.ra(),
+                insn.rb(),
+                mapped.min(max_index) as u16,
+            );
+        }
+    }
+}
+
 fn finalize(mut genome: Genome) -> Genome {
     prepare_mutatable(&mut genome);
     sanitize_refs(&mut genome);

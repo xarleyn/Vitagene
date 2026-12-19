@@ -98,6 +98,30 @@ pub(super) fn apply_surface_config_from_v2(
     config.combat.digest_min_surface_similarity_raw = dto.digest_min_similarity_raw;
     Ok(())
 }
+pub(super) fn conjugation_config_to_v2(
+    config: &SimConfig,
+) -> Option<vitagene_protocol::snapshot_v2::ConjugationConfigV2> {
+    if crate::config::conjugation_config_is_default(config) {
+        return None;
+    }
+    Some(vitagene_protocol::snapshot_v2::ConjugationConfigV2 {
+        enabled: config.conjugation.enabled,
+        crossover_cost_raw: config.conjugation.crossover_cost_raw,
+    })
+}
+
+pub(super) fn conjugation_from_v2(
+    dto: Option<&vitagene_protocol::snapshot_v2::ConjugationConfigV2>,
+) -> crate::config::ConjugationConfig {
+    match dto {
+        Some(dto) => crate::config::ConjugationConfig {
+            enabled: dto.enabled,
+            crossover_cost_raw: dto.crossover_cost_raw,
+        },
+        None => crate::config::ConjugationConfig::default(),
+    }
+}
+
 pub(super) fn combat_to_v2(config: &CombatConfig) -> Option<CombatConfigV2> {
     let legacy_default = CombatConfig {
         puncture_min_surface_similarity_raw: config.puncture_min_surface_similarity_raw,
@@ -523,6 +547,7 @@ pub(crate) fn world_config_to_v2(
         surface: surface_config_to_v2(config),
         transmission: transmission_config_to_v2(&config.transmission),
         abiotic: abiotic_to_v2(&config.abiotic),
+        conjugation: conjugation_config_to_v2(config),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -608,6 +633,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         toxins_uniform_raw: dto.toxins_uniform_raw,
         temperature_uniform_raw: dto.temperature_uniform_raw,
         abiotic: abiotic_from_v2(dto.abiotic.as_ref()),
+        conjugation: conjugation_from_v2(dto.conjugation.as_ref()),
         initial_fuel_raw_per_cell: dto.initial_fuel_raw_per_cell,
         initial_detritus_raw_per_cell: dto.initial_detritus_raw_per_cell,
         chemistry: ChemistryConfig {

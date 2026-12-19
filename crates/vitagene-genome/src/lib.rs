@@ -50,7 +50,9 @@ pub use isa::{
     MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, MEMORY_BYTES, MEMORY_WORDS, OPCODE_COUNT, Opcode,
     OpcodeCategory, Q16_FRACTIONAL_BITS, Q16_ONE, REGISTER_COUNT, ScanChannel,
 };
-pub use mutate::{FnRng, MutationKind, MutationRng, SplitMix64};
+pub use mutate::{
+    FnRng, MutationKind, MutationRng, SplitMix64, integrate_donor_gene, remap_donor_gene_at,
+};
 pub use mutator::{
     DEFAULT_CROSSOVER_WEIGHT, DEFAULT_FIDELITY_Q16, DEFAULT_MUTATION_WEIGHT, FIDELITY_SCALE,
     LOCUS_BLOCK_MAGIC, LOCUS_BLOCK_VERSION, MUTATION_KIND_COUNT, MutationChoice, MutatorLocus,

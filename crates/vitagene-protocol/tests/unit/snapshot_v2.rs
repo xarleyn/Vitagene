@@ -672,3 +672,152 @@ fn vgen_v2_fidelity_and_mutation_extensions_roundtrip_canonically() {
     }
     assert!(bad_scheduler.encode_payload().is_err());
 }
+
+#[test]
+fn conjugation_v7_config_and_v6_scheduler_extensions_roundtrip() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    let base_config = snapshot.world_config.encode_payload().unwrap();
+    let base_scheduler = snapshot.scheduler.encode_payload().unwrap();
+    assert!(snapshot.world_config.conjugation.is_none());
+    assert!(snapshot.scheduler.conjugation.is_none());
+
+    snapshot.world_config.conjugation = Some(ConjugationConfigV2 {
+        enabled: true,
+        crossover_cost_raw: 256,
+    });
+    snapshot.scheduler.conjugation = Some(SchedulerConjugationV2 {
+        conjugation_crossovers: 3,
+        conjugation_energy_spent_raw: 768,
+    });
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(&config_payload[..base_config.len()], &base_config[..]);
+    assert_eq!(config_payload[base_config.len()], 7);
+    assert_eq!(
+        WorldConfigV2::decode_payload(&config_payload).unwrap(),
+        snapshot.world_config
+    );
+
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        &scheduler_payload[..base_scheduler.len()],
+        &base_scheduler[..]
+    );
+    assert_eq!(scheduler_payload[base_scheduler.len()], 6);
+    assert_eq!(
+        SchedulerStateV2::decode_payload(&scheduler_payload).unwrap(),
+        snapshot.scheduler
+    );
+
+    let mut bad_config = snapshot.world_config.clone();
+    bad_config.conjugation = Some(ConjugationConfigV2 {
+        enabled: true,
+        crossover_cost_raw: -1,
+    });
+    assert!(bad_config.encode_payload().is_err());
+    let mut bad_scheduler = snapshot.scheduler.clone();
+    bad_scheduler.conjugation = Some(SchedulerConjugationV2 {
+        conjugation_crossovers: 1,
+        conjugation_energy_spent_raw: -1,
+    });
+    assert!(bad_scheduler.encode_payload().is_err());
+}
+
+#[test]
+fn repeated_lineage_events_and_crossover_edges_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    let origin = |event_id: u64, genome_id: u64| LineageRecordV2 {
+        event_id,
+        genome_id,
+        parent_genome_ids: Vec::new(),
+        edges: Vec::new(),
+        mutation_kind: "founder".to_owned(),
+        tick: 0,
+        cell_id: genome_id,
+        lineage_id: 1,
+        birth_depth: 0,
+        fate: 0,
+        genome_digest: None,
+    };
+    let repeated = |event_id: u64, tick: u64, cell_id: u64| LineageRecordV2 {
+        event_id,
+        genome_id: 2,
+        parent_genome_ids: vec![1],
+        edges: vec![LineageEdgeV2 {
+            parent_genome_id: 1,
+            child_genome_id: 2,
+            edge_kind: 0,
+        }],
+        mutation_kind: "point".to_owned(),
+        tick,
+        cell_id,
+        lineage_id: 1,
+        birth_depth: 1,
+        fate: 0,
+        genome_digest: None,
+    };
+    let crossover = LineageRecordV2 {
+        event_id: 5,
+        genome_id: 2,
+        parent_genome_ids: vec![1, 3],
+        edges: vec![
+            LineageEdgeV2 {
+                parent_genome_id: 1,
+                child_genome_id: 2,
+                edge_kind: 2,
+            },
+            LineageEdgeV2 {
+                parent_genome_id: 3,
+                child_genome_id: 2,
+                edge_kind: 2,
+            },
+        ],
+        mutation_kind: "crossover".to_owned(),
+        tick: 3,
+        cell_id: 4,
+        lineage_id: 1,
+        birth_depth: 1,
+        fate: 0,
+        genome_digest: None,
+    };
+    snapshot.lineage = LineageStateV2 {
+        next_event_id: 6,
+        records: vec![
+            origin(1, 1),
+            repeated(2, 1, 2),
+            origin(3, 3),
+            repeated(4, 2, 3),
+            crossover,
+        ],
+    };
+    let payload = snapshot.lineage.encode_payload().unwrap();
+    let decoded = LineageStateV2::decode_payload(&payload).unwrap();
+    assert_eq!(decoded, snapshot.lineage);
+    assert_eq!(
+        decoded
+            .records
+            .iter()
+            .filter(|record| record.genome_id == 2)
+            .count(),
+        3
+    );
+    assert_eq!(decoded.records[4].edges.len(), 2);
+
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored.lineage, snapshot.lineage);
+}

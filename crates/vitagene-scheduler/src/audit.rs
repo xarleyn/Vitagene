@@ -190,6 +190,12 @@ pub struct SimCounters {
     pub crossover_mutations: u64,
     /// Raw energy/heat charged for genome copy fidelity at division (VIT-111).
     pub fidelity_energy_spent_raw: i64,
+    /// Successful obligate conjugation/crossover events (VIT-112).
+    pub conjugation_crossovers: u64,
+    /// Extra raw energy/heat charged for conjugation crossover recombination
+    /// (VIT-112; excludes the base `EXCHANGE`/`INTEGRATE` costs, which remain
+    /// in `hgt_energy_spent_raw`).
+    pub conjugation_energy_spent_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

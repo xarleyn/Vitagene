@@ -154,9 +154,11 @@ impl LineageGraph {
     ///   parent with HGT donor edges.
     /// * All other non-origin kinds become vertical `VerticalMutation` edges.
     ///
-    /// Duplicate genome identifiers are rejected for compatibility with the
-    /// original API; use [`LineageGraph::add_edge`] or
-    /// [`LineageGraph::add_event`] to record repeated occurrences.
+    /// Repeated independent occurrences that converge on the same interned
+    /// `genome_id` (convergent vertical mutations or HGT) are kept as separate
+    /// records with distinct auto-assigned [`LineageEventId`]s. `birth_depth`
+    /// is `max(vertical parent occurrence depth) + 1`; non-vertical HGT edges
+    /// never contribute.
     #[allow(clippy::too_many_arguments)]
     pub fn add_mutation(
         &mut self,
@@ -168,9 +170,6 @@ impl LineageGraph {
         lineage_id: LineageId,
         genome_digest: Option<GenomeDigest>,
     ) -> Result<&MutationRecord, LineageError> {
-        if self.by_genome.contains_key(&genome_id) {
-            return Err(LineageError::DuplicateGenome(genome_id));
-        }
         if mutation_kind.is_origin() {
             return Err(LineageError::OriginKindInMutation {
                 genome: genome_id,

@@ -225,35 +225,36 @@ impl Simulation {
                 self.headings.insert(child.id, inherited_heading);
                 let _ = self.components.add_cell(child.id, self.tick);
                 if offspring.mutated {
-                    if !self.lineage.contains(offspring.genome_id) {
-                        if !self.lineage.contains(parent.genome) {
-                            let digest = self.genomes.get_digest(parent.genome);
-                            self.lineage.add_root(
-                                parent.genome,
-                                Tick::ZERO,
-                                parent_id,
-                                FOUNDER_LINEAGE_ID,
-                                digest,
-                            )?;
-                        }
-                        let kind = offspring
-                            .lineage_kind()
-                            .unwrap_or(LineageMutationKind::Point);
-                        let digest = self.genomes.get_digest(offspring.genome_id);
-                        let lineage = self
-                            .lineage
-                            .record(parent.genome)
-                            .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
-                        self.lineage.add_mutation(
-                            offspring.genome_id,
-                            &[parent.genome],
-                            kind,
-                            self.tick,
-                            child.id,
-                            lineage,
+                    if !self.lineage.contains(parent.genome) {
+                        let digest = self.genomes.get_digest(parent.genome);
+                        self.lineage.add_root(
+                            parent.genome,
+                            Tick::ZERO,
+                            parent_id,
+                            FOUNDER_LINEAGE_ID,
                             digest,
                         )?;
                     }
+                    let kind = offspring
+                        .lineage_kind()
+                        .unwrap_or(LineageMutationKind::Point);
+                    let digest = self.genomes.get_digest(offspring.genome_id);
+                    let lineage = self
+                        .lineage
+                        .record(parent.genome)
+                        .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
+                    // Every mutated birth is its own lineage event, even when
+                    // convergent mutation reuses an already-known GenomeId.
+                    self.lineage.add_mutation(
+                        offspring.genome_id,
+                        &[parent.genome],
+                        kind,
+                        self.tick,
+                        child.id,
+                        lineage,
+                        digest,
+                    )?;
+                    let _ = self.lineage.mark_extant(offspring.genome_id);
                 } else {
                     let _ = self.lineage.mark_extant(offspring.genome_id);
                 }

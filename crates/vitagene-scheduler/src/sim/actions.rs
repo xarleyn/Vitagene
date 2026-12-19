@@ -1071,7 +1071,80 @@ impl Simulation {
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         };
-        let Some(recombined) = splice_hgt_genome(&recipient, &donor, locus) else {
+        let crossover_conjugation = self.config.conjugation.enabled
+            && recipient.effective_mutator_locus().crossover_weight > 0
+            && donor.effective_mutator_locus().crossover_weight > 0;
+        if crossover_conjugation {
+            let integrate_cost_raw = i64::from(self.config.mechanics.hgt_integrate_cost_raw);
+            let crossover_cost_raw = i64::from(self.config.conjugation.crossover_cost_raw);
+            let total_cost_raw = integrate_cost_raw
+                .checked_add(crossover_cost_raw)
+                .ok_or(SimError::Overflow("conjugation cost"))?;
+            let can_pay = self.cells.get(cell_id).is_some_and(|cell| {
+                cell.is_alive() && i64::from(cell.energy_raw) >= total_cost_raw
+            });
+            if !can_pay {
+                self.reject_mechanical_action();
+                self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+                return Ok(());
+            }
+            let recombined =
+                recombine_genomes_with_crossover(&recipient, &donor, &mut self.rng_mutation);
+            if recombined == recipient || recombined == donor || recombined.validate().is_err() {
+                self.reject_mechanical_action();
+                self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+                return Ok(());
+            }
+            if !self.spend_action_energy(cell_id, total_cost_raw)? {
+                self.reject_mechanical_action();
+                self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+                return Ok(());
+            }
+            let new_genome_id = self.genomes.intern_genome(&recombined)?;
+            let digest = self.genomes.get_digest(new_genome_id);
+            let lineage = self
+                .lineage
+                .record(recipient_id)
+                .map_or(FOUNDER_LINEAGE_ID, |r| r.lineage_id);
+            self.lineage.add_mutation(
+                new_genome_id,
+                &[recipient_id, pending.donor_genome],
+                LineageMutationKind::Crossover,
+                self.tick,
+                cell_id,
+                lineage,
+                digest,
+            )?;
+            if let Some(cell) = self.cells.get_mut(cell_id) {
+                cell.genome = new_genome_id;
+            }
+            if !self.cells.iter().any(|cell| cell.genome == recipient_id) {
+                let _ = self.lineage.mark_extinct(recipient_id);
+            }
+            self.pending_hgt.remove(&cell_id);
+            self.counters.hgt_integrations = self.counters.hgt_integrations.saturating_add(1);
+            self.counters.hgt_energy_spent_raw = self
+                .counters
+                .hgt_energy_spent_raw
+                .saturating_add(integrate_cost_raw);
+            self.counters.conjugation_crossovers =
+                self.counters.conjugation_crossovers.saturating_add(1);
+            self.counters.conjugation_energy_spent_raw = self
+                .counters
+                .conjugation_energy_spent_raw
+                .saturating_add(crossover_cost_raw);
+            self.tick_capture.conjugations.push(CapturedConjugation {
+                tick: self.tick.get(),
+                recipient_cell: cell_id,
+                donor_cell: pending.donor_cell,
+                recipient_genome: recipient_id,
+                donor_genome: pending.donor_genome,
+                child_genome: new_genome_id,
+                crossover_cost_raw,
+            });
+            return Ok(());
+        }
+        let Some(recombined) = integrate_donor_gene(&recipient, &donor, locus) else {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());

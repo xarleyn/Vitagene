@@ -109,6 +109,20 @@ pub struct CapturedDeath {
     pub cause: vitagene_cell::DeathCause,
 }
 
+/// Successful accessory conjugation/crossover observed during a tick
+/// (ephemeral capture; not persisted in snapshots or `state_hash`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedConjugation {
+    pub tick: u64,
+    pub recipient_cell: CellId,
+    pub donor_cell: CellId,
+    pub recipient_genome: GenomeId,
+    pub donor_genome: GenomeId,
+    pub child_genome: GenomeId,
+    /// Extra crossover energy charged into heat (excluding exchange/integrate).
+    pub crossover_cost_raw: i64,
+}
+
 /// Successful physical contact. All amounts are Q16.16 raw, after capacity limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedContact {
@@ -212,6 +226,7 @@ pub struct TickCapture {
     pub transmissions: Vec<CapturedTransmission>,
     pub transmission_fires: Vec<CapturedTransmissionFire>,
     pub transmission_plasticity: Vec<CapturedTransmissionPlasticity>,
+    pub conjugations: Vec<CapturedConjugation>,
 }
 
 impl TickCapture {

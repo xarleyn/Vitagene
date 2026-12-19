@@ -186,6 +186,25 @@ pub fn reproduce_genome_with_crossover(
     reproduce_inner(store, parent_id, Some(donor_id), config, rng)
 }
 
+/// Deterministically recombines two parent genomes with the VIT-111 crossover
+/// primitive (the same `Genome::mutate_crossover` operation used by
+/// [`reproduce_genome_with_crossover`]) using the caller-owned stateful
+/// mutation stream.
+///
+/// Unlike the weighted division hook this is an obligate crossover: no
+/// probability roll or mutation-spectrum draw is consumed. Only the
+/// crossover split/noncoding draws come from `rng`. The returned genome is not
+/// interned; the caller validates and commits it atomically. Neither parent is
+/// modified.
+pub fn recombine_genomes_with_crossover(
+    parent: &vitagene_genome::Genome,
+    donor: &vitagene_genome::Genome,
+    rng: &mut Pcg32,
+) -> vitagene_genome::Genome {
+    let mut adapter = FnRng(|| rng.next_u64());
+    parent.mutate_crossover(donor, &mut adapter)
+}
+
 fn reproduce_inner(
     store: &mut GenomeStore,
     parent_id: GenomeId,
@@ -257,8 +276,7 @@ fn reproduce_inner(
                 .and_then(|id| store.get(id))
                 .ok_or(EvolutionError::UnknownDonorGenome(GenomeId(0)))?
                 .clone();
-            let mut adapter = FnRng(|| rng.next_u64());
-            parent.mutate_crossover(&donor, &mut adapter)
+            recombine_genomes_with_crossover(&parent, &donor, rng)
         }
     };
     let child_id = store.intern_genome(&child)?;

@@ -14,7 +14,10 @@
 //! * physics bodies sorted by `CellId` (pos/vel/radius/mass/remainders) and
 //!   bonds sorted by `BondId`;
 //! * component tracker cell→organism mapping and next organism id;
-//! * lineage records in canonical `(birth_depth, genome_id)` order.
+//! * lineage records in canonical `(birth_depth, genome_id, event_id)` order;
+//!   repeated genome occurrences and Crossover edges are covered by an additive
+//!   domain-separated extension active only for those new paths so legacy
+//!   state hashes stay byte-identical.
 //!
 //! Derived analytics rows and the replay journal are intentionally excluded.
 //! Any two runs with the same seed, configuration and external inputs produce
@@ -577,10 +580,10 @@ impl Simulation {
         }
         put_u64(&mut h, self.components.next_organism_id_raw());
 
-        // Lineage records in canonical (birth_depth, genome_id) order.
+        // Lineage records in canonical (birth_depth, genome_id, event_id) order.
         let records = self.lineage.records_sorted();
         put_u64(&mut h, records.len() as u64);
-        for record in records {
+        for record in &records {
             put_u64(&mut h, record.genome_id.raw());
             put_u32(&mut h, record.parent_genome_ids.len() as u32);
             for parent in &record.parent_genome_ids {
@@ -598,6 +601,51 @@ impl Simulation {
                     h.update(&digest);
                 }
                 None => put_u8(&mut h, 0),
+            }
+        }
+        // Additive provenance extension: active only when the same GenomeId has
+        // repeated independent lineage occurrences (convergence/HGT) or when a
+        // Crossover event/edge exists (VIT-112), preserving legacy hashes.
+        let has_repeated_genome = {
+            let mut seen = std::collections::BTreeSet::new();
+            records.iter().any(|record| !seen.insert(record.genome_id))
+        };
+        let has_crossover = records.iter().any(|record| {
+            record.mutation_kind == vitagene_lineage::MutationKind::Crossover
+                || record
+                    .edges
+                    .iter()
+                    .any(|edge| edge.kind == vitagene_lineage::EdgeKind::Crossover)
+        });
+        if has_repeated_genome || has_crossover {
+            put_u8(&mut h, 0x4c);
+            put_u64(&mut h, records.len() as u64);
+            for record in &records {
+                put_u64(&mut h, record.event_id.raw());
+                put_u64(&mut h, record.genome_id.raw());
+                put_u64(&mut h, record.parent_genome_ids.len() as u64);
+                for parent in &record.parent_genome_ids {
+                    put_u64(&mut h, parent.raw());
+                }
+                put_u64(&mut h, record.edges.len() as u64);
+                for edge in &record.edges {
+                    put_u64(&mut h, edge.parent_genome_id.raw());
+                    put_u64(&mut h, edge.child_genome_id.raw());
+                    put_str(&mut h, edge.kind.as_str());
+                }
+                put_str(&mut h, record.mutation_kind.as_str());
+                put_u64(&mut h, record.tick.get());
+                put_u64(&mut h, record.cell_id.raw());
+                put_u64(&mut h, record.lineage_id.raw());
+                put_u32(&mut h, record.birth_depth);
+                put_str(&mut h, record.fate.as_str());
+                match record.genome_digest {
+                    Some(digest) => {
+                        put_u8(&mut h, 1);
+                        h.update(&digest);
+                    }
+                    None => put_u8(&mut h, 0),
+                }
             }
         }
 
@@ -769,6 +817,20 @@ impl Simulation {
             put_i64(&mut h, counters.decomposition_processed_raw);
             put_i64(&mut h, counters.thermal_damage_raw);
             put_u64(&mut h, counters.metabolic_temperature_deferred);
+        }
+
+        // Additive VIT-112 conjugation config/counters extension: omitted when
+        // both are default/zero so legacy/default state hashes stay byte-identical.
+        let conjugation = &cfg.conjugation;
+        if !crate::config::conjugation_config_is_default(cfg)
+            || counters.conjugation_crossovers != 0
+            || counters.conjugation_energy_spent_raw != 0
+        {
+            put_u8(&mut h, 0x58);
+            put_bool(&mut h, conjugation.enabled);
+            put_i32(&mut h, conjugation.crossover_cost_raw);
+            put_u64(&mut h, counters.conjugation_crossovers);
+            put_i64(&mut h, counters.conjugation_energy_spent_raw);
         }
 
         // Phase tag sanity: pending envelopes always use Phase::TICK; include

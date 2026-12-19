@@ -2,7 +2,7 @@
 
 Соответствует `ISA_VERSION = 1` и VGEN v1/v2 (VGEN v2 добавляет в конец
 канонический блок mutator locus `MUT1` и не меняет ISA/opcode; см. §8 и
-ADR-0015). Источник истины: кодирование и
+ADR-0018). Источник истины: кодирование и
 opcode-номера — `crates/vitagene-genome/src/isa.rs`; дескрипторы —
 `crates/vitagene-genome/src/descriptor.rs`; семантика —
 `crates/vitagene-genevm/src/vm.rs`; стоимости — `config.rs`; проверка —
@@ -221,7 +221,7 @@ END
 
 ## 8. Версионирование и известные расхождения
 `ISA_VERSION = 1`, `VGEN` magic + `format_version = 1 или 2` +
-`isa_version = 1`, `OPCODE_COUNT = 45`. VGEN v2 (ADR-0015) сохраняет тело v1 и
+`isa_version = 1`, `OPCODE_COUNT = 45`. VGEN v2 (ADR-0018) сохраняет тело v1 и
 добавляет после генов блок `MUT1`: version u16, `fidelity_q16` u32,
 `crossover_weight` u16, `weights[9]` u16. Каноническое кодирование: геном без
 явного локуса (`mutator == None`) пишется как v1 с прежними байтами/хешами;

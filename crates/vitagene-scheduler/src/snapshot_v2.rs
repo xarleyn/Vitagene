@@ -45,13 +45,13 @@ use vitagene_protocol::snapshot_v2::{
     NutrientPatchPatternV2, OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2,
     PendingAttachV2, PendingHgtV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2,
     PhysicsStateV2, ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2,
-    RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerCombatV2, SchedulerMutationV2,
-    SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2, SignalChannelRateV2,
-    SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, TemperatureCycleV2,
-    TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2, V2_CELL_BOND_SLOTS,
-    V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID,
-    V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2,
-    VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    RngStateV2, RngStreamStateV2, SchedulerAbioticV2, SchedulerCombatV2, SchedulerConjugationV2,
+    SchedulerMutationV2, SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2,
+    SignalChannelRateV2, SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2,
+    TemperatureCycleV2, TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2,
+    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
+    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
+    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -230,6 +230,8 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         mutation_kind_counts: [0; 9],
         crossover_mutations: 0,
         fidelity_energy_spent_raw: 0,
+        conjugation_crossovers: 0,
+        conjugation_energy_spent_raw: 0,
     }
 }
 
@@ -257,6 +259,28 @@ fn apply_mutation_to_counters(
         counters.crossover_mutations = m.crossover_mutations;
         counters.fidelity_energy_spent_raw = m.fidelity_energy_spent_raw;
     }
+}
+
+fn scheduler_conjugation_to_v2(sim: &Simulation) -> Option<SchedulerConjugationV2> {
+    let c = &sim.counters;
+    if c.conjugation_crossovers == 0 && c.conjugation_energy_spent_raw == 0 {
+        return None;
+    }
+    Some(SchedulerConjugationV2 {
+        conjugation_crossovers: c.conjugation_crossovers,
+        conjugation_energy_spent_raw: c.conjugation_energy_spent_raw,
+    })
+}
+
+fn apply_conjugation_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    conjugation: Option<&SchedulerConjugationV2>,
+) {
+    let Some(c) = conjugation else {
+        return;
+    };
+    counters.conjugation_crossovers = c.conjugation_crossovers;
+    counters.conjugation_energy_spent_raw = c.conjugation_energy_spent_raw;
 }
 
 fn scheduler_abiotic_to_v2(sim: &Simulation) -> Option<SchedulerAbioticV2> {

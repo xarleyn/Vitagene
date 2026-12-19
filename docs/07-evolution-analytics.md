@@ -24,8 +24,14 @@ checkpoint-ы описаны отдельно в [persistence-spec.md](persisten
 (ориентированный ациклический граф) с типизированными рёбрами
 (`VerticalMutation`, `Replication`, `Crossover`, `HGT`, `UserInjection`). Повторное
 независимое возникновение одного и того же интернированного `GenomeId`
-различается идентификатором события/вхождения. Для просмотра в UI допускается
-агрегированное дерево/«река» видов, но источник истины — DAG.
+различается идентификатором события/вхождения (`LineageEventId`): каждая
+вертикальная мутация, конвергенция и HGT-интеграция пишутся отдельным событием,
+даже если `genome_id` уже известен; `birth_depth = max(depth вертикальных
+родителей) + 1`, HGT-рёбра не вертикальны и глубину не увеличивают. Секция
+`LineageStateV2` хранит повторные записи (`event_id`) и типизированные `edges`;
+`state_hash` покрывает их additive-блоком `0x4c` только для таких новых путей.
+Для просмотра в UI допускается агрегированное дерево/«река» видов, но источник
+истины — DAG.
 
 Наблюдаемость мутационного аппарата (VIT-111): `SimCounters` хранит счётчики
 `mutation_kind_counts[9]`, `crossover_mutations` и
@@ -34,6 +40,15 @@ checkpoint-ы описаны отдельно в [persistence-spec.md](persisten
 `OffspringConfig.fidelity_cost_per_full_raw` сохраняется в extension v6
 конфигурации. Все выборы мутаций используют один stateful `Pcg32`-поток
 `STREAM_MUTATION`, который входит в RNG-состояние checkpoint/replay.
+
+Конъюгация/crossover (VIT-112, ADR-0017): при `ConjugationConfig.enabled` и
+`crossover_weight > 0` у обоих родителей `INTEGRATE` создаёт потомка с
+`MutationKind::Crossover` и двумя `Crossover`-рёбрами; `birth_depth = max
+вертикальных родителей + 1`. Счётчики `conjugation_crossovers` и
+`conjugation_energy_spent_raw` (дополнительная стоимость crossover, помимо
+`EXCHANGE`/`INTEGRATE`, списывается в `heat_raw` и проходит audit) входят в
+additive `SchedulerConjugationV2` (extension v6) и блок `0x58` `state_hash`;
+конфигурация — `ConjugationConfigV2` (extension v7 конфигурации). Без неё мировые хеши и снимки байт-идентичны legacy.
 
 ## 7.2. Поколения и демография
 

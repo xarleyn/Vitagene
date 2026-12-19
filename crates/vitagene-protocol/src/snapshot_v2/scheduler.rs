@@ -755,6 +755,40 @@ impl SchedulerMutationV2 {
     }
 }
 
+/// Additive scheduler conjugation/crossover extension (VIT-112, ADR-0017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerConjugationV2 {
+    pub conjugation_crossovers: u64,
+    pub conjugation_energy_spent_raw: i64,
+}
+
+impl SchedulerConjugationV2 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        if self.conjugation_energy_spent_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 conjugation energy ledger must be non-negative".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.conjugation_crossovers);
+        enc.write_i64(self.conjugation_energy_spent_raw);
+        Ok(())
+    }
+
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            conjugation_crossovers: dec.read_u64()?,
+            conjugation_energy_spent_raw: dec.read_i64()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Scheduler/runtime queues, counters, RNG, audit ledger and pending state
 /// (kind `SchedulerState`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -783,6 +817,8 @@ pub struct SchedulerStateV2 {
     pub abiotic: Option<SchedulerAbioticV2>,
     /// Optional additive VIT-111 mutation/fidelity ledger extension.
     pub mutation: Option<SchedulerMutationV2>,
+    /// Optional additive VIT-112 conjugation/crossover ledger extension.
+    pub conjugation: Option<SchedulerConjugationV2>,
 }
 
 impl SchedulerStateV2 {
@@ -823,6 +859,9 @@ impl SchedulerStateV2 {
         }
         if let Some(mutation) = &self.mutation {
             mutation.validate()?;
+        }
+        if let Some(conjugation) = &self.conjugation {
+            conjugation.validate()?;
         }
         Ok(())
     }
@@ -883,7 +922,36 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if let Some(mutation) = &self.mutation {
+        if let Some(conjugation) = &self.conjugation {
+            // Additive extension v6: all existing optional sections + VGEN v2
+            // mutation/fidelity ledger + VIT-112 conjugation ledger.
+            enc.write_u8(6);
+            for option in [
+                self.combat.is_some(),
+                self.surface.is_some(),
+                self.transmission.is_some(),
+                self.abiotic.is_some(),
+                self.mutation.is_some(),
+            ] {
+                enc.write_u8(u8::from(option));
+            }
+            if let Some(combat) = &self.combat {
+                combat.encode_into(&mut enc)?;
+            }
+            if let Some(surface) = &self.surface {
+                surface.encode_into(&mut enc)?;
+            }
+            if let Some(transmission) = &self.transmission {
+                transmission.encode_into(&mut enc)?;
+            }
+            if let Some(abiotic) = &self.abiotic {
+                abiotic.encode_into(&mut enc)?;
+            }
+            if let Some(mutation) = &self.mutation {
+                mutation.encode_into(&mut enc)?;
+            }
+            conjugation.encode_into(&mut enc)?;
+        } else if let Some(mutation) = &self.mutation {
             // Additive extension v5: all existing optional sections + VGEN v2
             // mutation counters and fidelity energy ledger.
             enc.write_u8(5);
@@ -1042,6 +1110,7 @@ impl SchedulerStateV2 {
         let mut transmission = None;
         let mut abiotic = None;
         let mut mutation = None;
+        let mut conjugation = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -1131,6 +1200,34 @@ impl SchedulerStateV2 {
                     }
                     mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
                 }
+                6 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 6 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "mutation")? {
+                        mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
+                    }
+                    conjugation = Some(SchedulerConjugationV2::decode_from(&mut dec)?);
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 scheduler extension version {other}"
@@ -1159,6 +1256,7 @@ impl SchedulerStateV2 {
             transmission,
             abiotic,
             mutation,
+            conjugation,
         };
         value.validate()?;
         Ok(value)

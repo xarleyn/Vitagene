@@ -659,6 +659,52 @@ pub const DEFAULT_SURFACE_SENSOR_RADIUS_RAW: i32 = 6 * 65_536;
 /// Default minimum surface-marker Jaccard similarity for compatible contact
 /// (`0.5` Q16.16).
 pub const DEFAULT_SURFACE_MIN_SIMILARITY_RAW: i32 = 32_768;
+/// Default extra raw energy/heat cost of an obligate crossover conjugation
+/// (`1u`) charged on top of the `INTEGRATE` cost.
+pub const DEFAULT_CONJUGATION_CROSSOVER_COST_RAW: i32 = 256;
+
+/// Additive conjugation/crossover configuration (VIT-112, ADR-0017).
+///
+/// Disabled by default so legacy HGT fragment integration, state hashes and
+/// snapshots remain byte-identical. When enabled, an `INTEGRATE` whose
+/// recipient and staged donor genomes both encode a positive VGEN v2
+/// `crossover_weight` performs a deterministic two-parent crossover instead of
+/// single-gene fragment integration. Contact, surface compatibility and
+/// `EXCHANGE` costs remain enforced by the existing HGT path; the crossover
+/// additionally charges `crossover_cost_raw` into heat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConjugationConfig {
+    /// Master switch for the obligate crossover conjugation path.
+    pub enabled: bool,
+    /// Extra non-negative raw energy/heat cost of a successful crossover.
+    pub crossover_cost_raw: i32,
+}
+
+impl Default for ConjugationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            crossover_cost_raw: DEFAULT_CONJUGATION_CROSSOVER_COST_RAW,
+        }
+    }
+}
+
+impl ConjugationConfig {
+    /// True when the conjugation configuration is the legacy default.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates the non-negative crossover cost.
+    pub fn validate(&self) -> Result<(), SimConfigError> {
+        if self.crossover_cost_raw < 0 {
+            return Err(SimConfigError::InvalidMechanics(
+                "conjugation crossover cost must be non-negative",
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// Validated configuration of physical cell mechanics owned by the scheduler.
 ///
@@ -1025,6 +1071,9 @@ pub struct SimConfig {
     pub combat: CombatConfig,
     /// Offspring genome mutation configuration.
     pub offspring: OffspringConfig,
+    /// Additive conjugation/crossover configuration (VIT-112). Disabled by
+    /// default; when default it is omitted from hashes and snapshots.
+    pub conjugation: ConjugationConfig,
     /// Optional bound on stored analytics metric rows (`None` = unbounded).
     pub metrics_max_rows: Option<usize>,
 }
@@ -1075,6 +1124,7 @@ impl Default for SimConfig {
             mechanics: MechanicsConfig::default(),
             combat: CombatConfig::default(),
             offspring: OffspringConfig::default(),
+            conjugation: ConjugationConfig::default(),
             metrics_max_rows: Some(4_096),
         }
     }
@@ -1227,6 +1277,7 @@ impl SimConfig {
         }
         self.metabolism.validate()?;
         self.offspring.validate()?;
+        self.conjugation.validate()?;
         self.abiotic.validate()?;
         Ok(())
     }
@@ -1235,6 +1286,11 @@ impl SimConfig {
 /// True when all VIT-113 abiotic settings equal their neutral defaults.
 pub(crate) fn abiotic_config_is_default(config: &SimConfig) -> bool {
     config.abiotic == AbioticConfig::default()
+}
+
+/// True when all VIT-112 conjugation settings equal their legacy defaults.
+pub(crate) fn conjugation_config_is_default(config: &SimConfig) -> bool {
+    config.conjugation.is_default()
 }
 
 /// Configuration validation errors.

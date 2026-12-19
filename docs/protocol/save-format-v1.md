@@ -257,6 +257,25 @@ Payload манифеста содержит как минимум:
 - v1→v2 миграция снимков переносит байты геномов без изменений; явная
   миграция отдельного VGEN v1→v2 — `Genome::migrate_v1_to_v2`.
 
+### Аддитивные расширения v2 (VIT-112)
+
+- `WorldConfigV2.conjugation: Option<ConjugationConfigV2>` (`enabled: bool`,
+  `crossover_cost_raw: i32 >= 0`): `None` — disabled legacy default, байты не
+  меняются; `Some` кодируется extension v7 (флаги опциональных секций,
+  fidelity cost coefficient и блок конъюгации). Отрицательная стоимость
+  отвергается.
+- `SchedulerStateV2.conjugation: Option<SchedulerConjugationV2>` (`None` —
+  байты не меняются): хранит `conjugation_crossovers: u64` и
+  `conjugation_energy_spent_raw: i64 >= 0`; `Some` кодируется extension v6.
+- `LineageStateV2` уже канонически хранит `event_id`, `parent_genome_ids`,
+  типизированные `edges` и допускает повторные `genome_id` с различными
+  `event_id` (строгий порядок по `event_id`); отдельного изменения схемы
+  секции не требуется. `state_hash` покрывает повторные события и
+  Crossover-рёбра additive-блоком `0x4c`, конфигурацию/счётчики конъюгации —
+  блоком `0x58`, не меняя legacy-потоки.
+- `.vgs`/`.vgo` конверты, `schema_version = 2` и golden-фикстуры не меняются;
+  v1/v2 legacy payload-ы декодируются прежними ветками extension v1–v6/v1–v5.
+
 ### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
 
 - `WorldRepository::load_checkpoint_unified` выбирает схему строго по

@@ -43,6 +43,8 @@ proptest! {
                     None,
                 )
                 .unwrap();
+            let record_event_id = record.event_id;
+            let record_depth = record.birth_depth;
             prop_assert_eq!(record.genome_id, child);
             prop_assert_eq!(record.mutation_kind, kind);
             prop_assert_eq!(record.parent_genome_ids.as_slice(), &[previous_parent]);
@@ -50,24 +52,27 @@ proptest! {
             let next_event = graph.next_event_id().0;
             prop_assert!(next_event > previous_event);
             previous_event = next_event;
-            // Duplicate genome identifier is rejected without corrupting state.
-            prop_assert!(
-                graph
-                    .add_mutation(
-                        child,
-                        &[previous_parent],
-                        MutationKind::Point,
-                        Tick(0),
-                        CellId(1),
-                        LineageId(1),
-                        None,
-                    )
-                    .is_err()
-            );
+            // Convergent repeated occurrence of the same GenomeId is kept as a
+            // separate event with a fresh unique LineageEventId.
+            let repeated = graph
+                .add_mutation(
+                    child,
+                    &[previous_parent],
+                    MutationKind::Point,
+                    Tick(0),
+                    CellId(1),
+                    LineageId(1),
+                    None,
+                )
+                .unwrap();
+            prop_assert_ne!(repeated.event_id, record_event_id);
+            prop_assert_eq!(repeated.genome_id, child);
+            prop_assert_eq!(repeated.birth_depth, record_depth);
+            prop_assert_eq!(graph.records_for_genome(child).len(), 2);
             prop_assert!(graph.contains(child));
             previous_parent = child;
         }
-        prop_assert_eq!(graph.len(), kinds.len() + 1);
+        prop_assert_eq!(graph.len(), kinds.len() * 2 + 1);
         prop_assert_eq!(graph.genome_count(), kinds.len() + 1);
 
         let stats = GenerationStats::from_depths(depths.iter().copied());

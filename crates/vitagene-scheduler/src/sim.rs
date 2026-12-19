@@ -92,9 +92,9 @@ use vitagene_chemistry::{Chemistry, StepReport};
 use vitagene_core::{
     BondId, CellId, Fx, GenomeId, OrganismId, Pcg32, STREAM_MUTATION, STREAM_SIMULATION, Tick, Vec2,
 };
-use vitagene_evolution::reproduce_genome;
+use vitagene_evolution::{recombine_genomes_with_crossover, reproduce_genome};
 use vitagene_genevm::{ActionIntent, CellActions, GeneVm, SenseInputs, VmState};
-use vitagene_genome::{Channel, Genome, GenomeStore, ScanChannel, assemble};
+use vitagene_genome::{Channel, Genome, GenomeStore, ScanChannel, assemble, integrate_donor_gene};
 use vitagene_lineage::{LineageGraph, LineageId, MutationKind as LineageMutationKind};
 use vitagene_metabolism::{
     ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent_compact,
@@ -117,8 +117,8 @@ use crate::actions::{
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 use crate::capture::{
-    CapturedActivation, CapturedDeath, CapturedDivision, TickCapture, TickCapturePlan,
-    entry_from_step, promoter_reason_for_activation,
+    CapturedActivation, CapturedConjugation, CapturedDeath, CapturedDivision, TickCapture,
+    TickCapturePlan, entry_from_step, promoter_reason_for_activation,
 };
 use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};
@@ -801,38 +801,6 @@ fn set_cell_pool_raw(cell: &mut Cell, resource: ResourceKind, value: i32) {
         ResourceKind::Detritus => cell.d_raw = value,
         ResourceKind::Toxin => cell.x_raw = value,
     }
-}
-
-/// Deterministically splices one donor gene into the recipient genome at
-/// `locus`: the donor gene is selected by `locus % donor.genes.len()`; the
-/// recipient insertion slot is `locus % (recipient.genes.len() + 1)` when the
-/// resulting genome validates within canonical format limits, otherwise the
-/// recipient slot `locus % recipient.genes.len()` is replaced. Returns `None`
-/// when no changed, valid genome can be produced.
-fn splice_hgt_genome(recipient: &Genome, donor: &Genome, locus: u16) -> Option<Genome> {
-    if recipient.genes.is_empty() || donor.genes.is_empty() {
-        return None;
-    }
-    let donor_index = (locus as usize) % donor.genes.len();
-    let transferred = donor.genes[donor_index].clone();
-    let mut candidate = recipient.clone();
-    let insert_at = (locus as usize) % (candidate.genes.len() + 1);
-    candidate.genes.insert(insert_at, transferred.clone());
-    if candidate.validate().is_err() {
-        candidate = recipient.clone();
-        if candidate.genes.is_empty() {
-            return None;
-        }
-        let replace_at = (locus as usize) % candidate.genes.len();
-        candidate.genes[replace_at] = transferred;
-        if candidate.validate().is_err() {
-            return None;
-        }
-    }
-    if candidate == *recipient {
-        return None;
-    }
-    Some(candidate)
 }
 
 fn genesis_digest_bytes(config: &SimConfig, founder: GenomeId) -> Vec<u8> {

@@ -148,6 +148,7 @@ pub fn migrate_v1_to_v2(
         transmission: None,
         abiotic: None,
         mutation: None,
+        conjugation: None,
     };
     let cells = CellPageV2 {
         next_cell_id: next_cell_id.max(max_cell_id + 1),

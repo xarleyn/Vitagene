@@ -71,9 +71,14 @@
   (`VerticalMutation`, `Replication`, `Crossover`, `HGT`, `UserInjection`).
   Повторное независимое возникновение одного и того же интернированного
   `GenomeId` различается идентификатором события/вхождения.
-- Текущая реализация `vitagene-lineage` (max+1 по всем родителям, один
-  `parent_lineage_id` в `LineageRecordV1`) приводится к этому правилу в
-  следующей итерации; до этого — известное расхождение.
+- Реализовано (VIT-112, ADR-0017): `LineageGraph::add_mutation` сохраняет
+  повторные вхождения одного `GenomeId` с уникальными `LineageEventId`,
+  vertical `birth_depth = max(vertical parents) + 1`, HGT-рёбра не вертикальны;
+  `LineageRecordV1`/v2 DTO несут `event_id`/типизированные `edges`, а
+  scheduler не отбрасывает конвергентные события. Конъюгация/crossover
+  выполняется через существующие `EXCHANGE`/`INTEGRATE` (без нового opcode) с
+  additive `ConjugationConfig` (disabled by default), стоимостью в `heat_raw` и
+  двумя `Crossover`-рёбрами; детали — ADR-0017.
 
 ### Поколения, crash и extinction
 
@@ -130,7 +135,9 @@
 8. **Genesis/эволюция** — mutation profile, mutator locus (VGEN v2), fidelity
    cost, адаптированные G0/G1/G2, сценарии S1–S3, сохранение/загрузка.
    VIT-111: VGEN v2 блок `MUT1`, веса 9 видов + crossover-hook, наследуемая
-   copy-fidelity со стоимостью деления и счётчиками — см. ADR-0015; полный
+   copy-fidelity со стоимостью деления и счётчиками — см. ADR-0018; VIT-112:
+   ремап HGT-пула, повторные события линии и детерминированная
+   конъюгация/crossover через `EXCHANGE`/`INTEGRATE` — см. ADR-0017; полный
    mutation exponent/калибровка остаются отдельными шагами.
 9. **Научный протокол и UX** — `docs/11-scientific-protocol.md` и отдельный
    UX/Genome Debugger документ.

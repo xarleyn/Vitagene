@@ -71,6 +71,8 @@
 | [0014](adr/0014-contact-feeding-and-living-genesis.md) | Контактное питание и смешанное заселение (VIT-121) | Accepted |
 | [0015](adr/0015-genome-editor-core-crates.md) | Headless-ядро редактора генома `vitagene-genome-editor` и UI-крейт `vitagene-ui-editor` | Accepted |
 | [0016](adr/0016-detachable-genome-editor-window.md) | Отсоединяемое окно Genome Editor и единый `DesktopRuntime` / владение сессией | Accepted |
+| [0017](adr/0017-conjugation-crossover-recombination.md) | Конъюгация/crossover через `EXCHANGE`/`INTEGRATE`, ремап HGT-пула, повторные события линии (VIT-112) | Accepted |
+| [0018](adr/0018-vgen-v2-mutator-locus.md) | VGEN v2: наследуемый mutator locus, спектр мутаций и стоимость точности копирования (VIT-111) | Accepted |
 
 ## Соглашения
 

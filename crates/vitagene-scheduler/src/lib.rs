@@ -79,6 +79,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/transmission_tests.rs"]
 mod transmission_tests;
+#[cfg(test)]
+#[path = "../tests/unit/vit_112_tests.rs"]
+mod vit_112_tests;
 
 pub use actions::{
     ActionEnvelope, MetabolicKey, PRIORITY_ABSORB, PRIORITY_CONVERT, PRIORITY_DIVIDE,
@@ -87,13 +90,14 @@ pub use actions::{
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 pub use capture::{
-    CapturedActivation, CapturedCompatibilityRejection, CapturedContact, CapturedDeath,
-    CapturedDivision, CapturedExcretion, CapturedMemoryDelta, CapturedRegisterDelta,
+    CapturedActivation, CapturedCompatibilityRejection, CapturedConjugation, CapturedContact,
+    CapturedDeath, CapturedDivision, CapturedExcretion, CapturedMemoryDelta, CapturedRegisterDelta,
     CapturedReinforcement, CapturedToxinDamage, CapturedTraceEntry, CapturedTransmission,
     CapturedTransmissionFire, CapturedTransmissionPlasticity, TickCapture, TickCapturePlan,
 };
 pub use config::{
-    AbioticConfig, CadenceConfig, CombatConfig, DEFAULT_DECOMPOSITION_RATE_Q16_RAW,
+    AbioticConfig, CadenceConfig, CombatConfig, ConjugationConfig,
+    DEFAULT_CONJUGATION_CROSSOVER_COST_RAW, DEFAULT_DECOMPOSITION_RATE_Q16_RAW,
     DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW, DEFAULT_EMIT_PER_STRENGTH_COST_RAW,
     DEFAULT_HGT_CONTACT_FACTOR_RAW, DEFAULT_HGT_EXCHANGE_COST_RAW, DEFAULT_HGT_INTEGRATE_COST_RAW,
     DEFAULT_INITIAL_CELLS, DEFAULT_LIGHT_RAW, DEFAULT_MAX_CELLS, DEFAULT_MOVE_BASE_COST_RAW,

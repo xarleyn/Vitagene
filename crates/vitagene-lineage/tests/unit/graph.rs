@@ -224,6 +224,110 @@ fn independent_occurrences_of_same_genome_are_distinguishable() {
 }
 
 #[test]
+fn repeated_mutations_and_hgt_occurrences_keep_unique_event_ids_and_depths() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    mutate(&mut graph, 2, &[1], MutationKind::Point, 1); // depth 1
+    mutate(&mut graph, 3, &[1], MutationKind::Insertion, 1); // depth 1
+    mutate(&mut graph, 4, &[2], MutationKind::Point, 1); // depth 2
+
+    // Convergent repeated occurrence of GenomeId(20) from different vertical
+    // parents: both events coexist, and each computes max(parent depth) + 1.
+    let first = graph
+        .add_mutation(
+            GenomeId(20),
+            &[GenomeId(2)],
+            MutationKind::Point,
+            Tick(10),
+            CellId(20),
+            LineageId(1),
+            None,
+        )
+        .expect("first occurrence");
+    let first_event = first.event_id;
+    let first_depth = first.birth_depth;
+    let second = graph
+        .add_mutation(
+            GenomeId(20),
+            &[GenomeId(4), GenomeId(3)],
+            MutationKind::Crossover,
+            Tick(11),
+            CellId(21),
+            LineageId(1),
+            None,
+        )
+        .expect("repeated occurrence");
+    let second_event = second.event_id;
+    let second_depth = second.birth_depth;
+    assert_ne!(first_event, second_event);
+    assert_eq!(first_depth, 2); // depth(2)=1 -> 2
+    assert_eq!(second_depth, 3); // max(depth(4)=2, depth(3)=1) + 1 = 3
+    let occurrences = graph.records_for_genome(GenomeId(20));
+    assert_eq!(occurrences.len(), 2);
+    assert_eq!(occurrences[0].event_id, first_event);
+    assert_eq!(occurrences[1].event_id, second_event);
+    assert_eq!(graph.record(GenomeId(20)).unwrap().event_id, first_event);
+    assert_eq!(graph.depth_of(GenomeId(20)), Some(2));
+
+    // A child of a repeated genome uses the maximum occurrence depth.
+    mutate(&mut graph, 21, &[20], MutationKind::Point, 1);
+    assert_eq!(graph.depth_of(GenomeId(21)), Some(4)); // max(2,3)+1
+
+    // HGT transfer adds a vertical recipient edge (depth +1) but donor depth
+    // never contributes; repeated integration of the same GenomeId is kept.
+    let hgt_first = graph
+        .add_hgt_transfer(
+            GenomeId(30),
+            GenomeId(21),
+            &[GenomeId(4)],
+            Tick(20),
+            CellId(30),
+            LineageId(1),
+            None,
+        )
+        .expect("first HGT occurrence");
+    let hgt_first_event = hgt_first.event_id;
+    let hgt_first_depth = hgt_first.birth_depth;
+    let hgt_second = graph
+        .add_hgt_transfer(
+            GenomeId(30),
+            GenomeId(2),
+            &[GenomeId(4)],
+            Tick(21),
+            CellId(31),
+            LineageId(1),
+            None,
+        )
+        .expect("repeated HGT occurrence");
+    assert_ne!(hgt_first_event, hgt_second.event_id);
+    assert_eq!(hgt_first_depth, 5); // depth(21)=4 + 1, donor depth 2 ignored
+    assert_eq!(hgt_second.birth_depth, 2); // depth(2)=1 + 1, donor depth 2 ignored
+    assert_eq!(graph.records_for_genome(GenomeId(30)).len(), 2);
+
+    // Export/import roundtrip preserves both repeated events and all typed
+    // edges (Crossover edges on GenomeId(20) and HGT edges on GenomeId(30)).
+    let exported = graph.export_records();
+    let imported = LineageGraph::import_records(exported.clone()).expect("import succeeds");
+    assert_eq!(imported, graph);
+    assert_eq!(imported.export_records(), exported);
+    assert_eq!(imported.records_for_genome(GenomeId(20)).len(), 2);
+    assert_eq!(imported.records_for_genome(GenomeId(30)).len(), 2);
+    let crossover_edges = imported
+        .records_for_genome(GenomeId(20))
+        .into_iter()
+        .find(|record| record.event_id == second_event)
+        .expect("second occurrence")
+        .edges
+        .clone();
+    assert_eq!(crossover_edges.len(), 2);
+    assert!(
+        crossover_edges
+            .iter()
+            .all(|edge| edge.kind == EdgeKind::Crossover)
+    );
+}
+
+#[test]
 fn mutation_kinds_edges_and_fates_roundtrip_names() {
     assert_eq!(MutationKind::ALL.len(), 15);
     for kind in MutationKind::ALL {
