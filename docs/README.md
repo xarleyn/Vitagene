@@ -26,6 +26,7 @@
 | 15 | [15-synapse-decisions.md](15-synapse-decisions.md) | Разбор `Vitagene mcp.md` (Synapse): вердикт, SYN-0…SYN-7, карта возможностей v1, аудит чисел и анти-цели |
 | 16 | [16-game-modes-and-scenarios.md](16-game-modes-and-scenarios.md) | Игровые режимы (9 из `01-vision`), Mode vs Scenario vs WorldConfig, онбординг без подыгрывания, связь с этапами 6–9 |
 | 17 | [17-benchmark-harness.md](17-benchmark-harness.md) | Criterion-харнесс `vitagene-bench`, JSON-схема `vitagene.bench-report` v1, baseline и ограничения |
+| 18 | [18-cell-vfx-animations.md](18-cell-vfx-animations.md) | Событийные VFX-анимации v1: атака, урон, смерть, `TRANSFER` по связи и нейронные сигналы; контракт эфемерных событий, тайминги, LOD, reduced motion, тесты и этапы |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [isa-v2.md](isa-v2.md) | Проект ISA v2 (ADR-0023, не реализовано): зарезервированные opcode 45..49 (`NOP/MOV/XOR/SHIFT/RAND`), version-aware план, открытые вопросы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
@@ -53,6 +54,7 @@
 | [state-root-hash-v2.md](research/state-root-hash-v2.md) | Контракт StateRootHash v2 и полноты снапшот-схемы (VIT-68) |
 | [economy-calibration.md](research/economy-calibration.md) | Экономическая калибровка v1: 192 release-прогона G0/G1, S1–S3, свет/нутриенты/тьма, пороги; P0-дефект аудита |
 | [genome-visual-phenotype.md](research/genome-visual-phenotype.md) | Геномные визуальные признаки: кассета `PHN1` в noncoding, пигменты/толщина/форма стенки, мутации, рендер, DTO |
+| [kin-recognition-and-swarm-identity.md](research/kin-recognition-and-swarm-identity.md) | Kin recognition и «свои/чужие»: текущие `SCAN KIN`/маркеры, KIN1-аллели, kin-aware SCAN/селекторы, семейные хищники и рой, green-beard/баланс |
 | [selection-experiments.md](research/selection-experiments.md) | Нейтральные профили метрик карьеры/лидербордов, Парето-фронт без композитного балла, pre-registered эксперименты отбора и граница research-отбора с v2-интервенциями (VIT-144) |
 
 ## Architecture Decision Records
@@ -82,6 +84,8 @@
 | [0021](adr/0021-cell-careers-and-leaderboards.md) | Карьеры клеток, scorecard-метрики и лидерборды (VIT-138/140/143) | Accepted |
 | [0022](adr/0022-state-root-hash-v2-and-authoritative-schema.md) | StateRootHash v2 и полнота авторитетной схемы: логический корень, extension v12, age u64, u128/scoped instruction counters (VIT-34) | Accepted |
 | [0023](adr/0023-protocol-vm-v2-candidates-disposition.md) | Диспозиция кандидатов Protocol/VM v2: schema-v2 Mutation event, Energy ledger query v2.3, memory watchpoints; ISA v2/VGEN v3/continuation отложены (VIT-29) | Accepted |
+| [0024](adr/0024-mcp-autonomous-lab-control.md) | Автономный локальный MCP-контур лаборатории (control mode), auto-approve для MCP-миров, durable provenance/checkpoints | Accepted |
+| [0025](adr/0025-event-driven-cell-vfx.md) | Событийные анимации клеточных взаимодействий (VFX v1): эфемерный поток событий, attack/damage/death/transfer/signal, reduced motion и лимиты | Accepted |
 
 ## Соглашения
 
