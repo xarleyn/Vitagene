@@ -49,6 +49,8 @@
 | `initial_fuel_raw`, `initial_detritus_raw` | i64 | стартовые локальные `F`/`D` на поле-ячейку (raw Q16.16 `q`) |
 | `mutation_enabled` | bool | включить мутации при делении |
 | `mutation_rate_ppm` | u32 | вероятность мутации на деление, ppm (`0..=1_000_000`) |
+| `kin_relatedness_threshold_q16` | i32? | **v2**: порог kin-распознавания `r >= threshold` (`0..=65536`, Q16.16; дефолт `32768` = 0.5); маппится в `SimConfig.mechanics.kin_relatedness_threshold_q16`; влияет на `KIN`/`SCAN`/kin-флаги селектора (`NonKinOnly`, `KinOnly`, `ClosestKin`, `MostDifferent`) |
+| `kin_mutation_probability_ppm` | u32? | **v2**: вероятность перенаправления вертикальной мутации на локусы `KIN1` при делении, ppm (`0..=1_000_000`; дефолт `5000` = 0.5%); маппится в `SimConfig.offspring.kin_mutation_probability_ppm`; действует только при включённых мутациях (`mutation_enabled`) |
 | `summary_every` | u64 | период печати summary в тиках (0 — только финал) |
 
 Химия полей в JSON не переопределяется (используются значения
@@ -83,6 +85,45 @@ for f in s4_predation_detritus s5_parasitism_transfer s6_mutualism_crossfeeding 
   cargo run -q -p vitagene-headless -- --scenario "scenarios/$f.json" --summary-every 0
 done
 ```
+
+### Сокращённые kin-фикстуры S9–S11 (VIT-190, schema v2)
+
+Короткие воспроизводимые миры kin-распознавания (32×32, 10–12 основателей,
+120 тиков, `seeds_planned = 9000..9031 / 10000..10031 / 11000..11031`) на
+референсных геномах `g16_family_hunter` (KIN1 семья A, `NonKinOnly`),
+`g17_swarm` (KIN1 семья S, `KinOnly`) и `g18_mimic` (KIN1 семья A,
+`Any`-селектор). Смешанные основатели и явные позиции задаются штатными
+полями v2 `founders`/`founder_layout`/`founder_positions_q16`; kin-поля
+сценариев опциональны, при отсутствии действуют дефолты `32768`/`5000`.
+В Run Manifest (`--report-json`) эффективная секция `world.kin`
+(`relatedness_threshold_q16`, `mutation_probability_ppm`) печатается только
+при не-дефолтном значении, поэтому манифесты дефолтных сценариев не меняются.
+
+| Файл | Смешанные основатели | kin-поля | Назначение |
+| --- | --- | --- | --- |
+| `s9_family_predation.json` | G16×4 (семья A) + G0×4 + G1×2, явные `founder_positions_q16` (10) | дефолты `32768`/`5000` | хищник `g16` атакует non-kin `g0`/`g1` и не трогает kin семьи A |
+| `s10_swarm_cohesion.json` | G17×6 (семья S) + G0×4 + G1×2, явные позиции (12) | дефолты `32768`/`5000` | кохезия/`ATTACH` только к kin `g17`, чужаки игнорируются |
+| `s11_green_beard.json` | G16×4 + G18×4 (семья A) + G0×3 + G1×1, явные позиции (12) | дефолты `32768`/`5000` | green-beard: мимик `g18` с общей меткой A эксплуатирует доверие `g16`, non-kin страдает от обоих |
+
+Примеры запуска (короткий smoke и вариант с не-дефолтным порогом/мутацией):
+
+```sh
+for f in s9_family_predation s10_swarm_cohesion s11_green_beard; do
+  cargo run -q -p vitagene-headless -- --scenario "scenarios/$f.json" --summary-every 0
+done
+# Вариант порога 49152 и kin-мутаций 10% (ppm 100000): скопируйте s9 в temp,
+# добавьте "kin_relatedness_threshold_q16": 49152, "mutation_enabled": true,
+# "mutation_rate_ppm": 100000, "kin_mutation_probability_ppm": 100000 и запустите
+# cargo run -q -p vitagene-headless -- --scenario <temp>.json --report-json - --no-timing
+```
+
+Ограничения: `g17_swarm` на дефолтной экономике энергетически не размножается
+(смерть от `maintenance_unpaid` без рождений), поэтому S10/S12-выводы о
+выживаемости роя не делаются; `g16`/`g18` делят KIN1 семью A, `g17` — семью S,
+отдельных референсных геномов с другими KIN1-семьями (B и т.п.) нет.
+Полноценный S12 (разнообразие маркеров/kin selection) остаётся
+исследовательским дизайном из
+`docs/research/kin-recognition-scenarios.md` §6.2–6.3.
 
 ## Сценарии
 

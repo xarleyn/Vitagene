@@ -295,6 +295,83 @@ fn scenario_schema_v2_parses_mixed_founders_patches_cycle_and_response() {
 }
 
 #[test]
+fn scenario_kin_fields_are_optional_defaulted_and_range_checked() {
+    // Legacy scenarios without kin fields keep SimConfig defaults.
+    let legacy: ScenarioFile =
+        parse_scenario_str(r#"{"name":"legacy_kin","genome":"g0.asm","seed":1,"initial_cells":1}"#)
+            .unwrap();
+    assert_eq!(legacy.kin_relatedness_threshold_q16, None);
+    assert_eq!(legacy.kin_mutation_probability_ppm, None);
+    validate_scenario(&legacy).unwrap();
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &legacy);
+    assert_eq!(config.mechanics.kin_relatedness_threshold_q16, 32_768);
+    assert_eq!(config.offspring.kin_mutation_probability_ppm, 5_000);
+    config.validate().unwrap();
+
+    // Non-default schema v2 values map to mechanics/offspring.
+    let kin: ScenarioFile = parse_scenario_str(
+        r#"{
+            "schema_version": 2,
+            "name": "kin",
+            "kin_relatedness_threshold_q16": 49152,
+            "kin_mutation_probability_ppm": 1000000
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(kin.kin_relatedness_threshold_q16, Some(49_152));
+    assert_eq!(kin.kin_mutation_probability_ppm, Some(1_000_000));
+    validate_scenario(&kin).unwrap();
+    let mut config = SimConfig::default();
+    apply_scenario(&mut config, &kin);
+    assert_eq!(config.mechanics.kin_relatedness_threshold_q16, 49_152);
+    assert_eq!(config.offspring.kin_mutation_probability_ppm, 1_000_000);
+    config.validate().unwrap();
+
+    // Inclusive range boundaries are accepted.
+    for source in [
+        r#"{"schema_version":2,"kin_relatedness_threshold_q16":0,"kin_mutation_probability_ppm":0}"#,
+        r#"{"schema_version":2,"kin_relatedness_threshold_q16":65536,"kin_mutation_probability_ppm":1000000}"#,
+    ] {
+        let boundary: ScenarioFile = parse_scenario_str(source).unwrap();
+        validate_scenario(&boundary).unwrap();
+        let mut boundary_config = SimConfig::default();
+        apply_scenario(&mut boundary_config, &boundary);
+        boundary_config.validate().unwrap();
+    }
+
+    // Out-of-range values are rejected with field-specific errors.
+    let low_threshold: ScenarioFile =
+        parse_scenario_str(r#"{"schema_version":2,"kin_relatedness_threshold_q16":-1}"#).unwrap();
+    let error = validate_scenario(&low_threshold).unwrap_err();
+    assert!(error.contains("kin_relatedness_threshold_q16"), "{error}");
+    let high_threshold: ScenarioFile =
+        parse_scenario_str(r#"{"schema_version":2,"kin_relatedness_threshold_q16":65537}"#)
+            .unwrap();
+    let error = validate_scenario(&high_threshold).unwrap_err();
+    assert!(error.contains("kin_relatedness_threshold_q16"), "{error}");
+    let high_ppm: ScenarioFile =
+        parse_scenario_str(r#"{"schema_version":2,"kin_mutation_probability_ppm":1000001}"#)
+            .unwrap();
+    let error = validate_scenario(&high_ppm).unwrap_err();
+    assert!(error.contains("kin_mutation_probability_ppm"), "{error}");
+
+    // Wrong types are rejected at parse time.
+    for source in [
+        r#"{"kin_relatedness_threshold_q16":"0.5"}"#,
+        r#"{"kin_relatedness_threshold_q16":32768.5}"#,
+        r#"{"kin_mutation_probability_ppm":-1}"#,
+        r#"{"kin_mutation_probability_ppm":true}"#,
+        r#"{"kin_mutation_probability_ppm":1,"kin_mutation_probability_ppm":2}"#,
+    ] {
+        assert!(
+            parse_scenario_str(source).is_err(),
+            "expected parse error for {source}"
+        );
+    }
+}
+
+#[test]
 fn bench_config_auto_sizes_world_for_thousand_and_ten_thousand_cells() {
     let c1k = bench_config(1_000, 42, None, None, None).unwrap();
     c1k.validate().unwrap();

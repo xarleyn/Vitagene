@@ -21,6 +21,11 @@ use crate::scenario_json::{JsonValue, parse_json};
 pub const DEFAULT_SCENARIO_TICKS: u64 = 120;
 /// Default summary cadence when a scenario omits `summary_every`.
 pub const DEFAULT_SCENARIO_SUMMARY_EVERY: u64 = 60;
+/// Denominator for `kin_mutation_probability_ppm` (matches
+/// `vitagene_evolution::MUTATION_RATE_SCALE`).
+pub const KIN_MUTATION_PROBABILITY_MAX_PPM: u32 = 1_000_000;
+/// Maximum Q16.16 relatedness threshold (`1.0`, matches `LIGHT_FULL_RAW`).
+pub const KIN_RELATEDNESS_THRESHOLD_MAX_Q16: i32 = vitagene_scheduler::LIGHT_FULL_RAW;
 
 /// Optional JSON scenario file applied on top of `SimConfig::default()`;
 /// explicit CLI arguments / desktop draft fields override scenario values.
@@ -28,8 +33,9 @@ pub const DEFAULT_SCENARIO_SUMMARY_EVERY: u64 = 60;
 /// Schema v1 fields (`genome`, `founder_roster`, ...) remain accepted; schema
 /// v2 adds `schema_version: 2`, an ordered `founders` list with optional
 /// explicit `founder_positions_q16`, toxin/temperature patches, temperature
-/// cycle, static gas fields, abiotic decomposition rate and temperature
-/// response overrides. Unknown fields are rejected.
+/// cycle, static gas fields, abiotic decomposition rate, temperature response
+/// and optional kin-recognition overrides (`kin_relatedness_threshold_q16`,
+/// `kin_mutation_probability_ppm`). Unknown fields are rejected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScenarioFile {
     pub schema_version: Option<u32>,
@@ -74,6 +80,12 @@ pub struct ScenarioFile {
     pub initial_detritus_raw: Option<i64>,
     pub mutation_enabled: Option<bool>,
     pub mutation_rate_ppm: Option<u32>,
+    /// Optional schema v2 kin relatedness threshold (`r >= threshold` means
+    /// kin, Q16.16 in `[0, 65_536]`); default `32_768`.
+    pub kin_relatedness_threshold_q16: Option<i32>,
+    /// Optional schema v2 `KIN1` mutation retarget probability in ppm
+    /// (`[0, 1_000_000]`); default `5_000`.
+    pub kin_mutation_probability_ppm: Option<u32>,
     pub summary_every: Option<u64>,
 }
 
@@ -663,6 +675,18 @@ pub fn parse_scenario_str(source: &str) -> Result<ScenarioFile, String> {
                 "mutation_rate_ppm",
                 JsonValue::into_u32,
             )?,
+            "kin_relatedness_threshold_q16" => set_field(
+                &mut file.kin_relatedness_threshold_q16,
+                value,
+                "kin_relatedness_threshold_q16",
+                JsonValue::into_i32,
+            )?,
+            "kin_mutation_probability_ppm" => set_field(
+                &mut file.kin_mutation_probability_ppm,
+                value,
+                "kin_mutation_probability_ppm",
+                JsonValue::into_u32,
+            )?,
             "summary_every" => set_field(
                 &mut file.summary_every,
                 value,
@@ -696,6 +720,20 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
         && version != 2
     {
         return Err(format!("unknown ruleset_version {version}"));
+    }
+    if let Some(threshold) = scenario.kin_relatedness_threshold_q16
+        && !(0..=KIN_RELATEDNESS_THRESHOLD_MAX_Q16).contains(&threshold)
+    {
+        return Err(format!(
+            "kin_relatedness_threshold_q16 {threshold} must be within Q16.16 [0, {KIN_RELATEDNESS_THRESHOLD_MAX_Q16}]"
+        ));
+    }
+    if let Some(ppm) = scenario.kin_mutation_probability_ppm
+        && ppm > KIN_MUTATION_PROBABILITY_MAX_PPM
+    {
+        return Err(format!(
+            "kin_mutation_probability_ppm {ppm} must be within [0, {KIN_MUTATION_PROBABILITY_MAX_PPM}]"
+        ));
     }
     let selected = usize::from(scenario.genome.is_some())
         + usize::from(scenario.founder_roster.is_some())
@@ -1086,5 +1124,11 @@ pub fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
     }
     if let Some(rate) = scenario.mutation_rate_ppm {
         config.offspring.mutation_rate_ppm = rate;
+    }
+    if let Some(threshold) = scenario.kin_relatedness_threshold_q16 {
+        config.mechanics.kin_relatedness_threshold_q16 = threshold;
+    }
+    if let Some(ppm) = scenario.kin_mutation_probability_ppm {
+        config.offspring.kin_mutation_probability_ppm = ppm;
     }
 }

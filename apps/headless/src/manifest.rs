@@ -11,7 +11,10 @@ use serde::Serialize;
 use vitagene_core::Pcg32;
 use vitagene_genome::ISA_VERSION;
 use vitagene_protocol::V1_SCHEMA_VERSION;
-use vitagene_scheduler::{BalanceAudit, LightAxis, SimConfig, SimCounters, SimSummary, Simulation};
+use vitagene_scheduler::{
+    BalanceAudit, DEFAULT_KIN_MUTATION_PROBABILITY_PPM, DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
+    LightAxis, SimConfig, SimCounters, SimSummary, Simulation,
+};
 use vitagene_world::FieldChannel;
 
 /// Schema identifier of the headless run manifest.
@@ -164,6 +167,9 @@ pub struct WorldInfo {
     pub cadence: CadenceInfo,
     /// Offspring mutation configuration.
     pub mutation: MutationInfo,
+    /// Non-default kin-recognition configuration (omitted at legacy defaults).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kin: Option<KinInfo>,
 }
 
 /// Light field configuration summary.
@@ -321,6 +327,18 @@ pub struct MutationInfo {
     pub enabled: bool,
     /// Mutation probability in ppm.
     pub rate_ppm: u32,
+}
+
+/// Effective kin-recognition configuration summary.
+///
+/// The manifest omits this object when both fields equal the legacy defaults
+/// (`32_768` and `5_000`), so default manifests stay byte-identical.
+#[derive(Debug, Clone, Serialize)]
+pub struct KinInfo {
+    /// Relatedness threshold (`r >= threshold` means kin), Q16.16.
+    pub relatedness_threshold_q16: i32,
+    /// `KIN1` mutation retarget probability per division, ppm.
+    pub mutation_probability_ppm: u32,
 }
 
 /// Founder genome reference.
@@ -735,6 +753,22 @@ fn world_info(config: &SimConfig, founder_positions: &[vitagene_core::Vec2]) -> 
             enabled: config.offspring.mutation_enabled,
             rate_ppm: config.offspring.mutation_rate_ppm,
         },
+        kin: kin_info(config),
+    }
+}
+
+fn kin_info(config: &SimConfig) -> Option<KinInfo> {
+    let relatedness_threshold_q16 = config.mechanics.kin_relatedness_threshold_q16;
+    let mutation_probability_ppm = config.offspring.kin_mutation_probability_ppm;
+    if relatedness_threshold_q16 == DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16
+        && mutation_probability_ppm == DEFAULT_KIN_MUTATION_PROBABILITY_PPM
+    {
+        None
+    } else {
+        Some(KinInfo {
+            relatedness_threshold_q16,
+            mutation_probability_ppm,
+        })
     }
 }
 

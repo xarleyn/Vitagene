@@ -104,6 +104,18 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/reference/g15_siphon.asm",
         source: include_str!("../../../genomes/reference/g15_siphon.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g16_family_hunter.asm",
+        source: include_str!("../../../genomes/reference/g16_family_hunter.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g17_swarm.asm",
+        source: include_str!("../../../genomes/reference/g17_swarm.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g18_mimic.asm",
+        source: include_str!("../../../genomes/reference/g18_mimic.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -159,6 +171,18 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/s8_seasonal_closed_cycle.json",
         source: include_str!("../../../scenarios/s8_seasonal_closed_cycle.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s9_family_predation.json",
+        source: include_str!("../../../scenarios/s9_family_predation.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s10_swarm_cohesion.json",
+        source: include_str!("../../../scenarios/s10_swarm_cohesion.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/s11_green_beard.json",
+        source: include_str!("../../../scenarios/s11_green_beard.json"),
     },
 ];
 

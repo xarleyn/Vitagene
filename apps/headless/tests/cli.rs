@@ -255,6 +255,10 @@ fn cli_scenario_report_manifests_for_genesis_dark_and_s_patterns() {
     assert_eq!(manifest["final_summary"]["live_cells"], 16);
     assert_eq!(manifest["final_summary"]["births"], 8);
     assert_eq!(manifest["audit"]["balanced"], true);
+    assert!(
+        manifest["world"].get("kin").is_none(),
+        "legacy default manifest must not carry a kin section"
+    );
     assert_eq!(
         manifest["state_hash"].as_str().unwrap(),
         state_hash_from_stdout(&stdout)
@@ -929,4 +933,208 @@ fn cli_rejects_unknown_scenario_schema_version() {
         stderr.contains("unsupported scenario schema_version 99"),
         "stderr: {stderr}"
     );
+}
+
+#[test]
+fn cli_kin_fields_mixed_scenario_manifest_and_determinism() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let reference = format!("{manifest_dir}/../../genomes/reference");
+    let g16 = format!("{reference}/g16_family_hunter.asm");
+    let g17 = format!("{reference}/g17_swarm.asm");
+    let g18 = format!("{reference}/g18_mimic.asm");
+    let g0 = format!("{reference}/g0_phototroph.asm");
+    let dir = tempfile::tempdir().unwrap();
+    let scenario_path = dir.path().join("mixed_kin.json");
+    let scenario = serde_json::json!({
+        "schema_version": 2,
+        "name": "mixed_kin",
+        "ruleset_version": 2,
+        "founders": [
+            {"genome": g16, "count": 2},
+            {"genome": g18, "count": 2},
+            {"genome": g17, "count": 1},
+            {"genome": g0, "count": 2}
+        ],
+        "founder_layout": "explicit",
+        "founder_positions_q16": [
+            {"x_q16": 262144, "y_q16": 262144},
+            {"x_q16": 327680, "y_q16": 262144},
+            {"x_q16": 393216, "y_q16": 262144},
+            {"x_q16": 458752, "y_q16": 262144},
+            {"x_q16": 262144, "y_q16": 393216},
+            {"x_q16": 327680, "y_q16": 393216},
+            {"x_q16": 393216, "y_q16": 393216}
+        ],
+        "kin_relatedness_threshold_q16": 49152,
+        "kin_mutation_probability_ppm": 1000000,
+        "seed": 190,
+        "ticks": 12,
+        "initial_cells": 7,
+        "max_cells": 64,
+        "world_width_cells": 16,
+        "world_height_cells": 16,
+        "cell_size_q16": 65536,
+        "chunk_size": 8,
+        "founder_spacing_q16": 131072,
+        "light_q16": 65536,
+        "nutrients_q16": 1572864,
+        "toxins_q16": 0,
+        "temperature_q16": 0,
+        "decomposition_rate_q16": 512,
+        "summary_every": 0,
+        "mutation_enabled": false,
+        "mutation_rate_ppm": 0
+    });
+    std::fs::write(
+        &scenario_path,
+        serde_json::to_vec_pretty(&scenario).unwrap(),
+    )
+    .unwrap();
+    let report_a = dir.path().join("a.json");
+    let report_b = dir.path().join("b.json");
+    let stdout_a = run_ok(&[
+        "--scenario",
+        scenario_path.to_str().unwrap(),
+        "--report-json",
+        report_a.to_str().unwrap(),
+        "--no-timing",
+    ]);
+    let stdout_b = run_ok(&[
+        "--scenario",
+        scenario_path.to_str().unwrap(),
+        "--report-json",
+        report_b.to_str().unwrap(),
+        "--no-timing",
+    ]);
+    assert_eq!(stdout_a, stdout_b);
+    assert!(stdout_a.contains("scenario=mixed_kin"));
+    assert!(stdout_a.contains("balanced=true"), "stdout: {stdout_a}");
+    let a: serde_json::Value = serde_json::from_slice(&std::fs::read(&report_a).unwrap()).unwrap();
+    let b: serde_json::Value = serde_json::from_slice(&std::fs::read(&report_b).unwrap()).unwrap();
+    assert_eq!(a["state_hash"], b["state_hash"]);
+    assert_eq!(a["genesis_digest"], b["genesis_digest"]);
+    assert_eq!(a["scenario"]["schema_version"], 2);
+    assert_eq!(a["world"]["kin"]["relatedness_threshold_q16"], 49_152);
+    assert_eq!(a["world"]["kin"]["mutation_probability_ppm"], 1_000_000);
+    assert_eq!(a["audit"]["balanced"], true);
+}
+
+#[test]
+fn cli_rejects_out_of_range_and_mistyped_kin_fields() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let g0 = format!("{manifest_dir}/../../genomes/reference/g0_phototroph.asm");
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "bad_threshold",
+            serde_json::json!({
+                "schema_version": 2,
+                "name": "bad_threshold",
+                "genome": g0,
+                "kin_relatedness_threshold_q16": 65537
+            }),
+            "kin_relatedness_threshold_q16 65537",
+        ),
+        (
+            "bad_ppm",
+            serde_json::json!({
+                "schema_version": 2,
+                "name": "bad_ppm",
+                "genome": g0,
+                "kin_mutation_probability_ppm": 1000001
+            }),
+            "kin_mutation_probability_ppm 1000001",
+        ),
+        (
+            "bad_type",
+            serde_json::json!({
+                "schema_version": 2,
+                "name": "bad_type",
+                "genome": g0,
+                "kin_relatedness_threshold_q16": "high"
+            }),
+            "invalid type for `kin_relatedness_threshold_q16`",
+        ),
+    ];
+    for (file, scenario, expected) in cases {
+        let path = dir.path().join(format!("{file}.json"));
+        std::fs::write(&path, serde_json::to_vec_pretty(&scenario).unwrap()).unwrap();
+        let output = binary()
+            .args(["--scenario", path.to_str().unwrap(), "--ticks", "1"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{file} must fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected),
+            "{file} stderr `{stderr}` must contain `{expected}`"
+        );
+    }
+}
+
+#[test]
+fn cli_kin_reference_scenarios_s9_s11_parse_run_and_are_balanced() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "s9_family_predation.json",
+            "s9_family_predation",
+            10usize,
+            "g16_family_hunter.asm",
+        ),
+        (
+            "s10_swarm_cohesion.json",
+            "s10_swarm_cohesion",
+            12,
+            "g17_swarm.asm",
+        ),
+        (
+            "s11_green_beard.json",
+            "s11_green_beard",
+            12,
+            "g18_mimic.asm",
+        ),
+    ];
+    for (file, expected_name, expected_genomes, expected_genome) in cases {
+        let path = format!("{manifest_dir}/../../scenarios/{file}");
+        let report = dir.path().join(format!("{expected_name}.json"));
+        let stdout = run_ok(&[
+            "--scenario",
+            &path,
+            "--report-json",
+            report.to_str().unwrap(),
+            "--no-timing",
+        ]);
+        assert!(
+            stdout.contains(&format!("scenario={expected_name}")),
+            "output: {stdout}"
+        );
+        assert!(
+            stdout.contains("matter_residual_raw=0 energy_residual_raw=0 balanced=true"),
+            "{file} unbalanced: {stdout}"
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(manifest["scenario"]["name"], expected_name);
+        assert_eq!(manifest["scenario"]["schema_version"], 2);
+        assert_eq!(manifest["engine"]["ruleset_version"], 2);
+        let genomes = manifest["genomes"].as_array().unwrap();
+        assert_eq!(genomes.len(), expected_genomes, "{file} genome roster");
+        assert!(
+            genomes
+                .iter()
+                .any(|g| g["path"].as_str().unwrap().contains(expected_genome)),
+            "{file} missing {expected_genome}"
+        );
+        assert_eq!(manifest["replay"]["total_records"], 1);
+        assert_eq!(manifest["audit"]["balanced"], true);
+        assert_eq!(manifest["final_summary"]["balanced"], true);
+        assert_eq!(manifest["state_hash"].as_str().unwrap().len(), 64);
+        assert_eq!(manifest["genesis_digest"].as_str().unwrap().len(), 64);
+        assert!(
+            manifest["world"].get("kin").is_none(),
+            "{file} uses default kin config and must omit world.kin"
+        );
+    }
 }
