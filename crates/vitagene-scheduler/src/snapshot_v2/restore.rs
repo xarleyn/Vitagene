@@ -143,6 +143,11 @@ impl Simulation {
         if bonds.next_bond_id_raw() != snapshot.bonds.next_bond_id {
             return Err(snap_err("bond allocator does not match snapshot"));
         }
+        let transmission_junctions = restore_transmission_junctions(
+            snapshot.scheduler.transmission.as_ref(),
+            &bonds,
+            &config.transmission,
+        )?;
 
         let genome_entries = snapshot
             .genomes
@@ -358,6 +363,7 @@ impl Simulation {
             cells: cell_store,
             bodies,
             bonds,
+            transmission_junctions,
             genomes,
             chemistry,
             catalog,
@@ -384,6 +390,10 @@ impl Simulation {
                 let mut counters = counters_from_v2(&snapshot.scheduler.counters);
                 apply_combat_to_counters(&mut counters, snapshot.scheduler.combat.as_ref());
                 apply_surface_to_counters(&mut counters, snapshot.scheduler.surface.as_ref());
+                apply_transmission_to_counters(
+                    &mut counters,
+                    snapshot.scheduler.transmission.as_ref(),
+                );
                 counters
             },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,

@@ -120,6 +120,12 @@ impl Simulation {
                 self.handle_transfer(cell_id, substance, amount, target)?;
             }
             ActionIntent::Emit { channel, strength }
+                if self.config.transmission.enabled
+                    && channel == self.config.transmission.emit_channel =>
+            {
+                self.handle_transmission_emit(cell_id, strength)?;
+            }
+            ActionIntent::Emit { channel, strength }
                 if self.config.ruleset == crate::Ruleset::Ecology
                     && channel == crate::config::TOXIN_EXCRETION_CHANNEL =>
             {
@@ -428,6 +434,7 @@ impl Simulation {
     }
 
     pub(super) fn clear_bond_slots_for(&mut self, cell_a: CellId, cell_b: CellId, bond_id: BondId) {
+        let _ = self.transmission_junctions.remove(&bond_id);
         for cell_id in [cell_a, cell_b] {
             if let Some(cell) = self.cells.get_mut(cell_id) {
                 for slot in cell.bond_slots.iter_mut() {
@@ -1234,6 +1241,7 @@ impl Simulation {
             self.pending_attach.remove(&bond.cell_a);
             self.pending_attach.remove(&bond.cell_b);
             self.counters.attaches = self.counters.attaches.saturating_add(1);
+            self.ensure_transmission_junction(bond_id);
         }
         for rejection in &report.rejected {
             self.pending_attach.remove(&rejection.cell_a);

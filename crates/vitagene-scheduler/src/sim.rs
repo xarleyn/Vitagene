@@ -109,6 +109,7 @@ use vitagene_physics::{
     step_physics_with_flow,
 };
 use vitagene_replay::{ExternalInputKind, InputRecord, Phase, ReplayLog};
+use vitagene_signaling::JunctionState;
 use vitagene_world::{FieldChannel, World, WorldError};
 
 use crate::actions::{
@@ -205,6 +206,8 @@ struct VmChunkOutput {
 struct SurfaceSenseContext<'a> {
     sensor_radius: Fx,
     markers: &'a BTreeMap<CellId, SurfaceMarkers>,
+    transmission_receive_slot: Option<u8>,
+    transmission_potentials: &'a BTreeMap<CellId, i32>,
 }
 fn run_vm_chunk_tasks(
     tasks: Vec<VmChunkTask<'_>>,
@@ -231,6 +234,16 @@ fn run_vm_chunk_tasks(
                 .get(cell.genome)
                 .expect("genome presence prechecked before parallel VM phase");
             let energy_before = cell.energy_raw.max(0);
+            let transmission_receive = surface.transmission_receive_slot.map(|slot| {
+                (
+                    slot,
+                    surface
+                        .transmission_potentials
+                        .get(&cell.id)
+                        .copied()
+                        .unwrap_or(0),
+                )
+            });
             let inputs = sense_inputs_for_context(
                 world,
                 cell,
@@ -238,6 +251,7 @@ fn run_vm_chunk_tasks(
                 ruleset,
                 surface.sensor_radius,
                 Some(surface.markers),
+                transmission_receive,
             );
             let state_slot = &mut states[lane];
             std::mem::swap(&mut vm.state, state_slot);
@@ -387,8 +401,10 @@ pub(crate) fn sense_inputs_for(
         ruleset,
         Fx::from_raw(crate::config::DEFAULT_SURFACE_SENSOR_RADIUS_RAW),
         None,
+        None,
     )
 }
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sense_inputs_for_context(
     world: &World,
     cell: &Cell,
@@ -396,6 +412,7 @@ pub(crate) fn sense_inputs_for_context(
     ruleset: crate::Ruleset,
     sensor_radius: Fx,
     surface_markers: Option<&BTreeMap<CellId, SurfaceMarkers>>,
+    transmission_receive: Option<(u8, i32)>,
 ) -> SenseInputs {
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
@@ -528,6 +545,13 @@ pub(crate) fn sense_inputs_for_context(
         };
         inputs.set_received_signal(slot, value);
     }
+    // When bond-mediated neural transmission is enabled, the configured
+    // receiving slot exposes the cell's aggregated junction potential instead
+    // of the chemical field sample (the VIT-108 route was validated to point
+    // at the same configured species).
+    if let Some((slot, potential_raw)) = transmission_receive {
+        inputs.set_received_signal(usize::from(slot), potential_raw);
+    }
     inputs
 }
 
@@ -590,6 +614,8 @@ pub struct Simulation {
     pub(crate) cells: CellStore,
     pub(crate) bodies: Vec<PhysicsBody>,
     pub(crate) bonds: BondStore,
+    /// Per-bond neural-like junction state (VIT-114; empty unless enabled).
+    pub(crate) transmission_junctions: BTreeMap<BondId, JunctionState>,
     pub(crate) genomes: GenomeStore,
     pub(crate) chemistry: Chemistry,
     pub(crate) catalog: ReactionCatalog,
@@ -649,6 +675,7 @@ mod evolution;
 mod lifecycle;
 mod step;
 mod surface;
+mod transmission;
 mod vm;
 impl Simulation {}
 

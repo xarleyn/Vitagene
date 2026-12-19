@@ -29,6 +29,7 @@ impl Simulation {
         if cadence.is_due(next, cadence.genevm_hz) {
             self.vm_and_actions_phase()?;
         }
+        self.transmission_phase()?;
         self.metabolism_phase()?;
         self.bond_upkeep_phase()?;
         if cadence.is_due(next, cadence.physics_hz) {

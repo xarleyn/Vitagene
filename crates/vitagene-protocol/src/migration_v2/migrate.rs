@@ -145,6 +145,7 @@ pub fn migrate_v1_to_v2(
         pending_hgt: Vec::new(),
         combat: None,
         surface: None,
+        transmission: None,
     };
     let cells = CellPageV2 {
         next_cell_id: next_cell_id.max(max_cell_id + 1),

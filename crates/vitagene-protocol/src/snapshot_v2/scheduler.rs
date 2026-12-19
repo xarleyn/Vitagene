@@ -697,6 +697,8 @@ pub struct SchedulerStateV2 {
     pub combat: Option<SchedulerCombatV2>,
     /// Optional additive surface/compatibility extension; `None` omits it.
     pub surface: Option<SchedulerSurfaceV2>,
+    /// Optional additive transmission/junction extension; `None` omits it.
+    pub transmission: Option<SchedulerTransmissionV2>,
 }
 
 impl SchedulerStateV2 {
@@ -728,6 +730,9 @@ impl SchedulerStateV2 {
         }
         if let Some(surface) = &self.surface {
             surface.validate()?;
+        }
+        if let Some(transmission) = &self.transmission {
+            transmission.validate()?;
         }
         Ok(())
     }
@@ -788,12 +793,30 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        match (&self.combat, &self.surface) {
-            (Some(combat), None) => {
+        match (&self.combat, &self.surface, &self.transmission) {
+            (combat, surface, Some(transmission)) => {
+                enc.write_u8(3);
+                match combat {
+                    Some(combat) => {
+                        enc.write_u8(1);
+                        combat.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                match surface {
+                    Some(surface) => {
+                        enc.write_u8(1);
+                        surface.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                transmission.encode_into(&mut enc)?;
+            }
+            (Some(combat), None, None) => {
                 enc.write_u8(1);
                 combat.encode_into(&mut enc)?;
             }
-            (combat, Some(surface)) => {
+            (combat, Some(surface), None) => {
                 enc.write_u8(2);
                 match combat {
                     Some(combat) => {
@@ -804,7 +827,7 @@ impl SchedulerStateV2 {
                 }
                 surface.encode_into(&mut enc)?;
             }
-            (None, None) => {}
+            (None, None, None) => {}
         }
         Ok(enc.into_bytes())
     }
@@ -867,6 +890,7 @@ impl SchedulerStateV2 {
         }
         let mut combat = None;
         let mut surface = None;
+        let mut transmission = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -889,6 +913,25 @@ impl SchedulerStateV2 {
                         combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
                     }
                     surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                }
+                3 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 3 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
                 }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
@@ -915,6 +958,7 @@ impl SchedulerStateV2 {
             pending_hgt,
             combat,
             surface,
+            transmission,
         };
         value.validate()?;
         Ok(value)

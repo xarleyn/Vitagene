@@ -150,6 +150,60 @@ pub(super) fn combat_from_v2(dto: Option<&CombatConfigV2>) -> CombatConfig {
     }
 }
 
+pub(super) fn transmission_config_to_v2(
+    config: &TransmissionConfig,
+) -> Option<TransmissionConfigV2> {
+    if config.is_default() {
+        return None;
+    }
+    Some(TransmissionConfigV2 {
+        enabled: config.enabled,
+        emit_channel: config.emit_channel,
+        receive_slot: config.receive_slot,
+        default_weight_raw: config.default_weight.raw(),
+        min_weight_raw: config.min_weight.raw(),
+        max_weight_raw: config.max_weight.raw(),
+        threshold_raw: config.threshold.raw(),
+        delay_ticks: config.delay_ticks,
+        max_delay_ticks: config.max_delay_ticks,
+        decay_rate_raw: config.decay_rate.raw(),
+        potential_cap_raw: config.potential_cap.raw(),
+        max_impulse_strength_raw: config.max_impulse_strength.raw(),
+        maintenance_cost_per_side_raw: config.maintenance_cost_per_side_raw,
+        transmit_cost_raw: config.transmit_cost_raw,
+        plasticity_rate_raw: config.plasticity_rate.raw(),
+        plasticity_cost_raw: config.plasticity_cost_raw,
+        max_pending_impulses: config.max_pending_impulses,
+    })
+}
+
+pub(super) fn transmission_config_from_v2(
+    dto: Option<&TransmissionConfigV2>,
+) -> TransmissionConfig {
+    let Some(dto) = dto else {
+        return TransmissionConfig::default();
+    };
+    TransmissionConfig {
+        enabled: dto.enabled,
+        emit_channel: dto.emit_channel,
+        receive_slot: dto.receive_slot,
+        default_weight: Fx::from_raw(dto.default_weight_raw),
+        min_weight: Fx::from_raw(dto.min_weight_raw),
+        max_weight: Fx::from_raw(dto.max_weight_raw),
+        threshold: Fx::from_raw(dto.threshold_raw),
+        delay_ticks: dto.delay_ticks,
+        max_delay_ticks: dto.max_delay_ticks,
+        decay_rate: Fx::from_raw(dto.decay_rate_raw),
+        potential_cap: Fx::from_raw(dto.potential_cap_raw),
+        max_impulse_strength: Fx::from_raw(dto.max_impulse_strength_raw),
+        maintenance_cost_per_side_raw: dto.maintenance_cost_per_side_raw,
+        transmit_cost_raw: dto.transmit_cost_raw,
+        plasticity_rate: Fx::from_raw(dto.plasticity_rate_raw),
+        plasticity_cost_raw: dto.plasticity_cost_raw,
+        max_pending_impulses: dto.max_pending_impulses,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Config mapping
 // ---------------------------------------------------------------------------
@@ -381,6 +435,7 @@ pub(crate) fn world_config_to_v2(
         signaling: signaling_to_v2(&config.signaling),
         combat: combat_to_v2(&config.combat),
         surface: surface_config_to_v2(config),
+        transmission: transmission_config_to_v2(&config.transmission),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -473,6 +528,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
             advection_strength: Fx::from_raw(dto.chemistry.advection_strength_raw),
         },
         signaling: signaling_from_v2(dto.signaling.as_ref())?,
+        transmission: transmission_config_from_v2(dto.transmission.as_ref()),
         combat: combat_from_v2(dto.combat.as_ref()),
         cadence: CadenceConfig {
             base_hz: dto.cadence.base_hz,

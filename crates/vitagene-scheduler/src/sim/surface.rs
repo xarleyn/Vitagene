@@ -49,6 +49,7 @@ impl Simulation {
             self.config.ruleset,
             self.config.mechanics.surface_sensor_radius,
             Some(&table),
+            self.transmission_receive_input(id),
         ))
     }
     /// True when any additive surface config or compatibility activity exists.

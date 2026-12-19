@@ -14,7 +14,7 @@ use vitagene_genevm::VmConfig;
 use vitagene_metabolism::{MetabolismConfig, MetabolismConfigError};
 use vitagene_morphogenesis::{MorphogenesisConfig, MorphogenesisConfigError};
 use vitagene_physics::{PhysicsConfig, PhysicsConfigError};
-use vitagene_signaling::{SignalingConfig, SignalingError};
+use vitagene_signaling::{SignalingConfig, SignalingError, TransmissionConfig, TransmissionError};
 use vitagene_world::{FieldChannel, WorldConfig, WorldConfigError};
 
 /// Default evolution cadence in Hz (every second base tick at 60 Hz).
@@ -625,6 +625,10 @@ pub struct SimConfig {
     /// Configurable chemical signal species, diffusion/decay overrides and
     /// EMIT/RECEIVE channel/receptor routing.
     pub signaling: SignalingConfig,
+    /// Bond-mediated neural-like transmission v1 configuration (VIT-114).
+    /// Disabled by default; when disabled behavior, hashes and snapshots are
+    /// byte-for-byte legacy-compatible.
+    pub transmission: TransmissionConfig,
     /// Subsystem cadence configuration.
     pub cadence: CadenceConfig,
     /// Cell lifecycle, physical costs, and initial cell state.
@@ -685,6 +689,7 @@ impl Default for SimConfig {
             initial_detritus_raw_per_cell: 0,
             chemistry,
             signaling: SignalingConfig::default(),
+            transmission: TransmissionConfig::default(),
             cadence: CadenceConfig::default(),
             cell: CellConfig::default(),
             metabolism: MetabolismConfig::default(),
@@ -820,6 +825,7 @@ impl SimConfig {
             ));
         }
         self.signaling.validate()?;
+        self.transmission.validate(&self.signaling)?;
         self.chemistry
             .validate_with_flow_and_signaling(Fx::ZERO, &self.signaling)?;
         if self.chemistry.decay_rate(FieldChannel::Nutrients) > Fx::ZERO
@@ -861,6 +867,9 @@ pub enum SimConfigError {
     /// Invalid signaling configuration.
     #[error("invalid signaling config: {0}")]
     Signaling(#[from] SignalingError),
+    /// Invalid transmission configuration.
+    #[error("invalid transmission config: {0}")]
+    Transmission(#[from] TransmissionError),
     /// Invalid physics configuration.
     #[error("invalid physics config: {0}")]
     Physics(#[from] PhysicsConfigError),

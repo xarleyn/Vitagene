@@ -160,6 +160,40 @@ pub struct CapturedReinforcement {
     pub energy_spent_raw: i64,
 }
 
+/// One bond-mediated neural impulse enqueued by an `EMIT` intent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedTransmission {
+    pub tick: u64,
+    pub source_cell: CellId,
+    pub target_cell: CellId,
+    pub bond_id: u64,
+    pub due_tick: u64,
+    pub amplitude_raw: i32,
+}
+
+/// Postsynaptic threshold firing observed during the transmission phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedTransmissionFire {
+    pub tick: u64,
+    pub cell_id: CellId,
+    pub bond_id: u64,
+    pub potential_before_raw: i32,
+    pub threshold_raw: i32,
+    pub potential_after_raw: i32,
+}
+
+/// Activity-dependent plasticity update applied to a junction weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedTransmissionPlasticity {
+    pub tick: u64,
+    pub cell_id: CellId,
+    pub bond_id: u64,
+    pub old_weight_raw: i32,
+    pub new_weight_raw: i32,
+    pub strengthened: bool,
+    pub energy_spent_raw: i64,
+}
+
 /// Per-tick capture output. Replaced/cleared at the start of every step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickCapture {
@@ -175,6 +209,9 @@ pub struct TickCapture {
     pub toxin_damage: Vec<CapturedToxinDamage>,
     pub reinforcements: Vec<CapturedReinforcement>,
     pub compatibility_rejections: Vec<CapturedCompatibilityRejection>,
+    pub transmissions: Vec<CapturedTransmission>,
+    pub transmission_fires: Vec<CapturedTransmissionFire>,
+    pub transmission_plasticity: Vec<CapturedTransmissionPlasticity>,
 }
 
 impl TickCapture {

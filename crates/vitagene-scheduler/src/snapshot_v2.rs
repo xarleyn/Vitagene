@@ -39,24 +39,29 @@ use vitagene_physics::{Bond, BondStore, PhysicsBody, PhysicsRemainders};
 use vitagene_protocol::snapshot_v2::{
     ActionEnvelopeV2, ActionIntentV2, BondPageV2, BondStateV2, CadenceConfigV2, CellConfigV2,
     CellLifecycleV2, CellPageV2, CellStateV2, ChemistryConfigV2, CmpFlagsV2, CombatConfigV2,
-    FieldChannelBufferV2, FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, LightCycleV2,
-    LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2, MechanicsConfigV2,
-    MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
-    OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
-    PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
-    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2, RngStreamStateV2,
-    SchedulerCombatV2, SchedulerStateV2, SchedulerSurfaceV2, SignalChannelRateV2,
-    SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, V2_CELL_BOND_SLOTS,
-    V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID,
-    V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2,
-    VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    FieldChannelBufferV2, FieldStateV2, GenomeEntryV2, GenomeStoreV2, HeadingV2, JunctionStateV2,
+    LightCycleV2, LightGradientV2, LineageEdgeV2, LineageRecordV2, LineageStateV2,
+    MechanicsConfigV2, MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2,
+    OrganismComponentV2, OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2,
+    PendingHgtV2, PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2,
+    ReinforcementV2, ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2,
+    RngStreamStateV2, SchedulerCombatV2, SchedulerStateV2, SchedulerSurfaceV2,
+    SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2, SimCountersV2,
+    SurfaceConfigV2, SurfaceMarkerV2, TransmissionConfigV2, TransmissionDirectionV2,
+    TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL,
+    V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES,
+    V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2,
+    WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
     ExternalInputKind, InputRecord, JournalSegment, Phase, ReplayLog, ReplayLogSnapshot,
     SegmentLimits,
 };
-use vitagene_signaling::{MAX_SIGNAL_CHANNELS, SignalChannelRate, SignalingConfig};
+use vitagene_signaling::{
+    DirectionState, Impulse, ImpulseQueue, JunctionState, MAX_SIGNAL_CHANNELS, SignalChannelRate,
+    SignalingConfig, TransmissionConfig,
+};
 use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
 use crate::capture::{TickCapture, TickCapturePlan};
@@ -205,6 +210,19 @@ fn counters_from_v2(dto: &SimCountersV2) -> crate::audit::SimCounters {
         attach_surface_rejections: 0,
         exchange_surface_rejections: 0,
         immune_rejections: 0,
+        transmission_emits: 0,
+        transmission_impulses_queued: 0,
+        transmission_impulses_delivered: 0,
+        transmission_impulses_dropped: 0,
+        transmission_fires: 0,
+        transmission_plasticity_updates: 0,
+        transmission_plasticity_strengthened: 0,
+        transmission_plasticity_weakened: 0,
+        transmission_rejections: 0,
+        transmission_energy_spent_raw: 0,
+        transmission_maintenance_charged: 0,
+        transmission_maintenance_energy_spent_raw: 0,
+        transmission_plasticity_energy_spent_raw: 0,
     }
 }
 
@@ -299,6 +317,138 @@ fn apply_surface_to_counters(
     counters.attach_surface_rejections = s.attach_surface_rejections;
     counters.exchange_surface_rejections = s.exchange_surface_rejections;
     counters.immune_rejections = s.immune_rejections;
+}
+
+fn junction_state_to_v2(junction: &JunctionState) -> JunctionStateV2 {
+    let direction = |dir: &DirectionState| TransmissionDirectionV2 {
+        potential_raw: dir.potential_raw,
+        pending: dir
+            .pending
+            .iter()
+            .map(|impulse| TransmissionImpulseV2 {
+                due_tick: impulse.due_tick,
+                amplitude_raw: impulse.amplitude_raw,
+            })
+            .collect(),
+    };
+    JunctionStateV2 {
+        bond_id: junction.bond_id.raw(),
+        weight_raw: junction.weight_raw,
+        threshold_raw: junction.threshold_raw,
+        delay_ticks: junction.delay_ticks,
+        decay_rate_raw: junction.decay_rate_raw,
+        a_to_b: direction(&junction.a_to_b),
+        b_to_a: direction(&junction.b_to_a),
+    }
+}
+
+fn scheduler_transmission_to_v2(sim: &Simulation) -> Option<SchedulerTransmissionV2> {
+    if !sim.transmission_extension_active() {
+        return None;
+    }
+    let c = &sim.counters;
+    Some(SchedulerTransmissionV2 {
+        transmission_emits: c.transmission_emits,
+        transmission_impulses_queued: c.transmission_impulses_queued,
+        transmission_impulses_delivered: c.transmission_impulses_delivered,
+        transmission_impulses_dropped: c.transmission_impulses_dropped,
+        transmission_fires: c.transmission_fires,
+        transmission_plasticity_updates: c.transmission_plasticity_updates,
+        transmission_plasticity_strengthened: c.transmission_plasticity_strengthened,
+        transmission_plasticity_weakened: c.transmission_plasticity_weakened,
+        transmission_rejections: c.transmission_rejections,
+        transmission_energy_spent_raw: c.transmission_energy_spent_raw,
+        transmission_maintenance_charged: c.transmission_maintenance_charged,
+        transmission_maintenance_energy_spent_raw: c.transmission_maintenance_energy_spent_raw,
+        transmission_plasticity_energy_spent_raw: c.transmission_plasticity_energy_spent_raw,
+        junctions: sim
+            .transmission_junctions
+            .values()
+            .map(junction_state_to_v2)
+            .collect(),
+    })
+}
+
+fn apply_transmission_to_counters(
+    counters: &mut crate::audit::SimCounters,
+    transmission: Option<&SchedulerTransmissionV2>,
+) {
+    let Some(t) = transmission else {
+        return;
+    };
+    counters.transmission_emits = t.transmission_emits;
+    counters.transmission_impulses_queued = t.transmission_impulses_queued;
+    counters.transmission_impulses_delivered = t.transmission_impulses_delivered;
+    counters.transmission_impulses_dropped = t.transmission_impulses_dropped;
+    counters.transmission_fires = t.transmission_fires;
+    counters.transmission_plasticity_updates = t.transmission_plasticity_updates;
+    counters.transmission_plasticity_strengthened = t.transmission_plasticity_strengthened;
+    counters.transmission_plasticity_weakened = t.transmission_plasticity_weakened;
+    counters.transmission_rejections = t.transmission_rejections;
+    counters.transmission_energy_spent_raw = t.transmission_energy_spent_raw;
+    counters.transmission_maintenance_charged = t.transmission_maintenance_charged;
+    counters.transmission_maintenance_energy_spent_raw =
+        t.transmission_maintenance_energy_spent_raw;
+    counters.transmission_plasticity_energy_spent_raw = t.transmission_plasticity_energy_spent_raw;
+}
+
+fn transmission_direction_from_v2(
+    dto: &TransmissionDirectionV2,
+    capacity: u32,
+) -> Result<DirectionState, SimError> {
+    if dto.pending.len() > capacity as usize {
+        return Err(snap_err(
+            "snapshot transmission pending queue capacity overflow",
+        ));
+    }
+    let mut pending = ImpulseQueue::new(capacity);
+    for impulse in &dto.pending {
+        if !pending.push(Impulse {
+            due_tick: impulse.due_tick,
+            amplitude_raw: impulse.amplitude_raw,
+        }) {
+            return Err(snap_err("snapshot transmission pending queue overflow"));
+        }
+    }
+    Ok(DirectionState {
+        potential_raw: dto.potential_raw,
+        pending,
+    })
+}
+
+fn restore_transmission_junctions(
+    transmission: Option<&SchedulerTransmissionV2>,
+    bonds: &BondStore,
+    config: &TransmissionConfig,
+) -> Result<std::collections::BTreeMap<BondId, JunctionState>, SimError> {
+    let mut junctions = std::collections::BTreeMap::new();
+    let Some(transmission) = transmission else {
+        return Ok(junctions);
+    };
+    for dto in &transmission.junctions {
+        let bond_id = BondId(dto.bond_id);
+        if bonds.get(bond_id).is_none() {
+            return Err(snap_err(
+                "snapshot transmission junction references missing bond",
+            ));
+        }
+        let junction = JunctionState {
+            bond_id,
+            weight_raw: dto.weight_raw,
+            threshold_raw: dto.threshold_raw,
+            delay_ticks: dto.delay_ticks,
+            decay_rate_raw: dto.decay_rate_raw,
+            a_to_b: transmission_direction_from_v2(&dto.a_to_b, config.max_pending_impulses)?,
+            b_to_a: transmission_direction_from_v2(&dto.b_to_a, config.max_pending_impulses)?,
+        };
+        junction.validate(config).map_err(|error| {
+            snap_err(format!("invalid snapshot transmission junction: {error}"))
+        })?;
+        if junctions.insert(bond_id, junction).is_some() {
+            return Err(snap_err("duplicate snapshot transmission junction bond id"));
+        }
+    }
+    Ok(junctions)
 }
 
 fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {

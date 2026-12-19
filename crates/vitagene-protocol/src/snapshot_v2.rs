@@ -57,6 +57,10 @@ pub const V2_MAX_FIELD_CHANNELS: usize = V2_FIELD_CHANNEL_COUNT + (V2_MAX_SIGNAL
 pub const V2_SIGNAL_ID_COUNT: usize = 16;
 /// Marker for an unmapped EMIT channel or RECEIVE slot in v2 signaling DTOs.
 pub const V2_UNMAPPED_SIGNAL_ID: u8 = u8::MAX;
+/// Largest bond-junction transmission delay accepted in v2 DTOs.
+pub const V2_MAX_TRANSMISSION_DELAY_TICKS: u32 = 1_024;
+/// Largest per-direction pending impulse queue capacity accepted in v2 DTOs.
+pub const V2_MAX_TRANSMISSION_QUEUE_CAPACITY: u32 = 64;
 
 /// Maximum cells in a v2 snapshot page.
 pub const V2_MAX_CELLS: usize = 1_048_576;
@@ -318,6 +322,7 @@ mod fields;
 mod scheduler;
 mod snapshot;
 mod state;
+mod transmission;
 
 pub use cells::*;
 pub use config::*;
@@ -325,6 +330,7 @@ pub use fields::*;
 pub use scheduler::*;
 pub use snapshot::*;
 pub use state::*;
+pub use transmission::*;
 
 #[cfg(test)]
 #[path = "../tests/unit/snapshot_v2.rs"]

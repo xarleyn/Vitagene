@@ -502,6 +502,9 @@ pub struct WorldConfigV2 {
     /// Optional additive surface-identity/compatibility configuration
     /// extension; `None` means the default surface configuration.
     pub surface: Option<SurfaceConfigV2>,
+    /// Optional additive bond-mediated neural transmission configuration;
+    /// `None` means the disabled legacy default.
+    pub transmission: Option<TransmissionConfigV2>,
 }
 
 impl WorldConfigV2 {
@@ -557,6 +560,9 @@ impl WorldConfigV2 {
         }
         if let Some(surface) = &self.surface {
             surface.validate()?;
+        }
+        if let Some(transmission) = &self.transmission {
+            transmission.validate()?;
         }
         Ok(())
     }
@@ -712,14 +718,46 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        match (&self.signaling, &self.combat, &self.surface) {
-            (Some(signaling), None, None) => {
+        match (
+            &self.signaling,
+            &self.combat,
+            &self.surface,
+            &self.transmission,
+        ) {
+            (signaling, combat, surface, Some(transmission)) => {
+                // Additive extension v4: optional signaling/combat/surface +
+                // bond-mediated transmission config.
+                enc.write_u8(4);
+                match signaling {
+                    Some(signaling) => {
+                        enc.write_u8(1);
+                        signaling.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                match combat {
+                    Some(combat) => {
+                        enc.write_u8(1);
+                        combat.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                match surface {
+                    Some(surface) => {
+                        enc.write_u8(1);
+                        surface.encode_into(&mut enc)?;
+                    }
+                    None => enc.write_u8(0),
+                }
+                transmission.encode_into(&mut enc)?;
+            }
+            (Some(signaling), None, None, None) => {
                 // Additive extension v1: signaling config only. Legacy
-                // (`None`, `None`) payloads remain byte-identical to v2.
+                // (`None`, `None`, `None`, `None`) payloads remain byte-identical to v2.
                 enc.write_u8(1);
                 signaling.encode_into(&mut enc)?;
             }
-            (signaling, Some(combat), None) => {
+            (signaling, Some(combat), None, None) => {
                 // Additive extension v2: optional signaling + combat config.
                 enc.write_u8(2);
                 match signaling {
@@ -731,7 +769,7 @@ impl WorldConfigV2 {
                 }
                 combat.encode_into(&mut enc)?;
             }
-            (signaling, combat, Some(surface)) => {
+            (signaling, combat, Some(surface), None) => {
                 // Additive extension v3: optional signaling + combat + surface.
                 enc.write_u8(3);
                 match signaling {
@@ -750,7 +788,7 @@ impl WorldConfigV2 {
                 }
                 surface.encode_into(&mut enc)?;
             }
-            (None, None, None) => {}
+            (None, None, None, None) => {}
         }
         Ok(enc.into_bytes())
     }
@@ -916,7 +954,7 @@ impl WorldConfigV2 {
             mutation_rate_ppm: dec.read_u32()?,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
-        let (signaling, combat, surface) = if dec.remaining() > 0 {
+        let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
                 // Preserve strict trailing-byte rejection for legacy/unknown
@@ -924,7 +962,12 @@ impl WorldConfigV2 {
                 return Err(ProtocolError::TrailingBytes(dec.remaining() + 1));
             }
             match extension_version {
-                1 => (Some(SignalingConfigV2::decode_from(&mut dec)?), None, None),
+                1 => (
+                    Some(SignalingConfigV2::decode_from(&mut dec)?),
+                    None,
+                    None,
+                    None,
+                ),
                 2 => {
                     let has_signaling = match dec.read_u8()? {
                         0 => false,
@@ -942,7 +985,7 @@ impl WorldConfigV2 {
                         None
                     };
                     let combat = Some(CombatConfigV2::decode_from(&mut dec)?);
-                    (signaling, combat, None)
+                    (signaling, combat, None, None)
                 }
                 3 => {
                     let has_signaling = match dec.read_u8()? {
@@ -975,7 +1018,39 @@ impl WorldConfigV2 {
                         None
                     };
                     let surface = Some(SurfaceConfigV2::decode_from(&mut dec)?);
-                    (signaling, combat, surface)
+                    (signaling, combat, surface, None)
+                }
+                4 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 4 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let has_signaling = read_flag(&mut dec, "signaling")?;
+                    let signaling = if has_signaling {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let has_combat = read_flag(&mut dec, "combat")?;
+                    let combat = if has_combat {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let has_surface = read_flag(&mut dec, "surface")?;
+                    let surface = if has_surface {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = Some(TransmissionConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
                 }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
@@ -984,7 +1059,7 @@ impl WorldConfigV2 {
                 }
             }
         } else {
-            (None, None, None)
+            (None, None, None, None)
         };
         dec.finish()?;
         let value = Self {
@@ -1021,6 +1096,7 @@ impl WorldConfigV2 {
             signaling,
             combat,
             surface,
+            transmission,
         };
         value.validate()?;
         Ok(value)

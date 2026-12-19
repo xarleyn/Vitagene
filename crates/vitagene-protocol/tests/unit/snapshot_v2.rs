@@ -358,6 +358,142 @@ fn surface_config_and_scheduler_surface_extensions_roundtrip_canonically() {
     bad.markers.reverse();
     assert!(bad.encode_into(&mut Encoder::new()).is_err());
 }
+
+#[test]
+fn transmission_config_and_scheduler_extensions_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    assert!(snapshot.world_config.transmission.is_none());
+    assert!(snapshot.scheduler.transmission.is_none());
+    let base_config_payload = snapshot.world_config.encode_payload().unwrap();
+    let base_scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    snapshot.world_config.transmission = Some(TransmissionConfigV2 {
+        enabled: true,
+        emit_channel: 1,
+        receive_slot: 2,
+        default_weight_raw: 65_536,
+        min_weight_raw: -131_072,
+        max_weight_raw: 131_072,
+        threshold_raw: 65_536,
+        delay_ticks: 3,
+        max_delay_ticks: 16,
+        decay_rate_raw: 8_192,
+        potential_cap_raw: 262_144,
+        max_impulse_strength_raw: 262_144,
+        maintenance_cost_per_side_raw: 8,
+        transmit_cost_raw: 64,
+        plasticity_rate_raw: 4_096,
+        plasticity_cost_raw: 32,
+        max_pending_impulses: 8,
+    });
+    snapshot.scheduler.transmission = Some(SchedulerTransmissionV2 {
+        transmission_emits: 2,
+        transmission_impulses_queued: 3,
+        transmission_impulses_delivered: 2,
+        transmission_impulses_dropped: 0,
+        transmission_fires: 1,
+        transmission_plasticity_updates: 2,
+        transmission_plasticity_strengthened: 1,
+        transmission_plasticity_weakened: 1,
+        transmission_rejections: 1,
+        transmission_energy_spent_raw: 128,
+        transmission_maintenance_charged: 4,
+        transmission_maintenance_energy_spent_raw: 32,
+        transmission_plasticity_energy_spent_raw: 64,
+        junctions: vec![JunctionStateV2 {
+            bond_id: 1,
+            weight_raw: 69_632,
+            threshold_raw: 65_536,
+            delay_ticks: 3,
+            decay_rate_raw: 8_192,
+            a_to_b: TransmissionDirectionV2 {
+                potential_raw: 32_768,
+                pending: vec![
+                    TransmissionImpulseV2 {
+                        due_tick: 7,
+                        amplitude_raw: 65_536,
+                    },
+                    TransmissionImpulseV2 {
+                        due_tick: 9,
+                        amplitude_raw: 69_632,
+                    },
+                ],
+            },
+            b_to_a: TransmissionDirectionV2 {
+                potential_raw: -16_384,
+                pending: Vec::new(),
+            },
+        }],
+    });
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored, snapshot);
+    assert_eq!(restored.state_hash().unwrap(), manifest.state_hash);
+
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(
+        &config_payload[..base_config_payload.len()],
+        &base_config_payload[..]
+    );
+    assert_eq!(config_payload[base_config_payload.len()], 4);
+    let decoded = WorldConfigV2::decode_payload(&config_payload).unwrap();
+    assert_eq!(decoded.transmission, snapshot.world_config.transmission);
+    assert!(decoded.signaling.is_none());
+    assert!(decoded.combat.is_none());
+    assert!(decoded.surface.is_none());
+
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        &scheduler_payload[..base_scheduler_payload.len()],
+        &base_scheduler_payload[..]
+    );
+    assert_eq!(scheduler_payload[base_scheduler_payload.len()], 3);
+    let decoded_scheduler = SchedulerStateV2::decode_payload(&scheduler_payload).unwrap();
+    assert_eq!(
+        decoded_scheduler.transmission,
+        snapshot.scheduler.transmission
+    );
+
+    // Invalid config bounds and non-canonical/overflowing junction queues reject.
+    let mut bad = snapshot.world_config.clone();
+    if let Some(tx) = &mut bad.transmission {
+        tx.min_weight_raw = tx.max_weight_raw + 1;
+    }
+    assert!(bad.encode_payload().is_err());
+    let mut bad = snapshot.world_config.clone();
+    if let Some(tx) = &mut bad.transmission {
+        tx.max_pending_impulses = 0;
+    }
+    assert!(bad.encode_payload().is_err());
+    let mut bad = snapshot.scheduler.transmission.clone().unwrap();
+    bad.junctions[0].a_to_b.pending.reverse();
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+    let mut bad = snapshot.scheduler.transmission.clone().unwrap();
+    bad.junctions[0].a_to_b.pending = (0..=V2_MAX_TRANSMISSION_QUEUE_CAPACITY)
+        .map(|index| TransmissionImpulseV2 {
+            due_tick: u64::from(index),
+            amplitude_raw: 1,
+        })
+        .collect();
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+    let mut bad = snapshot.scheduler.transmission.clone().unwrap();
+    bad.transmission_energy_spent_raw = -1;
+    assert!(bad.encode_into(&mut Encoder::new()).is_err());
+}
 #[test]
 fn v2_rejects_v1_manifest_snapshot_version() {
     let snapshot = crate::snapshot::WorldSnapshot::fixture_v1();

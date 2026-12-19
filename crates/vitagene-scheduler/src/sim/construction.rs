@@ -53,6 +53,7 @@ impl Simulation {
             cells: CellStore::new(),
             bodies: Vec::new(),
             bonds: BondStore::new(),
+            transmission_junctions: BTreeMap::new(),
             genomes: GenomeStore::new(),
             chemistry,
             catalog,

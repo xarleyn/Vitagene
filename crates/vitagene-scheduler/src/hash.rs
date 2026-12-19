@@ -625,6 +625,64 @@ impl Simulation {
                 h.update(&markers.identity_hash());
             }
         }
+        // Additive transmission configuration hashes only when non-default so
+        // legacy/default streams stay byte-identical.
+        let transmission = &cfg.transmission;
+        if transmission != &vitagene_signaling::TransmissionConfig::default() {
+            put_u8(&mut h, 0x4e);
+            put_bool(&mut h, transmission.enabled);
+            put_u8(&mut h, transmission.emit_channel);
+            put_u8(&mut h, transmission.receive_slot);
+            put_fx(&mut h, transmission.default_weight);
+            put_fx(&mut h, transmission.min_weight);
+            put_fx(&mut h, transmission.max_weight);
+            put_fx(&mut h, transmission.threshold);
+            put_u32(&mut h, transmission.delay_ticks);
+            put_u32(&mut h, transmission.max_delay_ticks);
+            put_fx(&mut h, transmission.decay_rate);
+            put_fx(&mut h, transmission.potential_cap);
+            put_fx(&mut h, transmission.max_impulse_strength);
+            put_i64(&mut h, transmission.maintenance_cost_per_side_raw);
+            put_i64(&mut h, transmission.transmit_cost_raw);
+            put_fx(&mut h, transmission.plasticity_rate);
+            put_i64(&mut h, transmission.plasticity_cost_raw);
+            put_u32(&mut h, transmission.max_pending_impulses);
+        }
+        // Additive bond-junction transmission state sorted by BondId
+        // (omitted when disabled/inactive so legacy/default streams unchanged).
+        if self.transmission_extension_active() {
+            put_u8(&mut h, 0x4a);
+            let c = &self.counters;
+            put_u64(&mut h, c.transmission_emits);
+            put_u64(&mut h, c.transmission_impulses_queued);
+            put_u64(&mut h, c.transmission_impulses_delivered);
+            put_u64(&mut h, c.transmission_impulses_dropped);
+            put_u64(&mut h, c.transmission_fires);
+            put_u64(&mut h, c.transmission_plasticity_updates);
+            put_u64(&mut h, c.transmission_plasticity_strengthened);
+            put_u64(&mut h, c.transmission_plasticity_weakened);
+            put_u64(&mut h, c.transmission_rejections);
+            put_i64(&mut h, c.transmission_energy_spent_raw);
+            put_u64(&mut h, c.transmission_maintenance_charged);
+            put_i64(&mut h, c.transmission_maintenance_energy_spent_raw);
+            put_i64(&mut h, c.transmission_plasticity_energy_spent_raw);
+            put_u64(&mut h, self.transmission_junctions.len() as u64);
+            for (bond_id, junction) in &self.transmission_junctions {
+                put_u64(&mut h, bond_id.raw());
+                put_i32(&mut h, junction.weight_raw);
+                put_i32(&mut h, junction.threshold_raw);
+                put_u32(&mut h, junction.delay_ticks);
+                put_i32(&mut h, junction.decay_rate_raw);
+                for direction in [&junction.a_to_b, &junction.b_to_a] {
+                    put_i32(&mut h, direction.potential_raw);
+                    put_u64(&mut h, direction.pending.len() as u64);
+                    for impulse in direction.pending.iter() {
+                        put_u64(&mut h, impulse.due_tick);
+                        put_i32(&mut h, impulse.amplitude_raw);
+                    }
+                }
+            }
+        }
         // Active reinforcement protection sorted by CellId (omitted when empty).
         if !self.reinforcements.is_empty() {
             put_u8(&mut h, 0x52);

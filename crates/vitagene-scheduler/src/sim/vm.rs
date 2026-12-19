@@ -10,6 +10,12 @@ impl Simulation {
         }
         let tick = self.tick;
         let surface_table = self.surface_marker_table();
+        let transmission_potentials = self.transmission_potentials();
+        let transmission_receive_slot = self
+            .config
+            .transmission
+            .enabled
+            .then_some(self.config.transmission.receive_slot);
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let ids: Vec<CellId> = self.cells.ids().collect();
         let mut outgoing_metabolic: Vec<ActionEnvelope> = Vec::new();
@@ -24,6 +30,12 @@ impl Simulation {
             }
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
+            let transmission_receive = transmission_receive_slot.map(|slot| {
+                (
+                    slot,
+                    transmission_potentials.get(&cell.id).copied().unwrap_or(0),
+                )
+            });
             let inputs = sense_inputs_for_context(
                 &self.world,
                 cell,
@@ -31,6 +43,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 Some(&surface_table),
+                transmission_receive,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
@@ -222,6 +235,13 @@ impl Simulation {
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let surface_table = self.surface_marker_table();
         let surface_table_ref = &surface_table;
+        let transmission_potentials = self.transmission_potentials();
+        let transmission_potentials_ref = &transmission_potentials;
+        let transmission_receive_slot = self
+            .config
+            .transmission
+            .enabled
+            .then_some(self.config.transmission.receive_slot);
         let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
             let mut handles = Vec::with_capacity(effective_workers);
             for bucket in buckets {
@@ -236,6 +256,8 @@ impl Simulation {
                         SurfaceSenseContext {
                             sensor_radius,
                             markers: surface_table_ref,
+                            transmission_receive_slot,
+                            transmission_potentials: transmission_potentials_ref,
                         },
                     )
                 }));
@@ -351,6 +373,12 @@ impl Simulation {
     pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
         let tick = self.tick;
         let surface_table = self.surface_marker_table();
+        let transmission_potentials = self.transmission_potentials();
+        let transmission_receive_slot = self
+            .config
+            .transmission
+            .enabled
+            .then_some(self.config.transmission.receive_slot);
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let mut resolved: Vec<ActionEnvelope> = Vec::new();
 
@@ -361,6 +389,12 @@ impl Simulation {
             let id = cell.id;
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
+            let transmission_receive = transmission_receive_slot.map(|slot| {
+                (
+                    slot,
+                    transmission_potentials.get(&cell.id).copied().unwrap_or(0),
+                )
+            });
             let inputs = sense_inputs_for_context(
                 &self.world,
                 cell,
@@ -368,6 +402,7 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 Some(&surface_table),
+                transmission_receive,
             );
             let mut vm = self
                 .vm_slot

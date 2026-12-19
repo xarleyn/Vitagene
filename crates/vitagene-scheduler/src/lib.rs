@@ -70,6 +70,9 @@ mod surface_tests;
 #[cfg(test)]
 #[path = "../tests/unit/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/unit/transmission_tests.rs"]
+mod transmission_tests;
 
 pub use actions::{
     ActionEnvelope, MetabolicKey, PRIORITY_ABSORB, PRIORITY_CONVERT, PRIORITY_DIVIDE,
@@ -80,7 +83,8 @@ pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, Wo
 pub use capture::{
     CapturedActivation, CapturedCompatibilityRejection, CapturedContact, CapturedDeath,
     CapturedDivision, CapturedExcretion, CapturedMemoryDelta, CapturedRegisterDelta,
-    CapturedReinforcement, CapturedToxinDamage, CapturedTraceEntry, TickCapture, TickCapturePlan,
+    CapturedReinforcement, CapturedToxinDamage, CapturedTraceEntry, CapturedTransmission,
+    CapturedTransmissionFire, CapturedTransmissionPlasticity, TickCapture, TickCapturePlan,
 };
 pub use config::{
     CadenceConfig, CombatConfig, DEFAULT_EMIT_BASE_COST_RAW, DEFAULT_EMIT_MAX_STRENGTH_RAW,

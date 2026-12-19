@@ -148,6 +148,32 @@ pub struct SimCounters {
     pub exchange_surface_rejections: u64,
     /// `PUNCTURE`/`DIGEST` intents rejected by immune marker recognition.
     pub immune_rejections: u64,
+    /// Successful bond-mediated neural `EMIT` intents (VIT-114).
+    pub transmission_emits: u64,
+    /// Junction impulses enqueued into deterministic delay rings.
+    pub transmission_impulses_queued: u64,
+    /// Junction impulses delivered when their delay elapsed.
+    pub transmission_impulses_delivered: u64,
+    /// Junction impulses dropped because a delay ring was full.
+    pub transmission_impulses_dropped: u64,
+    /// Postsynaptic threshold firings (one per crossing junction direction).
+    pub transmission_fires: u64,
+    /// Applied activity-dependent junction weight updates.
+    pub transmission_plasticity_updates: u64,
+    /// Weight updates that increased the signed weight.
+    pub transmission_plasticity_strengthened: u64,
+    /// Weight updates that decreased the signed weight.
+    pub transmission_plasticity_weakened: u64,
+    /// Rejected neural `EMIT` intents (no bond, bad strength, no energy).
+    pub transmission_rejections: u64,
+    /// Raw energy spent on successful neural `EMIT` transmission costs.
+    pub transmission_energy_spent_raw: i64,
+    /// Junction-side maintenance charges paid.
+    pub transmission_maintenance_charged: u64,
+    /// Raw energy spent on junction maintenance (recorded as heat).
+    pub transmission_maintenance_energy_spent_raw: i64,
+    /// Raw energy spent on plasticity updates (recorded as heat).
+    pub transmission_plasticity_energy_spent_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).
