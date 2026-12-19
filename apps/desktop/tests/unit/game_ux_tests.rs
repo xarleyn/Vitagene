@@ -425,7 +425,7 @@ fn onboarding_is_dismissible_persisted_ui_only_and_honest() {
 fn ui_session_layout_persistence_focus_and_adaptive_states() {
     let mut layout = PanelLayout::default();
     assert_eq!(layout.inspector_width, 360.0);
-    assert_eq!(layout.timeline_height, 148.0);
+    assert_eq!(layout.timeline_height, 96.0);
     assert!(
         PanelId::ALL
             .iter()
@@ -445,7 +445,7 @@ fn ui_session_layout_persistence_focus_and_adaptive_states() {
     let wide = PanelLayout::default().effective(1320.0, 820.0);
     assert!(!wide.compact);
     assert_eq!(wide.inspector_width, Some(360.0));
-    assert_eq!(wide.timeline_height, Some(148.0));
+    assert_eq!(wide.timeline_height, Some(96.0));
 
     let narrow = PanelLayout::default().effective(COMPACT_WORKSPACE_WIDTH - 1.0, 820.0);
     assert!(narrow.compact);

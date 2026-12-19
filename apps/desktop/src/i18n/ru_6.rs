@@ -503,7 +503,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "help.shortcut.goto_cell",
         "Перейти к клетке по десятичному или 0x hex ID",
     ),
-    ("help.shortcut.minimap", "Показать или скрыть миникарту"),
+    ("help.shortcut.minimap", "Показать или скрыть миникарту [M]"),
     (
         "help.shortcut.follow",
         "Включить или выключить слежение камеры за выбранной клеткой",

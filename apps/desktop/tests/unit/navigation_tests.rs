@@ -433,6 +433,11 @@ fn desktop_minimap_click_drag_recenter_and_toggle() {
         assert!(view.ui.minimap_visible);
         send_key(view, window, cx, "m", ctrl_shift());
         assert!(!view.ui.minimap_visible);
+        // Plain M is the primary hotkey; Ctrl+Shift+M stays as an alias.
+        send_key(view, window, cx, "m", Modifiers::none());
+        assert!(view.ui.minimap_visible);
+        send_key(view, window, cx, "m", Modifiers::none());
+        assert!(!view.ui.minimap_visible);
         cx.notify();
     });
     window.draw();
@@ -770,11 +775,7 @@ fn navigation_i18n_palette_shortcuts_progress_and_render_smoke() {
                 PaletteAction::GoToCellPrompt,
                 "Ctrl+Shift+F",
             ),
-            (
-                "action.toggle_minimap",
-                PaletteAction::ToggleMinimap,
-                "Ctrl+Shift+M",
-            ),
+            ("action.toggle_minimap", PaletteAction::ToggleMinimap, "M"),
             (
                 "action.toggle_follow_selection",
                 PaletteAction::ToggleFollowSelection,

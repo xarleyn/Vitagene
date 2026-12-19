@@ -523,17 +523,56 @@ pub trait CheckpointStore {
 - прогресс сохранения; логический и физический размер; коэффициент дедупликации;
 - verify, export/import, pin/unpin, fork, retention dry-run, GC dry-run.
 
-Предлагаемые команды CLI:
+Команды CLI (реализованы в `vitagene-headless`, VIT-105; exit codes: `0` —
+успех, `1` — операционная ошибка/найденные проблемы, `2` — ошибка аргументов):
 
 ```sh
-vitagene-headless save --world W --tag milestone-100
-vitagene-headless checkpoints list --world W --branch main
-vitagene-headless restore --world W --checkpoint ID --fork experiment
-vitagene-headless export --world W --checkpoint ID --output world.vgs
-vitagene-headless import world.vgs
-vitagene-headless verify --world W --full
-vitagene-headless gc --world W --dry-run
+vitagene-headless worlds list|show|manifest [--data-dir DIR] [--json]
+vitagene-headless checkpoints list|show|manifest --world W [--branch B] [--tick-min N --tick-max N] [--pinned] [--tag T] [--reason R] [--include-pruned] [--json]
+vitagene-headless verify --world W [--full] [--checkpoint ID] [--json]
+vitagene-headless fsck --world W [--repair [--dry-run] [--repair-head]] [--json]
+vitagene-headless gc --world W --dry-run|--apply [--grace-secs N] [--staging-max-age-secs N] [--now N] [--no-staging]
+vitagene-headless retention --world W --dry-run|--apply [policy options] [--now N]
+vitagene-headless backup --world W --output NEW_FILE
+vitagene-headless restore --backup FILE (--target NEW_FILE | --target-dir NEW_DIR | --world NEW_DIR)
+vitagene-headless quota show|set|ledger [--scope S] [--unit U] [--soft N] [--hard N] [--limit N]
+vitagene-headless research prune --world W --tick N [--branch B] [--dry-run]
+vitagene-headless pin --world W --checkpoint ID [--unpin]
+vitagene-headless tag --world W --checkpoint ID [--add T]... [--remove T]... [--list]
+vitagene-headless export --world W --checkpoint ID... --output FILE.vgs [--container v1|v2]
+vitagene-headless import FILE.vgs --world W [--collision fail|skip] [--head never|fill|replace] [--created-at N]
+vitagene-headless migrate --world W --checkpoint ID --target-branch HEX [--dry-run] [--pinned] [--tag] [--created-at N]
 ```
+
+- `verify --full` декодирует все секции v1/v2, проверяет canonical re-encode,
+  world_id/tick и state hash; `snapshot_issues` и `sections_checked` добавлены в
+  `VerifyReport`. Повреждённые CAS-объекты остаются `corrupt_objects`.
+- `fsck` по умолчанию read-only; `--repair --dry-run` показывает план без
+  мутаций; `--repair` в одной SQLite-транзакции перестраивает
+  catalog/objects/checkpoints/checkpoint_objects/branches из валидированных
+  CAS-манифестов (повреждённый каталог отправляется в quarantine
+  `.fsck-corrupt*`), а `--repair-head` требуется отдельно для смены head.
+  Повреждённые CAS-объекты никогда не удаляются; repair идемпотентен, а
+  неразрешённые проблемы оставляют exit code `1`.
+- Backup/restore каталога: restore разрешён только в новый путь; CAS-объекты в
+  каталожный backup не входят.
+
+### Diff/compare checkpoint-ов и веток (VIT-106)
+
+Read-only API `vitagene_persistence::diff` (реэкспорт из корня крейта):
+`WorldRepository::diff_checkpoints(left, right, options)` и
+`compare_branches(left_branch, right_branch, options)` возвращают
+`CheckpointDiff` / `BranchCompareReport`. Коллекции
+`DiffCollection::ALL`: world config, scheduler, cells, vm, bonds, fields,
+genomes, rng, lineage, physics, evolution, replay, analytics. Сравнение идёт по
+декодированным полям DTO (не short-circuit по hash), с детерминированными
+путями изменений и summary `added/removed/modified`; пагинация
+`DiffOptions { offset, limit }` ограничена `MAX_DIFF_LIMIT` и `has_more`.
+LCA/divergence вычисляется по parent links, затем по fork metadata ветки; при
+отсутствии данных возвращается честный `Unavailable` с `lca_checkpoint_id =
+None`. Смешанный diff v1/v2 отклоняется typed-ошибкой `InvalidRequest`;
+отсутствующие/повреждённые/припруненные checkpoint-ы дают существующие
+typed-ошибки; репозиторий и `state_hash` не мутируются.
 
 Зависимости (подобрать совместимые версии в workspace, без непроверенных пинов):
 `zstd`, `blake3`, `rusqlite` (bundled при необходимости), `thiserror`, `tempfile`;

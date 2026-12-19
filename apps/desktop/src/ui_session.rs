@@ -88,10 +88,6 @@ pub(crate) use metrics::BASE_STATUS_BAR_HEIGHT_PX;
 #[allow(unused_imports)]
 pub(crate) use metrics::BASE_SWATCH_PX;
 #[allow(unused_imports)]
-pub(crate) use metrics::BASE_TIMELINE_CHART_MIN_PX;
-#[allow(unused_imports)]
-pub(crate) use metrics::BASE_TIMELINE_CHART_RANGE_PX;
-#[allow(unused_imports)]
 pub(crate) use metrics::BASE_TOP_BAR_HEIGHT_PX;
 #[allow(unused_imports)]
 pub(crate) use metrics::BASE_VIEWPORT_INSET_PX;

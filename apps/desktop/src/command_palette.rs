@@ -235,7 +235,7 @@ pub fn build_palette_entries(
         PaletteGroup::Action,
         tr(lang, "palette.action.toggle_minimap"),
         tr(lang, "palette.action.toggle_minimap_detail"),
-        Some("Ctrl+Shift+M"),
+        Some("M"),
         Some(PaletteAction::ToggleMinimap),
         PaletteAvailability::Available,
         lang,

@@ -321,6 +321,12 @@ impl VitageneDesktop {
                 self.focus_selection(cx);
                 cx.stop_propagation();
             }
+            "m" => {
+                if !event.is_held {
+                    self.toggle_minimap(cx);
+                }
+                cx.stop_propagation();
+            }
             "home" => {
                 self.fit_world_to_bounds(cx);
                 cx.stop_propagation();

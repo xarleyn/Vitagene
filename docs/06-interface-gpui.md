@@ -292,6 +292,29 @@ pending-флаги `Pausing…`/`Starting…` (ожидание ответа/`St
   снять выбор/остановить следование, стрелки — pan.
 - **Текущее расхождение demo (задача миграции):** сейчас ЛКМ-перетаскивание —
   pan, `F` — вписать мир (Fit View), `Space` — Play/Pause, `Esc` — снять выбор.
+- **Навигация (реализовано, VIT-120):** в правом верхнем углу вьюпорта —
+  детерминированный CPU-миникарта (`48×32` бинов по текущему committed-кадру без
+  мутации мира и RNG): границы мира, прямоугольник камеры, маркер выбранной
+  клетки/следования; клик/перетаскивание перецентрирует камеру с сохранением
+  zoom; масштабируется под UI scale/DPR/compact-окно; при reduced motion —
+  статичный маркер без анимаций; подписи и легенда не только цветом. Видимость
+  миникарты (`minimap_visible`) переключается клавишей `M` (алиас
+  `Ctrl+Shift+M`, кнопка в Inspector и палитра) и сохраняется в `UiSession`
+  вместе с режимом следования (`follow_selection`); v1-файлы обратно
+  совместимы. Нижняя панель frame summary — компактная (по умолчанию 96 px,
+  минимум 76 px): без прежней диаграммы-баров, строка скорости и summary
+  вынесены в отдельные строки, чтобы все пресеты скорости помещались в узком
+  окне.
+  - **Jump-to-cell:** палитра (`Go to cell…`, `Ctrl+Shift+F`) или кнопка в
+    Inspector → Camera открывает prompt; принимаются decimal (`42`, `#42`),
+    `0x`-hex и bare-hex с буквами (`2a`); найденная клетка выбирается и
+    центрируется, отсутствующая/погибшая — честное уведомление без
+    переиспользования ID.
+  - **Follow selection:** переключатель в палитре/Inspector (`Ctrl+Shift+O`)
+    следует за выбранной клеткой в том же контексте world/branch/epoch;
+    авто-остановка с уведомлением при гибели/отсутствии клетки или смене
+    контекста (Restore/Fork), `Esc` останавливает следование, сохраняя выбор;
+    выбор другой клетки сбрасывает режим.
 - Фокус-приоритет: modal → текстовый ввод/asm-редактор → popup/autocomplete →
   debugger-панель → панель workspace → viewport → глобальные shortcuts; ввод
   букв в редакторе не открывает панели, `Space` в поле не запускает симуляцию,
@@ -454,10 +477,27 @@ wizard 9 режимов, onboarding, EN/RU i18n, accessibility baseline, UiSessi
 Command Palette и Settings. Инспектор разбит на сворачиваемые группы с
 персистентным состоянием в `UiSession` (`InspectorSectionState`), selection
 идёт по identity `(world/epoch, branch, cell_id)` и перепривязывается к
-каждому принятому кадру (LIVE без 30 Гц-мерцания); `GetCell` во время Running
-обновляется с троттлингом `CELL_DETAILS_REFRESH_TICKS = 30` и помечается как
-периодический refresh; UI-коалесцинг кадров не считается `FrameGap`, а
-баннер уведомлений авто-скрывается через 5 секунд. Подключены live
+каждому принятому кадру (LIVE без 30 Гц-мерцания). Пока мир Running,
+`GetCell`-запросы не отправляются (хост строго требует актуальные
+tick/revision, поэтому любой запрос был бы детерминированно `StaleSnapshot`);
+in-flight `StaleSnapshot`/`Busy` молча отбрасываются, а точный `GetCell`
+запрашивается сразу на Pause/Step; HUD показывает кэшированные детали с
+пометкой «periodic refresh pauses while running / paused while running» вместо
+жёлтого retry-баннера. UI-коалесцинг кадров не считается `FrameGap`, а
+баннер уведомлений авто-скрывается через 5 секунд. Добавлены миникарта,
+jump-to-cell и follow-selection (см. 6.7), а также:
+- **Onboarding** (VIT-119): шаги завершаются только по реальным UI-событиям
+  (Play/Pause/Step, `GetCell`/`GetGenome`, trace+breakpoint,
+  Save→`Committed`/Fork, Genome Lab validation, field layers); Next/Back —
+  только навигация; `Show me` открывает/фокусирует нужную панель; заблокированный
+  шаг показывает `BLOCKED · <причина>` без побочных эффектов; состояние
+  сохраняется в `UiSession`.
+- **Help overlay** (`F1`, топбар, палитра): shortcuts/mouse, units/Q16.16,
+  семантика `Unavailable`/Intervention/Replay, таблица ISA v1 из всех 45
+  `OPCODE_DESCRIPTORS` с переходом в Genome Viewer и клавиатурной навигацией.
+- **Tooltips** (hover/focus, не только цветом) для кнопок, палитры и строк
+  opcode; полное EN/RU покрытие видимых строк (включая подписи render-режимов
+  через desktop-маппинг), ISA мнемоники/ID/единицы не переводятся. Подключены live
 checkpoint Save/Restore/Fork с реальным каталогом (VIT-53/80, overlay
 Checkpoints/Timeline), v2-интервенции с policy/capability/approval/
 idempotency/checkpoint-before/provenance (VIT-65 core + desktop UI flow),
@@ -486,7 +526,8 @@ Overlays, throttle 30 тиков при Running, stale-легенды честн
 закрываются кликом по затемнённому backdrop вне карточки (клики внутри
 карточки защищены от всплытия), а скролл/pinch под модалкой не зумит мир.
 Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO, durable
-полная история Division/Death и MCP/remote транспорт.
+полная история Division/Death и сетевой remote транспорт; read-only MCP
+адаптер реализован отдельным крейтом `vitagene-mcp` (VIT-104).
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с

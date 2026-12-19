@@ -439,7 +439,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "help.shortcut.goto_cell",
         "Go to cell by decimal or 0x hex ID",
     ),
-    ("help.shortcut.minimap", "Toggle the overview minimap"),
+    ("help.shortcut.minimap", "Toggle the overview minimap [M]"),
     (
         "help.shortcut.follow",
         "Toggle camera follow for the selected cell",

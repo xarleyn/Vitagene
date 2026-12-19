@@ -22,12 +22,11 @@ use crate::ui_session::{
     BASE_DRAG_HANDLE_PX, BASE_FONT_BASE_PX, BASE_FONT_LG_PX, BASE_FONT_SM_PX, BASE_FONT_XS_PX,
     BASE_LEFT_RAIL_WIDTH_PX, BASE_LINE_HEIGHT_XS_PX, BASE_METRIC_ROW_PADDING_Y_PX,
     BASE_RAIL_BUTTON_SIZE_PX, BASE_REM_PX, BASE_STATUS_BAR_HEIGHT_PX, BASE_SWATCH_PX,
-    BASE_TIMELINE_CHART_MIN_PX, BASE_TIMELINE_CHART_RANGE_PX, BASE_TOP_BAR_HEIGHT_PX,
-    BASE_VIEWPORT_INSET_PX, COMPACT_WORKSPACE_HEIGHT, COMPACT_WORKSPACE_WIDTH,
-    DEFAULT_INSPECTOR_WIDTH, DEFAULT_TIMELINE_HEIGHT, InspectorSectionState, MAX_INSPECTOR_WIDTH,
-    MAX_TIMELINE_HEIGHT, MAX_UI_SCALE_PERCENT, MIN_INSPECTOR_WIDTH, MIN_TIMELINE_HEIGHT,
-    MIN_UI_SCALE_PERCENT, PanelLayout, SessionLoadError, UiMetrics, default_session_path,
-    load_session_file, save_session_file, session_path_for,
+    BASE_TOP_BAR_HEIGHT_PX, BASE_VIEWPORT_INSET_PX, COMPACT_WORKSPACE_HEIGHT,
+    COMPACT_WORKSPACE_WIDTH, DEFAULT_INSPECTOR_WIDTH, DEFAULT_TIMELINE_HEIGHT,
+    InspectorSectionState, MAX_INSPECTOR_WIDTH, MAX_TIMELINE_HEIGHT, MAX_UI_SCALE_PERCENT,
+    MIN_INSPECTOR_WIDTH, MIN_TIMELINE_HEIGHT, MIN_UI_SCALE_PERCENT, PanelLayout, SessionLoadError,
+    UiMetrics, default_session_path, load_session_file, save_session_file, session_path_for,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -139,11 +138,6 @@ fn ui_metrics_scale_math_and_clamps() {
     assert_close(base.line_height_xs(), BASE_LINE_HEIGHT_XS_PX);
     assert_close(base.metric_row_padding_y(), BASE_METRIC_ROW_PADDING_Y_PX);
     assert_close(base.viewport_inset(), BASE_VIEWPORT_INSET_PX);
-    assert_close(base.timeline_chart_min_height(), BASE_TIMELINE_CHART_MIN_PX);
-    assert_close(
-        base.timeline_chart_range_height(),
-        BASE_TIMELINE_CHART_RANGE_PX,
-    );
     assert_close(base.state_dot_size(), 6.0);
     assert_close(base.swatch_size(), BASE_SWATCH_PX);
     assert_close(base.energy_bar_height(), 5.0);
@@ -169,8 +163,6 @@ fn ui_metrics_scale_math_and_clamps() {
     assert_close(scaled.line_height_xs(), 24.0);
     assert_close(scaled.metric_row_padding_y(), 7.5);
     assert_close(scaled.viewport_inset(), 18.0);
-    assert_close(scaled.timeline_chart_min_height(), 9.0);
-    assert_close(scaled.timeline_chart_range_height(), 93.0);
     assert_close(scaled.state_dot_size(), 9.0);
     assert_close(scaled.swatch_size(), 15.0);
     assert_close(scaled.energy_bar_height(), 7.5);
@@ -223,7 +215,7 @@ fn effective_layout_scales_thresholds_and_panel_clamps() {
     let wide = session.effective_layout(2000.0, 1200.0);
     assert!(!wide.compact);
     assert_eq!(wide.inspector_width, Some(540.0));
-    assert_eq!(wide.timeline_height, Some(222.0));
+    assert_eq!(wide.timeline_height, Some(144.0));
 
     let compact = session.effective_layout(COMPACT_WORKSPACE_WIDTH * 1.5 - 1.0, 1200.0);
     assert!(compact.compact);
@@ -745,7 +737,7 @@ fn desktop_drag_and_keyboard_resize_clamp_and_persist() {
             window,
             cx,
         );
-        assert_close(view.ui.layout.timeline_height, 248.0);
+        assert_close(view.ui.layout.timeline_height, 196.0);
         view.on_root_mouse_move(
             &MouseMoveEvent {
                 position: point(px(400.0), px(-10_000.0)),
@@ -823,7 +815,7 @@ fn desktop_drag_and_keyboard_resize_clamp_and_persist() {
     window.update(|view, window, cx| {
         window.focus(&view.focus_handle, cx);
         view.ui.layout.set_inspector_width(360.0);
-        view.ui.layout.set_timeline_height(148.0);
+        view.ui.layout.set_timeline_height(96.0);
         view.ui.focus.set(FocusRegion::Inspector);
         view.on_root_key_down(&key_event("left", Modifiers::none()), window, cx);
         assert_close(view.ui.layout.inspector_width, 376.0);
@@ -835,9 +827,9 @@ fn desktop_drag_and_keyboard_resize_clamp_and_persist() {
         assert_close(view.ui.layout.inspector_width, MAX_INSPECTOR_WIDTH);
         view.ui.focus.set(FocusRegion::Timeline);
         view.on_root_key_down(&key_event("up", Modifiers::none()), window, cx);
-        assert_close(view.ui.layout.timeline_height, 164.0);
+        assert_close(view.ui.layout.timeline_height, 112.0);
         view.on_root_key_down(&key_event("down", Modifiers::none()), window, cx);
-        assert_close(view.ui.layout.timeline_height, 148.0);
+        assert_close(view.ui.layout.timeline_height, 96.0);
         for _ in 0..30 {
             view.on_root_key_down(&key_event("down", Modifiers::none()), window, cx);
         }
@@ -853,16 +845,16 @@ fn desktop_drag_and_keyboard_resize_clamp_and_persist() {
         assert_close(view.ui.layout.inspector_width, 376.0);
         view.invoke_palette_action(PaletteAction::InspectorNarrower, cx);
         assert_close(view.ui.layout.inspector_width, 360.0);
-        view.ui.layout.set_timeline_height(148.0);
+        view.ui.layout.set_timeline_height(96.0);
         view.invoke_palette_action(PaletteAction::TimelineTaller, cx);
-        assert_close(view.ui.layout.timeline_height, 164.0);
+        assert_close(view.ui.layout.timeline_height, 112.0);
         view.invoke_palette_action(PaletteAction::TimelineShorter, cx);
-        assert_close(view.ui.layout.timeline_height, 148.0);
+        assert_close(view.ui.layout.timeline_height, 96.0);
     });
     window.draw();
     let saved = load_session_file(&path).expect("keyboard/palette persisted");
     assert_close(saved.layout.inspector_width, 360.0);
-    assert_close(saved.layout.timeline_height, 148.0);
+    assert_close(saved.layout.timeline_height, 96.0);
     close_desktop(&mut app, window);
 }
 

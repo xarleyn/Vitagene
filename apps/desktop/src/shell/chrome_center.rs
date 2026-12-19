@@ -10,43 +10,6 @@ impl VitageneDesktop {
     ) -> impl IntoElement {
         let metrics = self.metrics();
         let timeline_height = effective.timeline_height.unwrap_or_default();
-        let samples: Vec<&SummarySample> = self.summary_history.iter().collect();
-        let peak = samples
-            .iter()
-            .map(|sample| sample.cell_count)
-            .max()
-            .unwrap_or(1)
-            .max(1) as f32;
-        let bar_count = samples.len();
-        let mut chart = div()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .items_end()
-            .gap(scaled_rem(2.0));
-        if samples.is_empty() {
-            chart = chart
-                .items_center()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child(tr(self.ui.language, "timeline.waiting_summary"));
-        } else {
-            for (index, sample) in samples.iter().enumerate() {
-                let ratio = (sample.cell_count as f32 / peak).clamp(0.0, 1.0);
-                let height = metrics.timeline_chart_min_height()
-                    + ratio * metrics.timeline_chart_range_height();
-                let color = if index + 1 == bar_count {
-                    rgb(CYAN)
-                } else if index % 2 == 0 {
-                    rgb(0x15495C)
-                } else {
-                    rgb(0x113645)
-                };
-                chart = chart.child(div().flex_1().h(px(height)).bg(color));
-            }
-        }
-
         let status = &hud.status;
         let running = status.state == SimState::Running;
         let play_label = if running {
@@ -55,7 +18,7 @@ impl VitageneDesktop {
             tr(self.ui.language, "timeline.play")
         };
         let speed_label = format_speed(status.speed_numerator, status.speed_denominator);
-        let summary = samples.last().copied();
+        let summary = self.summary_history.back();
         let lang = self.ui.language;
         let state_label = Self::status_state_label(lang, status);
         let summary_text = summary
@@ -118,7 +81,8 @@ impl VitageneDesktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .p_3()
+                    .px_3()
+                    .py_2()
                     .bg(rgb(PANEL))
                     .border_t_1()
                     .border_color(rgb(if self.ui.focus.focused() == FocusRegion::Timeline {
@@ -131,20 +95,27 @@ impl VitageneDesktop {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .flex_none()
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
-                                    .gap_3()
+                                    .gap_2()
                                     .child(
                                         div()
+                                            .min_w(px(0.0))
+                                            .truncate()
                                             .text_xs()
                                             .text_color(rgb(CYAN))
                                             .child(tr(lang, "panel.timeline")),
                                     )
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_xs()
                                             .text_color(rgb(AMBER))
                                             .child(tr(lang, "timeline.no_analytics")),
@@ -152,6 +123,7 @@ impl VitageneDesktop {
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .gap_2()
@@ -185,31 +157,27 @@ impl VitageneDesktop {
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap_2()
+                            .gap_1()
                             .flex_none()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(MUTED))
-                                            .child(tr(lang, "timeline.speed")),
-                                    )
-                                    .children(speed_buttons),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
+                                    .flex_none()
                                     .text_xs()
                                     .text_color(rgb(MUTED))
-                                    .child(summary_text),
-                            ),
+                                    .child(tr(lang, "timeline.speed")),
+                            )
+                            .children(speed_buttons),
                     )
-                    .child(chart),
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(summary_text),
+                    ),
             )
     }
 

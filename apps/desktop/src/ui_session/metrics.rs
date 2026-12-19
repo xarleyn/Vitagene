@@ -26,10 +26,6 @@ pub const BASE_METRIC_ROW_PADDING_Y_PX: f32 = 5.0;
 
 pub const BASE_VIEWPORT_INSET_PX: f32 = 12.0;
 
-pub const BASE_TIMELINE_CHART_MIN_PX: f32 = 6.0;
-
-pub const BASE_TIMELINE_CHART_RANGE_PX: f32 = 62.0;
-
 pub const BASE_STATE_DOT_PX: f32 = 6.0;
 
 pub const BASE_SWATCH_PX: f32 = 10.0;
@@ -120,14 +116,6 @@ impl UiMetrics {
 
     pub fn viewport_inset(self) -> f32 {
         self.scaled(BASE_VIEWPORT_INSET_PX)
-    }
-
-    pub fn timeline_chart_min_height(self) -> f32 {
-        self.scaled(BASE_TIMELINE_CHART_MIN_PX)
-    }
-
-    pub fn timeline_chart_range_height(self) -> f32 {
-        self.scaled(BASE_TIMELINE_CHART_RANGE_PX)
     }
 
     pub fn state_dot_size(self) -> f32 {

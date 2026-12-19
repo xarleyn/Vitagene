@@ -7,11 +7,11 @@ pub const MAX_INSPECTOR_WIDTH: f32 = 560.0;
 
 pub const DEFAULT_INSPECTOR_WIDTH: f32 = 360.0;
 
-pub const MIN_TIMELINE_HEIGHT: f32 = 96.0;
+pub const MIN_TIMELINE_HEIGHT: f32 = 76.0;
 
 pub const MAX_TIMELINE_HEIGHT: f32 = 320.0;
 
-pub const DEFAULT_TIMELINE_HEIGHT: f32 = 148.0;
+pub const DEFAULT_TIMELINE_HEIGHT: f32 = 96.0;
 
 /// Below this workspace width the layout is compact (adaptive state).
 pub const COMPACT_WORKSPACE_WIDTH: f32 = 980.0;
@@ -21,8 +21,8 @@ pub const COMPACT_WORKSPACE_WIDTH: f32 = 980.0;
 pub const COMPACT_WORKSPACE_HEIGHT: f32 = 560.0;
 
 /// Panel layout state. Clamps replace silent overflow; reset restores docs/06
-/// default geometry (right panel 360 px matching the existing shell, bottom
-/// timeline 148 px).
+/// default geometry (right panel 360 px matching the existing shell, compact
+/// bottom timeline 96 px without the old population bar chart).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelLayout {
     pub inspector_width: f32,
