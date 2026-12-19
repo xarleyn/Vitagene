@@ -43,6 +43,14 @@ fn base_config() -> SimConfig {
     config
 }
 
+/// Realistic living defaults (headless genesis): full light, 24q nutrients
+/// per field cell, default physics/contact, Ecology rules.
+fn living_config() -> SimConfig {
+    let mut config = SimConfig::default();
+    config.ruleset = Ruleset::Ecology;
+    config
+}
+
 fn pos(x: i32, y: i32) -> Vec2 {
     Vec2::new(Fx::from_int(x), Fx::from_int(y))
 }
@@ -144,12 +152,11 @@ fn family_hunter_spares_kin_and_damages_nonkin() {
     );
 
     // Family B non-kin took damage or died from g16.
-    match sim.cells().get(CellId(3)) {
-        Some(cell) => assert!(
+    if let Some(cell) = sim.cells().get(CellId(3)) {
+        assert!(
             cell.damage_raw > 0 || cell.membrane_integrity_raw < Fx::ONE.raw() || !cell.is_alive()
-        ),
-        None => {} // killed and removed by the scheduler
-    }
+        );
+    } // None: killed and removed by the scheduler
 }
 
 #[test]
@@ -197,10 +204,9 @@ fn nonkin_selector_skips_closer_kin_in_crowd() {
     let kin_cell = sim.cells().get(CellId(2)).expect("closer kin alive");
     assert_eq!(kin_cell.membrane_integrity_raw, Fx::ONE.raw());
     assert_eq!(kin_cell.damage_raw, 0);
-    match sim.cells().get(CellId(3)) {
-        Some(cell) => assert!(cell.damage_raw > 0),
-        None => {} // killed
-    }
+    if let Some(cell) = sim.cells().get(CellId(3)) {
+        assert!(cell.damage_raw > 0);
+    } // None: killed
 }
 
 #[test]
@@ -332,6 +338,226 @@ fn swarm_without_kin_does_not_attach_or_follow_stranger() {
 }
 
 #[test]
+fn swarm_group_grows_divides_and_survives_default_world() {
+    let swarm = assemble(G17_ASM).expect("g17 assembles");
+    let positions: Vec<Vec2> = (0..8)
+        .map(|i| pos(4 + (i % 4) * 4, 4 + (i / 4) * 4))
+        .collect();
+    let mut sim = build(living_config(), &[&swarm], &positions);
+    let mut twin = build(living_config(), &[&swarm], &positions);
+
+    let mut cell_ticks = 0u64;
+    let mut max_energy_u = 0i64;
+    let mut first_birth = None;
+    let mut live_at_1000 = 0usize;
+    for tick in 1..=1200u64 {
+        step_checked(&mut sim);
+        twin.step().expect("twin step succeeds");
+        if tick % 100 == 0 || tick == 1200 {
+            assert_eq!(
+                sim.state_hash(),
+                twin.state_hash(),
+                "state_hash diverged at tick {tick}"
+            );
+        }
+        cell_ticks += sim.cells().len() as u64;
+        for cell in sim.cells().iter() {
+            max_energy_u = max_energy_u.max(i64::from(cell.energy_raw) / 256);
+        }
+        if first_birth.is_none() && sim.counters().births > 0 {
+            first_birth = Some(sim.tick().get());
+        }
+        if tick == 1000 {
+            live_at_1000 = sim.cells().len();
+        }
+    }
+
+    let counters = sim.counters();
+    // Observed (default seed): first birth 124, live 74 at tick 1000,
+    // live 25 at tick 1200, births 137, deaths 120, max energy 2015u,
+    // attach_requests 1622, emits 46, cell_ticks 75766.
+    assert!(
+        first_birth.is_some_and(|tick| tick <= 200),
+        "g17 group should divide within 200 ticks, got {first_birth:?}"
+    );
+    assert!(counters.births > 0, "g17 kin group must produce births");
+    assert!(
+        live_at_1000 > 0,
+        "g17 kin group must keep a live population at tick 1000"
+    );
+    assert!(
+        !sim.cells().is_empty(),
+        "g17 kin group must still be alive at tick 1200 like g0"
+    );
+    assert!(
+        max_energy_u >= 1536,
+        "g17 must reach the CellStore replication threshold, max {max_energy_u}u"
+    );
+    assert!(counters.attaches > 0, "kin group should form bonds");
+    let threshold = sim.config().mechanics.kin_relatedness_threshold_q16;
+    for bond in sim.bonds().bonds() {
+        let relatedness = sim
+            .relatedness_q16(bond.cell_a, bond.cell_b)
+            .expect("bond endpoints live");
+        assert!(
+            relatedness >= threshold,
+            "bond {}–{} must be kin-only, got r={relatedness}",
+            bond.cell_a.raw(),
+            bond.cell_b.raw()
+        );
+    }
+    assert!(
+        !sim.bonds().is_empty(),
+        "swarm should still hold kin bonds at tick 1200"
+    );
+    assert!(
+        counters.attach_requests <= cell_ticks / 20,
+        "attach_requests {} must stay bounded by cells*ticks/20 = {}",
+        counters.attach_requests,
+        cell_ticks / 20
+    );
+    assert!(
+        counters.emits <= cell_ticks / 20,
+        "emits {} must stay bounded by cells*ticks/20 = {}",
+        counters.emits,
+        cell_ticks / 20
+    );
+    let audit = sim.audit();
+    assert!(audit.balanced);
+    assert_eq!(audit.matter_residual_raw, 0);
+    assert_eq!(audit.energy_residual_raw, 0);
+    assert_eq!(sim.state_hash(), twin.state_hash());
+}
+
+#[test]
+fn swarm_isolated_grows_and_divides_in_default_world() {
+    let swarm = assemble(G17_ASM).expect("g17 assembles");
+    let mut sim = build(living_config(), &[&swarm], &[pos(16, 16)]);
+    let mut first_birth = None;
+    let mut max_energy_u = 0i64;
+    for _ in 0..1000 {
+        step_checked(&mut sim);
+        for cell in sim.cells().iter() {
+            max_energy_u = max_energy_u.max(i64::from(cell.energy_raw) / 256);
+        }
+        if first_birth.is_none() && sim.counters().births > 0 {
+            first_birth = Some(sim.tick().get());
+        }
+    }
+    let counters = sim.counters();
+    // Observed (default seed): first birth 124, births 121, deaths 9,
+    // live 113 at tick 1000, max energy 1989u.
+    assert!(
+        first_birth.is_some_and(|tick| tick <= 200),
+        "isolated g17 should divide within 200 ticks, got {first_birth:?}"
+    );
+    assert!(
+        counters.births >= 4,
+        "isolated g17 should keep dividing, births={}",
+        counters.births
+    );
+    assert!(
+        !sim.cells().is_empty(),
+        "isolated g17 lineage must survive to tick 1000"
+    );
+    assert!(
+        max_energy_u >= 1536,
+        "isolated g17 must reach replication energy, max {max_energy_u}u"
+    );
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn swarm_attach_and_emit_attempts_are_bounded() {
+    let swarm = assemble(G17_ASM).expect("g17 assembles");
+    let positions: Vec<Vec2> = (0..6)
+        .map(|i| pos(6 + (i % 3) * 3, 8 + (i / 3) * 3))
+        .collect();
+    let mut sim = build(living_config(), &[&swarm], &positions);
+    let mut cell_ticks = 0u64;
+    for _ in 0..190 {
+        step_checked(&mut sim);
+        cell_ticks += sim.cells().len() as u64;
+    }
+    let counters = sim.counters();
+    // Observed: births 6, attaches 4, attach_requests 30, emits 6 (versus
+    // ~450 requests in 190 ticks from the old every-VM-tick ATTACH logic).
+    let cells = 6u64;
+    let ticks = 190u64;
+    assert!(counters.attaches > 0, "kin cluster must attach");
+    assert!(counters.emits > 0, "kin cluster must emit family signal");
+    assert!(
+        counters.attach_requests <= cells * ticks / 20,
+        "attach_requests={} exceeds cells*ticks/20={}",
+        counters.attach_requests,
+        cells * ticks / 20
+    );
+    assert!(
+        counters.attach_requests <= cell_ticks / 20,
+        "attach_requests={} exceeds cell_ticks/20={}",
+        counters.attach_requests,
+        cell_ticks / 20
+    );
+    assert!(
+        counters.emits <= cells * ticks / 20,
+        "emits={} exceeds cells*ticks/20={}",
+        counters.emits,
+        cells * ticks / 20
+    );
+    assert!(
+        counters.emits * 10 < counters.vm_ticks,
+        "emits={} must be far below per-cell VM ticks={}",
+        counters.emits,
+        counters.vm_ticks
+    );
+    assert!(
+        counters.moves <= cells * ticks / 20,
+        "moves={} exceeds cells*ticks/20={}",
+        counters.moves,
+        cells * ticks / 20
+    );
+}
+
+#[test]
+fn swarm_bonds_only_kin_and_spares_stranger_in_lit_world() {
+    let swarm = assemble(G17_ASM).expect("g17 assembles");
+    let stranger = kin_genome(PASSIVE_ASM, FAMILY_A);
+    let positions = [
+        Vec2::new(Fx::from_int(10), Fx::from_int(10)),
+        Vec2::new(Fx::from_ratio(122, 10), Fx::from_int(10)),
+        Vec2::new(Fx::from_ratio(144, 10), Fx::from_int(10)),
+        Vec2::new(Fx::from_int(10), Fx::from_ratio(122, 10)),
+    ];
+    let mut sim = build(
+        living_config(),
+        &[&swarm, &swarm, &swarm, &stranger],
+        &positions,
+    );
+    for _ in 0..190 {
+        step_checked(&mut sim);
+    }
+    let threshold = sim.config().mechanics.kin_relatedness_threshold_q16;
+    assert_eq!(sim.relatedness_q16(CellId(1), CellId(4)), Some(0));
+    assert!(sim.counters().attaches > 0);
+    assert!(!sim.bonds().is_empty());
+    for bond in sim.bonds().bonds() {
+        assert_ne!(bond.cell_a, CellId(4), "stranger must never be bonded");
+        assert_ne!(bond.cell_b, CellId(4), "stranger must never be bonded");
+        let relatedness = sim
+            .relatedness_q16(bond.cell_a, bond.cell_b)
+            .expect("bond endpoints live");
+        assert!(
+            relatedness >= threshold,
+            "bond must join kin, got r={relatedness}"
+        );
+    }
+    let stranger_cell = sim.cells().get(CellId(4)).expect("stranger alive");
+    assert_eq!(stranger_cell.membrane_integrity_raw, Fx::ONE.raw());
+    assert_eq!(stranger_cell.damage_raw, 0);
+    assert!(sim.counters().births > 0, "g17 cluster should divide");
+}
+
+#[test]
 fn mimic_family_a_exploits_green_beard_trust() {
     let hunter = assemble(G16_ASM).expect("g16 assembles");
     let mimic = assemble(G18_ASM).expect("g18 assembles");
@@ -366,12 +592,11 @@ fn mimic_family_a_exploits_green_beard_trust() {
     assert_eq!(mimic_cell.membrane_integrity_raw, Fx::ONE.raw());
     assert_eq!(mimic_cell.damage_raw, 0);
     // g16 was damaged by the mimic (or killed if both strikes landed).
-    match sim.cells().get(CellId(1)) {
-        Some(cell) => assert!(
+    if let Some(cell) = sim.cells().get(CellId(1)) {
+        assert!(
             cell.damage_raw > 0 || cell.membrane_integrity_raw < Fx::ONE.raw() || !cell.is_alive()
-        ),
-        None => {} // killed and removed
-    }
+        );
+    } // None: killed and removed
 }
 
 fn mixed_world(ruleset: Ruleset) -> Simulation {

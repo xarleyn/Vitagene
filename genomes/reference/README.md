@@ -208,11 +208,20 @@ PHN1-кассеты (23 байта) предшествуют `KIN1` в `noncodin
   при non-kin в пределах 2.25 wu — `PUNCTURE` и `DIGEST` с selector
   `0.000030517578125` (raw `2 = NonKinOnly`); без non-kin клетка остаётся на
   месте и не атакует родню. `Split` при `ENERGY >= 1300`.
-- `g17_swarm.asm`: `RECEIVE 0` + `SCAN KIN_COUNT/KIN_NEAREST_DIST/DIR`;
-  сближается с kin, в пределах 2.0 wu — `ATTACH` с selector
-  `0.0000152587890625` (raw `1 = KinOnly`) и `EMIT 0, R0` при отсутствии
-  слышимого сигнала; без kin — дисперсия по дуге; фотосинтез при
-  `LIGHT >= 0.1`, `Split` при `BIOMASS >= 16 AND ENERGY >= 1300`.
+- `g17_swarm.asm`: `Init` (`PRIORITY 60`, `R3=3.0`, `R2=0.5`, `R4=0`,
+  `R11/R12` — таймеры), затем периодический `Life` (`PRIORITY 40`):
+  `Grow` раз в 3 VM-тика (10 Hz окно метаболизма: `CONVERT 0→1`,
+  `SYNTHESIZE 2/3`) и `Swarm` раз в 8 Grow-пульсов (24 VM-тика / 48 базовых
+  тиков). На импульсе `SCAN KIN_NEAREST_DIST` (0 = kin нет): в пределах
+  3.0 wu — `ATTACH` с selector `0.0000152587890625` (raw `1 = KinOnly`) и
+  `EMIT 0, R0` только при `R6 == 0`; дальше — сближение
+  `SCAN KIN_NEAREST_DIR` + `MOVE 0.5`; без kin — дисперсия по дуге.
+  `Split` (`PRIORITY 10`) при `BIOMASS >= 16 AND ENERGY >= 1500`.
+  Дефолтный мир, 8 клеток: первое деление тик 124, `live=74@1000`,
+  `live=25@1200`, `births=137`, `maxE=2015u`, `attach_requests=1622`
+  (≤ `cell_ticks/20`), `emits=46`; одиночка: `live=113@1000`, `births=121`.
+  Атаки/сигнал: не чаще 1 попытки на клетку за 48 базовых тиков
+  (`attach_requests=30` на 6 клеток за 190 тиков против ~450 ранее).
 - `g18_mimic.asm`: несёт ту же `KIN1` семью A, что и `g16`, но бьёт
   `SCAN NEAREST_*` с selector `Any` (raw `0`: `PUNCTURE` + `DIGEST`), включая
   родню — демонстратор green-beard-уязвимости для VIT-159.
@@ -228,3 +237,10 @@ PHN1-кассеты (23 байта) предшествуют `KIN1` в `noncodin
   игнорирует и не преследует stranger; g18 с семьёй A атакует g16, а g16 его
   не трогает; `audit().balanced` на каждом тике, `state_hash` детерминирован,
   `Ruleset::Legacy` не образует контактов/связей.
+- `kin_reference_behavior.rs` (VIT-189): g17 в дефолтном мире (свет/нутриенты/
+  физика) растёт и делится: группа 8 клеток — `births=137`, `live=74@1000`,
+  `live=25@1200`, `audit().balanced` каждый тик, `state_hash` детерминирован;
+  одиночка — `first_birth=124`, `live=113@1000`; `ATTACH`/`EMIT` ограничены
+  таймером (`requests=30`, `emits=6` на 6 клеток за 190 тиков); связи только
+  kin (`r=65536`), stranger не привязан и не повреждён; `Ruleset::Legacy`
+  остаётся инертным; PHN1+KIN1 family S и selector raw 1 сохранены.
