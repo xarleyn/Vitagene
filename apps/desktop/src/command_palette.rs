@@ -56,6 +56,7 @@ pub enum PaletteAction {
     OpenInterventions,
     OpenTimeline,
     OpenWorldBrowser,
+    OpenAiActivity,
     ToggleOnboarding,
     TogglePanel(PanelId),
     SetColorMode(CellColorMode),
@@ -330,6 +331,12 @@ pub fn build_palette_entries(
             PaletteAction::OpenWorldBrowser,
         ),
         (
+            "settings.ai_activity",
+            "palette.action.open_ai_activity",
+            Some("Ctrl+Shift+A"),
+            PaletteAction::OpenAiActivity,
+        ),
+        (
             "settings.toggle_onboarding",
             "palette.action.toggle_onboarding",
             Some("F1"),
@@ -467,6 +474,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.checkpoints" => &["palette.action.open_checkpoints"],
         "settings.interventions" => &["palette.action.open_interventions"],
         "settings.timeline" => &["palette.action.open_timeline"],
+        "settings.ai_activity" => &["palette.action.open_ai_activity"],
         "settings.toggle_onboarding" => &["palette.action.toggle_onboarding"],
         "settings.reset_layout" => &["palette.action.reset_layout"],
         "settings.reset_onboarding" => &["palette.action.reset_onboarding"],

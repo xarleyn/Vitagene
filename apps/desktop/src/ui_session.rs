@@ -10,6 +10,7 @@ use vitagene_protocol::CheckpointReason;
 use vitagene_render::CellColorMode;
 
 use crate::accessibility::FOCUS_RING;
+use crate::ai_activity::{ActivityKindFilter, AiActivityFocus, AiActivityTab, TickWindow};
 use crate::command_palette::CommandPaletteState;
 use crate::game_modes::{GameMode, ScenarioId, SessionIntent, WizardBlock, WorldWizard};
 use crate::i18n::Language;
@@ -432,6 +433,7 @@ pub enum Overlay {
     Interventions,
     Timeline,
     WorldBrowser,
+    AiActivity,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).
@@ -566,6 +568,13 @@ pub struct UiSession {
     /// UI-local Timeline overlay preferences (never sent to the world).
     pub timeline_tab: TimelineTab,
     pub timeline_value_mode: ValueMode,
+    /// UI-local AI Activity overlay preferences (never sent to the world).
+    pub ai_activity_tab: AiActivityTab,
+    pub ai_activity_focus: AiActivityFocus,
+    pub ai_activity_actor_filter: String,
+    pub ai_activity_kind_filter: ActivityKindFilter,
+    pub ai_activity_branch_scoped: bool,
+    pub ai_activity_tick_window: TickWindow,
 }
 
 impl Default for UiSession {
@@ -592,6 +601,12 @@ impl UiSession {
             checkpoint_pin: true,
             timeline_tab: TimelineTab::Analytics,
             timeline_value_mode: ValueMode::Raw,
+            ai_activity_tab: AiActivityTab::Activity,
+            ai_activity_focus: AiActivityFocus::Tabs,
+            ai_activity_actor_filter: String::new(),
+            ai_activity_kind_filter: ActivityKindFilter::All,
+            ai_activity_branch_scoped: true,
+            ai_activity_tick_window: TickWindow::All,
         }
     }
 
@@ -747,6 +762,27 @@ impl UiSession {
             "timeline_value_mode={}\n",
             self.timeline_value_mode.id()
         ));
+        out.push_str(&format!("ai_activity_tab={}\n", self.ai_activity_tab.id()));
+        out.push_str(&format!(
+            "ai_activity_focus={}\n",
+            self.ai_activity_focus.id()
+        ));
+        out.push_str(&format!(
+            "ai_activity_actor_filter={}\n",
+            crate::i18n::sanitize_display(&self.ai_activity_actor_filter)
+        ));
+        out.push_str(&format!(
+            "ai_activity_kind_filter={}\n",
+            self.ai_activity_kind_filter.id()
+        ));
+        out.push_str(&format!(
+            "ai_activity_branch_scoped={}\n",
+            self.ai_activity_branch_scoped
+        ));
+        out.push_str(&format!(
+            "ai_activity_tick_window={}\n",
+            self.ai_activity_tick_window.id()
+        ));
         out.push_str(&format!("onboarding_current={}\n", self.onboarding.current));
         out.push_str(&format!("onboarding_completed={completed}\n"));
         out.push_str(&format!(
@@ -837,6 +873,32 @@ impl UiSession {
                 "timeline_value_mode" => {
                     staged.timeline_value_mode = ValueMode::from_id(value)
                         .ok_or_else(|| format!("unknown timeline_value_mode: {value}"))?;
+                }
+                "ai_activity_tab" => {
+                    staged.ai_activity_tab = AiActivityTab::from_id(value)
+                        .ok_or_else(|| format!("unknown ai_activity_tab: {value}"))?;
+                }
+                "ai_activity_focus" => {
+                    staged.ai_activity_focus = AiActivityFocus::from_id(value)
+                        .ok_or_else(|| format!("unknown ai_activity_focus: {value}"))?;
+                }
+                "ai_activity_actor_filter" => {
+                    if value.chars().any(char::is_control) {
+                        return Err(format!("invalid ai_activity_actor_filter: {value}"));
+                    }
+                    staged.ai_activity_actor_filter = value.to_owned();
+                }
+                "ai_activity_kind_filter" => {
+                    staged.ai_activity_kind_filter = ActivityKindFilter::from_id(value)
+                        .ok_or_else(|| format!("unknown ai_activity_kind_filter: {value}"))?;
+                }
+                "ai_activity_branch_scoped" => {
+                    staged.ai_activity_branch_scoped =
+                        parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+                }
+                "ai_activity_tick_window" => {
+                    staged.ai_activity_tick_window = TickWindow::from_id(value)
+                        .ok_or_else(|| format!("unknown ai_activity_tick_window: {value}"))?;
                 }
                 "onboarding_current" => {
                     let index = value

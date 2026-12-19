@@ -32,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use vitagene_persistence::{
     CheckpointStatus, IdempotencyRecord, ImportCollisionPolicy, ImportHeadPolicy, PolicyGrantQuery,
-    ProvenanceFilter, ProvenanceRecordRow, QuotaAccount, StoredApproval, StoredPolicyGrant,
-    StoredProposal, WorldRepository, read_vgs_file,
+    ProvenanceFilter, ProvenanceRecordRow, QuotaAccount, QuotaLedgerEntry, ResearchArtifact,
+    ResearchJob, StoredApproval, StoredPolicyGrant, StoredProposal, WorldRepository, read_vgs_file,
 };
 use vitagene_protocol::sim::{
     BreakpointId, BreakpointSpecV1, ControlStateV1, DisassembleGenomeQueryV1, ForkCommandV1,
@@ -49,8 +49,8 @@ use vitagene_protocol::sim::{
 };
 use vitagene_protocol::sim_v2::{
     ActorId, ApprovalId, ApproveProposalV1, IdempotencyKey, InterventionProposalV1, ProposalId,
-    SimV2ErrorCode, SimV2ErrorV1, SimV2ExtensionCode, SimV2Reply, SimV2ReplyBodyV1, SimV2Request,
-    SimV2RequestPayloadV1, SkillRefV1,
+    ProvenanceKindV1, SimV2ErrorCode, SimV2ErrorV1, SimV2ExtensionCode, SimV2Reply,
+    SimV2ReplyBodyV1, SimV2Request, SimV2RequestPayloadV1, SkillRefV1,
 };
 use vitagene_protocol::sim_v2_queries::{
     AnalyticsViewV1, BranchesViewV1, GetAnalyticsQueryV1, GetBranchesQueryV1, GetLineageQueryV1,
@@ -262,6 +262,123 @@ pub enum V2AdminOp {
     GetIdempotency(IdempotencyKey),
     /// Read-only World Browser repository diagnostics (VIT-71).
     WorldDiagnostics(WorldDiagnosticsOp),
+    /// Read-only AI Activity/provenance sidecar queries (VIT-73).
+    AiActivity(AiActivityOp),
+}
+
+/// Read-only AI Activity / provenance sidecar operation (VIT-73).
+///
+/// Executed on the bridge worker against the repository handle already opened
+/// for diagnostics; every variant uses read-only catalog APIs and never
+/// mutates the world, manifests, `state_hash` or checkpoint catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiActivityOp {
+    /// Filtered, paginated immutable provenance rows (newest/oldest from
+    /// persistence order, `approval_id` and `kind` filtered before paging).
+    QueryProvenance(AiActivityProvenanceQuery),
+    /// Proposal metadata for the given world/branch.
+    ListProposals {
+        world_id: WorldId,
+        branch_id: BranchId,
+    },
+    /// Canonical stored proposal payload for trusted-UI diff review.
+    GetProposalPayload(ProposalId),
+    /// Stored approval metadata for known approval ids. Persistence has no
+    /// enumeration API, so callers supply ids from provenance/session; missing
+    /// ids are reported explicitly rather than invented.
+    GetApprovals { ids: Vec<ApprovalId> },
+    /// Policy/capability grants for a world/branch (all actors).
+    ListPolicyGrants {
+        world_id: WorldId,
+        branch_id: BranchId,
+        include_inactive: bool,
+    },
+    /// Research job/artifact metadata for known job ids (metadata only, never
+    /// artifact bytes). Persistence has no job enumeration API.
+    ResearchMetadata { job_ids: Vec<String> },
+    /// Quota account + append-only ledger entries for explicit (scope, unit)
+    /// pairs.
+    QuotaSnapshot { accounts: Vec<(String, String)> },
+}
+
+/// Maximum rows returned by one provenance page request.
+pub const AI_ACTIVITY_PROVENANCE_MAX_LIMIT: u32 = 200;
+/// Maximum approval ids resolved in one read-only call.
+pub const AI_ACTIVITY_APPROVAL_MAX_IDS: usize = 128;
+/// Maximum research job ids resolved in one read-only call.
+pub const AI_ACTIVITY_RESEARCH_MAX_IDS: usize = 64;
+/// Maximum quota accounts resolved in one read-only call.
+pub const AI_ACTIVITY_QUOTA_MAX_ACCOUNTS: usize = 32;
+
+/// Filter + paging request for read-only provenance rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AiActivityProvenanceQuery {
+    pub world_id: Option<WorldId>,
+    pub branch_id: Option<BranchId>,
+    pub tick_min: Option<u64>,
+    pub tick_max: Option<u64>,
+    pub proposal_id: Option<ProposalId>,
+    pub approval_id: Option<ApprovalId>,
+    pub actor_id: Option<String>,
+    pub kind: Option<ProvenanceKindV1>,
+    pub offset: u32,
+    pub limit: u32,
+}
+
+/// Paginated provenance page returned by [`AiActivityOp::QueryProvenance`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityProvenancePage {
+    pub rows: Vec<ProvenanceRecordRow>,
+    pub total_matched: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub has_more: bool,
+}
+
+/// Approval metadata lookup result (found rows plus ids not found).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityApprovals {
+    pub approvals: Vec<StoredApproval>,
+    pub missing: Vec<ApprovalId>,
+}
+
+/// Research job metadata plus its artifact metadata (hashes/sizes, no bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityResearchJob {
+    pub job: ResearchJob,
+    pub artifacts: Vec<ResearchArtifact>,
+}
+
+/// Research metadata lookup result (found jobs plus unknown ids).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityResearchMetadata {
+    pub jobs: Vec<AiActivityResearchJob>,
+    pub missing: Vec<String>,
+}
+
+/// Quota account current totals plus read-only ledger rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityQuotaAccount {
+    pub account: QuotaAccount,
+    pub ledger: Vec<QuotaLedgerEntry>,
+}
+
+/// Quota snapshot result for explicit account pairs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiActivityQuotaSnapshot {
+    pub accounts: Vec<AiActivityQuotaAccount>,
+}
+
+/// Typed result of a read-only AI Activity sidecar operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiActivityResult {
+    Provenance(AiActivityProvenancePage),
+    Proposals(Vec<StoredProposal>),
+    ProposalPayload(Box<InterventionProposalV1>),
+    Approvals(AiActivityApprovals),
+    PolicyGrants(Vec<StoredPolicyGrant>),
+    Research(AiActivityResearchMetadata),
+    Quota(AiActivityQuotaSnapshot),
 }
 
 /// Read-only repository diagnostics for the World Browser / Lineage Explorer
@@ -556,6 +673,8 @@ pub enum V2BridgeResult {
     WorldVerify(Box<WorldVerifyReport>),
     VgsImportPreview(Box<VgsImportPreview>),
     VgsExportPreview(Box<VgsExportPreview>),
+    /// AI Activity / provenance read-only sidecar query result (VIT-73).
+    AiActivity(Box<AiActivityResult>),
 }
 
 /// Correlated reply to a queued protocol-v2 request or admin operation.
@@ -1315,6 +1434,22 @@ impl SchedulerBackend {
         run_world_diagnostics(repo, &op)
     }
 
+    fn ai_activity(&mut self, op: AiActivityOp) -> Result<V2BridgeResult, V2BridgeError> {
+        let Some(repo) = self.diagnostics_repo.as_ref() else {
+            let detail = self
+                .checkpoint_support
+                .unavailable_reason()
+                .unwrap_or("repository diagnostics handle is unavailable")
+                .to_owned();
+            return Err(V2BridgeError::Sim(sim_error(
+                SimErrorCode::CheckpointUnavailable,
+                false,
+                detail,
+            )));
+        };
+        run_ai_activity(repo, op).map(|result| V2BridgeResult::AiActivity(Box::new(result)))
+    }
+
     fn checkpoint_unavailable_error(&self) -> Option<SimErrorV1> {
         match &self.checkpoint_support {
             CheckpointSupport::Available { .. } => None,
@@ -1794,6 +1929,7 @@ impl FrameSource for SchedulerBackend {
                 .map(|record| V2BridgeResult::Idempotency(record.map(Box::new)))
                 .map_err(V2BridgeError::Sim),
             V2AdminOp::WorldDiagnostics(op) => self.world_diagnostics(op),
+            V2AdminOp::AiActivity(op) => self.ai_activity(op),
         };
         self.drain_frame(emit);
         self.drain_events(emit);
@@ -2285,6 +2421,155 @@ fn run_world_diagnostics(
             output_path,
         } => preview_vgs_export(repo, checkpoint_ids, output_path)
             .map(|preview| V2BridgeResult::VgsExportPreview(Box::new(preview))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AI Activity read-only sidecar queries (VIT-73)
+// ---------------------------------------------------------------------------
+
+fn run_ai_activity(
+    repo: &WorldRepository,
+    op: AiActivityOp,
+) -> Result<AiActivityResult, V2BridgeError> {
+    let catalog = repo.catalog();
+    match op {
+        AiActivityOp::QueryProvenance(query) => {
+            if let (Some(min), Some(max)) = (query.tick_min, query.tick_max)
+                && min > max
+            {
+                return Err(V2BridgeError::Sim(sim_error(
+                    SimErrorCode::InvalidArgument,
+                    false,
+                    "provenance tick_min must not exceed tick_max",
+                )));
+            }
+            let filter = ProvenanceFilter {
+                world_id: query.world_id,
+                branch_id: query.branch_id,
+                tick_min: query.tick_min,
+                tick_max: query.tick_max,
+                proposal_id: query.proposal_id,
+                actor_id: query.actor_id.clone(),
+            };
+            let mut rows = catalog
+                .query_provenance(&filter)
+                .map_err(|error| persistence_bridge_error("query_provenance", error))?;
+            if let Some(approval_id) = query.approval_id {
+                rows.retain(|row| row.record.approval.approval_id == approval_id);
+            }
+            if let Some(kind) = query.kind {
+                rows.retain(|row| row.record.provenance_kind == kind);
+            }
+            let total_matched = rows.len();
+            let limit = query.limit.clamp(1, AI_ACTIVITY_PROVENANCE_MAX_LIMIT) as usize;
+            let offset = query.offset as usize;
+            let page: Vec<ProvenanceRecordRow> =
+                rows.into_iter().skip(offset).take(limit).collect();
+            let has_more = offset.saturating_add(page.len()) < total_matched;
+            Ok(AiActivityResult::Provenance(AiActivityProvenancePage {
+                rows: page,
+                total_matched,
+                offset,
+                limit,
+                has_more,
+            }))
+        }
+        AiActivityOp::ListProposals {
+            world_id,
+            branch_id,
+        } => catalog
+            .list_proposals(world_id, branch_id)
+            .map(AiActivityResult::Proposals)
+            .map_err(|error| persistence_bridge_error("list_proposals", error)),
+        AiActivityOp::GetProposalPayload(proposal_id) => catalog
+            .get_proposal_payload(proposal_id)
+            .map(|payload| AiActivityResult::ProposalPayload(Box::new(payload)))
+            .map_err(|error| persistence_bridge_error("get_proposal_payload", error)),
+        AiActivityOp::GetApprovals { ids } => {
+            let mut seen: Vec<ApprovalId> = Vec::new();
+            let mut approvals = Vec::new();
+            let mut missing = Vec::new();
+            for id in ids.into_iter().take(AI_ACTIVITY_APPROVAL_MAX_IDS) {
+                if seen.contains(&id) {
+                    continue;
+                }
+                seen.push(id);
+                match catalog.get_approval(id) {
+                    Ok(approval) => approvals.push(approval),
+                    Err(vitagene_persistence::PersistenceError::SidecarNotFound { .. }) => {
+                        missing.push(id);
+                    }
+                    Err(error) => return Err(persistence_bridge_error("get_approval", error)),
+                }
+            }
+            Ok(AiActivityResult::Approvals(AiActivityApprovals {
+                approvals,
+                missing,
+            }))
+        }
+        AiActivityOp::ListPolicyGrants {
+            world_id,
+            branch_id,
+            include_inactive,
+        } => {
+            let query = PolicyGrantQuery {
+                world_id: Some(world_id),
+                branch_id: Some(branch_id),
+                actor_id: None,
+                capability: None,
+                include_inactive,
+            };
+            catalog
+                .query_policy_grants(&query)
+                .map(AiActivityResult::PolicyGrants)
+                .map_err(|error| persistence_bridge_error("query_policy_grants", error))
+        }
+        AiActivityOp::ResearchMetadata { job_ids } => {
+            let mut seen: Vec<String> = Vec::new();
+            let mut jobs = Vec::new();
+            let mut missing = Vec::new();
+            for job_id in job_ids.into_iter().take(AI_ACTIVITY_RESEARCH_MAX_IDS) {
+                if seen.contains(&job_id) {
+                    continue;
+                }
+                seen.push(job_id.clone());
+                match catalog.get_research_job(&job_id) {
+                    Ok(job) => {
+                        let artifacts =
+                            catalog.list_research_artifacts(&job_id).map_err(|error| {
+                                persistence_bridge_error("list_research_artifacts", error)
+                            })?;
+                        jobs.push(AiActivityResearchJob { job, artifacts });
+                    }
+                    Err(vitagene_persistence::PersistenceError::SidecarNotFound { .. }) => {
+                        missing.push(job_id);
+                    }
+                    Err(error) => {
+                        return Err(persistence_bridge_error("get_research_job", error));
+                    }
+                }
+            }
+            Ok(AiActivityResult::Research(AiActivityResearchMetadata {
+                jobs,
+                missing,
+            }))
+        }
+        AiActivityOp::QuotaSnapshot { accounts } => {
+            let mut out = Vec::new();
+            for (scope, unit) in accounts.into_iter().take(AI_ACTIVITY_QUOTA_MAX_ACCOUNTS) {
+                let account = catalog
+                    .get_quota_account(&scope, &unit)
+                    .map_err(|error| persistence_bridge_error("get_quota_account", error))?;
+                let ledger = catalog
+                    .list_quota_ledger(&scope, &unit)
+                    .map_err(|error| persistence_bridge_error("list_quota_ledger", error))?;
+                out.push(AiActivityQuotaAccount { account, ledger });
+            }
+            Ok(AiActivityResult::Quota(AiActivityQuotaSnapshot {
+                accounts: out,
+            }))
+        }
     }
 }
 
@@ -4071,6 +4356,73 @@ impl SimBridge {
             checkpoint_ids,
             output_path: output_path.into(),
         })
+    }
+
+    fn send_ai_activity(&self, op: AiActivityOp) -> Result<u128, V2BridgeError> {
+        self.send_v2_admin(V2AdminOp::AiActivity(op))
+    }
+
+    /// Read-only filtered/paginated provenance query (VIT-73).
+    pub fn ai_activity_query_provenance(
+        &self,
+        query: AiActivityProvenanceQuery,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::QueryProvenance(query))
+    }
+
+    /// Read-only proposal metadata list for a world/branch.
+    pub fn ai_activity_list_proposals(
+        &self,
+        world_id: WorldId,
+        branch_id: BranchId,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::ListProposals {
+            world_id,
+            branch_id,
+        })
+    }
+
+    /// Read-only canonical proposal payload for trusted-UI diff review.
+    pub fn ai_activity_get_proposal_payload(
+        &self,
+        proposal_id: ProposalId,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::GetProposalPayload(proposal_id))
+    }
+
+    /// Read-only approval metadata lookup for known approval ids.
+    pub fn ai_activity_get_approvals(&self, ids: Vec<ApprovalId>) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::GetApprovals { ids })
+    }
+
+    /// Read-only policy/capability grant list for a world/branch.
+    pub fn ai_activity_list_policy_grants(
+        &self,
+        world_id: WorldId,
+        branch_id: BranchId,
+        include_inactive: bool,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::ListPolicyGrants {
+            world_id,
+            branch_id,
+            include_inactive,
+        })
+    }
+
+    /// Read-only research job/artifact metadata for known job ids.
+    pub fn ai_activity_research_metadata(
+        &self,
+        job_ids: Vec<String>,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::ResearchMetadata { job_ids })
+    }
+
+    /// Read-only quota accounts + ledger for explicit (scope, unit) pairs.
+    pub fn ai_activity_quota_snapshot(
+        &self,
+        accounts: Vec<(String, String)>,
+    ) -> Result<u128, V2BridgeError> {
+        self.send_ai_activity(AiActivityOp::QuotaSnapshot { accounts })
     }
 
     pub fn play(&self) -> Result<CommandOutcome, SimErrorV1> {

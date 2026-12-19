@@ -434,6 +434,11 @@ impl VitageneDesktop {
     }
 
     pub(super) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.ai_activity.is_pending(reply.request_id) {
+            self.ai_activity_on_reply(reply, now);
+            self.poll_requested = true;
+            return;
+        }
         if self.world_browser.is_pending_v2(reply.request_id) {
             self.world_browser
                 .on_v2_reply(reply.request_id, reply.result);
@@ -550,8 +555,10 @@ impl VitageneDesktop {
             InterventionOp::Approve => match result {
                 Ok(V2BridgeResult::Host(host_reply)) => match host_reply.body {
                     SimV2ReplyBodyV1::Result(SimV2ReplyResultV1::Approval(approval)) => {
+                        let approved_approval_id = approval.approval_id;
                         let approved = self.interventions.accept_approval(*approval);
                         if approved.is_ok() {
+                            self.ai_activity.track_approval_id(approved_approval_id);
                             let approval_id = self
                                 .interventions
                                 .approval
@@ -587,6 +594,11 @@ impl VitageneDesktop {
                         let accepted = self.interventions.accept_applied(*applied);
                         if accepted.is_ok() {
                             if let Some(applied) = self.interventions.applied.clone() {
+                                self.ai_activity.note_session_checkpoint(
+                                    applied.proposal_id,
+                                    applied.checkpoint_before,
+                                    applied.checkpoint_after,
+                                );
                                 self.refresh_after_intervention_applied(&applied);
                             }
                             if let Some(key) = self
