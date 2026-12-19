@@ -237,7 +237,7 @@ fn rate_limit_denies_before_gateway_and_recovers_after_window() {
     fixture.grant_read();
     let adapter = fixture
         .adapter_builder()
-        .with_rate_limit(1, Duration::from_millis(40))
+        .with_rate_limit(1, Duration::from_millis(500))
         .with_max_in_flight(2)
         .build();
     let first = call_ok(&adapter, "get_world_summary", Value::Null);
@@ -249,10 +249,10 @@ fn rate_limit_denies_before_gateway_and_recovers_after_window() {
     assert_eq!(denied["error"]["retryable"], true);
     assert_eq!(denied["error"]["scope"], "rate_limit");
     assert_eq!(denied["error"]["limit"], 1);
-    assert_eq!(denied["error"]["window_ms"], 40);
+    assert_eq!(denied["error"]["window_ms"], 500);
     assert_eq!(adapter.gateway().request_count(), calls_after_first);
 
-    std::thread::sleep(Duration::from_millis(80));
+    std::thread::sleep(Duration::from_millis(650));
     let after_window = call_ok(&adapter, "get_world_summary", Value::Null);
     assert_eq!(after_window["ok"], true);
 }
