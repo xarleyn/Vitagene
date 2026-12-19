@@ -274,6 +274,7 @@ impl DesktopRuntime {
             shared.selected_genome_slot = None;
             shared.frame = None;
             shared.camera_fitted = false;
+            shared.vfx.reset();
         }
         let intent = SessionIntent {
             mode: meta.mode,

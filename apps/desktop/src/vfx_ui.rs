@@ -1,0 +1,617 @@
+//! Desktop VFX player: delivers protocol VFX events into
+//! `vitagene_render::fx` and keeps the ghost-pose cache used for death effects
+//! (ADR-0025, docs/18 §3–6, VIT-164).
+//!
+//! This module is deliberately UI-local and GPUI-free: it only depends on
+//! protocol DTOs and the headless `vitagene_render::fx` timeline. The
+//! `WorldViewport` element paints the resulting [`FxFrameOutput`].
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
+
+use vitagene_protocol::sim::{
+    AttackKindV1, CellDamageEventV1, CellTransferEventV1, DamageKindV1, FrameCellV1,
+    SimEventPayloadV1, SimEventV1, SimFrameV1, TransmissionFireEventV1,
+};
+use vitagene_render::fixed_to_f32;
+use vitagene_render::frame::ViewFrame;
+use vitagene_render::fx::{
+    FxAttackEvent, FxAttackKind, FxClock, FxConfig, FxDamageEvent, FxDamageKind, FxDeathCause,
+    FxDeathEvent, FxEvent, FxEventId, FxEventKind, FxEventType, FxFrameOutput, FxIngestStatus,
+    FxLodTier, FxSceneSource, FxSignalEmitEvent, FxTimeline, FxTransferEvent,
+    FxTransmissionFireEvent, FxTransmissionImpulseEvent, FxTransmissionPlasticityEvent,
+    FxUnavailableEffect, FxUnavailableReason, FxUpdateOptions, FxWorldSize,
+};
+use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
+
+use crate::sim_bridge::VfxEventBatch;
+
+/// Maximum number of remembered unavailable records for the diagnostics log.
+const MAX_RECENT_UNAVAILABLE: usize = 64;
+/// Maximum number of remembered death causes (bounded so a long-lived world
+/// cannot grow the map without bound).
+const MAX_REMEMBERED_DEATHS: usize = 4096;
+/// Deterministic synthetic event sequence bit so synthetic ghosts never collide
+/// with simulator event sequences.
+const SYNTHETIC_SEQUENCE_BIT: u64 = 1 << 63;
+
+/// Last rendered cell pose used to draw a death ghost (world units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostPose {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+}
+
+impl GhostPose {
+    /// Extracts a finite, positive-radius pose from a committed frame cell.
+    pub fn from_frame_cell(cell: &FrameCellV1) -> Option<Self> {
+        let x = fixed_to_f32(cell.x_q16_16);
+        let y = fixed_to_f32(cell.y_q16_16);
+        let radius = fixed_to_f32(cell.radius_q16_16);
+        if x.is_finite() && y.is_finite() && radius.is_finite() && radius > 0.0 {
+            Some(Self { x, y, radius })
+        } else {
+            None
+        }
+    }
+}
+
+fn hash_id16(bytes: &[u8; 16]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn protocol_attack_kind(kind: AttackKindV1) -> FxAttackKind {
+    match kind {
+        AttackKindV1::Puncture => FxAttackKind::Puncture,
+        AttackKindV1::Digest => FxAttackKind::Digest,
+    }
+}
+
+fn protocol_damage_kind(kind: DamageKindV1) -> FxDamageKind {
+    match kind {
+        DamageKindV1::Contact => FxDamageKind::Contact,
+        DamageKindV1::Toxin => FxDamageKind::Toxin,
+        DamageKindV1::Photo => FxDamageKind::Photo,
+        DamageKindV1::Thermal => FxDamageKind::Thermal,
+        DamageKindV1::Other => FxDamageKind::Other,
+    }
+}
+
+/// Maps the protocol/career death `cause_code` (`1..=7`) to the render-owned
+/// death cause. Code `0` (unspecified) and unknown codes stay explicit unknown
+/// causes rather than being guessed into a real cause.
+pub fn protocol_death_cause(code: u16) -> FxDeathCause {
+    match code {
+        1 => FxDeathCause::MaintenanceUnpaid,
+        2 => FxDeathCause::MembraneRuptured,
+        3 => FxDeathCause::DamageLimitExceeded,
+        4 => FxDeathCause::BiomassCollapsed,
+        5 => FxDeathCause::Environmental,
+        6 => FxDeathCause::ToxinDamage,
+        7 => FxDeathCause::UserCommand,
+        other => FxDeathCause::Unknown(other),
+    }
+}
+
+/// Converts a protocol event into a render-owned FX event. Debugger/protocol
+/// events outside the VFX stream return `None`. `CellDied` is converted with
+/// `pose_available = false`; [`VfxPlayer::ingest_sim_event`] attaches the
+/// cached ghost pose when one exists.
+pub fn sim_event_to_fx(event: &SimEventV1) -> Option<FxEvent> {
+    let id = FxEventId {
+        world_id: hash_id16(event.world_id.as_bytes()),
+        world_epoch: event.world_epoch,
+        branch_id: hash_id16(event.branch_id.as_bytes()),
+        tick: event.tick,
+        sequence: event.sequence,
+    };
+    let kind = match &event.payload {
+        SimEventPayloadV1::CellAttack(attack) => FxEventKind::Attack(FxAttackEvent {
+            source_cell: attack.source_cell,
+            target_cell: attack.target_cell,
+            kind: protocol_attack_kind(attack.attack_kind),
+            damage_applied_raw: i64::from(attack.damage_applied_raw),
+            damage_mitigated_raw: i64::from(attack.damage_mitigated_raw),
+            energy_received_raw: i64::from(attack.energy_received_raw),
+            biomass_raw: i64::from(attack.biomass_raw),
+            membrane_raw: i64::from(attack.membrane_raw),
+            ruptured: attack.ruptured,
+        }),
+        SimEventPayloadV1::CellDamage(damage) => {
+            FxEventKind::Damage(damage_event_from_protocol(damage))
+        }
+        SimEventPayloadV1::CellDied(died) => FxEventKind::Death(FxDeathEvent::without_pose(
+            died.cell_id,
+            protocol_death_cause(died.cause_code),
+        )),
+        SimEventPayloadV1::CellTransfer(transfer) => {
+            FxEventKind::Transfer(transfer_event_from_protocol(transfer))
+        }
+        SimEventPayloadV1::TransmissionImpulse(impulse) => {
+            FxEventKind::TransmissionImpulse(FxTransmissionImpulseEvent::new(
+                impulse.source_cell,
+                impulse.target_cell,
+                impulse.bond_id,
+                impulse.due_tick,
+                impulse.amplitude_raw,
+            ))
+        }
+        SimEventPayloadV1::TransmissionFire(fire) => {
+            FxEventKind::TransmissionFire(fire_event_from_protocol(fire))
+        }
+        SimEventPayloadV1::TransmissionPlasticity(plasticity) => {
+            FxEventKind::TransmissionPlasticity(FxTransmissionPlasticityEvent::new(
+                plasticity.cell_id,
+                plasticity.bond_id,
+                i64::from(plasticity.old_weight_raw),
+                i64::from(plasticity.new_weight_raw),
+                plasticity.strengthened,
+                plasticity.energy_spent_raw,
+            ))
+        }
+        SimEventPayloadV1::SignalEmit(signal) => FxEventKind::SignalEmit(FxSignalEmitEvent::new(
+            signal.cell_id,
+            signal.channel,
+            i64::from(signal.strength_raw),
+        )),
+        _ => return None,
+    };
+    Some(FxEvent::new(id, kind))
+}
+
+fn damage_event_from_protocol(damage: &CellDamageEventV1) -> FxDamageEvent {
+    FxDamageEvent {
+        target_cell: damage.target_cell,
+        kind: protocol_damage_kind(damage.damage_kind),
+        requested_raw: i64::from(damage.requested_raw),
+        envelope_mitigated_raw: i64::from(damage.envelope_mitigated_raw),
+        pigment_mitigated_raw: i64::from(damage.pigment_mitigated_raw),
+        reinforcement_mitigated_raw: i64::from(damage.reinforcement_mitigated_raw),
+        applied_raw: i64::from(damage.applied_raw),
+    }
+}
+
+fn transfer_event_from_protocol(transfer: &CellTransferEventV1) -> FxTransferEvent {
+    FxTransferEvent::new(
+        transfer.source_cell,
+        transfer.target_cell,
+        transfer.bond_id,
+        transfer.substance,
+        transfer.amount_raw,
+    )
+}
+
+fn fire_event_from_protocol(fire: &TransmissionFireEventV1) -> FxTransmissionFireEvent {
+    FxTransmissionFireEvent::new(
+        fire.cell_id,
+        fire.bond_id,
+        i64::from(fire.potential_before_raw),
+        i64::from(fire.threshold_raw),
+        i64::from(fire.potential_after_raw),
+    )
+}
+
+/// Returns true for protocol events that belong to the ephemeral VFX stream.
+pub fn is_vfx_event(event: &SimEventV1) -> bool {
+    matches!(
+        event.payload,
+        SimEventPayloadV1::CellAttack(_)
+            | SimEventPayloadV1::CellDamage(_)
+            | SimEventPayloadV1::CellTransfer(_)
+            | SimEventPayloadV1::TransmissionImpulse(_)
+            | SimEventPayloadV1::TransmissionFire(_)
+            | SimEventPayloadV1::TransmissionPlasticity(_)
+            | SimEventPayloadV1::SignalEmit(_)
+            | SimEventPayloadV1::CellDied(_)
+    )
+}
+
+/// Desktop VFX runtime state: protocol event conversion, timeline, clock,
+/// last-frame ghost cache and last rendered output.
+pub struct VfxPlayer {
+    timeline: FxTimeline,
+    config: FxConfig,
+    reduced_motion: bool,
+    world_size: Option<FxWorldSize>,
+    paused: bool,
+    tick: u64,
+    started_at: Option<Instant>,
+    /// Latest committed frame cells (for death ghost pose lookups).
+    current_cells: HashMap<u64, FrameCellV1>,
+    /// Previous committed frame cells retained for one frame so a cell that
+    /// disappeared with the latest frame still has its last rendered pose.
+    previous_cells: HashMap<u64, FrameCellV1>,
+    frame_observed: bool,
+    selection_cell: Option<u64>,
+    selection_pose: Option<GhostPose>,
+    /// Cause memory for cells whose `CellDied` event was already ingested.
+    deaths_seen: HashMap<u64, FxDeathCause>,
+    /// One synthetic persistent ghost marker for a selected cell that vanished
+    /// from committed frames without an observed `CellDied` event.
+    synthetic_ghost: Option<(u64, FxEventId)>,
+    synthetic_counter: u64,
+    last_reset_generation: u64,
+    stream_context: Option<(u64, u64, u64)>,
+    output: Option<FxFrameOutput>,
+    recent_unavailable: VecDeque<FxUnavailableEffect>,
+}
+
+impl Default for VfxPlayer {
+    fn default() -> Self {
+        Self::new(FxConfig::default())
+    }
+}
+
+impl VfxPlayer {
+    pub fn new(config: FxConfig) -> Self {
+        let reduced_motion = config.reduced_motion;
+        let world = DESKTOP_LIVING_WORLD_CELLS as f32;
+        Self {
+            timeline: FxTimeline::new(config.clone()),
+            config,
+            reduced_motion,
+            world_size: Some(FxWorldSize::new(world, world)),
+            paused: false,
+            tick: 0,
+            started_at: None,
+            current_cells: HashMap::new(),
+            previous_cells: HashMap::new(),
+            frame_observed: false,
+            selection_cell: None,
+            selection_pose: None,
+            deaths_seen: HashMap::new(),
+            synthetic_ghost: None,
+            synthetic_counter: 0,
+            last_reset_generation: 0,
+            stream_context: None,
+            output: None,
+            recent_unavailable: VecDeque::new(),
+        }
+    }
+
+    /// Overrides the toroidal world dimensions used for shortest contact
+    /// vectors (tests/synthetic scenes may disable wrap with `None`).
+    pub fn set_world_size(&mut self, world_size: Option<FxWorldSize>) {
+        self.world_size = world_size;
+    }
+
+    pub fn world_size(&self) -> Option<FxWorldSize> {
+        self.world_size
+    }
+
+    /// Updates reduced-motion mode; active effects stay tracked and switch to
+    /// static descriptors.
+    pub fn set_reduced_motion(&mut self, reduced_motion: bool) {
+        if self.reduced_motion != reduced_motion {
+            self.reduced_motion = reduced_motion;
+            self.timeline.set_reduced_motion(reduced_motion);
+        }
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    /// Sets playback state used by [`Self::clock_at`].
+    pub fn set_playback(&mut self, paused: bool, tick: u64) {
+        self.paused = paused;
+        self.tick = tick;
+    }
+
+    /// Raw UI clock for an animation frame. Paused intervals are removed by
+    /// the underlying timeline, so the raw timestamp may keep advancing.
+    pub fn clock_at(&mut self, now: Instant) -> FxClock {
+        let started = *self.started_at.get_or_insert(now);
+        let now_ms =
+            u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX);
+        FxClock {
+            now_ms,
+            tick: self.tick,
+            paused: self.paused,
+        }
+    }
+
+    /// Records the selected cell and its last captured pose (used for the
+    /// persistent selected-death ghost marker and missing-pose fallback).
+    pub fn set_selection(&mut self, cell_id: Option<u64>, pose: Option<GhostPose>) {
+        self.selection_cell = cell_id;
+        self.selection_pose = pose;
+    }
+
+    pub fn selected_cell(&self) -> Option<u64> {
+        self.selection_cell
+    }
+
+    /// Observes a committed frame for the death ghost pose cache.
+    pub fn observe_frame(&mut self, frame: &SimFrameV1) {
+        self.stream_context = Some((
+            hash_id16(frame.world_id.as_bytes()),
+            frame.world_epoch,
+            hash_id16(frame.branch_id.as_bytes()),
+        ));
+        self.observe_cells(&frame.cells);
+    }
+
+    /// Observes the cells of a committed frame (test/helper seam).
+    pub fn observe_cells(&mut self, cells: &[FrameCellV1]) {
+        self.previous_cells = std::mem::take(&mut self.current_cells);
+        self.current_cells.clear();
+        for cell in cells {
+            self.current_cells.insert(cell.cell_id, *cell);
+        }
+        self.frame_observed = true;
+    }
+
+    fn ghost_pose_for(&self, cell_id: u64) -> Option<GhostPose> {
+        if let Some(cell) = self.current_cells.get(&cell_id) {
+            return GhostPose::from_frame_cell(cell);
+        }
+        if let Some(cell) = self.previous_cells.get(&cell_id) {
+            return GhostPose::from_frame_cell(cell);
+        }
+        if self.selection_cell == Some(cell_id) {
+            return self.selection_pose;
+        }
+        None
+    }
+
+    fn push_unavailable(
+        &mut self,
+        event_id: FxEventId,
+        event_type: FxEventType,
+        reason: FxUnavailableReason,
+    ) {
+        if self.recent_unavailable.len() >= MAX_RECENT_UNAVAILABLE {
+            self.recent_unavailable.pop_front();
+        }
+        self.recent_unavailable.push_back(FxUnavailableEffect {
+            event_id,
+            event_type,
+            reason,
+        });
+    }
+
+    fn remember_death(&mut self, cell_id: u64, cause: FxDeathCause) {
+        if self.deaths_seen.len() >= MAX_REMEMBERED_DEATHS {
+            self.deaths_seen.clear();
+        }
+        self.deaths_seen.insert(cell_id, cause);
+    }
+
+    /// Ingests one protocol event after attaching cached death ghost pose data.
+    pub fn ingest_sim_event(&mut self, event: &SimEventV1) -> Option<FxIngestStatus> {
+        let mut fx = sim_event_to_fx(event)?;
+        self.stream_context = Some((fx.id.world_id, fx.id.world_epoch, fx.id.branch_id));
+        if let FxEventKind::Death(death) = &mut fx.kind {
+            let cell_id = death.cell_id;
+            let cause = death.cause;
+            if let Some(pose) = self.ghost_pose_for(cell_id) {
+                // Rebuild with the cached last-rendered pose; never invent a
+                // pose when the cell was never observed. Selection is applied
+                // at `update` time via `FxUpdateOptions::selected_cell`.
+                let mut rebuilt =
+                    FxDeathEvent::with_pose(cell_id, cause, pose.x, pose.y, pose.radius);
+                rebuilt.genome = death.genome;
+                rebuilt.color = death.color;
+                *death = rebuilt;
+            }
+            self.remember_death(cell_id, cause);
+        }
+        let id = fx.id;
+        let event_type = fx.kind.event_type();
+        let status = self.timeline.ingest(fx);
+        if let FxIngestStatus::Rejected(reason) = status {
+            self.push_unavailable(id, event_type, reason);
+        }
+        Some(status)
+    }
+
+    /// Ingests protocol events at an explicit timeline clock.
+    pub fn ingest_events_at(&mut self, clock: FxClock, events: &[SimEventV1]) {
+        self.timeline.set_clock(clock);
+        for event in events {
+            let _ = self.ingest_sim_event(event);
+        }
+    }
+
+    /// Handles a drained bridge batch, honouring reset generations and loss
+    /// counters before ingesting post-break events.
+    pub fn ingest_batch(&mut self, batch: VfxEventBatch, clock: FxClock) {
+        if batch.reset_generation != self.last_reset_generation {
+            self.last_reset_generation = batch.reset_generation;
+            self.clear_active();
+        }
+        if batch.lost_events > 0 {
+            self.clear_active();
+        }
+        self.ingest_events_at(clock, &batch.events);
+    }
+
+    /// Clears active effects after a frame gap/loss while retaining identity
+    /// deduplication so repeated old event ids are still ignored.
+    pub fn clear_active(&mut self) {
+        self.timeline.clear_active();
+        self.synthetic_ghost = None;
+        self.output = None;
+    }
+
+    /// Full reset for restore/fork/epoch changes and new worlds: clears active
+    /// effects, dedup memory, ghost pose caches and remembered death causes.
+    pub fn reset(&mut self) {
+        self.timeline.reset();
+        self.timeline.set_reduced_motion(self.reduced_motion);
+        self.current_cells.clear();
+        self.previous_cells.clear();
+        self.frame_observed = false;
+        self.selection_cell = None;
+        self.selection_pose = None;
+        self.deaths_seen.clear();
+        self.synthetic_ghost = None;
+        self.synthetic_counter = 0;
+        self.stream_context = None;
+        self.output = None;
+        self.recent_unavailable.clear();
+        self.started_at = None;
+        self.paused = false;
+        self.tick = 0;
+    }
+
+    fn ensure_selected_ghost(&mut self, clock: FxClock, selected_cell: Option<u64>) {
+        if self
+            .synthetic_ghost
+            .as_ref()
+            .is_some_and(|(cell_id, _)| Some(*cell_id) != selected_cell)
+        {
+            self.synthetic_ghost = None;
+        }
+        let Some(cell_id) = selected_cell else {
+            return;
+        };
+        if !self.frame_observed || self.current_cells.contains_key(&cell_id) {
+            return;
+        }
+        if self.deaths_seen.contains_key(&cell_id) {
+            return;
+        }
+        if self
+            .synthetic_ghost
+            .as_ref()
+            .is_some_and(|(id, _)| *id == cell_id)
+        {
+            return;
+        }
+        let Some(pose) = self.ghost_pose_for(cell_id) else {
+            return;
+        };
+        let cause = FxDeathCause::Unknown(0);
+        let sequence = SYNTHETIC_SEQUENCE_BIT | self.synthetic_counter;
+        self.synthetic_counter = self.synthetic_counter.wrapping_add(1);
+        let (world_id, world_epoch, branch_id) = self.stream_context.unwrap_or((0, 0, 0));
+        let id = FxEventId {
+            world_id,
+            world_epoch,
+            branch_id,
+            tick: clock.tick,
+            sequence,
+        };
+        let death = FxDeathEvent::with_pose(cell_id, cause, pose.x, pose.y, pose.radius);
+        self.timeline.set_clock(clock);
+        let status = self
+            .timeline
+            .ingest(FxEvent::new(id, FxEventKind::Death(death)));
+        if matches!(status, FxIngestStatus::Accepted | FxIngestStatus::Coalesced) {
+            self.synthetic_ghost = Some((cell_id, id));
+        }
+    }
+
+    /// Advances the timeline and builds descriptors using the explicit update
+    /// options (tests/headless callers may set viewport/LOD overrides).
+    pub fn update_scene_with_options<S: FxSceneSource + ?Sized>(
+        &mut self,
+        clock: FxClock,
+        scene: &S,
+        options: FxUpdateOptions,
+    ) -> &FxFrameOutput {
+        self.tick = clock.tick;
+        self.paused = clock.paused;
+        // The synthetic marker only needs to exist once per selected dead
+        // cell; ingest before the timeline update so it is visible this frame.
+        self.timeline.set_clock(clock);
+        self.ensure_selected_ghost(clock, options.selected_cell);
+        let output = self.timeline.update(clock, scene, options);
+        for unavailable in &output.unavailable {
+            if !self.recent_unavailable.iter().any(|existing| {
+                existing.event_id == unavailable.event_id && existing.reason == unavailable.reason
+            }) {
+                self.push_unavailable(
+                    unavailable.event_id,
+                    unavailable.event_type,
+                    unavailable.reason,
+                );
+            }
+        }
+        self.output = Some(output);
+        self.output.as_ref().expect("output just stored")
+    }
+
+    /// Advances the timeline with world-size/selection defaults derived from
+    /// this player.
+    pub fn update_scene<S: FxSceneSource + ?Sized>(
+        &mut self,
+        clock: FxClock,
+        scene: &S,
+        selected_cell: Option<u64>,
+    ) -> &FxFrameOutput {
+        let options = FxUpdateOptions {
+            world_size: self.world_size,
+            viewport: None,
+            selected_cell,
+            lod_override: None,
+        };
+        self.update_scene_with_options(clock, scene, options)
+    }
+
+    /// Advances using the wall-clock UI frame instant and a built `ViewFrame`.
+    pub fn update_frame(
+        &mut self,
+        now: Instant,
+        frame: &ViewFrame,
+        selected_cell: Option<u64>,
+    ) -> &FxFrameOutput {
+        let clock = self.clock_at(now);
+        let all_far =
+            frame.lod_counts.near == 0 && frame.lod_counts.mid == 0 && frame.lod_counts.far > 0;
+        let options = FxUpdateOptions {
+            world_size: self.world_size,
+            viewport: None,
+            selected_cell,
+            lod_override: all_far.then_some(FxLodTier::Far),
+        };
+        self.update_scene_with_options(clock, frame, options)
+    }
+
+    pub fn output(&self) -> Option<&FxFrameOutput> {
+        self.output.as_ref()
+    }
+
+    pub fn timeline(&self) -> &FxTimeline {
+        &self.timeline
+    }
+
+    pub fn timeline_mut(&mut self) -> &mut FxTimeline {
+        &mut self.timeline
+    }
+
+    pub fn config(&self) -> &FxConfig {
+        &self.config
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.timeline.active_count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.timeline.is_empty()
+    }
+
+    pub fn last_reset_generation(&self) -> u64 {
+        self.last_reset_generation
+    }
+
+    /// Bounded log of events rejected/unavailable (for example a death with no
+    /// last-frame pose: logged, never burst-rendered).
+    pub fn recent_unavailable(&self) -> Vec<FxUnavailableEffect> {
+        self.recent_unavailable.iter().copied().collect()
+    }
+
+    /// Exposes cached last-frame pose for tests/diagnostics.
+    pub fn cached_ghost_pose(&self, cell_id: u64) -> Option<GhostPose> {
+        self.ghost_pose_for(cell_id)
+    }
+}

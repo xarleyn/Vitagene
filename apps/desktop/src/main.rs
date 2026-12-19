@@ -131,6 +131,11 @@ mod ui_session;
 #[cfg(test)]
 #[path = "../tests/unit/ui_session_tests.rs"]
 mod ui_session_tests;
+#[cfg(test)]
+#[path = "../tests/unit/vfx_tests.rs"]
+mod vfx_tests;
+#[allow(dead_code)]
+mod vfx_ui;
 mod world_browser;
 #[cfg(test)]
 #[path = "../tests/unit/world_browser_tests.rs"]

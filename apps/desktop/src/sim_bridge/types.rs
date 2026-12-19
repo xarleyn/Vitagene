@@ -185,6 +185,19 @@ pub struct FrameDelivery {
     pub gap: Option<FrameGapEventV1>,
 }
 
+/// Bounded batch of ephemeral VFX observation events drained by the UI.
+///
+/// `lost_events` counts events dropped since the previous drain because the
+/// queue overflowed; `reset_generation` increments whenever the bridge clears
+/// the stream (frame gap, restore/fork, epoch context change) so the UI can
+/// reset active effects instead of stitching across a break.
+#[derive(Debug, Clone, Default)]
+pub struct VfxEventBatch {
+    pub events: Vec<SimEventV1>,
+    pub lost_events: u64,
+    pub reset_generation: u64,
+}
+
 /// Correlated reply to a queued read-only protocol query.
 #[derive(Debug, Clone)]
 pub struct QueryReply {

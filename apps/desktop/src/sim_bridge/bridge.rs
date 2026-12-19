@@ -266,6 +266,35 @@ impl SimBridge {
         lock(&self.shared).debug_events.drain(..).collect()
     }
 
+    /// Drains the bounded VFX/observable event stream since the previous call
+    /// together with loss and reset counters (ADR-0025).
+    pub fn take_vfx_events(&self) -> VfxEventBatch {
+        lock(&self.shared).take_vfx_events()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_event_for_test(&self, event: SimEventV1) {
+        lock(&self.shared).record_event(event);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_gap_for_test(&self, last_frame_id: u64, next_available_frame_id: u64) {
+        let subscription_id = lock(&self.shared)
+            .subscription
+            .map(|subscription| subscription.subscription_id)
+            .unwrap_or(SubscriptionId(0));
+        lock(&self.shared).record_source_gap(FrameGapEventV1 {
+            subscription_id,
+            last_frame_id,
+            next_available_frame_id,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_world_for_test(&self, tick: u64, revision: u64) {
+        lock(&self.shared).reset_for_world_activation(tick, revision, SimState::Paused);
+    }
+
     /// Current worker/core state projection.
     pub fn status(&self) -> BridgeStatus {
         lock(&self.shared).status()

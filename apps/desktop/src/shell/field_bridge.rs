@@ -36,6 +36,7 @@ impl DesktopRuntime {
                         now,
                     );
                     self.frames.snap_for_resync();
+                    self.reset_vfx_active();
                 }
                 BridgeNotice::StaleFrame {
                     reason, frame_id, ..
@@ -49,6 +50,7 @@ impl DesktopRuntime {
                         now,
                     );
                     self.frames.snap_for_resync();
+                    self.reset_vfx_active();
                 }
                 BridgeNotice::InvalidFrame { frame_id, detail } => {
                     self.set_gap_banner(
@@ -56,6 +58,7 @@ impl DesktopRuntime {
                         now,
                     );
                     self.frames.snap_for_resync();
+                    self.reset_vfx_active();
                 }
                 BridgeNotice::Resync { reason, count } => {
                     self.set_gap_banner(
@@ -63,6 +66,7 @@ impl DesktopRuntime {
                         now,
                     );
                     self.frames.snap_for_resync();
+                    self.reset_vfx_active();
                 }
                 BridgeNotice::CommandError(_) | BridgeNotice::SourceError(_) => {
                     // Surfaced through `status.last_error` and the state chip.
@@ -77,6 +81,7 @@ impl DesktopRuntime {
         } else {
             false
         };
+        self.drain_vfx_events(now);
         self.drain_query_results(now);
         self.checkpoints_drive(now);
         self.timeline_drive();
@@ -321,11 +326,16 @@ impl DesktopRuntime {
             self.field_layers.reset_context();
             self.frames.set_field_layers(Vec::new());
             self.phenotype_ui.reset_table();
+            self.reset_vfx_context();
         }
         let has_gap = gap.is_some();
+        if has_gap {
+            self.reset_vfx_active();
+        }
         self.frames
             .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
         self.apply_phenotype_table_to_frames();
+        let reduced_motion = self.ui.visual.reduced_motion;
         // Keep a live selection bound to the current committed frame so the
         // selection ring and inspector follow the cell smoothly instead of
         // flipping between the click-time snapshot and the live frame every
@@ -344,6 +354,19 @@ impl DesktopRuntime {
                 selection.frame_id = frame.frame_id;
                 selection.frame_state = frame.summary.state;
             }
+            let (selected_cell, selected_pose) =
+                shared.selection.as_ref().map_or((None, None), |selection| {
+                    (
+                        Some(selection.cell_id()),
+                        crate::vfx_ui::GhostPose::from_frame_cell(&selection.cell),
+                    )
+                });
+            shared.vfx.set_reduced_motion(reduced_motion);
+            shared.vfx.set_selection(selected_cell, selected_pose);
+            shared
+                .vfx
+                .set_playback(frame.summary.state != SimState::Running, frame.tick);
+            shared.vfx.observe_frame(frame.as_ref());
         }
         self.refresh_minimap_density(&frame);
         self.apply_follow_to_frame(&frame, now);
@@ -373,6 +396,7 @@ impl DesktopRuntime {
         self.leaderboard_drive(cx);
         let running = self.bridge.status().state == SimState::Running;
         self.frames.advance(now, running);
+        self.update_vfx_frame(now);
 
         if let Some(previous) = self.last_animation_at {
             let dt_ms = now.saturating_duration_since(previous).as_secs_f32() * 1000.0;
@@ -421,6 +445,75 @@ impl DesktopRuntime {
             self.log_perf();
         }
         cx.notify();
+    }
+
+    /// Clears transient VFX after a frame gap/resync while keeping the
+    /// timeline's event-id deduplication memory.
+    pub(crate) fn reset_vfx_active(&mut self) {
+        self.shared.borrow_mut().vfx.clear_active();
+    }
+
+    /// Full VFX reset on restore/fork/epoch/world context changes.
+    pub(crate) fn reset_vfx_context(&mut self) {
+        self.shared.borrow_mut().vfx.reset();
+    }
+
+    fn vfx_selection_snapshot(&self) -> (Option<u64>, Option<crate::vfx_ui::GhostPose>) {
+        let shared = self.shared.borrow();
+        shared.selection.as_ref().map_or((None, None), |selection| {
+            (
+                Some(selection.cell_id()),
+                crate::vfx_ui::GhostPose::from_frame_cell(&selection.cell),
+            )
+        })
+    }
+
+    /// Drains the bridge VFX event queue into the render timeline. Reset
+    /// generations and loss counts clear active effects first so effects are
+    /// never stitched across a break.
+    pub(crate) fn drain_vfx_events(&mut self, now: Instant) {
+        let status = self.bridge.status();
+        let paused = status.state != SimState::Running;
+        let tick = self
+            .frames
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.tick)
+            .unwrap_or(status.tick);
+        let reduced_motion = self.ui.visual.reduced_motion;
+        let (selected_cell, selected_pose) = self.vfx_selection_snapshot();
+        let batch = self.bridge.take_vfx_events();
+        let mut shared = self.shared.borrow_mut();
+        shared.vfx.set_reduced_motion(reduced_motion);
+        shared.vfx.set_playback(paused, tick);
+        shared.vfx.set_selection(selected_cell, selected_pose);
+        let clock = shared.vfx.clock_at(now);
+        shared.vfx.ingest_batch(batch, clock);
+    }
+
+    /// Advances the VFX timeline in `on_animation_frame` using the last
+    /// prepared `ViewFrame` (the next prepaint re-projects against the current
+    /// camera).
+    pub(crate) fn update_vfx_frame(&mut self, now: Instant) {
+        let frame = self.shared.borrow().frame.clone();
+        let Some(frame) = frame else {
+            return;
+        };
+        let status = self.bridge.status();
+        let paused = status.state != SimState::Running;
+        let tick = self
+            .frames
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.tick)
+            .unwrap_or(status.tick);
+        let reduced_motion = self.ui.visual.reduced_motion;
+        let (selected_cell, selected_pose) = self.vfx_selection_snapshot();
+        let mut shared = self.shared.borrow_mut();
+        shared.vfx.set_reduced_motion(reduced_motion);
+        shared.vfx.set_playback(paused, tick);
+        shared.vfx.set_selection(selected_cell, selected_pose);
+        let _ = shared.vfx.update_frame(now, frame.as_ref(), selected_cell);
     }
 
     pub(crate) fn log_perf(&self) {

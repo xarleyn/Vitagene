@@ -2364,6 +2364,12 @@ impl FxTimeline {
         &self.config
     }
 
+    /// Updates reduced-motion mode while keeping active effects and identity
+    /// deduplication intact (used by the desktop settings toggle).
+    pub fn set_reduced_motion(&mut self, reduced_motion: bool) {
+        self.config.reduced_motion = reduced_motion;
+    }
+
     pub fn counters(&self) -> FxTimelineCounters {
         self.counters
     }

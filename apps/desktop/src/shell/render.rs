@@ -10,6 +10,11 @@ impl Render for DesktopRuntime {
         self.sync_a11y_overlay_focus(window, cx);
         self.bind_main_window(window, cx);
         self.publish_runtime_global(cx);
+        let reduced_motion = self.ui.visual.reduced_motion;
+        self.shared
+            .borrow_mut()
+            .vfx
+            .set_reduced_motion(reduced_motion);
         self.maybe_restore_detached_editor(cx);
         self.sync_lab_editor(cx);
         self.apply_lab_pending_focus(window, cx);

@@ -1,6 +1,25 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Capacity of the UI VFX event queue. Matches the protocol event batch limit
+/// (`SIM_MAX_EVENT_BATCH`) and is independent of the small 256-entry debugger
+/// event ring.
+pub(crate) const MAX_VFX_EVENTS: usize = 1024;
+
+fn is_vfx_observable_event(event: &SimEventV1) -> bool {
+    matches!(
+        event.payload,
+        SimEventPayloadV1::CellAttack(_)
+            | SimEventPayloadV1::CellDamage(_)
+            | SimEventPayloadV1::CellTransfer(_)
+            | SimEventPayloadV1::TransmissionImpulse(_)
+            | SimEventPayloadV1::TransmissionFire(_)
+            | SimEventPayloadV1::TransmissionPlasticity(_)
+            | SimEventPayloadV1::SignalEmit(_)
+            | SimEventPayloadV1::CellDied(_)
+    )
+}
+
 pub(super) struct BridgeShared {
     pub(super) source_label: &'static str,
     pub(super) checkpoint_support: CheckpointSupport,
@@ -33,6 +52,12 @@ pub(super) struct BridgeShared {
     pub(super) checkpoint_results: VecDeque<CheckpointReply>,
     pub(super) v2_results: VecDeque<V2Reply>,
     pub(super) debug_events: VecDeque<SimEventV1>,
+    /// Separate bounded VFX/observable event stream (ADR-0025). Independent
+    /// from `debug_events` so debugger traffic cannot evict visual events.
+    pub(super) vfx_events: VecDeque<SimEventV1>,
+    pub(super) vfx_lost_total: u64,
+    pub(super) vfx_lost_reported: u64,
+    pub(super) vfx_reset_generation: u64,
     pub(super) worker_stopped: bool,
 }
 
@@ -68,6 +93,10 @@ impl BridgeShared {
             checkpoint_results: VecDeque::new(),
             v2_results: VecDeque::new(),
             debug_events: VecDeque::new(),
+            vfx_events: VecDeque::new(),
+            vfx_lost_total: 0,
+            vfx_lost_reported: 0,
+            vfx_reset_generation: 0,
             worker_stopped: false,
         }
     }
@@ -139,6 +168,7 @@ impl BridgeShared {
         self.state = state;
         self.pending = PendingFlags::default();
         self.subscription = None;
+        self.reset_vfx_stream();
         self.clear_last_error_nonfatal();
     }
 
@@ -147,7 +177,32 @@ impl BridgeShared {
         if self.debug_events.len() >= MAX_DEBUG_EVENTS {
             self.debug_events.pop_front();
         }
+        if is_vfx_observable_event(&event) {
+            if self.vfx_events.len() >= MAX_VFX_EVENTS {
+                self.vfx_events.pop_front();
+                self.vfx_lost_total = self.vfx_lost_total.saturating_add(1);
+            }
+            self.vfx_events.push_back(event.clone());
+        }
         self.debug_events.push_back(event);
+    }
+
+    /// Clears pending VFX events and bumps the reset generation so the UI
+    /// drops active effects instead of stitching across a gap.
+    pub(super) fn reset_vfx_stream(&mut self) {
+        self.vfx_events.clear();
+        self.vfx_reset_generation = self.vfx_reset_generation.wrapping_add(1);
+    }
+
+    pub(super) fn take_vfx_events(&mut self) -> VfxEventBatch {
+        let events = self.vfx_events.drain(..).collect();
+        let lost_events = self.vfx_lost_total.saturating_sub(self.vfx_lost_reported);
+        self.vfx_lost_reported = self.vfx_lost_total;
+        VfxEventBatch {
+            events,
+            lost_events,
+            reset_generation: self.vfx_reset_generation,
+        }
     }
 
     pub(super) fn status(&self) -> BridgeStatus {
@@ -566,6 +621,7 @@ impl BridgeShared {
             return;
         }
         self.frame_gap_count += 1;
+        self.reset_vfx_stream();
         self.push_notice(BridgeNotice::FrameGap(gap));
     }
 
@@ -666,6 +722,14 @@ impl BridgeShared {
             }
         }
 
+        let context_changed = self.context.is_some_and(|active| {
+            active.world_id != frame.world_id
+                || active.branch_id != frame.branch_id
+                || active.world_epoch != frame.world_epoch
+        });
+        if context_changed {
+            self.reset_vfx_stream();
+        }
         self.context = Some(FrameContext::from_frame(&frame));
         self.last_frame_id = Some(frame_id);
         self.tick = tick;
@@ -740,6 +804,7 @@ impl BridgeShared {
         self.frames_delivered += 1;
         if gap.is_some() {
             self.frame_gap_count += 1;
+            self.reset_vfx_stream();
         }
         Some(FrameDelivery { frame, gap })
     }

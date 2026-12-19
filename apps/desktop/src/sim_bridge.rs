@@ -41,11 +41,11 @@ use vitagene_protocol::sim::{
     GetCheckpointQueryV1, GetCheckpointsQueryV1, GetGenomeQueryV1, GetJobQueryV1, GetTraceQueryV1,
     JobId, KeyframeResultV1, PageRequestV1, RemoveBreakpointCommandV1, RequestKeyframeCommandV1,
     RestoreCommandV1, SIM_DEFAULT_FRAME_RATE_HZ, SIM_MAX_FRAME_RATE_HZ, SaveCommandV1,
-    SetBreakpointCommandV1, SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1, SimEventV1,
-    SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SimState,
-    SimStatus, SnapshotRefV1, SpeedResultV1, StepCommandV1, StepResultV1, StepStopReasonV1,
-    SubscribeFramesCommandV1, SubscribeTraceCommandV1, SubscriptionId, TraceFilterV1,
-    UnsubscribeTraceCommandV1,
+    SetBreakpointCommandV1, SetSpeedCommandV1, SimCommandV1, SimErrorCode, SimErrorV1,
+    SimEventPayloadV1, SimEventV1, SimFrameV1, SimQueryV1, SimReplyBodyV1, SimReplyResultV1,
+    SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1, SpeedResultV1, StepCommandV1,
+    StepResultV1, StepStopReasonV1, SubscribeFramesCommandV1, SubscribeTraceCommandV1,
+    SubscriptionId, TraceFilterV1, UnsubscribeTraceCommandV1,
 };
 use vitagene_protocol::sim_v2::{
     ActorId, ApprovalId, ApproveProposalV1, IdempotencyKey, InterventionProposalV1, ProposalId,
@@ -118,6 +118,8 @@ pub(crate) use scheduler_backend::default_repository_dir;
 #[allow(unused_imports)]
 use scheduler_backend::*;
 #[allow(unused_imports)]
+pub(crate) use shared::MAX_VFX_EVENTS;
+#[allow(unused_imports)]
 use shared::*;
 #[allow(unused_imports)]
 pub(crate) use types::BridgeConfig;
@@ -143,6 +145,8 @@ pub(crate) use types::QueryReply;
 pub(crate) use types::SourceOutput;
 #[allow(unused_imports)]
 pub(crate) use types::StaleReason;
+#[allow(unused_imports)]
+pub(crate) use types::VfxEventBatch;
 #[allow(unused_imports)]
 use types::*;
 #[allow(unused_imports)]

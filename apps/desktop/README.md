@@ -156,6 +156,42 @@ Full-кадры с протокольным конвертом, явно пом�
 cells/visible/bonds, LOD Near/Mid/Far и CPU-время вьюпорта. В консоль каждые
 90 кадров пишется строка `[vitagene-desktop] simbridge ...` с метриками.
 
+## Событийные VFX клеток (VIT-164, ADR-0025, docs/18)
+
+- **Доставка событий.** `SimBridge` держит отдельную ограниченную очередь
+  наблюдательных VFX-событий (`MAX_VFX_EVENTS = 1024`) независимо от
+  debugger-кольца на 256 событий. `SourceOutput::Event` / `Record_event`
+  кладёт в неё `CellAttack`/`CellDamage`/`CellDied`/`CellTransfer` и
+  `Transmission*`/`SignalEmit`; переполнение отбрасывает старые события с
+  точным `lost_events`-счётчиком. UI забирает батч через
+  `SimBridge::take_vfx_events()` (`VfxEventBatch { events, lost_events,
+  reset_generation }`). `FrameGap`, потери, `Restore`/`Fork` и смена
+  epoch/branch очищают очередь и увеличивают `reset_generation`; `SimBridge`
+  также сбрасывает её при обнаружении gap в `take_latest`.
+- **`VfxPlayer` (`src/vfx_ui.rs`).** Конвертирует `SimEventV1` в
+  `vitagene_render::fx::FxEvent` (attack PUNCTURE/DIGEST, damage
+  Contact/Toxin/Photo/Thermal/Other, death с 1-based `cause_code` → 
+  `FxDeathCause`; transfer/transmission/signal уже конвертируются, painter для
+  них — VIT-165), ведёт `FxTimeline`/`FxClock`, дедупликацию по `FxEventId`,
+  коалесценцию и кэш последних `FrameCellV1` (текущий + предыдущий кадр) для
+  ghost-позы смерти. Нет позы — `CellDied` попадает в `Unavailable`/лог без
+  burst. `reduced_motion`, `paused`/tick и `selected_cell` передаются в
+  `FxUpdateOptions`; при паузе прогресс замораживается, `reduced_motion` даёт
+  статичные дескрипторы. Сброс на gap/потерях — с сохранением dedup-памяти,
+  полный reset на restore/fork/epoch/новом мире.
+- **Отрисовка (`world_viewport.rs`).** Слой VFX рисуется после клеток (и
+  fallback-колец `visual_flags`) до selection/hover: клинья PUNCTURE/DIGEST,
+  ударные кольца/насечки, обратные пакеты `B/M/F` DIGEST, двухслойный урон
+  (внешняя mitigated-дуга + внутренняя applied-дуга/лучи/капли/волна/крест),
+  осколки/сжатие/крест/`×` четырёх групп смерти, ghost-силуэт и подписи
+  `DEAD / NOT IN CURRENT FRAME` + причина. Toroidal wrap контакта учитывается
+  через `FxWorldSize` (256×256 для живого desktop-мира); LOD берётся из
+  `ViewFrame`/`FxLodTier` (Far отсекает transient-эффекты), бюджет и early
+  cull — в `FxTimeline`. Ghost выбранной умершей клетки остаётся статичным
+  dashed-кольцом + `×` до смены selection и не участвует в picking/follow
+  (`ViewFrame`/`picking` не меняются). Активные событийные эффекты подавляют
+  дублирующие статичные кольца `STRIKE`/`DAMAGED` только для своих клеток.
+
 ## Тесты и проверка
 
 Тесты используют `gpui` feature `test-support` (`TestApp`/`TestAppWindow`,
@@ -186,10 +222,12 @@ offscreen без реального окна/GPU) и детерминирова�
 Команды (Rust закреплён в `rust-toolchain.toml` — 1.100.1):
 
 ```sh
-cargo fmt -p vitagene-desktop -- --check
-cargo check -p vitagene-desktop
+cargo fmt -p vitagene-desktop -p vitagene-render -- --check
+cargo check -p vitagene-desktop -p vitagene-render
 cargo test -p vitagene-desktop
-cargo clippy -p vitagene-desktop --all-targets -- -D warnings
+cargo test -p vitagene-desktop vfx_tests
+cargo test -p vitagene-render
+cargo clippy -p vitagene-desktop -p vitagene-render --all-targets -- -D warnings
 cargo run -p vitagene-desktop
 ```
 

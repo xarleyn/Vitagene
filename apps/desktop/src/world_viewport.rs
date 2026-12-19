@@ -34,12 +34,17 @@ use std::time::Instant;
 
 use gpui::Image;
 use gpui::{
-    App, Bounds, ContentMask, Corners, Element, ElementId, GlobalElementId, ImageFormat,
-    InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Refineable as _, RenderImage, Rgba,
-    Style, StyleRefinement, Styled, Window, fill, point, px, rgb, size,
+    App, Bounds, ContentMask, Corners, Element, ElementId, Font, FontStyle, FontWeight,
+    GlobalElementId, ImageFormat, InspectorElementId, LayoutId, PathBuilder, Pixels, Point,
+    Refineable as _, RenderImage, Rgba, ShapedLine, SharedString, Style, StyleRefinement, Styled,
+    TextAlign, TextRun, Window, fill, point, px, rgb, size,
 };
 use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
 use vitagene_protocol::{BranchId, WorldId};
+use vitagene_render::fx::{
+    FxArc, FxAttackDescriptor, FxCross, FxDamageDescriptor, FxDeathDescriptor, FxDescriptor,
+    FxFrameOutput, FxLodTier, FxPacket, FxRing, FxSegment, FxShard, FxSubstanceShape, FxWedge,
+};
 use vitagene_render::{
     Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, FieldRange,
     GLOW_PALETTE, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS,
@@ -48,6 +53,7 @@ use vitagene_render::{
 };
 
 use crate::demo_world::INITIAL_VIEW_BOUNDS;
+use crate::vfx_ui::{GhostPose, VfxPlayer};
 
 /// Pixels of the viewport element converted to `f32`.
 #[inline]
@@ -180,6 +186,9 @@ pub struct SharedViewport {
     /// (VIT-120), used to map pointer clicks to world coordinates.
     pub minimap_bounds: Bounds<Pixels>,
     pub has_minimap_bounds: bool,
+    /// Event-driven cell VFX player/timeline (ADR-0025, VIT-164). Ghost
+    /// markers live only here and never enter picking/follow or `ViewFrame`.
+    pub vfx: VfxPlayer,
 }
 
 impl SharedViewport {
@@ -212,6 +221,7 @@ impl SharedViewport {
                 size: size(px(0.0), px(0.0)),
             },
             has_minimap_bounds: false,
+            vfx: VfxPlayer::default(),
         }
     }
 
@@ -266,12 +276,21 @@ impl Default for SharedViewport {
     }
 }
 
+/// Prepared VFX glyph/label line (shaped in prepaint, painted in paint).
+struct PreparedFxText {
+    x: f32,
+    y: f32,
+    line_height: f32,
+    line: ShapedLine,
+}
+
 /// State captured during `prepaint` and consumed by `paint`.
 pub struct ViewportPrepaint {
     frame: Rc<ViewFrame>,
     atlas: Option<Arc<RenderImage>>,
     started: Instant,
     build_ms: f32,
+    fx_text: Vec<PreparedFxText>,
 }
 
 /// Custom GPUI element painting one [`ViewFrame`] built from the SimBridge
@@ -465,10 +484,22 @@ impl Element for WorldViewport {
             }
         }
 
-        let atlas = {
+        let (atlas, fx_text) = {
             let mut shared = self.shared.borrow_mut();
+            let (selection_cell, selection_pose) =
+                shared.selection.as_ref().map_or((None, None), |selection| {
+                    (
+                        Some(selection.cell_id()),
+                        GhostPose::from_frame_cell(&selection.cell),
+                    )
+                });
+            shared.vfx.set_selection(selection_cell, selection_pose);
+            let output = shared
+                .vfx
+                .update_frame(Instant::now(), frame.as_ref(), selection_cell);
+            let fx_text = prepare_fx_text(window, Some(output));
             shared.frame = Some(Rc::clone(&frame));
-            shared.atlas.clone()
+            (shared.atlas.clone(), fx_text)
         };
 
         let build_ms = started.elapsed().as_secs_f32() * 1000.0;
@@ -477,6 +508,7 @@ impl Element for WorldViewport {
             atlas,
             started: Instant::now(),
             build_ms,
+            fx_text,
         }
     }
 
@@ -488,10 +520,10 @@ impl Element for WorldViewport {
         _request_layout: &mut Self::RequestLayoutState,
         prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
+        let shared = self.shared.borrow();
         let (color_mode, selection, hover, field_images, palette_overrides, ecology) = {
-            let shared = self.shared.borrow();
             let mut overrides = HashMap::new();
             if shared.color_mode == CellColorMode::GenomeHash
                 && let Some((cell_id, slot)) = shared.selected_genome_slot
@@ -511,6 +543,8 @@ impl Element for WorldViewport {
         let frame = Rc::clone(&prepaint.frame);
         let atlas = prepaint.atlas.clone();
         let palette = self.palette;
+        let fx_output = shared.vfx.output();
+        let fx_text = prepaint.fx_text.as_slice();
 
         let self_timings = window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_scene(
@@ -529,8 +563,12 @@ impl Element for WorldViewport {
                 ecology
                     .as_ref()
                     .map_or(&[], |overlay| overlay.marks.as_slice()),
+                fx_output,
+                fx_text,
+                cx,
             )
         });
+        drop(shared);
 
         let elapsed_ms = prepaint.build_ms + prepaint.started.elapsed().as_secs_f32() * 1000.0;
         let mut shared = self.shared.borrow_mut();
@@ -558,6 +596,9 @@ fn paint_scene(
     field_images: &HashMap<(u16, u16), CachedFieldImage>,
     palette_overrides: &HashMap<u64, u8>,
     marks: &[(u64, u16)],
+    fx_output: Option<&FxFrameOutput>,
+    fx_text: &[PreparedFxText],
+    cx: &mut App,
 ) -> [f32; 3] {
     // Deep microscope background.
     window.paint_quad(fill(bounds, rgb(0x03070D)));
@@ -586,15 +627,20 @@ fn paint_scene(
     );
     for &(id, flags) in marks {
         let Some(cell) = frame.cell(id) else { continue };
-        if flags & FrameCellV1::STRIKE != 0 {
+        // Event-driven VFX replace the static flag rings for the same cell
+        // while active; the static flags remain the fallback when the event
+        // stream has no matching effect (e.g. stream unavailable).
+        let busy = fx_output.is_some_and(|output| fx_has_cell_effect(output, id));
+        if !busy && flags & FrameCellV1::STRIKE != 0 {
             paint_ring(window, bounds, cell, 3.5, 1.8, palette[3].alpha(0.96));
         } else if flags & FrameCellV1::NEWBORN != 0 {
             paint_ring(window, bounds, cell, 2.5, 1.2, palette[2].alpha(0.85));
         }
-        if flags & FrameCellV1::DAMAGED != 0 && cell.tier != LodTier::Far {
+        if !busy && flags & FrameCellV1::DAMAGED != 0 && cell.tier != LodTier::Far {
             paint_ring(window, bounds, cell, -0.7, 1.2, palette[7].alpha(0.92));
         }
     }
+    paint_fx_layer(window, bounds, fx_output, fx_text, cx);
     let cells_ms = cells_started.elapsed().as_secs_f32() * 1000.0;
 
     if let Some(hover_id) = hover
@@ -1007,5 +1053,647 @@ fn paint_ring(
     builder.close();
     if let Ok(path) = builder.build() {
         window.paint_path(path, color);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Event-driven cell VFX painter (ADR-0025 / docs/18 / VIT-164)
+// ---------------------------------------------------------------------------
+
+/// True when a cell has an active event-driven attack/damage effect. Static
+/// `visual_flags` rings are suppressed only for those cells so fallback markers
+/// do not double-draw over the event effect.
+pub(crate) fn fx_has_cell_effect(output: &FxFrameOutput, cell_id: u64) -> bool {
+    output
+        .instances
+        .iter()
+        .any(|instance| match &instance.descriptor {
+            FxDescriptor::Attack(attack) => {
+                attack.source.cell_id == cell_id || attack.target.cell_id == cell_id
+            }
+            FxDescriptor::Damage(damage) => damage.target.cell_id == cell_id,
+            _ => false,
+        })
+}
+
+fn fx_rgba(color: Rgb8, alpha: f32) -> Rgba {
+    let alpha = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    rgb(color.to_rgb_hex()).alpha(alpha)
+}
+
+fn fx_visible(alpha: f32) -> bool {
+    alpha.is_finite() && alpha > 0.004
+}
+
+fn shape_fx_text(window: &Window, text: &str, font_size: f32, color: Rgba) -> Option<ShapedLine> {
+    let text = text.trim();
+    if text.is_empty() || !font_size.is_finite() {
+        return None;
+    }
+    let font_size = font_size.clamp(6.0, 40.0);
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            family: ".SystemUIFont".into(),
+            weight: FontWeight::NORMAL,
+            style: FontStyle::Normal,
+            ..Default::default()
+        },
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    Some(window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(font_size),
+        &[run],
+        None,
+    ))
+}
+
+fn push_fx_text(
+    texts: &mut Vec<PreparedFxText>,
+    window: &Window,
+    text: &str,
+    position: Vec2,
+    size_px: f32,
+    color: Rgba,
+) {
+    if !position.is_finite() || !fx_visible(color.a) {
+        return;
+    }
+    let size = size_px.clamp(6.0, 40.0);
+    if let Some(line) = shape_fx_text(window, text, size, color) {
+        texts.push(PreparedFxText {
+            x: position.x,
+            y: position.y,
+            line_height: size * 1.25,
+            line,
+        });
+    }
+}
+
+fn prepare_fx_text(window: &Window, output: Option<&FxFrameOutput>) -> Vec<PreparedFxText> {
+    let Some(output) = output else {
+        return Vec::new();
+    };
+    let mut texts = Vec::new();
+    for instance in &output.instances {
+        match &instance.descriptor {
+            FxDescriptor::Attack(attack) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                let glyph_pos = Vec2::new(
+                    attack.target.screen.x,
+                    attack.target.screen.y - attack.target.radius_px - 10.0,
+                );
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    glyph_pos,
+                    14.0,
+                    fx_rgba(instance.color, instance.alpha),
+                );
+                if instance.lod == FxLodTier::Near {
+                    let label_pos = Vec2::new(
+                        attack.target.screen.x,
+                        attack.target.screen.y - attack.target.radius_px - 24.0,
+                    );
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        instance.label,
+                        label_pos,
+                        10.0,
+                        fx_rgba(instance.color, instance.alpha * 0.9),
+                    );
+                }
+                for packet in &attack.packets {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        packet.glyph,
+                        packet.position,
+                        9.0,
+                        fx_rgba(packet.color, packet.alpha),
+                    );
+                }
+            }
+            FxDescriptor::Damage(damage) => {
+                if instance.lod == FxLodTier::Far {
+                    continue;
+                }
+                push_fx_text(
+                    &mut texts,
+                    window,
+                    instance.glyph,
+                    damage.target.screen,
+                    12.0,
+                    fx_rgba(instance.color, instance.alpha),
+                );
+            }
+            FxDescriptor::Death(death) => {
+                for glyph in &death.glyphs {
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        glyph.glyph,
+                        glyph.position,
+                        glyph.size_px,
+                        fx_rgba(glyph.color, glyph.alpha),
+                    );
+                }
+                if let Some(label) = death.marker_label {
+                    let alpha = death.ring.alpha.max(0.9);
+                    let position = Vec2::new(
+                        death.ghost.center_screen.x,
+                        death.ghost.center_screen.y + death.ghost.radius_px + 12.0,
+                    );
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        label,
+                        position,
+                        10.0,
+                        fx_rgba(death.ring.color, alpha),
+                    );
+                    let cause_position = Vec2::new(position.x, position.y + 14.0);
+                    push_fx_text(
+                        &mut texts,
+                        window,
+                        death.cause.label(),
+                        cause_position,
+                        9.0,
+                        fx_rgba(death.ring.color, alpha * 0.85),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    texts
+}
+
+fn paint_fx_layer(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    output: Option<&FxFrameOutput>,
+    texts: &[PreparedFxText],
+    cx: &mut App,
+) {
+    let Some(output) = output else {
+        return;
+    };
+    let origin_x = px_f32(bounds.origin.x);
+    let origin_y = px_f32(bounds.origin.y);
+    for instance in &output.instances {
+        match &instance.descriptor {
+            FxDescriptor::Attack(attack) => paint_fx_attack(window, origin_x, origin_y, attack),
+            FxDescriptor::Damage(damage) => paint_fx_damage(window, origin_x, origin_y, damage),
+            FxDescriptor::Death(death) => paint_fx_death(window, origin_x, origin_y, death),
+            _ => {}
+        }
+    }
+    for text in texts {
+        let x = origin_x + text.x - text.line.width().as_f32() * 0.5;
+        let y = origin_y + text.y - text.line_height * 0.5;
+        let _ = text.line.paint(
+            point(px(x), px(y)),
+            px(text.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+}
+
+fn paint_fx_ring(window: &mut Window, ox: f32, oy: f32, ring: &FxRing) {
+    if !fx_visible(ring.alpha) || !ring.radius_px.is_finite() || ring.radius_px <= 0.0 {
+        return;
+    }
+    let cx = ox + ring.center.x;
+    let cy = oy + ring.center.y;
+    let radius = ring.radius_px.max(0.5);
+    let mut builder = PathBuilder::stroke(px(ring.stroke_px.max(0.75)));
+    if ring.dashed {
+        let dashes = 12usize;
+        let span = std::f32::consts::TAU / dashes as f32;
+        let dash = span * 0.58;
+        for index in 0..dashes {
+            let start = index as f32 * span;
+            let steps = 4usize;
+            for step in 0..=steps {
+                let angle = start + dash * step as f32 / steps as f32;
+                let vertex = point(px(cx + angle.cos() * radius), px(cy + angle.sin() * radius));
+                if step == 0 {
+                    builder.move_to(vertex);
+                } else {
+                    builder.line_to(vertex);
+                }
+            }
+        }
+    } else {
+        let segments = 32usize;
+        for index in 0..=segments {
+            let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+            let vertex = point(px(cx + angle.cos() * radius), px(cy + angle.sin() * radius));
+            if index == 0 {
+                builder.move_to(vertex);
+            } else {
+                builder.line_to(vertex);
+            }
+        }
+        builder.close();
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, fx_rgba(ring.color, ring.alpha));
+    }
+}
+
+fn paint_fx_arc(window: &mut Window, ox: f32, oy: f32, arc: &FxArc) {
+    if !fx_visible(arc.alpha)
+        || !arc.radius_px.is_finite()
+        || arc.radius_px <= 0.0
+        || !arc.sweep_rad.is_finite()
+        || !arc.progress.is_finite()
+    {
+        return;
+    }
+    let sweep = arc.sweep_rad * arc.progress.clamp(0.0, 1.0);
+    if sweep.abs() < 0.01 {
+        return;
+    }
+    let cx = ox + arc.center.x;
+    let cy = oy + arc.center.y;
+    let radius = arc.radius_px.max(0.5);
+    let color = fx_rgba(arc.color, arc.alpha);
+    let mut builder = PathBuilder::stroke(px(arc.width_px.max(0.75)));
+    let mut push_subarc = |start: f32, end: f32| {
+        let steps = ((end - start).abs() * 8.0).ceil().clamp(4.0, 64.0) as usize;
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            let angle = start + (end - start) * t;
+            let vertex = point(px(cx + angle.cos() * radius), px(cy + angle.sin() * radius));
+            if step == 0 {
+                builder.move_to(vertex);
+            } else {
+                builder.line_to(vertex);
+            }
+        }
+    };
+    if arc.dashed {
+        let span = 0.24_f32;
+        let dash = 0.15_f32;
+        let mut offset = 0.0_f32;
+        while offset < sweep {
+            let end = (offset + dash).min(sweep);
+            push_subarc(arc.start_angle_rad + offset, arc.start_angle_rad + end);
+            offset += span;
+        }
+    } else {
+        push_subarc(arc.start_angle_rad, arc.start_angle_rad + sweep);
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_fx_segment(window: &mut Window, ox: f32, oy: f32, segment: &FxSegment) {
+    if !fx_visible(segment.alpha) || !segment.a.is_finite() || !segment.b.is_finite() {
+        return;
+    }
+    let mut builder = PathBuilder::stroke(px(segment.width_px.max(0.75)));
+    builder.move_to(point(px(ox + segment.a.x), px(oy + segment.a.y)));
+    builder.line_to(point(px(ox + segment.b.x), px(oy + segment.b.y)));
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, fx_rgba(segment.color, segment.alpha));
+    }
+}
+
+fn paint_fx_cross(window: &mut Window, ox: f32, oy: f32, cross: &FxCross) {
+    if !fx_visible(cross.alpha)
+        || !cross.center.is_finite()
+        || !cross.size_px.is_finite()
+        || cross.size_px <= 0.0
+        || !cross.rotation_rad.is_finite()
+    {
+        return;
+    }
+    let cx = ox + cross.center.x;
+    let cy = oy + cross.center.y;
+    let size = cross.size_px.max(1.5);
+    let (sin, cos) = cross.rotation_rad.sin_cos();
+    let mut builder = PathBuilder::stroke(px(cross.width_px.max(0.75)));
+    for (dx, dy) in [(cos, sin), (-sin, cos)] {
+        builder.move_to(point(px(cx - dx * size), px(cy - dy * size)));
+        builder.line_to(point(px(cx + dx * size), px(cy + dy * size)));
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, fx_rgba(cross.color, cross.alpha));
+    }
+}
+
+fn paint_fx_wedge(window: &mut Window, ox: f32, oy: f32, wedge: &FxWedge) {
+    if !fx_visible(wedge.alpha)
+        || !wedge.base_a.is_finite()
+        || !wedge.base_b.is_finite()
+        || !wedge.tip.is_finite()
+    {
+        return;
+    }
+    let a = Vec2::new(ox + wedge.base_a.x, oy + wedge.base_a.y);
+    let b = Vec2::new(ox + wedge.base_b.x, oy + wedge.base_b.y);
+    let tip = Vec2::new(ox + wedge.tip.x, oy + wedge.tip.y);
+    let color = fx_rgba(wedge.color, wedge.alpha);
+    let mut fill_builder = PathBuilder::fill();
+    fill_builder.move_to(point(px(a.x), px(a.y)));
+    fill_builder.line_to(point(px(b.x), px(b.y)));
+    fill_builder.line_to(point(px(tip.x), px(tip.y)));
+    fill_builder.close();
+    if let Ok(path) = fill_builder.build() {
+        window.paint_path(path, color);
+    }
+    if wedge.double_contour {
+        let centroid = Vec2::new((a.x + b.x + tip.x) / 3.0, (a.y + b.y + tip.y) / 3.0);
+        let inner = |point: Vec2| -> Vec2 {
+            Vec2::new(
+                point.x + (centroid.x - point.x) * 0.32,
+                point.y + (centroid.y - point.y) * 0.32,
+            )
+        };
+        let ia = inner(a);
+        let ib = inner(b);
+        let itip = inner(tip);
+        let mut outline = PathBuilder::stroke(px(1.1));
+        outline.move_to(point(px(ia.x), px(ia.y)));
+        outline.line_to(point(px(ib.x), px(ib.y)));
+        outline.line_to(point(px(itip.x), px(itip.y)));
+        outline.close();
+        if let Ok(path) = outline.build() {
+            window.paint_path(path, color);
+        }
+    }
+}
+
+fn paint_fx_shard(window: &mut Window, ox: f32, oy: f32, shard: &FxShard) {
+    if !fx_visible(shard.alpha)
+        || !shard.origin.is_finite()
+        || !shard.direction.is_finite()
+        || !shard.length_px.is_finite()
+        || !shard.width_px.is_finite()
+        || !shard.distance_px.is_finite()
+        || shard.length_px <= 0.0
+    {
+        return;
+    }
+    let start = Vec2::new(
+        ox + shard.origin.x + shard.direction.x * shard.distance_px,
+        oy + shard.origin.y + shard.direction.y * shard.distance_px,
+    );
+    let end = Vec2::new(
+        start.x + shard.direction.x * shard.length_px,
+        start.y + shard.direction.y * shard.length_px,
+    );
+    let perp = Vec2::new(-shard.direction.y, shard.direction.x);
+    let half = shard.width_px.max(0.75) * 0.5;
+    let mid = Vec2::new(
+        start.x + shard.direction.x * shard.length_px * 0.3,
+        start.y + shard.direction.y * shard.length_px * 0.3,
+    );
+    let mut builder = PathBuilder::fill();
+    builder.move_to(point(px(start.x), px(start.y)));
+    builder.line_to(point(px(mid.x + perp.x * half), px(mid.y + perp.y * half)));
+    builder.line_to(point(px(end.x), px(end.y)));
+    builder.line_to(point(px(mid.x - perp.x * half), px(mid.y - perp.y * half)));
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, fx_rgba(shard.color, shard.alpha));
+    }
+}
+
+fn paint_fx_packet(window: &mut Window, ox: f32, oy: f32, packet: &FxPacket) {
+    if !fx_visible(packet.alpha)
+        || !packet.position.is_finite()
+        || !packet.size_px.is_finite()
+        || packet.size_px <= 0.0
+    {
+        return;
+    }
+    let cx = ox + packet.position.x;
+    let cy = oy + packet.position.y;
+    let size = packet.size_px.max(1.5);
+    let color = fx_rgba(packet.color, packet.alpha);
+    match packet.shape {
+        FxSubstanceShape::Diamond => {
+            let mut builder = PathBuilder::fill();
+            builder.move_to(point(px(cx), px(cy - size * 0.7)));
+            builder.line_to(point(px(cx + size * 0.55), px(cy)));
+            builder.line_to(point(px(cx), px(cy + size * 0.7)));
+            builder.line_to(point(px(cx - size * 0.55), px(cy)));
+            builder.close();
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        }
+        FxSubstanceShape::Square => {
+            let half = size * 0.55;
+            let mut builder = PathBuilder::fill();
+            builder.move_to(point(px(cx - half), px(cy - half)));
+            builder.line_to(point(px(cx + half), px(cy - half)));
+            builder.line_to(point(px(cx + half), px(cy + half)));
+            builder.line_to(point(px(cx - half), px(cy + half)));
+            builder.close();
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        }
+        FxSubstanceShape::Granule => {
+            paint_fx_circle_fill(window, cx, cy, size * 0.34, color);
+        }
+        FxSubstanceShape::Zigzag => {
+            let (sin, cos) = packet.direction.y.atan2(packet.direction.x).sin_cos();
+            let perp = Vec2::new(-sin, cos);
+            let mut builder = PathBuilder::stroke(px(1.4));
+            for index in 0..5 {
+                let t = index as f32 / 4.0 - 0.5;
+                let side = if index % 2 == 0 { -0.5 } else { 0.5 };
+                let x = cx + cos * t * size * 1.6 + perp.x * side * size * 0.5;
+                let y = cy + sin * t * size * 1.6 + perp.y * side * size * 0.5;
+                let vertex = point(px(x), px(y));
+                if index == 0 {
+                    builder.move_to(vertex);
+                } else {
+                    builder.line_to(vertex);
+                }
+            }
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        }
+        FxSubstanceShape::Arc => {
+            paint_fx_ring(
+                window,
+                0.0,
+                0.0,
+                &FxRing {
+                    center: Vec2::new(cx, cy),
+                    radius_px: size * 0.55,
+                    stroke_px: 1.4,
+                    progress: 1.0,
+                    alpha: packet.alpha,
+                    dashed: false,
+                    color: packet.color,
+                },
+            );
+        }
+        FxSubstanceShape::Cross => {
+            paint_fx_cross(
+                window,
+                0.0,
+                0.0,
+                &FxCross {
+                    center: Vec2::new(cx, cy),
+                    size_px: size * 0.55,
+                    rotation_rad: 0.0,
+                    width_px: 1.4,
+                    alpha: packet.alpha,
+                    color: packet.color,
+                },
+            );
+        }
+    }
+}
+
+fn paint_fx_circle_fill(window: &mut Window, cx: f32, cy: f32, radius: f32, color: Rgba) {
+    if !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let mut builder = PathBuilder::fill();
+    let segments = 16usize;
+    for index in 0..segments {
+        let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+        let vertex = point(px(cx + angle.cos() * radius), px(cy + angle.sin() * radius));
+        if index == 0 {
+            builder.move_to(vertex);
+        } else {
+            builder.line_to(vertex);
+        }
+    }
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_fx_circle_stroke(
+    window: &mut Window,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    width: f32,
+    color: Rgba,
+) {
+    if !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let mut builder = PathBuilder::stroke(px(width.max(0.75)));
+    let segments = 24usize;
+    for index in 0..=segments {
+        let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+        let vertex = point(px(cx + angle.cos() * radius), px(cy + angle.sin() * radius));
+        if index == 0 {
+            builder.move_to(vertex);
+        } else {
+            builder.line_to(vertex);
+        }
+    }
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_fx_attack(window: &mut Window, ox: f32, oy: f32, attack: &FxAttackDescriptor) {
+    if let Some(arc) = &attack.mitigated_arc {
+        paint_fx_arc(window, ox, oy, arc);
+    }
+    if let Some(wedge) = &attack.wedge {
+        paint_fx_wedge(window, ox, oy, wedge);
+    }
+    paint_fx_ring(window, ox, oy, &attack.impact_ring);
+    for notch in &attack.notches {
+        paint_fx_segment(window, ox, oy, notch);
+    }
+    for packet in &attack.packets {
+        paint_fx_packet(window, ox, oy, packet);
+    }
+    for shard in &attack.rupture_shards {
+        paint_fx_shard(window, ox, oy, shard);
+    }
+}
+
+fn paint_fx_damage(window: &mut Window, ox: f32, oy: f32, damage: &FxDamageDescriptor) {
+    if let Some(arc) = &damage.mitigated_arc {
+        paint_fx_arc(window, ox, oy, arc);
+    }
+    if let Some(arc) = &damage.applied_arc {
+        paint_fx_arc(window, ox, oy, arc);
+    }
+    for ray in &damage.rays {
+        paint_fx_segment(window, ox, oy, ray);
+    }
+    for droplet in &damage.droplets {
+        paint_fx_segment(window, ox, oy, droplet);
+    }
+    if let Some(wave) = &damage.wave {
+        paint_fx_arc(window, ox, oy, wave);
+    }
+    if let Some(cross) = &damage.cross {
+        paint_fx_cross(window, ox, oy, cross);
+    }
+}
+
+fn paint_fx_death(window: &mut Window, ox: f32, oy: f32, death: &FxDeathDescriptor) {
+    let ghost = &death.ghost;
+    if fx_visible(ghost.alpha)
+        && ghost.center_screen.is_finite()
+        && ghost.radius_px.is_finite()
+        && ghost.radius_px > 0.0
+    {
+        let cx = ox + ghost.center_screen.x;
+        let cy = oy + ghost.center_screen.y;
+        paint_fx_circle_fill(
+            window,
+            cx,
+            cy,
+            ghost.radius_px,
+            fx_rgba(ghost.color, ghost.alpha * 0.16),
+        );
+        paint_fx_circle_stroke(
+            window,
+            cx,
+            cy,
+            ghost.radius_px,
+            1.2,
+            fx_rgba(ghost.color, ghost.alpha * 0.5),
+        );
+    }
+    paint_fx_ring(window, ox, oy, &death.ring);
+    for shard in &death.shards {
+        paint_fx_shard(window, ox, oy, shard);
+    }
+    if let Some(cross) = &death.cross {
+        paint_fx_cross(window, ox, oy, cross);
+    }
+    for segment in &death.evaporation_strokes {
+        paint_fx_segment(window, ox, oy, segment);
     }
 }
