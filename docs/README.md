@@ -67,6 +67,7 @@
 | [0010](adr/0010-distribution-ready-invariants.md) | Distribution-ready инварианты Nexus: plan-independent state_hash, канонические intents, тик/durable commit | Accepted |
 | [0011](adr/0011-synapse-agent-access-and-skills.md) | Synapse: доступ агентов только через Simulation Gateway, provenance sidecar, проектные developer-skills | Accepted |
 | [0012](adr/0012-external-interventions-and-provenance.md) | Внешние вмешательства и provenance v2: InjectGenome/ReplaceGenomeResetVm/EditEnvironment, approvals, durable idempotency, sidecar audit | Accepted |
+| [0013](adr/0013-functional-phenotype-and-trait-economy.md) | Функциональная внешность и экономика признаков: стенка, пигменты, фотоповреждение, snapshot schema v3 | Accepted |
 
 ## Соглашения
 
