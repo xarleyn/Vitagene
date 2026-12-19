@@ -31,6 +31,7 @@
 | — | [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) | Wire-протокол Simulation Gateway v1: envelope, команды/запросы/события, `SimFrameV1` |
 | — | [protocol/sim-protocol-v2-extensions.md](protocol/sim-protocol-v2-extensions.md) | Версионируемые расширения v2: внешние вмешательства (InjectGenome/ReplaceGenomeResetVm/EditEnvironment), actor/provenance, approvals, идемпотентность |
 | — | [protocol/sim-protocol-v2-queries.md](protocol/sim-protocol-v2-queries.md) | Версионируемые query/DTO v2.1 (VIT-54): GetCellVm/GetField/GetOrganism/GetLineage/GetAnalytics/GetMilestones/GetBranches/GetTraceV2, ID-реестры, canonical wire, лимиты |
+| — | [protocol/sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md) | Проект кадров вьюпорта v2 (VIT-101/ADR-0020): Keyframe/Delta/Page/Chunk/Sample, `FrameGapV2`, backpressure, additive к v1 Full |
 
 ## Исследования (`docs/research/`)
 
@@ -47,6 +48,7 @@
 | [protocol-compatibility-matrix.md](research/protocol-compatibility-matrix.md) | Матрица совместимости протоколов: клиенты × версии/сообщения, политика minor/major mismatch |
 | [scenario-ecology-design.md](research/scenario-ecology-design.md) | Экологические сценарии этапа 6: хищничество, паразитизм, мутуализм, токсины, сезонность (без hardcode) |
 | [benchmark-plan-10k-100k-1m.md](research/benchmark-plan-10k-100k-1m.md) | План бенчмарков 10k/100k/1M: матрица, метрики, методика, гейты, отчёт |
+| [scalability-100k-1m-path.md](research/scalability-100k-1m-path.md) | VIT-101: прототип bounded capture на 100k (замеры/лимиты/`FrameGap`), GPU field compute no-go, пробелы 100k churn |
 | [state-root-hash-v2.md](research/state-root-hash-v2.md) | Контракт StateRootHash v2 и полноты снапшот-схемы (VIT-68) |
 | [economy-calibration.md](research/economy-calibration.md) | Экономическая калибровка v1: 192 release-прогона G0/G1, S1–S3, свет/нутриенты/тьма, пороги; P0-дефект аудита |
 | [genome-visual-phenotype.md](research/genome-visual-phenotype.md) | Геномные визуальные признаки: кассета `PHN1` в noncoding, пигменты/толщина/форма стенки, мутации, рендер, DTO |
@@ -73,6 +75,7 @@
 | [0016](adr/0016-detachable-genome-editor-window.md) | Отсоединяемое окно Genome Editor и единый `DesktopRuntime` / владение сессией | Accepted |
 | [0017](adr/0017-conjugation-crossover-recombination.md) | Конъюгация/crossover через `EXCHANGE`/`INTEGRATE`, ремап HGT-пула, повторные события линии (VIT-112) | Accepted |
 | [0018](adr/0018-vgen-v2-mutator-locus.md) | VGEN v2: наследуемый mutator locus, спектр мутаций и стоимость точности копирования (VIT-111) | Accepted |
+| [0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md) | Масштабирование вьюпорта 100k–1M: bounded capture, версионированные кадры v2, GPU field compute no-go (VIT-101) | Accepted |
 
 ## Соглашения
 

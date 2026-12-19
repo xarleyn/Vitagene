@@ -176,3 +176,21 @@ target/release/vitagene-bench run --benchmark-id P10K --seed 42 \
 - `serde_json` без feature `float_roundtrip` может округлять тайминговые `f64`
   на 1 ULP при повторном чтении отчёта; детерминированные поля целочисленные
   или хеши и не затрагиваются.
+
+## VIT-101: bounded viewport capture 100k
+
+Отдельный бинарь (схема `vitagene.bench-report` v1 не меняется):
+
+```sh
+cargo run --release -p vitagene-bench --example viewport_capture_100k -- --samples 30
+```
+
+Строит 100 000 пассивных клеток (704×704, `Idle; HALT`, seed 42), измеряет
+bounded capture с лимитами 8 MiB / 1 000 000 единиц работы, проверяет memory
+cap (5 200 000 байт учитываемой памяти), кооперативные слайсы (13 слайсов по
+8 192), очередь cap 2, переполнения `cell_limit`/`byte_limit`/`work_budget` →
+typed error/`FrameGap` без паники. В сборке Rust
+1.100.1 release (два прогона по 30 samples): p50 3 930–5 233 мкс, p95
+4 527–6 151 мкс, max 4 547–6 193 мкс при явном пороге p95 ≤ 8 333 мкс.
+Детали:
+[docs/research/scalability-100k-1m-path.md](../../docs/research/scalability-100k-1m-path.md).

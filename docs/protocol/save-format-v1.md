@@ -317,9 +317,21 @@ Payload манифеста содержит как минимум:
   minor принимается только при `flags == 0` и понятных схемах; любой ненулевой
   required flag отвергается.
 
+### Совместимость с viewport capture (VIT-101)
+
+Кадры вьюпорта (`SimFrameV1` Full и проектный v2
+[sim-protocol-v2-viewport.md](sim-protocol-v2-viewport.md)), лимиты bounded
+capture и `FrameGap` — производные/неавторитетные данные: они не входят в
+`WorldSnapshot`/`ManifestV1`/`ObjectKind`, не сохраняются в `.vgo`/`.vgs` и не
+меняют `state_hash`. Формат сохранений v1/v2 и golden-байты не затрагиваются;
+измерения 100k snapshot/persistence churn — в
+[research/scalability-100k-1m-path.md](../research/scalability-100k-1m-path.md)
+(§5).
+
 ## 8. Внешние ссылки
 
 - [persistence-spec.md](../persistence-spec.md) — архитектура, retention, GC,
   restore, план P0–P4.
 - [ADR-0005](../adr/0005-persistence-cas-and-vgs.md) — принятое решение.
 - [02-architecture.md](../02-architecture.md) — место persistence в системе.
+- [ADR-0020](../adr/0020-100k-viewport-capture-and-gpu-field-compute.md) — bounded capture и viewport v2 (не персистентность).

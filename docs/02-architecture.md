@@ -322,6 +322,23 @@ sequenceDiagram
 Ориентир по оборудованию разработки: GPU 12 ГБ, эталонном ПК. Реальные
 пределы фиксируются в `benchmarks/` (Criterion) и профилируются Tracy.
 
+**Вьюпорт 100k+ и bounded capture (VIT-101, [ADR-0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md)).**
+Производные кадры вьюпорта остаются неавторитетными и не входят в
+`state_hash`/снапшоты. v1 `SimFrameV1` Full (лимиты 131 072 клеток / 262 144
+связей / 32 MiB) не меняется; для 100k+ принят аддитивный версионированный
+поток v2 ([sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md):
+Keyframe/Delta/Page/Chunk/детерминированная Sample, ограниченная очередь,
+`FrameGap`/backpressure). Прототип bounded capture в
+`vitagene-scheduler::viewport_capture` ограничивает клетки/связи/байты и
+детерминированный бюджет работы, поддерживает кооперативные слайсы и
+неблокирующую очередь; переполнение даёт типизированную ошибку/`FrameGap` без
+паники. Измеренный 100k synthetic passive: p95 4 527–6 151 мкс при пороге
+≤ 8 333 мкс и cap 8 MiB (5.2 МБ учитываемой памяти); это не замер 1M. GPU field compute —
+**No-Go (отложено)** до CPU-профиля P100K dense и parity
+`CPU_FIXED_REFERENCE_V1` → `GPU_FIXED_VALIDATED_V1`; compute-шейдеров полей нет,
+авторитетное состояние — CPU. Пробелы 100k snapshot/persistence churn — в
+[scalability-100k-1m-path.md](research/scalability-100k-1m-path.md).
+
 ## 2.11. Структура репозитория
 
 ```text
@@ -365,8 +382,10 @@ Vitagene/
 - [ADR-0009 — Экономика v1](adr/0009-economy-v1.md)
 - [ADR-0010 — Distribution-ready инварианты](adr/0010-distribution-ready-invariants.md)
 - [ADR-0015 — Headless-ядро редактора генома и крейты редактора](adr/0015-genome-editor-core-crates.md)
+- [ADR-0020 — Масштабирование вьюпорта 100k–1M: bounded capture, кадры v2 и GPU field compute](adr/0020-100k-viewport-capture-and-gpu-field-compute.md)
 - [12-big-research-decisions.md](12-big-research-decisions.md) — итог разбора `big_research.md`
 - [14-nexus-decisions.md](14-nexus-decisions.md) — разбор `Vitagene Nexus.md`: вердикт, соответствие этапам, отложенное
 - [persistence-spec.md](persistence-spec.md) — полная спецификация хранения и checkpoint-ов
 - [protocol/save-format-v1.md](protocol/save-format-v1.md) — бинарные форматы v1
 - [protocol/sim-protocol-v1.md](protocol/sim-protocol-v1.md) — wire-протокол шлюза v1
+- [protocol/sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md) — проект кадров вьюпорта v2 (100k+ streaming, additive к v1)

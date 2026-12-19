@@ -68,3 +68,26 @@
 - Формат отчёта/схемы меняется только через `schema_version` и заметку в
   `benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1 не
   затрагиваются.
+
+## VIT-101: bounded capture benchmark (100k synthetic)
+
+Отдельный бинарь harness (схема `vitagene.bench-report` v1 не меняется):
+
+```sh
+cargo run --release -p vitagene-bench --example viewport_capture_100k -- --samples 30
+```
+
+Он строит детерминированный 100k пассивный мир (704×704, `Idle; HALT`, seed 42),
+измеряет bounded capture (`vitagene_scheduler::viewport_capture`) с явными
+лимитами (8 MiB / 1 000 000 единиц работы), проверяет 100k memory cap,
+кооперативные слайсы, очередь cap 2 и переполнения (`cell_limit`/`byte_limit`/
+`work_budget` → typed error/`FrameGap`, без паники). Результат на эталонной
+машине (rustc 1.100.1, release, два прогона по
+30 samples): capture CPU p50 3 930–5 233 мкс, p95 4 527–6 151 мкс, max
+4 547–6 193 мкс (порог p95 ≤ 8 333 мкс выполнен), учитываемая память
+5 200 000 байт ≤ 8 388 608, RSS peak 186.8–187.3 МиБ.
+Подробности, ADR/протокол и пробелы 100k persistence churn — в
+[scalability-100k-1m-path.md](research/scalability-100k-1m-path.md),
+[ADR-0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md),
+[sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md). Это не
+замер 1M.

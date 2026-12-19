@@ -148,6 +148,13 @@ Debugger и поля ещё впереди. Разбор `big_research.md`/`Nexu
   GPU-исполнение допускается только в валидированном Determinism Profile
   (`GPU_FIXED_VALIDATED_V1` после проверок против `CPU_FIXED_REFERENCE_V1`).
   LAN-кластер, миграции и федерация в этап 8 не входят — после него.
+- **Вьюпорт 100k+ (VIT-101, ADR-0020):** приняты аддитивный протокол кадров v2
+  ([sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md)) и
+  bounded-capture прототип с явными лимитами/`FrameGap`; GPU field compute —
+  **No-Go (отложено)** до CPU-профиля P100K dense и parity
+  `CPU_FIXED_REFERENCE_V1` → `GPU_FIXED_VALIDATED_V1`. 1M без отдельного
+  замера не обещается; пробелы 100k churn — в
+  [scalability-100k-1m-path.md](research/scalability-100k-1m-path.md).
 - **Крейты:** `gpu`, `persistence`, `replay`, `render`, `scheduler` (LOD/очереди).
 
 ### Этап 9 — Vitagene Game
@@ -163,7 +170,9 @@ Debugger и поля ещё впереди. Разбор `big_research.md`/`Nexu
 `docs/06` и `docs/13`): песочница (сначала VM-only), редактор генома с
 apply/checkpoint/`SelectionOrigin`, Compare, Timeline/history, World Browser и
 `.vgs` staged import, Lineage/Species/Analytics/Milestones, Organism Inspector,
-доступность/i18n-полировка, delta-кадры/стриминг (отдельный ADR этапа 8).
+доступность/i18n-полировка, delta-кадры/стриминг (ADR-0020 и
+[sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md) приняты;
+прототип bounded capture VIT-101, wire v2 — follow-up).
 Девять игровых режимов — по [01-vision.md](01-vision.md); полная настройка
 режимов — этап 9.
 
@@ -241,6 +250,10 @@ cargo +nightly miri test -p vitagene-core --lib
   железа, конфигурации, размера мира и профиля нагрузки.
 - Сравнение «до/после» обязательно для оптимизаций; фиксируйте p50/p95 времени
   кадра/тика/сохранения, память (RSS), размер данных.
+- Для кадров вьюпорта фиксируйте capture CPU/p95 против явного бюджета и
+  учитываемую память кадра; прототип VIT-101 — p95 ≤ 8 333 мкс (половина
+  60 Hz тика) и cap 8 MiB на 100k synthetic passive
+  ([scalability-100k-1m-path.md](research/scalability-100k-1m-path.md)).
 - Сначала CPU reference path и алгоритмы; GPU — после профилирования и только при
   доказанной пользе. GPU/float-режимы явно маркируются по детерминизму.
 - Целевые ориентиры: 1k → 10k → 100k → 1M → 10M+ (см. таблицу в

@@ -53,6 +53,7 @@ mod runtime;
 mod sim;
 pub mod snapshot_v2;
 mod surface;
+pub mod viewport_capture;
 
 #[cfg(test)]
 #[path = "../tests/unit/abiotic_tests.rs"]
@@ -87,6 +88,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/transmission_tests.rs"]
 mod transmission_tests;
+#[cfg(test)]
+#[path = "../tests/unit/viewport_capture_tests.rs"]
+mod viewport_capture_tests;
 #[cfg(test)]
 #[path = "../tests/unit/vit_110_tests.rs"]
 mod vit_110_tests;

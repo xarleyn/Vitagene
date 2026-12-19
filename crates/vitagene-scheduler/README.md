@@ -587,4 +587,10 @@ pending при смерти и валидация `MechanicsConfig`/`Morphogenes
 [ADR-0007](../../docs/adr/0007-isa-v1-kept-and-semantics.md),
 [ADR-0009](../../docs/adr/0009-economy-v1.md),
 [ADR-0010](../../docs/adr/0010-distribution-ready-invariants.md),
+[ADR-0020](../../docs/adr/0020-100k-viewport-capture-and-gpu-field-compute.md),
 [docs/persistence-spec.md](../../docs/persistence-spec.md).
+
+Модуль `viewport_capture` (VIT-101) — bounded/кооперативный захват
+v1-совместимых `SimFrameV1` с явными лимитами клеток/связей/байт/работы,
+типизированными ошибками/`FrameGap` и неблокирующей очередью; v1
+`snapshot_frame`/golden/`state_hash` не меняются.
