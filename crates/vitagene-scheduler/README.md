@@ -545,6 +545,42 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
 pigment/`REINFORCE`, смерть с pose/причиной, разделение broadcast/neural
 `EMIT` и неизменность `state_hash`/аудита/кадра при наблюдении capture.
 
+### Эмиссия VFX-событий хостом (ADR-0025, VIT-162)
+
+На границе завершённого тика `host::HostCore::commit_completed_tick` вызывает
+`emit_vfx_events(&TickCapture)` и кладёт протокольные события в существующую
+наблюдательную очередь `SimHost::drain_events()` (сериализуется в
+`SimEventBatchV1`):
+
+- `CapturedContact` → `CellAttack` (`Puncture`/`Digest`, все raw-поля,
+  `ruptured`); `CapturedDamage` (неконтактные `Toxin`/`Photo`/`Thermal`/
+  `Other`; `Contact*` не дублируется) → `CellDamage`; `CapturedTransfer` →
+  `CellTransfer`; `CapturedTransmission`/`Fire`/`Plasticity` →
+  `TransmissionImpulse`/`TransmissionFire`/`TransmissionPlasticity` (со знаком
+  `amplitude_raw`, `due_tick` и `strengthened`); `CapturedSignalEmit` →
+  `SignalEmit`. Новые payload-ы кодируются со схемой событий v3.
+- `CapturedDeath` → `CellDied` (`cause_code 1..=7` стабильно из `DeathCause`;
+  `age_ticks` и `returned_matter_raw` берутся из архивной записи карьеры
+  `Simulation::career`, без выдумывания). `CapturedDivision` → `CellBorn`,
+  только если дочерняя клетка ещё присутствует на границе коммита (координаты,
+  `birth_depth`, genome ref и `parent_cell_id` консистентны); иначе запись
+  пропускается без фабрикации.
+- Порядок внутри тика детерминирован: категории `CellBorn`, `CellDied`,
+  `CellAttack`, `CellDamage`, `CellTransfer`, `TransmissionImpulse`,
+  `TransmissionFire`, `TransmissionPlasticity`, `SignalEmit`, внутри каждой —
+  сортировка по стабильному ключу; `sequence` монотонен.
+- Эмиссия только читает наблюдения и не меняет `state_hash`, RNG, аудит,
+  snapshot/кадр и replay; capture по-прежнему очищается на каждом `step()`.
+- Явный детерминированный счётчик потерь: `SimHost::lost_event_count()`
+  учитывает переполнение ограниченной очереди событий (вытеснение старейшего
+  события; разрыв виден по скачку `sequence`) и пропущенные capture-записи,
+  которые нельзя отобразить консистентно (например, смерть при
+  `career_retention == 0` или вытесненной записи карьеры). Тихих потерь нет.
+
+Тесты `vfx_events_tests` проверяют roundtrip `TickCapture → SimEventBatchV1`
+для всех VFX-типов, `CellBorn`/`CellDied`, порядок `sequence`, схему v3,
+неизменность state_hash/RNG/аудита/кадра и счётчик потерь.
+
 ## Ограничения вертикального среза
 
 - Реализованы `MOVE`/`ROTATE`/`THRUST`, взаимный `ATTACH`/односторонний

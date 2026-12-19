@@ -52,6 +52,18 @@
   `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400D`,
   `SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500D`; v2.1/v2.0/v1 байты,
   реестры и golden-фикстуры не изменены.
+- Аддитивные эфемерные VFX-события (VIT-162, ADR-0025): постоянные
+  `EventType` `0x200C..=0x2012` (`CellAttack`, `CellDamage`, `CellTransfer`,
+  `TransmissionImpulse`, `TransmissionFire`, `TransmissionPlasticity`,
+  `SignalEmit`) с отдельной `SIM_EVENT_SCHEMA_VERSION_V3 = 3` и payload-кодеком
+  `CellAttackEventV1`/`CellDamageEventV1`/`CellTransferEventV1`/
+  `TransmissionImpulseEventV1`/`TransmissionFireEventV1`/
+  `TransmissionPlasticityEventV1`/`SignalEmitEventV1`. Старые события v1 и
+  `MutationEventV2` schema 2 сохраняют прежние байты; неверная версия схемы
+  для новых типов — `UnsupportedMessageSchemaVersion`, неизвестный
+  `event_type` — `UnknownMessageType`. Строгая валидация enum-тегов,
+  ненулевых id/bond, диапазонов/разбивки урона и `substance/channel`
+  описана в [docs/protocol/sim-protocol-v1.md](../../docs/protocol/sim-protocol-v1.md).
 - Канонический архивный снимок рейтинга (VIT-143, ADR-0021): модуль
   `leaderboard_archive` (`LeaderboardSnapshotV1`,
   `LeaderboardSnapshotQueryV1`, `LeaderboardSnapshotSummaryV1`,

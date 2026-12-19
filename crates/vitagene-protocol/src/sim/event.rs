@@ -22,13 +22,22 @@
 //! Decoding `Mutation` with the legacy schema version `1` still returns
 //! `ProtocolError::UnsupportedMessageType`, preserving v1 bytes/semantics;
 //! every other event keeps schema version `1` and byte-identical encoding.
+//!
+//! Additive ephemeral VFX events (`0x200C..=0x2012`, ADR-0025) require
+//! `event_schema_version = 3`; decoding them with another schema version is a
+//! typed `UnsupportedMessageSchemaVersion`. Legacy events keep schema `1`,
+//! `Mutation` keeps schema `2`, and all old byte encodings are unchanged.
+
+use std::fmt;
 
 use crate::canonical::{Decoder, Encoder, validate_strictly_sorted_by};
 use crate::error::ProtocolError;
 use crate::ids::{BranchId, CheckpointId, WorldId};
 use crate::sim::registry::{
-    EventType, SIM_EVENT_SCHEMA_VERSION_V1, SIM_EVENT_SCHEMA_VERSION_V2, SIM_MAX_DETAIL_BYTES,
-    SIM_MAX_EVENT_BATCH, SIM_MAX_MUTATION_EVENT_PARENTS, SimErrorCode, SimState,
+    EventType, SIM_EVENT_SCHEMA_VERSION_V1, SIM_EVENT_SCHEMA_VERSION_V2,
+    SIM_EVENT_SCHEMA_VERSION_V3, SIM_MAX_DETAIL_BYTES, SIM_MAX_EVENT_BATCH,
+    SIM_MAX_EVENT_SIGNAL_CHANNEL, SIM_MAX_EVENT_TRANSFER_SUBSTANCE, SIM_MAX_MUTATION_EVENT_PARENTS,
+    SimErrorCode, SimState,
 };
 use crate::sim::reply::SimErrorV1;
 use crate::sim::request::{BreakpointId, GenomeRefV1, JobId, SubscriptionId};
@@ -560,6 +569,567 @@ impl MutationEventV2 {
     }
 }
 
+/// Stable wire tag of a contact attack kind (`CellAttackEventV1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AttackKindV1 {
+    Puncture = 1,
+    Digest = 2,
+}
+
+impl AttackKindV1 {
+    /// All attack kinds in numeric tag order.
+    pub const ALL: [Self; 2] = [Self::Puncture, Self::Digest];
+
+    /// Numeric wire tag (permanent, never reused).
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Stable name for diagnostics/spec tables.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Puncture => "Puncture",
+            Self::Digest => "Digest",
+        }
+    }
+
+    /// Resolve a numeric tag; unknown tags are a typed decode error.
+    pub fn from_u8(value: u8) -> Result<Self, ProtocolError> {
+        match value {
+            1 => Ok(Self::Puncture),
+            2 => Ok(Self::Digest),
+            other => Err(ProtocolError::InvalidEnumValue {
+                name: "AttackKindV1",
+                value: u64::from(other),
+            }),
+        }
+    }
+}
+
+impl fmt::Display for AttackKindV1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Stable wire tag of a damage source kind (`CellDamageEventV1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DamageKindV1 {
+    Contact = 1,
+    Toxin = 2,
+    Photo = 3,
+    Thermal = 4,
+    Other = 5,
+}
+
+impl DamageKindV1 {
+    /// All damage kinds in numeric tag order.
+    pub const ALL: [Self; 5] = [
+        Self::Contact,
+        Self::Toxin,
+        Self::Photo,
+        Self::Thermal,
+        Self::Other,
+    ];
+
+    /// Numeric wire tag (permanent, never reused).
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Stable name for diagnostics/spec tables.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Contact => "Contact",
+            Self::Toxin => "Toxin",
+            Self::Photo => "Photo",
+            Self::Thermal => "Thermal",
+            Self::Other => "Other",
+        }
+    }
+
+    /// Resolve a numeric tag; unknown tags are a typed decode error.
+    pub fn from_u8(value: u8) -> Result<Self, ProtocolError> {
+        match value {
+            1 => Ok(Self::Contact),
+            2 => Ok(Self::Toxin),
+            3 => Ok(Self::Photo),
+            4 => Ok(Self::Thermal),
+            5 => Ok(Self::Other),
+            other => Err(ProtocolError::InvalidEnumValue {
+                name: "DamageKindV1",
+                value: u64::from(other),
+            }),
+        }
+    }
+}
+
+impl fmt::Display for DamageKindV1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+fn validate_cell_id(value: u64, field: &'static str) -> Result<(), ProtocolError> {
+    if value == 0 {
+        return Err(ProtocolError::InvalidPayload(format!(
+            "{field} must be non-zero"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_distinct_cells(
+    source_cell: u64,
+    target_cell: u64,
+    source_field: &'static str,
+    target_field: &'static str,
+) -> Result<(), ProtocolError> {
+    validate_cell_id(source_cell, source_field)?;
+    validate_cell_id(target_cell, target_field)?;
+    if source_cell == target_cell {
+        return Err(ProtocolError::InvalidPayload(
+            "source_cell and target_cell must differ".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_nonzero_bond(bond_id: u64) -> Result<(), ProtocolError> {
+    if bond_id == 0 {
+        return Err(ProtocolError::InvalidPayload(
+            "bond_id must be non-zero".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_nonnegative(value: i32, field: &'static str) -> Result<(), ProtocolError> {
+    if value < 0 {
+        return Err(ProtocolError::InvalidPayload(format!(
+            "{field} must be non-negative"
+        )));
+    }
+    Ok(())
+}
+
+/// `CellAttack` (`0x200C`, event schema version 3): a committed contact
+/// attack (`PUNCTURE` or `DIGEST`) with raw damage/transfer amounts and
+/// rupture flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellAttackEventV1 {
+    pub source_cell: u64,
+    pub target_cell: u64,
+    pub attack_kind: AttackKindV1,
+    pub damage_applied_raw: i32,
+    pub damage_mitigated_raw: i32,
+    pub energy_received_raw: i32,
+    pub biomass_raw: i32,
+    pub membrane_raw: i32,
+    pub ruptured: bool,
+}
+
+impl CellAttackEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_distinct_cells(
+            self.source_cell,
+            self.target_cell,
+            "cell_attack.source_cell",
+            "cell_attack.target_cell",
+        )?;
+        validate_nonnegative(self.damage_applied_raw, "cell_attack.damage_applied_raw")?;
+        validate_nonnegative(
+            self.damage_mitigated_raw,
+            "cell_attack.damage_mitigated_raw",
+        )?;
+        validate_nonnegative(self.energy_received_raw, "cell_attack.energy_received_raw")?;
+        validate_nonnegative(self.biomass_raw, "cell_attack.biomass_raw")?;
+        validate_nonnegative(self.membrane_raw, "cell_attack.membrane_raw")?;
+        if self.attack_kind == AttackKindV1::Puncture
+            && (self.energy_received_raw != 0 || self.biomass_raw != 0 || self.membrane_raw != 0)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "puncture attack must not carry transferred matter/energy".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.source_cell);
+        enc.write_u64(self.target_cell);
+        enc.write_u8(self.attack_kind.as_u8());
+        enc.write_i32(self.damage_applied_raw);
+        enc.write_i32(self.damage_mitigated_raw);
+        enc.write_i32(self.energy_received_raw);
+        enc.write_i32(self.biomass_raw);
+        enc.write_i32(self.membrane_raw);
+        enc.write_bool(self.ruptured);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            source_cell: dec.read_u64()?,
+            target_cell: dec.read_u64()?,
+            attack_kind: AttackKindV1::from_u8(dec.read_u8()?)?,
+            damage_applied_raw: dec.read_i32()?,
+            damage_mitigated_raw: dec.read_i32()?,
+            energy_received_raw: dec.read_i32()?,
+            biomass_raw: dec.read_i32()?,
+            membrane_raw: dec.read_i32()?,
+            ruptured: dec.read_bool()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `CellDamage` (`0x200D`, event schema version 3): one damage-chain
+/// observation with per-layer mitigation breakdown. Contact damage stays in
+/// `CellAttack`; this payload covers non-contact sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellDamageEventV1 {
+    pub target_cell: u64,
+    pub damage_kind: DamageKindV1,
+    pub requested_raw: i32,
+    pub envelope_mitigated_raw: i32,
+    pub pigment_mitigated_raw: i32,
+    pub reinforcement_mitigated_raw: i32,
+    pub applied_raw: i32,
+}
+
+impl CellDamageEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_cell_id(self.target_cell, "cell_damage.target_cell")?;
+        if self.requested_raw <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "cell_damage.requested_raw must be positive".to_owned(),
+            ));
+        }
+        validate_nonnegative(self.requested_raw, "cell_damage.requested_raw")?;
+        validate_nonnegative(
+            self.envelope_mitigated_raw,
+            "cell_damage.envelope_mitigated_raw",
+        )?;
+        validate_nonnegative(
+            self.pigment_mitigated_raw,
+            "cell_damage.pigment_mitigated_raw",
+        )?;
+        validate_nonnegative(
+            self.reinforcement_mitigated_raw,
+            "cell_damage.reinforcement_mitigated_raw",
+        )?;
+        validate_nonnegative(self.applied_raw, "cell_damage.applied_raw")?;
+        // `applied_raw` is clamped by remaining membrane integrity, so the
+        // partition may leave an unapplied remainder after lethal damage; it
+        // must never exceed the requested amount.
+        let total = i64::from(self.envelope_mitigated_raw)
+            + i64::from(self.pigment_mitigated_raw)
+            + i64::from(self.reinforcement_mitigated_raw)
+            + i64::from(self.applied_raw);
+        if total > i64::from(self.requested_raw) {
+            return Err(ProtocolError::InvalidPayload(
+                "cell_damage mitigation + applied exceeds requested_raw".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.target_cell);
+        enc.write_u8(self.damage_kind.as_u8());
+        enc.write_i32(self.requested_raw);
+        enc.write_i32(self.envelope_mitigated_raw);
+        enc.write_i32(self.pigment_mitigated_raw);
+        enc.write_i32(self.reinforcement_mitigated_raw);
+        enc.write_i32(self.applied_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            target_cell: dec.read_u64()?,
+            damage_kind: DamageKindV1::from_u8(dec.read_u8()?)?,
+            requested_raw: dec.read_i32()?,
+            envelope_mitigated_raw: dec.read_i32()?,
+            pigment_mitigated_raw: dec.read_i32()?,
+            reinforcement_mitigated_raw: dec.read_i32()?,
+            applied_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `CellTransfer` (`0x200E`, event schema version 3): one successful
+/// bond-mediated `TRANSFER` of a matter substance (`N/F/B/M/D/X`, `0..=5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellTransferEventV1 {
+    pub source_cell: u64,
+    pub target_cell: u64,
+    pub bond_id: Option<u64>,
+    pub substance: u8,
+    pub amount_raw: u64,
+}
+
+impl CellTransferEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_distinct_cells(
+            self.source_cell,
+            self.target_cell,
+            "cell_transfer.source_cell",
+            "cell_transfer.target_cell",
+        )?;
+        if let Some(bond_id) = self.bond_id {
+            validate_nonzero_bond(bond_id)?;
+        }
+        if self.substance > SIM_MAX_EVENT_TRANSFER_SUBSTANCE {
+            return Err(ProtocolError::InvalidPayload(
+                "cell_transfer.substance is outside 0..=5".to_owned(),
+            ));
+        }
+        if self.amount_raw == 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "cell_transfer.amount_raw must be positive".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.source_cell);
+        enc.write_u64(self.target_cell);
+        write_option_u64(enc, self.bond_id);
+        enc.write_u8(self.substance);
+        enc.write_u64(self.amount_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            source_cell: dec.read_u64()?,
+            target_cell: dec.read_u64()?,
+            bond_id: read_option_u64(dec)?,
+            substance: dec.read_u8()?,
+            amount_raw: dec.read_u64()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `TransmissionImpulse` (`0x200F`, event schema version 3): a neural-like
+/// impulse enqueued on a bond with real delivery tick and signed amplitude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransmissionImpulseEventV1 {
+    pub source_cell: u64,
+    pub target_cell: u64,
+    pub bond_id: u64,
+    pub due_tick: u64,
+    pub amplitude_raw: i64,
+}
+
+impl TransmissionImpulseEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_distinct_cells(
+            self.source_cell,
+            self.target_cell,
+            "transmission_impulse.source_cell",
+            "transmission_impulse.target_cell",
+        )?;
+        validate_nonzero_bond(self.bond_id)?;
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.source_cell);
+        enc.write_u64(self.target_cell);
+        enc.write_u64(self.bond_id);
+        enc.write_u64(self.due_tick);
+        enc.write_i64(self.amplitude_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            source_cell: dec.read_u64()?,
+            target_cell: dec.read_u64()?,
+            bond_id: dec.read_u64()?,
+            due_tick: dec.read_u64()?,
+            amplitude_raw: dec.read_i64()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `TransmissionFire` (`0x2010`, event schema version 3): postsynaptic
+/// threshold firing of a junction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransmissionFireEventV1 {
+    pub cell_id: u64,
+    pub bond_id: u64,
+    pub potential_before_raw: i32,
+    pub threshold_raw: i32,
+    pub potential_after_raw: i32,
+}
+
+impl TransmissionFireEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_cell_id(self.cell_id, "transmission_fire.cell_id")?;
+        validate_nonzero_bond(self.bond_id)?;
+        if self.threshold_raw <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_fire.threshold_raw must be positive".to_owned(),
+            ));
+        }
+        if self.potential_before_raw < self.threshold_raw {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_fire.potential_before_raw must reach threshold".to_owned(),
+            ));
+        }
+        if self.potential_after_raw < 0
+            || i64::from(self.potential_after_raw)
+                > i64::from(self.potential_before_raw) - i64::from(self.threshold_raw)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_fire.potential_after_raw out of range".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.cell_id);
+        enc.write_u64(self.bond_id);
+        enc.write_i32(self.potential_before_raw);
+        enc.write_i32(self.threshold_raw);
+        enc.write_i32(self.potential_after_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            cell_id: dec.read_u64()?,
+            bond_id: dec.read_u64()?,
+            potential_before_raw: dec.read_i32()?,
+            threshold_raw: dec.read_i32()?,
+            potential_after_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `TransmissionPlasticity` (`0x2011`, event schema version 3): one
+/// activity-dependent junction weight update and charged energy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransmissionPlasticityEventV1 {
+    pub cell_id: u64,
+    pub bond_id: u64,
+    pub old_weight_raw: i32,
+    pub new_weight_raw: i32,
+    pub strengthened: bool,
+    pub energy_spent_raw: i64,
+}
+
+impl TransmissionPlasticityEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_cell_id(self.cell_id, "transmission_plasticity.cell_id")?;
+        validate_nonzero_bond(self.bond_id)?;
+        if self.energy_spent_raw < 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_plasticity.energy_spent_raw must be non-negative".to_owned(),
+            ));
+        }
+        if self.new_weight_raw == self.old_weight_raw {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_plasticity weight must change".to_owned(),
+            ));
+        }
+        if self.strengthened != (self.new_weight_raw > self.old_weight_raw) {
+            return Err(ProtocolError::InvalidPayload(
+                "transmission_plasticity.strengthened does not match weight delta".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.cell_id);
+        enc.write_u64(self.bond_id);
+        enc.write_i32(self.old_weight_raw);
+        enc.write_i32(self.new_weight_raw);
+        enc.write_bool(self.strengthened);
+        enc.write_i64(self.energy_spent_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            cell_id: dec.read_u64()?,
+            bond_id: dec.read_u64()?,
+            old_weight_raw: dec.read_i32()?,
+            new_weight_raw: dec.read_i32()?,
+            strengthened: dec.read_bool()?,
+            energy_spent_raw: dec.read_i64()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
+/// `SignalEmit` (`0x2012`, event schema version 3): broadcast signal written
+/// to the signal field (`EMIT`), separate from bond-mediated neural impulses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalEmitEventV1 {
+    pub cell_id: u64,
+    pub channel: u8,
+    pub strength_raw: i32,
+}
+
+impl SignalEmitEventV1 {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        validate_cell_id(self.cell_id, "signal_emit.cell_id")?;
+        if self.channel > SIM_MAX_EVENT_SIGNAL_CHANNEL {
+            return Err(ProtocolError::InvalidPayload(
+                "signal_emit.channel is outside 0..=15".to_owned(),
+            ));
+        }
+        if self.strength_raw <= 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "signal_emit.strength_raw must be positive".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        self.validate()?;
+        enc.write_u64(self.cell_id);
+        enc.write_u8(self.channel);
+        enc.write_i32(self.strength_raw);
+        Ok(())
+    }
+
+    fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let value = Self {
+            cell_id: dec.read_u64()?,
+            channel: dec.read_u8()?,
+            strength_raw: dec.read_i32()?,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+}
+
 /// Typed event payload; the variant determines `event_type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SimEventPayloadV1 {
@@ -574,6 +1144,13 @@ pub enum SimEventPayloadV1 {
     SimulationError(SimulationErrorEventV1),
     FrameGap(FrameGapEventV1),
     StateChanged(StateChangedEventV1),
+    CellAttack(CellAttackEventV1),
+    CellDamage(CellDamageEventV1),
+    CellTransfer(CellTransferEventV1),
+    TransmissionImpulse(TransmissionImpulseEventV1),
+    TransmissionFire(TransmissionFireEventV1),
+    TransmissionPlasticity(TransmissionPlasticityEventV1),
+    SignalEmit(SignalEmitEventV1),
 }
 
 impl SimEventPayloadV1 {
@@ -590,6 +1167,27 @@ impl SimEventPayloadV1 {
             Self::SimulationError(_) => EventType::SimulationError,
             Self::FrameGap(_) => EventType::FrameGap,
             Self::StateChanged(_) => EventType::StateChanged,
+            Self::CellAttack(_) => EventType::CellAttack,
+            Self::CellDamage(_) => EventType::CellDamage,
+            Self::CellTransfer(_) => EventType::CellTransfer,
+            Self::TransmissionImpulse(_) => EventType::TransmissionImpulse,
+            Self::TransmissionFire(_) => EventType::TransmissionFire,
+            Self::TransmissionPlasticity(_) => EventType::TransmissionPlasticity,
+            Self::SignalEmit(_) => EventType::SignalEmit,
+        }
+    }
+
+    const fn schema_version(&self) -> u16 {
+        match self {
+            Self::Mutation(_) => SIM_EVENT_SCHEMA_VERSION_V2,
+            Self::CellAttack(_)
+            | Self::CellDamage(_)
+            | Self::CellTransfer(_)
+            | Self::TransmissionImpulse(_)
+            | Self::TransmissionFire(_)
+            | Self::TransmissionPlasticity(_)
+            | Self::SignalEmit(_) => SIM_EVENT_SCHEMA_VERSION_V3,
+            _ => SIM_EVENT_SCHEMA_VERSION_V1,
         }
     }
 
@@ -621,6 +1219,13 @@ impl SimEventPayloadV1 {
                 event.encode_into(enc);
                 Ok(())
             }
+            Self::CellAttack(event) => event.encode_into(enc),
+            Self::CellDamage(event) => event.encode_into(enc),
+            Self::CellTransfer(event) => event.encode_into(enc),
+            Self::TransmissionImpulse(event) => event.encode_into(enc),
+            Self::TransmissionFire(event) => event.encode_into(enc),
+            Self::TransmissionPlasticity(event) => event.encode_into(enc),
+            Self::SignalEmit(event) => event.encode_into(enc),
         }
     }
 
@@ -647,6 +1252,19 @@ impl SimEventPayloadV1 {
             }
             EventType::FrameGap => Self::FrameGap(FrameGapEventV1::decode_from(dec)?),
             EventType::StateChanged => Self::StateChanged(StateChangedEventV1::decode_from(dec)?),
+            EventType::CellAttack => Self::CellAttack(CellAttackEventV1::decode_from(dec)?),
+            EventType::CellDamage => Self::CellDamage(CellDamageEventV1::decode_from(dec)?),
+            EventType::CellTransfer => Self::CellTransfer(CellTransferEventV1::decode_from(dec)?),
+            EventType::TransmissionImpulse => {
+                Self::TransmissionImpulse(TransmissionImpulseEventV1::decode_from(dec)?)
+            }
+            EventType::TransmissionFire => {
+                Self::TransmissionFire(TransmissionFireEventV1::decode_from(dec)?)
+            }
+            EventType::TransmissionPlasticity => {
+                Self::TransmissionPlasticity(TransmissionPlasticityEventV1::decode_from(dec)?)
+            }
+            EventType::SignalEmit => Self::SignalEmit(SignalEmitEventV1::decode_from(dec)?),
         })
     }
 }
@@ -687,12 +1305,8 @@ impl SimEventV1 {
     }
 
     fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
-        let schema_version = match &self.payload {
-            SimEventPayloadV1::Mutation(_) => SIM_EVENT_SCHEMA_VERSION_V2,
-            _ => SIM_EVENT_SCHEMA_VERSION_V1,
-        };
         enc.write_u16(self.event_type().as_u16());
-        enc.write_u16(schema_version);
+        enc.write_u16(self.payload.schema_version());
         enc.write_raw(self.world_id.as_bytes());
         enc.write_raw(self.branch_id.as_bytes());
         enc.write_u64(self.world_epoch);
@@ -706,11 +1320,28 @@ impl SimEventV1 {
         let schema_version = dec.read_u16()?;
         let event_type = EventType::from_u16(event_type_raw)
             .map_err(|_| ProtocolError::UnknownMessageType(event_type_raw))?;
+        let v3_event = matches!(
+            event_type,
+            EventType::CellAttack
+                | EventType::CellDamage
+                | EventType::CellTransfer
+                | EventType::TransmissionImpulse
+                | EventType::TransmissionFire
+                | EventType::TransmissionPlasticity
+                | EventType::SignalEmit
+        );
         if event_type == EventType::Mutation {
             if schema_version == SIM_EVENT_SCHEMA_VERSION_V1 {
                 return Err(ProtocolError::UnsupportedMessageType(event_type_raw));
             }
             if schema_version != SIM_EVENT_SCHEMA_VERSION_V2 {
+                return Err(ProtocolError::UnsupportedMessageSchemaVersion {
+                    message: "sim.event",
+                    version: schema_version,
+                });
+            }
+        } else if v3_event {
+            if schema_version != SIM_EVENT_SCHEMA_VERSION_V3 {
                 return Err(ProtocolError::UnsupportedMessageSchemaVersion {
                     message: "sim.event",
                     version: schema_version,

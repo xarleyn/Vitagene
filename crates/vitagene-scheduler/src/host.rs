@@ -33,6 +33,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -211,6 +212,10 @@ pub fn spawn_desktop_living_with_repository(
 struct HostShared {
     latest_frame: Mutex<Option<SimFrameV1>>,
     events: Mutex<VecDeque<SimEventV1>>,
+    /// Deterministic count of observational events dropped because the
+    /// bounded buffer was full or a capture record could not be mapped
+    /// consistently (monotonic since spawn; never part of simulation state).
+    lost_events: AtomicU64,
 }
 
 impl HostShared {
@@ -218,6 +223,7 @@ impl HostShared {
         Self {
             latest_frame: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
+            lost_events: AtomicU64::new(0),
         }
     }
 
@@ -233,8 +239,19 @@ impl HostShared {
         let mut events = lock(&self.events);
         if events.len() >= MAX_BUFFERED_EVENTS {
             events.pop_front();
+            self.record_lost_events(1);
         }
         events.push_back(event);
+    }
+
+    fn record_lost_events(&self, count: u64) {
+        if count != 0 {
+            self.lost_events.fetch_add(count, Ordering::Relaxed);
+        }
+    }
+
+    fn lost_event_count(&self) -> u64 {
+        self.lost_events.load(Ordering::Relaxed)
     }
 
     fn drain_events(&self) -> Vec<SimEventV1> {
@@ -256,6 +273,13 @@ enum HostMessage {
     },
     RequestV2Query {
         request: Box<SimV2QueryRequest>,
+        reply: SyncSender<SimV2QueryReply>,
+        cancel: CancelToken,
+    },
+    RequestV2QueryLatest {
+        request_id: u128,
+        session_id: u128,
+        payload: Box<vitagene_protocol::sim_v2_queries::SimV2QueryPayloadV1>,
         reply: SyncSender<SimV2QueryReply>,
         cancel: CancelToken,
     },
@@ -573,9 +597,20 @@ impl SimHost {
     }
 
     /// Drains buffered observational events (`StateChanged`, `SimulationError`,
-    /// `BreakpointHit`, `TraceDropped`).
+    /// `BreakpointHit`, `TraceDropped`, `CellBorn`/`CellDied`, `Mutation`, and
+    /// the ephemeral VFX events `0x200C..=0x2012`).
     pub fn drain_events(&self) -> Vec<SimEventV1> {
         self.shared.drain_events()
+    }
+
+    /// Monotonic count of observational events dropped since spawn: either
+    /// because the bounded event buffer overflowed (the oldest event was
+    /// evicted; the surviving sequence jump makes the gap visible) or because
+    /// a capture record could not be mapped consistently without inventing
+    /// data. This is an observation-only host counter and never affects the
+    /// simulation, RNG, audit, snapshots or `state_hash`.
+    pub fn lost_event_count(&self) -> u64 {
+        self.shared.lost_event_count()
     }
 }
 
@@ -732,6 +767,7 @@ mod persistence;
 mod queries;
 mod requests;
 mod stepping;
+mod vfx_events;
 mod worker;
 use worker::host_worker;
 impl HostCore {}

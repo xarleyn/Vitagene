@@ -13,7 +13,8 @@
 //!   `0x100B..=0x1FFF` reserved);
 //! - `0x2001..=0x2FFF`: [`EventType`] (v1 implements `0x2001..=0x200B`;
 //!   `Mutation = 0x2003` carries a schema-v2 payload (`MutationEventV2`) while
-//!   schema 1 stays unsupported; `0x200C..=0x2FFF` reserved);
+//!   schema 1 stays unsupported; additive VFX events `0x200C..=0x2012` carry
+//!   schema-v3 payloads; `0x2013..=0x2FFF` reserved);
 //! - other registries ([`SimMessageKindV1`], [`SimStatus`], [`SimErrorCode`],
 //!   [`SimState`], [`JobStateV1`], [`FrameKindV1`], [`BreakpointSpecKindV1`],
 //!   [`StepStopReasonV1`]) are independent small namespaces starting at `1`.
@@ -109,6 +110,10 @@ pub const SIM_EVENT_SCHEMA_VERSION_V1: u16 = 1;
 /// Additive event payload schema version used only by `EventType::Mutation`
 /// (`0x2003`) [`crate::sim::MutationEventV2`]. All other events stay schema 1.
 pub const SIM_EVENT_SCHEMA_VERSION_V2: u16 = 2;
+/// Additive event payload schema version used by the ephemeral VFX events
+/// (`0x200C..=0x2012`, ADR-0025). Legacy events stay schema 1 and `Mutation`
+/// stays schema 2.
+pub const SIM_EVENT_SCHEMA_VERSION_V3: u16 = 3;
 
 /// Registry namespace boundaries (documented in `docs/protocol/sim-protocol-v1.md`).
 pub const SIM_COMMAND_ID_START: u16 = 0x0001;
@@ -126,6 +131,8 @@ pub const SIM_QUERY_ID_END: u16 = 0x1FFF;
 pub const SIM_EVENT_TYPE_START: u16 = 0x2001;
 /// Last event type ID implemented by this v1 codec.
 pub const SIM_EVENT_TYPE_V1_END: u16 = 0x200B;
+/// Last event type ID implemented by the additive VFX event extension.
+pub const SIM_EVENT_TYPE_V3_END: u16 = 0x2012;
 /// Last event type ID in the reserved event namespace.
 pub const SIM_EVENT_TYPE_END: u16 = 0x2FFF;
 
@@ -165,6 +172,10 @@ pub const SIM_MAX_TRACE_MEMORY_DELTAS: usize = 64;
 pub const SIM_MAX_EVENT_BATCH: usize = 1024;
 /// Maximum parent genome references in one `MutationEventV2`.
 pub const SIM_MAX_MUTATION_EVENT_PARENTS: usize = 4;
+/// Maximum `CellTransferEventV1.substance` channel (`0..=5` = `N/F/B/M/D/X`).
+pub const SIM_MAX_EVENT_TRANSFER_SUBSTANCE: u8 = 5;
+/// Maximum `SignalEmitEventV1.channel` (`0..=15`; scheduler EMIT limit).
+pub const SIM_MAX_EVENT_SIGNAL_CHANNEL: u8 = 15;
 /// Maximum cells in one `SimFrameV1`.
 pub const SIM_MAX_FRAME_CELLS: usize = 131_072;
 /// Maximum bonds in one `SimFrameV1`.
@@ -240,7 +251,7 @@ u16_registry! {
 }
 
 // ---------------------------------------------------------------------------
-// EventType (0x2001..=0x200B registered in v1; Mutation payload is schema v2)
+// EventType (0x2001..=0x200B v1; 0x200C..=0x2012 v3 VFX; Mutation is v2)
 // ---------------------------------------------------------------------------
 
 u16_registry! {
@@ -249,7 +260,9 @@ u16_registry! {
     /// `Mutation` (`0x2003`) remains registered but its payload requires
     /// event `event_schema_version = 2` ([`crate::sim::MutationEventV2`]).
     /// Decoding `Mutation` with legacy schema version `1` still returns
-    /// `ProtocolError::UnsupportedMessageType`; all other events keep schema 1.
+    /// `ProtocolError::UnsupportedMessageType`; all other v1 events keep
+    /// schema 1. Additive VFX events `0x200C..=0x2012` require event
+    /// `event_schema_version = 3`.
     pub enum EventType {
         CellBorn = 0x2001,
         CellDied = 0x2002,
@@ -263,6 +276,20 @@ u16_registry! {
         SimulationError = 0x2009,
         FrameGap = 0x200A,
         StateChanged = 0x200B,
+        /// Additive VFX event (event schema version 3).
+        CellAttack = 0x200C,
+        /// Additive VFX event (event schema version 3).
+        CellDamage = 0x200D,
+        /// Additive VFX event (event schema version 3).
+        CellTransfer = 0x200E,
+        /// Additive VFX event (event schema version 3).
+        TransmissionImpulse = 0x200F,
+        /// Additive VFX event (event schema version 3).
+        TransmissionFire = 0x2010,
+        /// Additive VFX event (event schema version 3).
+        TransmissionPlasticity = 0x2011,
+        /// Additive VFX event (event schema version 3).
+        SignalEmit = 0x2012,
     }
 }
 

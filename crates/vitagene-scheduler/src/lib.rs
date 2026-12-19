@@ -95,6 +95,9 @@ mod transmission_tests;
 #[path = "../tests/unit/vfx_capture_tests.rs"]
 mod vfx_capture_tests;
 #[cfg(test)]
+#[path = "../tests/unit/vfx_events_tests.rs"]
+mod vfx_events_tests;
+#[cfg(test)]
 #[path = "../tests/unit/viewport_capture_tests.rs"]
 mod viewport_capture_tests;
 #[cfg(test)]

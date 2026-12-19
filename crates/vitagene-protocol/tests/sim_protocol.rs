@@ -1052,6 +1052,13 @@ fn all_events_and_batches_roundtrip() {
                 SimEventPayloadV1::SimulationError(_) => 0x2009,
                 SimEventPayloadV1::FrameGap(_) => 0x200A,
                 SimEventPayloadV1::StateChanged(_) => 0x200B,
+                SimEventPayloadV1::CellAttack(_) => 0x200C,
+                SimEventPayloadV1::CellDamage(_) => 0x200D,
+                SimEventPayloadV1::CellTransfer(_) => 0x200E,
+                SimEventPayloadV1::TransmissionImpulse(_) => 0x200F,
+                SimEventPayloadV1::TransmissionFire(_) => 0x2010,
+                SimEventPayloadV1::TransmissionPlasticity(_) => 0x2011,
+                SimEventPayloadV1::SignalEmit(_) => 0x2012,
             }
         );
         assert_eq!(

@@ -62,6 +62,21 @@ fn registry_ids_are_exact_and_permanent() {
         (EventType::SimulationError, 0x2009, "SimulationError"),
         (EventType::FrameGap, 0x200A, "FrameGap"),
         (EventType::StateChanged, 0x200B, "StateChanged"),
+        (EventType::CellAttack, 0x200C, "CellAttack"),
+        (EventType::CellDamage, 0x200D, "CellDamage"),
+        (EventType::CellTransfer, 0x200E, "CellTransfer"),
+        (
+            EventType::TransmissionImpulse,
+            0x200F,
+            "TransmissionImpulse",
+        ),
+        (EventType::TransmissionFire, 0x2010, "TransmissionFire"),
+        (
+            EventType::TransmissionPlasticity,
+            0x2011,
+            "TransmissionPlasticity",
+        ),
+        (EventType::SignalEmit, 0x2012, "SignalEmit"),
     ];
     assert_eq!(EventType::ALL.len(), events.len());
     for (id, code, name) in events {
@@ -70,6 +85,7 @@ fn registry_ids_are_exact_and_permanent() {
         assert_eq!(EventType::from_u16(code).unwrap(), id);
     }
     assert_eq!(SIM_EVENT_TYPE_V1_END, 0x200B);
+    assert_eq!(SIM_EVENT_TYPE_V3_END, 0x2012);
 }
 
 #[test]
@@ -135,6 +151,6 @@ fn reserved_ids_are_rejected() {
     assert!(CommandId::from_u16(0x1000).is_err());
     assert!(QueryId::from_u16(0x100B).is_err());
     assert!(QueryId::from_u16(0x1FFF).is_err());
-    assert!(EventType::from_u16(0x200C).is_err());
+    assert!(EventType::from_u16(0x2013).is_err());
     assert!(EventType::from_u16(0x2FFF).is_err());
 }

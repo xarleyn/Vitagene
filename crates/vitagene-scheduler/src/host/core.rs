@@ -498,6 +498,7 @@ impl HostCore {
         for event in mutation_events {
             self.push_event(event);
         }
+        self.emit_vfx_events(&capture);
         let needed_genomes: BTreeSet<GenomeId> = capture
             .entries
             .iter()

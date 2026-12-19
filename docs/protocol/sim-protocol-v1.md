@@ -115,7 +115,8 @@ trailing bytes отклоняются.
 | `1009` | `GetCapabilities` | — | `CapabilitiesV1` |
 | `100A` | `GetTrace` | `subscription_id:u64`, `PageRequestV1` | `TracePageV1` |
 
-**`EventType`** (`0x2001..=0x200B` зарегистрировано; `0x200C..=0x2FFF` резерв):
+**`EventType`** (`0x2001..=0x200B` зарегистрировано в v1; `0x200C..=0x2012` —
+аддитивные VFX-события schema `3` (ADR-0025/VIT-162); `0x2013..=0x2FFF` резерв):
 
 | ID | Событие | Payload |
 | --- | --- | --- |
@@ -130,6 +131,27 @@ trailing bytes отклоняются.
 | `2009` | `SimulationError` | `code:SimErrorCode`, `recoverable:bool`, `detail:String(≤512)` |
 | `200A` | `FrameGap` | `subscription_id:u64`, `last_frame_id:u64`, `next_available_frame_id:u64` (`next > last`) |
 | `200B` | `StateChanged` | `state:SimState`, `revision:u64` |
+| `200C` | `CellAttack` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `attack_kind:u8` (`Puncture=1`/`Digest=2`), `damage_applied_raw:i32≥0`, `damage_mitigated_raw:i32≥0`, `energy_received_raw:i32≥0`, `biomass_raw:i32≥0`, `membrane_raw:i32≥0`, `ruptured:bool`; для `Puncture` три transfer-поля обязаны быть `0` |
+| `200D` | `CellDamage` | schema `3`: `target_cell:u64≠0`, `damage_kind:u8` (`Contact=1`/`Toxin=2`/`Photo=3`/`Thermal=4`/`Other=5`), `requested_raw:i32>0`, `envelope_mitigated_raw:i32≥0`, `pigment_mitigated_raw:i32≥0`, `reinforcement_mitigated_raw:i32≥0`, `applied_raw:i32≥0`; сумма `mitigated + applied ≤ requested` (остаток допустим при летальном клэмпе мембраны) |
+| `200E` | `CellTransfer` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `bond_id?:u64` (`Some(0)` запрещён; `None` только деградированное восстановление), `substance:u8` (`0..=5` = `N/F/B/M/D/X`), `amount_raw:u64>0` |
+| `200F` | `TransmissionImpulse` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `bond_id:u64≠0`, `due_tick:u64`, `amplitude_raw:i64` (знак сохраняется) |
+| `2010` | `TransmissionFire` | schema `3`: `cell_id:u64≠0`, `bond_id:u64≠0`, `potential_before_raw:i32`, `threshold_raw:i32>0` (`before ≥ threshold`), `potential_after_raw:i32` (`0 ≤ after ≤ before − threshold`) |
+| `2011` | `TransmissionPlasticity` | schema `3`: `cell_id:u64≠0`, `bond_id:u64≠0`, `old_weight_raw:i32`, `new_weight_raw:i32` (`new≠old`), `strengthened:bool` (`== new>old`), `energy_spent_raw:i64≥0` |
+| `2012` | `SignalEmit` | schema `3`: `cell_id:u64≠0`, `channel:u8` (`0..=15`), `strength_raw:i32>0` |
+
+Поля VFX-payload-ов кодируются позиционно little-endian в порядке таблицы;
+`attack_kind`/`damage_kind`/`channel`/`substance` — один байт, `bond_id` —
+`option tag (0/1) + u64` для `CellTransfer` и `u64` для transmission-событий.
+`CellAttack`/`CellDamage`/`CellTransfer`/transmission-события/`SignalEmit`
+используют `event_schema_version = 3` (`SIM_EVENT_SCHEMA_VERSION_V3 = 3`);
+декодирование с иной версией — `UnsupportedMessageSchemaVersion`
+(`message = "sim.event"`). Старые события остаются schema `1`, `Mutation` —
+schema `2` без изменения байтов. Хост эмитит эти события на границе завершённого
+тика в существующий наблюдательный поток (`SimEventBatchV1`/`drain_events`),
+упорядочивая категории и записи внутри них детерминированно; переполнение
+буфера/невозможность консистентно восстановить поля считаются в явном счётчике
+потерь хоста (`SimHost::lost_event_count`), без тихой потери и без выдуманных
+значений.
 
 Прочие реестры: `SimMessageKindV1` (`Request=1..Frame=4`), `SimStatus`
 (`Accepted=1, Applied=2, InProgress=3, Completed=4, Rejected=5, Cancelled=6, Failed=7`),
@@ -219,10 +241,12 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 ## 7. Идентичность событий, доставка и backpressure
 
 Заголовок `SimEventV1`: `event_type:u16`, `event_schema_version:u16=1`
-(исключение: `Mutation` `0x2003` кодируется с `event_schema_version=2`,
+(исключения: `Mutation` `0x2003` кодируется с `event_schema_version=2`,
 payload `MutationEventV2`; schema `1` для `Mutation` сохраняет прежний отказ
-`UnsupportedMessageType`, все остальные события остаются schema `1` с
-прежними байтами), `world_id`, `branch_id`, `world_epoch:u64`, `tick:u64`,
+`UnsupportedMessageType`; VFX-события `0x200C..=0x2012` кодируются с
+`event_schema_version=3`, неверная версия для них —
+`UnsupportedMessageSchemaVersion`; все остальные события остаются schema `1`
+с прежними байтами), `world_id`, `branch_id`, `world_epoch:u64`, `tick:u64`,
 `sequence:u64`, payload. Идентичность
 события — `(world_epoch, branch_id, tick, sequence)` (`sequence` — `u64`, согласован с
 `SchedulerStateV1.next_event_seq` и `JournalRecordV1.sequence`). Пакет `SimEventBatchV1`
@@ -292,7 +316,8 @@ payload `MutationEventV2`; schema `1` для `Mutation` сохраняет пр�
 
 **Реализовано:** `SimMessageV1` (Request/Reply/EventBatch/Frame), `SimRequestV1`,
 `SimReplyV1` + все результаты/ошибки, 14 команд, 10 запросов, 10 событийных payload-ов
-v1 schema `1` (плюс `Mutation` schema `2`/`MutationEventV2`, VIT-29/ADR-0023),
+v1 schema `1` (плюс `Mutation` schema `2`/`MutationEventV2`, VIT-29/ADR-0023, и
+7 аддитивных VFX payload-ов `0x200C..=0x2012` schema `3`/ADR-0025, VIT-162),
 `BreakpointSpecKindV1::MemoryWrite=8` (аддитивный watchpoint),
 `SimFrameV1` (Full, с optional field tiles), `SimEventBatchV1`, реестры
 ID/статусов/ошибок/состояний, `JobStatusV1`, `CheckpointSummaryV1`,
@@ -302,7 +327,7 @@ ID/статусов/ошибок/состояний, `JobStatusV1`, `CheckpointS
 **Отложено/зарезервировано:** Delta-кадры; durable-лог событий и `AcknowledgeEvents`;
 команды `0x000F..` (`InjectGenome`, `EditEnvironment`, `ReplaceGenome`, `CancelJob`,
 `Recover` и др.); запросы `0x100B..` (линии, организмы, статистика, события, diff);
-события `0x200C..`; `InProgress`-прогресс; удалённый транспорт/reconnect;
+события `0x2013..`; `InProgress`-прогресс; удалённый транспорт/reconnect;
 durable `intervention_id`; intra-instruction stepping и произвольные
 условные выражения/watchpoints в live wire (отдельный ADR); семантика
 `snapshot_token` и курсоров (непрозрачны, определяются шлюзом).
