@@ -734,3 +734,52 @@ single-instance/focus-forwarding API. Внутри процесса — один
   `TestAppWindow::title()` в 0.3.0 возвращает `None` (TODO), а
   `VisualTestContext::simulate_close` лишь вызывает should_close handler и
   окно не удаляет.
+
+## 6.11. Leaderboard / Hall of Fame UI (VIT-142)
+
+Нормативная основа — [ADR-0021](adr/0021-cell-careers-and-leaderboards.md) и
+`docs/protocol/sim-protocol-v2-queries.md` §5.10. В этой фазе UI живёт в
+отдельном крейте `crates/vitagene-ui-leaderboard`; `apps/desktop` и
+`crates/vitagene-ui-editor` не изменяются, интеграция в desktop (проводка
+`SimHost`/`SimBridge` и открытие overlay) — следующая фаза.
+
+- **Headless-контроллер `LeaderboardModel`.** Вкладки `Cells`/`Genomes`/
+  `Lineages` используют штатный `GetGenomeLeaderboard` (`0x400C`) с
+  `RankingGroup`; фильтры `All/Alive/Dead`, окно `[from_tick, to_tick]`,
+  genome/lineage, `min_age`, `min_observations`; поиск — локальный по
+  загруженным строкам (в протоколе нет free-text поля). Сортировка по
+  колонкам `Lifespan`, `Efficiency`, `Offspring`, `EnergyRate`, `MatterRate`,
+  `Actions`, `Mutations` и произвольному `RankingMetric` через
+  `LeaderboardQueryV1`; пагинация opaque-курсорами с добавлением страниц и
+  сбросом при смене фильтра/сортировки/вкладки.
+- **Snapshot-bound и stale-ignore.** Live-режим следует за новым committed
+  snapshot с throttling (по умолчанию 500 ms / 30 тиков, настраивается);
+  frozen удерживает снимок и игнорирует live-обновления. Ответы с чужим
+  `request_id`/generation или устаревшим snapshot (включая ошибки)
+  игнорируются и считаются stale. Состояния: `Unavailable` (нет снимка или
+  хост отметил недоступность), `Loading`, `Empty`, `Error`, `Ready`.
+  Запросы read-only: RNG, мир и `state_hash` не затрагиваются.
+- **GPUI-панель `LeaderboardPanel`.** Вкладки, фильтры/поиск, подиум top-3 с
+  реальными портретами из `vitagene-ui-phenotype` (`PhenotypePreviewModel`,
+  40 px; ID генома `g<isa>:<hex>`, ключевые метрики, score badge = значение
+  активной метрики сортировки, без composite score), виртуализированная
+  таблица на `uniform_list` (строится только видимый диапазон; тест 10 000
+  строк), detail drawer (портрет 64 px, полная career-таблица с raw/Q16.16/
+  value/units, все счётчики, efficiency breakdown, censored/partial и причина
+  смерти, lineage link) и compare до 3 кандидатов side-by-side с caveat-ами
+  `Censored`/`Partial`/`DifferentGroup`/`MissingData`/`Incomparable` и без
+  вердикта «лучше/хуже». Не-цветовые глифы+текст, `aria_*`, focus ring 2 px
+  cyan, `Tab`/стрелки/`Enter`/`Space`/`Escape`, EN/RU-словарь с parity-тестом.
+  Типизированные действия наружу: `LeaderboardAction::{OpenGenomeLab,
+  ShowOnTimeline, ShowInLineage, FollowCell, Close}` (для мёртвой клетки
+  `FollowCell` недоступен); исходящие запросы — `take_requests()`, действия —
+  `EventEmitter<LeaderboardAction>`/`take_actions()`.
+- **Метаданные интеграции.** `LeaderboardCommand`/`command()` с id
+  `leaderboard.open`, action id `open-leaderboard`, EN/RU palette title/
+  description/keywords; хоткей `ctrl-shift-h` (`LEADERBOARD_SHORTCUT`,
+  `matches_shortcut`).
+- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (16 headless +
+  6 GPUI `test-support`), `cargo clippy -p vitagene-ui-leaderboard
+  --all-targets -- -D warnings`, `cargo fmt -p vitagene-ui-leaderboard --
+  --check`; подробности и ограничения — в
+  [`crates/vitagene-ui-leaderboard/README.md`](../crates/vitagene-ui-leaderboard/README.md).

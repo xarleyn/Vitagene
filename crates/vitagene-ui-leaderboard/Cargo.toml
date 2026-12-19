@@ -1,0 +1,18 @@
+[package]
+name = "vitagene-ui-leaderboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "GPUI Leaderboard / Hall of Fame panel and headless controller over snapshot-bound leaderboard DTOs"
+
+[dependencies]
+gpui.workspace = true
+vitagene-protocol = { path = "../vitagene-protocol" }
+vitagene-analytics = { path = "../vitagene-analytics" }
+vitagene-render = { path = "../vitagene-render" }
+vitagene-ui-phenotype = { path = "../vitagene-ui-phenotype" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,3002 @@
+//! GPUI Leaderboard / Hall of Fame overlay panel (VIT-142).
+//!
+//! The panel is a pure projection over [`LeaderboardModel`] and the shared
+//! [`PhenotypePreviewModel`] from `vitagene-ui-phenotype`. It never depends on
+//! `apps/desktop`; host navigation is requested through typed
+//! [`LeaderboardAction`] events and read-only queries through
+//! [`LeaderboardRequest`] values.
+
+use std::ops::Range;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, Render, SharedString, Toggled, Window, div, img, px, rgb,
+    uniform_list,
+};
+use vitagene_protocol::sim::SnapshotRefV1;
+use vitagene_protocol::sim_v2_queries::{
+    LeaderboardPageV1, LifeFilter, RankingGroup, RankingMetric, SimV2QueryResultV1,
+};
+use vitagene_render::{PhenotypeVisual, PreviewTheme};
+use vitagene_ui_phenotype::PhenotypePreviewModel;
+
+use crate::command::LeaderboardAction;
+use crate::localization::{
+    LeaderboardLanguage, LeaderboardTextKey, describe_preview_localized, life_label, metric_label,
+    ranking_metric_label, tab_label, text,
+};
+use crate::model::{
+    CompareToggle, FilterControl, LeaderboardColumn, LeaderboardDetailAction, LeaderboardFocusArea,
+    LeaderboardKey, LeaderboardModel, LeaderboardRequest, LeaderboardResponseOutcome,
+    LeaderboardRow, LeaderboardSnapshotMode, LeaderboardStatus,
+};
+use crate::presentation::{
+    CandidateLifeState, CompareCaveat, CompareKey, CompareModel, MAIN_COLUMNS,
+    candidate_aria_label, candidate_label, column_value_text, ranking_metric_value_text,
+};
+
+/// Fixed row height of the virtualized table (logical px).
+pub const LEADERBOARD_ROW_HEIGHT_PX: f32 = 30.0;
+/// Row preview thumbnail size (protocol token minimum hit area).
+pub const LEADERBOARD_ROW_PREVIEW_PX: u16 = 24;
+/// Podium card preview size.
+pub const LEADERBOARD_PODIUM_PREVIEW_PX: u16 = 40;
+/// Detail drawer large portrait size.
+pub const LEADERBOARD_DETAIL_PREVIEW_PX: u16 = 64;
+/// Fixed virtualized table body height (logical px).
+pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
+const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
+const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
+
+const TOKEN_BG: u32 = 0x05_09_0F;
+const TOKEN_PANEL: u32 = 0x06_0C_14;
+const TOKEN_PANEL_ALT: u32 = 0x07_0E_17;
+const TOKEN_VIEWPORT_BG: u32 = 0x03_07_0D;
+const TOKEN_LINE: u32 = 0x18_30_42;
+const TOKEN_CYAN: u32 = 0x4D_E8_FF;
+const TOKEN_TEAL: u32 = 0x2A_E6_B4;
+const TOKEN_AMBER: u32 = 0xFF_C8_57;
+const TOKEN_MAGENTA: u32 = 0xFF_5C_D6;
+const TOKEN_TEXT: u32 = 0xD7_F3_FF;
+const TOKEN_MUTED: u32 = 0x6C_8C_A3;
+const TOKEN_SELECTION: u32 = 0x1D_3D_52;
+
+fn color(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+/// Visual theme of the leaderboard panel using design tokens v0 (docs/06 §6.6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeaderboardTheme {
+    /// Window/overlay background.
+    pub background: Hsla,
+    /// Panel background.
+    pub panel: Hsla,
+    /// Alternate panel/row background.
+    pub panel_alt: Hsla,
+    /// Deep viewport/preview background.
+    pub viewport_background: Hsla,
+    /// Border/divider token.
+    pub line: Hsla,
+    /// Primary text token.
+    pub text: Hsla,
+    /// Secondary text token.
+    pub muted: Hsla,
+    /// Primary accent/focus ring token.
+    pub cyan: Hsla,
+    /// Positive/status token.
+    pub teal: Hsla,
+    /// Warning/caveat token.
+    pub amber: Hsla,
+    /// Mutation/replay/compare token.
+    pub magenta: Hsla,
+    /// Selected row background.
+    pub selection: Hsla,
+    /// Focus ring/stroke color (2 px cyan token).
+    pub focus_ring: Hsla,
+    /// Preview raster theme.
+    pub preview_theme: PreviewTheme,
+}
+
+impl Default for LeaderboardTheme {
+    fn default() -> Self {
+        Self {
+            background: color(TOKEN_BG),
+            panel: color(TOKEN_PANEL),
+            panel_alt: color(TOKEN_PANEL_ALT),
+            viewport_background: color(TOKEN_VIEWPORT_BG),
+            line: color(TOKEN_LINE),
+            text: color(TOKEN_TEXT),
+            muted: color(TOKEN_MUTED),
+            cyan: color(TOKEN_CYAN),
+            teal: color(TOKEN_TEAL),
+            amber: color(TOKEN_AMBER),
+            magenta: color(TOKEN_MAGENTA),
+            selection: color(TOKEN_SELECTION),
+            focus_ring: color(TOKEN_CYAN),
+            preview_theme: PreviewTheme::Dark,
+        }
+    }
+}
+
+fn focus_ring_color(theme: &LeaderboardTheme) -> Hsla {
+    theme.focus_ring
+}
+
+/// GPUI Leaderboard / Hall of Fame panel entity.
+pub struct LeaderboardPanel {
+    model: LeaderboardModel,
+    theme: LeaderboardTheme,
+    previews: PhenotypePreviewModel,
+    focus_handle: FocusHandle,
+    emitted_actions: Vec<LeaderboardAction>,
+    last_built_range: Option<Range<usize>>,
+}
+
+impl EventEmitter<LeaderboardAction> for LeaderboardPanel {}
+
+impl LeaderboardPanel {
+    /// Create a panel over a headless model.
+    pub fn new(model: LeaderboardModel, cx: &App) -> Self {
+        Self {
+            model,
+            theme: LeaderboardTheme::default(),
+            previews: PhenotypePreviewModel::default(),
+            focus_handle: cx.focus_handle(),
+            emitted_actions: Vec::new(),
+            last_built_range: None,
+        }
+    }
+
+    /// Create a panel with a custom theme.
+    pub fn with_theme(model: LeaderboardModel, theme: LeaderboardTheme, cx: &App) -> Self {
+        let mut panel = Self::new(model, cx);
+        panel.theme = theme;
+        panel
+    }
+
+    /// Read-only model access.
+    pub const fn model(&self) -> &LeaderboardModel {
+        &self.model
+    }
+
+    /// Mutable model access for host integration; call [`Self::flush_events`]
+    /// afterwards to forward any emitted host actions.
+    pub fn model_mut(&mut self) -> &mut LeaderboardModel {
+        &mut self.model
+    }
+
+    /// Current theme.
+    pub const fn theme(&self) -> &LeaderboardTheme {
+        &self.theme
+    }
+
+    /// Replace theme; resets cached GPUI preview images if preview theme changed.
+    pub fn set_theme(&mut self, theme: LeaderboardTheme) {
+        if theme.preview_theme != self.theme.preview_theme {
+            self.previews.clear();
+        }
+        self.theme = theme;
+    }
+
+    /// Shared phenotype preview model (atlas + GPUI image cache).
+    pub const fn previews(&self) -> &PhenotypePreviewModel {
+        &self.previews
+    }
+
+    /// Mutable phenotype preview cache access.
+    pub fn previews_mut(&mut self) -> &mut PhenotypePreviewModel {
+        &mut self.previews
+    }
+
+    /// Focus handle for host focus bookkeeping.
+    pub fn focus_handle_ref(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// Move keyboard focus to the leaderboard panel.
+    pub fn focus_self(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Last visible row range built by the virtualized table processor.
+    pub fn last_built_range(&self) -> Option<Range<usize>> {
+        self.last_built_range.clone()
+    }
+
+    /// Drain typed host actions queued by panel interactions.
+    pub fn take_actions(&mut self) -> Vec<LeaderboardAction> {
+        let mut actions = std::mem::take(&mut self.emitted_actions);
+        actions.extend(self.model.take_actions());
+        actions
+    }
+
+    /// Drain outgoing read-only requests queued by model changes.
+    pub fn take_requests(&mut self) -> Vec<LeaderboardRequest> {
+        self.model.drain_requests()
+    }
+
+    /// Forward any actions queued on the model to the GPUI event stream.
+    pub fn flush_events(&mut self, cx: &mut Context<Self>) {
+        let actions = self.model.take_actions();
+        if !actions.is_empty() {
+            for action in actions {
+                self.emitted_actions.push(action.clone());
+                cx.emit(action);
+            }
+            cx.notify();
+        }
+    }
+
+    fn after_change(&mut self, cx: &mut Context<Self>) {
+        self.flush_events(cx);
+        cx.notify();
+    }
+
+    fn emit_action(&mut self, action: LeaderboardAction, cx: &mut Context<Self>) {
+        self.emitted_actions.push(action.clone());
+        cx.emit(action);
+        cx.notify();
+    }
+
+    /// Change UI language.
+    pub fn set_language(&mut self, language: LeaderboardLanguage, cx: &mut Context<Self>) {
+        self.model.set_language(language);
+        cx.notify();
+    }
+
+    /// Select a ranking group tab.
+    pub fn set_group(&mut self, group: RankingGroup, cx: &mut Context<Self>) {
+        self.model.set_group(group);
+        self.after_change(cx);
+    }
+
+    /// Replace filters.
+    pub fn set_filters(
+        &mut self,
+        filters: crate::model::LeaderboardFilters,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.set_filters(filters);
+        self.after_change(cx);
+    }
+
+    /// Set local search text.
+    pub fn set_search(&mut self, search: impl Into<String>, cx: &mut Context<Self>) {
+        self.model.set_search(search);
+        self.after_change(cx);
+    }
+
+    /// Click/activate a sortable column.
+    pub fn sort_by_column(&mut self, column: LeaderboardColumn, cx: &mut Context<Self>) {
+        self.model.sort_by_column(column);
+        self.after_change(cx);
+    }
+
+    /// Feed a newest committed live snapshot.
+    pub fn update_live_snapshot(
+        &mut self,
+        snapshot: SnapshotRefV1,
+        now_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.update_live_snapshot(snapshot, now_ms);
+        self.after_change(cx);
+    }
+
+    /// Poll throttled refresh scheduling.
+    pub fn poll_refresh(&mut self, now_ms: u64, cx: &mut Context<Self>) -> bool {
+        let emitted = self.model.poll(now_ms);
+        self.after_change(cx);
+        emitted
+    }
+
+    /// Toggle live/frozen snapshot mode.
+    pub fn toggle_snapshot_mode(&mut self, cx: &mut Context<Self>) {
+        self.model.toggle_snapshot_mode();
+        self.after_change(cx);
+    }
+
+    /// Re-query the current snapshot from the first page.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
+        let emitted = self.model.refresh();
+        self.after_change(cx);
+        emitted
+    }
+
+    /// Request the next cursor page.
+    pub fn load_next_page(&mut self, cx: &mut Context<Self>) -> bool {
+        let emitted = self.model.load_next_page();
+        self.after_change(cx);
+        emitted
+    }
+
+    /// Accept a page reply for a request id.
+    pub fn accept_page(
+        &mut self,
+        request_id: u64,
+        page: LeaderboardPageV1,
+        cx: &mut Context<Self>,
+    ) -> LeaderboardResponseOutcome {
+        let outcome = self.model.accept_page(request_id, page);
+        self.after_change(cx);
+        outcome
+    }
+
+    /// Accept a typed query result reply for a request id.
+    pub fn accept_result(
+        &mut self,
+        request_id: u64,
+        result: &SimV2QueryResultV1,
+        cx: &mut Context<Self>,
+    ) -> LeaderboardResponseOutcome {
+        let outcome = self.model.accept_result(request_id, result);
+        self.after_change(cx);
+        outcome
+    }
+
+    /// Accept a host error reply for a request id.
+    pub fn accept_error(
+        &mut self,
+        request_id: u64,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) -> LeaderboardResponseOutcome {
+        let outcome = self.model.accept_error(request_id, message);
+        self.after_change(cx);
+        outcome
+    }
+
+    /// Accept a host unavailable reply for a request id.
+    pub fn accept_unavailable(
+        &mut self,
+        request_id: u64,
+        reason: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) -> LeaderboardResponseOutcome {
+        let outcome = self.model.accept_unavailable(request_id, reason);
+        self.after_change(cx);
+        outcome
+    }
+
+    /// Select a visible row and open the detail drawer.
+    pub fn open_detail_for_visible(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let opened = self.model.open_detail_for_visible(index);
+        self.after_change(cx);
+        opened
+    }
+
+    /// Toggle compare membership for a visible row.
+    pub fn toggle_compare_for_visible(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<CompareToggle> {
+        let result = if self.model.select_visible(index) {
+            self.model.toggle_compare_selected()
+        } else {
+            None
+        };
+        self.after_change(cx);
+        result
+    }
+
+    /// Toggle compare membership by key.
+    pub fn toggle_compare_key(&mut self, key: CompareKey, cx: &mut Context<Self>) -> CompareToggle {
+        let toggle = self.model.toggle_compare_key(key);
+        self.after_change(cx);
+        toggle
+    }
+
+    /// Activate a typed detail action.
+    pub fn activate_detail_action(
+        &mut self,
+        action: LeaderboardDetailAction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let activated = self.model.trigger_detail_action(action);
+        if action == LeaderboardDetailAction::Close {
+            self.model.set_focus_area(LeaderboardFocusArea::Table);
+        }
+        self.after_change(cx);
+        activated
+    }
+
+    /// Handle one translated keyboard key.
+    pub fn handle_key(&mut self, key: LeaderboardKey, cx: &mut Context<Self>) -> bool {
+        let handled = self.model.handle_key(key);
+        if handled {
+            self.after_change(cx);
+        }
+        handled
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = map_key_event(event) else {
+            return;
+        };
+        if self.model.handle_key(key) {
+            self.after_change(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Rendering helpers
+    // ------------------------------------------------------------------
+
+    fn render_header(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let status = self.model.status();
+        let status_text = status_text(&self.model, language);
+        let snapshot_text = snapshot_text(&self.model, language);
+        let mode = self.model.snapshot_mode();
+        let mode_label = match mode {
+            LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::SnapshotModeLive),
+            LeaderboardSnapshotMode::Frozen => {
+                text(language, LeaderboardTextKey::SnapshotModeFrozen)
+            }
+        };
+        let mode_action = match mode {
+            LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::FreezeAction),
+            LeaderboardSnapshotMode::Frozen => text(language, LeaderboardTextKey::LiveAction),
+        };
+        let mode_hint = match mode {
+            LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::LiveHint),
+            LeaderboardSnapshotMode::Frozen => text(language, LeaderboardTextKey::FrozenHint),
+        };
+        let status_glyph = status_glyph(status);
+
+        let title_block = div()
+            .flex()
+            .flex_col()
+            .min_w(px(0.0))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.cyan)
+                    .child(text(language, LeaderboardTextKey::Title)),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.muted)
+                    .child(format!(
+                        "{} · {}",
+                        text(language, LeaderboardTextKey::Subtitle),
+                        text(language, LeaderboardTextKey::ShortcutHint)
+                    )),
+            );
+
+        let status_node = div()
+            .id("leaderboard-status")
+            .accessibility_id("leaderboard-status")
+            .role(gpui::Role::Status)
+            .aria_label(SharedString::from(status_text.clone()))
+            .aria_description(SharedString::from(snapshot_text.clone()))
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .text_size(px(11.0))
+            .text_color(theme.text)
+            .child(format!("{status_glyph} {status_text}"))
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.muted)
+                    .child(snapshot_text),
+            );
+
+        let mode_button = div()
+            .id("leaderboard-snapshot-mode")
+            .accessibility_id("leaderboard-snapshot-mode")
+            .role(gpui::Role::Button)
+            .aria_label(SharedString::from(format!(
+                "{}: {mode_label} · {mode_action}",
+                text(language, LeaderboardTextKey::Snapshot)
+            )))
+            .aria_description(mode_hint)
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .cursor_pointer()
+            .text_color(theme.cyan)
+            .child(format!("{} {mode_label}", mode_glyph(mode)))
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.toggle_snapshot_mode(cx);
+            }));
+
+        let refresh_button = div()
+            .id("leaderboard-refresh")
+            .accessibility_id("leaderboard-refresh")
+            .role(gpui::Role::Button)
+            .aria_label(text(language, LeaderboardTextKey::Refresh))
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .cursor_pointer()
+            .text_color(theme.teal)
+            .child(format!("↻ {}", text(language, LeaderboardTextKey::Refresh)))
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.refresh(cx);
+            }));
+
+        let close_button = div()
+            .id("leaderboard-close")
+            .accessibility_id("leaderboard-close")
+            .role(gpui::Role::Button)
+            .aria_label(text(language, LeaderboardTextKey::CloseHint))
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .cursor_pointer()
+            .text_color(theme.amber)
+            .child(format!(
+                "✕ {}",
+                text(language, LeaderboardTextKey::CloseButton)
+            ))
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.emit_action(LeaderboardAction::Close, cx);
+            }));
+
+        div()
+            .w_full()
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .child(title_block)
+            .child(div().flex_1())
+            .child(status_node)
+            .child(mode_button)
+            .child(refresh_button)
+            .child(close_button)
+    }
+
+    fn render_tabs(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut tabs = div()
+            .id("leaderboard-tabs")
+            .accessibility_id("leaderboard-tabs")
+            .role(gpui::Role::TabList)
+            .aria_label(text(language, LeaderboardTextKey::TabsAria))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.line)
+            .bg(theme.panel);
+
+        for group in [
+            RankingGroup::Cells,
+            RankingGroup::Genomes,
+            RankingGroup::Lineages,
+        ] {
+            let active = self.model.filters().group == group;
+            let label = tab_label(language, group);
+            let tab = div()
+                .id(("leaderboard-tab", group as usize))
+                .accessibility_id(format!("leaderboard-tab-{}", group.name()))
+                .role(gpui::Role::Tab)
+                .aria_label(SharedString::from(format!(
+                    "{label} — {}",
+                    text(language, LeaderboardTextKey::TabAriaSuffix)
+                )))
+                .aria_selected(active)
+                .aria_description(text(language, LeaderboardTextKey::TabsAria))
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(if active { theme.cyan } else { theme.line })
+                .bg(if active {
+                    theme.selection
+                } else {
+                    theme.panel_alt
+                })
+                .cursor_pointer()
+                .text_color(if active { theme.cyan } else { theme.text })
+                .child(format!("{} {label}", if active { "●" } else { "○" }))
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.set_group(group, cx);
+                }));
+            tabs = tabs.child(tab);
+        }
+        tabs.when(focused, |tabs| {
+            tabs.border_1().border_color(focus_ring_color(theme))
+        })
+        .into_any_element()
+    }
+
+    fn render_search_control(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let search = self.model.filters().search.clone();
+        let display = if search.is_empty() {
+            text(language, LeaderboardTextKey::SearchPlaceholder).to_string()
+        } else if focused {
+            format!("{search}_")
+        } else {
+            search.clone()
+        };
+        let is_empty = search.is_empty();
+        let value = if is_empty {
+            text(language, LeaderboardTextKey::SearchPlaceholder).to_string()
+        } else {
+            search
+        };
+        div()
+            .id("leaderboard-search")
+            .accessibility_id("leaderboard-search")
+            .role(gpui::Role::TextInput)
+            .aria_label(text(language, LeaderboardTextKey::Search))
+            .aria_value(SharedString::from(value))
+            .aria_placeholder(text(language, LeaderboardTextKey::SearchPlaceholder))
+            .aria_description(text(language, LeaderboardTextKey::SearchHint))
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(if focused {
+                focus_ring_color(theme)
+            } else {
+                theme.line
+            })
+            .bg(theme.viewport_background)
+            .text_color(if is_empty { theme.muted } else { theme.text })
+            .cursor_pointer()
+            .min_w(px(190.0))
+            .child(display)
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.model.set_focus_area(LeaderboardFocusArea::Search);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn filter_control_text(&self, language: LeaderboardLanguage, control: FilterControl) -> String {
+        let editing = self
+            .model
+            .filter_edit()
+            .is_some_and(|edit| edit.control == control);
+        if editing {
+            let buffer = self
+                .model
+                .filter_edit()
+                .map(|edit| edit.buffer.clone())
+                .unwrap_or_default();
+            return format!("{}: {buffer}_", control.label(language));
+        }
+        let value = match control {
+            FilterControl::Life => life_label(language, self.model.filters().life).to_string(),
+            FilterControl::FromTick => self.model.filters().from_tick.to_string(),
+            FilterControl::ToTick => self
+                .model
+                .filters()
+                .to_tick
+                .map(|tick| tick.to_string())
+                .unwrap_or_else(|| text(language, LeaderboardTextKey::ToTickUnbounded).to_string()),
+            FilterControl::MinAge => self.model.filters().min_age.to_string(),
+            FilterControl::MinObservations => self.model.filters().min_observations.to_string(),
+            FilterControl::Genome => self
+                .model
+                .filters()
+                .genome
+                .as_ref()
+                .map(crate::presentation::genome_short_id)
+                .unwrap_or_else(|| text(language, LeaderboardTextKey::Any).to_string()),
+            FilterControl::Lineage => self
+                .model
+                .filters()
+                .lineage
+                .map(|id| format!("#{id}"))
+                .unwrap_or_else(|| text(language, LeaderboardTextKey::Any).to_string()),
+            FilterControl::Reset => {
+                return text(language, LeaderboardTextKey::ResetFilters).to_string();
+            }
+        };
+        format!("{}: {value}", control.label(language))
+    }
+
+    fn filter_control_hint(
+        &self,
+        language: LeaderboardLanguage,
+        control: FilterControl,
+    ) -> &'static str {
+        match control {
+            FilterControl::Life => text(language, LeaderboardTextKey::FilterLifeHint),
+            FilterControl::Reset => text(language, LeaderboardTextKey::FilterResetHint),
+            FilterControl::Genome => text(language, LeaderboardTextKey::FilterGenomeHint),
+            _ => text(language, LeaderboardTextKey::FilterNumericHint),
+        }
+    }
+
+    fn render_filters(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused_area: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let search_focused = self.model.focus_area() == LeaderboardFocusArea::Search;
+        let search = self.render_search_control(language, theme, search_focused, cx);
+
+        let mut life_group = div()
+            .id("leaderboard-life-filters")
+            .accessibility_id("leaderboard-life-filters")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::LifeFilter))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(
+                if focused_area && self.model.focused_filter() == FilterControl::Life {
+                    focus_ring_color(theme)
+                } else {
+                    theme.line
+                },
+            );
+        for life in [LifeFilter::All, LifeFilter::Alive, LifeFilter::Dead] {
+            let active = self.model.filters().life == life;
+            let label = life_label(language, life);
+            life_group = life_group.child(
+                div()
+                    .id(("leaderboard-life", life as usize))
+                    .accessibility_id(format!("leaderboard-life-{}", life.name()))
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(label)
+                    .aria_selected(active)
+                    .px_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(if active { theme.teal } else { theme.line })
+                    .bg(if active {
+                        theme.selection
+                    } else {
+                        theme.panel_alt
+                    })
+                    .text_color(if active { theme.teal } else { theme.text })
+                    .cursor_pointer()
+                    .child(format!("{} {label}", if active { "●" } else { "○" }))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.model.set_life_filter(life);
+                        this.after_change(cx);
+                    })),
+            );
+        }
+
+        let mut controls = div()
+            .id("leaderboard-filter-controls")
+            .accessibility_id("leaderboard-filter-controls")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::FilterControlsAria))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1();
+
+        for (index, control) in FilterControl::ALL.iter().copied().enumerate() {
+            if control == FilterControl::Life {
+                continue;
+            }
+            let focused = focused_area && self.model.focused_filter() == control;
+            let text = self.filter_control_text(language, control);
+            let hint = self.filter_control_hint(language, control);
+            let control_element = div()
+                .id(("leaderboard-filter", index))
+                .accessibility_id(format!("leaderboard-filter-{}", index))
+                .role(gpui::Role::Button)
+                .aria_label(SharedString::from(text.clone()))
+                .aria_description(hint)
+                .px_1()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(if focused {
+                    focus_ring_color(theme)
+                } else {
+                    theme.line
+                })
+                .bg(theme.panel_alt)
+                .text_color(if focused { theme.cyan } else { theme.text })
+                .cursor_pointer()
+                .child(text)
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.model.set_focus_area(LeaderboardFocusArea::Filters);
+                    this.model.set_focused_filter(control);
+                    if control == FilterControl::Reset {
+                        this.model.reset_filters();
+                    } else if control.editable() {
+                        let _ = this.model.activate_filter_control();
+                    }
+                    this.after_change(cx);
+                }));
+            controls = controls.child(control_element);
+        }
+
+        let hint_text = if focused_area {
+            match self.model.focused_filter() {
+                FilterControl::Life => text(language, LeaderboardTextKey::FilterLifeHint),
+                FilterControl::Reset => text(language, LeaderboardTextKey::FilterResetHint),
+                FilterControl::Genome => text(language, LeaderboardTextKey::FilterGenomeHint),
+                _ if self.model.filter_edit().is_some() => {
+                    text(language, LeaderboardTextKey::FilterEditingHint)
+                }
+                _ => text(language, LeaderboardTextKey::FilterNumericHint),
+            }
+        } else if search_focused || !self.model.filters().search.is_empty() {
+            text(language, LeaderboardTextKey::SearchHint)
+        } else {
+            text(language, LeaderboardTextKey::KeyHint)
+        };
+
+        div()
+            .id("leaderboard-filters")
+            .accessibility_id("leaderboard-filters")
+            .role(gpui::Role::Region)
+            .aria_label(text(language, LeaderboardTextKey::FiltersAria))
+            .w_full()
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.line)
+            .bg(theme.panel)
+            .when(focused_area, |bar| {
+                bar.border_1().border_color(focus_ring_color(theme))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(search)
+                    .child(life_group)
+                    .child(controls),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.muted)
+                    .child(hint_text),
+            )
+            .into_any_element()
+    }
+
+    fn render_podium(
+        &mut self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows: Vec<LeaderboardRow> = self.model.podium_rows().into_iter().cloned().collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let group = self.model.filters().group;
+        let sort = self.model.sort();
+        let mut podium = div()
+            .id("leaderboard-podium")
+            .accessibility_id("leaderboard-podium")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::PodiumAria))
+            .flex()
+            .flex_row()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .w_full();
+
+        for (index, row) in rows.iter().enumerate() {
+            let aria = candidate_aria_label(language, group, &row.score);
+            let preview = preview_any(
+                &mut self.previews,
+                row.visual.as_ref(),
+                LEADERBOARD_PODIUM_PREVIEW_PX,
+                format!("leaderboard-podium-preview-{index}"),
+                format!("podium-{index}"),
+                language,
+                theme.preview_theme,
+            );
+            let label = candidate_label(group, &row.score);
+            let score_label = ranking_metric_label(language, sort.metric);
+            let score_value = ranking_metric_value_text(language, &row.score, sort.metric);
+            let key_metric_one = format!(
+                "{}: {}",
+                ranking_metric_label(language, RankingMetric::Longevity),
+                ranking_metric_value_text(language, &row.score, RankingMetric::Longevity)
+            );
+            let key_metric_two = format!(
+                "{}: {}",
+                ranking_metric_label(language, RankingMetric::Efficiency),
+                ranking_metric_value_text(language, &row.score, RankingMetric::Efficiency)
+            );
+            let key_metric_three = format!(
+                "{}: {}",
+                ranking_metric_label(language, RankingMetric::Offspring),
+                ranking_metric_value_text(language, &row.score, RankingMetric::Offspring)
+            );
+            let card_aria = format!(
+                "{}: {}, {} #{}: {}",
+                text(language, LeaderboardTextKey::PodiumCardAria),
+                aria,
+                text(language, LeaderboardTextKey::RankLabel),
+                row.score.rank,
+                text(language, LeaderboardTextKey::ScoreLabel)
+            );
+            let card = div()
+                .id(("leaderboard-podium-card", index))
+                .accessibility_id(format!("leaderboard-podium-card-{index}"))
+                .role(gpui::Role::Button)
+                .aria_label(SharedString::from(card_aria))
+                .aria_description(SharedString::from(format!(
+                    "{key_metric_one}; {key_metric_two}; {key_metric_three}"
+                )))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w(px(0.0))
+                .p_2()
+                .rounded_sm()
+                .border_1()
+                .border_color(theme.line)
+                .bg(theme.panel_alt)
+                .cursor_pointer()
+                .child(preview)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme.cyan)
+                                        .child(format!(
+                                            "{} #{}",
+                                            if index == 0 { "★" } else { "◆" },
+                                            row.score.rank
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme.text)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(label),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(format!(
+                                    "{} · {} #{}",
+                                    crate::presentation::genome_short_id(&row.score.sample.genome),
+                                    text(language, LeaderboardTextKey::Lineage),
+                                    row.score.sample.lineage_id
+                                )),
+                        )
+                        .child(
+                            div()
+                                .px_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme.teal)
+                                .text_size(px(10.0))
+                                .text_color(theme.teal)
+                                .child(format!("{score_label}: {score_value}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(key_metric_one),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(key_metric_two),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(key_metric_three),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.open_detail_for_visible(index, cx);
+                }));
+            podium = podium.child(card);
+        }
+        Some(podium.into_any_element())
+    }
+
+    fn render_table_header(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused_headers: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut header = div()
+            .w_full()
+            .h(px(TABLE_HEADER_HEIGHT_PX))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.line)
+            .bg(theme.panel_alt)
+            .text_size(px(10.0))
+            .text_color(theme.muted)
+            .child(
+                div()
+                    .w(px(44.0))
+                    .flex_none()
+                    .child(text(language, LeaderboardTextKey::ColumnRank)),
+            )
+            .child(
+                div()
+                    .w(px(160.0))
+                    .flex_none()
+                    .child(text(language, LeaderboardTextKey::ColumnCandidate)),
+            )
+            .child(
+                div()
+                    .w(px(84.0))
+                    .flex_none()
+                    .child(text(language, LeaderboardTextKey::ColumnStatus)),
+            );
+
+        for (index, column) in MAIN_COLUMNS.iter().copied().enumerate() {
+            let active = self.model.sort().metric == column.metric();
+            let direction = if active {
+                if self.model.sort().descending {
+                    text(language, LeaderboardTextKey::SortedDescending)
+                } else {
+                    text(language, LeaderboardTextKey::SortedAscending)
+                }
+            } else {
+                ""
+            };
+            let label = format!(
+                "{}{}",
+                column.label(language),
+                if active {
+                    if self.model.sort().descending {
+                        " ▼"
+                    } else {
+                        " ▲"
+                    }
+                } else {
+                    ""
+                }
+            );
+            let aria = if active {
+                format!(
+                    "{}: {} ({direction})",
+                    text(language, LeaderboardTextKey::SortBy),
+                    column.label(language)
+                )
+            } else {
+                format!(
+                    "{}: {}",
+                    text(language, LeaderboardTextKey::SortBy),
+                    column.label(language)
+                )
+            };
+            let focused = focused_headers && self.model.focused_column() == index;
+            header = header.child(
+                div()
+                    .id(("leaderboard-header", index))
+                    .accessibility_id(format!("leaderboard-header-{index}"))
+                    .role(gpui::Role::ColumnHeader)
+                    .aria_label(SharedString::from(aria))
+                    .aria_description(text(language, LeaderboardTextKey::SortHint))
+                    .aria_selected(active)
+                    .w(px(76.0))
+                    .flex_none()
+                    .px_1()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(if focused {
+                        focus_ring_color(theme)
+                    } else if active {
+                        theme.cyan
+                    } else {
+                        theme.line
+                    })
+                    .text_color(if active { theme.cyan } else { theme.text })
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.sort_by_column(column, cx);
+                    })),
+            );
+        }
+
+        header.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(text(language, LeaderboardTextKey::ColumnCompare)),
+        )
+    }
+
+    fn render_row(
+        args: RowRenderArgs<'_>,
+        previews: &mut PhenotypePreviewModel,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let RowRenderArgs {
+            group,
+            language,
+            theme,
+            visible_index,
+            row,
+            selected,
+            compared,
+        } = args;
+        let label = candidate_label(group, &row.score);
+        let aria = candidate_aria_label(language, group, &row.score);
+        let life = crate::presentation::life_summary(&row.score);
+        let life_label_text = match life.state {
+            CandidateLifeState::Alive => text(language, LeaderboardTextKey::StatusAlive),
+            CandidateLifeState::Dead => text(language, LeaderboardTextKey::StatusDead),
+            CandidateLifeState::Mixed => text(language, LeaderboardTextKey::StatusMixed),
+        };
+        let life_glyph = match life.state {
+            CandidateLifeState::Alive => "●",
+            CandidateLifeState::Dead => "✕",
+            CandidateLifeState::Mixed => "◐",
+        };
+        let mut metric_labels = String::new();
+        for column in MAIN_COLUMNS {
+            let _ = std::fmt::Write::write_fmt(
+                &mut metric_labels,
+                format_args!(
+                    "{}: {}; ",
+                    column.label(language),
+                    column_value_text(language, row, column)
+                ),
+            );
+        }
+        let row_aria = format!(
+            "{} {}, {} — {life_label_text}; {} — {}",
+            text(language, LeaderboardTextKey::RowAriaPrefix),
+            visible_index + 1,
+            aria,
+            metric_labels,
+            if compared {
+                text(language, LeaderboardTextKey::CompareSelected)
+            } else {
+                text(language, LeaderboardTextKey::CompareNotSelected)
+            }
+        );
+        let row_description = format!(
+            "{}{}{}",
+            if life.any_censored {
+                format!("{} ", text(language, LeaderboardTextKey::Censored))
+            } else {
+                String::new()
+            },
+            if life.any_partial {
+                format!("{} ", text(language, LeaderboardTextKey::Partial))
+            } else {
+                String::new()
+            },
+            text(language, LeaderboardTextKey::TableHint)
+        );
+        let preview = preview_any(
+            previews,
+            row.visual.as_ref(),
+            LEADERBOARD_ROW_PREVIEW_PX,
+            format!("leaderboard-row-preview-{visible_index}"),
+            format!("row-{visible_index}"),
+            language,
+            theme.preview_theme,
+        );
+
+        let mut element = div()
+            .id(("leaderboard-row", visible_index))
+            .accessibility_id(format!("leaderboard-row-{visible_index}"))
+            .role(gpui::Role::Row)
+            .aria_label(SharedString::from(row_aria))
+            .aria_description(SharedString::from(row_description))
+            .aria_selected(selected)
+            .aria_row_index(visible_index)
+            .w_full()
+            .h(px(TABLE_ROW_HEIGHT_PX))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.line)
+            .when(selected, |row| row.bg(theme.selection))
+            .when(!selected, |row| row.bg(theme.panel))
+            .text_size(px(11.0))
+            .text_color(theme.text)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.open_detail_for_visible(visible_index, cx);
+            }))
+            .child(
+                div()
+                    .w(px(44.0))
+                    .flex_none()
+                    .text_color(theme.cyan)
+                    .child(format!("#{}", row.score.rank)),
+            )
+            .child(div().w(px(28.0)).flex_none().child(preview))
+            .child(
+                div()
+                    .w(px(132.0))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme.muted)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(format!(
+                                "{} · {} #{}",
+                                crate::presentation::genome_short_id(&row.score.sample.genome),
+                                text(language, LeaderboardTextKey::Lineage),
+                                row.score.sample.lineage_id
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(84.0))
+                    .flex_none()
+                    .text_color(if life.state == CandidateLifeState::Dead {
+                        theme.amber
+                    } else if life.state == CandidateLifeState::Alive {
+                        theme.teal
+                    } else {
+                        theme.magenta
+                    })
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(format!("{life_glyph} {life_label_text}")),
+            );
+
+        for column in MAIN_COLUMNS {
+            element = element.child(
+                div()
+                    .w(px(76.0))
+                    .flex_none()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(column_value_text(language, row, column)),
+            );
+        }
+
+        let compare_aria = format!(
+            "{}: {} — {}",
+            text(language, LeaderboardTextKey::ActionCompare),
+            aria,
+            if compared {
+                text(language, LeaderboardTextKey::CompareSelected)
+            } else {
+                text(language, LeaderboardTextKey::CompareNotSelected)
+            }
+        );
+        let compare_button = div()
+            .id(("leaderboard-compare-toggle", visible_index))
+            .accessibility_id(format!("leaderboard-compare-toggle-{visible_index}"))
+            .role(gpui::Role::CheckBox)
+            .aria_label(SharedString::from(compare_aria))
+            .aria_description(text(
+                language,
+                if compared {
+                    LeaderboardTextKey::CompareRemove
+                } else {
+                    LeaderboardTextKey::CompareAdd
+                },
+            ))
+            .aria_toggled(if compared {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .flex_1()
+            .min_w(px(24.0))
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(if compared { theme.magenta } else { theme.line })
+            .text_color(if compared { theme.magenta } else { theme.muted })
+            .cursor_pointer()
+            .child(if compared { "☑" } else { "☐" })
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                cx.stop_propagation();
+                if this.model.select_visible(visible_index) {
+                    this.model.toggle_compare_selected();
+                }
+                this.after_change(cx);
+            }));
+        element = element.child(compare_button);
+        element.into_any_element()
+    }
+
+    fn render_table(
+        &mut self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused_table: bool,
+        focused_headers: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let visible_len = self.model.visible_len();
+        let header = self.render_table_header(language, theme, focused_headers, cx);
+        let table_aria = format!(
+            "{} — {} {} {}",
+            text(language, LeaderboardTextKey::TableAria),
+            text(language, LeaderboardTextKey::LoadedLabel),
+            self.model.rows().len(),
+            text(language, LeaderboardTextKey::RowsLabel)
+        );
+        let mut table = div()
+            .id("leaderboard-table")
+            .accessibility_id("leaderboard-table")
+            .role(gpui::Role::Table)
+            .aria_label(SharedString::from(table_aria))
+            .aria_description(text(language, LeaderboardTextKey::TableHint))
+            .w_full()
+            .h(px(LEADERBOARD_TABLE_HEIGHT_PX))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded_sm()
+            .border_1()
+            .border_color(if focused_table {
+                focus_ring_color(theme)
+            } else {
+                theme.line
+            })
+            .bg(theme.panel)
+            .child(header);
+
+        if visible_len == 0 {
+            table = table.child(
+                div()
+                    .id("leaderboard-no-matches")
+                    .accessibility_id("leaderboard-no-matches")
+                    .role(gpui::Role::Status)
+                    .aria_label(text(language, LeaderboardTextKey::NoSearchMatches))
+                    .p_3()
+                    .text_color(theme.muted)
+                    .child(text(language, LeaderboardTextKey::NoSearchMatches)),
+            );
+        } else {
+            let theme_clone = theme.clone();
+            let list = uniform_list(
+                "vitagene-leaderboard-rows",
+                visible_len,
+                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                    this.last_built_range = Some(range.clone());
+                    let language = this.model.language();
+                    let theme = theme_clone.clone();
+                    let group = this.model.filters().group;
+                    let selected = this.model.selected_visible_index();
+                    let mut rows = Vec::with_capacity(range.len());
+                    for index in range {
+                        let Some(row) = this.model.visible_row(index).cloned() else {
+                            continue;
+                        };
+                        let is_selected = selected == Some(index);
+                        let key = CompareKey {
+                            group,
+                            key: row.key(),
+                        };
+                        let compared = this.model.is_compared(&key);
+                        let element = Self::render_row(
+                            RowRenderArgs {
+                                group,
+                                language,
+                                theme: &theme,
+                                visible_index: index,
+                                row: &row,
+                                selected: is_selected,
+                                compared,
+                            },
+                            &mut this.previews,
+                            cx,
+                        );
+                        rows.push(element);
+                    }
+                    rows
+                }),
+            )
+            .flex_1()
+            .w_full();
+            table = table.child(list);
+        }
+        table.into_any_element()
+    }
+
+    fn render_footer(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let loaded = self.model.rows().len();
+        let total = self.model.total();
+        let pages = self.model.loaded_pages();
+        let mut footer = div()
+            .w_full()
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_size(px(10.0))
+            .text_color(theme.muted)
+            .child(format!(
+                "{} {loaded} {} {total} {} {} {}",
+                text(language, LeaderboardTextKey::LoadedLabel),
+                text(language, LeaderboardTextKey::OfLabel),
+                text(language, LeaderboardTextKey::RowsLabel),
+                pages,
+                text(language, LeaderboardTextKey::PagesLabel),
+            ));
+
+        if let Some(cursor) = self.model.next_cursor() {
+            let _ = cursor;
+            let enabled = self.model.can_load_more();
+            let label = if self.model.is_loading_more() {
+                text(language, LeaderboardTextKey::LoadingMore)
+            } else {
+                text(language, LeaderboardTextKey::LoadMore)
+            };
+            let button = div()
+                .id("leaderboard-load-more")
+                .accessibility_id("leaderboard-load-more")
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(if enabled { theme.cyan } else { theme.line })
+                .text_color(if enabled { theme.cyan } else { theme.muted })
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _event, _window, cx| {
+                            if this.model.load_next_page() {
+                                this.after_change(cx);
+                            }
+                        }))
+                })
+                .child(label);
+            footer = footer.child(button);
+        } else if self.model.status() == LeaderboardStatus::Ready && loaded >= total as usize {
+            footer = footer.child(text(language, LeaderboardTextKey::NoMorePages));
+        }
+
+        if self.model.evicted() > 0 {
+            footer = footer.child(
+                div()
+                    .id("leaderboard-evicted-note")
+                    .accessibility_id("leaderboard-evicted-note")
+                    .role(gpui::Role::Status)
+                    .aria_label(SharedString::from(format!(
+                        "{}{} — {}",
+                        text(language, LeaderboardTextKey::EvictedPrefix),
+                        self.model.evicted(),
+                        text(language, LeaderboardTextKey::EvictedNotice)
+                    )))
+                    .text_color(theme.amber)
+                    .child(format!(
+                        "⚠ {}{} — {}",
+                        text(language, LeaderboardTextKey::EvictedPrefix),
+                        self.model.evicted(),
+                        text(language, LeaderboardTextKey::EvictedNotice)
+                    )),
+            );
+        }
+        if self.model.stale_responses() > 0 {
+            footer = footer.child(
+                div()
+                    .id("leaderboard-stale-note")
+                    .accessibility_id("leaderboard-stale-note")
+                    .role(gpui::Role::Status)
+                    .aria_label(SharedString::from(format!(
+                        "{}{}",
+                        text(language, LeaderboardTextKey::StaleIgnoredPrefix),
+                        self.model.stale_responses()
+                    )))
+                    .text_color(theme.muted)
+                    .child(format!(
+                        "↺ {}{}",
+                        text(language, LeaderboardTextKey::StaleIgnoredPrefix),
+                        self.model.stale_responses()
+                    )),
+            );
+        }
+        if !self.model.filters().search.is_empty() {
+            footer = footer.child(
+                div()
+                    .id("leaderboard-search-hint")
+                    .accessibility_id("leaderboard-search-hint")
+                    .role(gpui::Role::Status)
+                    .aria_label(text(language, LeaderboardTextKey::SearchHint))
+                    .text_color(theme.muted)
+                    .child(text(language, LeaderboardTextKey::SearchHint)),
+            );
+        }
+        footer.child(
+            div()
+                .flex_1()
+                .min_w(px(160.0))
+                .text_size(px(10.0))
+                .text_color(theme.muted)
+                .child(text(language, LeaderboardTextKey::KeyHint)),
+        )
+    }
+
+    fn render_detail(
+        &mut self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused_detail: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let detail = self.model.selected_detail()?;
+        let aria = candidate_aria_label(language, detail.group, &self.model.selected_row()?.score);
+        let preview = preview_any(
+            &mut self.previews,
+            detail.visual.as_ref(),
+            LEADERBOARD_DETAIL_PREVIEW_PX,
+            "leaderboard-detail-preview".to_string(),
+            "detail".to_string(),
+            language,
+            theme.preview_theme,
+        );
+        let life_state_label = match detail.life.state {
+            CandidateLifeState::Alive => text(language, LeaderboardTextKey::StatusAlive),
+            CandidateLifeState::Dead => text(language, LeaderboardTextKey::StatusDead),
+            CandidateLifeState::Mixed => text(language, LeaderboardTextKey::StatusMixed),
+        };
+        let life_state_glyph = match detail.life.state {
+            CandidateLifeState::Alive => "●",
+            CandidateLifeState::Dead => "✕",
+            CandidateLifeState::Mixed => "◐",
+        };
+        let mut description_parts = vec![
+            text(language, LeaderboardTextKey::DetailAria).to_string(),
+            format!(
+                "{}{life_state_label}",
+                text(language, LeaderboardTextKey::StatusPrefix)
+            ),
+        ];
+        if detail.life.any_censored {
+            description_parts.push(text(language, LeaderboardTextKey::Censored).to_string());
+        }
+        if detail.life.any_partial {
+            description_parts.push(text(language, LeaderboardTextKey::Partial).to_string());
+        }
+        if let Some(death) = detail.career.death {
+            description_parts.push(format!(
+                "{} {} · {}: {}",
+                text(language, LeaderboardTextKey::DeathTick),
+                death.tick,
+                text(language, LeaderboardTextKey::DeathCause),
+                death.label(language)
+            ));
+        }
+        if detail.life.any_censored {
+            description_parts.push(text(language, LeaderboardTextKey::CensoredCaveat).to_string());
+        }
+        if detail.life.any_partial {
+            description_parts.push(text(language, LeaderboardTextKey::PartialCaveat).to_string());
+        }
+        let detail_description = description_parts.join(" · ");
+        let mut drawer = div()
+            .id("leaderboard-detail")
+            .accessibility_id("leaderboard-detail")
+            .role(gpui::Role::Complementary)
+            .aria_label(SharedString::from(format!(
+                "{} — {aria}",
+                text(language, LeaderboardTextKey::DetailTitle)
+            )))
+            .aria_description(SharedString::from(detail_description))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .rounded_sm()
+            .border_1()
+            .border_color(if focused_detail {
+                focus_ring_color(theme)
+            } else {
+                theme.line
+            })
+            .bg(theme.panel)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.cyan)
+                            .child(text(language, LeaderboardTextKey::DetailTitle)),
+                    )
+                    .child(
+                        div()
+                            .id("leaderboard-detail-close")
+                            .accessibility_id("leaderboard-detail-close")
+                            .role(gpui::Role::Button)
+                            .aria_label(text(language, LeaderboardTextKey::CloseHint))
+                            .px_1()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(theme.line)
+                            .cursor_pointer()
+                            .text_color(theme.amber)
+                            .child(format!(
+                                "✕ {}",
+                                text(language, LeaderboardTextKey::CloseButton)
+                            ))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.model.close_detail();
+                                this.model.set_focus_area(LeaderboardFocusArea::Table);
+                                this.after_change(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(preview)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text)
+                                    .child(candidate_label(
+                                        detail.group,
+                                        &self.model.selected_row()?.score,
+                                    )),
+                            )
+                            .child(div().text_size(px(10.0)).text_color(theme.muted).child(
+                                format!(
+                                    "{}: {}",
+                                    text(language, LeaderboardTextKey::GenomeIdShort),
+                                    detail.identity.genome_short
+                                ),
+                            ))
+                            .child(div().text_size(px(10.0)).text_color(theme.muted).child(
+                                format!(
+                                    "{} #{} · {} #{}",
+                                    text(language, LeaderboardTextKey::CellIdShort),
+                                    detail.identity.cell_id,
+                                    text(language, LeaderboardTextKey::LineageIdShort),
+                                    detail.identity.lineage_id
+                                ),
+                            ))
+                            .child(div().text_size(px(10.0)).text_color(theme.cyan).child(
+                                format!(
+                                    "{} #{} · {}: {}",
+                                    text(language, LeaderboardTextKey::RankLabel),
+                                    detail.rank,
+                                    text(language, LeaderboardTextKey::ParetoFront),
+                                    pareto_text(language, detail.pareto)
+                                ),
+                            )),
+                    ),
+            );
+
+        // Life / censoring chips with non-color glyphs and honest caveats.
+        let mut life_chips = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .text_size(px(10.0))
+            .child(
+                div()
+                    .px_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.line)
+                    .text_color(theme.text)
+                    .child(format!("{life_state_glyph} {life_state_label}")),
+            );
+        if detail.life.any_censored {
+            life_chips = life_chips.child(
+                div()
+                    .px_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.amber)
+                    .text_color(theme.amber)
+                    .child(format!(
+                        "⧗ {}",
+                        text(language, LeaderboardTextKey::Censored)
+                    )),
+            );
+        }
+        if detail.life.any_partial {
+            life_chips = life_chips.child(
+                div()
+                    .px_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.amber)
+                    .text_color(theme.amber)
+                    .child(format!("◌ {}", text(language, LeaderboardTextKey::Partial))),
+            );
+        }
+        drawer = drawer.child(life_chips);
+        if detail.life.any_censored {
+            drawer = drawer.child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.amber)
+                    .child(text(language, LeaderboardTextKey::CensoredCaveat)),
+            );
+        }
+        if detail.life.any_partial {
+            drawer = drawer.child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.amber)
+                    .child(text(language, LeaderboardTextKey::PartialCaveat)),
+            );
+        }
+
+        // Representative sample and group summary.
+        let parent_text = detail
+            .career
+            .parent
+            .map(|parent| format!("#{parent}"))
+            .unwrap_or_else(|| text(language, LeaderboardTextKey::NoneValue).to_string());
+        let death_text = detail
+            .career
+            .death
+            .map(|death| {
+                format!(
+                    "{} {} · {}: {}",
+                    text(language, LeaderboardTextKey::DeathTick),
+                    death.tick,
+                    text(language, LeaderboardTextKey::DeathCause),
+                    death.label(language)
+                )
+            })
+            .unwrap_or_else(|| text(language, LeaderboardTextKey::Censored).to_string());
+        drawer = drawer.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_size(px(10.0))
+                .child(section_label(
+                    language,
+                    LeaderboardTextKey::SampleInfo,
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::ParentCell),
+                    parent_text,
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::BirthDepth),
+                    detail.career.birth_depth.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::BirthTick),
+                    detail.career.birth_tick.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::ObservedFrom),
+                    detail.career.observed_from.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::AgeTicks),
+                    detail.career.age_ticks.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::DeathCause),
+                    death_text,
+                    theme,
+                )),
+        );
+        drawer = drawer.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_size(px(10.0))
+                .child(section_label(
+                    language,
+                    LeaderboardTextKey::GroupSummary,
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::LivingCount),
+                    detail.group_stats.living.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::DeadCount),
+                    detail.group_stats.dead.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::PartialCount),
+                    detail.group_stats.partial.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::TotalTicks),
+                    detail.group_stats.total_ticks.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::MaxAge),
+                    detail.group_stats.max_age.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::MedianAge),
+                    detail.group_stats.median_age.to_string(),
+                    theme,
+                ))
+                .child(info_row(
+                    text(language, LeaderboardTextKey::MaxDepth),
+                    detail.group_stats.max_depth.to_string(),
+                    theme,
+                )),
+        );
+
+        // Detail actions.
+        let mut actions = div()
+            .id("leaderboard-detail-actions")
+            .accessibility_id("leaderboard-detail-actions")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::DetailActions))
+            .aria_description(text(language, LeaderboardTextKey::DetailActionsHint))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1();
+        let compare_selected = self.model.is_compared(&CompareKey {
+            group: detail.group,
+            key: detail.key.clone(),
+        });
+        for (index, action) in LeaderboardDetailAction::ALL.iter().copied().enumerate() {
+            let enabled = match action {
+                LeaderboardDetailAction::Close => true,
+                LeaderboardDetailAction::FollowCell => detail.life.sample_censored,
+                _ => true,
+            };
+            let focused_action = focused_detail && self.model.detail_action_index() == index;
+            let label = action.label(language);
+            let compare_selected =
+                action == LeaderboardDetailAction::ToggleCompare && compare_selected;
+            let display_label = if action == LeaderboardDetailAction::ToggleCompare {
+                format!(
+                    "{} {}",
+                    if compare_selected { "☑" } else { "☐" },
+                    if compare_selected {
+                        text(language, LeaderboardTextKey::ActionRemoveCompare)
+                    } else {
+                        text(language, LeaderboardTextKey::ActionAddCompare)
+                    }
+                )
+            } else if enabled {
+                format!("▸ {label}")
+            } else {
+                format!("◇ {label}")
+            };
+            let button = div()
+                .id(("leaderboard-detail-action", index))
+                .accessibility_id(format!("leaderboard-detail-action-{index}"))
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .aria_description(if enabled {
+                    ""
+                } else {
+                    text(language, LeaderboardTextKey::FollowUnavailable)
+                })
+                .aria_selected(focused_action)
+                .px_1()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(if focused_action {
+                    focus_ring_color(theme)
+                } else {
+                    theme.line
+                })
+                .bg(theme.panel_alt)
+                .text_color(if enabled { theme.cyan } else { theme.muted })
+                .child(display_label);
+            let button = if enabled {
+                button
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.activate_detail_action(action, cx);
+                    }))
+            } else {
+                button
+            };
+            actions = actions.child(button);
+        }
+        drawer = drawer.child(actions);
+
+        // Full fitness metrics table with raw/Q16.16/value/units columns.
+        let mut metrics = div()
+            .id("leaderboard-detail-metrics")
+            .accessibility_id("leaderboard-detail-metrics")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::FitnessMetrics))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(px(10.0))
+            .child(section_label(
+                language,
+                LeaderboardTextKey::FitnessMetrics,
+                theme,
+            ))
+            .child(table_header_row(
+                &[
+                    text(language, LeaderboardTextKey::MetricLabel),
+                    text(language, LeaderboardTextKey::RawColumn),
+                    text(language, LeaderboardTextKey::Q16Column),
+                    text(language, LeaderboardTextKey::ValueColumn),
+                    text(language, LeaderboardTextKey::UnitsColumn),
+                ],
+                &[120.0, 54.0, 62.0, 64.0, 60.0],
+                theme,
+            ));
+        for row in &detail.metrics {
+            let raw = row
+                .raw
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".to_string());
+            let q16 = row
+                .q16
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".to_string());
+            metrics = metrics.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .text_color(if row.available() {
+                        theme.text
+                    } else {
+                        theme.muted
+                    })
+                    .child(cell_box(row.label(language), 120.0))
+                    .child(cell_box(raw, 54.0))
+                    .child(cell_box(q16, 62.0))
+                    .child(cell_box(row.value_text(language), 64.0))
+                    .child(cell_box(row.unit.label(language), 60.0)),
+            );
+        }
+        drawer = drawer.child(metrics);
+
+        // Efficiency breakdown.
+        let eff = &detail.efficiency;
+        let eff_text = |value: Option<u64>| {
+            value
+                .map(|raw| format!("Q16.16 {raw} = {}", crate::presentation::format_q16(raw)))
+                .unwrap_or_else(|| format!("◇ {}", text(language, LeaderboardTextKey::Unavailable)))
+        };
+        let mut efficiency = div()
+            .id("leaderboard-detail-efficiency")
+            .accessibility_id("leaderboard-detail-efficiency")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::EfficiencyBreakdown))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(px(10.0))
+            .child(section_label(
+                language,
+                LeaderboardTextKey::EfficiencyBreakdown,
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::EnergyEfficiency),
+                format!(
+                    "{} · {}",
+                    text(language, LeaderboardTextKey::FormulaUseful),
+                    eff_text(eff.efficiency_q16)
+                ),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::UsefulRaw),
+                eff.useful_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::ExternalRaw),
+                eff.external_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::ChemicalRaw),
+                eff.chemical_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::ConsumedRaw),
+                eff.consumed_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::MatterEfficiency),
+                format!(
+                    "{} · {}",
+                    text(language, LeaderboardTextKey::FormulaMatter),
+                    eff_text(eff.matter_efficiency_q16)
+                ),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::BuiltRaw),
+                eff.built_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::ConvertedRaw),
+                eff.converted_raw.to_string(),
+                theme,
+            ))
+            .child(info_row(
+                text(language, LeaderboardTextKey::SpentRaw),
+                eff.spent_raw.to_string(),
+                theme,
+            ))
+            .child(section_label(
+                language,
+                LeaderboardTextKey::SpentBreakdown,
+                theme,
+            ));
+        for part in &eff.spent_parts {
+            let share = part
+                .share_q16
+                .map(crate::presentation::format_q16_percent)
+                .unwrap_or_else(|| "—".to_string());
+            efficiency = efficiency.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(cell_box(part.field, 140.0))
+                    .child(cell_box(part.raw.to_string(), 80.0))
+                    .child(cell_box(share, 64.0)),
+            );
+        }
+        drawer = drawer.child(efficiency);
+
+        // Full career counters table.
+        let mut counters = div()
+            .id("leaderboard-detail-counters")
+            .accessibility_id("leaderboard-detail-counters")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::CareerCounters))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(px(10.0))
+            .child(section_label(
+                language,
+                LeaderboardTextKey::CareerCounters,
+                theme,
+            ))
+            .child(table_header_row(
+                &[
+                    text(language, LeaderboardTextKey::Counter),
+                    text(language, LeaderboardTextKey::RawColumn),
+                    text(language, LeaderboardTextKey::UnitsColumn),
+                ],
+                &[180.0, 110.0, 70.0],
+                theme,
+            ));
+        for row in &detail.counters {
+            counters = counters.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .text_color(theme.text)
+                    .child(cell_box(row.field, 180.0))
+                    .child(cell_box(row.value.to_string(), 110.0))
+                    .child(cell_box(row.unit.label(language), 70.0)),
+            );
+        }
+        drawer = drawer.child(counters);
+        Some(drawer.into_any_element())
+    }
+
+    fn render_compare(
+        &mut self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.model.compare_keys().is_empty() {
+            return None;
+        }
+        let compare = self.model.compare_model();
+        let mut panel = div()
+            .id("leaderboard-compare")
+            .accessibility_id("leaderboard-compare")
+            .role(gpui::Role::Region)
+            .aria_label(text(language, LeaderboardTextKey::CompareAria))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.magenta)
+            .bg(theme.panel)
+            .text_size(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.magenta)
+                            .child(text(language, LeaderboardTextKey::CompareTitle)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .child(format!("{} / 3", compare.candidates.len())),
+                    ),
+            )
+            .child(text(language, LeaderboardTextKey::CompareNoVerdict));
+
+        if self.model.compare_limit_reached() {
+            panel = panel.child(
+                div()
+                    .id("leaderboard-compare-limit")
+                    .accessibility_id("leaderboard-compare-limit")
+                    .role(gpui::Role::Status)
+                    .aria_label(text(language, LeaderboardTextKey::CompareLimit))
+                    .text_color(theme.amber)
+                    .child(format!(
+                        "⚠ {}",
+                        text(language, LeaderboardTextKey::CompareLimit)
+                    )),
+            );
+        }
+        if !compare.caveats.is_empty() {
+            let mut caveats = div()
+                .id("leaderboard-compare-caveats")
+                .accessibility_id("leaderboard-compare-caveats")
+                .role(gpui::Role::Status)
+                .aria_label(compare_caveats_text(language, &compare))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1();
+            for caveat in &compare.caveats {
+                caveats = caveats.child(
+                    div()
+                        .px_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(
+                            if *caveat == CompareCaveat::Censored
+                                || *caveat == CompareCaveat::Partial
+                            {
+                                theme.amber
+                            } else {
+                                theme.magenta
+                            },
+                        )
+                        .text_color(
+                            if *caveat == CompareCaveat::Censored
+                                || *caveat == CompareCaveat::Partial
+                            {
+                                theme.amber
+                            } else {
+                                theme.magenta
+                            },
+                        )
+                        .child(format!("⚠ {}", caveat_label(language, *caveat))),
+                );
+            }
+            panel = panel.child(caveats);
+            if compare.incomparable {
+                panel = panel.child(
+                    div()
+                        .text_color(theme.magenta)
+                        .child(text(language, LeaderboardTextKey::CompareIncomparable)),
+                );
+            }
+        }
+
+        let mut header = div().flex().flex_row().gap_1().items_start().child(
+            div()
+                .w(px(112.0))
+                .flex_none()
+                .child(text(language, LeaderboardTextKey::MetricLabel)),
+        );
+        for candidate in &compare.candidates {
+            let preview = preview_any(
+                &mut self.previews,
+                candidate.visual.as_ref(),
+                LEADERBOARD_ROW_PREVIEW_PX,
+                format!("leaderboard-compare-preview-{}", candidate.display_name),
+                format!("compare-{}", candidate.display_name),
+                language,
+                theme.preview_theme,
+            );
+            let key = candidate.key.clone();
+            let mut column = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(preview)
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(candidate.display_name.clone()),
+                        ),
+                );
+            for caveat in &candidate.caveats {
+                column = column.child(
+                    div()
+                        .text_color(theme.amber)
+                        .child(format!("⚠ {}", caveat_label(language, *caveat))),
+                );
+            }
+            if !candidate.found {
+                column = column.child(
+                    div()
+                        .text_color(theme.amber)
+                        .child(text(language, LeaderboardTextKey::CompareNotLoaded)),
+                );
+            }
+            column = column.child(
+                div()
+                    .id((
+                        "leaderboard-compare-remove",
+                        compare
+                            .candidates
+                            .iter()
+                            .position(|entry| entry.key == key)
+                            .unwrap_or(0),
+                    ))
+                    .accessibility_id(format!(
+                        "leaderboard-compare-remove-{}",
+                        compare
+                            .candidates
+                            .iter()
+                            .position(|entry| entry.key == key)
+                            .unwrap_or(0)
+                    ))
+                    .role(gpui::Role::Button)
+                    .aria_label(text(language, LeaderboardTextKey::CompareRemove))
+                    .px_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.line)
+                    .text_color(theme.amber)
+                    .cursor_pointer()
+                    .child(format!(
+                        "✕ {}",
+                        text(language, LeaderboardTextKey::CompareRemove)
+                    ))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.toggle_compare_key(key.clone(), cx);
+                    })),
+            );
+            header = header.child(column);
+        }
+        panel = panel.child(header);
+
+        for row in &compare.metrics {
+            let mut metric_line = div().flex().flex_row().gap_1().items_start().child(
+                div()
+                    .w(px(112.0))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_color(theme.text)
+                            .child(metric_label(language, row.key)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .child(row.unit.label(language)),
+                    )
+                    .when(!row.comparable, |label| {
+                        let caveat = row.caveat.unwrap_or(CompareCaveat::Incomparable);
+                        label.child(
+                            div()
+                                .text_color(theme.amber)
+                                .child(format!("⚠ {}", caveat_label(language, caveat))),
+                        )
+                    }),
+            );
+            for cell in &row.cells {
+                metric_line = metric_line.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_color(if cell.available {
+                            theme.text
+                        } else {
+                            theme.muted
+                        })
+                        .child(cell.display.clone()),
+                );
+            }
+            panel = panel.child(metric_line);
+        }
+        Some(panel.into_any_element())
+    }
+
+    fn render_state(
+        &self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let status = self.model.status();
+        let content = match status {
+            LeaderboardStatus::Unavailable => {
+                let reason = self
+                    .model
+                    .unavailable_reason()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        text(language, LeaderboardTextKey::UnavailableNoSnapshot).to_string()
+                    });
+                let mut block = div()
+                    .id("leaderboard-state-unavailable")
+                    .accessibility_id("leaderboard-state-unavailable")
+                    .role(gpui::Role::Status)
+                    .aria_label(SharedString::from(format!(
+                        "{} — {reason}",
+                        text(language, LeaderboardTextKey::UnavailableStatus)
+                    )))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .text_color(theme.amber)
+                    .child(format!(
+                        "◇ {}",
+                        text(language, LeaderboardTextKey::UnavailableStatus)
+                    ))
+                    .child(div().text_color(theme.muted).child(reason));
+                if self.model.effective_snapshot().is_some() {
+                    block = block.child(
+                        div()
+                            .id("leaderboard-state-retry")
+                            .accessibility_id("leaderboard-state-retry")
+                            .role(gpui::Role::Button)
+                            .aria_label(text(language, LeaderboardTextKey::Retry))
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(theme.line)
+                            .cursor_pointer()
+                            .text_color(theme.cyan)
+                            .child(text(language, LeaderboardTextKey::Retry))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.refresh(cx);
+                            })),
+                    );
+                }
+                block
+            }
+            LeaderboardStatus::Error => {
+                let message = self.model.error_message().unwrap_or("").to_string();
+                div()
+                    .id("leaderboard-state-error")
+                    .accessibility_id("leaderboard-state-error")
+                    .role(gpui::Role::Alert)
+                    .aria_label(SharedString::from(format!(
+                        "{} — {message}",
+                        text(language, LeaderboardTextKey::ErrorStatus)
+                    )))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .text_color(theme.amber)
+                    .child(format!(
+                        "⚠ {}",
+                        text(language, LeaderboardTextKey::ErrorStatus)
+                    ))
+                    .child(div().text_color(theme.muted).child(message))
+                    .child(
+                        div()
+                            .id("leaderboard-state-retry")
+                            .accessibility_id("leaderboard-state-retry")
+                            .role(gpui::Role::Button)
+                            .aria_label(text(language, LeaderboardTextKey::Retry))
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(theme.line)
+                            .cursor_pointer()
+                            .text_color(theme.cyan)
+                            .child(text(language, LeaderboardTextKey::Retry))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.refresh(cx);
+                            })),
+                    )
+            }
+            LeaderboardStatus::Loading => div()
+                .id("leaderboard-state-loading")
+                .accessibility_id("leaderboard-state-loading")
+                .role(gpui::Role::Status)
+                .aria_label(text(language, LeaderboardTextKey::Loading))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .text_color(theme.cyan)
+                .child(format!("… {}", text(language, LeaderboardTextKey::Loading)))
+                .child(
+                    div()
+                        .text_color(theme.muted)
+                        .child(snapshot_text(&self.model, language)),
+                ),
+            LeaderboardStatus::Empty => div()
+                .id("leaderboard-state-empty")
+                .accessibility_id("leaderboard-state-empty")
+                .role(gpui::Role::Status)
+                .aria_label(text(language, LeaderboardTextKey::Empty))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .text_color(theme.muted)
+                .child(format!(
+                    "◇ {}",
+                    text(language, LeaderboardTextKey::EmptyWorld)
+                ))
+                .child(text(language, LeaderboardTextKey::Empty)),
+            LeaderboardStatus::Ready => return None,
+        };
+        Some(
+            div()
+                .id("leaderboard-state")
+                .accessibility_id("leaderboard-state")
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(content)
+                .into_any_element(),
+        )
+    }
+
+    fn render_body(
+        &mut self,
+        language: LeaderboardLanguage,
+        theme: &LeaderboardTheme,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let status = self.model.status();
+        let focus_area = self.model.focus_area();
+        let mut body = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_hidden();
+
+        let has_rows = !self.model.rows().is_empty();
+        if status != LeaderboardStatus::Ready && !(status == LeaderboardStatus::Loading && has_rows)
+        {
+            return body.child(
+                div().flex_1().min_w(px(0.0)).flex().flex_col().child(
+                    self.render_state(language, theme, cx)
+                        .unwrap_or_else(|| div().into_any_element()),
+                ),
+            );
+        }
+
+        let mut left = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_hidden();
+        if let Some(podium) = self.render_podium(language, theme, cx) {
+            left = left.child(podium);
+        }
+        left = left.child(self.render_table(
+            language,
+            theme,
+            focused && focus_area == LeaderboardFocusArea::Table,
+            focused && focus_area == LeaderboardFocusArea::Headers,
+            cx,
+        ));
+        left = left.child(self.render_footer(language, theme, cx));
+        body = body.child(left);
+
+        let detail = if self.model.detail_open() {
+            self.render_detail(
+                language,
+                theme,
+                focused && focus_area == LeaderboardFocusArea::Detail,
+                cx,
+            )
+        } else {
+            None
+        };
+        let compare = self.render_compare(language, theme, cx);
+        if detail.is_some() || compare.is_some() {
+            let mut right = div()
+                .id("leaderboard-right-column")
+                .w(px(380.0))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_2()
+                .border_l_1()
+                .border_color(theme.line)
+                .bg(theme.panel_alt)
+                .overflow_y_scroll();
+            if let Some(detail) = detail {
+                right = right.child(detail);
+            }
+            if let Some(compare) = compare {
+                right = right.child(compare);
+            }
+            body = body.child(right);
+        }
+        body
+    }
+}
+
+impl Focusable for LeaderboardPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for LeaderboardPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = self.model.language();
+        let theme = self.theme.clone();
+        let focused = self.focus_handle.is_focused(window);
+        let focus_area = self.model.focus_area();
+
+        let header = self.render_header(language, &theme, cx);
+        let tabs = self.render_tabs(
+            language,
+            &theme,
+            focused && focus_area == LeaderboardFocusArea::Tabs,
+            cx,
+        );
+        let filters = self.render_filters(
+            language,
+            &theme,
+            focused && focus_area == LeaderboardFocusArea::Filters,
+            cx,
+        );
+        let body = self.render_body(language, &theme, focused, cx);
+
+        let mut root = div()
+            .id("vitagene-leaderboard-panel")
+            .accessibility_id("vitagene-leaderboard-panel")
+            .role(gpui::Role::Region)
+            .aria_label(SharedString::from(format!(
+                "{} — {}",
+                text(language, LeaderboardTextKey::Title),
+                text(language, LeaderboardTextKey::Subtitle)
+            )))
+            .aria_description(text(language, LeaderboardTextKey::KeyHint))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(theme.panel)
+            .text_size(px(12.0))
+            .text_color(theme.text)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .when(focused, |root| {
+                root.border_1().border_color(focus_ring_color(&theme))
+            })
+            .child(header)
+            .child(tabs)
+            .child(filters)
+            .child(body);
+
+        if let Some(focus_area) = Some(focus_area) {
+            root = root.aria_description(SharedString::from(format!(
+                "{}: {} — {}",
+                text(language, LeaderboardTextKey::FocusAreaAria),
+                text(language, focus_area.label_key()),
+                text(language, LeaderboardTextKey::KeyHint)
+            )));
+        }
+        root
+    }
+}
+
+// ----------------------------------------------------------------------
+// Free rendering helpers
+// ----------------------------------------------------------------------
+
+struct RowRenderArgs<'a> {
+    group: RankingGroup,
+    language: LeaderboardLanguage,
+    theme: &'a LeaderboardTheme,
+    visible_index: usize,
+    row: &'a LeaderboardRow,
+    selected: bool,
+    compared: bool,
+}
+
+fn map_key_event(event: &KeyDownEvent) -> Option<LeaderboardKey> {
+    let key = event.keystroke.key.as_str();
+    let modifiers = &event.keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform {
+        return None;
+    }
+    match key {
+        "tab" => Some(if modifiers.shift {
+            LeaderboardKey::BackTab
+        } else {
+            LeaderboardKey::Tab
+        }),
+        "up" => Some(LeaderboardKey::Up),
+        "down" => Some(LeaderboardKey::Down),
+        "left" => Some(LeaderboardKey::Left),
+        "right" => Some(LeaderboardKey::Right),
+        "home" => Some(LeaderboardKey::Home),
+        "end" => Some(LeaderboardKey::End),
+        "pageup" => Some(LeaderboardKey::PageUp),
+        "pagedown" => Some(LeaderboardKey::PageDown),
+        "enter" => Some(LeaderboardKey::Enter),
+        "escape" | "esc" => Some(LeaderboardKey::Escape),
+        "backspace" => Some(LeaderboardKey::Backspace),
+        "delete" => Some(LeaderboardKey::Delete),
+        "space" => Some(LeaderboardKey::Char(' ')),
+        _ => {
+            if event.is_held {
+                return None;
+            }
+            let text = event.keystroke.key_char.as_deref().unwrap_or(key);
+            let mut chars = text.chars();
+            let ch = chars.next()?;
+            if chars.next().is_none() && !ch.is_control() {
+                Some(LeaderboardKey::Char(ch))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn status_glyph(status: LeaderboardStatus) -> &'static str {
+    match status {
+        LeaderboardStatus::Unavailable => "◇",
+        LeaderboardStatus::Loading => "…",
+        LeaderboardStatus::Empty => "○",
+        LeaderboardStatus::Error => "⚠",
+        LeaderboardStatus::Ready => "●",
+    }
+}
+
+fn mode_glyph(mode: LeaderboardSnapshotMode) -> &'static str {
+    match mode {
+        LeaderboardSnapshotMode::Live => "▶",
+        LeaderboardSnapshotMode::Frozen => "■",
+    }
+}
+
+fn status_text(model: &LeaderboardModel, language: LeaderboardLanguage) -> String {
+    match model.status() {
+        LeaderboardStatus::Unavailable => {
+            let mut value = text(language, LeaderboardTextKey::UnavailableStatus).to_string();
+            if let Some(reason) = model.unavailable_reason() {
+                value.push_str(" — ");
+                value.push_str(reason);
+            }
+            value
+        }
+        LeaderboardStatus::Loading => {
+            if model.is_loading_more() {
+                text(language, LeaderboardTextKey::LoadingMore).to_string()
+            } else {
+                text(language, LeaderboardTextKey::Loading).to_string()
+            }
+        }
+        LeaderboardStatus::Empty => text(language, LeaderboardTextKey::Empty).to_string(),
+        LeaderboardStatus::Error => {
+            let mut value = text(language, LeaderboardTextKey::ErrorStatus).to_string();
+            if let Some(message) = model.error_message() {
+                value.push_str(" — ");
+                value.push_str(message);
+            }
+            value
+        }
+        LeaderboardStatus::Ready => format!(
+            "{} {} {} {}",
+            text(language, LeaderboardTextKey::LoadedLabel),
+            model.rows().len(),
+            text(language, LeaderboardTextKey::OfLabel),
+            model.total()
+        ),
+    }
+}
+
+fn snapshot_text(model: &LeaderboardModel, language: LeaderboardLanguage) -> String {
+    let Some(snapshot) = model.effective_snapshot() else {
+        return text(language, LeaderboardTextKey::UnavailableNoSnapshot).to_string();
+    };
+    let mode = match model.snapshot_mode() {
+        LeaderboardSnapshotMode::Live => text(language, LeaderboardTextKey::SnapshotModeLive),
+        LeaderboardSnapshotMode::Frozen => text(language, LeaderboardTextKey::SnapshotModeFrozen),
+    };
+    format!(
+        "{}: {} {} · {} {} · {} {} · {}",
+        text(language, LeaderboardTextKey::Snapshot),
+        text(language, LeaderboardTextKey::Tick),
+        snapshot.tick,
+        text(language, LeaderboardTextKey::Epoch),
+        snapshot.world_epoch,
+        text(language, LeaderboardTextKey::Revision),
+        snapshot.revision,
+        mode
+    )
+}
+
+fn preview_any(
+    previews: &mut PhenotypePreviewModel,
+    visual: Option<&PhenotypeVisual>,
+    size_px: u16,
+    element_id: String,
+    accessibility_suffix: String,
+    language: LeaderboardLanguage,
+    preview_theme: PreviewTheme,
+) -> AnyElement {
+    let description = describe_preview_localized(language, visual, size_px, preview_theme);
+    let image = previews.image_for_optional(visual, size_px, preview_theme);
+    let size = f32::from(size_px);
+    div()
+        .id(SharedString::from(element_id))
+        .accessibility_id(format!("leaderboard-preview-{accessibility_suffix}"))
+        .role(gpui::Role::Image)
+        .aria_label(SharedString::from(description.aria_label))
+        .aria_description(SharedString::from(description.alt_text))
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .rounded_sm()
+        .overflow_hidden()
+        .child(img(image).w(px(size)).h(px(size)))
+        .into_any_element()
+}
+
+fn section_label(
+    language: LeaderboardLanguage,
+    key: LeaderboardTextKey,
+    theme: &LeaderboardTheme,
+) -> Div {
+    div()
+        .text_size(px(11.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme.cyan)
+        .child(text(language, key))
+}
+
+fn info_row(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    theme: &LeaderboardTheme,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .gap_1()
+        .child(
+            div()
+                .w(px(150.0))
+                .flex_none()
+                .text_color(theme.muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_color(theme.text)
+                .child(value.into()),
+        )
+}
+
+fn table_header_row(headers: &[&str], widths: &[f32], theme: &LeaderboardTheme) -> Div {
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .gap_1()
+        .text_color(theme.muted)
+        .font_weight(FontWeight::BOLD);
+    for (header, width) in headers.iter().zip(widths.iter()) {
+        row = row.child(cell_box(*header, *width));
+    }
+    row
+}
+
+fn cell_box(value: impl Into<SharedString>, width: f32) -> Div {
+    div()
+        .w(px(width))
+        .flex_none()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(value.into())
+}
+
+fn pareto_text(language: LeaderboardLanguage, pareto: Option<bool>) -> &'static str {
+    match pareto {
+        Some(true) => text(language, LeaderboardTextKey::ParetoYes),
+        Some(false) => text(language, LeaderboardTextKey::ParetoNo),
+        None => text(language, LeaderboardTextKey::ParetoUnknown),
+    }
+}
+
+fn caveat_label(language: LeaderboardLanguage, caveat: CompareCaveat) -> &'static str {
+    match caveat {
+        CompareCaveat::Censored => text(language, LeaderboardTextKey::CompareCensored),
+        CompareCaveat::Partial => text(language, LeaderboardTextKey::ComparePartial),
+        CompareCaveat::DifferentGroup => text(language, LeaderboardTextKey::CompareDifferentGroup),
+        CompareCaveat::MissingData => text(language, LeaderboardTextKey::CompareMissing),
+        CompareCaveat::Incomparable => text(language, LeaderboardTextKey::CompareIncomparable),
+    }
+}
+
+fn compare_caveats_text(language: LeaderboardLanguage, compare: &CompareModel) -> String {
+    let mut out = String::new();
+    for (index, caveat) in compare.caveats.iter().enumerate() {
+        if index > 0 {
+            out.push_str("; ");
+        }
+        out.push_str(caveat_label(language, *caveat));
+    }
+    out
+}
