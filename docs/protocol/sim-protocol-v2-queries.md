@@ -633,9 +633,10 @@ limit }`; никакие длинные поля не читаются/не ал
 
 **Отложено (следующая волна; не протокол):**
 
-- UI-панели Inspector/Debugger/Lineage/Analytics/Field/World Browser,
-  переключение с `Unavailable` на новые DTO, визуализация field layers/
-  timeline; desktop `SimBridge`-транспорт для v2 query-запросов;
+- desktop `SimBridge` v2 query transport и UI Timeline/Analytics/Milestones/
+  Event Log реализованы (VIT-69, Overlay::Timeline); World Browser/Lineage
+  Explorer/Species UI — VIT-71; Inspector/Debugger/Field панели используют
+  доступные v1/v2 данные с честными `Unavailable` там, где DTO/полей нет;
 - отдельные запросы `Sensors` (Observer/Cell Perspective) и
   `ActionResolution` (успех/причина/резервы намерений), tidy/внутренние
   resource-запросы клетки;

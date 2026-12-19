@@ -464,10 +464,12 @@ idempotency/checkpoint-before/provenance (VIT-65 core + desktop UI flow),
 Genome Lab editor/compare/VM-only sandbox и реальный apply через v2
 (VIT-56/70), а также host-исполнение v2 query DTO (`GetCellVm/GetField/
 GetOrganism/GetLineage/GetAnalytics/GetMilestones/GetBranches/GetTraceV2`,
-VIT-54/81). Ещё не подключены: Timeline/Event Log/World Browser/Lineage/
-Analytics/Milestones UI-панели (в работе VIT-69/71), отдельные `Sensors`/
-`ActionResolution` DTO, durable полная история Division/Death и MCP/remote
-транспорт.
+VIT-54/81). Подключён Timeline overlay (VIT-69: Analytics с Raw/Displayed и
+units/window/source/aggregation/gaps, Milestones/DetectorState с честными
+Unavailable для provenance, Event Log с identity/gap notices, checkpoint
+preview/restore/fork; replay Unavailable); World Browser/Lineage Explorer UI —
+VIT-71. Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO,
+durable полная история Division/Death и MCP/remote транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
