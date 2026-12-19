@@ -2,7 +2,7 @@
 //! cached result bytes and explicit `IdempotencyConflict` on content mismatch.
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use vitagene_protocol::sim_v2::{ApprovalId, IdempotencyKey, ProposalId};
+use vitagene_protocol::sim_v2::{ActorId, ApprovalId, IdempotencyKey, ProposalId};
 use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use super::{
@@ -36,6 +36,8 @@ pub struct IdempotencyRecord {
     pub content_hash: Digest,
     pub proposal_id: Option<ProposalId>,
     pub approval_id: Option<ApprovalId>,
+    /// Optional actor bound through [`Catalog::record_idempotency_for_actor`].
+    pub actor_id: Option<ActorId>,
     pub result_payload: Vec<u8>,
     pub created_at: i64,
 }
@@ -67,6 +69,27 @@ impl Catalog {
         &self,
         input: &IdempotencyInput,
     ) -> Result<IdempotencyOutcome, PersistenceError> {
+        self.record_idempotency_inner(input, None)
+    }
+
+    /// Record an idempotent operation bound to an actor id in addition to the
+    /// `(world_id, branch_id, tick, phase, command_seq)` context and proposal/
+    /// approval binding. Replays require the same actor when both recorded and
+    /// incoming actors are present.
+    pub fn record_idempotency_for_actor(
+        &self,
+        input: &IdempotencyInput,
+        actor_id: &ActorId,
+    ) -> Result<IdempotencyOutcome, PersistenceError> {
+        reject_sensitive_text(actor_id.as_str(), "idempotency.actor_id")?;
+        self.record_idempotency_inner(input, Some(actor_id))
+    }
+
+    fn record_idempotency_inner(
+        &self,
+        input: &IdempotencyInput,
+        actor_id: Option<&ActorId>,
+    ) -> Result<IdempotencyOutcome, PersistenceError> {
         input.context.validate()?;
         reject_sensitive_text(input.key.as_str(), "idempotency.key")?;
         validate_optional_text(
@@ -89,6 +112,7 @@ impl Catalog {
         let hash_blob = input.content_hash.as_bytes().to_vec();
         let proposal_blob = input.proposal_id.map(|id| id.as_bytes().to_vec());
         let approval_blob = input.approval_id.map(|id| id.as_bytes().to_vec());
+        let actor_text = actor_id.map(|actor| actor.as_str().to_owned());
         let now = crate::catalog::unix_now();
 
         let mut conn = self.conn()?;
@@ -107,11 +131,15 @@ impl Catalog {
                 || existing.command_id != input.command_id
                 || existing.proposal_id != input.proposal_id
                 || existing.approval_id != input.approval_id
+                || (actor_id.is_some()
+                    && existing.actor_id.as_ref().is_some_and(|stored| {
+                        Some(stored.as_str()) != actor_id.map(ActorId::as_str)
+                    }))
             {
                 return Err(PersistenceError::SidecarConflict {
                     kind: "idempotency",
                     id: key,
-                    reason: "idempotency key is bound to a different context/request binding"
+                    reason: "idempotency key is bound to a different context/request/actor binding"
                         .to_owned(),
                 });
             }
@@ -140,6 +168,13 @@ impl Catalog {
                 now
             ],
         )?;
+        if let Some(actor_text) = &actor_text {
+            tx.execute(
+                "INSERT INTO sidecar_idempotency_actors \
+                 (world_id, branch_id, idem_key, actor_id) VALUES (?1, ?2, ?3, ?4)",
+                params![&world_blob, &branch_blob, &key, actor_text],
+            )?;
+        }
         tx.commit()?;
         Ok(IdempotencyOutcome::Created(IdempotencyRecord {
             context: input.context.clone(),
@@ -149,6 +184,7 @@ impl Catalog {
             content_hash: input.content_hash,
             proposal_id: input.proposal_id,
             approval_id: input.approval_id,
+            actor_id: actor_id.cloned(),
             result_payload: input.result_payload.clone(),
             created_at: now,
         }))
@@ -179,6 +215,7 @@ impl Catalog {
                 approval_blob,
                 result_payload,
                 created_at,
+                actor_text,
             )) => Ok(Some(IdempotencyRecord {
                 context: SidecarContext::new(
                     super::world_id_from_blob(&world_blob)?,
@@ -199,6 +236,7 @@ impl Catalog {
                     .as_deref()
                     .map(approval_id_from_blob)
                     .transpose()?,
+                actor_id: actor_text.map(ActorId::new).transpose()?,
                 result_payload,
                 created_at,
             })),
@@ -220,7 +258,16 @@ type IdempotencyRaw = (
     Option<Vec<u8>>,
     Vec<u8>,
     i64,
+    Option<String>,
 );
+
+const IDEMPOTENCY_SELECT: &str = "SELECT i.world_id, i.branch_id, i.context_tick, \
+    i.context_phase, i.context_command_seq, i.request_id, i.command_id, i.content_hash, \
+    i.proposal_id, i.approval_id, i.result_payload, i.created_at, \
+    (SELECT a.actor_id FROM sidecar_idempotency_actors a \
+     WHERE a.world_id = i.world_id AND a.branch_id = i.branch_id AND a.idem_key = i.idem_key) \
+    FROM sidecar_idempotency i \
+    WHERE i.world_id = ?1 AND i.branch_id = ?2 AND i.idem_key = ?3";
 
 fn load_idempotency_row_with_conn(
     conn: &rusqlite::Connection,
@@ -230,11 +277,7 @@ fn load_idempotency_row_with_conn(
 ) -> Result<Option<IdempotencyRaw>, PersistenceError> {
     let row = conn
         .query_row(
-            "SELECT world_id, branch_id, context_tick, context_phase, context_command_seq, \
-                    request_id, command_id, content_hash, proposal_id, approval_id, \
-                    result_payload, created_at \
-             FROM sidecar_idempotency \
-             WHERE world_id = ?1 AND branch_id = ?2 AND idem_key = ?3",
+            IDEMPOTENCY_SELECT,
             params![world_blob, branch_blob, key],
             map_idempotency_row,
         )
@@ -251,11 +294,7 @@ fn load_idempotency_tx(
 ) -> Result<Option<IdempotencyRecord>, PersistenceError> {
     let row = tx
         .query_row(
-            "SELECT world_id, branch_id, context_tick, context_phase, context_command_seq, \
-                    request_id, command_id, content_hash, proposal_id, approval_id, \
-                    result_payload, created_at \
-             FROM sidecar_idempotency \
-             WHERE world_id = ?1 AND branch_id = ?2 AND idem_key = ?3",
+            IDEMPOTENCY_SELECT,
             params![world_blob, branch_blob, key],
             map_idempotency_row,
         )
@@ -273,6 +312,7 @@ fn load_idempotency_tx(
         approval_blob,
         result_payload,
         created_at,
+        actor_text,
     )) = row
     else {
         return Ok(None);
@@ -297,6 +337,7 @@ fn load_idempotency_tx(
             .as_deref()
             .map(approval_id_from_blob)
             .transpose()?,
+        actor_id: actor_text.map(ActorId::new).transpose()?,
         result_payload,
         created_at,
     }))
@@ -316,5 +357,6 @@ fn map_idempotency_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<IdempotencyR
         row.get(9)?,
         row.get(10)?,
         row.get(11)?,
+        row.get(12)?,
     ))
 }

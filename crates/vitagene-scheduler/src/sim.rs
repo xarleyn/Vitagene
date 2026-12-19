@@ -399,6 +399,7 @@ pub struct Simulation {
     pub(crate) initial_energy_pool_raw: i64,
     pub(crate) heat_raw: i64,
     pub(crate) external_energy_input_raw: i64,
+    pub(crate) external_matter_input_raw: i64,
     pub(crate) matter_decay_sink_raw: i64,
     pub(crate) last_chemistry_report: Option<StepReport>,
     pub(crate) capture_plan: TickCapturePlan,
@@ -483,6 +484,7 @@ impl Simulation {
             initial_energy_pool_raw: 0,
             heat_raw: 0,
             external_energy_input_raw: 0,
+            external_matter_input_raw: 0,
             matter_decay_sink_raw: 0,
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
@@ -660,7 +662,7 @@ impl Simulation {
         Ok(())
     }
 
-    fn insert_body_sorted(&mut self, body: PhysicsBody) {
+    pub(crate) fn insert_body_sorted(&mut self, body: PhysicsBody) {
         match self.bodies.last() {
             Some(last) if last.id < body.id => self.bodies.push(body),
             None => self.bodies.push(body),
@@ -2487,7 +2489,8 @@ impl Simulation {
         let matter_residual = totals
             .total_matter
             .saturating_add(self.matter_decay_sink_raw)
-            .saturating_sub(self.initial_matter_raw);
+            .saturating_sub(self.initial_matter_raw)
+            .saturating_sub(self.external_matter_input_raw);
         let energy_pool = totals.free_energy.saturating_add(totals.potential);
         let energy_residual = self
             .initial_energy_pool_raw
@@ -2504,6 +2507,7 @@ impl Simulation {
             matter_detritus_pool_raw: totals.detritus_pool,
             matter_total_raw: totals.total_matter,
             matter_initial_raw: self.initial_matter_raw,
+            external_matter_input_raw: self.external_matter_input_raw,
             matter_decay_sink_raw: self.matter_decay_sink_raw,
             matter_residual_raw: matter_residual,
             cell_free_energy_raw: totals.free_energy,
@@ -2688,6 +2692,12 @@ impl Simulation {
     /// Cumulative external energy input in raw Q16.16 energy.
     pub fn external_energy_input_raw(&self) -> i64 {
         self.external_energy_input_raw
+    }
+
+    /// Cumulative explicit external matter input/sink from audited v2
+    /// interventions in raw q units.
+    pub fn external_matter_input_raw(&self) -> i64 {
+        self.external_matter_input_raw
     }
 
     /// Number of pending metabolic envelopes awaiting the next 10 Hz tick.

@@ -364,6 +364,9 @@ impl Catalog {
                 tx.commit()?;
             }
             CATALOG_SCHEMA_VERSION => {
+                // Additive idempotent table ensure for catalogs created before
+                // the proposal payload table existed (still schema v2).
+                conn.execute_batch(crate::sidecar::SCHEMA_V2_ADDITIVE_SQL)?;
                 crate::sidecar::verify_schema(&conn)?;
             }
             _ => return Err(PersistenceError::UnsupportedCatalogVersion(version)),

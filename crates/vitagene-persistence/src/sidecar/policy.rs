@@ -410,6 +410,198 @@ impl Catalog {
             created_at,
         })
     }
+
+    /// Find the first active, unconsumed capability grant matching
+    /// `(world_id, branch_id, actor_id, capability)` that is valid at
+    /// `at_tick`. This is a non-consuming pre-check used by the host before it
+    /// commits world changes; the grant context's original tick/phase/seq are
+    /// audit metadata, not an exact operation binding.
+    pub fn find_policy_grant_at(
+        &self,
+        world_id: WorldId,
+        branch_id: BranchId,
+        actor_id: &ActorId,
+        capability: &str,
+        at_tick: u64,
+    ) -> Result<Option<StoredPolicyGrant>, PersistenceError> {
+        validate_metadata_text(
+            capability,
+            "policy.capability",
+            SIDECAR_MAX_METADATA_TEXT_BYTES,
+        )?;
+        reject_sensitive_text(actor_id.as_str(), "policy.actor_id")?;
+        let at_tick_i64 = u64_to_i64(at_tick, "policy.at_tick")?;
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT grant_id, actor_id, capability, world_id, branch_id, context_tick, \
+                    context_phase, context_command_seq, expires_at_tick, max_uses, uses, \
+                    grant_state, created_at \
+             FROM sidecar_policy_grants \
+             WHERE actor_id = ?1 AND capability = ?2 AND world_id = ?3 AND branch_id = ?4 \
+               AND grant_state = 'active' AND expires_at_tick > ?5 \
+               AND (max_uses IS NULL OR uses < max_uses) \
+             ORDER BY rowid ASC",
+        )?;
+        let mut rows = stmt.query_map(
+            params![
+                actor_id.as_str(),
+                capability,
+                world_id.as_bytes().as_slice(),
+                branch_id.as_bytes().as_slice(),
+                at_tick_i64
+            ],
+            map_grant_row,
+        )?;
+        match rows.next() {
+            Some(row) => Ok(Some(row??)),
+            None => Ok(None),
+        }
+    }
+
+    /// Consume one use of a matching active grant at `at_tick` (checked
+    /// against the grant's expiry and use limit), updating all rows
+    /// atomically. Fails without mutation when the grant is inactive,
+    /// expired, exhausted, or bound to a different world/branch/actor/cap.
+    pub fn consume_policy_grant_at(
+        &self,
+        grant_id: &str,
+        world_id: WorldId,
+        branch_id: BranchId,
+        actor_id: &ActorId,
+        capability: &str,
+        at_tick: u64,
+    ) -> Result<StoredPolicyGrant, PersistenceError> {
+        validate_metadata_text(
+            capability,
+            "policy.capability",
+            SIDECAR_MAX_METADATA_TEXT_BYTES,
+        )?;
+        reject_sensitive_text(actor_id.as_str(), "policy.actor_id")?;
+        let at_tick_i64 = u64_to_i64(at_tick, "policy.at_tick")?;
+        let world_blob = world_id.as_bytes().to_vec();
+        let branch_blob = branch_id.as_bytes().to_vec();
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<PolicyConsumeRow> = tx
+            .query_row(
+                "SELECT grant_id, actor_id, capability, world_id, branch_id, context_phase, \
+                        context_tick, context_command_seq, max_uses, uses, grant_state, \
+                        expires_at_tick, created_at \
+                 FROM sidecar_policy_grants WHERE grant_id = ?1",
+                params![grant_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                        row.get(10)?,
+                        row.get(11)?,
+                        row.get(12)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            stored_id,
+            stored_actor,
+            stored_cap,
+            stored_world,
+            stored_branch,
+            stored_phase,
+            stored_tick,
+            stored_seq,
+            max_uses,
+            uses,
+            state_str,
+            expires_at,
+            created_at,
+        )) = row
+        else {
+            return Err(PersistenceError::SidecarNotFound {
+                kind: "policy_grant",
+                id: grant_id.to_owned(),
+            });
+        };
+        if stored_actor != actor_id.as_str() || stored_cap != capability {
+            return Err(PersistenceError::SidecarConflict {
+                kind: "policy_grant",
+                id: grant_id.to_owned(),
+                reason: "grant actor or capability does not match".to_owned(),
+            });
+        }
+        if stored_world != world_blob || stored_branch != branch_blob {
+            return Err(PersistenceError::SidecarConflict {
+                kind: "policy_grant",
+                id: grant_id.to_owned(),
+                reason: "grant world/branch binding does not match".to_owned(),
+            });
+        }
+        match PolicyGrantState::parse(&state_str)? {
+            PolicyGrantState::Active => {}
+            PolicyGrantState::Revoked => {
+                return Err(PersistenceError::SidecarRevoked {
+                    kind: "policy_grant",
+                    id: grant_id.to_owned(),
+                });
+            }
+            PolicyGrantState::Expired => {
+                return Err(PersistenceError::SidecarExpired {
+                    kind: "policy_grant",
+                    id: grant_id.to_owned(),
+                });
+            }
+        }
+        if at_tick_i64 >= expires_at {
+            return Err(PersistenceError::SidecarExpired {
+                kind: "policy_grant",
+                id: grant_id.to_owned(),
+            });
+        }
+        if let Some(limit) = max_uses
+            && uses >= limit
+        {
+            return Err(PersistenceError::SidecarConflict {
+                kind: "policy_grant",
+                id: grant_id.to_owned(),
+                reason: "grant use limit exhausted".to_owned(),
+            });
+        }
+        let new_uses = uses + 1;
+        tx.execute(
+            "UPDATE sidecar_policy_grants SET uses = ?1 WHERE grant_id = ?2",
+            params![new_uses, &stored_id],
+        )?;
+        tx.commit()?;
+        let stored_context = SidecarContext::new(
+            world_id_from_blob(&stored_world)?,
+            branch_id_from_blob(&stored_branch)?,
+            i64_to_u64(stored_tick, "policy.context_tick")?,
+            stored_phase,
+            i64_to_u64(stored_seq, "policy.context_command_seq")?,
+        )?;
+        Ok(StoredPolicyGrant {
+            grant: PolicyGrant {
+                grant_id: stored_id,
+                actor_id: ActorId::new(stored_actor)?,
+                capability: stored_cap,
+                context: stored_context,
+                expires_at_tick: i64_to_u64(expires_at, "policy.expires_at_tick")?,
+                max_uses: max_uses
+                    .map(|value| i64_to_u64(value, "policy.max_uses"))
+                    .transpose()?,
+            },
+            uses: i64_to_u64(new_uses, "policy.uses")?,
+            state: PolicyGrantState::Active,
+            created_at,
+        })
+    }
 }
 
 type PolicyConsumeRow = (

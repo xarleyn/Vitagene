@@ -44,17 +44,40 @@ pub const SIDECAR_MAX_METADATA_TEXT_BYTES: usize = SIM_V2_MAX_AUDIT_LABEL_BYTES;
 pub const SIDECAR_MAX_ID_TEXT_BYTES: usize = 128;
 
 /// Expected sidecar tables after the v2 migration.
-pub const SIDECAR_TABLES: [&str; 9] = [
+pub const SIDECAR_TABLES: [&str; 11] = [
     "sidecar_provenance",
     "sidecar_proposals",
+    "sidecar_proposal_payloads",
     "sidecar_approvals",
     "sidecar_idempotency",
+    "sidecar_idempotency_actors",
     "sidecar_policy_grants",
     "sidecar_research_jobs",
     "sidecar_research_artifacts",
     "sidecar_quota_accounts",
     "sidecar_quota_ledger",
 ];
+
+/// Additive sidecar tables for canonical proposal payload bytes and
+/// idempotency-actor association. These tables are created with
+/// `IF NOT EXISTS` so existing schema-v2 catalogs gain them without a
+/// user_version bump and without touching any v1/v2 checkpoint formats.
+pub(crate) const SCHEMA_V2_ADDITIVE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS sidecar_proposal_payloads (
+    proposal_id BLOB PRIMARY KEY NOT NULL CHECK(length(proposal_id) = 16),
+    proposal_bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sidecar_idempotency_actors (
+    world_id BLOB NOT NULL CHECK(length(world_id) = 16),
+    branch_id BLOB NOT NULL CHECK(length(branch_id) = 16),
+    idem_key TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    PRIMARY KEY (world_id, branch_id, idem_key),
+    FOREIGN KEY (world_id, branch_id, idem_key)
+        REFERENCES sidecar_idempotency (world_id, branch_id, idem_key) ON DELETE CASCADE
+);
+"#;
 
 /// Additive v2 migration: sidecar tables only. Existing v1 tables are not
 /// altered, so this SQL is safe to apply to a v1 catalog and never touches
@@ -106,6 +129,12 @@ CREATE INDEX IF NOT EXISTS idx_sidecar_proposals_context
 CREATE INDEX IF NOT EXISTS idx_sidecar_proposals_expiry
     ON sidecar_proposals(proposal_state, expires_at_tick);
 
+CREATE TABLE IF NOT EXISTS sidecar_proposal_payloads (
+    proposal_id BLOB PRIMARY KEY NOT NULL CHECK(length(proposal_id) = 16),
+    proposal_bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sidecar_approvals (
     approval_id BLOB PRIMARY KEY NOT NULL CHECK(length(approval_id) = 16),
     proposal_id BLOB NOT NULL CHECK(length(proposal_id) = 16),
@@ -143,6 +172,16 @@ CREATE TABLE IF NOT EXISTS sidecar_idempotency (
     result_payload BLOB NOT NULL,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (world_id, branch_id, idem_key)
+);
+
+CREATE TABLE IF NOT EXISTS sidecar_idempotency_actors (
+    world_id BLOB NOT NULL CHECK(length(world_id) = 16),
+    branch_id BLOB NOT NULL CHECK(length(branch_id) = 16),
+    idem_key TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    PRIMARY KEY (world_id, branch_id, idem_key),
+    FOREIGN KEY (world_id, branch_id, idem_key)
+        REFERENCES sidecar_idempotency (world_id, branch_id, idem_key) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS sidecar_policy_grants (

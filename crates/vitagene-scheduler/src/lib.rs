@@ -42,6 +42,7 @@ mod error;
 mod frame;
 mod hash;
 pub mod host;
+mod intervention;
 pub mod lod;
 mod sim;
 pub mod snapshot_v2;
@@ -78,8 +79,11 @@ pub use config::{
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;
 pub use host::{
-    G0_PHOTOTROPH_ASM, HOST_BRANCH_ID, HOST_WORLD_EPOCH, HOST_WORLD_ID, SimHost,
-    default_genesis_simulation,
+    CAP_ALL, CAP_INTERVENTION, CAP_INTERVENTION_EXECUTE, CAP_INTERVENTION_EXECUTE_EDIT_ENVIRONMENT,
+    CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,
+    CAP_INTERVENTION_PROPOSE, CAP_INTERVENTION_WILDCARD, G0_PHOTOTROPH_ASM, HOST_BRANCH_ID,
+    HOST_WORLD_EPOCH, HOST_WORLD_ID, QUOTA_SCOPE_ACTOR_PREFIX, QUOTA_UNIT_REQUEST_COUNT, SimHost,
+    TrustedUiContext, default_genesis_simulation,
 };
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_sense_inputs, cell_mass,

@@ -8,8 +8,9 @@ use vitagene_protocol::sim_v2::{
 use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use super::{
-    SidecarContext, branch_id_from_blob, context_columns, digest_from_blob, i64_to_u64,
-    proposal_id_from_blob, reject_sensitive_text, u64_to_i64, world_id_from_blob,
+    SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES, SidecarContext, branch_id_from_blob, context_columns,
+    digest_from_blob, i64_to_u64, proposal_id_from_blob, reject_sensitive_text, u64_to_i64,
+    world_id_from_blob,
 };
 use crate::catalog::Catalog;
 use crate::error::PersistenceError;
@@ -111,6 +112,14 @@ impl Catalog {
         let kind = proposal.intervention.provenance_kind().as_u16() as i64;
         let origin = proposal.intervention.selection_origin().as_u16() as i64;
         let idem = proposal.idempotency_key.as_str().to_owned();
+        let proposal_bytes = proposal.encode()?;
+        if proposal_bytes.is_empty() || proposal_bytes.len() > SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES {
+            return Err(PersistenceError::SizeLimitExceeded {
+                context: "proposal.payload",
+                actual: proposal_bytes.len() as u64,
+                limit: SIDECAR_MAX_OPAQUE_PAYLOAD_BYTES as u64,
+            });
+        }
         let now = crate::catalog::unix_now();
 
         let mut conn = self.conn()?;
@@ -171,6 +180,11 @@ impl Catalog {
                 now
             ],
         )?;
+        tx.execute(
+            "INSERT INTO sidecar_proposal_payloads (proposal_id, proposal_bytes, created_at) \
+             VALUES (?1, ?2, ?3)",
+            params![&proposal_blob, &proposal_bytes, now],
+        )?;
         tx.commit()?;
         Ok(StoredProposal {
             proposal_id: proposal.proposal_id,
@@ -193,6 +207,41 @@ impl Catalog {
     ) -> Result<StoredProposal, PersistenceError> {
         let conn = self.conn()?;
         get_proposal_with_conn(&conn, proposal_id)
+    }
+
+    /// Load the canonical stored proposal payload and verify it against the
+    /// indexed metadata row.
+    pub fn get_proposal_payload(
+        &self,
+        proposal_id: ProposalId,
+    ) -> Result<InterventionProposalV1, PersistenceError> {
+        let conn = self.conn()?;
+        let row = conn
+            .query_row(
+                "SELECT proposal_bytes FROM sidecar_proposal_payloads WHERE proposal_id = ?1",
+                params![proposal_id.as_bytes().as_slice()],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?;
+        let Some(bytes) = row else {
+            return Err(PersistenceError::SidecarNotFound {
+                kind: "proposal_payload",
+                id: proposal_id.to_hex(),
+            });
+        };
+        let proposal = InterventionProposalV1::decode(&bytes)?;
+        if proposal.proposal_id != proposal_id {
+            return Err(PersistenceError::InvalidCatalogData(
+                "stored proposal payload id does not match row id".to_owned(),
+            ));
+        }
+        let stored = get_proposal_with_conn(&conn, proposal_id)?;
+        if stored.content_hash != proposal.content_hash {
+            return Err(PersistenceError::InvalidCatalogData(
+                "stored proposal payload content hash does not match row".to_owned(),
+            ));
+        }
+        Ok(proposal)
     }
 
     /// List proposals for a world/branch ordered by creation order.

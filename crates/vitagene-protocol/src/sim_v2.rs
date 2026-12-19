@@ -982,6 +982,23 @@ impl InterventionKindV1 {
         }
     }
 
+    /// Canonical standalone intervention bytes (used for replay-journal input
+    /// payloads and sidecar storage; contains no actor/approval metadata).
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        let mut enc = Encoder::with_capacity(96);
+        self.encode_into(&mut enc)?;
+        Ok(enc.into_bytes())
+    }
+
+    /// Decode canonical standalone intervention bytes; trailing bytes are
+    /// rejected.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let mut dec = Decoder::new(bytes);
+        let value = Self::decode_from(&mut dec)?;
+        dec.finish()?;
+        Ok(value)
+    }
+
     fn tag(&self) -> u16 {
         match self {
             Self::InjectGenome(_) => 1,
@@ -1133,6 +1150,23 @@ impl InterventionProposalV1 {
             &self.idempotency_key,
             &self.intervention,
         )
+    }
+
+    /// Canonical standalone proposal bytes (sidecar storage / trusted UI
+    /// review; proposal id and content hash are included).
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        let mut enc = Encoder::with_capacity(160);
+        self.encode_into(&mut enc)?;
+        Ok(enc.into_bytes())
+    }
+
+    /// Decode canonical standalone proposal bytes; trailing bytes are
+    /// rejected and the content hash is recomputed/verified.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let mut dec = Decoder::new(bytes);
+        let value = Self::decode_from(&mut dec)?;
+        dec.finish()?;
+        Ok(value)
     }
 
     fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
@@ -1591,6 +1625,23 @@ impl InterventionAppliedV1 {
         validate_origin_for_provenance(self.provenance_kind, self.selection_origin, "outcome")?;
         validate_delta_for_provenance(self.provenance_kind, self.external_delta, "outcome")?;
         self.outcome.validate()
+    }
+
+    /// Canonical standalone applied-result bytes (used as the durable
+    /// idempotency cached result payload).
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        let mut enc = Encoder::with_capacity(192);
+        self.encode_into(&mut enc)?;
+        Ok(enc.into_bytes())
+    }
+
+    /// Decode canonical standalone applied-result bytes; trailing bytes are
+    /// rejected.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let mut dec = Decoder::new(bytes);
+        let value = Self::decode_from(&mut dec)?;
+        dec.finish()?;
+        Ok(value)
     }
 
     fn outcome_provenance_kind(&self) -> ProvenanceKindV1 {

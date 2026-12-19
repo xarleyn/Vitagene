@@ -355,6 +355,7 @@ impl Simulation {
         put_i64(&mut h, self.initial_energy_pool_raw);
         put_i64(&mut h, self.heat_raw);
         put_i64(&mut h, self.external_energy_input_raw);
+        put_i64(&mut h, self.external_matter_input_raw);
         put_i64(&mut h, self.matter_decay_sink_raw);
 
         // RNG streams (stateful Pcg32 states are authoritative).

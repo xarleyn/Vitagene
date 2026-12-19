@@ -1719,6 +1719,8 @@ impl Simulation {
             active_records,
             cursor: snapshot.replay.cursor,
         })?;
+        let external_matter_input_raw =
+            crate::intervention::external_matter_input_from_replay(&replay)?;
 
         let metrics = match config.metrics_max_rows {
             Some(max_rows) => MetricsTimeSeries::bounded(
@@ -1769,6 +1771,7 @@ impl Simulation {
             initial_energy_pool_raw: snapshot.scheduler.initial_energy_pool_raw,
             heat_raw: snapshot.scheduler.heat_raw,
             external_energy_input_raw: snapshot.scheduler.external_energy_input_raw,
+            external_matter_input_raw,
             matter_decay_sink_raw: snapshot.scheduler.matter_decay_sink_raw,
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),

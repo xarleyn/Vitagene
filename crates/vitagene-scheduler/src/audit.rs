@@ -144,7 +144,9 @@ pub struct WorldBounds {
 /// grid and cells), and `X` (Toxins field and cells). Total matter is the sum
 /// over resources and buckets. The matter balance identity is
 /// `matter_residual_raw = matter_total_raw + matter_decay_sink_raw -
-/// matter_initial_raw`; zero means closed.
+/// matter_initial_raw - external_matter_input_raw`; zero means closed.
+/// `external_matter_input_raw` is the cumulative explicit external matter
+/// delta applied by audited protocol-v2 interventions.
 ///
 /// # Energy
 ///
@@ -185,9 +187,13 @@ pub struct BalanceAudit {
     pub matter_total_raw: i64,
     /// Initial total matter captured at tick 0 (raw q).
     pub matter_initial_raw: i64,
+    /// Cumulative explicit external matter input/sink from audited v2
+    /// interventions (signed raw q delta).
+    pub external_matter_input_raw: i64,
     /// Cumulative chemistry decay sink on matter channels (always 0 in v1; decay on N/X is rejected).
     pub matter_decay_sink_raw: i64,
-    /// `matter_total_raw + matter_decay_sink_raw - matter_initial_raw`.
+    /// `matter_total_raw + matter_decay_sink_raw - matter_initial_raw -
+    /// external_matter_input_raw`.
     pub matter_residual_raw: i64,
     /// Total free energy inside live cells (raw Q16.16 energy).
     pub cell_free_energy_raw: i64,

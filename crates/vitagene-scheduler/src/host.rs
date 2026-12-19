@@ -58,6 +58,7 @@ use vitagene_protocol::sim::{
     TraceDroppedEventV1, TraceEntryV1, TraceFilterV1, TraceMemoryDeltaV1, TracePageV1,
     TraceRegisterDeltaV1, TraceSubscriptionV1, WorldSummaryV1,
 };
+use vitagene_protocol::sim_v2::{SimV2Reply, SimV2Request};
 use vitagene_protocol::{
     BranchId, CheckpointId, CheckpointReason, GenerationMetricsV1, JournalCursorV1, WorldId,
     WorldSnapshotV2,
@@ -174,6 +175,14 @@ enum HostMessage {
         request: Box<SimRequestV1>,
         reply: SyncSender<SimReplyV1>,
     },
+    RequestV2 {
+        request: Box<SimV2Request>,
+        trusted_ui: Option<host_v2::TrustedUiContext>,
+        reply: SyncSender<SimV2Reply>,
+    },
+    Admin {
+        call: host_v2::HostAdminCall,
+    },
     Shutdown,
 }
 
@@ -254,6 +263,7 @@ pub struct SimHost {
     worker: Option<JoinHandle<()>>,
     shared: Arc<HostShared>,
     identity: Arc<Mutex<HostIdentity>>,
+    trusted_ui_token: u64,
 }
 
 impl SimHost {
@@ -328,6 +338,11 @@ impl SimHost {
             branch_id,
             world_epoch,
         }));
+        static NEXT_TRUSTED_UI_TOKEN: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let trusted_ui_token = NEXT_TRUSTED_UI_TOKEN
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add((std::process::id() as u64) << 32);
         let core = HostCore::new(
             sim,
             Arc::clone(&shared),
@@ -336,6 +351,7 @@ impl SimHost {
             branch_id,
             world_epoch,
             persistence,
+            trusted_ui_token,
         );
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -349,6 +365,7 @@ impl SimHost {
             worker: Some(worker),
             shared,
             identity,
+            trusted_ui_token,
         })
     }
 
@@ -504,6 +521,10 @@ struct HostCore {
     breakpoints: BTreeMap<u64, BreakpointEntry>,
     cache: BTreeMap<(u128, u128), (SimRequestV1, SimReplyV1)>,
     cache_order: VecDeque<(u128, u128)>,
+    v2_cache: BTreeMap<(u128, u128), (SimV2Request, SimV2Reply)>,
+    v2_cache_order: VecDeque<(u128, u128)>,
+    sidecar_command_seq: u64,
+    trusted_ui_token: u64,
     next_event_seq: u64,
     pending_step: Option<PendingStep>,
     persistence: Option<HostPersistence>,
@@ -519,6 +540,7 @@ impl HostCore {
         branch_id: BranchId,
         world_epoch: u64,
         persistence: Option<HostPersistence>,
+        trusted_ui_token: u64,
     ) -> Self {
         Self {
             sim,
@@ -539,6 +561,10 @@ impl HostCore {
             breakpoints: BTreeMap::new(),
             cache: BTreeMap::new(),
             cache_order: VecDeque::new(),
+            v2_cache: BTreeMap::new(),
+            v2_cache_order: VecDeque::new(),
+            sidecar_command_seq: 1,
+            trusted_ui_token,
             next_event_seq: 1,
             pending_step: None,
             persistence,
@@ -2884,12 +2910,23 @@ fn is_subscribe_frames_command(request: &SimRequestV1) -> bool {
     )
 }
 
+mod host_v2;
+pub use host_v2::{
+    CAP_ALL, CAP_INTERVENTION, CAP_INTERVENTION_EXECUTE, CAP_INTERVENTION_EXECUTE_EDIT_ENVIRONMENT,
+    CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,
+    CAP_INTERVENTION_PROPOSE, CAP_INTERVENTION_WILDCARD, QUOTA_SCOPE_ACTOR_PREFIX,
+    QUOTA_UNIT_REQUEST_COUNT, TrustedUiContext,
+};
+
 #[cfg(test)]
 #[path = "host_persistence_tests.rs"]
 mod persistence_tests;
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "host_v2_tests.rs"]
+mod v2_tests;
 
 fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
     let mut next_tick_at: Option<Instant> = None;
@@ -2910,6 +2947,23 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
                     }
+                    Ok(HostMessage::RequestV2 {
+                        request,
+                        trusted_ui,
+                        reply,
+                    }) => {
+                        core.handle_request_v2(*request, trusted_ui, reply);
+                        core.pump_pending_saves();
+                        if core.state == SimState::Running {
+                            let now = Instant::now();
+                            next_tick_at = Some(now + core.tick_period());
+                            next_frame_at = core.frame_period().map(|period| now + period);
+                        }
+                    }
+                    Ok(HostMessage::Admin { call }) => {
+                        core.handle_admin(call);
+                        core.pump_pending_saves();
+                    }
                     Ok(HostMessage::Shutdown) | Err(_) => break,
                 }
             }
@@ -2925,6 +2979,23 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             next_tick_at = Some(now + core.tick_period());
                             next_frame_at = core.frame_period().map(|period| now + period);
                         }
+                    }
+                    Ok(HostMessage::RequestV2 {
+                        request,
+                        trusted_ui,
+                        reply,
+                    }) => {
+                        core.handle_request_v2(*request, trusted_ui, reply);
+                        core.pump_pending_saves();
+                        if core.state == SimState::Running {
+                            let now = Instant::now();
+                            next_tick_at = Some(now + core.tick_period());
+                            next_frame_at = core.frame_period().map(|period| now + period);
+                        }
+                    }
+                    Ok(HostMessage::Admin { call }) => {
+                        core.handle_admin(call);
+                        core.pump_pending_saves();
                     }
                     Ok(HostMessage::Shutdown) | Err(TryRecvError::Disconnected) => break,
                     Err(TryRecvError::Empty) => core.step_pending_once(),
@@ -2959,6 +3030,24 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                             }
                             continue;
                         }
+                        Ok(HostMessage::RequestV2 {
+                            request,
+                            trusted_ui,
+                            reply,
+                        }) => {
+                            core.handle_request_v2(*request, trusted_ui, reply);
+                            core.pump_pending_saves();
+                            if core.state != SimState::Running {
+                                next_tick_at = None;
+                                next_frame_at = None;
+                            }
+                            continue;
+                        }
+                        Ok(HostMessage::Admin { call }) => {
+                            core.handle_admin(call);
+                            core.pump_pending_saves();
+                            continue;
+                        }
                         Ok(HostMessage::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                         Err(RecvTimeoutError::Timeout) => {}
                     }
@@ -2981,6 +3070,24 @@ fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                                     next_frame_at = core.frame_period().map(|period| now + period);
                                 }
                             }
+                            continue;
+                        }
+                        Ok(HostMessage::RequestV2 {
+                            request,
+                            trusted_ui,
+                            reply,
+                        }) => {
+                            core.handle_request_v2(*request, trusted_ui, reply);
+                            core.pump_pending_saves();
+                            if core.state != SimState::Running {
+                                next_tick_at = None;
+                                next_frame_at = None;
+                            }
+                            continue;
+                        }
+                        Ok(HostMessage::Admin { call }) => {
+                            core.handle_admin(call);
+                            core.pump_pending_saves();
                             continue;
                         }
                         Ok(HostMessage::Shutdown) | Err(TryRecvError::Disconnected) => break,
