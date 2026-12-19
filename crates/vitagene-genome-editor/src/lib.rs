@@ -18,12 +18,20 @@
 
 pub mod buffer;
 pub mod document;
+pub mod explorer;
 pub mod language;
 pub mod navigation;
 pub mod syntax;
 
 pub use buffer::{EditHistory, Selection, TextBuffer, TextChange};
 pub use document::EditorDocument;
+pub use explorer::{
+    AssemblyRow, AssemblyRowKind, BitField, BitFieldKind, DecodedWord, ExplorerDocument,
+    ExplorerError, ExplorerGene, ExplorerSelection, ExplorerView, InstructionId, NumberFormat,
+    PatchResult, PatchWarning, RawWordRow, SelectionFlags, ViewStatus, WordSource, WordWarning,
+    apply_patch_result, decode_word, decode_word_at, format_field_binary, format_field_hex,
+    format_word_hex, parse_field_literal, parse_word_literal,
+};
 pub use language::{
     CompletionItem, CompletionProvider, DEFAULT_DIAGNOSTICS_DEBOUNCE, Diagnostic,
     DiagnosticCategory, DiagnosticSeverity, DiagnosticsConfig, DiagnosticsEngine,

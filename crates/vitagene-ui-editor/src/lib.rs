@@ -16,6 +16,7 @@
 //! follow-up cards.
 #![forbid(unsafe_code)]
 
+pub mod explorer;
 pub mod find;
 pub mod folding;
 pub mod highlight;
@@ -32,6 +33,12 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div};
 
 use vitagene_genome_editor::EditorDocument;
 
+pub use crate::explorer::{
+    EXPLORER_EDIT_GLYPH, EXPLORER_FOOTER_HEIGHT_PX, EXPLORER_HEADER_HEIGHT_PX,
+    EXPLORER_MAX_EDIT_INPUT_LEN, EXPLORER_ROW_HEIGHT_PX, EXPLORER_SECTION_HEADER_HEIGHT_PX,
+    EXPLORER_SELECTED_MARKER, ExplorerLayout, ExplorerModel, ExplorerPanel, ExplorerStrings,
+    WordEditState, WordEditTarget,
+};
 pub use crate::find::{FIND_BAR_HEIGHT_PX, FindBar, FindReplaceModel, FindStatus, FindStrings};
 pub use crate::folding::FoldingProjection;
 pub use crate::highlight::{HighlightKind, StyledSpan, classify_token};

@@ -364,3 +364,114 @@ Descriptor id и shortcut — для подключения в command palette/k
 shortcuts, kinds, bracket helpers) и GPUI smoke `FindBar`/`OutlinePanel`;
 существующие `viewport_model` (11), `gpui_smoke` (6) и `problems_panel` (8)
 остаются зелёными.
+
+## Genome Explorer (VIT-132)
+
+Новый модуль `explorer` (экспортируется из `lib.rs`) даёт три синхронизированных
+представления поверх headless-ядра `vitagene_genome_editor::ExplorerDocument`:
+
+- **Assembly** — строки CST: директивы (`CONST`/`NONCODING`/`MUTATOR`),
+  `GENE`-заголовки, метки, инструкции, `.word` и `END` с `gene_index`,
+  `pc`, `source_span`, `line`, `words` и флагами `is_pseudo`/`is_word_directive`.
+  Несколько слов одной псевдоинструкции (`expected_word_count > 1`)
+  показываются одной строкой и раскрываются в несколько `words`.
+- **Raw words** — плоский список 32-битных слов по генам/`pc` с глобальным
+  `index`, `hex`, декодированным `opcode`/`mnemonic`/категорией, предупреждением
+  `⚠ Unknown opcode` (без подмены на NOP; слово сохраняется как есть),
+  маркерами `.word` и `pseudo i/n`. Формат отображения переключается
+  `Hex / Dec / Bin`.
+- **Bit fields** — поля выбранного слова по реальной раскладке ISA v1
+  `[31:26] opcode | [25:22] rd | [21:18] ra | [17:14] rb | [13:0] imm14`:
+  `raw`, `hex`, `binary`, `decimal`, `signed_decimal` для `imm14`, `meaning`
+  (регистры, каналы, `SCAN`-слоты, режимы `LOAD`, знаковый/беззнаковый
+  `imm14`), плюс `flags`/`memory`/`control_flow`/`category` из общего
+  `InstructionDescriptor`.
+
+**Раскладка и синхронизация.** `ExplorerLayout::{All, Assembly, RawWords,
+BitFields}` переключает одновременные панели; в `All` три секции идут рядом.
+`ExplorerModel` хранит `ExplorerDocument` и синхронизирует выделение:
+`select_assembly_row` / `select_source(offset)` / `select_instruction(gene, pc)`
+/ `select_word(index)` / `select_bitfield(word, field)` нормализуют
+`ExplorerSelection` (assembly row/node, source span/line, gene/pc, global word
+index, bit field). `selected_words()` возвращает все слова псевдо-расширения,
+`selection_flags()` — `is_pseudo_expansion`, `is_word_directive`,
+`has_unknown_opcode`, `word_count`, `source_map_verified`. Прямые запросы
+ядра: `words_for_source_span`, `source_for_word`, `word_source`,
+`bitfields_for_word`, `word_for_instruction`, `instruction_for_word`,
+`words_for_instruction`, `related_words`. При ошибке сборки Assembly остаётся
+доступен, Raw/Bit показывают `ViewStatus::Unavailable` с причиной; при
+несовпавшем compiled-genome mapping — `Partial` без выдуманных связей.
+
+**Правка raw word.** `ExplorerModel::{patch_word, patch_word_hex,
+patch_bitfield}` и inline-редактирование (`begin_word_edit` /
+`begin_field_edit`, `edit_input`/`edit_backspace`/`edit_set_buffer`,
+`commit_edit`, `cancel_edit`) вызывают core `ExplorerDocument::patch_word` /
+`patch_word_field` / `patch_imm14_signed`. Результат — `PatchResult` с
+`edits: Vec<TextEdit>`, `source_span`, `line_span`, `replacement`,
+`warnings` (`UnknownOpcode`, `WordDirectiveRequired`,
+`PseudoExpansionRewritten`) и `validated`; документ молча не мутируется.
+Известное слово при возможности заменяется канонической инструкцией
+(например `ADD R1, R2, R3`, `JMP 2`), иначе — `.word 0xXXXXXXXX`; неизвестный
+opcode всегда сохраняется как `.word` с предупреждением; правка слова внутри
+псевдо-инструкции заменяет весь её source span на `.word`-строки для всех слов
+расширения. Guard пересобирает исходник, проверяет `SourceMap` и что целевое
+слово равно новому, а остальные слова не изменились. Ошибки типизированы
+(`ExplorerError`: `WordOutOfRange`, `WordNotMapped`, `StaleWord`,
+`FieldValueOutOfRange`, `Imm14OutOfRange`, `InvalidWordLiteral`,
+`InvalidFieldLiteral`, `ValidationFailed`, `EditRejected`, ...). В UI
+показываются EN/RU подписи `ExplorerStrings`, non-color маркер `›`, глифы
+`⚠`/`✕`/`✎`, статус-строка ошибки/предупреждений; списки Assembly/Raw/Bit
+виртуализированы через `uniform_list`. Панель focusable, `Enter` применяет
+inline-правку, `Esc` отменяет, `Backspace`/символы редактируют буфер.
+
+**Публичный API UI.** `ExplorerModel` (`new/from_explorer/from_document`,
+`refresh/refresh_from_document`, `layout/set_layout`, `language/set_language`,
+`number_format/set_number_format/cycle_number_format`, `assembly_rows`,
+`words/word/bitfields_for_word`, `select_*`, `selected_*`,
+`begin_*_edit/edit_*/commit_edit/cancel_edit`, `patch_word/patch_word_hex/
+patch_bitfield`, `pending_patch/take_pending_patch/apply_pending_patch`,
+`last_error/last_applied/status_text`) и `ExplorerPanel` (`new(model, cx)`,
+`model/model_mut`, `theme/set_theme`, те же `select_*/edit/patch/apply` методы,
+`Render`, `Focusable`). `ExplorerStrings::for_language` — EN/RU строки;
+константы `EXPLORER_HEADER_HEIGHT_PX`, `EXPLORER_ROW_HEIGHT_PX`,
+`EXPLORER_SELECTED_MARKER`, `EXPLORER_EDIT_GLYPH`,
+`EXPLORER_MAX_EDIT_INPUT_LEN`.
+
+**Handoff для desktop (Genome Lab, VIT-130/134; desktop не редактировался).**
+1. В `GenomeLabState`/`genome_lab_ui` создать `ExplorerModel::from_document`
+   (или `ExplorerModel::new(edit_buffer)` после каждой валидной правки) и
+   хранить `Entity<ExplorerPanel>` на вкладке/панели Explorer:
+   `let panel = cx.new(|cx| ExplorerPanel::new(ExplorerModel::new(&state.edit_buffer()), cx));`.
+2. На клик/выделение в редакторе вызывать `panel.model_mut().select_source(offset)`
+   (+ `cx.notify()`), на выбор слова/поля — `select_word`/`select_bitfield`;
+   подсветку в других представлениях панель берёт из `selected_words()`.
+3. Inline-редактирование панели создаёт `pending_patch: PatchResult`; хост
+   забирает его (`take_pending_patch` / `pending_patch`) и возвращает edits в
+   Genome Lab. Для `EditorDocument` достаточно
+   `panel.apply_pending_patch(&mut document)`: core применит edits одной
+   undo-транзакцией и перестроит explorer. Для существующего
+   `GenomeLabState::patch_word(expected_revision, gene, pc, expected_word,
+   new_word)` (см. `apps/desktop/src/genome_lab/editing.rs`) можно
+   конвертировать `PatchResult` в вызов `patch_word` по `instruction`
+   (`gene_index`, `pc`), `old_word`, `new_word` — тогда `GenomeLab` сам
+   создаст новый draft-revision и выполнит валидацию/дисассембли; либо
+   применить `PatchResult::edits` к `edit_buffer` и вызвать
+   `commit_buffer`/`validate`. `PatchResult::warnings` показывать как
+   предупреждения (unknown opcode/`.word`/pseudo rewrite).
+4. После внешнего применения (`commit_buffer`/`patch_word`/restore) вызвать
+   `panel.refresh(source)` (или `model_mut().refresh_from_document(&doc)`),
+   чтобы панель пересобрала `ExplorerDocument` и сохранила совместимое
+   выделение.
+
+Ограничения VIT-132: desktop-интеграция и отдельная вкладка Explorer остаются
+на стороне VIT-130/134; Bit-fields панель показывает поля выбранного слова
+(не таблицу всех слов); inline-редактор — минимальный буфер с клавиатурным
+вводом `Enter`/`Esc`/`Backspace`/символами (без IME/каретки); unknown opcode
+не исполняется и не подменяется — показывается raw-слово + предупреждение.
+
+Тесты VIT-132: `crates/vitagene-genome-editor/tests/explorer_views.rs` (12
+тестов: сборка/маппинг, multi-word pseudo, unknown opcode, bit-fields,
+ошибка сборки/unverified, selection sync, patch known/unknown/pseudo/field и
+apply/undo) и `crates/vitagene-ui-editor/tests/explorer_panel.rs` (7 тестов:
+модель/раскладка/форматы/локализация, inline-edit/patch/apply, partial map,
+large genome, GPUI smoke рендера и взаимодействия).
