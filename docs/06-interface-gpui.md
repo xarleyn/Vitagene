@@ -475,9 +475,13 @@ vertical/HGT, species heuristic и extinct archive с честными caveats;
 overlay (VIT-73: read-only track агентских действий/interventions/research
 metadata, approval inbox с пересчётом content hash и trusted approve,
 policy-гранты и двухшаговый pause/revoke действий агента, честный локальный
-статус без fake online). Ещё не подключены: отдельные `Sensors`/
-`ActionResolution` DTO, durable полная история Division/Death и
-MCP/remote транспорт.
+статус без fake online). Desktop стартует на «живом» preset
+`desktop_living` (`desktop_living_config`: 128×128, периодический свет,
+8 основателей, cap 512 клеток), который держит развивающуюся популяцию
+минуты, а не короткий дефолтный bloom; модалки закрываются кликом по
+затемнённому backdrop вне карточки (клики внутри карточки защищены от
+всплытия). Ещё не подключены: отдельные `Sensors`/`ActionResolution` DTO,
+durable полная история Division/Death и MCP/remote транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с

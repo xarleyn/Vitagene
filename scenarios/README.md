@@ -59,6 +59,21 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.jso
 Ожидаемые строки: `scenario=genesis_phototroph`, `final: tick=120 live_cells=16
 births=8 deaths=0 ... genomes=1 lineage_nodes=1`, `audit: ... balanced=true`.
 
+### `desktop_living.json`
+
+Стартовый preset desktop-приложения (VIT-82+ подготовка визуального демо):
+128×128 поле-ячеек, 8 основателей G0, нутриенты 24q, световой цикл 600 тиков
+(480 ярких при 1.0 / 120 тёмных при 0.0), максимум 512 живых клеток, seed 42,
+мутации выключены. Даёт устойчивые bloom/bust-волны делений и смертей
+примерно до ~18 000 тиков (~5 минут при 60 Гц на desktop), оставаясь лёгким
+для рендера; совпадает с `vitagene_scheduler::desktop_living_config()`.
+Проверка выживания >10 секунд: `700` тиков в `host_tests` + живой запуск
+desktop (8 → 512 клеток, births/deaths идут).
+
+```sh
+cargo run -q -p vitagene-headless -- --scenario scenarios/desktop_living.json --ticks 6000 --summary-every 1000
+```
+
 ### `dark_starvation.json`
 
 Темнота и голод: свет 0, нутриенты 0, 8 клеток G0, seed 7, 140 тиков.
