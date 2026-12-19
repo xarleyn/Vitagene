@@ -49,8 +49,8 @@ pub use presentation::{
     CandidateIdentity, CandidateLifeState, CareerSampleInfo, CompareCandidate, CompareCaveat,
     CompareCell, CompareKey, CompareMetricRow, CompareModel, CounterRow, DeathInfo, DetailView,
     EfficiencyBreakdown, FITNESS_METRIC_KEYS, GroupStats, LifeSummary, MAIN_COLUMNS, MetricRow,
-    SpentPart, build_compare_model, build_detail, candidate_aria_label, candidate_label,
-    career_counter_rows, column_value, column_value_text, efficiency_breakdown,
+    SpentPart, VISIBLE_METRIC_COLUMNS, build_compare_model, build_detail, candidate_aria_label,
+    candidate_label, career_counter_rows, column_value, column_value_text, efficiency_breakdown,
     fitness_metric_rows, format_q16, format_q16_percent, genome_full_id, genome_short_id,
     life_summary, q16_ratio, ranking_metric_value_text, row_key, row_matches_search,
 };

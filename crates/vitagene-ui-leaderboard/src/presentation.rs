@@ -978,7 +978,7 @@ pub const fn default_sort() -> LeaderboardSort {
     }
 }
 
-/// All main-table columns in display order.
+/// All sortable leaderboard columns in display order.
 pub const MAIN_COLUMNS: [LeaderboardColumn; 7] = [
     LeaderboardColumn::Lifespan,
     LeaderboardColumn::Efficiency,
@@ -987,6 +987,16 @@ pub const MAIN_COLUMNS: [LeaderboardColumn; 7] = [
     LeaderboardColumn::MatterRate,
     LeaderboardColumn::Actions,
     LeaderboardColumn::Mutations,
+];
+
+/// Default visible metric columns in the main table (VIT-171). The secondary
+/// columns (`EnergyRate`, `MatterRate`, `Mutations`) stay in the detail drawer
+/// and remain sortable through the `Metrics` menu.
+pub const VISIBLE_METRIC_COLUMNS: [LeaderboardColumn; 4] = [
+    LeaderboardColumn::Lifespan,
+    LeaderboardColumn::Efficiency,
+    LeaderboardColumn::Offspring,
+    LeaderboardColumn::Actions,
 ];
 
 /// Expose `CareerCounters` merge utility direction for callers that build

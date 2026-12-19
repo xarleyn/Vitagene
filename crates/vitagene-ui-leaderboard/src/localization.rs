@@ -223,6 +223,8 @@ leaderboard_texts! {
     PodiumRankLabel => ("Rank", "Место"),
     PodiumCardAria => ("Podium card", "Карточка подиума"),
     TableTopThreeOnly => ("Top 3 candidates are shown in the strip above; no lower ranks are loaded.", "Топ-3 кандидата показаны в полосе выше; строки ниже 3-го места не загружены."),
+    MetricsButton => ("Metrics", "Метрики"),
+    MetricsMenuAria => ("Sort metrics", "Метрики сортировки"),
     LivingCount => ("Living", "Живых"),
     DeadCount => ("Dead", "Мёртвых"),
     PartialCount => ("Partial", "Неполных"),

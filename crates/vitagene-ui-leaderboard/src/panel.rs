@@ -20,8 +20,8 @@ use vitagene_protocol::sim_v2_queries::{
     LeaderboardPageV1, LifeFilter, RankingGroup, RankingMetric, SimV2QueryResultV1,
 };
 use vitagene_render::{PhenotypeVisual, PreviewTheme};
-use vitagene_ui_kit::FilterDropdown;
-use vitagene_ui_kit::theme::Theme as UiTheme;
+use vitagene_ui_kit::theme::{ActiveTheme, Theme as UiTheme};
+use vitagene_ui_kit::{FilterDropdown, Popover};
 use vitagene_ui_phenotype::PhenotypePreviewModel;
 
 use crate::command::LeaderboardAction;
@@ -30,13 +30,15 @@ use crate::localization::{
     ranking_metric_label, tab_label, text,
 };
 use crate::model::{
-    CompareToggle, FilterControl, LeaderboardColumn, LeaderboardDetailAction, LeaderboardFocusArea,
-    LeaderboardKey, LeaderboardModel, LeaderboardRequest, LeaderboardResponseOutcome,
-    LeaderboardRow, LeaderboardSnapshotMode, LeaderboardStatus,
+    CompareToggle, FilterControl, LEADERBOARD_PODIUM_ROWS, LeaderboardColumn,
+    LeaderboardDetailAction, LeaderboardFocusArea, LeaderboardKey, LeaderboardModel,
+    LeaderboardRequest, LeaderboardResponseOutcome, LeaderboardRow, LeaderboardSnapshotMode,
+    LeaderboardStatus,
 };
 use crate::presentation::{
     CandidateLifeState, CompareCaveat, CompareKey, CompareModel, MAIN_COLUMNS,
-    candidate_aria_label, candidate_label, column_value_text, ranking_metric_value_text,
+    VISIBLE_METRIC_COLUMNS, candidate_aria_label, candidate_label, column_value_text,
+    ranking_metric_value_text,
 };
 
 /// Fixed row height of the virtualized table (logical px).
@@ -55,6 +57,13 @@ pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
 pub const LEADERBOARD_HEADER_HEIGHT_PX: f32 = 40.0;
 const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
 const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
+const CANDIDATE_COLUMN_MIN_WIDTH_PX: f32 = 200.0;
+const STATUS_COLUMN_WIDTH_PX: f32 = 80.0;
+const LIFESPAN_COLUMN_WIDTH_PX: f32 = 140.0;
+const EFFICIENCY_COLUMN_WIDTH_PX: f32 = 112.0;
+const OFFSPRING_COLUMN_WIDTH_PX: f32 = 84.0;
+const ACTIONS_COLUMN_WIDTH_PX: f32 = 76.0;
+const COMPARE_COLUMN_WIDTH_PX: f32 = 60.0;
 const HEADER_SUBTITLE_MIN_VIEWPORT_WIDTH_PX: f32 = 1360.0;
 const STATUS_SPINNER_FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
 const STATUS_SPINNER_FRAME_MS: u64 = 180;
@@ -135,6 +144,7 @@ pub struct LeaderboardPanel {
     emitted_actions: Vec<LeaderboardAction>,
     last_built_range: Option<Range<usize>>,
     filters_open: bool,
+    metrics_open: bool,
 }
 
 impl EventEmitter<LeaderboardAction> for LeaderboardPanel {}
@@ -151,6 +161,7 @@ impl LeaderboardPanel {
             emitted_actions: Vec::new(),
             last_built_range: None,
             filters_open: false,
+            metrics_open: false,
         }
     }
 
@@ -226,6 +237,20 @@ impl LeaderboardPanel {
         } else if self.model.filter_edit().is_some() {
             let _ = self.model.handle_key(LeaderboardKey::Escape);
         }
+        cx.notify();
+    }
+
+    /// Whether the `Metrics` sorting menu is open.
+    pub const fn metrics_menu_open(&self) -> bool {
+        self.metrics_open
+    }
+
+    /// Open or close the `Metrics` sorting menu.
+    pub fn set_metrics_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.metrics_open == open {
+            return;
+        }
+        self.metrics_open = open;
         cx.notify();
     }
 
@@ -456,10 +481,17 @@ impl LeaderboardPanel {
         let Some(key) = map_key_event(event) else {
             return;
         };
-        if self.filters_open && key == LeaderboardKey::Escape {
-            self.set_filters_popover_open(false, cx);
-            cx.stop_propagation();
-            return;
+        if key == LeaderboardKey::Escape {
+            if self.filters_open {
+                self.set_filters_popover_open(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if self.metrics_open {
+                self.set_metrics_menu_open(false, cx);
+                cx.stop_propagation();
+                return;
+            }
         }
         if self.model.handle_key(key) {
             let focus_area = self.model.focus_area();
@@ -1045,6 +1077,88 @@ impl LeaderboardPanel {
             });
         });
 
+        let sort = self.model.sort();
+        let mut metrics_list = div()
+            .id("leaderboard-metrics-list")
+            .debug_selector(|| "leaderboard-metrics-list".to_string())
+            .accessibility_id("leaderboard-metrics-list")
+            .role(gpui::Role::Group)
+            .aria_label(text(language, LeaderboardTextKey::MetricsMenuAria))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(220.0));
+        for (index, column) in LeaderboardColumn::ALL.iter().copied().enumerate() {
+            let active = sort.metric == column.metric();
+            let label = column.label(language);
+            let arrow = if active {
+                if sort.descending { "▼" } else { "▲" }
+            } else {
+                ""
+            };
+            let aria = if active {
+                format!(
+                    "{}: {} ({})",
+                    text(language, LeaderboardTextKey::SortBy),
+                    label,
+                    if sort.descending {
+                        text(language, LeaderboardTextKey::SortedDescending)
+                    } else {
+                        text(language, LeaderboardTextKey::SortedAscending)
+                    }
+                )
+            } else {
+                format!("{}: {}", text(language, LeaderboardTextKey::SortBy), label)
+            };
+            let item = div()
+                .id(("leaderboard-metrics-item", index))
+                .debug_selector(move || format!("leaderboard-metrics-item-{index}"))
+                .accessibility_id(format!("leaderboard-metrics-item-{index}"))
+                .role(gpui::Role::Button)
+                .aria_label(SharedString::from(aria))
+                .aria_selected(active)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .h(px(24.0))
+                .px_2()
+                .rounded_sm()
+                .border_1()
+                .border_color(if active { theme.cyan } else { theme.line })
+                .bg(if active { theme.selection } else { theme.panel })
+                .text_size(px(11.0))
+                .text_color(if active { theme.cyan } else { theme.text })
+                .cursor_pointer()
+                .child(format!("{} {label}", if active { "●" } else { "○" }))
+                .child(arrow.to_string())
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.set_metrics_menu_open(false, cx);
+                    this.sort_by_column(column, cx);
+                }));
+            metrics_list = metrics_list.child(item);
+        }
+        let metrics_toggle_entity = cx.entity();
+        let metrics_dismiss_entity = cx.entity();
+        let metrics_menu = Popover::new(
+            "leaderboard-metrics",
+            text(language, LeaderboardTextKey::MetricsButton),
+        )
+        .panel_label(text(language, LeaderboardTextKey::MetricsMenuAria))
+        .open(self.metrics_open)
+        .content(metrics_list)
+        .on_toggle(move |_window, cx| {
+            metrics_toggle_entity.update(cx, |panel, cx| {
+                let open = !panel.metrics_open;
+                panel.set_metrics_menu_open(open, cx);
+            });
+        })
+        .on_dismiss(move |_window, cx| {
+            metrics_dismiss_entity.update(cx, |panel, cx| {
+                panel.set_metrics_menu_open(false, cx);
+            });
+        });
+
         div()
             .id("leaderboard-filters")
             .debug_selector(|| "leaderboard-filters".to_string())
@@ -1068,6 +1182,7 @@ impl LeaderboardPanel {
             .child(search)
             .child(life_group)
             .child(div().flex_none().child(popover))
+            .child(div().flex_none().child(metrics_menu))
             .into_any_element()
     }
 
@@ -1207,8 +1322,10 @@ impl LeaderboardPanel {
         theme: &LeaderboardTheme,
         focused_headers: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let mut header = div()
+            .id("leaderboard-table-header")
+            .debug_selector(|| "leaderboard-table-header".to_string())
             .w_full()
             .h(px(TABLE_HEADER_HEIGHT_PX))
             .px_2()
@@ -1223,24 +1340,34 @@ impl LeaderboardPanel {
             .text_color(theme.muted)
             .child(
                 div()
-                    .w(px(44.0))
-                    .flex_none()
-                    .child(text(language, LeaderboardTextKey::ColumnRank)),
-            )
-            .child(
-                div()
-                    .w(px(160.0))
-                    .flex_none()
+                    .id("leaderboard-header-candidate")
+                    .debug_selector(|| "leaderboard-header-candidate".to_string())
+                    .accessibility_id("leaderboard-header-candidate")
+                    .role(gpui::Role::ColumnHeader)
+                    .aria_label(text(language, LeaderboardTextKey::ColumnCandidate))
+                    .flex_1()
+                    .min_w(px(CANDIDATE_COLUMN_MIN_WIDTH_PX))
+                    .whitespace_nowrap()
                     .child(text(language, LeaderboardTextKey::ColumnCandidate)),
             )
             .child(
                 div()
-                    .w(px(84.0))
+                    .id("leaderboard-header-status")
+                    .debug_selector(|| "leaderboard-header-status".to_string())
+                    .accessibility_id("leaderboard-header-status")
+                    .role(gpui::Role::ColumnHeader)
+                    .aria_label(text(language, LeaderboardTextKey::ColumnStatus))
+                    .w(px(STATUS_COLUMN_WIDTH_PX))
                     .flex_none()
+                    .whitespace_nowrap()
                     .child(text(language, LeaderboardTextKey::ColumnStatus)),
             );
 
-        for (index, column) in MAIN_COLUMNS.iter().copied().enumerate() {
+        for column in VISIBLE_METRIC_COLUMNS {
+            let index = MAIN_COLUMNS
+                .iter()
+                .position(|entry| *entry == column)
+                .unwrap_or(0);
             let active = self.model.sort().metric == column.metric();
             let direction = if active {
                 if self.model.sort().descending {
@@ -1281,13 +1408,18 @@ impl LeaderboardPanel {
             header = header.child(
                 div()
                     .id(("leaderboard-header", index))
+                    .debug_selector(move || format!("leaderboard-header-{index}"))
                     .accessibility_id(format!("leaderboard-header-{index}"))
                     .role(gpui::Role::ColumnHeader)
                     .aria_label(SharedString::from(aria))
                     .aria_description(text(language, LeaderboardTextKey::SortHint))
                     .aria_selected(active)
-                    .w(px(76.0))
+                    .w(px(metric_column_width(column)))
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .text_right()
                     .px_1()
                     .py_1()
                     .rounded_sm()
@@ -1301,7 +1433,6 @@ impl LeaderboardPanel {
                     })
                     .text_color(if active { theme.cyan } else { theme.text })
                     .cursor_pointer()
-                    .overflow_hidden()
                     .whitespace_nowrap()
                     .child(label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -1309,13 +1440,23 @@ impl LeaderboardPanel {
                     })),
             );
         }
-
-        header.child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(text(language, LeaderboardTextKey::ColumnCompare)),
-        )
+        header
+            .child(
+                div()
+                    .id("leaderboard-header-compare")
+                    .debug_selector(|| "leaderboard-header-compare".to_string())
+                    .accessibility_id("leaderboard-header-compare")
+                    .role(gpui::Role::ColumnHeader)
+                    .aria_label(text(language, LeaderboardTextKey::ColumnCompare))
+                    .w(px(COMPARE_COLUMN_WIDTH_PX))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .text_center()
+                    .whitespace_nowrap()
+                    .child(text(language, LeaderboardTextKey::ColumnCompare)),
+            )
+            .into_any_element()
     }
 
     fn render_row(
@@ -1332,6 +1473,10 @@ impl LeaderboardPanel {
             selected,
             compared,
         } = args;
+        let mono_family = cx.theme().typography.mono_family;
+        let table_index = visible_index.saturating_sub(LEADERBOARD_PODIUM_ROWS);
+        let row_bg = zebra_row_background(theme, selected, table_index);
+        let hover_bg = row_hover_background(theme);
         let label = candidate_label(group, &row.score);
         let aria = candidate_aria_label(language, group, &row.score);
         let life = crate::presentation::life_summary(&row.score);
@@ -1412,8 +1557,8 @@ impl LeaderboardPanel {
             .gap_1()
             .border_b_1()
             .border_color(theme.line)
-            .when(selected, |row| row.bg(theme.selection))
-            .when(!selected, |row| row.bg(theme.panel))
+            .bg(row_bg)
+            .when(!selected, |row| row.hover(move |style| style.bg(hover_bg)))
             .text_size(px(11.0))
             .text_color(theme.text)
             .cursor_pointer()
@@ -1422,43 +1567,55 @@ impl LeaderboardPanel {
             }))
             .child(
                 div()
-                    .w(px(44.0))
-                    .flex_none()
-                    .text_color(theme.cyan)
-                    .child(format!("#{}", row.score.rank)),
-            )
-            .child(div().w(px(28.0)).flex_none().child(preview))
-            .child(
-                div()
-                    .w(px(132.0))
-                    .flex_none()
+                    .flex_1()
+                    .min_w(px(CANDIDATE_COLUMN_MIN_WIDTH_PX))
                     .flex()
-                    .flex_col()
-                    .min_w(px(0.0))
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
                     .child(
                         div()
+                            .w(px(34.0))
+                            .flex_none()
+                            .font_family(mono_family)
                             .font_weight(FontWeight::BOLD)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(label),
+                            .text_color(theme.cyan)
+                            .child(format!("#{}", row.score.rank)),
                     )
+                    .child(preview)
                     .child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(theme.muted)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(format!(
-                                "{} · {} #{}",
-                                crate::presentation::genome_short_id(&row.score.sample.genome),
-                                text(language, LeaderboardTextKey::Lineage),
-                                row.score.sample.lineage_id
-                            )),
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(theme.muted)
+                                    .font_family(mono_family)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{} · L#{}",
+                                        crate::presentation::genome_short_id(
+                                            &row.score.sample.genome
+                                        ),
+                                        row.score.sample.lineage_id
+                                    )),
+                            ),
                     ),
             )
             .child(
                 div()
-                    .w(px(84.0))
+                    .w(px(STATUS_COLUMN_WIDTH_PX))
                     .flex_none()
                     .text_color(if life.state == CandidateLifeState::Dead {
                         theme.amber
@@ -1472,11 +1629,16 @@ impl LeaderboardPanel {
                     .child(format!("{life_glyph} {life_label_text}")),
             );
 
-        for column in MAIN_COLUMNS {
+        for column in VISIBLE_METRIC_COLUMNS {
             element = element.child(
                 div()
-                    .w(px(76.0))
+                    .w(px(metric_column_width(column)))
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .text_right()
+                    .font_family(mono_family)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(column_value_text(language, row, column)),
@@ -1511,8 +1673,11 @@ impl LeaderboardPanel {
             } else {
                 Toggled::False
             })
-            .flex_1()
-            .min_w(px(24.0))
+            .w(px(COMPARE_COLUMN_WIDTH_PX))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
             .px_1()
             .rounded_sm()
             .border_1()
@@ -1551,6 +1716,7 @@ impl LeaderboardPanel {
         );
         let mut table = div()
             .id("leaderboard-table")
+            .debug_selector(|| "leaderboard-table".to_string())
             .accessibility_id("leaderboard-table")
             .role(gpui::Role::Table)
             .aria_label(SharedString::from(table_aria))
@@ -2988,6 +3154,30 @@ fn map_key_event(event: &KeyDownEvent) -> Option<LeaderboardKey> {
     }
 }
 
+fn metric_column_width(column: LeaderboardColumn) -> f32 {
+    match column {
+        LeaderboardColumn::Lifespan => LIFESPAN_COLUMN_WIDTH_PX,
+        LeaderboardColumn::Efficiency => EFFICIENCY_COLUMN_WIDTH_PX,
+        LeaderboardColumn::Offspring => OFFSPRING_COLUMN_WIDTH_PX,
+        LeaderboardColumn::Actions => ACTIONS_COLUMN_WIDTH_PX,
+        _ => 76.0,
+    }
+}
+
+fn zebra_row_background(theme: &LeaderboardTheme, selected: bool, table_index: usize) -> Hsla {
+    if selected {
+        theme.selection
+    } else if table_index.is_multiple_of(2) {
+        theme.panel
+    } else {
+        theme.panel_alt
+    }
+}
+
+fn row_hover_background(theme: &LeaderboardTheme) -> Hsla {
+    theme.selection.opacity(0.45)
+}
+
 fn compact_ranking_metric_label(
     language: LeaderboardLanguage,
     metric: RankingMetric,
@@ -3226,4 +3416,24 @@ fn compare_caveats_text(language: LeaderboardLanguage, compare: &CompareModel) -
         out.push_str(caveat_label(language, *caveat));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_surfaces_keep_zebra_selected_and_hover_distinct() {
+        let theme = LeaderboardTheme::default();
+        let even = zebra_row_background(&theme, false, 0);
+        let odd = zebra_row_background(&theme, false, 1);
+        let selected = zebra_row_background(&theme, true, 0);
+        let hover = row_hover_background(&theme);
+        assert_ne!(even, odd, "zebra rows use panel and panel_alt");
+        assert_ne!(selected, even, "selected differs from even zebra row");
+        assert_ne!(selected, odd, "selected differs from odd zebra row");
+        assert_ne!(hover, even, "hover differs from even zebra row");
+        assert_ne!(hover, odd, "hover differs from odd zebra row");
+        assert_ne!(hover, theme.selection, "hover is distinct from selected");
+    }
 }

@@ -367,6 +367,61 @@ fn table_projection_skips_top_three_and_preserves_visible_indices() {
 }
 
 #[test]
+fn visible_metric_columns_hide_secondary_metrics_but_keep_sorting_and_detail() {
+    assert_eq!(VISIBLE_METRIC_COLUMNS.len(), 4);
+    for visible in VISIBLE_METRIC_COLUMNS {
+        assert!(LeaderboardColumn::ALL.contains(&visible));
+    }
+    for hidden in [
+        LeaderboardColumn::EnergyRate,
+        LeaderboardColumn::MatterRate,
+        LeaderboardColumn::Mutations,
+    ] {
+        assert!(!VISIBLE_METRIC_COLUMNS.contains(&hidden));
+        assert!(LeaderboardColumn::ALL.contains(&hidden));
+    }
+    assert_eq!(LeaderboardColumn::ALL.len(), 7);
+
+    let mut model = LeaderboardModel::new();
+    let snap = snapshot(100);
+    model.update_live_snapshot(snap.clone(), 0);
+    let request = model.take_request().expect("request");
+    assert!(matches!(
+        model.accept_page(request.request_id, sample_page(&snap)),
+        LeaderboardResponseOutcome::Applied { rows_added: 3 }
+    ));
+    assert!(model.open_detail_for_visible(0));
+    let detail = model.selected_detail().expect("detail");
+    for key in [
+        "lifespan_ticks",
+        "efficiency_q16",
+        "energy_rate_q16",
+        "matter_rate_q16",
+    ] {
+        assert!(
+            detail.metrics.iter().any(|row| row.key == key),
+            "detail keeps hidden/secondary metric {key}"
+        );
+    }
+    for field in ["offspring", "actions", "mutations"] {
+        assert!(
+            detail.counters.iter().any(|row| row.field == field),
+            "detail keeps career counter {field}"
+        );
+    }
+
+    for (column, metric) in [
+        (LeaderboardColumn::EnergyRate, RankingMetric::EnergyRate),
+        (LeaderboardColumn::MatterRate, RankingMetric::MatterRate),
+        (LeaderboardColumn::Mutations, RankingMetric::Mutations),
+    ] {
+        assert!(model.sort_by_column(column));
+        let request = model.take_request().expect("hidden metric sort request");
+        assert_eq!(request.query.sort, metric);
+    }
+}
+
+#[test]
 fn pagination_uses_protocol_cursors_and_appends_pages() {
     let mut model = LeaderboardModel::new();
     assert!(model.set_page_size(2));

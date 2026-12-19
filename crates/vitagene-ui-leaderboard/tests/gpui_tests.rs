@@ -9,7 +9,7 @@ use gpui::{
 };
 use std::time::Duration;
 use support::*;
-use vitagene_protocol::sim_v2_queries::{LeaderboardPageV1, LifeFilter};
+use vitagene_protocol::sim_v2_queries::{LeaderboardPageV1, LifeFilter, RankingMetric};
 use vitagene_render::{PreviewKey, PreviewTheme, render_preview};
 use vitagene_ui_leaderboard::*;
 
@@ -1348,6 +1348,304 @@ fn gpui_top_three_strip_table_rank4_pagination_and_detail_without_duplication() 
         assert_eq!(visible_len, 16);
         assert_eq!(table_len, 13, "16 loaded rows minus top 3 = 13 table rows");
         assert_eq!(last_rank, Some(16), "last loaded row is rank 16");
+    });
+}
+
+#[test]
+fn gpui_table_has_seven_columns_and_metrics_menu_sorts_hidden_metrics() {
+    let model = model_with_page(LeaderboardLanguage::En, podium_table_page);
+    with_panel(model, |view, cx| {
+        let tree = draw_tree(&view, cx);
+        let headers = nodes_with_role(&tree, "ColumnHeader");
+        assert_eq!(headers.len(), 7, "6 data columns + Compare");
+        let header_labels: Vec<String> = headers
+            .iter()
+            .map(|node| node_label(node).to_string())
+            .collect();
+        for visible in [
+            "Candidate",
+            "Status",
+            "Lifespan",
+            "Efficiency",
+            "Offspring",
+            "Actions",
+            "Compare",
+        ] {
+            assert!(
+                header_labels.iter().any(|label| label.contains(visible)),
+                "missing visible header {visible}: {header_labels:?}"
+            );
+        }
+        for hidden in ["Energy rate", "Matter rate", "Mutations"] {
+            assert!(
+                header_labels.iter().all(|label| !label.contains(hidden)),
+                "secondary metric header must be hidden by default: {hidden}"
+            );
+        }
+
+        // Row aria still enumerates all seven metrics (including hidden ones).
+        let first_row = nodes_with_role(&tree, "Row")
+            .into_iter()
+            .find(|node| node_label(node).contains("Row 4"))
+            .expect("rank 4 row");
+        let row_label = node_label(first_row);
+        for metric in [
+            "Lifespan:",
+            "Efficiency:",
+            "Offspring:",
+            "Energy rate:",
+            "Matter rate:",
+            "Actions:",
+            "Mutations:",
+        ] {
+            assert!(
+                row_label.contains(metric),
+                "row aria must keep metric {metric}: {row_label}"
+            );
+        }
+
+        let trigger =
+            find_by_id(&tree, "leaderboard-metrics-trigger").expect("Metrics menu trigger");
+        assert_eq!(node_role(trigger), "Button");
+        assert_eq!(node_label(trigger), "Metrics");
+        assert_eq!(node_expanded(trigger), Some(false));
+        assert!(find_by_id(&tree, "leaderboard-metrics-panel").is_none());
+
+        click_selector(cx, "leaderboard-metrics-trigger");
+        let tree = draw_tree(&view, cx);
+        let trigger =
+            find_by_id(&tree, "leaderboard-metrics-trigger").expect("Metrics menu trigger");
+        assert_eq!(node_expanded(trigger), Some(true));
+        let panel = find_by_id(&tree, "leaderboard-metrics-panel").expect("Metrics panel");
+        assert_eq!(node_role(panel), "Group");
+        assert_eq!(node_label(panel), "Sort metrics");
+        for index in 0..7 {
+            let item = find_by_id(&tree, &format!("leaderboard-metrics-item-{index}"))
+                .unwrap_or_else(|| panic!("metrics item {index}"));
+            assert_eq!(node_role(item), "Button");
+        }
+        assert_eq!(
+            find_by_id(&tree, "leaderboard-metrics-item-0").unwrap()["aria"]["selected"].as_bool(),
+            Some(true)
+        );
+        assert!(
+            node_label(find_by_id(&tree, "leaderboard-metrics-item-3").unwrap())
+                .contains("Energy rate")
+        );
+        assert!(
+            node_label(find_by_id(&tree, "leaderboard-metrics-item-4").unwrap())
+                .contains("Matter rate")
+        );
+        assert!(
+            node_label(find_by_id(&tree, "leaderboard-metrics-item-6").unwrap())
+                .contains("Mutations")
+        );
+
+        // Escape closes the Metrics menu.
+        tap_key(cx, "escape");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_id(&tree, "leaderboard-metrics-panel").is_none());
+        assert_eq!(
+            node_expanded(find_by_id(&tree, "leaderboard-metrics-trigger").unwrap()),
+            Some(false)
+        );
+
+        // Sorting by each hidden metric works through the Metrics menu and
+        // still sends the normal protocol sort request.
+        for (item_index, metric) in [
+            (3usize, RankingMetric::EnergyRate),
+            (4usize, RankingMetric::MatterRate),
+            (6usize, RankingMetric::Mutations),
+        ] {
+            let tree = draw_tree(&view, cx);
+            assert!(find_by_id(&tree, "leaderboard-metrics-panel").is_none());
+            click_selector(cx, "leaderboard-metrics-trigger");
+            let _ = draw_tree(&view, cx);
+            let item_selector = match item_index {
+                3 => "leaderboard-metrics-item-3",
+                4 => "leaderboard-metrics-item-4",
+                _ => "leaderboard-metrics-item-6",
+            };
+            click_selector(cx, item_selector);
+            let tree = draw_tree(&view, cx);
+            assert!(
+                find_by_id(&tree, "leaderboard-metrics-panel").is_none(),
+                "menu closes after choosing a metric"
+            );
+            assert_eq!(
+                cx.update(|_, app| view.read(app).model().sort().metric),
+                metric
+            );
+            let requests = panel_requests(&view, cx);
+            let request = requests.last().expect("sort request").clone();
+            assert_eq!(request.query.sort, metric);
+            let page = page_for_request(&request, 5, 0, |rank| {
+                dead_row(
+                    100,
+                    rank,
+                    100 + u64::from(rank),
+                    (rank % 8) as u8,
+                    1,
+                    0,
+                    100,
+                    rich_counters(),
+                )
+            });
+            cx.update(|_, app| {
+                let outcome = view.update(app, |panel, cx| {
+                    panel.accept_page(request.request_id, page, cx)
+                });
+                assert!(matches!(
+                    outcome,
+                    LeaderboardResponseOutcome::Applied { rows_added: 5 }
+                ));
+            });
+            let tree = draw_tree(&view, cx);
+            let cards: Vec<&Value> = nodes_with_role(&tree, "Button")
+                .into_iter()
+                .filter(|node| node_label(node).contains("Podium card"))
+                .collect();
+            assert_eq!(cards.len(), 3);
+            let active_metric = match metric {
+                RankingMetric::EnergyRate => "Energy rate",
+                RankingMetric::MatterRate => "Matter rate",
+                RankingMetric::Mutations => "Mutations",
+                _ => unreachable!(),
+            };
+            assert!(
+                cards
+                    .iter()
+                    .all(|card| node_description(card).contains(active_metric)),
+                "top strip shows active hidden sort metric {active_metric}"
+            );
+        }
+
+        // Detail drawer still contains all metrics (model source unchanged).
+        cx.update(|_, app| {
+            view.update(app, |panel, cx| {
+                assert!(panel.open_detail_for_visible(0, cx));
+            });
+        });
+        let detail_metrics = cx.update(|_, app| {
+            view.read(app)
+                .model()
+                .selected_detail()
+                .expect("detail")
+                .metrics
+                .len()
+        });
+        assert!(
+            detail_metrics >= 16,
+            "detail keeps all metrics: {detail_metrics}"
+        );
+
+        // RU localization for the 7 headers and the Metrics menu.
+        cx.update(|_, app| {
+            view.update(app, |panel, cx| {
+                panel.set_language(LeaderboardLanguage::Ru, cx)
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        let headers = nodes_with_role(&tree, "ColumnHeader");
+        assert_eq!(headers.len(), 7);
+        let ru_labels: Vec<String> = headers
+            .iter()
+            .map(|node| node_label(node).to_string())
+            .collect();
+        for visible in [
+            "Кандидат",
+            "Статус",
+            "Продолжительность жизни",
+            "Эффективность",
+            "Потомство",
+            "Действия",
+            "Сравнить",
+        ] {
+            assert!(
+                ru_labels.iter().any(|label| label.contains(visible)),
+                "missing RU header {visible}: {ru_labels:?}"
+            );
+        }
+        let trigger = find_by_id(&tree, "leaderboard-metrics-trigger").expect("RU metrics trigger");
+        assert_eq!(node_label(trigger), "Метрики");
+        click_selector(cx, "leaderboard-metrics-trigger");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            node_label(find_by_id(&tree, "leaderboard-metrics-panel").unwrap()),
+            "Метрики сортировки"
+        );
+    });
+}
+
+#[test]
+fn gpui_table_seven_columns_fit_883px_without_header_overflow() {
+    let model = model_with_page(LeaderboardLanguage::En, podium_table_page);
+    with_panel(model, |view, cx| {
+        for language in LeaderboardLanguage::ALL {
+            cx.update(|_, app| {
+                view.update(app, |panel, cx| panel.set_language(language, cx));
+            });
+            cx.simulate_resize(size(px(883.0), px(600.0)));
+            cx.update(|window, app| window.bounds_changed(app));
+            let _ = draw_tree(&view, cx);
+            let table = cx.debug_bounds("leaderboard-table").expect("table bounds");
+            let header_row = cx
+                .debug_bounds("leaderboard-table-header")
+                .expect("header row bounds");
+            assert!(
+                table.size.width <= px(883.0),
+                "{language:?}: table overflows 883px: {table:?}"
+            );
+            assert!(
+                header_row.origin.x >= table.origin.x
+                    && header_row.origin.x + header_row.size.width
+                        <= table.origin.x + table.size.width + px(1.0),
+                "{language:?}: header row {header_row:?} outside table {table:?}"
+            );
+            let selectors: [&'static str; 7] = [
+                "leaderboard-header-candidate",
+                "leaderboard-header-status",
+                "leaderboard-header-0",
+                "leaderboard-header-1",
+                "leaderboard-header-2",
+                "leaderboard-header-5",
+                "leaderboard-header-compare",
+            ];
+            let mut previous_right = header_row.origin.x;
+            for selector in selectors {
+                let bounds = cx
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{language:?}: missing {selector}"));
+                assert!(
+                    bounds.origin.x >= previous_right - px(1.0),
+                    "{language:?}: {selector} overlaps previous column: {bounds:?} vs {previous_right:?}"
+                );
+                assert!(
+                    bounds.origin.x + bounds.size.width
+                        <= header_row.origin.x + header_row.size.width + px(1.0),
+                    "{language:?}: {selector} overflows header row: {bounds:?} in {header_row:?}"
+                );
+                previous_right = bounds.origin.x + bounds.size.width;
+            }
+            let candidate = cx
+                .debug_bounds("leaderboard-header-candidate")
+                .expect("candidate bounds");
+            assert!(
+                candidate.size.width >= px(200.0),
+                "{language:?}: candidate flex cell too narrow: {:?}",
+                candidate.size.width
+            );
+            for hidden_selector in [
+                "leaderboard-header-3",
+                "leaderboard-header-4",
+                "leaderboard-header-6",
+            ] {
+                assert!(
+                    cx.debug_bounds(hidden_selector).is_none(),
+                    "{language:?}: hidden metric header must not render: {hidden_selector}"
+                );
+            }
+        }
     });
 }
 

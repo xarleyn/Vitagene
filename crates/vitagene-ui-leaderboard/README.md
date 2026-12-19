@@ -107,6 +107,17 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     ограниченный `last_built_range()` и число `Role::Row` в a11y-дереве); при
     1–3 видимых строках таблица показывает `leaderboard-top-three-only`
     (`TableTopThreeOnly`) без дублирования кандидатов;
+  - читаемая таблица (VIT-171): 7 видимых колонок — merged `Candidate`
+    (ранг + превью 24 px + `#id` + короткие genome/lineage), `Status`,
+    `Lifespan`, `Efficiency`, `Offspring`, `Actions`, `Compare`; числовые
+    ячейки и их заголовки выровнены вправо и используют моноширинный шрифт из
+    `Theme::typography.mono_family`; вторичные метрики (`EnergyRate`,
+    `MatterRate`, `Mutations`) скрыты из дефолтной таблицы, остаются в detail
+    drawer и сортируются через `Metrics` menu (`Popover`, EN/RU,
+    `LeaderboardColumn::ALL`); зебра `panel`/`panel_alt`, hover
+    `selection.opacity(0.45)`, selected `selection`; ширины колонок
+    адаптивные (`Candidate` `flex_1`/`min_w 200`, метрики фиксированные, сумма
+    помещается в 883 px), row aria по-прежнему перечисляет все 7 метрик;
   - detail drawer: большой портрет, полная таблица метрик с колонками
     `Metric | Raw | Q16.16 | Value | Units`, все raw-счётчики карьеры,
     efficiency breakdown (`useful/consumed`, `built/converted`, разбор
@@ -128,7 +139,8 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   `CompareModel`/`CompareCandidate`/`CompareMetricRow`/`CompareCell`,
   `format_q16`, `format_q16_percent`, `genome_short_id`, `genome_full_id`,
   `column_value`, `column_value_text`, `ranking_metric_value_text`,
-  `build_detail`, `build_compare_model`, `virtual_window_range`.
+  `MAIN_COLUMNS`, `VISIBLE_METRIC_COLUMNS`, `build_detail`,
+  `build_compare_model`, `virtual_window_range`.
 - **Локализация** (`localization.rs`): `LeaderboardLanguage::{En, Ru}`,
   `LeaderboardTextKey::ALL` — полный EN/RU-словарь всех строк UI, меток
   метрик/единиц, причин смерти (коды 1..=7 в порядке `DeathCause`), форм/
@@ -235,8 +247,9 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 19 headless-тестов, `tests/gpui_tests.rs` — 10
-GPUI `test-support` тестов): состояния `Unavailable/Loading/Empty/Error/Ready`,
+Тесты (`tests/model_tests.rs` — 20 headless-тестов, `tests/gpui_tests.rs` — 12
+GPUI `test-support` тестов + unit-тест поверхностей строк в `panel.rs`):
+состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,
 detail/raw/Q16.16/units/efficiency/death cause/действия, compare-лимит и
@@ -247,8 +260,11 @@ parity, компактная однорядная шапка (`<= 48 px` на 90
 клику/`Esc`/вне, inline-редактирование `Min age` и `Genome`, счётчик активных
 фильтров, `Reset` и порядок Tab-зон, top-3 strip и таблица с rank 4 без
 дублирования id/кандидатов, `page_size - 3` строк и load-more, detail из
-strip и таблицы, реальные превью (байты PNG совпадают с `render_preview`),
-PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000 строк.
+strip и таблицы, 7 видимых колонок и 7 `ColumnHeader`, `Metrics` menu и
+сортировка скрытых метрик, отсутствие горизонтального переполнения на 883 px,
+зебра/selected/hover, реальные превью (байты PNG совпадают с
+`render_preview`), PHN1-подиум, a11y-дерево AccessKit и виртуализация 10 000
+строк.
 
 Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
 (§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)

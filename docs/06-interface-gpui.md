@@ -819,9 +819,19 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   (`table_visible_index`, `table_row`), сохраняя `score.rank` 4..N; запросы
   остаются `page_size` (полная страница показывает `page_size - 3` строк
   таблицы, load-more добавляет следующую страницу), при 1–3 видимых строках
-  таблица показывает `TableTopThreeOnly` без дублей. Виртуализированная
-  таблица на `uniform_list` (строится только видимый диапазон; тест 10 000
-  строк), detail drawer (портрет 64 px, полная career-таблица с raw/Q16.16/
+  таблица показывает `TableTopThreeOnly` без дублей. Читаемая таблица
+  (VIT-171): 7 видимых колонок (`Candidate` merged rank+24 px preview+ID+
+  genome/lineage, `Status`, `Lifespan`, `Efficiency`, `Offspring`, `Actions`,
+  `Compare`), числовые колонки и заголовки выровнены вправо и используют
+  mono-токен `Theme::typography.mono_family`; вторичные метрики (`EnergyRate`,
+  `MatterRate`, `Mutations`) скрыты из таблицы по умолчанию, остаются в detail
+  и сортируются через `Metrics` menu (`Popover`, `LeaderboardColumn::ALL`);
+  зебра `panel`/`panel_alt`, hover `selection.opacity(0.45)`, selected
+  `selection`; `Candidate` `flex_1`/`min_w 200`, фиксированные метрики
+  помещаются в 883 px; row aria перечисляет все 7 метрик.
+  Виртуализированная таблица на `uniform_list` (строится только видимый
+  диапазон; тест 10 000 строк), detail drawer (портрет 64 px, полная
+  career-таблица с raw/Q16.16/
   value/units, все счётчики, efficiency breakdown, censored/partial и причина
   смерти, lineage link) и compare до 3 кандидатов side-by-side с caveat-ами
   `Censored`/`Partial`/`DifferentGroup`/`MissingData`/`Incomparable` и без
@@ -881,8 +891,8 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   линии показывает `leaderboard.notice.lineage_missing`; `FollowCell` для живой
   клетки включает follow (или центрирует, если follow уже активен), иначе —
   `leaderboard.notice.follow_unavailable`.
-- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (19 headless + 10 GPUI
-  `test-support`), `cargo test -p vitagene-desktop` (199 тестов, включая 4
+- **Проверки.** `cargo test -p vitagene-ui-leaderboard` (20 headless + 12 GPUI
+  `test-support` + 1 unit-тест поверхностей строк), `cargo test -p vitagene-desktop` (199 тестов, включая 4
   `leaderboard_tests`: палитра/хоткей/help/i18n, overlay+a11y-фокус+trap+EN/RU,
   реальный `SimBridge`/`SimHost` с frozen/live, пагинацией, сортировкой,
   фильтрами, detail/compare, PHN1-превью и роутингом действий, demo-backend →
