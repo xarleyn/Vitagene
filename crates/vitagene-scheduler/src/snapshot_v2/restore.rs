@@ -395,6 +395,7 @@ impl Simulation {
                     snapshot.scheduler.transmission.as_ref(),
                 );
                 apply_abiotic_to_counters(&mut counters, snapshot.scheduler.abiotic.as_ref());
+                apply_mutation_to_counters(&mut counters, snapshot.scheduler.mutation.as_ref());
                 counters
             },
             initial_matter_raw: snapshot.scheduler.initial_matter_raw,

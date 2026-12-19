@@ -6,7 +6,13 @@
 //! tables. Default fuel costs live in `vitagene-genevm` (`VmConfig` and
 //! `default_opcode_cost_u`) because they are configuration, not encoding.
 
-use crate::isa::{Opcode, OpcodeCategory};
+use crate::genome::{FORMAT_VERSION_V1, FORMAT_VERSION_V2};
+use crate::isa::{ISA_VERSION, Opcode, OpcodeCategory};
+use crate::mutate::MutationKind;
+use crate::mutator::{
+    DEFAULT_CROSSOVER_WEIGHT, DEFAULT_MUTATION_WEIGHT, FIDELITY_SCALE, LOCUS_BLOCK_MAGIC,
+    LOCUS_BLOCK_VERSION, MUTATION_KIND_COUNT, MutationChoice,
+};
 
 /// How an instruction interacts with the comparison flags written by `CMP`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -573,6 +579,79 @@ pub static OPCODE_DESCRIPTORS: [InstructionDescriptor; 45] = [
 /// Return descriptors for all 45 ISA v1 opcodes in numeric opcode order.
 pub fn opcode_descriptors() -> &'static [InstructionDescriptor] {
     &OPCODE_DESCRIPTORS
+}
+
+/// Machine-readable descriptor of the VGEN genome container and VGEN v2
+/// mutator locus block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GenomeFormatDescriptor {
+    /// Legacy format version without a mutator locus.
+    pub format_version_v1: u16,
+    /// Current format version with a mutator locus block.
+    pub format_version_v2: u16,
+    /// ISA version carried by VGEN v1 and v2 headers (ISA v1 unchanged).
+    pub isa_version: u16,
+    /// Magic tag of the VGEN v2 mutator locus block.
+    pub mutator_block_magic: [u8; 4],
+    /// Version of the mutator locus block payload.
+    pub mutator_block_version: u16,
+    /// Number of unary mutation kinds (weight slots) in the locus block.
+    pub mutation_kind_count: usize,
+    /// Canonical unary mutation kind names in weight order.
+    pub mutation_kind_names: [&'static str; MUTATION_KIND_COUNT],
+    /// Default unary weights for the legacy/implicit and default locus.
+    pub default_weights: [u16; MUTATION_KIND_COUNT],
+    /// Default crossover-hook weight.
+    pub default_crossover_weight: u16,
+    /// Q16.16 scale of the fidelity field.
+    pub fidelity_scale: u32,
+    /// Whether the locus carries a weighted crossover hook in addition to the
+    /// nine unary mutation kinds.
+    pub weighted_crossover_hook: bool,
+}
+
+/// Canonical unary mutation kind names in [`MutationKind::ALL`] order.
+pub const MUTATION_KIND_NAMES: [&str; MUTATION_KIND_COUNT] = [
+    "point",
+    "substitution",
+    "insertion",
+    "deletion",
+    "duplication",
+    "inversion",
+    "translocation",
+    "regulatory",
+    "genome_duplication",
+];
+
+/// Return the canonical descriptor of the VGEN container and mutator locus.
+pub const fn genome_format_descriptor() -> GenomeFormatDescriptor {
+    GenomeFormatDescriptor {
+        format_version_v1: FORMAT_VERSION_V1,
+        format_version_v2: FORMAT_VERSION_V2,
+        isa_version: ISA_VERSION,
+        mutator_block_magic: LOCUS_BLOCK_MAGIC,
+        mutator_block_version: LOCUS_BLOCK_VERSION,
+        mutation_kind_count: MUTATION_KIND_COUNT,
+        mutation_kind_names: MUTATION_KIND_NAMES,
+        default_weights: [DEFAULT_MUTATION_WEIGHT; MUTATION_KIND_COUNT],
+        default_crossover_weight: DEFAULT_CROSSOVER_WEIGHT,
+        fidelity_scale: FIDELITY_SCALE,
+        weighted_crossover_hook: true,
+    }
+}
+
+/// Stable snake_case name of a unary mutation kind (matches
+/// [`MutationKind::index`] order and lineage vocabulary).
+pub const fn mutation_kind_name(kind: MutationKind) -> &'static str {
+    MUTATION_KIND_NAMES[kind.index()]
+}
+
+/// Stable name of a mutator-locus selection outcome.
+pub const fn mutation_choice_name(choice: MutationChoice) -> &'static str {
+    match choice {
+        MutationChoice::Kind(kind) => mutation_kind_name(kind),
+        MutationChoice::Crossover => "crossover",
+    }
 }
 
 impl Opcode {

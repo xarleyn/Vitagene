@@ -14,7 +14,7 @@ checkpoint-ы описаны отдельно в [persistence-spec.md](persisten
 | `genome_id` | Идентификатор нового генома (handle интернированного генома) |
 | `genome_digest` | Хеш канонического представления (BLAKE3, 256 бит) |
 | `parent_ids` | Родители по вертикальным рёбрам; HGT-фрагменты хранятся отдельными типизированными рёбрами DAG |
-| `mutation_kind` | Тип мутации (point, substitution, insertion, deletion, duplication, inversion, translocation, regulatory, crossover, HGT-фрагмент, genome duplication, …) |
+| `mutation_kind` | Тип мутации (point, substitution, insertion, deletion, duplication, inversion, translocation, regulatory, crossover, HGT-фрагмент, genome duplication, …). Вес (спектр) вида мутаций задаётся наследуемым mutator locus VGEN v2; crossover-hook имеет отдельный вес и при срабатывании пишется как `crossover` |
 | `tick` | Тик возникновения |
 | `cell_id` / `lineage_id` | Клетка и линия, где возникло изменение |
 | `birth_depth` | Глубина по вертикальной линии: founder = 0; потомок = `max(depth вертикальных родителей) + 1`; **HGT не увеличивает глубину** |
@@ -26,6 +26,14 @@ checkpoint-ы описаны отдельно в [persistence-spec.md](persisten
 независимое возникновение одного и того же интернированного `GenomeId`
 различается идентификатором события/вхождения. Для просмотра в UI допускается
 агрегированное дерево/«река» видов, но источник истины — DAG.
+
+Наблюдаемость мутационного аппарата (VIT-111): `SimCounters` хранит счётчики
+`mutation_kind_counts[9]`, `crossover_mutations` и
+`fidelity_energy_spent_raw`. Они входят в additive snapshot v2 extension
+(`SchedulerMutationV2`) и в `state_hash` для VGEN v2-миров; глобальный
+`OffspringConfig.fidelity_cost_per_full_raw` сохраняется в extension v6
+конфигурации. Все выборы мутаций используют один stateful `Pcg32`-поток
+`STREAM_MUTATION`, который входит в RNG-состояние checkpoint/replay.
 
 ## 7.2. Поколения и демография
 

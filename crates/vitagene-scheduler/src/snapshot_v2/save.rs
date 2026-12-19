@@ -271,6 +271,7 @@ impl Simulation {
             surface: scheduler_surface_to_v2(self),
             transmission: scheduler_transmission_to_v2(self),
             abiotic: scheduler_abiotic_to_v2(self),
+            mutation: scheduler_mutation_to_v2(self),
         };
         Ok(WorldSnapshotV2 {
             world_config,

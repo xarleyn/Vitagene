@@ -161,7 +161,7 @@ fn put_vm_state(h: &mut blake3::Hasher, state: &VmState) {
     put_u64(h, state.tick);
 }
 
-fn put_counters(h: &mut blake3::Hasher, counters: &SimCounters) {
+fn put_counters(h: &mut blake3::Hasher, counters: &SimCounters, vgen_v2_domain: bool) {
     put_u64(h, counters.ticks_stepped);
     put_u64(h, counters.births);
     put_u64(h, counters.deaths);
@@ -216,6 +216,16 @@ fn put_counters(h: &mut blake3::Hasher, counters: &SimCounters) {
     put_u64(h, counters.physics_steps);
     put_u64(h, counters.stats_samples);
     put_i64(h, counters.physics_heat_raw);
+    if vgen_v2_domain {
+        // Domain-separated VGEN v2 extension so legacy VGEN v1/v2 worlds keep
+        // their exact state hashes while v2 mutator/fidelity state is covered.
+        put_bytes(h, b"vitagene-sim-mutation-counters-v1");
+        for count in counters.mutation_kind_counts {
+            put_u64(h, count);
+        }
+        put_u64(h, counters.crossover_mutations);
+        put_i64(h, counters.fidelity_energy_spent_raw);
+    }
 }
 
 fn put_body(h: &mut blake3::Hasher, body: &PhysicsBody) {
@@ -346,6 +356,16 @@ impl Simulation {
         }
         put_bool(&mut h, cfg.offspring.mutation_enabled);
         put_u32(&mut h, cfg.offspring.mutation_rate_ppm);
+        let vgen_v2_domain = cfg.offspring.fidelity_cost_per_full_raw
+            != vitagene_evolution::DEFAULT_FIDELITY_COST_PER_FULL_RAW
+            || self
+                .genomes
+                .iter()
+                .any(|(_, genome)| genome.mutator_locus().is_some());
+        if vgen_v2_domain {
+            put_bytes(&mut h, b"vitagene-offspring-vgen-v2-v1");
+            put_i32(&mut h, cfg.offspring.fidelity_cost_per_full_raw);
+        }
         put_fx(&mut h, cfg.physics.drag);
         put_fx(&mut h, cfg.physics.contact_stiffness);
         let morpho = cfg.morphogenesis_config();
@@ -375,7 +395,7 @@ impl Simulation {
         put_fx(&mut h, mech.partner_search_radius);
 
         put_u64(&mut h, self.tick.get());
-        put_counters(&mut h, &self.counters);
+        put_counters(&mut h, &self.counters, vgen_v2_domain);
         put_i64(&mut h, self.initial_matter_raw);
         put_i64(&mut h, self.initial_energy_pool_raw);
         put_i64(&mut h, self.heat_raw);

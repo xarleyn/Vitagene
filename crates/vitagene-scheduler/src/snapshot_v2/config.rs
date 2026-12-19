@@ -509,6 +509,13 @@ pub(crate) fn world_config_to_v2(
         offspring: vitagene_protocol::snapshot_v2::OffspringConfigV2 {
             mutation_enabled: offspring.mutation_enabled,
             mutation_rate_ppm: offspring.mutation_rate_ppm,
+            fidelity_cost_per_full_raw: if offspring.fidelity_cost_per_full_raw
+                == vitagene_evolution::DEFAULT_FIDELITY_COST_PER_FULL_RAW
+            {
+                None
+            } else {
+                Some(i64::from(offspring.fidelity_cost_per_full_raw))
+            },
         },
         metrics_max_rows: config.metrics_max_rows.map(u64_from_usize),
         signaling: signaling_to_v2(&config.signaling),
@@ -720,6 +727,11 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         offspring: vitagene_evolution::OffspringConfig {
             mutation_enabled: dto.offspring.mutation_enabled,
             mutation_rate_ppm: dto.offspring.mutation_rate_ppm,
+            fidelity_cost_per_full_raw: match dto.offspring.fidelity_cost_per_full_raw {
+                Some(cost) => i32::try_from(cost)
+                    .map_err(|_| snap_err("offspring fidelity cost overflows i32"))?,
+                None => vitagene_evolution::DEFAULT_FIDELITY_COST_PER_FULL_RAW,
+            },
         },
         metrics_max_rows,
     };

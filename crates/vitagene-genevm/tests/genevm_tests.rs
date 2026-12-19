@@ -1432,6 +1432,7 @@ proptest! {
             genes: genome_genes,
             constants,
             noncoding: vec![],
+            mutator: None,
         };
         let mut inputs = SenseInputs::new();
         for (i, v) in channels.into_iter().enumerate() {

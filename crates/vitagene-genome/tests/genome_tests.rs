@@ -499,10 +499,17 @@ fn malformed_binary_is_rejected_without_panic() {
     ));
 
     let mut bad_fmt = valid.clone();
-    bad_fmt[4] = 2;
+    bad_fmt[4] = 3;
     assert!(matches!(
         Genome::decode(&bad_fmt),
-        Err(GenomeError::UnsupportedFormatVersion(2))
+        Err(GenomeError::UnsupportedFormatVersion(3))
+    ));
+    // Version 2 without its required mutator locus block is rejected.
+    let mut missing_locus = valid.clone();
+    missing_locus[4] = 2;
+    assert!(matches!(
+        Genome::decode(&missing_locus),
+        Err(GenomeError::UnexpectedEof { .. })
     ));
 
     let mut bad_isa = valid.clone();
@@ -757,6 +764,7 @@ fn mutations_handle_minimal_genomes_and_limits() {
         genes: vec![],
         constants: vec![],
         noncoding: vec![],
+        mutator: None,
     };
     let mut rng = SplitMix64::new(1);
     for kind in MutationKind::ALL {

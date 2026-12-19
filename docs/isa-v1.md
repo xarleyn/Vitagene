@@ -1,6 +1,8 @@
 # ISA v1 — нормативная справка (GeneVM, 45 opcode)
 
-Соответствует `ISA_VERSION = 1` и VGEN v1. Источник истины: кодирование и
+Соответствует `ISA_VERSION = 1` и VGEN v1/v2 (VGEN v2 добавляет в конец
+канонический блок mutator locus `MUT1` и не меняет ISA/opcode; см. §8 и
+ADR-0015). Источник истины: кодирование и
 opcode-номера — `crates/vitagene-genome/src/isa.rs`; дескрипторы —
 `crates/vitagene-genome/src/descriptor.rs`; семантика —
 `crates/vitagene-genevm/src/vm.rs`; стоимости — `config.rs`; проверка —
@@ -173,7 +175,7 @@ genes.len()` ставят/снимают бит и добавляют намер
 | Регистры, RAM, `ip`, `active_gene`, флаги, очередь `CellActions` | нет |
 | Эпигеном (active/silenced) | нет |
 | Повреждения (damage) | нет |
-| Мутационный локус / mutation exponent (VGEN v2) | пока нет |
+| Mutator locus VGEN v2 (fidelity, веса 9 unary-мутаций, crossover-hook) | да (часть канонического генома; v1-геномы получают неявный default-locus) |
 
 Топливо/энергия делится правилами клетки и метаболизма, не полем `VmState`.
 
@@ -182,6 +184,8 @@ genes.len()` ставят/снимают бит и добавляют намер
 ; комментарий (также //)
 CONST <q16.16>                 ; вне GENE, добавляет элемент пула
 NONCODING <hex>                ; вне GENE, некодирующая область
+MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 × u16>
+                               ; вне GENE, опциональный VGEN v2 mutator locus
 GENE <Name> [PRIORITY <i16>] [COST <q16.16>] [WHEN [ALL|ANY] <cond> [AND|OR <cond>]*]
     <label>:
     <instruction>
@@ -216,8 +220,14 @@ END
   `assemble(&disassemble(&g)) == g` и VGEN-байты совпадают.
 
 ## 8. Версионирование и известные расхождения
-`ISA_VERSION = 1`, `VGEN` magic + `format_version = 1` + `isa_version = 1`,
-`OPCODE_COUNT = 45`. Номера `0..44` стабильны и не переиспользуются; новые
+`ISA_VERSION = 1`, `VGEN` magic + `format_version = 1 или 2` +
+`isa_version = 1`, `OPCODE_COUNT = 45`. VGEN v2 (ADR-0015) сохраняет тело v1 и
+добавляет после генов блок `MUT1`: version u16, `fidelity_q16` u32,
+`crossover_weight` u16, `weights[9]` u16. Каноническое кодирование: геном без
+явного локуса (`mutator == None`) пишется как v1 с прежними байтами/хешами;
+`Some(locus)` — как v2. `Genome::decode` читает обе версии; явная миграция —
+`Genome::migrate_v1_to_v2` (v1→v2 с default-locus), strict v1-декодер —
+`Genome::decode_v1`. Номера `0..44` стабильны и не переиспользуются; новые
 opcode — только с номером `>= 45`, отдельным ADR, версией ISA и явной миграцией;
 несовместимая версия в `Genome::decode` даёт явную ошибку. Неизвестные opcode
 `45..63` сохраняются в геноме и исполняются как faulting NOP.

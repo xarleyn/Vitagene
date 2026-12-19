@@ -88,7 +88,23 @@ impl Simulation {
         };
         let division_cost = i64::from(self.config.cell.division_cost_raw.max(0));
         let min_daughter = i64::from(self.config.cell.min_daughter_energy_raw.max(0));
-        if i64::from(parent.energy_raw) < division_cost + 2 * min_daughter {
+        let fidelity_cost = self
+            .genomes
+            .get(parent.genome)
+            .ok_or(SimError::MissingGenome(parent.genome))?
+            .effective_mutator_locus()
+            .fidelity_cost_raw(i64::from(
+                self.config.offspring.fidelity_cost_per_full_raw.max(0),
+            ));
+        let required_energy = division_cost
+            .checked_add(
+                fidelity_cost
+                    .checked_mul(2)
+                    .and_then(|f| min_daughter.checked_mul(2).and_then(|m| f.checked_add(m)))
+                    .ok_or(SimError::Overflow("division energy requirement"))?,
+            )
+            .ok_or(SimError::Overflow("division energy requirement"))?;
+        if i64::from(parent.energy_raw) < required_energy {
             self.counters.division_rejections += 1;
             return Ok(());
         }
@@ -144,19 +160,31 @@ impl Simulation {
         );
         match outcome {
             Ok(outcome) => {
+                let total_division_cost = division_cost
+                    .checked_add(fidelity_cost)
+                    .ok_or(SimError::Overflow("division cost"))?;
                 self.heat_raw = self
                     .heat_raw
-                    .checked_add(division_cost)
+                    .checked_add(total_division_cost)
                     .ok_or(SimError::Overflow("heat"))?;
                 self.counters.division_energy_spent_raw = self
                     .counters
                     .division_energy_spent_raw
                     .saturating_add(division_cost);
+                self.counters.fidelity_energy_spent_raw = self
+                    .counters
+                    .fidelity_energy_spent_raw
+                    .saturating_add(fidelity_cost);
                 self.counters.births += 1;
                 self.counters.last_birth_tick = Some(self.tick);
                 self.tick_capture.dividing_cells.insert(parent_id.raw());
                 if offspring.mutated {
                     self.counters.mutation_events += 1;
+                    if offspring.crossover_used {
+                        self.counters.crossover_mutations += 1;
+                    } else if let Some(kind) = offspring.mutation_kind {
+                        self.counters.mutation_kind_counts[kind.index()] += 1;
+                    }
                 }
                 let child = outcome.child;
                 self.tick_capture.divisions.push(CapturedDivision {
@@ -168,6 +196,11 @@ impl Simulation {
                 });
                 if let Some(cell) = self.cells.get_mut(parent_id) {
                     cell.radius = parent_radius_after;
+                    if fidelity_cost > 0 {
+                        let cost = i32::try_from(fidelity_cost)
+                            .map_err(|_| SimError::Overflow("fidelity cost"))?;
+                        cell.energy_raw = cell.energy_raw.saturating_sub(cost);
+                    }
                 }
                 if let Some(cell) = self.cells.get_mut(child.id) {
                     cell.radius = daughter_radius;
@@ -204,8 +237,7 @@ impl Simulation {
                             )?;
                         }
                         let kind = offspring
-                            .mutation_kind
-                            .map(lineage_mutation_kind)
+                            .lineage_kind()
                             .unwrap_or(LineageMutationKind::Point);
                         let digest = self.genomes.get_digest(offspring.genome_id);
                         let lineage = self

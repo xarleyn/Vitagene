@@ -592,3 +592,83 @@ fn v2_rejects_v1_manifest_snapshot_version() {
         ProtocolError::UnsupportedSnapshotSchemaVersion(1)
     );
 }
+
+#[test]
+fn vgen_v2_fidelity_and_mutation_extensions_roundtrip_canonically() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    let base_config_payload = snapshot.world_config.encode_payload().unwrap();
+    let base_scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        snapshot.world_config.offspring.fidelity_cost_per_full_raw,
+        None
+    );
+    assert!(snapshot.scheduler.mutation.is_none());
+    assert_eq!(
+        WorldConfigV2::decode_payload(&base_config_payload).unwrap(),
+        snapshot.world_config
+    );
+    assert_eq!(
+        SchedulerStateV2::decode_payload(&base_scheduler_payload).unwrap(),
+        snapshot.scheduler
+    );
+
+    snapshot.world_config.offspring.fidelity_cost_per_full_raw = Some(12_345);
+    snapshot.scheduler.mutation = Some(SchedulerMutationV2 {
+        mutation_kind_counts: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        crossover_mutations: 4,
+        fidelity_energy_spent_raw: 98_760,
+    });
+    let config_payload = snapshot.world_config.encode_payload().unwrap();
+    assert_eq!(
+        &config_payload[..base_config_payload.len()],
+        &base_config_payload[..]
+    );
+    assert_eq!(config_payload[base_config_payload.len()], 6);
+    let decoded_config = WorldConfigV2::decode_payload(&config_payload).unwrap();
+    assert_eq!(decoded_config, snapshot.world_config);
+    assert_eq!(
+        decoded_config.offspring.fidelity_cost_per_full_raw,
+        Some(12_345)
+    );
+
+    let scheduler_payload = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        &scheduler_payload[..base_scheduler_payload.len()],
+        &base_scheduler_payload[..]
+    );
+    assert_eq!(scheduler_payload[base_scheduler_payload.len()], 5);
+    let decoded_scheduler = SchedulerStateV2::decode_payload(&scheduler_payload).unwrap();
+    assert_eq!(decoded_scheduler, snapshot.scheduler);
+
+    let sections = snapshot.encode_sections().unwrap();
+    let manifest = snapshot
+        .build_manifest(
+            &sections,
+            fixture_manifest_params_v2(crate::ids::BranchId::from_u128(1), None),
+        )
+        .unwrap();
+    let payloads: std::collections::BTreeMap<(u16, Vec<u8>), Vec<u8>> = sections
+        .iter()
+        .map(|s| {
+            (
+                (s.kind.as_u16(), s.logical_key.clone()),
+                s.canonical_payload.clone(),
+            )
+        })
+        .collect();
+    let restored = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads).unwrap();
+    assert_eq!(restored, snapshot);
+    assert_ne!(
+        snapshot.state_hash().unwrap(),
+        WorldSnapshotV2::fixture_v2().state_hash().unwrap()
+    );
+
+    let mut bad_config = snapshot.world_config.clone();
+    bad_config.offspring.fidelity_cost_per_full_raw = Some(-1);
+    assert!(bad_config.encode_payload().is_err());
+    let mut bad_scheduler = snapshot.scheduler.clone();
+    if let Some(mutation) = &mut bad_scheduler.mutation {
+        mutation.fidelity_energy_spent_raw = -1;
+    }
+    assert!(bad_scheduler.encode_payload().is_err());
+}

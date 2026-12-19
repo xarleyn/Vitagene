@@ -6,6 +6,8 @@
 //! ; comments start with ';' or '//'
 //! CONST <q16.16 literal>          ; optional, appends to genome constant pool
 //! NONCODING <hex bytes>           ; optional, appends non-coding bytes
+//! MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 x u16>
+//!                                 ; optional VGEN v2 mutator locus
 //!
 //! GENE <Name> [PRIORITY <i16>] [COST <q16.16>]
 //!     [WHEN [ALL|ANY] <source> <op> <q16.16> [AND|OR <source> <op> <q16.16>]*]
@@ -63,10 +65,25 @@ pub fn assemble_to_bytes(source: &str) -> Result<Vec<u8>, AsmError> {
 /// canonical bytes (non-canonical instruction words are emitted as `.word`).
 pub fn disassemble(genome: &Genome) -> String {
     let mut out = String::new();
+    if let Some(locus) = genome.mutator {
+        let _ = write!(
+            out,
+            "MUTATOR FIDELITY {} CROSSOVER {} WEIGHTS",
+            format_q16(locus.fidelity_q16 as i32),
+            locus.crossover_weight
+        );
+        for weight in locus.weights {
+            let _ = write!(out, " {weight}");
+        }
+        let _ = writeln!(out);
+    }
     for constant in &genome.constants {
         let _ = writeln!(out, "CONST {}", format_q16(*constant));
     }
     if !genome.constants.is_empty() {
+        out.push('\n');
+    }
+    if genome.mutator.is_some() {
         out.push('\n');
     }
     if !genome.noncoding.is_empty() {

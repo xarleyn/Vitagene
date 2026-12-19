@@ -511,6 +511,10 @@ impl SurfaceConfigV2 {
 pub struct OffspringConfigV2 {
     pub mutation_enabled: bool,
     pub mutation_rate_ppm: u32,
+    /// Additive VIT-111 extension: extra raw energy/heat charged per division
+    /// per `1.0` genome copy fidelity. `None` means the legacy default and
+    /// omits extension bytes.
+    pub fidelity_cost_per_full_raw: Option<i64>,
 }
 
 /// Explicit diffusion/decay override for one chemical signal species.
@@ -763,6 +767,13 @@ impl WorldConfigV2 {
         if let Some(abiotic) = &self.abiotic {
             abiotic.validate()?;
         }
+        if let Some(cost) = self.offspring.fidelity_cost_per_full_raw
+            && cost < 0
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "v2 offspring fidelity cost must be non-negative".to_owned(),
+            ));
+        }
         Ok(())
     }
 
@@ -917,7 +928,48 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(abiotic) = &self.abiotic {
+        if let Some(fidelity_cost) = self.offspring.fidelity_cost_per_full_raw {
+            // Additive extension v6: all existing optional sections + the
+            // VIT-111 offspring copy-fidelity cost coefficient.
+            enc.write_u8(6);
+            match &self.signaling {
+                Some(signaling) => {
+                    enc.write_u8(1);
+                    signaling.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.combat {
+                Some(combat) => {
+                    enc.write_u8(1);
+                    combat.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.surface {
+                Some(surface) => {
+                    enc.write_u8(1);
+                    surface.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.transmission {
+                Some(transmission) => {
+                    enc.write_u8(1);
+                    transmission.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.abiotic {
+                Some(abiotic) => {
+                    enc.write_u8(1);
+                    abiotic.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            enc.write_u8(1);
+            enc.write_i64(fidelity_cost);
+        } else if let Some(abiotic) = &self.abiotic {
             // Additive extension v5: optional signaling/combat/surface/
             // transmission + abiotic config.
             enc.write_u8(5);
@@ -1183,9 +1235,10 @@ impl WorldConfigV2 {
             hgt_contact_factor_raw: dec.read_i32()?,
             partner_search_radius_raw: dec.read_i32()?,
         };
-        let offspring = OffspringConfigV2 {
+        let mut offspring = OffspringConfigV2 {
             mutation_enabled: dec.read_bool()?,
             mutation_rate_ppm: dec.read_u32()?,
+            fidelity_cost_per_full_raw: None,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
         let mut abiotic = None;
@@ -1319,6 +1372,45 @@ impl WorldConfigV2 {
                         None
                     };
                     abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    (signaling, combat, surface, transmission)
+                }
+                6 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 world config extension 6 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    let signaling = if read_flag(&mut dec, "signaling")? {
+                        Some(SignalingConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let combat = if read_flag(&mut dec, "combat")? {
+                        Some(CombatConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let surface = if read_flag(&mut dec, "surface")? {
+                        Some(SurfaceConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    let transmission = if read_flag(&mut dec, "transmission")? {
+                        Some(TransmissionConfigV2::decode_from(&mut dec)?)
+                    } else {
+                        None
+                    };
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(AbioticConfigV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "offspring_fidelity")? {
+                        offspring.fidelity_cost_per_full_raw = Some(dec.read_i64()?);
+                    }
                     (signaling, combat, surface, transmission)
                 }
                 other => {

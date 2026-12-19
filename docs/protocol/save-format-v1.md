@@ -241,6 +241,22 @@ Payload манифеста содержит как минимум:
 - `.vgs` v1 (`major/minor`) остаётся v1-only контейнером и явно отвергает v2
   checkpoints.
 
+### Аддитивные расширения v2 (VIT-111)
+
+- `WorldConfigV2.offspring.fidelity_cost_per_full_raw: Option<i64>`: `None` —
+  legacy default, байты конфига не меняются; `Some` кодируется extension v6
+  (флаги существующих опциональных секций + значение; отрицательное значение
+  отвергается).
+- `SchedulerStateV2.mutation: Option<SchedulerMutationV2>`: `None` — байты не
+  меняются; `Some` (extension v5) хранит `mutation_kind_counts[9]`,
+  `crossover_mutations`, `fidelity_energy_spent_raw`.
+- Секция `Genome` по-прежнему хранит канонические байты VGEN как opaque bytes;
+  VGEN v2 (`format_version = 2` + блок `MUT1`) сохраняется и проверяется
+  `GenomeStore`/`Genome::decode`. Контейнер `.vgs`/`.vgo` и schema_version 2 не
+  меняются; v1 golden-фикстуры и байты читаются без изменений.
+- v1→v2 миграция снимков переносит байты геномов без изменений; явная
+  миграция отдельного VGEN v1→v2 — `Genome::migrate_v1_to_v2`.
+
 ### Миграция v1→v2 и переносимый `.vgs` v2 (VIT-103)
 
 - `WorldRepository::load_checkpoint_unified` выбирает схему строго по

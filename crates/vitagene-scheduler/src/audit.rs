@@ -183,6 +183,13 @@ pub struct SimCounters {
     /// Metabolic reaction attempts deterministically deferred because the
     /// local temperature reaction gate was closed (VIT-113).
     pub metabolic_temperature_deferred: u64,
+    /// Counters of successful unary mutations by `MutationKind::ALL` index
+    /// (VGEN v2 observability; zero for legacy worlds without mutations).
+    pub mutation_kind_counts: [u64; 9],
+    /// Successful crossover-hook mutation events (VIT-111).
+    pub crossover_mutations: u64,
+    /// Raw energy/heat charged for genome copy fidelity at division (VIT-111).
+    pub fidelity_energy_spent_raw: i64,
 }
 
 /// Axis-aligned world-space bounds of live cells including radius (raw Q16.16).

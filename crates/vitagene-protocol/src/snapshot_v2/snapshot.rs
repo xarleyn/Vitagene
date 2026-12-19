@@ -440,6 +440,7 @@ impl WorldSnapshotV2 {
             offspring: OffspringConfigV2 {
                 mutation_enabled: false,
                 mutation_rate_ppm: 0,
+                fidelity_cost_per_full_raw: None,
             },
             metrics_max_rows: Some(4096),
             signaling: None,
@@ -477,6 +478,7 @@ impl WorldSnapshotV2 {
                 surface: None,
                 transmission: None,
                 abiotic: None,
+                mutation: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

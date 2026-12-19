@@ -383,6 +383,7 @@ fn compare_is_deterministic_positional_and_marks_assumed_alignment() {
         ],
         constants: vec![Q16_ONE],
         noncoding: vec![1, 2],
+        mutator: None,
     };
     let right = Genome {
         genes: vec![
@@ -399,6 +400,7 @@ fn compare_is_deterministic_positional_and_marks_assumed_alignment() {
         ],
         constants: vec![2 * Q16_ONE, 5],
         noncoding: vec![1, 3, 4, 5],
+        mutator: None,
     };
 
     let report = compare(&left, &right).unwrap();

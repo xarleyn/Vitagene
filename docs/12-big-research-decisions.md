@@ -129,6 +129,9 @@
    полный DTO `DetectorState` в протоколе, `generation_x2`.
 8. **Genesis/эволюция** — mutation profile, mutator locus (VGEN v2), fidelity
    cost, адаптированные G0/G1/G2, сценарии S1–S3, сохранение/загрузка.
+   VIT-111: VGEN v2 блок `MUT1`, веса 9 видов + crossover-hook, наследуемая
+   copy-fidelity со стоимостью деления и счётчиками — см. ADR-0015; полный
+   mutation exponent/калибровка остаются отдельными шагами.
 9. **Научный протокол и UX** — `docs/11-scientific-protocol.md` и отдельный
    UX/Genome Debugger документ.
 10. **Персистентность P2–P4** — retention/quota/GC, scheduler commit barrier,

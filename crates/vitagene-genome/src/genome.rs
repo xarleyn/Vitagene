@@ -1,15 +1,18 @@
 //! Genome model, promoter conditions and canonical binary format.
 //!
-//! # Canonical binary format (format version 1, ISA version 1)
+//! # Canonical binary format (VGEN, ISA version 1)
 //!
 //! All multi-byte integers are little-endian. The format is strict: unknown
 //! versions, invalid tags, out-of-range counts, trailing bytes and invalid
 //! UTF-8 are rejected with a typed [`GenomeError`].
 //!
+//! Version 1 is the legacy format (no mutator locus). Version 2 keeps the
+//! identical header/body layout and appends a canonical mutator locus block:
+//!
 //! ```text
 //! offset  size  field
 //! 0       4     magic = b"VGEN" (56 47 45 4E)
-//! 4       2     format_version = 1
+//! 4       2     format_version = 1 or 2
 //! 6       2     isa_version = 1
 //! 8       2     constant_count (0..=1024)
 //! 10      2     gene_count (1..=256)
@@ -30,7 +33,19 @@
 //!                 expression_cost: i32 (Q16.16, must be >= 0)
 //!                 instruction_count: u16 (1..=4096 total across genes)
 //!                 instructions: instruction_count * u32 (raw ISA words)
+//! --- only when format_version == 2:
+//! ...     4     mutator_block_magic = b"MUT1"
+//! ...     2     mutator_block_version = 1
+//! ...     4     fidelity_q16 (0..=65_536)
+//! ...     2     crossover_weight (u16)
+//! ...     18    weights[9] (u16 each, MutationKind::ALL order)
 //! ```
+//!
+//! Canonical encoding rule: a genome without an explicit mutator locus
+//! (`mutator == None`, the VGEN v1 model) encodes as version 1 and keeps its
+//! legacy bytes/digest; a genome with `mutator == Some(locus)` encodes as
+//! version 2. Both versions are accepted by [`Genome::decode`]; explicit
+//! v1-to-v2 migration is [`Genome::migrate_v1_to_v2`].
 
 use std::fmt;
 
@@ -38,9 +53,17 @@ use crate::isa::{
     Channel, ISA_VERSION, Instruction, MAX_CONSTANTS, MAX_GENE_NAME_LEN, MAX_GENES,
     MAX_GENOME_BYTES, MAX_INSTRUCTIONS, MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, Q16_ONE,
 };
+use crate::mutator::{
+    FIDELITY_SCALE, LOCUS_BLOCK_MAGIC, LOCUS_BLOCK_VERSION, MUTATION_KIND_COUNT, MutatorLocus,
+    MutatorLocusError,
+};
 
 const MAGIC: [u8; 4] = *b"VGEN";
-const FORMAT_VERSION: u16 = 1;
+
+/// Legacy VGEN format version without a mutator locus block.
+pub const FORMAT_VERSION_V1: u16 = 1;
+/// VGEN format version with an explicit mutator locus block.
+pub const FORMAT_VERSION_V2: u16 = 2;
 
 /// Comparison operator used by promoter conditions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -391,6 +414,8 @@ pub struct Genome {
     pub constants: Vec<i32>,
     /// Optional non-coding bytes preserved by the canonical format.
     pub noncoding: Vec<u8>,
+    /// VGEN v2 mutator locus; `None` is the legacy VGEN v1 default locus.
+    pub mutator: Option<MutatorLocus>,
 }
 
 impl Genome {
@@ -400,7 +425,51 @@ impl Genome {
             genes,
             constants: Vec::new(),
             noncoding: Vec::new(),
+            mutator: None,
         }
+    }
+
+    /// Attach an explicit VGEN v2 mutator locus (switches canonical encoding
+    /// to format version 2).
+    pub fn with_mutator_locus(mut self, locus: MutatorLocus) -> Self {
+        self.mutator = Some(locus);
+        self
+    }
+
+    /// Attach or clear the explicit VGEN v2 mutator locus.
+    pub fn with_optional_mutator_locus(mut self, locus: Option<MutatorLocus>) -> Self {
+        self.mutator = locus;
+        self
+    }
+
+    /// Explicit VGEN v2 mutator locus, if present.
+    pub const fn mutator_locus(&self) -> Option<MutatorLocus> {
+        self.mutator
+    }
+
+    /// Effective mutator locus: explicit VGEN v2 locus or the implicit legacy
+    /// default (uniform weights, zero fidelity, zero crossover weight).
+    pub fn effective_mutator_locus(&self) -> MutatorLocus {
+        self.mutator.unwrap_or_default()
+    }
+
+    /// Format version used by [`Genome::encode`] for this genome.
+    pub const fn format_version(&self) -> u16 {
+        if self.mutator.is_some() {
+            FORMAT_VERSION_V2
+        } else {
+            FORMAT_VERSION_V1
+        }
+    }
+
+    /// Return an explicit VGEN v2 genome: a genome without a locus gets the
+    /// explicit default locus; an existing explicit locus is preserved.
+    pub fn to_v2(&self) -> Genome {
+        let mut genome = self.clone();
+        if genome.mutator.is_none() {
+            genome.mutator = Some(MutatorLocus::default());
+        }
+        genome
     }
 
     /// Total number of instructions across all genes.
@@ -449,15 +518,44 @@ impl Genome {
                 });
             }
         }
+        if let Some(locus) = &self.mutator {
+            locus.validate()?;
+        }
         Ok(())
     }
 
     /// Encode this genome into its canonical binary representation.
+    ///
+    /// Genomes without an explicit mutator locus encode as VGEN version 1 to
+    /// preserve legacy bytes and digests; genomes with `mutator == Some(_)`
+    /// encode as VGEN version 2.
     pub fn encode(&self) -> Result<Vec<u8>, GenomeError> {
         self.validate()?;
+        match self.mutator {
+            Some(locus) => self.encode_with_version(FORMAT_VERSION_V2, Some(locus)),
+            None => self.encode_with_version(FORMAT_VERSION_V1, None),
+        }
+    }
+
+    /// Encode this genome as VGEN version 2, materializing the explicit
+    /// default locus when none is attached.
+    ///
+    /// Decoding the result yields a genome with an explicit `Some(default)`
+    /// locus (canonical VGEN v2 bytes). Use [`Genome::migrate_v1_to_v2`] for
+    /// the explicit v1-bytes to v2-bytes migration path.
+    pub fn encode_v2(&self) -> Result<Vec<u8>, GenomeError> {
+        self.validate()?;
+        self.encode_with_version(FORMAT_VERSION_V2, Some(self.mutator.unwrap_or_default()))
+    }
+
+    fn encode_with_version(
+        &self,
+        format_version: u16,
+        locus: Option<MutatorLocus>,
+    ) -> Result<Vec<u8>, GenomeError> {
         let mut out = Vec::with_capacity(64 + self.genes.len() * 16);
         out.extend_from_slice(&MAGIC);
-        push_u16(&mut out, FORMAT_VERSION);
+        push_u16(&mut out, format_version);
         push_u16(&mut out, ISA_VERSION);
         push_u16(&mut out, self.constants.len() as u16);
         push_u16(&mut out, self.genes.len() as u16);
@@ -485,11 +583,26 @@ impl Genome {
                 push_u32(&mut out, insn.word());
             }
         }
-        debug_assert!(out.len() <= MAX_GENOME_BYTES);
+        if format_version == FORMAT_VERSION_V2 {
+            let locus = locus.unwrap_or_default();
+            out.extend_from_slice(&LOCUS_BLOCK_MAGIC);
+            push_u16(&mut out, LOCUS_BLOCK_VERSION);
+            push_u32(&mut out, locus.fidelity_q16);
+            push_u16(&mut out, locus.crossover_weight);
+            for weight in locus.weights {
+                push_u16(&mut out, weight);
+            }
+        }
+        if out.len() > MAX_GENOME_BYTES {
+            return Err(GenomeError::TooLarge {
+                size: out.len(),
+                max: MAX_GENOME_BYTES,
+            });
+        }
         Ok(out)
     }
 
-    /// Decode and validate a genome from canonical binary bytes.
+    /// Decode a genome from canonical binary bytes (VGEN v1 or v2).
     ///
     /// This function is total: any byte slice either decodes to a valid genome
     /// or returns a typed [`GenomeError`]; it never panics or reads out of bounds.
@@ -506,7 +619,7 @@ impl Genome {
             return Err(GenomeError::InvalidMagic);
         }
         let format_version = reader.read_u16()?;
-        if format_version != FORMAT_VERSION {
+        if format_version != FORMAT_VERSION_V1 && format_version != FORMAT_VERSION_V2 {
             return Err(GenomeError::UnsupportedFormatVersion(format_version));
         }
         let isa_version = reader.read_u16()?;
@@ -648,6 +761,36 @@ impl Genome {
                 instructions,
             });
         }
+        let mutator = if format_version == FORMAT_VERSION_V2 {
+            let block_magic = reader.read_array::<4>()?;
+            if block_magic != LOCUS_BLOCK_MAGIC {
+                return Err(GenomeError::InvalidMutatorBlockMagic);
+            }
+            let block_version = reader.read_u16()?;
+            if block_version != LOCUS_BLOCK_VERSION {
+                return Err(GenomeError::UnsupportedMutatorBlockVersion(block_version));
+            }
+            let fidelity_q16 = reader.read_u32()?;
+            if fidelity_q16 > FIDELITY_SCALE {
+                return Err(GenomeError::InvalidMutatorLocus(
+                    MutatorLocusError::FidelityOutOfRange(fidelity_q16),
+                ));
+            }
+            let crossover_weight = reader.read_u16()?;
+            let mut weights = [0u16; MUTATION_KIND_COUNT];
+            for weight in &mut weights {
+                *weight = reader.read_u16()?;
+            }
+            let locus = MutatorLocus {
+                fidelity_q16,
+                weights,
+                crossover_weight,
+            };
+            locus.validate()?;
+            Some(locus)
+        } else {
+            None
+        };
         if reader.remaining() != 0 {
             return Err(GenomeError::TrailingBytes(reader.offset()));
         }
@@ -655,9 +798,37 @@ impl Genome {
             genes,
             constants,
             noncoding,
+            mutator,
         };
         genome.validate()?;
         Ok(genome)
+    }
+
+    /// Strict VGEN v1 decoder: rejects v2 bytes with a typed error.
+    pub fn decode_v1(bytes: &[u8]) -> Result<Genome, GenomeError> {
+        if bytes.len() < 6 {
+            return Genome::decode(bytes);
+        }
+        if bytes[0..4] != MAGIC {
+            return Err(GenomeError::InvalidMagic);
+        }
+        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        if version != FORMAT_VERSION_V1 {
+            return Err(GenomeError::NotV1Genome { actual: version });
+        }
+        Genome::decode(bytes)
+    }
+
+    /// Explicit VGEN v1 -> VGEN v2 migration: decode v1 bytes unchanged and
+    /// re-encode with an explicit default mutator locus block.
+    ///
+    /// This is the only implicit-to-explicit format migration rule: no legacy
+    /// bytes are rewritten in place and non-default mutator parameters are
+    /// never invented. Passing v2 bytes returns a typed error; decode and
+    /// re-encode them normally instead.
+    pub fn migrate_v1_to_v2(bytes: &[u8]) -> Result<Vec<u8>, GenomeError> {
+        let genome = Genome::decode_v1(bytes)?;
+        genome.to_v2().encode()
     }
 }
 
@@ -686,6 +857,21 @@ pub enum GenomeError {
     /// Unknown genome format version.
     #[error("unsupported genome format version {0}")]
     UnsupportedFormatVersion(u16),
+    /// Expected VGEN v1 bytes for explicit migration.
+    #[error("expected VGEN format version 1 for migration, got {actual}")]
+    NotV1Genome {
+        /// Format version found in the header.
+        actual: u16,
+    },
+    /// VGEN v2 mutator locus block has an unknown magic tag.
+    #[error("invalid mutator locus block magic bytes")]
+    InvalidMutatorBlockMagic,
+    /// Unknown mutator locus block version.
+    #[error("unsupported mutator locus block version {0}")]
+    UnsupportedMutatorBlockVersion(u16),
+    /// Mutator locus failed validation.
+    #[error("invalid mutator locus: {0}")]
+    InvalidMutatorLocus(#[from] MutatorLocusError),
     /// Unknown ISA version.
     #[error("unsupported ISA version {0} (expected {expected})", expected = ISA_VERSION)]
     UnsupportedIsaVersion(u16),

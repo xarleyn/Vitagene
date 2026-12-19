@@ -243,6 +243,10 @@ fn category_for_genome_error(error: &GenomeError) -> ValidationCategory {
         GenomeError::UnexpectedEof { .. }
         | GenomeError::InvalidMagic
         | GenomeError::UnsupportedFormatVersion(_)
+        | GenomeError::NotV1Genome { .. }
+        | GenomeError::InvalidMutatorBlockMagic
+        | GenomeError::UnsupportedMutatorBlockVersion(_)
+        | GenomeError::InvalidMutatorLocus(_)
         | GenomeError::UnsupportedIsaVersion(_)
         | GenomeError::TrailingBytes(_)
         | GenomeError::InvalidUtf8(_)

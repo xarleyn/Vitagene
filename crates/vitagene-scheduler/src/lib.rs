@@ -62,6 +62,9 @@ mod combat_tests;
 #[path = "../tests/unit/mechanics_tests.rs"]
 mod mechanics_tests;
 #[cfg(test)]
+#[path = "../tests/unit/mutation_v2_tests.rs"]
+mod mutation_v2_tests;
+#[cfg(test)]
 #[path = "../tests/unit/signaling_tests.rs"]
 mod signaling_tests;
 #[cfg(test)]

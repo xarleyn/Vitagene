@@ -7,7 +7,9 @@
 //! * [`descriptor`]: shared machine-readable descriptors for all 45 opcodes
 //!   (source of truth stays `isa.rs`).
 //! * [`genome`]: genes, promoter conditions, and the canonical versioned
-//!   binary genome format (`VGEN`, format 1, ISA v1).
+//!   binary genome format (`VGEN`, formats 1 and 2, ISA v1).
+//! * [`mutator`]: VGEN v2 genome-encoded mutator locus, mutation spectrum and
+//!   copy fidelity.
 //! * [`store`]: immutable content-addressed [`GenomeStore`] (BLAKE3 digest,
 //!   deduplicating interning, snapshot export/import preserving `GenomeId`).
 //! * [`asm`]: text assembler/disassembler with pseudo-instruction expansion
@@ -28,17 +30,19 @@ pub mod fixed;
 pub mod genome;
 pub mod isa;
 pub mod mutate;
+pub mod mutator;
 pub mod store;
 
 pub use asm::{AsmError, assemble, assemble_to_bytes, disassemble, disassemble_bytes};
 pub use descriptor::{
-    ControlFlowKind, FlagEffect, InstructionDescriptor, MemoryAccessKind, OPCODE_DESCRIPTORS,
-    opcode_descriptors,
+    ControlFlowKind, FlagEffect, GenomeFormatDescriptor, InstructionDescriptor,
+    MUTATION_KIND_NAMES, MemoryAccessKind, OPCODE_DESCRIPTORS, genome_format_descriptor,
+    mutation_choice_name, mutation_kind_name, opcode_descriptors,
 };
 pub use fixed::{FixedParseError, format_q16, parse_q16};
 pub use genome::{
-    CompareOp, Condition, ConditionSource, Gene, Genome, GenomeError, Promoter, PromoterLogic,
-    validate_gene_name,
+    CompareOp, Condition, ConditionSource, FORMAT_VERSION_V1, FORMAT_VERSION_V2, Gene, Genome,
+    GenomeError, Promoter, PromoterLogic, validate_gene_name,
 };
 pub use isa::{
     Channel, FOUNDER_MAX_INSTRUCTIONS, FOUNDER_MIN_INSTRUCTIONS, IMM14_MAX, IMM14_MIN, ISA_VERSION,
@@ -47,6 +51,11 @@ pub use isa::{
     OpcodeCategory, Q16_FRACTIONAL_BITS, Q16_ONE, REGISTER_COUNT, ScanChannel,
 };
 pub use mutate::{FnRng, MutationKind, MutationRng, SplitMix64};
+pub use mutator::{
+    DEFAULT_CROSSOVER_WEIGHT, DEFAULT_FIDELITY_Q16, DEFAULT_MUTATION_WEIGHT, FIDELITY_SCALE,
+    LOCUS_BLOCK_MAGIC, LOCUS_BLOCK_VERSION, MUTATION_KIND_COUNT, MutationChoice, MutatorLocus,
+    MutatorLocusError,
+};
 pub use store::{
     Digest, GenomeStore, GenomeStoreEntry, GenomeStoreSnapshot, StoreError, digest_bytes,
 };

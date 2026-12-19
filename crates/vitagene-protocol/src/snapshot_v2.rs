@@ -78,6 +78,8 @@ pub const V2_MAX_PENDING_CELLS: usize = 1_048_576;
 pub const V2_MAX_ACTIONS_PER_CELL: usize = 4096;
 /// Maximum pending attach/HGT/divide/heading entries.
 pub const V2_MAX_PENDING_ENTRIES: usize = 1_048_576;
+/// Number of unary VGEN v2 mutation kinds retained in scheduler counters.
+pub const V2_MUTATION_KIND_COUNT: usize = 9;
 /// Maximum lineage records.
 pub const V2_MAX_LINEAGE_RECORDS: usize = 1_048_576;
 /// Maximum lineage edges on one record.

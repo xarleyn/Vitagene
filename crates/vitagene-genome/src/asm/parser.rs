@@ -3,8 +3,10 @@ use crate::genome::{
     CompareOp, Condition, ConditionSource, Promoter, PromoterLogic, validate_gene_name,
 };
 use crate::isa::{
-    Channel, MAX_CONSTANTS, MAX_GENES, MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, ScanChannel,
+    Channel, MAX_CONSTANTS, MAX_GENES, MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, Q16_ONE,
+    ScanChannel,
 };
+use crate::mutator::{FIDELITY_SCALE, MUTATION_KIND_COUNT, MutatorLocus};
 
 use super::error::AsmError;
 
@@ -94,6 +96,7 @@ pub(super) struct GeneSource {
 pub(super) struct ParsedSource {
     pub(super) constants: Vec<i32>,
     pub(super) noncoding: Vec<u8>,
+    pub(super) mutator: Option<MutatorLocus>,
     pub(super) genes: Vec<GeneSource>,
 }
 
@@ -129,7 +132,7 @@ pub(super) fn parse_top_level(source: &str) -> Result<ParsedSource, AsmError> {
                         "nested GENE block: missing END for previous gene",
                     ));
                 }
-                "CONST" | "NONCODING" => {
+                "CONST" | "NONCODING" | "MUTATOR" => {
                     return Err(AsmError::syntax(
                         line_no,
                         format!("{head} directive is only allowed outside GENE blocks"),
@@ -186,6 +189,12 @@ pub(super) fn parse_top_level(source: &str) -> Result<ParsedSource, AsmError> {
                 }
                 parsed.noncoding.extend_from_slice(&bytes);
             }
+            "MUTATOR" => {
+                if parsed.mutator.is_some() {
+                    return Err(AsmError::syntax(line_no, "duplicate MUTATOR directive"));
+                }
+                parsed.mutator = Some(parse_mutator_directive(&tokens, line_no)?);
+            }
             _ => {
                 return Err(AsmError::syntax(
                     line_no,
@@ -207,6 +216,62 @@ pub(super) fn parse_top_level(source: &str) -> Result<ParsedSource, AsmError> {
         ));
     }
     Ok(parsed)
+}
+
+fn parse_mutator_directive(tokens: &[String], line: usize) -> Result<MutatorLocus, AsmError> {
+    // MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 x u16>
+    let expected_len = 6 + MUTATION_KIND_COUNT;
+    if tokens.len() != expected_len {
+        return Err(AsmError::syntax(
+            line,
+            format!(
+                "MUTATOR expects `MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 weights>` ({expected_len} tokens)"
+            ),
+        ));
+    }
+    if !tokens[1].eq_ignore_ascii_case("FIDELITY")
+        || !tokens[3].eq_ignore_ascii_case("CROSSOVER")
+        || !tokens[5].eq_ignore_ascii_case("WEIGHTS")
+    {
+        return Err(AsmError::syntax(
+            line,
+            "MUTATOR clause order must be FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 weights>",
+        ));
+    }
+    let fidelity_raw = parse_q16_literal(&tokens[2], line)?;
+    if !(0..=Q16_ONE).contains(&fidelity_raw) {
+        return Err(AsmError::syntax(
+            line,
+            format!("MUTATOR FIDELITY must be within Q16.16 [0, 1], got {fidelity_raw} raw"),
+        ));
+    }
+    let fidelity_q16 = fidelity_raw as u32;
+    debug_assert!(fidelity_q16 <= FIDELITY_SCALE);
+    let crossover_weight = tokens[4].parse::<u16>().map_err(|_| {
+        AsmError::syntax(
+            line,
+            format!("invalid MUTATOR CROSSOVER weight `{}`", tokens[4]),
+        )
+    })?;
+    let mut weights = [0u16; MUTATION_KIND_COUNT];
+    for (index, weight) in weights.iter_mut().enumerate() {
+        let token = &tokens[6 + index];
+        *weight = token.parse::<u16>().map_err(|_| {
+            AsmError::syntax(
+                line,
+                format!("invalid MUTATOR weight `{token}` at position {index}"),
+            )
+        })?;
+    }
+    let locus = MutatorLocus {
+        fidelity_q16,
+        weights,
+        crossover_weight,
+    };
+    locus
+        .validate()
+        .map_err(|error| AsmError::syntax(line, format!("invalid mutator locus: {error}")))?;
+    Ok(locus)
 }
 
 pub(super) fn parse_body_line(

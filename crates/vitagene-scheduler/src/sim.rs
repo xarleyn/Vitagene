@@ -92,7 +92,7 @@ use vitagene_chemistry::{Chemistry, StepReport};
 use vitagene_core::{
     BondId, CellId, Fx, GenomeId, OrganismId, Pcg32, STREAM_MUTATION, STREAM_SIMULATION, Tick, Vec2,
 };
-use vitagene_evolution::{lineage_mutation_kind, reproduce_genome};
+use vitagene_evolution::reproduce_genome;
 use vitagene_genevm::{ActionIntent, CellActions, GeneVm, SenseInputs, VmState};
 use vitagene_genome::{Channel, Genome, GenomeStore, ScanChannel, assemble};
 use vitagene_lineage::{LineageGraph, LineageId, MutationKind as LineageMutationKind};

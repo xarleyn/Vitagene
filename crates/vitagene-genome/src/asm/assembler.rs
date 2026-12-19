@@ -245,6 +245,7 @@ pub(super) fn assemble_parsed(parsed: ParsedSource) -> Result<Genome, AsmError> 
         genes,
         constants,
         noncoding: parsed.noncoding,
+        mutator: parsed.mutator,
     };
     genome.validate()?;
     Ok(genome)

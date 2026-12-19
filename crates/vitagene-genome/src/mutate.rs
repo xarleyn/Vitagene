@@ -17,6 +17,7 @@ use crate::isa::{
     Instruction, MAX_CONSTANTS, MAX_GENE_NAME_LEN, MAX_GENES, MAX_INSTRUCTIONS,
     MAX_NONCODING_BYTES, MAX_PROMOTER_CONDITIONS, Opcode, Q16_ONE,
 };
+use crate::mutator::MutationChoice;
 
 /// Minimal deterministic RNG interface required by mutations.
 pub trait MutationRng {
@@ -113,6 +114,37 @@ impl MutationKind {
         MutationKind::Regulatory,
         MutationKind::GenomeDuplication,
     ];
+
+    /// Index of this kind in [`MutationKind::ALL`].
+    pub const fn index(self) -> usize {
+        match self {
+            MutationKind::Point => 0,
+            MutationKind::Substitution => 1,
+            MutationKind::Insertion => 2,
+            MutationKind::Deletion => 3,
+            MutationKind::Duplication => 4,
+            MutationKind::Inversion => 5,
+            MutationKind::Translocation => 6,
+            MutationKind::Regulatory => 7,
+            MutationKind::GenomeDuplication => 8,
+        }
+    }
+
+    /// Decode a kind by its [`MutationKind::ALL`] index.
+    pub const fn from_index(index: usize) -> Option<MutationKind> {
+        match index {
+            0 => Some(MutationKind::Point),
+            1 => Some(MutationKind::Substitution),
+            2 => Some(MutationKind::Insertion),
+            3 => Some(MutationKind::Deletion),
+            4 => Some(MutationKind::Duplication),
+            5 => Some(MutationKind::Inversion),
+            6 => Some(MutationKind::Translocation),
+            7 => Some(MutationKind::Regulatory),
+            8 => Some(MutationKind::GenomeDuplication),
+            _ => None,
+        }
+    }
 }
 
 impl Genome {
@@ -131,10 +163,14 @@ impl Genome {
         }
     }
 
-    /// Apply a uniformly random unary mutation kind.
+    /// Apply a unary mutation kind sampled from the genome's effective
+    /// mutator-locus spectrum (uniform for VGEN v1 / the default locus).
     pub fn mutate_random(&self, rng: &mut impl MutationRng) -> Genome {
-        let kind = MutationKind::ALL[rng.below(MutationKind::ALL.len())];
-        self.mutate(kind, rng)
+        let locus = self.effective_mutator_locus();
+        match locus.select(rng, false) {
+            Some(MutationChoice::Kind(kind)) => self.mutate(kind, rng),
+            _ => self.clone(),
+        }
     }
 
     /// Point mutation: flip one operand bit (bits `0..=25`) of a random instruction.
@@ -430,6 +466,7 @@ impl Genome {
             genes,
             constants: merged_constants,
             noncoding,
+            mutator: self.mutator,
         };
         finalize(genome)
     }
@@ -481,6 +518,7 @@ impl Genome {
             genes,
             constants: merged_constants,
             noncoding,
+            mutator: self.mutator,
         };
         finalize(genome)
     }
@@ -585,6 +623,10 @@ fn duplicate_name(name: &str, existing_count: usize) -> String {
 
 /// Ensure a genome is structurally mutatable and within hard limits.
 fn prepare_mutatable(genome: &mut Genome) {
+    if let Some(locus) = genome.mutator {
+        let sanitized = locus.sanitized();
+        genome.mutator = Some(sanitized);
+    }
     if genome.genes.is_empty() {
         genome.genes.push(minimal_gene("G0"));
     }
