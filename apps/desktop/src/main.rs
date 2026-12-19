@@ -41,6 +41,8 @@ mod debugger_v2_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod debugger_v2_ui;
 mod demo_world;
+mod editor_window;
+pub(crate) use editor_window::GenomeEditorWindow;
 #[cfg(test)]
 #[path = "../tests/unit/desktop_support.rs"]
 mod desktop_support;
@@ -54,6 +56,9 @@ mod game_modes;
 #[cfg(test)]
 #[path = "../tests/unit/game_ux_tests.rs"]
 mod game_ux_tests;
+#[cfg(test)]
+#[path = "../tests/unit/genome_editor_window_tests.rs"]
+mod genome_editor_window_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod genome_lab;
 #[cfg(test)]
@@ -80,6 +85,7 @@ mod onboarding;
 #[cfg(test)]
 #[path = "../tests/unit/release_env_tests.rs"]
 mod release_env_tests;
+mod runtime_windows;
 mod sim_bridge;
 mod timeline;
 #[cfg(test)]
@@ -107,11 +113,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, FontWeight, Image,
-    ImageFormat, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Pixels, Point, QuitMode, Render, ScrollDelta, ScrollEvent,
-    SharedString, Stateful, Window, WindowBounds, WindowOptions, div, prelude::*, px, relative,
-    rems, rgb, rgba, size,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div,
+    Entity, FocusHandle, FontWeight, Global, Image, ImageFormat, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, QuitMode,
+    Render, ScrollDelta, ScrollEvent, SharedString, Stateful, Subscription, Window, WindowBounds,
+    WindowId, WindowKind, WindowOptions, div, prelude::*, px, relative, rems, rgb, rgba, size,
 };
 use gpui_platform::application;
 use vitagene_protocol::sim::{
@@ -146,7 +152,7 @@ use command_palette::{
 use debugger_v2::DebuggerV2State;
 use demo_world::WORLD_BOUNDS;
 use game_modes::{ConfigField, GameMode, ScenarioId, WizardBlock, WizardNotice, WizardStep};
-use genome_lab::GenomeLabState;
+use genome_lab::{GenomeLabState, GenomeLabTab};
 use i18n::{Language, tr};
 use interventions::InterventionsState;
 use onboarding::{OnboardingBlock, OnboardingEvent, OnboardingStep};
@@ -157,8 +163,9 @@ use sim_bridge::{
 use timeline::TimelineState;
 use ui_session::{
     BASE_ENERGY_BAR_PX, BASE_LINE_HEIGHT_XS_PX, BASE_METRIC_ROW_PADDING_Y_PX, BASE_STATE_DOT_PX,
-    EffectiveLayout, FocusIndicator, FocusRegion, InspectorSection, MAX_UI_SCALE_PERCENT,
-    MIN_UI_SCALE_PERCENT, Overlay, PanelId, UiMetrics, UiSession,
+    EffectiveLayout, FocusIndicator, FocusRegion, GenomeEditorBounds, GenomeEditorWindowState,
+    InspectorSection, MAX_UI_SCALE_PERCENT, MIN_UI_SCALE_PERCENT, Overlay, PanelId, UiMetrics,
+    UiSession,
 };
 use world_browser::WorldBrowserState;
 use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport};
@@ -851,7 +858,76 @@ struct PerfStats {
     frames: u64,
 }
 
-struct VitageneDesktop {
+/// Compatibility alias used by the existing desktop tests and helpers. The
+/// single process-wide runtime entity is also the root view of the main
+/// window (`DesktopRuntime`); the detached Genome Editor window observes it.
+pub(crate) type VitageneDesktop = DesktopRuntime;
+
+/// Process-wide typed global holding a strong reference to the shared
+/// desktop runtime. Closing the main window therefore cannot drop the
+/// `SimBridge`/draft/session while the process (or the detached editor) lives.
+pub(crate) struct DesktopRuntimeGlobal(#[allow(dead_code)] pub(crate) Entity<DesktopRuntime>);
+
+impl Global for DesktopRuntimeGlobal {}
+
+/// Modal close prompt kind shown by the window that is being closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosePromptKind {
+    UnsavedDraft,
+    ApplyInFlight,
+}
+
+/// Per-window Genome Editor view state (tab/cursor/selection/scroll). It is
+/// transferred between the overlay and the detached window on detach/reattach.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GenomeEditorViewState {
+    pub(crate) tab: GenomeLabTab,
+    pub(crate) cursor: usize,
+    pub(crate) selection: Option<(usize, usize)>,
+    pub(crate) scroll_offset: f32,
+}
+
+impl Default for GenomeEditorViewState {
+    fn default() -> Self {
+        Self {
+            tab: GenomeLabTab::Editor,
+            cursor: 0,
+            selection: None,
+            scroll_offset: 0.0,
+        }
+    }
+}
+
+/// Single detached panel slot (v1: Genome Editor). One instance per runtime.
+#[derive(Debug, Clone)]
+pub(crate) struct DetachedPanelSlot {
+    pub(crate) opening: bool,
+    pub(crate) window_id: Option<WindowId>,
+    pub(crate) handle: Option<AnyWindowHandle>,
+    pub(crate) bounds: Option<GenomeEditorBounds>,
+    pub(crate) active_tab: GenomeLabTab,
+    pub(crate) view_state: GenomeEditorViewState,
+}
+
+impl Default for DetachedPanelSlot {
+    fn default() -> Self {
+        Self {
+            opening: false,
+            window_id: None,
+            handle: None,
+            bounds: None,
+            active_tab: GenomeLabTab::Editor,
+            view_state: GenomeEditorViewState::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DetachedPanels {
+    pub(crate) genome_editor: DetachedPanelSlot,
+}
+
+struct DesktopRuntime {
     bridge: SimBridge,
     focus_handle: gpui::FocusHandle,
     shared: Rc<RefCell<SharedViewport>>,
@@ -913,6 +989,34 @@ struct VitageneDesktop {
     /// UI-local navigation state (VIT-120): minimap density, jump/follow
     /// target and transient navigation notices.
     navigation: NavigationState,
+    /// Detached Genome Editor window slot and lifecycle state (VIT-134).
+    detached: DetachedPanels,
+    /// Main window handle (if open); the runtime outlives it via the global.
+    main_window: Option<AnyWindowHandle>,
+    main_window_open: bool,
+    /// In-window close prompt state for the main window.
+    pending_close_prompt: Option<ClosePromptKind>,
+    close_allow: bool,
+    /// Focus handle of the currently rendered Genome Lab surface (overlay or
+    /// detached editor window); buttons route focus there.
+    lab_focus: Option<FocusHandle>,
+    /// Main overlay per-window view state preserved across detach/reattach.
+    genome_lab_scroll_offset: f32,
+    genome_lab_selection: Option<(usize, usize)>,
+    /// Honest banner error for detached-window open failures.
+    genome_editor_error: Option<String>,
+    /// Startup restore request driven by `UiSession::genome_editor_detached`.
+    restore_detached_on_first_render: bool,
+    /// Subscription kept alive for `App::on_window_closed`.
+    #[allow(dead_code)]
+    window_closed_subscription: Option<Subscription>,
+    /// Subscription kept alive for `App::on_app_quit` session flush.
+    #[allow(dead_code)]
+    app_quit_subscription: Option<Subscription>,
+    /// Pending reattach after a closed main window is reopened.
+    pending_reattach_after_main_open: Option<(GenomeEditorViewState, Option<WindowId>)>,
+    /// Window id for which the main root registered its close handler.
+    should_close_registered_main: Option<WindowId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -937,14 +1041,10 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1680.0), px(1000.0)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| VitageneDesktop::new(window, cx)),
-            )
+            let options = DesktopRuntime::main_window_options(cx);
+            cx.open_window(options, |window, cx| {
+                cx.new(|cx| DesktopRuntime::new(window, cx))
+            })
             .detach_and_log_err(cx);
             cx.activate(true);
         });

@@ -12,7 +12,7 @@ fn palette_shortcut_label(lang: Language, shortcut: Option<&str>) -> String {
     }
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     /// Full-screen modal backdrop. Clicking the dimmed area outside the card
     /// dismisses the modal via `on_dismiss`; clicks inside the card are
     /// shielded (propagation stops at the card boundary) so controls keep

@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     /// Records one real UI event for onboarding and persists UI-local progress
     /// when completion changed. Never touches the bridge or world state.
     pub(crate) fn record_onboarding_event(&mut self, event: OnboardingEvent) -> bool {

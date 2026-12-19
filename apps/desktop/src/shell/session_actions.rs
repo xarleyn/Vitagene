@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // UI session: localization, overlays, palette, onboarding, wizard
     // ----------------------------------------------------------------------
@@ -153,6 +153,9 @@ impl VitageneDesktop {
             }
             PaletteAction::OpenGenomeLab => {
                 self.open_genome_lab(cx);
+            }
+            PaletteAction::OpenGenomeEditorWindow => {
+                self.open_detached_genome_editor(cx);
             }
             PaletteAction::OpenCheckpoints => {
                 self.open_checkpoints(cx);

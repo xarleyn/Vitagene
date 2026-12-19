@@ -522,7 +522,7 @@ fn paint_rect_outline(
     }
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     /// Minimap panel overlay shown in the viewport corner when enabled.
     pub(crate) fn minimap_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;

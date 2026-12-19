@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn reset_cell_query_state(&mut self) {
         self.cell_details = None;
         self.pending_cell_query = None;

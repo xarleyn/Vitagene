@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn reset_genome_view(&mut self) {
         self.genome_view = GenomeViewerState::default();
         // Context/selection changes invalidate any apply proposal/approval

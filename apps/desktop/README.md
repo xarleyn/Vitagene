@@ -197,6 +197,74 @@ cargo run -p vitagene-desktop
 GPUI дополнительно требует `fxc.exe` (debug-сборка и тесты `test-support`
 обходятся без него).
 
+## Отсоединяемое окно Genome Editor (VIT-134, ADR-0016)
+
+Genome Lab можно открыть в отдельном окне `GenomeEditorWindow`:
+
+- **Pop out** — кнопка `POP OUT` в заголовке Genome Lab, команда палитры
+  «Open Genome Editor in a separate window» или `Ctrl+Shift+E`. Overlay в
+  главном окне скрывается; в главном окне остаётся компактный баннер
+  `Genome Editor is open in a separate window` с кнопками
+  `FOCUS EDITOR WINDOW` и `ATTACH TO MAIN WINDOW`.
+- **Один экземпляр в процессе.** Повторный вызов команды фокусирует уже
+  открытое окно (`activate_window()`), второе не создаётся; если редактор уже
+  отсоединён, `Ctrl+Shift+G`/палитра «Open Genome Lab…» активируют его, а не
+  открывают overlay.
+- **Общее владение сессией.** `DesktopRuntime` — единственный владелец
+  `SimBridge`/worker/`FrameSource`, `FramePipeline`, кэша `GetCell`/генома,
+  состояния Genome Lab (draft/validation/compare/sandbox/apply) и `UiSession`
+  на процесс; сильная ссылка хранится в `App` global
+  `DesktopRuntimeGlobal(Entity<DesktopRuntime>)`. Оба окна наблюдают один
+  entity (`Context::observe`), поэтому правки, ревизии, валидация,
+  compare/sandbox и единый in-flight safe-apply видны в обоих окнах. Второй
+  `SimBridge`/`SimHost` не создаётся; validate/compare/sandbox локальны и
+  работают при остановленном/недоступном мосте, apply идёт только через
+  существующий protocol v2 flow/approval.
+- **Жизненный цикл окон.** Закрытие главного окна при открытом редакторе
+  сохраняет runtime/мост/черновик: редактор показывает баннер
+  `Main window closed · session active` и кнопку `REOPEN MAIN WINDOW`
+  (главное окно переоткрывается поверх того же runtime). Reattach (кнопка
+  `ATTACH TO MAIN WINDOW` или закрытие редактора при открытом главном окне)
+  возвращает overlay с сохранёнными вкладкой, курсором/выделением и
+  scroll-offset; при закрытом главном окне reattach сначала переоткрывает его.
+  При `QuitMode::LastWindowClosed` закрытие последнего окна перехватывается
+  `Window::on_window_should_close`: dirty-черновик показывает in-window prompt
+  (Cancel / Discard and close), а in-flight apply блокирует закрытие до ответа
+  хоста. Программные кнопки закрытия/prompt используют тот же путь; штатное
+  завершение освобождает `SimBridge` (`Drop` → `Shutdown` + join worker).
+- **`WindowOptions`.** Заголовок `VITAGENE · GENOME EDITOR`, `app_id = "vitagene"`,
+  минимальный размер 900×600, resizable/minimizable, focus/show, `WindowKind::Normal`;
+  bounds восстанавливаются из `UiSession` и зажимаются в `visible_bounds()`
+  первичного дисплея, по умолчанию — центрированные 1280×900.
+- **`UiSession` (аддитивные ключи `version=1`).** `genome_editor_detached`,
+  `genome_editor_tab`, `genome_editor_bounds=<x>,<y>,<w>,<h>`,
+  `genome_editor_bounds_state=windowed|maximized|fullscreen`. Неизвестные ключи
+  игнорируются; повреждённые/выходящие за экран bounds дают безопасный дефолт.
+  При старте с `genome_editor_detached=true` открывается detached-окно с
+  сохранённой вкладкой; черновик в `UiSession` не персистится, поэтому окно
+  честно открывается с «No draft loaded» (draft живёт только в памяти сессии).
+  При ошибке открытия окна overlay остаётся/возвращается как fallback с явной
+  ошибкой.
+
+Ограничения GPUI 0.3 и текущей реализации:
+
+- `TestAppWindow::title()` в GPUI 0.3 возвращает `None` (TODO в исходнике
+  крейта), поэтому заголовок/`WindowOptions` проверяются через хелпер
+  `genome_editor_window_options` и `Window::window_bounds()`/`observe_window_bounds`.
+- В GPUI 0.3 нет межпроцессного single-instance/focus-forwarding API; гарантия
+  «одно окно редактора» действует только внутри процесса. Второй процесс — это
+  отдельная сессия (выносится в задачу упаковки/запуска).
+- Нет нативного confirm-диалога: close-prompt — обычный in-window modal;
+  `App::quit()`/ОС-завершение может обойти `on_window_should_close`, поэтому
+  `ui_session.txt` пишется синхронно/атомарно при изменениях и в `on_app_quit`.
+- `TestAppWindow::simulate_close`/`VisualTestContext::simulate_close` вызывает
+  handler без удаления окна; фактическое удаление в тестах — `Window::remove_window()`.
+- Главное окно и runtime делят один entity `DesktopRuntime` (главный root-view
+  одновременно является runtime-сущностью); detached-редактор — отдельный
+  тонкий root-view. В v1 одновременно показывается одна поверхность Genome Lab
+  (overlay или окно), поэтому cursor/tab/scroll переносятся через
+  `GenomeEditorViewState` при detach/reattach.
+
 ## Ограничения текущего этапа
 
 - Тесты `test-support` работают offscreen: они проверяют CPU-раскладку,

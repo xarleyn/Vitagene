@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn open_timeline(&mut self, cx: &mut Context<Self>) {
         if self.ui.overlay == Overlay::Timeline {
             self.ui.close_overlay();

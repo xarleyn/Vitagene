@@ -1,8 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
-    pub(super) fn genome_lab_sandbox_tab(&self, cx: &mut Context<Self>) -> Div {
+impl DesktopRuntime {
+    pub(crate) fn genome_lab_sandbox_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let sandbox = self.genome_lab.sandbox_state();
         let mut body = div().flex().flex_col().gap_2();
@@ -28,7 +28,7 @@ impl VitageneDesktop {
                     SandboxFixture::NutrientRich => "lab-sbx-fixture-nutrient",
                     SandboxFixture::Stress => "lab-sbx-fixture-stress",
                 };
-                Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
+                Self::lab_compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
                     this.genome_lab.set_sandbox_fixture(fixture);
                     cx.notify();
                 })
@@ -79,7 +79,7 @@ impl VitageneDesktop {
                         .flex_wrap()
                         .items_center()
                         .gap_1()
-                        .child(Self::compact_button(
+                        .child(Self::lab_compact_button(
                             "lab-sbx-start",
                             tr(lang, "lab.sandbox_start"),
                             false,
@@ -90,7 +90,7 @@ impl VitageneDesktop {
                                 cx.notify();
                             },
                         ))
-                        .child(Self::compact_button(
+                        .child(Self::lab_compact_button(
                             "lab-sbx-step",
                             tr(lang, "lab.sandbox_step"),
                             false,
@@ -101,7 +101,7 @@ impl VitageneDesktop {
                                 cx.notify();
                             },
                         ))
-                        .child(Self::compact_button(
+                        .child(Self::lab_compact_button(
                             "lab-sbx-run",
                             tr(lang, "lab.sandbox_run"),
                             true,

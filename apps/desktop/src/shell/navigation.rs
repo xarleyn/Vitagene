@@ -89,7 +89,7 @@ pub(crate) fn parse_cell_id(input: &str) -> Option<u64> {
     trimmed.parse::<u64>().ok()
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn set_navigation_notice(&mut self, text: String, now: Instant) {
         self.navigation.notice = Some(NavigationNotice { text, at: now });
     }

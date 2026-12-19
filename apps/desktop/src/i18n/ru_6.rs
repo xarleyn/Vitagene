@@ -1554,4 +1554,40 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     ("palette.shortcut.timeline_up", "Фокус на таймлайне · Вверх"),
     ("ai.error.invalid_actor", "некорректный выбранный ID актора"),
+    (
+        "palette.action.open_genome_editor_window",
+        "Открыть Genome Editor в отдельном окне",
+    ),
+    ("lab.window.pop_out", "ОТДЕЛИТЬ"),
+    (
+        "lab.window.subtitle",
+        "ОТСОЕДИНЁННЫЙ GENOME EDITOR · ОБЩАЯ СЕССИЯ ЧЕРНОВИКА",
+    ),
+    ("lab.window.reattach", "ВЕРНУТЬ В ГЛАВНОЕ ОКНО"),
+    ("lab.window.close", "ЗАКРЫТЬ"),
+    (
+        "lab.window.main_closed",
+        "Главное окно закрыто · сессия активна",
+    ),
+    ("lab.window.reopen_main", "ОТКРЫТЬ ГЛАВНОЕ ОКНО"),
+    (
+        "lab.window.detached_banner",
+        "Genome Editor открыт в отдельном окне",
+    ),
+    ("lab.window.focus", "ФОКУС НА ОКНО РЕДАКТОРА"),
+    (
+        "lab.window.open_failed",
+        "Не удалось открыть окно редактора",
+    ),
+    ("lab.close_prompt.title", "Закрыть окно?"),
+    (
+        "lab.close_prompt.unsaved",
+        "В черновике Genome Lab есть несохранённые изменения. При закрытии они будут потеряны.",
+    ),
+    (
+        "lab.close_prompt.apply_busy",
+        "Запрос safe-apply ещё выполняется. Дождитесь ответа хоста перед закрытием.",
+    ),
+    ("lab.close_prompt.cancel", "ОТМЕНА"),
+    ("lab.close_prompt.discard", "ОТБРОСИТЬ И ЗАКРЫТЬ"),
 ];

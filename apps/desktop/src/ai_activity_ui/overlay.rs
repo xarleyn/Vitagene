@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn ai_activity_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let state = &self.ai_activity;

@@ -31,7 +31,7 @@ pub(crate) fn attach_tooltip(
     element.tooltip(move |_window, cx| cx.new(|_| TooltipView { text: text.clone() }).into())
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Reusable UI pieces
     // ----------------------------------------------------------------------

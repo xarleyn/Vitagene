@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn checkpoints_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let availability_badge = match &self.checkpoints.availability {

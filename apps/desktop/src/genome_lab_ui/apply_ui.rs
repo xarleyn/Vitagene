@@ -1,8 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
-    pub(super) fn genome_lab_apply_tab(&self, cx: &mut Context<Self>) -> Div {
+impl DesktopRuntime {
+    pub(crate) fn genome_lab_apply_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let mut body = Self::lab_section(tr(lang, "lab.apply"), CYAN).child(
             div()
@@ -51,7 +51,7 @@ impl VitageneDesktop {
                     .text_color(rgb(AMBER))
                     .child(tr(lang, "lab.apply_transport_unavailable")),
             )
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-apply-open",
                 tr(lang, "lab.apply_open"),
                 true,
@@ -62,7 +62,7 @@ impl VitageneDesktop {
         body
     }
 
-    pub(super) fn genome_lab_apply_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn genome_lab_apply_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let apply = self.genome_lab.apply_state();
         let current_tick = apply.context.as_ref().map(|c| c.current_tick).unwrap_or(0);
@@ -96,7 +96,7 @@ impl VitageneDesktop {
                         ("lab-apply-target-inject", "lab.apply_target_inject")
                     }
                 };
-                Self::compact_button(
+                Self::lab_compact_button(
                     id,
                     format!("{} {}", if active { "●" } else { "○" }, tr(lang, key)),
                     active,
@@ -113,7 +113,7 @@ impl VitageneDesktop {
             .into_iter()
             .map(|origin| {
                 let active = apply.selection_origin == origin;
-                Self::compact_button(
+                Self::lab_compact_button(
                     match origin {
                         SelectionOriginV1::UserDirected => "lab-apply-origin-user",
                         _ => "lab-apply-origin-mixed",
@@ -164,7 +164,7 @@ impl VitageneDesktop {
                                 .child(tr(lang, "lab.apply_origin")),
                         )
                         .children(origin_buttons)
-                        .child(Self::compact_button(
+                        .child(Self::lab_compact_button(
                             "lab-apply-refresh",
                             tr(lang, "lab.apply_refresh"),
                             false,
@@ -390,7 +390,7 @@ impl VitageneDesktop {
                         .unwrap_or_else(|| "—".to_owned()),
                 ));
         }
-        propose_section = propose_section.child(Self::compact_button(
+        propose_section = propose_section.child(Self::lab_compact_button(
             "lab-apply-propose",
             tr(lang, "lab.apply_propose"),
             apply.preview.is_some()
@@ -452,7 +452,7 @@ impl VitageneDesktop {
                     .child(tr(lang, "lab.apply.approve_sent")),
             );
         }
-        approve_section = approve_section.child(Self::compact_button(
+        approve_section = approve_section.child(Self::lab_compact_button(
             "lab-apply-approve",
             tr(lang, "lab.apply_approve"),
             can_approve,
@@ -507,7 +507,7 @@ impl VitageneDesktop {
                     .text_color(rgb(if apply.applied.is_some() { TEAL } else { AMBER }))
                     .child(execute_status),
             )
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-apply-execute",
                 tr(lang, "lab.apply_execute"),
                 can_execute,
@@ -519,7 +519,7 @@ impl VitageneDesktop {
             && apply.applied.is_some()
             && apply.execute_request.is_some()
         {
-            execute_section = execute_section.child(Self::compact_button(
+            execute_section = execute_section.child(Self::lab_compact_button(
                 "lab-apply-replay",
                 tr(lang, "lab.apply.replay"),
                 false,
@@ -578,7 +578,7 @@ impl VitageneDesktop {
                             .text_color(rgb(AMBER))
                             .child(tr(lang, "lab.apply_title")),
                     )
-                    .child(Self::compact_button(
+                    .child(Self::lab_compact_button(
                         "lab-apply-close",
                         tr(lang, "lab.apply_close"),
                         false,

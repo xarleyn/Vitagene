@@ -114,6 +114,22 @@ pub(crate) use session::FocusModel;
 #[allow(unused_imports)]
 pub(crate) use session::FocusRegion;
 #[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_DEFAULT_HEIGHT_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_DEFAULT_WIDTH_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_MAX_HEIGHT_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_MAX_WIDTH_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_MIN_HEIGHT_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GENOME_EDITOR_MIN_WIDTH_PX;
+#[allow(unused_imports)]
+pub(crate) use session::GenomeEditorBounds;
+#[allow(unused_imports)]
+pub(crate) use session::GenomeEditorWindowState;
+#[allow(unused_imports)]
 pub(crate) use session::Overlay;
 #[allow(unused_imports)]
 pub(crate) use session::UiSession;

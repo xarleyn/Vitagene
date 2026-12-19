@@ -73,8 +73,18 @@ impl GenomeLabState {
         self.cursor
     }
 
+    pub fn set_cursor(&mut self, cursor: usize) {
+        self.cursor = cursor.min(self.edit_buffer.chars().count());
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.edit_buffer != self.committed_source
+    }
+
+    /// Honest v1 unsaved predicate for the close prompt: either an uncommitted
+    /// edit buffer or a committed draft revision newer than the initial one.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.is_dirty() || self.revision().is_some_and(|revision| revision.raw() > 1)
     }
 
     pub fn validation(&self) -> Option<&DraftValidation> {

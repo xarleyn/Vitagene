@@ -1,6 +1,48 @@
 #[allow(unused_imports)]
 use super::*;
 
+impl DesktopRuntime {
+    /// Genome Lab button variant that focuses the active lab surface (overlay
+    /// root in the main window or the detached editor root), so clicks never
+    /// steal focus to another window's focus handle.
+    pub(super) fn lab_compact_button(
+        id: &'static str,
+        label: impl Into<SharedString>,
+        active: bool,
+        accent: u32,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut DesktopRuntime, &mut Window, &mut Context<DesktopRuntime>) + 'static,
+    ) -> Stateful<Div> {
+        let label: SharedString = label.into();
+        let tooltip = label.clone();
+        let button = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(if active { rgb(accent) } else { rgb(LINE) })
+            .bg(if active { rgb(0x0E2635) } else { rgb(0x0A131D) })
+            .text_xs()
+            .text_color(if active { rgb(accent) } else { rgb(MUTED) })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x12283A)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let focus = this
+                    .lab_focus
+                    .clone()
+                    .unwrap_or_else(|| this.focus_handle.clone());
+                window.focus(&focus, cx);
+                on_click(this, window, cx);
+            }))
+            .child(label);
+        crate::shell::attach_tooltip(button, tooltip)
+    }
+}
+
 pub(super) fn format_raw_energy(raw: i32) -> String {
     let negative = raw < 0;
     let value = raw.unsigned_abs() as u64;

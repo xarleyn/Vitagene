@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn inspector_visual_encoding_section(
         &self,
         hud: &Hud,

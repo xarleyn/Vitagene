@@ -1,7 +1,134 @@
 #[allow(unused_imports)]
 use super::*;
 
+use crate::genome_lab::GenomeLabTab;
 use crate::help::HelpState;
+
+/// Default detached Genome Editor window size (logical pixels).
+pub(crate) const GENOME_EDITOR_DEFAULT_WIDTH_PX: f32 = 1280.0;
+pub(crate) const GENOME_EDITOR_DEFAULT_HEIGHT_PX: f32 = 900.0;
+/// Minimum usable detached window size (`docs/06` §6.10).
+pub(crate) const GENOME_EDITOR_MIN_WIDTH_PX: f32 = 900.0;
+pub(crate) const GENOME_EDITOR_MIN_HEIGHT_PX: f32 = 600.0;
+/// Sanity upper bound for persisted bounds (guards corrupted session files).
+pub(crate) const GENOME_EDITOR_MAX_WIDTH_PX: f32 = 16_384.0;
+pub(crate) const GENOME_EDITOR_MAX_HEIGHT_PX: f32 = 16_384.0;
+const GENOME_EDITOR_MAX_COORDINATE_PX: f32 = 1_000_000.0;
+
+/// Persisted window presentation state of the detached Genome Editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GenomeEditorWindowState {
+    #[default]
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
+impl GenomeEditorWindowState {
+    pub const fn id(self) -> &'static str {
+        match self {
+            GenomeEditorWindowState::Windowed => "windowed",
+            GenomeEditorWindowState::Maximized => "maximized",
+            GenomeEditorWindowState::Fullscreen => "fullscreen",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "windowed" => Some(GenomeEditorWindowState::Windowed),
+            "maximized" => Some(GenomeEditorWindowState::Maximized),
+            "fullscreen" => Some(GenomeEditorWindowState::Fullscreen),
+            _ => None,
+        }
+    }
+}
+
+/// Persisted detached Genome Editor bounds (logical pixels, `WindowBounds`
+/// restore size for maximized/fullscreen states).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GenomeEditorBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub state: GenomeEditorWindowState,
+}
+
+impl Default for GenomeEditorBounds {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width: GENOME_EDITOR_DEFAULT_WIDTH_PX,
+            height: GENOME_EDITOR_DEFAULT_HEIGHT_PX,
+            state: GenomeEditorWindowState::Windowed,
+        }
+    }
+}
+
+impl GenomeEditorBounds {
+    pub fn parse_bounds(value: &str) -> Result<(f32, f32, f32, f32), String> {
+        let parts: Vec<&str> = value.split(',').collect();
+        if parts.len() != 4 {
+            return Err(format!("invalid genome_editor_bounds: {value}"));
+        }
+        let mut numbers = [0.0f32; 4];
+        for (index, part) in parts.iter().enumerate() {
+            let parsed = part
+                .trim()
+                .parse::<f32>()
+                .map_err(|_| format!("invalid genome_editor_bounds: {value}"))?;
+            if !parsed.is_finite() {
+                return Err(format!("invalid genome_editor_bounds: {value}"));
+            }
+            numbers[index] = parsed;
+        }
+        let [x, y, width, height] = numbers;
+        if x.abs() > GENOME_EDITOR_MAX_COORDINATE_PX
+            || y.abs() > GENOME_EDITOR_MAX_COORDINATE_PX
+            || !(GENOME_EDITOR_MIN_WIDTH_PX..=GENOME_EDITOR_MAX_WIDTH_PX).contains(&width)
+            || !(GENOME_EDITOR_MIN_HEIGHT_PX..=GENOME_EDITOR_MAX_HEIGHT_PX).contains(&height)
+        {
+            return Err(format!("out-of-range genome_editor_bounds: {value}"));
+        }
+        Ok((x, y, width, height))
+    }
+
+    pub fn format_bounds(&self) -> String {
+        format!(
+            "{:.1},{:.1},{:.1},{:.1}",
+            self.x, self.y, self.width, self.height
+        )
+    }
+
+    /// Clamps these bounds into a display's visible rectangle so a restored
+    /// window can never open fully off-screen.
+    pub fn clamped_to(
+        self,
+        visible_x: f32,
+        visible_y: f32,
+        visible_width: f32,
+        visible_height: f32,
+    ) -> Self {
+        let visible_width = visible_width.max(1.0);
+        let visible_height = visible_height.max(1.0);
+        let min_width = GENOME_EDITOR_MIN_WIDTH_PX.min(visible_width);
+        let min_height = GENOME_EDITOR_MIN_HEIGHT_PX.min(visible_height);
+        let width = self.width.clamp(min_width, visible_width);
+        let height = self.height.clamp(min_height, visible_height);
+        let max_x = visible_x + visible_width - width;
+        let max_y = visible_y + visible_height - height;
+        let x = self.x.clamp(visible_x, max_x.max(visible_x));
+        let y = self.y.clamp(visible_y, max_y.max(visible_y));
+        Self {
+            x,
+            y,
+            width,
+            height,
+            state: self.state,
+        }
+    }
+}
 
 /// Modal/overlay currently shown above the workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +292,10 @@ pub struct UiSession {
     /// Follow-selected-cell preference (UI-local, VIT-120). Auto-clears when
     /// the followed cell dies or the world/branch/epoch context changes.
     pub follow_selection: bool,
+    /// Detached Genome Editor window state (VIT-134, additive v1 keys).
+    pub genome_editor_detached: bool,
+    pub genome_editor_tab: GenomeLabTab,
+    pub genome_editor_bounds: Option<GenomeEditorBounds>,
 }
 
 impl Default for UiSession {
@@ -200,6 +331,9 @@ impl UiSession {
             ai_activity_tick_window: TickWindow::All,
             minimap_visible: true,
             follow_selection: false,
+            genome_editor_detached: false,
+            genome_editor_tab: GenomeLabTab::Editor,
+            genome_editor_bounds: None,
         }
     }
 
@@ -412,6 +546,24 @@ impl UiSession {
             "onboarding_finished={}\n",
             self.onboarding.finished
         ));
+        out.push_str(&format!(
+            "genome_editor_detached={}\n",
+            self.genome_editor_detached
+        ));
+        out.push_str(&format!(
+            "genome_editor_tab={}\n",
+            self.genome_editor_tab.id()
+        ));
+        if let Some(bounds) = &self.genome_editor_bounds {
+            out.push_str(&format!(
+                "genome_editor_bounds={}\n",
+                bounds.format_bounds()
+            ));
+            out.push_str(&format!(
+                "genome_editor_bounds_state={}\n",
+                bounds.state.id()
+            ));
+        }
         if let Some(intent) = &self.session_intent {
             out.push_str(&format!("intent_mode={}\n", intent.mode.id()));
             out.push_str(&format!("intent_scenario={}\n", intent.scenario.id()));
@@ -648,6 +800,35 @@ impl UiSession {
                 return Err("session intent must be ui_local_only".to_string());
             }
             "intent_ui_local_only" => {}
+            "genome_editor_detached" => {
+                self.genome_editor_detached =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "genome_editor_tab" => {
+                self.genome_editor_tab = GenomeLabTab::from_id(value)
+                    .ok_or_else(|| format!("unknown genome_editor_tab: {value}"))?;
+            }
+            "genome_editor_bounds" => {
+                let (x, y, width, height) = GenomeEditorBounds::parse_bounds(value)?;
+                let state = self
+                    .genome_editor_bounds
+                    .map(|bounds| bounds.state)
+                    .unwrap_or_default();
+                self.genome_editor_bounds = Some(GenomeEditorBounds {
+                    x,
+                    y,
+                    width,
+                    height,
+                    state,
+                });
+            }
+            "genome_editor_bounds_state" => {
+                let state = GenomeEditorWindowState::from_id(value)
+                    .ok_or_else(|| format!("unknown genome_editor_bounds_state: {value}"))?;
+                let mut bounds = self.genome_editor_bounds.unwrap_or_default();
+                bounds.state = state;
+                self.genome_editor_bounds = Some(bounds);
+            }
             _ => {}
         }
         Ok(())

@@ -1,0 +1,815 @@
+//! Detached window lifecycle and runtime ownership glue (VIT-134).
+//!
+//! `DesktopRuntime` is the single process-wide owner of the bridge, frame
+//! pipeline, Genome Lab draft/apply state and UI session. The main window
+//! root and the detached `GenomeEditorWindow` both observe this entity; no
+//! second `SimBridge`/`SimHost` is ever created.
+
+#[allow(unused_imports)]
+use crate::*;
+
+use gpui::{TitlebarOptions, point};
+
+/// Window title for the detached Genome Editor window.
+pub(crate) const GENOME_EDITOR_WINDOW_TITLE: &str = "VITAGENE · GENOME EDITOR";
+/// Application grouping id passed to `WindowOptions::app_id`.
+pub(crate) const GENOME_EDITOR_APP_ID: &str = "vitagene";
+/// Main window default size (logical pixels), matching the original launch.
+const MAIN_WINDOW_DEFAULT_WIDTH_PX: f32 = 1680.0;
+const MAIN_WINDOW_DEFAULT_HEIGHT_PX: f32 = 1000.0;
+const MAIN_WINDOW_TITLE: &str = "VITAGENE";
+/// Fallback display rectangle when `App::displays()` is empty.
+const FALLBACK_DISPLAY_WIDTH_PX: f32 = 1920.0;
+const FALLBACK_DISPLAY_HEIGHT_PX: f32 = 1080.0;
+
+impl DesktopRuntime {
+    // ------------------------------------------------------------------
+    // Window options / bounds
+    // ------------------------------------------------------------------
+
+    pub(crate) fn main_window_options(cx: &App) -> WindowOptions {
+        let bounds = Bounds::centered(
+            None,
+            size(
+                px(MAIN_WINDOW_DEFAULT_WIDTH_PX),
+                px(MAIN_WINDOW_DEFAULT_HEIGHT_PX),
+            ),
+            cx,
+        );
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(MAIN_WINDOW_TITLE.into()),
+                ..Default::default()
+            }),
+            app_id: Some(GENOME_EDITOR_APP_ID.to_string()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn genome_editor_window_options_with(window_bounds: WindowBounds) -> WindowOptions {
+        WindowOptions {
+            window_bounds: Some(window_bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some(GENOME_EDITOR_WINDOW_TITLE.into()),
+                ..Default::default()
+            }),
+            focus: true,
+            show: true,
+            kind: WindowKind::Normal,
+            is_resizable: true,
+            is_minimizable: true,
+            app_id: Some(GENOME_EDITOR_APP_ID.to_string()),
+            window_min_size: Some(size(
+                px(ui_session::GENOME_EDITOR_MIN_WIDTH_PX),
+                px(ui_session::GENOME_EDITOR_MIN_HEIGHT_PX),
+            )),
+            ..Default::default()
+        }
+    }
+
+    /// Converts a GPUI window-bounds value into the persisted logical-pixel
+    /// snapshot (restore size for maximized/fullscreen).
+    pub(crate) fn genome_editor_bounds_snapshot(window_bounds: WindowBounds) -> GenomeEditorBounds {
+        let bounds = window_bounds.get_bounds();
+        let state = match window_bounds {
+            WindowBounds::Windowed(_) => GenomeEditorWindowState::Windowed,
+            WindowBounds::Maximized(_) => GenomeEditorWindowState::Maximized,
+            WindowBounds::Fullscreen(_) => GenomeEditorWindowState::Fullscreen,
+        };
+        GenomeEditorBounds {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+            state,
+        }
+    }
+
+    /// Computes the editor window bounds from the UI session, clamped into a
+    /// visible display rectangle. Missing/corrupt bounds fall back to centered
+    /// 1280x900.
+    pub(crate) fn genome_editor_window_bounds(
+        &self,
+        cx: &App,
+    ) -> (GenomeEditorBounds, WindowBounds) {
+        let desired = match self.ui.genome_editor_bounds {
+            Some(bounds) => bounds,
+            None => {
+                let centered = Bounds::centered(
+                    None,
+                    size(
+                        px(ui_session::GENOME_EDITOR_DEFAULT_WIDTH_PX),
+                        px(ui_session::GENOME_EDITOR_DEFAULT_HEIGHT_PX),
+                    ),
+                    cx,
+                );
+                GenomeEditorBounds {
+                    x: centered.origin.x.as_f32(),
+                    y: centered.origin.y.as_f32(),
+                    width: centered.size.width.as_f32(),
+                    height: centered.size.height.as_f32(),
+                    state: GenomeEditorWindowState::Windowed,
+                }
+            }
+        };
+        let (display_x, display_y, display_w, display_h) =
+            Self::visible_display_rect_for(cx, desired);
+        let clamped = desired.clamped_to(display_x, display_y, display_w, display_h);
+        let bounds = Bounds::new(
+            point(px(clamped.x), px(clamped.y)),
+            size(px(clamped.width), px(clamped.height)),
+        );
+        let window_bounds = match clamped.state {
+            GenomeEditorWindowState::Windowed => WindowBounds::Windowed(bounds),
+            GenomeEditorWindowState::Maximized => WindowBounds::Maximized(bounds),
+            GenomeEditorWindowState::Fullscreen => WindowBounds::Fullscreen(bounds),
+        };
+        (clamped, window_bounds)
+    }
+
+    fn visible_display_rect_for(cx: &App, desired: GenomeEditorBounds) -> (f32, f32, f32, f32) {
+        let center_x = desired.x + desired.width * 0.5;
+        let center_y = desired.y + desired.height * 0.5;
+        let displays = cx.displays();
+        let mut best: Option<((f32, f32, f32, f32), f32)> = None;
+        for display in &displays {
+            let visible = display.visible_bounds();
+            let rect = (
+                visible.origin.x.as_f32(),
+                visible.origin.y.as_f32(),
+                visible.size.width.as_f32().max(1.0),
+                visible.size.height.as_f32().max(1.0),
+            );
+            let inside = center_x >= rect.0
+                && center_x <= rect.0 + rect.2
+                && center_y >= rect.1
+                && center_y <= rect.1 + rect.3;
+            let overlap_w =
+                (desired.x + desired.width).min(rect.0 + rect.2) - desired.x.max(rect.0);
+            let overlap_h =
+                (desired.y + desired.height).min(rect.1 + rect.3) - desired.y.max(rect.1);
+            let score = if inside {
+                f32::MAX
+            } else {
+                overlap_w.max(0.0) * overlap_h.max(0.0)
+            };
+            if best.is_none_or(|(_, best_score)| score > best_score) {
+                best = Some((rect, score));
+            }
+        }
+        if let Some((rect, _)) = best {
+            return rect;
+        }
+        match cx.primary_display() {
+            Some(display) => {
+                let visible = display.visible_bounds();
+                (
+                    visible.origin.x.as_f32(),
+                    visible.origin.y.as_f32(),
+                    visible.size.width.as_f32().max(1.0),
+                    visible.size.height.as_f32().max(1.0),
+                )
+            }
+            None => (
+                0.0,
+                0.0,
+                FALLBACK_DISPLAY_WIDTH_PX,
+                FALLBACK_DISPLAY_HEIGHT_PX,
+            ),
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn genome_editor_window_options(&self, cx: &App) -> WindowOptions {
+        let (_, window_bounds) = self.genome_editor_window_bounds(cx);
+        Self::genome_editor_window_options_with(window_bounds)
+    }
+
+    // ------------------------------------------------------------------
+    // Runtime binding / global ownership
+    // ------------------------------------------------------------------
+
+    /// Publishes the process-wide strong runtime reference once the entity is
+    /// alive and binds the main window root to close handling.
+    pub(crate) fn bind_main_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        let window_id = handle.window_id();
+        if self.should_close_registered_main != Some(window_id) {
+            let weak = cx.weak_entity();
+            let id = window_id;
+            window.on_window_should_close(cx, move |_window, app| {
+                weak.update(app, |runtime, cx| runtime.main_window_should_close(id, cx))
+                    .unwrap_or(true)
+            });
+            self.should_close_registered_main = Some(window_id);
+        }
+        if self.main_window != Some(handle) {
+            self.main_window = Some(handle);
+            self.main_window_open = true;
+            self.main_window = Some(handle);
+            self.drag = None;
+            self.panel_drag = None;
+        }
+    }
+
+    pub(crate) fn publish_runtime_global(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_global::<DesktopRuntimeGlobal>() {
+            let entity = cx.entity();
+            cx.set_global(DesktopRuntimeGlobal(entity));
+        }
+    }
+
+    /// Runs once on the first main-window render to restore a detached editor
+    /// from `UiSession::genome_editor_detached`.
+    pub(crate) fn maybe_restore_detached_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.restore_detached_on_first_render {
+            return;
+        }
+        self.restore_detached_on_first_render = false;
+        if self.ui.genome_editor_detached {
+            let tab = self.ui.genome_editor_tab;
+            self.open_detached_genome_editor_with_tab(tab, cx);
+        }
+    }
+
+    pub(crate) fn detached_genome_editor_active(&self) -> bool {
+        self.detached.genome_editor.window_id.is_some()
+    }
+
+    pub(crate) fn detached_genome_editor_opening(&self) -> bool {
+        self.detached.genome_editor.opening
+    }
+
+    pub(crate) fn genome_lab_has_unsaved_changes(&self) -> bool {
+        self.genome_lab.has_unsaved_changes()
+    }
+
+    /// True when either window needs another animation/pump frame for the
+    /// shared runtime (same predicate previously in the main render loop).
+    pub(crate) fn should_schedule_frame(&self) -> bool {
+        let status = self.bridge.status();
+        status.state == SimState::Running
+            || status.state == SimState::Stepping
+            || status.pending_any()
+            || self.pending_cell_query_retry.is_some()
+            || self.has_pending_debug_work()
+            || self.checkpoints_has_pending_work()
+            || self.timeline_has_pending_work()
+            || self.world_browser_has_pending_work()
+            || self.ai_activity_has_pending_work()
+            || self.v2_has_pending_work()
+            || self.gap_banner.is_some()
+            || self.navigation.notice.is_some()
+            || self.poll_requested
+    }
+
+    pub(crate) fn genome_lab_apply_in_flight(&self) -> bool {
+        self.genome_lab_apply_pending.is_some()
+    }
+
+    // ------------------------------------------------------------------
+    // Detach / focus / reattach
+    // ------------------------------------------------------------------
+
+    pub(crate) fn open_detached_genome_editor(&mut self, cx: &mut Context<Self>) {
+        let tab = self.genome_lab.tab();
+        self.open_detached_genome_editor_with_tab(tab, cx);
+    }
+
+    pub(crate) fn open_detached_genome_editor_with_tab(
+        &mut self,
+        tab: GenomeLabTab,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.detached.genome_editor.handle {
+            if handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
+                if self.ui.overlay != Overlay::None {
+                    self.ui.close_overlay();
+                    self.sync_ui_session_file();
+                }
+                cx.notify();
+                return;
+            }
+            self.detached.genome_editor.handle = None;
+            self.detached.genome_editor.window_id = None;
+            self.ui.genome_editor_detached = false;
+        }
+        if self.detached.genome_editor.opening {
+            return;
+        }
+        self.try_load_selected_genome_into_lab();
+        self.genome_lab.set_tab(tab);
+        self.ui.genome_editor_tab = tab;
+        let view_state = GenomeEditorViewState {
+            tab,
+            cursor: self.genome_lab.cursor(),
+            selection: self.genome_lab_selection,
+            scroll_offset: self.genome_lab_scroll_offset,
+        };
+        let (persisted, window_bounds) = self.genome_editor_window_bounds(cx);
+        self.ui.genome_editor_bounds = Some(persisted);
+        {
+            let slot = &mut self.detached.genome_editor;
+            slot.opening = true;
+            slot.active_tab = tab;
+            slot.view_state = view_state;
+            slot.bounds = Some(persisted);
+        }
+        self.genome_editor_error = None;
+        let options = Self::genome_editor_window_options_with(window_bounds);
+        let runtime = cx.entity();
+        let task = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| GenomeEditorWindow::new(runtime.clone(), window, cx))
+        });
+        cx.spawn(async move |this, cx| match task.await {
+            Ok(handle) => {
+                let any: AnyWindowHandle = handle.into();
+                let _ = this.update(cx, |runtime, cx| {
+                    runtime.finish_open_detached_genome_editor(any, cx);
+                });
+            }
+            Err(error) => {
+                let _ = this.update(cx, |runtime, cx| {
+                    runtime.fail_open_detached_genome_editor(format!("{error:#}"), cx);
+                });
+            }
+        })
+        .detach();
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    pub(crate) fn finish_open_detached_genome_editor(
+        &mut self,
+        handle: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.detached.genome_editor.opening = false;
+        self.detached.genome_editor.handle = Some(handle);
+        self.detached.genome_editor.window_id = Some(handle.window_id());
+        self.ui.genome_editor_detached = true;
+        self.ui.close_overlay();
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    pub(crate) fn fail_open_detached_genome_editor(
+        &mut self,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.detached.genome_editor.opening = false;
+        self.detached.genome_editor.handle = None;
+        self.detached.genome_editor.window_id = None;
+        self.ui.genome_editor_detached = false;
+        self.genome_editor_error = Some(error);
+        // Keep the overlay as the honest fallback surface.
+        self.genome_lab.set_tab(self.ui.genome_editor_tab);
+        self.ui.open_overlay(Overlay::GenomeLab);
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    pub(crate) fn focus_detached_genome_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.detached.genome_editor.handle else {
+            return;
+        };
+        if handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_err()
+        {
+            self.detached.genome_editor.handle = None;
+            self.detached.genome_editor.window_id = None;
+            self.detached.genome_editor.opening = false;
+            self.ui.genome_editor_detached = false;
+            self.sync_ui_session_file();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn apply_reattach_view_state(&mut self, view_state: &GenomeEditorViewState) {
+        self.genome_lab.set_tab(view_state.tab);
+        self.genome_lab.set_cursor(view_state.cursor);
+        self.genome_lab_selection = view_state.selection;
+        self.genome_lab_scroll_offset = view_state.scroll_offset;
+        self.ui.genome_editor_tab = view_state.tab;
+        self.detached.genome_editor.active_tab = view_state.tab;
+        self.detached.genome_editor.view_state = view_state.clone();
+    }
+
+    /// Reattaches the editor into the main window overlay, closing the
+    /// detached window from the main-window banner command.
+    pub(crate) fn reattach_genome_editor(&mut self, cx: &mut Context<Self>) {
+        let view_state = self.detached.genome_editor.view_state.clone();
+        self.apply_reattach_view_state(&view_state);
+        self.ui.genome_editor_detached = false;
+        self.ui.open_overlay(Overlay::GenomeLab);
+        self.detached.genome_editor.opening = false;
+        self.detached.genome_editor.window_id = None;
+        self.lab_focus = None;
+        if let Some(handle) = self.detached.genome_editor.handle.take() {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        if let Some(main) = self.main_window {
+            let _ = main.update(cx, |_, window, _| window.activate_window());
+        }
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    /// Called by the detached editor window's Reattach button. Returns `true`
+    /// when the caller window should call `window.remove_window()` itself.
+    pub(crate) fn reattach_from_editor(
+        &mut self,
+        view_state: &GenomeEditorViewState,
+        editor_window_id: Option<WindowId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let main_alive = self
+            .main_window
+            .map(|handle| {
+                handle
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_ok()
+            })
+            .unwrap_or(false);
+        if main_alive {
+            self.apply_reattach_view_state(view_state);
+            self.ui.genome_editor_detached = false;
+            self.ui.open_overlay(Overlay::GenomeLab);
+            self.detached.genome_editor.opening = false;
+            self.detached.genome_editor.window_id = None;
+            self.detached.genome_editor.handle = None;
+            self.lab_focus = None;
+            self.sync_ui_session_file();
+            cx.notify();
+            true
+        } else {
+            self.main_window = None;
+            self.main_window_open = false;
+            self.should_close_registered_main = None;
+            self.detached.genome_editor.active_tab = view_state.tab;
+            self.detached.genome_editor.view_state = view_state.clone();
+            self.pending_reattach_after_main_open = Some((view_state.clone(), editor_window_id));
+            self.open_main_window_internal(cx);
+            false
+        }
+    }
+
+    pub(crate) fn store_detached_view_state(&mut self, view_state: &GenomeEditorViewState) {
+        if !self.ui.genome_editor_detached {
+            return;
+        }
+        self.detached.genome_editor.active_tab = view_state.tab;
+        self.detached.genome_editor.view_state = view_state.clone();
+    }
+
+    pub(crate) fn update_detached_bounds(
+        &mut self,
+        window_bounds: WindowBounds,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = Self::genome_editor_bounds_snapshot(window_bounds);
+        self.detached.genome_editor.bounds = Some(snapshot);
+        self.ui.genome_editor_bounds = Some(snapshot);
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    /// Clears detached-window state before the last (editor) window closes so
+    /// a clean shutdown never persists a stale `genome_editor_detached=true`.
+    pub(crate) fn finalize_editor_last_window_close(&mut self, cx: &mut Context<Self>) {
+        self.detached.genome_editor.opening = false;
+        self.detached.genome_editor.window_id = None;
+        self.detached.genome_editor.handle = None;
+        self.lab_focus = None;
+        self.ui.genome_editor_detached = false;
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // Main window reopen / close
+    // ------------------------------------------------------------------
+
+    pub(crate) fn open_main_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.main_window {
+            if handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
+                self.sync_ui_session_file();
+                cx.notify();
+                return;
+            }
+            self.main_window = None;
+            self.main_window_open = false;
+            self.should_close_registered_main = None;
+        }
+        self.open_main_window_internal(cx);
+    }
+
+    fn open_main_window_internal(&mut self, cx: &mut Context<Self>) {
+        let options = Self::main_window_options(cx);
+        let runtime = cx.entity();
+        let task = cx.open_window(options, move |_window, _cx| runtime.clone());
+        cx.spawn(async move |this, cx| match task.await {
+            Ok(handle) => {
+                let any: AnyWindowHandle = handle.into();
+                let _ = this.update(cx, |runtime, cx| {
+                    runtime.finish_open_main_window(any, cx);
+                });
+            }
+            Err(error) => {
+                let _ = this.update(cx, |runtime, cx| {
+                    runtime.genome_editor_error = Some(format!("{error:#}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn finish_open_main_window(
+        &mut self,
+        handle: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.main_window = Some(handle);
+        self.main_window_open = true;
+        self.pending_close_prompt = None;
+        self.close_allow = false;
+        self.should_close_registered_main = None;
+        if let Some((view_state, _editor_id)) = self.pending_reattach_after_main_open.take() {
+            self.apply_reattach_view_state(&view_state);
+            self.ui.genome_editor_detached = false;
+            self.ui.open_overlay(Overlay::GenomeLab);
+            self.detached.genome_editor.opening = false;
+            self.detached.genome_editor.window_id = None;
+            if let Some(editor) = self.detached.genome_editor.handle.take() {
+                let _ = editor.update(cx, |_, window, _| window.remove_window());
+            }
+            self.lab_focus = None;
+            self.sync_ui_session_file();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn main_window_should_close(
+        &mut self,
+        window_id: WindowId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self
+            .main_window
+            .is_some_and(|handle| handle.window_id() == window_id)
+            && (self.detached_genome_editor_active() || self.detached_genome_editor_opening())
+        {
+            // Closing the main window keeps the runtime/draft/bridge alive in
+            // the detached editor (and the process-wide global).
+            if self.ui.overlay == Overlay::GenomeLab {
+                self.ui.close_overlay();
+            }
+            self.sync_ui_session_file();
+            return true;
+        }
+        if self.genome_lab_apply_in_flight() {
+            self.pending_close_prompt = Some(ClosePromptKind::ApplyInFlight);
+            self.close_allow = false;
+            cx.notify();
+            return false;
+        }
+        if self.genome_lab_has_unsaved_changes() && !self.close_allow {
+            self.pending_close_prompt = Some(ClosePromptKind::UnsavedDraft);
+            cx.notify();
+            return false;
+        }
+        self.sync_ui_session_file();
+        true
+    }
+
+    pub(crate) fn on_window_closed_callback(
+        &mut self,
+        window_id: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .main_window
+            .is_some_and(|handle| handle.window_id() == window_id)
+        {
+            self.main_window = None;
+            self.main_window_open = false;
+            self.should_close_registered_main = None;
+            self.pending_close_prompt = None;
+            self.close_allow = false;
+            self.drag = None;
+            self.panel_drag = None;
+            if self.ui.genome_editor_detached && self.ui.overlay == Overlay::GenomeLab {
+                self.ui.close_overlay();
+            }
+            self.sync_ui_session_file();
+            cx.notify();
+            return;
+        }
+        let is_editor = self
+            .detached
+            .genome_editor
+            .window_id
+            .is_some_and(|id| id == window_id);
+        if is_editor {
+            let was_detached = self.ui.genome_editor_detached;
+            let view_state = self.detached.genome_editor.view_state.clone();
+            self.detached.genome_editor.opening = false;
+            self.detached.genome_editor.window_id = None;
+            self.detached.genome_editor.handle = None;
+            self.lab_focus = None;
+            if was_detached && self.main_window_open && self.main_window.is_some() {
+                // User closed the detached window via the OS/close path
+                // without the explicit reattach command: return to overlay.
+                self.apply_reattach_view_state(&view_state);
+                self.ui.genome_editor_detached = false;
+                self.ui.open_overlay(Overlay::GenomeLab);
+            } else {
+                self.ui.genome_editor_detached = false;
+            }
+            self.sync_ui_session_file();
+            cx.notify();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Main-window banners / close prompt
+    // ------------------------------------------------------------------
+
+    pub(crate) fn detached_editor_banner(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.ui.language;
+        let mut banner = div()
+            .id("genome-editor-detached-banner")
+            .absolute()
+            .top(px(56.0))
+            .right(px(16.0))
+            .max_w(scaled_rem(520.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(CYAN))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(CYAN))
+                    .child(tr(lang, "lab.window.detached_banner")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(Self::compact_button(
+                        "lab-window-focus",
+                        tr(lang, "lab.window.focus"),
+                        false,
+                        CYAN,
+                        cx,
+                        |this, _window, cx| this.focus_detached_genome_editor(cx),
+                    ))
+                    .child(Self::compact_button(
+                        "lab-window-reattach",
+                        tr(lang, "lab.window.reattach"),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _window, cx| this.reattach_genome_editor(cx),
+                    )),
+            );
+        if let Some(error) = &self.genome_editor_error {
+            banner = banner.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(format!("⚠ {}: {error}", tr(lang, "lab.window.open_failed"))),
+            );
+        }
+        banner.into_any_element()
+    }
+
+    pub(crate) fn genome_editor_error_banner(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.ui.language;
+        let mut banner = div()
+            .id("genome-editor-error-banner")
+            .absolute()
+            .top(px(56.0))
+            .right(px(16.0))
+            .max_w(scaled_rem(520.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(AMBER))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(AMBER))
+                    .child(tr(lang, "lab.window.open_failed")),
+            );
+        if let Some(error) = &self.genome_editor_error {
+            banner = banner.child(div().text_xs().text_color(rgb(TEXT)).child(error.clone()));
+        }
+        banner = banner.child(Self::compact_button(
+            "lab-window-error-dismiss",
+            tr(lang, "lab.close"),
+            false,
+            CYAN,
+            cx,
+            |this, _window, cx| {
+                this.genome_editor_error = None;
+                cx.notify();
+            },
+        ));
+        banner.into_any_element()
+    }
+
+    pub(crate) fn close_prompt_overlay(
+        &self,
+        prompt: ClosePromptKind,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let lang = self.ui.language;
+        let (title, detail, can_discard) = match prompt {
+            ClosePromptKind::UnsavedDraft => (
+                tr(lang, "lab.close_prompt.title"),
+                tr(lang, "lab.close_prompt.unsaved"),
+                true,
+            ),
+            ClosePromptKind::ApplyInFlight => (
+                tr(lang, "lab.close_prompt.title"),
+                tr(lang, "lab.close_prompt.apply_busy"),
+                false,
+            ),
+        };
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
+        actions = actions.child(Self::compact_button(
+            "close-prompt-cancel",
+            tr(lang, "lab.close_prompt.cancel"),
+            false,
+            CYAN,
+            cx,
+            |this, _window, cx| {
+                this.pending_close_prompt = None;
+                cx.notify();
+            },
+        ));
+        if can_discard {
+            actions = actions.child(Self::compact_button(
+                "close-prompt-discard",
+                tr(lang, "lab.close_prompt.discard"),
+                true,
+                AMBER,
+                cx,
+                |this, window, cx| {
+                    this.pending_close_prompt = None;
+                    this.close_allow = true;
+                    this.sync_ui_session_file();
+                    window.remove_window();
+                    cx.notify();
+                },
+            ));
+        }
+        let card = div()
+            .id("close-prompt-card")
+            .max_w(scaled_rem(520.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(AMBER))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(AMBER))
+                    .child(title),
+            )
+            .child(div().text_xs().text_color(rgb(TEXT)).child(detail))
+            .child(actions);
+        Self::modal_backdrop(cx, card, |this, cx| {
+            this.pending_close_prompt = None;
+            cx.notify();
+        })
+    }
+}

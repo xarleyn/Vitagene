@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bridge = SimBridge::spawn_living_scenario().unwrap_or_else(|error| {
             eprintln!(
@@ -58,8 +58,27 @@ impl VitageneDesktop {
         checkpoints.save_draft.pin = ui.checkpoint_pin;
         let shared = Rc::new(RefCell::new(SharedViewport::new()));
         shared.borrow_mut().color_mode = color_mode;
+        let ui_detached = ui.genome_editor_detached;
+        let weak_closed = cx.weak_entity();
+        let window_closed_subscription = Some(cx.on_window_closed(move |app, window_id| {
+            // Window-close notifications may fire during a nested
+            // `AnyWindowHandle::update` while the runtime entity is already
+            // leased; defer the runtime callback until the outer update ends.
+            let weak = weak_closed.clone();
+            app.defer(move |app| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(app, |runtime, cx| {
+                        runtime.on_window_closed_callback(window_id, cx);
+                    });
+                }
+            });
+        }));
+        let app_quit_subscription = Some(cx.on_app_quit(|runtime, _cx| {
+            runtime.sync_ui_session_file();
+            async {}
+        }));
 
-        Self {
+        let mut view = Self {
             bridge,
             focus_handle,
             shared,
@@ -102,6 +121,22 @@ impl VitageneDesktop {
             ai_activity: AiActivityState::new(),
             genome_lab_apply_pending: None,
             navigation: NavigationState::default(),
-        }
+            restore_detached_on_first_render: ui_detached,
+            detached: DetachedPanels::default(),
+            main_window: None,
+            main_window_open: false,
+            pending_close_prompt: None,
+            close_allow: false,
+            lab_focus: None,
+            genome_lab_scroll_offset: 0.0,
+            genome_lab_selection: None,
+            genome_editor_error: None,
+            window_closed_subscription,
+            app_quit_subscription,
+            pending_reattach_after_main_open: None,
+            should_close_registered_main: None,
+        };
+        view.bind_main_window(window, cx);
+        view
     }
 }

@@ -1,8 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
-    pub(super) fn genome_lab_editor_tab(&self, cx: &mut Context<Self>) -> Div {
+impl DesktopRuntime {
+    pub(crate) fn genome_lab_editor_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let mut body = div()
             .flex()
@@ -24,7 +24,7 @@ impl VitageneDesktop {
                             .text_color(rgb(MUTED))
                             .child(tr(lang, "lab.load_hint")),
                     )
-                    .child(Self::compact_button(
+                    .child(Self::lab_compact_button(
                         "lab-reload",
                         tr(lang, "lab.reload_selected"),
                         true,
@@ -154,7 +154,7 @@ impl VitageneDesktop {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-save",
                 tr(lang, "lab.save_draft"),
                 dirty,
@@ -162,7 +162,7 @@ impl VitageneDesktop {
                 cx,
                 |this, _w, cx| this.genome_lab_save_draft(cx),
             ))
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-validate",
                 tr(lang, "lab.validate"),
                 false,
@@ -170,7 +170,7 @@ impl VitageneDesktop {
                 cx,
                 |this, _w, cx| this.genome_lab_validate_action(cx),
             ))
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-revert",
                 tr(lang, "lab.revert"),
                 false,
@@ -181,7 +181,7 @@ impl VitageneDesktop {
                     cx.notify();
                 },
             ))
-            .child(Self::compact_button(
+            .child(Self::lab_compact_button(
                 "lab-reload",
                 tr(lang, "lab.reload_selected"),
                 false,

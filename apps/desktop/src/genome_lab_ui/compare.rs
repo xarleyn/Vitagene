@@ -1,8 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
-    pub(super) fn genome_lab_compare_tab(&self, cx: &mut Context<Self>) -> Div {
+impl DesktopRuntime {
+    pub(crate) fn genome_lab_compare_tab(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
         let compare = self.genome_lab.compare_state();
         let mut body = div().flex().flex_col().gap_2();
@@ -31,7 +31,7 @@ impl VitageneDesktop {
             } else {
                 compare.right == source
             };
-            Self::compact_button(
+            Self::lab_compact_button(
                 match (side_left, source) {
                     (true, CompareSource::Base) => "lab-cmp-left-base",
                     (true, CompareSource::Parent) => "lab-cmp-left-parent",
@@ -120,7 +120,7 @@ impl VitageneDesktop {
                 .flex_wrap()
                 .items_center()
                 .gap_1()
-                .child(Self::compact_button(
+                .child(Self::lab_compact_button(
                     "lab-cmp-base",
                     tr(lang, "lab.compare_to_base"),
                     false,
@@ -131,7 +131,7 @@ impl VitageneDesktop {
                         cx.notify();
                     },
                 ))
-                .child(Self::compact_button(
+                .child(Self::lab_compact_button(
                     "lab-cmp-parent",
                     tr(lang, "lab.compare_to_parent"),
                     false,
@@ -142,7 +142,7 @@ impl VitageneDesktop {
                         cx.notify();
                     },
                 ))
-                .child(Self::compact_button(
+                .child(Self::lab_compact_button(
                     "lab-cmp-run",
                     tr(lang, "lab.compare_run"),
                     true,

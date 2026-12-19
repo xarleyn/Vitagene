@@ -20,7 +20,7 @@ fn format_energy_q16(value: i32) -> String {
     format!("{value} raw · {:.5} E", value as f32 / 65_536.0)
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Protocol v2.1 queries: GetCellVm + GetTraceV2
     // ----------------------------------------------------------------------

@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ------------------------------------------------------------------
     // Overlay rendering
     // ------------------------------------------------------------------
@@ -20,7 +20,7 @@ impl VitageneDesktop {
                     if active { "▸" } else { "·" },
                     tr(lang, tab.label_key())
                 );
-                Self::compact_button(
+                Self::lab_compact_button(
                     match tab {
                         GenomeLabTab::Editor => "lab-tab-editor",
                         GenomeLabTab::Compare => "lab-tab-compare",
@@ -32,8 +32,7 @@ impl VitageneDesktop {
                     CYAN,
                     cx,
                     move |this, _w, cx| {
-                        this.genome_lab.set_tab(tab);
-                        cx.notify();
+                        this.catalogue_genome_lab_tab(tab, cx);
                     },
                 )
             })
@@ -54,6 +53,14 @@ impl VitageneDesktop {
             .gap_2()
             .p_4()
             .overflow_y_scroll()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let delta = match event.delta {
+                    ScrollDelta::Pixels(delta) => delta.y.as_f32(),
+                    ScrollDelta::Lines(delta) => delta.y * 16.0,
+                };
+                this.genome_lab_scroll_offset = (this.genome_lab_scroll_offset - delta).max(0.0);
+                cx.notify();
+            }))
             .rounded_md()
             .border_2()
             .border_color(rgb(CYAN))
@@ -82,14 +89,28 @@ impl VitageneDesktop {
                                     .child(tr(lang, "lab.subtitle")),
                             ),
                     )
-                    .child(Self::compact_button(
-                        "lab-close",
-                        tr(lang, "lab.close"),
-                        false,
-                        AMBER,
-                        cx,
-                        |this, _w, cx| this.close_overlay(cx),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Self::lab_compact_button(
+                                "lab-popout",
+                                tr(lang, "lab.window.pop_out"),
+                                false,
+                                CYAN,
+                                cx,
+                                |this, _w, cx| this.open_detached_genome_editor(cx),
+                            ))
+                            .child(Self::lab_compact_button(
+                                "lab-close",
+                                tr(lang, "lab.close"),
+                                false,
+                                AMBER,
+                                cx,
+                                |this, _w, cx| this.close_overlay(cx),
+                            )),
+                    ),
             )
             .child(
                 div()
@@ -143,7 +164,7 @@ impl VitageneDesktop {
         let lang = self.ui.language;
         let title = tr(lang, "lab.library.title");
         let mut buttons = div().flex().flex_wrap().gap_1();
-        buttons = buttons.child(Self::compact_button(
+        buttons = buttons.child(Self::lab_compact_button(
             "lab-original",
             tr(lang, "lab.library.my_draft"),
             self.library.active().is_none(),
@@ -180,7 +201,7 @@ impl VitageneDesktop {
             let text = key
                 .map(|key| tr(lang, key))
                 .unwrap_or_else(|| name.to_string());
-            buttons = buttons.child(Self::compact_button(
+            buttons = buttons.child(Self::lab_compact_button(
                 name,
                 format!("G{index} {text}"),
                 self.library.active() == Some(index),

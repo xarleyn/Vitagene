@@ -7,8 +7,14 @@ pub(super) const MAX_LAB_TRACE_ROWS: usize = 24;
 
 pub(super) const MAX_LAB_DIFF_ROWS: usize = 96;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn open_genome_lab(&mut self, cx: &mut Context<Self>) {
+        // v1 shows one Genome Lab surface: if detached, focus that window
+        // instead of opening a second overlay/window.
+        if self.detached_genome_editor_active() {
+            self.focus_detached_genome_editor(cx);
+            return;
+        }
         if self.ui.overlay == Overlay::GenomeLab {
             self.ui.close_overlay();
             cx.notify();
@@ -16,10 +22,11 @@ impl VitageneDesktop {
         }
         self.try_load_selected_genome_into_lab();
         self.ui.open_overlay(Overlay::GenomeLab);
+        self.genome_lab.set_tab(self.ui.genome_editor_tab);
         cx.notify();
     }
 
-    pub(super) fn try_load_selected_genome_into_lab(&mut self) {
+    pub(crate) fn try_load_selected_genome_into_lab(&mut self) {
         if self.genome_lab.base().is_some() {
             return;
         }
@@ -37,6 +44,7 @@ impl VitageneDesktop {
         {
             let _ = self.genome_lab.commit_buffer(revision);
         }
+        self.sync_ui_session_file();
         cx.notify();
     }
 
@@ -359,6 +367,18 @@ impl VitageneDesktop {
         if self.genome_lab.tab() != GenomeLabTab::Editor {
             return;
         }
+        self.genome_lab_text_key(event, GenomeLabTab::Editor);
+        cx.notify();
+    }
+
+    /// Applies one editor text/navigation key to the shared draft buffer when
+    /// the requested surface tab is Editor and no apply dialog is open.
+    /// Shared by the overlay and the detached Genome Editor key handlers.
+    pub(crate) fn genome_lab_text_key(&mut self, event: &KeyDownEvent, tab: GenomeLabTab) {
+        if self.genome_lab.apply_state().open || tab != GenomeLabTab::Editor {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
         match key {
             "enter" => self.genome_lab.text_insert('\n'),
             "backspace" => self.genome_lab.text_backspace(),
@@ -385,6 +405,18 @@ impl VitageneDesktop {
                 }
             }
         }
+    }
+
+    /// Switches the active Genome Lab tab from either surface and persists it
+    /// to the shared UI session.
+    pub(crate) fn catalogue_genome_lab_tab(&mut self, tab: GenomeLabTab, cx: &mut Context<Self>) {
+        self.genome_lab.set_tab(tab);
+        self.ui.genome_editor_tab = tab;
+        if self.ui.genome_editor_detached {
+            self.detached.genome_editor.active_tab = tab;
+            self.detached.genome_editor.view_state.tab = tab;
+        }
+        self.sync_ui_session_file();
         cx.notify();
     }
 }

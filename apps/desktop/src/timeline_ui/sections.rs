@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(super) fn timeline_analytics_section(&self, lang: Language, cx: &mut Context<Self>) -> Div {
         let state = &self.timeline;
         let mut body = div().flex().flex_col().gap_2();

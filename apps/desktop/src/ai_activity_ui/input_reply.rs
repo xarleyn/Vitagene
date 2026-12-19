@@ -9,7 +9,7 @@ fn ai_unexpected_v2(lang: Language) -> V2BridgeError {
     })
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn ai_activity_on_reply(&mut self, reply: V2Reply, _now: Instant) {
         let Some(pending) = self.ai_activity.take_pending(reply.request_id) else {
             return;

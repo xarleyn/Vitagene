@@ -93,7 +93,7 @@ impl EcologyOverlay {
     }
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(super) fn ecology_panel(&self, cx: &mut Context<Self>) -> Div {
         let shared = self.shared.borrow();
         let overlay = &shared.ecology;

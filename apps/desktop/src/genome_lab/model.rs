@@ -47,6 +47,10 @@ impl GenomeLabTab {
             GenomeLabTab::Apply => "lab.tab.apply",
         }
     }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.id() == id)
+    }
 }
 
 /// Errors of local draft editing operations.

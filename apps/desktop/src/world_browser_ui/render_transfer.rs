@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ------------------------------------------------------------------
     // Transfer tab (staged VGS preview, apply unavailable)
     // ------------------------------------------------------------------

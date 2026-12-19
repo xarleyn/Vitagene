@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Panel resize handles (drag + keyboard alternatives)
     // ----------------------------------------------------------------------

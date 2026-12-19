@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn refresh_selected_genome_slot(&mut self) {
         let slot = self.cell_details.as_ref().and_then(|cache| {
             let frame = self.frames.current_frame.as_ref()?;

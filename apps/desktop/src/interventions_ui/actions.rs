@@ -9,7 +9,7 @@ pub(super) fn unexpected_v2(lang: Language, what: &str) -> V2BridgeError {
     })
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn open_interventions(&mut self, cx: &mut Context<Self>) {
         if self.ui.overlay == Overlay::Interventions {
             self.ui.close_overlay();

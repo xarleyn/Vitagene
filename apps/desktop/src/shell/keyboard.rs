@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Keyboard handlers (root focus only; skips text inputs by focus guard)
     // ----------------------------------------------------------------------
@@ -56,6 +56,11 @@ impl VitageneDesktop {
             }
             if modifiers.shift && lower == "g" {
                 self.open_genome_lab(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "e" {
+                self.open_detached_genome_editor(cx);
                 cx.stop_propagation();
                 return;
             }

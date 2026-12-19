@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn open_help(&mut self, cx: &mut Context<Self>) {
         self.ui.help.clear();
         self.ui.open_overlay(Overlay::Help);

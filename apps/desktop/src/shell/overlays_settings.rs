@@ -11,7 +11,7 @@ fn a11y_pattern_key(pattern: &str) -> &'static str {
     }
 }
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     pub(crate) fn settings_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.ui.language;
         let language_buttons = Language::ALL

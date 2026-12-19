@@ -1,6 +1,6 @@
 use super::*;
 
-impl VitageneDesktop {
+impl DesktopRuntime {
     /// Builds the desktop view over an already-spawned bridge without sending
     /// an initial Play command. Test seam for deterministic GPUI window tests.
     pub(crate) fn from_bridge(

@@ -1469,4 +1469,37 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("palette.shortcut.timeline_down", "Timeline focus · Down"),
     ("palette.shortcut.timeline_up", "Timeline focus · Up"),
     ("ai.error.invalid_actor", "invalid selected actor id"),
+    (
+        "palette.action.open_genome_editor_window",
+        "Open Genome Editor in a separate window",
+    ),
+    ("lab.window.pop_out", "POP OUT"),
+    (
+        "lab.window.subtitle",
+        "DETACHED GENOME EDITOR · SHARED DRAFT SESSION",
+    ),
+    ("lab.window.reattach", "ATTACH TO MAIN WINDOW"),
+    ("lab.window.close", "CLOSE"),
+    (
+        "lab.window.main_closed",
+        "Main window closed · session active",
+    ),
+    ("lab.window.reopen_main", "REOPEN MAIN WINDOW"),
+    (
+        "lab.window.detached_banner",
+        "Genome Editor is open in a separate window",
+    ),
+    ("lab.window.focus", "FOCUS EDITOR WINDOW"),
+    ("lab.window.open_failed", "Could not open editor window"),
+    ("lab.close_prompt.title", "Close window?"),
+    (
+        "lab.close_prompt.unsaved",
+        "The Genome Lab draft has unsaved changes. Closing loses them.",
+    ),
+    (
+        "lab.close_prompt.apply_busy",
+        "A safe-apply request is in flight. Wait for the host reply before closing.",
+    ),
+    ("lab.close_prompt.cancel", "CANCEL"),
+    ("lab.close_prompt.discard", "DISCARD AND CLOSE"),
 ];

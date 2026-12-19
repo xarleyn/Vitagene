@@ -1,29 +1,21 @@
 #[allow(unused_imports)]
 use crate::*;
 
-impl Render for VitageneDesktop {
+impl Render for DesktopRuntime {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.bind_main_window(window, cx);
+        self.publish_runtime_global(cx);
+        self.maybe_restore_detached_editor(cx);
         let _ = self.apply_pending_fit();
         if self.pending_fit.is_some() {
             self.poll_requested = true;
         }
         // Keep a GPU animation frame loop only while the bridge is active or a
         // one-shot poll (initial frame / command result) was requested. Paused
-        // windows schedule no frames and repaint only on input.
-        let status = self.bridge.status();
-        let should_schedule = status.state == SimState::Running
-            || status.state == SimState::Stepping
-            || status.pending_any()
-            || self.pending_cell_query_retry.is_some()
-            || self.has_pending_debug_work()
-            || self.checkpoints_has_pending_work()
-            || self.timeline_has_pending_work()
-            || self.world_browser_has_pending_work()
-            || self.ai_activity_has_pending_work()
-            || self.v2_has_pending_work()
-            || self.gap_banner.is_some()
-            || self.navigation.notice.is_some()
-            || self.poll_requested;
+        // windows schedule no frames and repaint only on input. When the
+        // detached editor exists it owns the single pump loop and notifies the
+        // shared runtime, which invalidates the main window as an observer.
+        let should_schedule = !self.detached_genome_editor_active() && self.should_schedule_frame();
         if should_schedule && !self.frame_scheduled {
             self.frame_scheduled = true;
             cx.on_next_frame(window, |this, _window, cx| {
@@ -87,6 +79,14 @@ impl Render for VitageneDesktop {
             .child(self.status_bar(&hud));
         if let Some(overlay) = overlay {
             root = root.child(overlay);
+        }
+        if self.detached_genome_editor_active() {
+            root = root.child(self.detached_editor_banner(cx));
+        } else if self.genome_editor_error.is_some() {
+            root = root.child(self.genome_editor_error_banner(cx));
+        }
+        if let Some(prompt) = self.pending_close_prompt {
+            root = root.child(self.close_prompt_overlay(prompt, cx));
         }
         root
     }
