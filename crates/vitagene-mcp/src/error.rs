@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 use vitagene_protocol::SnapshotRefV1;
 use vitagene_protocol::sim::{SimErrorCode, SimErrorV1};
+use vitagene_protocol::sim_v2::{SimV2ErrorCode, SimV2ErrorV1};
 
 use crate::formats::snapshot_json;
 use crate::limits::{CLASS_UNTRUSTED_WORLD, UNTRUSTED_NOTICE};
@@ -16,11 +17,29 @@ pub enum ErrorCode {
     NotFound,
     Timeout,
     ResponseTooLarge,
+    QuotaExceeded,
+    PolicyDenied,
+    Busy,
     Gateway,
     Internal,
 }
 
 impl ErrorCode {
+    /// All stable adapter error codes in deterministic documentation order.
+    pub const ALL: &'static [Self] = &[
+        Self::InvalidArgument,
+        Self::Unavailable,
+        Self::StaleSnapshot,
+        Self::NotFound,
+        Self::Timeout,
+        Self::ResponseTooLarge,
+        Self::QuotaExceeded,
+        Self::PolicyDenied,
+        Self::Busy,
+        Self::Gateway,
+        Self::Internal,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidArgument => "InvalidArgument",
@@ -29,6 +48,9 @@ impl ErrorCode {
             Self::NotFound => "NotFound",
             Self::Timeout => "Timeout",
             Self::ResponseTooLarge => "ResponseTooLarge",
+            Self::QuotaExceeded => "QuotaExceeded",
+            Self::PolicyDenied => "PolicyDenied",
+            Self::Busy => "Busy",
             Self::Gateway => "Gateway",
             Self::Internal => "Internal",
         }
@@ -45,6 +67,7 @@ pub struct AdapterError {
     pub hint: Option<String>,
     pub snapshot: Option<Box<SnapshotRefV1>>,
     pub gateway: Option<Box<SimErrorV1>>,
+    pub gateway_v2: Option<Box<SimV2ErrorV1>>,
     pub extra: Option<Box<Value>>,
 }
 
@@ -57,6 +80,7 @@ impl AdapterError {
             hint: None,
             snapshot: None,
             gateway: None,
+            gateway_v2: None,
             extra: None,
         }
     }
@@ -85,6 +109,18 @@ impl AdapterError {
         Self::new(ErrorCode::StaleSnapshot, message, true)
     }
 
+    pub fn quota_exceeded(message: impl Into<String>, retryable: bool) -> Self {
+        Self::new(ErrorCode::QuotaExceeded, message, retryable)
+    }
+
+    pub fn policy_denied(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PolicyDenied, message, false)
+    }
+
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Busy, message, true)
+    }
+
     pub fn unavailable(
         message: impl Into<String>,
         view: &str,
@@ -102,25 +138,55 @@ impl AdapterError {
         error
     }
 
-    /// Maps a typed `SimErrorV1` gateway error to a stable adapter error.
-    pub fn from_sim_error(error: SimErrorV1) -> Self {
-        let code = match error.code {
+    fn map_core_sim_code(code: SimErrorCode) -> ErrorCode {
+        match code {
             SimErrorCode::StaleSnapshot
             | SimErrorCode::StaleEpoch
             | SimErrorCode::RevisionConflict => ErrorCode::StaleSnapshot,
             SimErrorCode::NotFound => ErrorCode::NotFound,
+            SimErrorCode::InvalidArgument | SimErrorCode::InvalidPayload => {
+                ErrorCode::InvalidArgument
+            }
+            SimErrorCode::Busy => ErrorCode::Busy,
+            SimErrorCode::QuotaExceeded => ErrorCode::QuotaExceeded,
             _ => ErrorCode::Gateway,
-        };
+        }
+    }
+
+    fn stale_snapshot_hint(&mut self) {
+        if self.code == ErrorCode::StaleSnapshot {
+            self.hint = Some(
+                "Re-read the current snapshot (tick/revision), discard stale cursors and retry the read-only query."
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// Maps a typed `SimErrorV1` gateway error to a stable adapter error.
+    pub fn from_sim_error(error: SimErrorV1) -> Self {
+        let code = Self::map_core_sim_code(error.code);
         let detail = error.detail.clone();
         let retryable = error.retryable;
         let mut mapped = Self::new(code, detail, retryable);
         mapped.gateway = Some(Box::new(error));
-        if mapped.code == ErrorCode::StaleSnapshot {
-            mapped.hint = Some(
-                "Re-read the current snapshot (tick/revision) and retry the read-only query."
-                    .to_owned(),
-            );
-        }
+        mapped.stale_snapshot_hint();
+        mapped
+    }
+
+    /// Maps a typed v2.1 `SimV2ErrorV1` query error to a stable adapter error.
+    pub fn from_sim_v2_error(error: SimV2ErrorV1) -> Self {
+        let code = match error.code {
+            SimV2ErrorCode::Core(core) => Self::map_core_sim_code(core),
+            SimV2ErrorCode::Extension(extension) => {
+                let _ = extension;
+                ErrorCode::Gateway
+            }
+        };
+        let detail = error.detail.clone();
+        let retryable = error.retryable;
+        let mut mapped = Self::new(code, detail, retryable);
+        mapped.gateway_v2 = Some(Box::new(error));
+        mapped.stale_snapshot_hint();
         mapped
     }
 
@@ -183,6 +249,22 @@ impl AdapterError {
                 json!({
                     "code": gateway.code.name(),
                     "code_id": gateway.code.as_u16(),
+                    "retryable": gateway.retryable,
+                    "detail": gateway.detail,
+                }),
+            );
+        }
+        if let Some(gateway) = &self.gateway_v2 {
+            let (space, code_id) = match gateway.code {
+                SimV2ErrorCode::Core(code) => ("core", code.as_u16()),
+                SimV2ErrorCode::Extension(code) => ("extension", code.as_u16()),
+            };
+            error.insert(
+                "gateway".to_owned(),
+                json!({
+                    "code_space": space,
+                    "code": gateway.code.to_string(),
+                    "code_id": code_id,
                     "retryable": gateway.retryable,
                     "detail": gateway.detail,
                 }),

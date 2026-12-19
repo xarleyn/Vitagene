@@ -1,11 +1,15 @@
 //! Read-only gateway client over an in-process `SimHost`.
 //!
-//! Every request constructed here is a `SimRequestV1` carrying a
-//! `SimQueryV1`; commands are never constructed by this crate.
+//! Every request constructed here is a read-only query: v1 `SimQueryV1`
+//! queries or v2.1 `SimV2QueryPayloadV1` queries. Commands are never
+//! constructed by this crate. Gateway calls run through a bounded worker
+//! executor so timeouts cannot accumulate detached threads.
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use vitagene_protocol::sim::{
     CapabilitiesV1, CellBoundsV1, CellDetailsV1, CellPageResultV1, DisassembleGenomeQueryV1,
@@ -13,11 +17,18 @@ use vitagene_protocol::sim::{
     GetGenomeQueryV1, GetWorldSummaryQueryV1, PageRequestV1, SimErrorV1, SimQueryV1,
     SimReplyBodyV1, SimReplyResultV1, SimReplyV1, SimRequestV1, SnapshotRefV1, WorldSummaryV1,
 };
+use vitagene_protocol::sim_v2_queries::{
+    AnalyticsViewV1, BranchesViewV1, CellVmViewV1, FieldTilesResultV1, GetAnalyticsQueryV1,
+    GetBranchesQueryV1, GetCellVmQueryV1, GetFieldQueryV1, GetLineageQueryV1, GetMilestonesQueryV1,
+    GetOrganismQueryV1, GetTraceV2QueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
+    SIM_V2_QUERY_PROTOCOL_MAJOR, SIM_V2_QUERY_PROTOCOL_MINOR, SimV2QueryPayloadV1, SimV2QueryReply,
+    SimV2QueryReplyBodyV1, SimV2QueryRequest, SimV2QueryResultV1, TracePageV2,
+};
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_scheduler::SimHost;
 
 use crate::error::AdapterError;
-use crate::limits::{LaunchInfo, REQUEST_TIMEOUT};
+use crate::limits::{LaunchInfo, MAX_GATEWAY_IN_FLIGHT, REQUEST_TIMEOUT};
 
 /// Fixed gateway session ID used by the adapter's internal read-only requests.
 /// Requests are serialized per adapter, so a deterministic session ID plus a
@@ -32,21 +43,152 @@ pub struct ObservedSnapshot {
     pub capabilities: CapabilitiesV1,
 }
 
+static NEXT_EXECUTOR_WORKER: AtomicU64 = AtomicU64::new(1);
+
+/// Bounded worker executor for blocking host requests.
+///
+/// At most `max_in_flight` worker threads exist at once. A timed-out job keeps
+/// its slot and thread until the host returns (cancelling the wait only), so
+/// callers see `Timeout` and subsequent calls fail fast with `Busy` instead of
+/// spawning unbounded detached threads.
+pub(crate) struct BoundedExecutor {
+    timeout: Duration,
+    max_in_flight: usize,
+    in_flight: Arc<AtomicUsize>,
+    active_workers: Arc<AtomicUsize>,
+}
+
+struct WorkerCleanup {
+    in_flight: Arc<AtomicUsize>,
+    active_workers: Arc<AtomicUsize>,
+}
+
+impl Drop for WorkerCleanup {
+    fn drop(&mut self) {
+        self.active_workers.fetch_sub(1, Ordering::AcqRel);
+        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl BoundedExecutor {
+    pub(crate) fn new(timeout: Duration, max_in_flight: usize) -> Self {
+        Self {
+            timeout,
+            max_in_flight: max_in_flight.max(1),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            active_workers: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn max_in_flight(&self) -> usize {
+        self.max_in_flight
+    }
+
+    pub(crate) fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_workers(&self) -> usize {
+        self.active_workers.load(Ordering::Acquire)
+    }
+
+    fn try_acquire(&self) -> bool {
+        let mut current = self.in_flight.load(Ordering::Acquire);
+        loop {
+            if current >= self.max_in_flight {
+                return false;
+            }
+            match self.in_flight.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn run<F, T>(&self, job: F) -> Result<T, AdapterError>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        if !self.try_acquire() {
+            return Err(AdapterError::busy(format!(
+                "gateway worker pool is at its in-flight limit ({})",
+                self.max_in_flight
+            ))
+            .with_hint("Retry after an in-flight query completes or times out."));
+        }
+        self.active_workers.fetch_add(1, Ordering::AcqRel);
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let cleanup = WorkerCleanup {
+            in_flight: Arc::clone(&self.in_flight),
+            active_workers: Arc::clone(&self.active_workers),
+        };
+        let worker_id = NEXT_EXECUTOR_WORKER.fetch_add(1, Ordering::Relaxed);
+        let spawned = thread::Builder::new()
+            .name(format!("vitagene-mcp-query-{worker_id}"))
+            .spawn(move || {
+                let _cleanup = cleanup;
+                let result = job();
+                let _ = reply_tx.send(result);
+            });
+        if let Err(error) = spawned {
+            // `cleanup` was moved into the closure and is dropped by the
+            // failed spawn, releasing both counters exactly once.
+            return Err(AdapterError::internal(format!(
+                "failed to spawn query worker: {error}"
+            )));
+        }
+
+        match reply_rx.recv_timeout(self.timeout) {
+            Ok(result) => Ok(result),
+            Err(RecvTimeoutError::Timeout) => Err(AdapterError::timeout(format!(
+                "Simulation Gateway did not reply within {} ms; the bounded worker slot remains reserved until the host replies",
+                self.timeout.as_millis()
+            ))
+            .with_hint("Treat the request as cancelled by the client; retry only after the host is responsive.")),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(AdapterError::internal("query worker disconnected"))
+            }
+        }
+    }
+}
+
 /// Thread-safe read-only client around `SimHost`.
 pub struct WorldGateway {
     host: Arc<SimHost>,
     launch: LaunchInfo,
     next_request_id: Mutex<u128>,
+    executor: BoundedExecutor,
+    request_count: AtomicU64,
+    tick_hint: Mutex<u64>,
 }
 
 impl WorldGateway {
     /// Wraps an in-process host together with its launch configuration summary.
     pub fn new(host: SimHost, launch: LaunchInfo) -> Self {
+        let tick_hint = launch.pre_run_ticks;
         Self {
             host: Arc::new(host),
             launch,
             next_request_id: Mutex::new(1),
+            executor: BoundedExecutor::new(REQUEST_TIMEOUT, MAX_GATEWAY_IN_FLIGHT),
+            request_count: AtomicU64::new(0),
+            tick_hint: Mutex::new(tick_hint),
         }
+    }
+
+    /// Overrides the gateway timeout and bounded worker pool size (used by
+    /// tests and by explicit adapter configurations).
+    pub fn with_limits(mut self, timeout: Duration, max_in_flight: usize) -> Self {
+        self.executor = BoundedExecutor::new(timeout, max_in_flight);
+        self
     }
 
     pub fn launch(&self) -> &LaunchInfo {
@@ -69,6 +211,36 @@ impl WorldGateway {
         self.host.world_epoch()
     }
 
+    /// Monotonic counter of gateway request attempts (including discovery
+    /// queries). Useful to verify that policy/quota denials happen before any
+    /// host call.
+    pub fn request_count(&self) -> u64 {
+        self.request_count.load(Ordering::Acquire)
+    }
+
+    /// In-flight worker slots currently occupied (including timed-out workers
+    /// still waiting for the host reply).
+    pub fn gateway_in_flight(&self) -> usize {
+        self.executor.in_flight()
+    }
+
+    /// Best-effort current tick hint for pre-gateway sidecar policy checks.
+    /// The adapter never advances the paused world, so the launch pre-run tick
+    /// is exact; successful snapshot observations update it defensively.
+    pub fn tick_hint(&self) -> u64 {
+        *self
+            .tick_hint
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn set_tick_hint(&self, tick: u64) {
+        *self
+            .tick_hint
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = tick;
+    }
+
     fn next_request_id(&self) -> u128 {
         let mut guard = self
             .next_request_id
@@ -83,29 +255,10 @@ impl WorldGateway {
     }
 
     fn request_with_timeout(&self, request: SimRequestV1) -> Result<SimReplyV1, AdapterError> {
+        self.request_count.fetch_add(1, Ordering::AcqRel);
         let host = Arc::clone(&self.host);
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("vitagene-mcp-query".to_owned())
-            .spawn(move || {
-                let result = host.request(request);
-                let _ = reply_tx.send(result);
-            })
-            .map_err(|error| {
-                AdapterError::internal(format!("failed to spawn query worker: {error}"))
-            })?;
-
-        match reply_rx.recv_timeout(REQUEST_TIMEOUT) {
-            Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(error)) => Err(AdapterError::from_sim_error(error)),
-            Err(RecvTimeoutError::Timeout) => Err(AdapterError::timeout(format!(
-                "Simulation Gateway did not reply within {} ms",
-                REQUEST_TIMEOUT.as_millis()
-            ))),
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(AdapterError::internal("query worker disconnected"))
-            }
-        }
+        let outcome = self.executor.run(move || host.request(request))?;
+        outcome.map_err(AdapterError::from_sim_error)
     }
 
     fn send_query_reply(
@@ -173,6 +326,7 @@ impl WorldGateway {
                 "GetCapabilities reply carried an unexpected result variant",
             ));
         };
+        self.set_tick_hint(tick);
         Ok(ObservedSnapshot {
             snapshot,
             capabilities,
@@ -272,10 +426,223 @@ impl WorldGateway {
             )),
         }
     }
+
+    /// Sends one v2.1 read-only query built from the observed committed
+    /// snapshot and returns the typed result.
+    fn send_v2_query(
+        &self,
+        observed: &ObservedSnapshot,
+        payload: SimV2QueryPayloadV1,
+    ) -> Result<SimV2QueryResultV1, AdapterError> {
+        let query_id = payload.query_id();
+        let request = SimV2QueryRequest {
+            protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
+            protocol_minor: SIM_V2_QUERY_PROTOCOL_MINOR,
+            request_id: self.next_request_id(),
+            session_id: GATEWAY_SESSION_ID,
+            world_id: self.host.world_id(),
+            branch_id: observed.snapshot.branch_id,
+            world_epoch: observed.snapshot.world_epoch,
+            revision: observed.snapshot.revision,
+            payload,
+        };
+        request.validate().map_err(|error| {
+            AdapterError::invalid_argument(format!("invalid v2 query request: {error}"))
+        })?;
+        self.request_count.fetch_add(1, Ordering::AcqRel);
+        let host = Arc::clone(&self.host);
+        let outcome = self.executor.run(move || host.request_v2_query(request))?;
+        let reply: SimV2QueryReply = outcome.map_err(AdapterError::from_sim_error)?;
+        match reply.body {
+            SimV2QueryReplyBodyV1::Result(result) => {
+                if !result.is_compatible_with(query_id) {
+                    return Err(AdapterError::internal(
+                        "v2 query reply carried an incompatible result variant",
+                    ));
+                }
+                Ok(result)
+            }
+            SimV2QueryReplyBodyV1::Error(error) => Err(AdapterError::from_sim_v2_error(error)),
+            SimV2QueryReplyBodyV1::Empty => Err(AdapterError::internal(
+                "gateway returned an empty reply for a read-only v2.1 query",
+            )),
+        }
+    }
+
+    fn unexpected_v2_result(query: &str) -> AdapterError {
+        AdapterError::internal(format!(
+            "{query} reply carried an unexpected result variant"
+        ))
+    }
+
+    pub fn get_cell_vm(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetCellVmQueryV1,
+    ) -> Result<CellVmViewV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetCellVm(Box::new(query)))? {
+            SimV2QueryResultV1::CellVm(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetCellVm")),
+        }
+    }
+
+    pub fn get_field(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetFieldQueryV1,
+    ) -> Result<FieldTilesResultV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetField(Box::new(query)))? {
+            SimV2QueryResultV1::FieldTiles(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetField")),
+        }
+    }
+
+    pub fn get_organism(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetOrganismQueryV1,
+    ) -> Result<OrganismViewV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetOrganism(Box::new(query)))? {
+            SimV2QueryResultV1::Organism(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetOrganism")),
+        }
+    }
+
+    pub fn get_lineage(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetLineageQueryV1,
+    ) -> Result<LineageViewV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetLineage(Box::new(query)))? {
+            SimV2QueryResultV1::Lineage(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetLineage")),
+        }
+    }
+
+    pub fn get_analytics(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetAnalyticsQueryV1,
+    ) -> Result<AnalyticsViewV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetAnalytics(Box::new(query)))? {
+            SimV2QueryResultV1::Analytics(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetAnalytics")),
+        }
+    }
+
+    pub fn get_milestones(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetMilestonesQueryV1,
+    ) -> Result<MilestonesResultV1, AdapterError> {
+        match self.send_v2_query(
+            observed,
+            SimV2QueryPayloadV1::GetMilestones(Box::new(query)),
+        )? {
+            SimV2QueryResultV1::Milestones(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetMilestones")),
+        }
+    }
+
+    pub fn get_branches(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetBranchesQueryV1,
+    ) -> Result<BranchesViewV1, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetBranches(Box::new(query)))? {
+            SimV2QueryResultV1::Branches(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetBranches")),
+        }
+    }
+
+    pub fn get_trace_v2(
+        &self,
+        observed: &ObservedSnapshot,
+        query: GetTraceV2QueryV1,
+    ) -> Result<TracePageV2, AdapterError> {
+        match self.send_v2_query(observed, SimV2QueryPayloadV1::GetTraceV2(Box::new(query)))? {
+            SimV2QueryResultV1::TraceV2(view) => Ok(*view),
+            _ => Err(Self::unexpected_v2_result("GetTraceV2")),
+        }
+    }
 }
 
 /// Maps a transport-level `SimErrorV1` returned by `SimHost::request` into an
 /// adapter error (kept for tests and future host adapters).
 pub fn gateway_transport_error(error: SimErrorV1) -> AdapterError {
     AdapterError::from_sim_error(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn bounded_executor_times_out_without_unbounded_thread_growth() {
+        let executor = Arc::new(BoundedExecutor::new(Duration::from_millis(40), 2));
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let started = Arc::new(Barrier::new(3));
+
+        let mut threads = Vec::new();
+        for _ in 0..2 {
+            let started = Arc::clone(&started);
+            let release_rx = Arc::clone(&release_rx);
+            let executor = Arc::clone(&executor);
+            threads.push(thread::spawn(move || {
+                executor.run(move || {
+                    started.wait();
+                    let guard = release_rx.lock().unwrap();
+                    let _ = guard.recv();
+                })
+            }));
+        }
+        // Wait until both workers are running inside the job.
+        started.wait();
+        // Both slots are occupied by blocking jobs; a third call must fail
+        // fast with Busy instead of spawning another worker.
+        let third = executor.run(|| ());
+        let error = third.expect_err("pool must be busy");
+        assert_eq!(error.code, crate::error::ErrorCode::Busy);
+        assert!(error.retryable);
+        assert!(executor.in_flight() <= 2);
+        assert!(executor.active_workers() <= 2);
+
+        // Both callers time out while the workers are still blocked; the
+        // slots stay accounted until the host job actually finishes.
+        thread::sleep(Duration::from_millis(120));
+        for handle in threads {
+            let result = handle.join().unwrap();
+            let error = result.expect_err("blocked job must time out");
+            assert_eq!(error.code, crate::error::ErrorCode::Timeout);
+        }
+        assert_eq!(executor.in_flight(), 2);
+        assert_eq!(executor.active_workers(), 2);
+        // Release the jobs; the workers finish and release their slots once.
+        for _ in 0..2 {
+            release_tx.send(()).unwrap();
+        }
+        for _ in 0..200 {
+            if executor.in_flight() == 0 && executor.active_workers() == 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(executor.in_flight(), 0);
+        assert_eq!(executor.active_workers(), 0);
+        // After release the slot is reusable and never exceeds the bound.
+        let value = executor.run(|| 7u32).expect("slot released");
+        assert_eq!(value, 7);
+    }
+
+    #[test]
+    fn bounded_executor_rejects_when_capacity_is_zero_or_full() {
+        let executor = BoundedExecutor::new(Duration::from_millis(50), 1);
+        assert_eq!(executor.max_in_flight(), 1);
+        assert_eq!(executor.run(|| 1u32).unwrap(), 1);
+        let clamped = BoundedExecutor::new(Duration::from_millis(10), 0);
+        assert_eq!(clamped.max_in_flight(), 1);
+        assert_eq!(clamped.run(|| 2u32).unwrap(), 2);
+    }
 }

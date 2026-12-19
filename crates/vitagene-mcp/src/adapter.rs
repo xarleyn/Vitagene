@@ -5,9 +5,10 @@ use rmcp::model::{CallToolResult, JsonObject};
 use serde_json::{Map, Value, json};
 use vitagene_genome_lab::validate_bytes;
 use vitagene_protocol::Digest;
-use vitagene_protocol::sim::{GenomeRefV1, SnapshotRefV1};
+use vitagene_protocol::sim::{GenomeRefV1, SnapshotRefV1, SubscriptionId};
 use vitagene_protocol::sim_v2_queries::{
-    FieldTileRangeV1, GetAnalyticsQueryV1, GetFieldQueryV1, GetLineageQueryV1, GetMilestonesQueryV1,
+    FieldTileRangeV1, GetAnalyticsQueryV1, GetBranchesQueryV1, GetCellVmQueryV1, GetFieldQueryV1,
+    GetLineageQueryV1, GetMilestonesQueryV1, GetOrganismQueryV1, GetTraceV2QueryV1,
 };
 
 use crate::args::{
@@ -20,43 +21,67 @@ use crate::formats::{
     capabilities_json, cell_details_json, cell_page_json, disassembly_instruction_json,
     genome_ref_json, snapshot_json, world_summary_json,
 };
+use crate::governance::{Governance, GovernanceConfig};
 use crate::host::WorldGateway;
 use crate::limits::{
-    CLASS_UNTRUSTED_WORLD, DEFAULT_DISASM_LIMIT, DEFAULT_PAGE_LIMIT, MAX_DISASM_LIMIT,
-    MAX_EMBEDDED_ASM_BYTES, MAX_PAGE_LIMIT, MAX_RESPONSE_BYTES, MAX_VALIDATION_ISSUES,
-    UNTRUSTED_NOTICE,
+    CLASS_UNTRUSTED_WORLD, DEFAULT_DISASM_LIMIT, DEFAULT_FIELD_PAGE_LIMIT, DEFAULT_PAGE_LIMIT,
+    MAX_DISASM_LIMIT, MAX_EMBEDDED_ASM_BYTES, MAX_FIELD_PAGE_LIMIT, MAX_PAGE_LIMIT,
+    MAX_RESPONSE_BYTES, MAX_VALIDATION_ISSUES, UNTRUSTED_NOTICE,
 };
 use crate::resources;
 use crate::tools::{self, TOOL_NAMES};
+use crate::v2_formats::{
+    analytics_json, branches_json, cell_vm_json, field_tiles_json, lineage_json, milestones_json,
+    organism_json,
+};
 
 const RMCP_SDK_VERSION: &str = "3.16.0";
 pub(crate) const STATE_HASH_UNAVAILABLE_REASON: &str =
     "Simulation Gateway v1 GetCapabilities/GetWorldSummary DTOs do not expose state_hash.";
-const V2_QUERY_DEPENDENCY: &str =
-    "vitagene-scheduler SimHost execution of Simulation Gateway v2.1 read-only queries";
 const V2_QUERY_DOCS: &str = "docs/protocol/sim-protocol-v2-queries.md#10";
-const CONFIG_SOURCE_NOTE: &str = "Adapter launch configuration captured at startup (deterministic default with optional --seed/--ticks); Simulation Gateway v1 GetWorldSummary has no ruleset/seed DTO fields.";
+const TRACE_V2_DEPENDENCY: &str = "an existing read-only trace subscription bound to the committed snapshot (SubscribeTrace is a mutating session command and is excluded)";
+const CONFIG_SOURCE_NOTE: &str = "Adapter launch configuration captured at startup (deterministic default with optional --seed/--ticks); Simulation Gateway v1 GetWorldSummary has no ruleset/seed DTO fields and v2.1 GetBranches provides host world metadata.";
 
 /// Read-only adapter over one in-process `WorldGateway`.
 pub struct Adapter {
     gateway: WorldGateway,
     mcp_protocol_versions: Vec<String>,
+    governance: Governance,
 }
 
 impl Adapter {
     pub fn new(gateway: WorldGateway) -> Self {
+        Self::with_config(gateway, GovernanceConfig::default())
+            .expect("default governance configuration is valid")
+    }
+
+    /// Builds an adapter with explicit opt-in governance configuration
+    /// (principal/session binding, rate/in-flight limits and optional sidecar
+    /// policy/quota enforcement).
+    pub fn with_config(gateway: WorldGateway, config: GovernanceConfig) -> Result<Self, String> {
+        let governance = Governance::new(config)?;
         let mcp_protocol_versions = rmcp::model::ProtocolVersion::KNOWN_VERSIONS
             .iter()
             .map(|version| version.as_str().to_owned())
             .collect();
-        Self {
+        Ok(Self {
             gateway,
             mcp_protocol_versions,
-        }
+            governance,
+        })
     }
 
     pub fn gateway(&self) -> &WorldGateway {
         &self.gateway
+    }
+
+    pub fn governance_config(&self) -> &GovernanceConfig {
+        self.governance.config()
+    }
+
+    /// Honest local governance status (no paths/secrets/online claims).
+    pub fn governance_status_json(&self) -> Value {
+        self.governance.status_json(&self.gateway)
     }
 
     /// Handles `tools/call`. Unknown tools are JSON-RPC invalid params; all
@@ -89,7 +114,9 @@ impl Adapter {
                             "serialized tool response is {} bytes, exceeding limit {MAX_RESPONSE_BYTES}",
                             bytes.len()
                         ))
-                        .with_hint("Reduce `limit`, narrow bounds, or use disassemble_genome pagination."),
+                        .with_hint(
+                            "Reduce `limit`/`max_samples`, narrow bounds or field chunk ranges, or paginate with `cursor`.",
+                        ),
                     )
                 } else {
                     CallToolResult::structured(value)
@@ -110,9 +137,18 @@ impl Adapter {
         CallToolResult::structured_error(error.to_json(Some(&world_id)))
     }
 
-    /// Dispatches a known read-only tool and returns its success envelope or a
-    /// domain error. Used by tools and resources alike.
+    /// Dispatches a known read-only tool behind pre-gateway governance. Used
+    /// by tools and resources alike.
     pub(crate) fn invoke_tool(
+        &self,
+        name: &str,
+        arguments: Option<&JsonObject>,
+    ) -> Result<Value, AdapterError> {
+        self.governance
+            .run(&self.gateway, name, || self.dispatch_tool(name, arguments))
+    }
+
+    fn dispatch_tool(
         &self,
         name: &str,
         arguments: Option<&JsonObject>,
@@ -124,10 +160,14 @@ impl Adapter {
             "get_cells" => self.tool_get_cells(arguments),
             "get_genome" => self.tool_get_genome(arguments),
             "disassemble_genome" => self.tool_disassemble_genome(arguments),
-            "get_analytics" => self.tool_get_analytics(arguments),
-            "get_lineage" => self.tool_get_lineage(arguments),
-            "get_milestones" => self.tool_get_milestones(arguments),
+            "get_cell_vm" => self.tool_get_cell_vm(arguments),
             "get_field" => self.tool_get_field(arguments),
+            "get_organism" => self.tool_get_organism(arguments),
+            "get_lineage" => self.tool_get_lineage(arguments),
+            "get_analytics" => self.tool_get_analytics(arguments),
+            "get_milestones" => self.tool_get_milestones(arguments),
+            "get_branches" => self.tool_get_branches(arguments),
+            "get_trace_v2" => self.tool_get_trace_v2(arguments),
             _ => Err(AdapterError::invalid_argument(format!(
                 "unknown tool `{name}`"
             ))),
@@ -158,7 +198,7 @@ impl Adapter {
                 snapshot.tick
             ))
             .with_hint(
-                "Re-read get_capabilities/get_world_summary for the current snapshot_tick/snapshot_revision and retry.",
+                "Re-read get_capabilities/get_world_summary for the current snapshot_tick/snapshot_revision, discard stale cursors and retry.",
             )
             .with_snapshot(snapshot.clone()));
         }
@@ -170,7 +210,7 @@ impl Adapter {
                 snapshot.revision
             ))
             .with_hint(
-                "Re-read get_capabilities/get_world_summary for the current snapshot_tick/snapshot_revision and retry.",
+                "Re-read get_capabilities/get_world_summary for the current snapshot_tick/snapshot_revision, discard stale cursors and retry.",
             )
             .with_snapshot(snapshot.clone()));
         }
@@ -196,11 +236,15 @@ impl Adapter {
                 "launch": self.gateway.launch().to_json(),
                 "limits": crate::limits::limits_json(),
                 "tools": TOOL_NAMES,
+                "tool_availability": tools::tool_availability_json(),
+                "v2_queries": tools::v2_queries_json(),
+                "unsupported_queries": tools::unsupported_queries_json(),
                 "resources": resources::resource_uris(),
                 "unavailable_views": tools::unavailable_views_json(),
+                "governance": self.governance_status_json(),
             },
             "gateway": {
-                "protocol": "Simulation Gateway v1",
+                "protocol": "Simulation Gateway v1 + v2.1 read-only queries",
                 "world_id": self.gateway.world_id_hex(),
                 "branch_id": self.gateway.branch_id().to_hex(),
                 "world_epoch": self.gateway.world_epoch(),
@@ -402,21 +446,133 @@ impl Adapter {
         self.disassembly_page(genome_ref, offset, limit)
     }
 
-    fn unavailable_view(
-        &self,
-        view: &str,
-        query_id: &str,
-        snapshot: &SnapshotRefV1,
-    ) -> AdapterError {
-        let message = format!(
-            "{view} is unavailable: the read-only protocol v2.1 DTO/codec exists in vitagene-protocol::sim_v2_queries, but host execution in vitagene-scheduler/SimHost is deferred."
-        );
-        AdapterError::unavailable(message, view, query_id, V2_QUERY_DEPENDENCY, V2_QUERY_DOCS)
-            .with_snapshot(snapshot.clone())
-    }
-
     fn protocol_validation_error(view: &str, error: impl std::fmt::Display) -> AdapterError {
         AdapterError::invalid_argument(format!("invalid {view} query arguments: {error}"))
+    }
+
+    fn tool_get_cell_vm(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+        let args = expect_arguments(arguments)?;
+        reject_unknown(&args, &["cell_id", "snapshot_tick", "snapshot_revision"])?;
+        let cell_id = required_u64(&args, "cell_id")?;
+        let observed = self.gateway.observe_snapshot()?;
+        self.check_expected_snapshot(&args, &observed.snapshot)?;
+        let query = GetCellVmQueryV1 {
+            snapshot: observed.snapshot.clone(),
+            cell_id,
+        };
+        query
+            .validate()
+            .map_err(|error| Self::protocol_validation_error("cell_vm", error))?;
+        let view = self.gateway.get_cell_vm(&observed, query)?;
+        let data = cell_vm_json(&view);
+        Ok(self.success_envelope(&view.snapshot, data))
+    }
+
+    fn tool_get_field(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+        let args = expect_arguments(arguments)?;
+        reject_unknown(
+            &args,
+            &[
+                "field_id",
+                "layer",
+                "min_chunk_x",
+                "min_chunk_y",
+                "max_chunk_x",
+                "max_chunk_y",
+                "limit",
+                "cursor",
+                "snapshot_tick",
+                "snapshot_revision",
+            ],
+        )?;
+        let field_id = required_u16(&args, "field_id")?;
+        let layer = required_u16(&args, "layer")?;
+        let min_chunk_x = required_i32(&args, "min_chunk_x")?;
+        let min_chunk_y = required_i32(&args, "min_chunk_y")?;
+        let max_chunk_x = required_i32(&args, "max_chunk_x")?;
+        let max_chunk_y = required_i32(&args, "max_chunk_y")?;
+        let page = page_request(&args, DEFAULT_FIELD_PAGE_LIMIT, MAX_FIELD_PAGE_LIMIT)?;
+        let observed = self.gateway.observe_snapshot()?;
+        self.check_expected_snapshot(&args, &observed.snapshot)?;
+        let query = GetFieldQueryV1 {
+            snapshot: observed.snapshot.clone(),
+            range: FieldTileRangeV1 {
+                field_id,
+                layer,
+                min_chunk_x,
+                min_chunk_y,
+                max_chunk_x,
+                max_chunk_y,
+            },
+            page,
+        };
+        query
+            .validate()
+            .map_err(|error| Self::protocol_validation_error("field", error))?;
+        let result = self.gateway.get_field(&observed, query)?;
+        let data = field_tiles_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
+    }
+
+    fn tool_get_organism(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+        let args = expect_arguments(arguments)?;
+        reject_unknown(
+            &args,
+            &[
+                "anchor_cell_id",
+                "limit",
+                "cursor",
+                "snapshot_tick",
+                "snapshot_revision",
+            ],
+        )?;
+        let anchor_cell_id = required_u64(&args, "anchor_cell_id")?;
+        let page = page_request(&args, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let observed = self.gateway.observe_snapshot()?;
+        self.check_expected_snapshot(&args, &observed.snapshot)?;
+        let query = GetOrganismQueryV1 {
+            snapshot: observed.snapshot.clone(),
+            anchor_cell_id,
+            page,
+        };
+        query
+            .validate()
+            .map_err(|error| Self::protocol_validation_error("organism", error))?;
+        let result = self.gateway.get_organism(&observed, query)?;
+        let data = organism_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
+    }
+
+    fn tool_get_lineage(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+        let args = expect_arguments(arguments)?;
+        reject_unknown(
+            &args,
+            &[
+                "start_lineage_id",
+                "include_events",
+                "limit",
+                "cursor",
+                "snapshot_tick",
+                "snapshot_revision",
+            ],
+        )?;
+        let start_lineage_id = optional_u64(&args, "start_lineage_id")?;
+        let include_events = optional_bool(&args, "include_events")?.unwrap_or(false);
+        let page = page_request(&args, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let observed = self.gateway.observe_snapshot()?;
+        self.check_expected_snapshot(&args, &observed.snapshot)?;
+        let query = GetLineageQueryV1 {
+            snapshot: observed.snapshot.clone(),
+            start_lineage_id,
+            include_events,
+            page,
+        };
+        query
+            .validate()
+            .map_err(|error| Self::protocol_validation_error("lineage", error))?;
+        let result = self.gateway.get_lineage(&observed, query)?;
+        let data = lineage_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
     }
 
     fn tool_get_analytics(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
@@ -450,37 +606,9 @@ impl Adapter {
         query
             .validate()
             .map_err(|error| Self::protocol_validation_error("analytics", error))?;
-        Err(self.unavailable_view("analytics", "0x4005", &observed.snapshot))
-    }
-
-    fn tool_get_lineage(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
-        let args = expect_arguments(arguments)?;
-        reject_unknown(
-            &args,
-            &[
-                "start_lineage_id",
-                "include_events",
-                "limit",
-                "cursor",
-                "snapshot_tick",
-                "snapshot_revision",
-            ],
-        )?;
-        let start_lineage_id = optional_u64(&args, "start_lineage_id")?;
-        let include_events = optional_bool(&args, "include_events")?.unwrap_or(false);
-        let page = page_request(&args, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
-        let observed = self.gateway.observe_snapshot()?;
-        self.check_expected_snapshot(&args, &observed.snapshot)?;
-        let query = GetLineageQueryV1 {
-            snapshot: observed.snapshot.clone(),
-            start_lineage_id,
-            include_events,
-            page,
-        };
-        query
-            .validate()
-            .map_err(|error| Self::protocol_validation_error("lineage", error))?;
-        Err(self.unavailable_view("lineage", "0x4004", &observed.snapshot))
+        let result = self.gateway.get_analytics(&observed, query)?;
+        let data = analytics_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
     }
 
     fn tool_get_milestones(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
@@ -508,51 +636,74 @@ impl Adapter {
         query
             .validate()
             .map_err(|error| Self::protocol_validation_error("milestones", error))?;
-        Err(self.unavailable_view("milestones", "0x4006", &observed.snapshot))
+        let result = self.gateway.get_milestones(&observed, query)?;
+        let data = milestones_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
     }
 
-    fn tool_get_field(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+    fn tool_get_branches(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+        let args = expect_arguments(arguments)?;
+        reject_unknown(
+            &args,
+            &["limit", "cursor", "snapshot_tick", "snapshot_revision"],
+        )?;
+        let page = page_request(&args, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let observed = self.gateway.observe_snapshot()?;
+        self.check_expected_snapshot(&args, &observed.snapshot)?;
+        let query = GetBranchesQueryV1 {
+            snapshot: observed.snapshot.clone(),
+            page,
+        };
+        query
+            .validate()
+            .map_err(|error| Self::protocol_validation_error("branches", error))?;
+        let result = self.gateway.get_branches(&observed, query)?;
+        let data = branches_json(&result);
+        Ok(self.success_envelope(&result.snapshot, data))
+    }
+
+    fn unavailable_trace_v2(&self, snapshot: &SnapshotRefV1) -> AdapterError {
+        AdapterError::unavailable(
+            format!(
+                "GetTraceV2 is unavailable: no read-only trace source is available. {}",
+                tools::TRACE_V2_UNAVAILABLE_REASON
+            ),
+            "trace_v2",
+            "0x4008",
+            TRACE_V2_DEPENDENCY,
+            V2_QUERY_DOCS,
+        )
+        .with_hint(
+            "Trace observation requires a trace subscription created outside the read-only adapter; no subscription or breakpoint command is exposed.",
+        )
+        .with_snapshot(snapshot.clone())
+    }
+
+    fn tool_get_trace_v2(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
         reject_unknown(
             &args,
             &[
-                "field_id",
-                "layer",
-                "min_chunk_x",
-                "min_chunk_y",
-                "max_chunk_x",
-                "max_chunk_y",
+                "subscription_id",
                 "limit",
                 "cursor",
                 "snapshot_tick",
                 "snapshot_revision",
             ],
         )?;
-        let field_id = required_u16(&args, "field_id")?;
-        let layer = required_u16(&args, "layer")?;
-        let min_chunk_x = required_i32(&args, "min_chunk_x")?;
-        let min_chunk_y = required_i32(&args, "min_chunk_y")?;
-        let max_chunk_x = required_i32(&args, "max_chunk_x")?;
-        let max_chunk_y = required_i32(&args, "max_chunk_y")?;
+        let subscription_id = SubscriptionId::new(required_u64(&args, "subscription_id")?);
         let page = page_request(&args, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
         let observed = self.gateway.observe_snapshot()?;
         self.check_expected_snapshot(&args, &observed.snapshot)?;
-        let query = GetFieldQueryV1 {
+        let query = GetTraceV2QueryV1 {
             snapshot: observed.snapshot.clone(),
-            range: FieldTileRangeV1 {
-                field_id,
-                layer,
-                min_chunk_x,
-                min_chunk_y,
-                max_chunk_x,
-                max_chunk_y,
-            },
+            subscription_id,
             page,
         };
         query
             .validate()
-            .map_err(|error| Self::protocol_validation_error("field", error))?;
-        Err(self.unavailable_view("field", "0x4002", &observed.snapshot))
+            .map_err(|error| Self::protocol_validation_error("trace_v2", error))?;
+        Err(self.unavailable_trace_v2(&observed.snapshot))
     }
 }
 
