@@ -157,11 +157,7 @@ impl Simulation {
                 self.counters.metabolic_rejected += 1;
             }
         }
-        order_action_envelopes(&mut resolved);
-        for envelope in &resolved {
-            self.resolve_non_metabolic_envelope(envelope)?;
-        }
-        self.resolve_attach_batch()?;
+        self.resolve_action_batch(resolved)?;
         Ok(())
     }
 
@@ -359,11 +355,7 @@ impl Simulation {
             }
         }
 
-        order_action_envelopes(&mut resolved);
-        for envelope in &resolved {
-            self.resolve_non_metabolic_envelope(envelope)?;
-        }
-        self.resolve_attach_batch()?;
+        self.resolve_action_batch(resolved)?;
         Ok(())
     }
 
@@ -468,11 +460,7 @@ impl Simulation {
             }
         }
 
-        order_action_envelopes(&mut resolved);
-        for envelope in &resolved {
-            self.resolve_non_metabolic_envelope(envelope)?;
-        }
-        self.resolve_attach_batch()?;
+        self.resolve_action_batch(resolved)?;
         Ok(())
     }
 }

@@ -67,7 +67,7 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | --- | --- | --- | --- |
 | `SimV2QueryMessageKind` | `0x0203` | `Request` | остальные значения не заняты |
 | `SimV2QueryMessageKind` | `0x0204` | `Reply` | |
-| `SimV2QueryId` | `0x4001` | `GetCellVm` | `0x4009..=0x4FFF` |
+| `SimV2QueryId` | `0x4001` | `GetCellVm` | `0x400B..=0x4FFF` |
 | `SimV2QueryId` | `0x4002` | `GetField` | |
 | `SimV2QueryId` | `0x4003` | `GetOrganism` | |
 | `SimV2QueryId` | `0x4004` | `GetLineage` | |
@@ -75,7 +75,9 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryId` | `0x4006` | `GetMilestones` | |
 | `SimV2QueryId` | `0x4007` | `GetBranches` | |
 | `SimV2QueryId` | `0x4008` | `GetTraceV2` | |
-| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x5009..=0x5FFF` |
+| `SimV2QueryId` | `0x4009` | `GetPhenotype` | VIT-83 |
+| `SimV2QueryId` | `0x400A` | `GetPhenotypeTable` | VIT-83 |
+| `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500B..=0x5FFF` |
 | `SimV2QueryResultType` | `0x5002` | `FieldTiles` | |
 | `SimV2QueryResultType` | `0x5003` | `Organism` | |
 | `SimV2QueryResultType` | `0x5004` | `Lineage` | |
@@ -83,6 +85,8 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryResultType` | `0x5006` | `Milestones` | |
 | `SimV2QueryResultType` | `0x5007` | `Branches` | |
 | `SimV2QueryResultType` | `0x5008` | `TraceV2` | |
+| `SimV2QueryResultType` | `0x5009` | `Phenotype` | VIT-83 |
+| `SimV2QueryResultType` | `0x500A` | `PhenotypeTable` | VIT-83 |
 
 Диапазоны `0x4001..=0x4FFF` (queries) и `0x5001..=0x5FFF` (results) не
 пересекаются с v1 (`CommandId 0x0001..=0x0FFF`, `QueryId 0x1001..=0x1FFF`,
@@ -94,7 +98,12 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 и обратный `SimV2QueryResultType::query_id`): `GetCellVm→CellVm`,
 `GetField→FieldTiles`, `GetOrganism→Organism`, `GetLineage→Lineage`,
 `GetAnalytics→Analytics`, `GetMilestones→Milestones`, `GetBranches→Branches`,
-`GetTraceV2→TraceV2`.
+`GetTraceV2→TraceV2`, `GetPhenotype→Phenotype`,
+`GetPhenotypeTable→PhenotypeTable`. Аддитивные ID `0x4009/0x400A` и
+`0x5009/0x500A` закреплены за визуальным фенотипом (VIT-83); прежние
+`SIM_V2_QUERY_ID_V1_END=0x4008`/`SIM_V2_QUERY_RESULT_ID_V1_END=0x5008`
+сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400A` и
+`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500A`.
 
 ### 2.2. Семантические enum-реестры (permanent `u16`, теги в wire)
 
@@ -205,6 +214,16 @@ body
 | `0x4006 GetMilestones` | `GetMilestonesQueryV1` | `include_detector_state: bool`, `page: PageRequestV1` |
 | `0x4007 GetBranches` | `GetBranchesQueryV1` | `page: PageRequestV1` |
 | `0x4008 GetTraceV2` | `GetTraceV2QueryV1` | `subscription_id: u64`, `page: PageRequestV1` |
+| `0x4009 GetPhenotype` | `GetPhenotypeQueryV1` | `target: PhenotypeTargetV1` |
+| `0x400A GetPhenotypeTable` | `GetPhenotypeTableQueryV1` | — (только `snapshot`) |
+
+`PhenotypeTargetV1` (тег `u8`): `0` → `Genome(GenomeRefV1)`,
+`1` → `Cell { cell_id: u64 }`. `GetPhenotype` возвращает derived
+`VisualPhenotypeV1` генома из interned store либо генома живой клетки в
+привязанном снапшоте; `GetPhenotypeTable` — компактную таблицу слотов для
+всех живых клеток (см. §5.9). Неизвестный геном/клетка — `NotFound`, устаревший
+снапшот — `StaleSnapshot`/`StaleEpoch`, невалидный payload —
+`InvalidPayload`; запросы read-only и не меняют state/RNG/`state_hash`.
 
 `FieldTileRangeV1`: `field_id: u16`, `layer: u16`, `min_chunk_x: i32`,
 `min_chunk_y: i32`, `max_chunk_x: i32`, `max_chunk_y: i32`; требуется
@@ -474,6 +493,49 @@ hit_count: u32
 `ActionIntent`, причины промотора и hit count из
 [13-debugger-contract.md, §13.4](../13-debugger-contract.md).
 
+### 5.9. `VisualPhenotypeV1`, `PhenotypeResultV1` и `PhenotypeTableV1` (`0x5009/0x500A`, VIT-83)
+
+`VisualPhenotypeV1` (52 байта, canonical):
+`schema_version: u16 = 1`, `palette_version: u16` (≠0; текущая палитра `1`),
+`rgb8: [u8;3]`, `wall_thickness_q16: i32` (`0..=65_536`),
+`wall_waviness_q16: i32` (`0..=65_536`), `shape_class: u8` (`0..=4`:
+Round/Wavy/Lobed/Rod/Polygon), `shape_param_q16: i32` (`0..=65_536`),
+`phenotype_digest: [u8;32]` (`blake3("VPHN1" || palette_version_le ||
+decoded_fields_le)` из `vitagene-genome`). `rgb8` и digest — детерминированная
+целочисленная функция `PhenotypeV1`/`PHN1` (палитра v1: нейтральный
+`#808080`; формулы §4.1 исследования `genome-visual-phenotype.md`, константы
+зафиксированы в `vitagene-scheduler::phenotype`). `phenotype_digest` не входит
+в `state_hash`; фенотип производный. `VisualPhenotypeV1::encode()/decode()` —
+канонические standalone байты; `color_index() = RGB555(rgb8) =
+((r>>3)<<10)|((g>>3)<<5)|(b>>3)`.
+
+`PhenotypeResultV1` (ответ `GetPhenotype`): `snapshot`, `genome: GenomeRefV1`,
+`cell_id: option<u64>` (`None` для genome-цели, `Some` для cell-цели),
+`cassette_present: bool` (`false` — геном без валидной `PHN1`, честный
+нейтральный default), `phenotype: VisualPhenotypeV1`.
+
+`PhenotypeTableV1` (ответ `GetPhenotypeTable`, компактные слоты для вьюпорта
+без N `GetCell`): `snapshot`, `schema_version: u16 = 1`,
+`palette_version: u16`, затем три плотные таблицы:
+- `palette`: `u32 count` + `{ slot: u16, color_index: u16,
+  phenotype: VisualPhenotypeV1 }`; `slot == index`, строго возрастает по
+  `phenotype.phenotype_digest`, `color_index == RGB555(phenotype.rgb8)`,
+  `palette_version` совпадает с таблицей;
+- `genomes`: `u32 count` + `{ slot: u16, genome: GenomeRefV1 }`;
+  `slot == index`, строго возрастает по `(isa_version, digest)`;
+- `cells`: `u32 count` + `{ cell_id: u64, genome_slot: u16,
+  phenotype_slot: u16 }`; строго возрастает по `cell_id` и покрывает все живые
+  клетки; индексы ссылаются на `genomes`/`palette`.
+
+Слоты назначаются в каноническом порядке digest/genome-ref, поэтому таблица
+детерминирована между повторами, restore и replay. `SimFrameV1` не изменён:
+`FrameCellV1.phenotype_color_index` заполняется тем же `color_index` (RGB555),
+а `PhenotypeTableV1` даёт полный 8-битный RGB и слоты для всех клеток. Кэш
+хоста `GenomeId -> PhenotypeV1`/`VisualPhenotypeV1` эфемерен, не входит в
+снапшот/`state_hash`, не потребляет RNG и пересчитывается детерминированно
+после restore; `CellDetailsV1.phenotype_q16_16` (v1 layout не изменён)
+заполняется совместимым скаляром `wall_thickness_q16` (0 для default).
+
 ## 6. Соответствие «экран/инструмент → query → статус»
 
 Статусы: **DTO определён** — типизированные запрос/результат и кодек есть в
@@ -497,6 +559,8 @@ hit_count: u32
 | Milestones / Flywheel (события + canonical `DetectorState`) | `GetMilestones` (`0x4006`) → `MilestonesResultV1` / `DetectorStateV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг |
 | World Browser / метаданные мира и веток | `GetBranches` (`0x4007`) → `BranchesViewV1` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; `.vgs` staged import — вне этой волны |
 | Debugger / трасса (поля, которых нет в `TraceEntryV1`) | `GetTraceV2` (`0x4008`) → `TracePageV2` / `TraceEntryV2` | DTO определён; host execution реализован в SimHost (VIT-81); UI-панель — следующий шаг; существующие v1 `SubscribeTrace`/`GetTrace` не изменены |
+| Inspector / Genome Lab → визуальный фенотип (`PHN1`: RGB, толщина, форма, digest) | `GetPhenotype` (`0x4009`) → `PhenotypeResultV1` / `VisualPhenotypeV1` | DTO определён и исполнен хостом (VIT-83); default без `PHN1` честный `cassette_present=false` |
+| Viewport → цвет/слоты всех живых клеток без N `GetCell` | `GetPhenotypeTable` (`0x400A`) → `PhenotypeTableV1` | DTO определён и исполнен хостом (VIT-83); `SimFrameV1.phenotype_color_index` заполняется тем же RGB555-индексом; UI-режим Natural — VIT-84 |
 | Debugger / трасса v1 (уже доступные поля) | v1 `SubscribeTrace`/`UnsubscribeTrace`/`GetTrace` (`0x000B`/`0x000C`/`0x100A`) | Работает в v1 без изменений |
 | Genome Lab / Editor / Compare / Sandbox | v1 `GetGenome`/`DisassembleGenome`; `InstructionDescriptor`, валидация/apply/сравнение/песочница | Вне этой волны (без изменений v1) |
 | Верхняя полоса, статус, скорость, команды | v1 `GetWorldSummary`/`GetCapabilities`/`Play`/`Pause`/`Step`/`CancelStep`/`SetSpeed` | Без изменений v1 |
@@ -562,6 +626,9 @@ hit_count: u32
 | `CellVmViewV1` registers / memory / genes | `16` / `64` Б / `gene_count ≤256`, эпигеном `ceil(gene_count/8)` Б |
 | `CellVmViewV1.flags`, `TraceEntryV2.flags_*` | маска `0x07` |
 | `ActionIntentPayloadV1` индексы | каналы `<16`; `gene/locus <256` |
+| `VisualPhenotypeV1` поля | `schema_version=1`, `palette_version≠0`, `shape_class≤4`, Q16.16 поля `0..=65_536` |
+| `PhenotypeTableV1.cells` | `≤32_768` |
+| `PhenotypeTableV1.palette` / `.genomes` | `≤32_768` слотов (плотные, без дублей) |
 | `SimV2ErrorV1.detail` | `≤512` Б (v1) |
 
 Лимиты — часть контракта: превышение даёт `LengthLimitExceeded { field, actual,
@@ -582,6 +649,8 @@ limit }`; никакие длинные поля не читаются/не ал
 | Равные ключи в каноническом списке / нарушение порядка | `DuplicateEntry(field)` / `NonCanonicalOrdering(field)` |
 | Обрыв ввода / лишние байты | `UnexpectedEof { needed, available }` / `TrailingBytes(n)` |
 | Неподдерживаемая версия `DetectorStateV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.detector_state", version }` |
+| Неподдерживаемая версия `VisualPhenotypeV1` / `PhenotypeTableV1` (`schema_version != 1`) | `UnsupportedMessageSchemaVersion { message: "sim_v2_queries.visual_phenotype" \| "sim_v2_queries.phenotype_table", version }` |
+| Неизвестный тег `PhenotypeTargetV1` | `InvalidEnumValue { name: "PhenotypeTargetTag", value }` |
 | Доменная ошибка шлюза (stale epoch/snapshot, not found и т. п.) | не `ProtocolError`, а `SimV2ErrorV1` в `body_tag=2` ответа |
 
 ## 10. Реализовано и отложено
@@ -589,15 +658,17 @@ limit }`; никакие длинные поля не читаются/не ал
 **Реализовано в `vitagene-protocol::sim_v2_queries`:**
 
 - реестры `SimV2QueryMessageKind` (`0x0203/0x0204`), `SimV2QueryId`
-  (`0x4001..=0x4008`), `SimV2QueryResultType` (`0x5001..=0x5008`) и
+  (`0x4001..=0x400A`), `SimV2QueryResultType` (`0x5001..=0x500A`) и
   семантические enum-реестры §2.2; диапазоны не пересекаются с v1 и v2.0;
 - `SimV2QueryMessage`, `SimV2QueryRequest`, `SimV2QueryReply`,
-  `SimV2QueryReplyBodyV1`, `SimV2QueryResultV1`, все 8 запросов и результатов
+  `SimV2QueryReplyBodyV1`, `SimV2QueryResultV1`, 10 запросов и результатов
   (`CellVmViewV1`, `FieldTilesResultV1` + `FieldCatalogEntryV1`/`FieldTileDataV1`,
   `OrganismViewV1`, `LineageViewV1` + узлы/события, `AnalyticsViewV1` +
   сэмплы/totals, `MilestonesResultV1` + события/`DetectorStateV1`,
   `BranchesViewV1` + world/branch metadata, `TracePageV2` + `TraceEntryV2` +
-  `ActionIntentPayloadV1`), строгая валидация, canonical-порядки, лимиты §8;
+  `ActionIntentPayloadV1`, `VisualPhenotypeV1`/`PhenotypeResultV1` +
+  `PhenotypeTableV1`/`PhenotypeSlotV1`/`GenomeSlotV1`/`CellPhenotypeSlotV1`),
+  строгая валидация, canonical-порядки, лимиты §8;
 - 11 golden-фикстур в `crates/vitagene-protocol/tests/fixtures/`:
   `sim_v2_queries_get_cell_vm_request.bin` (146 Б),
   `sim_v2_queries_get_field_request.bin` (169 Б),
@@ -610,12 +681,14 @@ limit }`; никакие длинные поля не читаются/не ал
   `sim_v2_queries_branches_reply.bin` (441 Б),
   `sim_v2_queries_trace_v2_reply.bin` (397 Б),
   `sim_v2_queries_error_reply.bin` (88 Б);
-- `tests/sim_v2_queries_protocol.rs` (17 тестов): golden roundtrip и усечённые
+- `tests/sim_v2_queries_protocol.rs` (20 тестов): golden roundtrip и усечённые
   префиксы, все запросы/результаты/ошибки, versioning/unknown ID/trailing
   bytes, malformed tags, count/size limits, валидация всех DTO, проверка
   уникальности/непересечения/permanent ID, proptest roundtrip (`CellVm`,
   `TraceEntryV2` + `ActionIntentPayloadV1`, `Analytics`, `Lineage`,
-  `Milestones`) и fuzz-устойчивость произвольных/мутированных байтов;
+  `Milestones`, `VisualPhenotypeV1`/`GetPhenotype`), golden-байты
+  `VisualPhenotypeV1` (52 Б) и fuzz-устойчивость произвольных/мутированных
+  байтов;
 - v1- и v2.0-тесты, фикстуры и исходники не изменены (`sim_v2.rs` не
   редактировался, `TraceEntryV1` остался прежним).
 
@@ -633,6 +706,15 @@ limit }`; никакие длинные поля не читаются/не ал
   repository branches; `GetTraceV2` ring из расширенного VIT-44 capture
   (`ip_after`, `budget_before/after`, полный `ActionIntentPayloadV1`,
   `promoter_reason`, `hit_count`), v1 trace не изменён;
+- VIT-83: `GetPhenotype` (genome/cell target) и `GetPhenotypeTable` (dense
+  palette/genome slots + cell mapping) читают эфемерный host-кэш
+  `GenomeId -> PhenotypeV1/VisualPhenotypeV1`; геномы без/с невалидной `PHN1`
+  честно возвращают нейтральный default (`cassette_present=false`);
+  `CellDetailsV1.phenotype_q16_16` заполняется `wall_thickness_q16`,
+  `FrameCellV1.phenotype_color_index` — RGB555 `color_index`; кэш не входит в
+  snapshot/`state_hash` и пересчитывается после restore. Persisted v1/v2
+  snapshot field `CellPageV1.phenotype_q16_16` не изменяется (сохранение
+  exact v1/v2 golden-байтов), живой v1 `GetCell` отдаёт совместимый скаляр;
 - limits/pagination/cursors/staleness: `Busy`, `InvalidState`, `NotFound`,
   `StaleEpoch`, `StaleSnapshot`, `RevisionConflict`, `RequestIdConflict`,
   `InvalidPayload`; read-only запросы не мутируют состояние.

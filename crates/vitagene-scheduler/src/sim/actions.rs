@@ -1,11 +1,63 @@
 use super::*;
 
 impl Simulation {
+    /// Resolves a batch of canonical action envelopes deterministically.
+    ///
+    /// Envelopes are sorted by the v1 conflict order (`priority -> source
+    /// CellId -> tick -> action_ordinal -> phase -> payload bytes`) and then
+    /// applied through the reservation ledger. Used by all VM execution paths
+    /// and exposed for deterministic resolution tests/trace tooling.
+    pub fn resolve_action_envelopes(
+        &mut self,
+        envelopes: &[ActionEnvelope],
+    ) -> Result<(), SimError> {
+        self.resolve_action_batch(envelopes.to_vec())
+    }
+    pub(crate) fn resolve_action_batch(
+        &mut self,
+        mut envelopes: Vec<ActionEnvelope>,
+    ) -> Result<(), SimError> {
+        order_action_envelopes(&mut envelopes);
+        for envelope in &envelopes {
+            self.resolve_non_metabolic_envelope(envelope)?;
+        }
+        self.resolve_attach_batch()?;
+        Ok(())
+    }
+    pub(super) fn reserve_action(
+        &mut self,
+        source_cell: CellId,
+        action_ordinal: u16,
+        requests: &[ReservationRequest],
+    ) -> Option<Vec<u64>> {
+        match self.reservations.reserve_batch(
+            requests,
+            self.tick,
+            Phase::TICK,
+            source_cell,
+            action_ordinal,
+        ) {
+            Ok(ids) => Some(ids),
+            Err(_) => {
+                self.reject_mechanical_action();
+                None
+            }
+        }
+    }
+    pub(super) fn available_cell_energy_raw(&self, cell_id: CellId) -> i64 {
+        let raw = self
+            .cells
+            .get(cell_id)
+            .map(|cell| i64::from(cell.energy_raw.max(0)))
+            .unwrap_or(0);
+        raw.saturating_sub(self.reservations.reserved_energy(cell_id))
+    }
     pub(super) fn resolve_non_metabolic_envelope(
         &mut self,
         envelope: &ActionEnvelope,
     ) -> Result<(), SimError> {
         let cell_id = envelope.source_cell;
+        let action_ordinal = envelope.action_ordinal;
         match envelope.intent {
             ActionIntent::Replicate => {
                 let Some(cell) = self.cells.get(cell_id) else {
@@ -51,9 +103,8 @@ impl Simulation {
                     self.counters.action_rejected += 1;
                     return Ok(());
                 }
-                if cell.is_ready_to_divide() {
-                    self.divide_requests.insert(cell_id);
-                } else {
+                let mut ready = cell.is_ready_to_divide();
+                if !ready {
                     // A DIVIDE intent emitted on the base tick whose copying
                     // completes is validated by advancing the deterministic
                     // CellStore replication state machine to this tick; if it
@@ -73,7 +124,7 @@ impl Simulation {
                         let cell_cfg = &self.config.cell;
                         match self.cells.advance_replication(cell_id, self.tick, cell_cfg) {
                             Ok(ReplicationAdvance::Ready { .. }) => {
-                                self.divide_requests.insert(cell_id);
+                                ready = true;
                             }
                             Ok(_) | Err(_) => {
                                 self.counters.action_rejected += 1;
@@ -81,6 +132,19 @@ impl Simulation {
                         }
                     } else {
                         self.counters.action_rejected += 1;
+                    }
+                }
+                if ready && !self.divide_requests.contains(&cell_id) {
+                    let key = ReservationKey::Division(cell_id);
+                    let reserved = if self.reservations.contains_key(&key) {
+                        true
+                    } else {
+                        let request = [ReservationRequest::new(key, 1)];
+                        self.reserve_action(cell_id, action_ordinal, &request)
+                            .is_some()
+                    };
+                    if reserved {
+                        self.divide_requests.insert(cell_id);
                     }
                 }
             }
@@ -107,7 +171,7 @@ impl Simulation {
                 self.handle_thrust(cell_id, force)?;
             }
             ActionIntent::Attach { target } => {
-                self.handle_attach(cell_id, target)?;
+                self.handle_attach(cell_id, target, action_ordinal)?;
             }
             ActionIntent::Detach { target } => {
                 self.handle_detach(cell_id, target)?;
@@ -117,7 +181,7 @@ impl Simulation {
                 amount,
                 target,
             } => {
-                self.handle_transfer(cell_id, substance, amount, target)?;
+                self.handle_transfer(cell_id, substance, amount, target, action_ordinal)?;
             }
             ActionIntent::Emit { channel, strength }
                 if self.config.transmission.enabled
@@ -129,7 +193,7 @@ impl Simulation {
                 if self.config.ruleset == crate::Ruleset::Ecology
                     && channel == crate::config::TOXIN_EXCRETION_CHANNEL =>
             {
-                self.handle_excrete_toxin(cell_id, strength)?;
+                self.handle_excrete_toxin(cell_id, strength, action_ordinal)?;
             }
             ActionIntent::Emit { channel, strength } => {
                 self.handle_emit(cell_id, channel, strength)?;
@@ -152,15 +216,15 @@ impl Simulation {
             ActionIntent::Digest { target, amount }
                 if self.config.ruleset == crate::Ruleset::Ecology =>
             {
-                self.handle_contact(cell_id, target, Some(amount))?;
+                self.handle_contact(cell_id, target, Some(amount), action_ordinal)?;
             }
             ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
-                self.handle_contact(cell_id, target, None)?;
+                self.handle_contact(cell_id, target, None, action_ordinal)?;
             }
             ActionIntent::Reinforce { amount }
                 if self.config.ruleset == crate::Ruleset::Ecology =>
             {
-                self.handle_reinforce(cell_id, amount)?;
+                self.handle_reinforce(cell_id, amount, action_ordinal)?;
             }
             ActionIntent::Reinforce { .. }
             | ActionIntent::Digest { .. }
@@ -400,7 +464,45 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn handle_attach(&mut self, cell_id: CellId, target: i32) -> Result<(), SimError> {
+    pub(super) fn release_attachment_reservation(&mut self, source: CellId, target: CellId) {
+        let key = ReservationKey::Attachment { source, target };
+        self.reservations
+            .release_matching(|reservation| reservation.key == key);
+    }
+    pub(super) fn settle_attachment_reservations_for_pair(
+        &mut self,
+        cell_a: CellId,
+        cell_b: CellId,
+    ) -> usize {
+        self.reservations.settle_matching(|reservation| {
+            matches!(
+                reservation.key,
+                ReservationKey::Attachment { source, target }
+                    if (source == cell_a && target == cell_b)
+                        || (source == cell_b && target == cell_a)
+            )
+        })
+    }
+    pub(super) fn release_attachment_reservations_for_pair(
+        &mut self,
+        cell_a: CellId,
+        cell_b: CellId,
+    ) -> usize {
+        self.reservations.release_matching(|reservation| {
+            matches!(
+                reservation.key,
+                ReservationKey::Attachment { source, target }
+                    if (source == cell_a && target == cell_b)
+                        || (source == cell_b && target == cell_a)
+            )
+        })
+    }
+    pub(super) fn handle_attach(
+        &mut self,
+        cell_id: CellId,
+        target: i32,
+        action_ordinal: u16,
+    ) -> Result<(), SimError> {
         if !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
             return Ok(());
@@ -424,6 +526,22 @@ impl Simulation {
             CompatibilityAction::Attach,
             threshold,
         ) {
+            return Ok(());
+        }
+        if let Some(old) = self.pending_attach.remove(&cell_id) {
+            self.release_attachment_reservation(old.cell, old.partner);
+        }
+        let request = ReservationRequest::new(
+            ReservationKey::Attachment {
+                source: cell_id,
+                target: partner,
+            },
+            1,
+        );
+        if self
+            .reserve_action(cell_id, action_ordinal, &[request])
+            .is_none()
+        {
             return Ok(());
         }
         let tick = self.tick;
@@ -472,6 +590,7 @@ impl Simulation {
         substance: u8,
         amount: i32,
         target: i32,
+        action_ordinal: u16,
     ) -> Result<(), SimError> {
         if amount <= 0 || !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
@@ -490,6 +609,7 @@ impl Simulation {
             return Ok(());
         }
         let amount_raw = i64::from(amount);
+        let channel = resource.channel();
         let capacity = self
             .config
             .metabolism
@@ -518,12 +638,51 @@ impl Simulation {
         } else {
             source_pool
         };
-        if i64::from(available) < amount_raw || i64::from(target_pool) + amount_raw > capacity {
+        let reserved_debit = self.reservations.reserved_pool_debit(cell_id, channel);
+        let reserved_credit = self.reservations.reserved_pool_credit(partner, channel);
+        if i64::from(available).saturating_sub(reserved_debit) < amount_raw
+            || i64::from(target_pool)
+                .saturating_add(reserved_credit)
+                .saturating_add(amount_raw)
+                > capacity
+        {
             self.reject_mechanical_action();
             return Ok(());
         }
         let cost_raw = i64::from(self.config.mechanics.transfer_cost_raw);
-        if !self.spend_action_energy(cell_id, cost_raw)? {
+        if self.available_cell_energy_raw(cell_id) < cost_raw {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let requests = [
+            ReservationRequest::new(ReservationKey::EnergyDebit(cell_id), cost_raw),
+            ReservationRequest::new(
+                ReservationKey::PoolDebit {
+                    cell: cell_id,
+                    channel,
+                },
+                amount_raw,
+            ),
+            ReservationRequest::new(
+                ReservationKey::PoolCredit {
+                    cell: partner,
+                    channel,
+                },
+                amount_raw,
+            ),
+        ];
+        let Some(ids) = self.reserve_action(cell_id, action_ordinal, &requests) else {
+            return Ok(());
+        };
+        let spent = match self.spend_action_energy(cell_id, cost_raw) {
+            Ok(spent) => spent,
+            Err(error) => {
+                self.reservations.release_batch(&ids);
+                return Err(error);
+            }
+        };
+        if !spent {
+            self.reservations.release_batch(&ids);
             self.reject_mechanical_action();
             return Ok(());
         }
@@ -533,6 +692,7 @@ impl Simulation {
         if let Some(destination) = self.cells.get_mut(partner) {
             set_cell_pool_raw(destination, resource, target_pool + amount);
         }
+        self.reservations.settle_batch(&ids);
         self.activity.entry(cell_id).or_default().transfer = self.tick.get();
         self.counters.transfers = self.counters.transfers.saturating_add(1);
         self.counters.transfer_energy_spent_raw = self
@@ -601,6 +761,7 @@ impl Simulation {
         &mut self,
         cell_id: CellId,
         strength: i32,
+        action_ordinal: u16,
     ) -> Result<(), SimError> {
         if strength <= 0 || !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
@@ -610,11 +771,15 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         };
-        let available = cell.x_raw.max(0);
+        let reserved_x = self
+            .reservations
+            .reserved_pool_debit(cell_id, ResourceKind::Toxin.channel());
+        let available = i64::from(cell.x_raw.max(0)).saturating_sub(reserved_x);
         if available <= 0 {
             self.reject_mechanical_action();
             return Ok(());
         }
+        let available = i32::try_from(available).unwrap_or(i32::MAX);
         let combat = self.config.combat;
         let requested = strength.min(combat.toxin_excretion_max_raw.max(0));
         let actual = requested.min(available);
@@ -634,7 +799,32 @@ impl Simulation {
             combat.toxin_excretion_per_q_cost_raw,
             actual,
         );
-        if !self.spend_action_energy(cell_id, cost_raw)? {
+        if self.available_cell_energy_raw(cell_id) < cost_raw {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let requests = [
+            ReservationRequest::new(ReservationKey::EnergyDebit(cell_id), cost_raw),
+            ReservationRequest::new(
+                ReservationKey::PoolDebit {
+                    cell: cell_id,
+                    channel: ResourceKind::Toxin.channel(),
+                },
+                i64::from(actual),
+            ),
+        ];
+        let Some(ids) = self.reserve_action(cell_id, action_ordinal, &requests) else {
+            return Ok(());
+        };
+        let spent = match self.spend_action_energy(cell_id, cost_raw) {
+            Ok(spent) => spent,
+            Err(error) => {
+                self.reservations.release_batch(&ids);
+                return Err(error);
+            }
+        };
+        if !spent {
+            self.reservations.release_batch(&ids);
             self.reject_mechanical_action();
             return Ok(());
         }
@@ -642,6 +832,7 @@ impl Simulation {
             cell.x_raw -= actual;
         }
         self.add_field_raw(FieldChannel::Toxins, fx, fy, i64::from(actual))?;
+        self.reservations.settle_batch(&ids);
         self.counters.toxin_excretions = self.counters.toxin_excretions.saturating_add(1);
         self.counters.toxin_excreted_raw = self
             .counters
@@ -666,6 +857,7 @@ impl Simulation {
         &mut self,
         cell_id: CellId,
         amount: i32,
+        action_ordinal: u16,
     ) -> Result<(), SimError> {
         let combat = self.config.combat;
         if amount <= 0 || !self.cell_is_live(cell_id) {
@@ -682,7 +874,26 @@ impl Simulation {
             combat.reinforce_per_amount_cost_raw,
             granted,
         );
-        if !self.spend_action_energy(cell_id, cost_raw)? {
+        if self.available_cell_energy_raw(cell_id) < cost_raw {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let requests = [
+            ReservationRequest::new(ReservationKey::EnergyDebit(cell_id), cost_raw),
+            ReservationRequest::new(ReservationKey::ContactDefense(cell_id), i64::from(granted)),
+        ];
+        let Some(ids) = self.reserve_action(cell_id, action_ordinal, &requests) else {
+            return Ok(());
+        };
+        let spent = match self.spend_action_energy(cell_id, cost_raw) {
+            Ok(spent) => spent,
+            Err(error) => {
+                self.reservations.release_batch(&ids);
+                return Err(error);
+            }
+        };
+        if !spent {
+            self.reservations.release_batch(&ids);
             self.reject_mechanical_action();
             return Ok(());
         }
@@ -703,6 +914,7 @@ impl Simulation {
                 expires_tick,
             },
         );
+        self.reservations.settle_batch(&ids);
         self.counters.reinforces = self.counters.reinforces.saturating_add(1);
         self.counters.reinforce_energy_spent_raw = self
             .counters
@@ -826,6 +1038,7 @@ impl Simulation {
         id: CellId,
         selector: i32,
         dose: Option<i32>,
+        action_ordinal: u16,
     ) -> Result<(), SimError> {
         let combat = self.config.combat;
         if !self.cell_is_live(id) || dose.is_some_and(|v| v <= 0) {
@@ -841,11 +1054,19 @@ impl Simulation {
             .cells
             .get(partner)
             .ok_or(SimError::MissingCell(partner))?;
-        if !self.in_contact(source, target) {
+        if !target.is_alive() || !self.in_contact(source, target) {
             self.reject_mechanical_action();
             return Ok(());
         }
         let digest = dose.is_some();
+        let target_b_reserved = self
+            .reservations
+            .reserved_pool_debit(partner, ResourceKind::Biomass.channel());
+        let target_m_reserved = self
+            .reservations
+            .reserved_pool_debit(partner, ResourceKind::Membrane.channel());
+        let target_energy_available = i64::from(target.energy_raw.max(0))
+            .saturating_sub(self.reservations.reserved_energy(partner));
         let (cost, damage, b, m, energy) = if let Some(raw) = dose {
             let amount = raw.min(combat.digest_max_dose_raw.max(1)).max(0);
             let scaled = |rate: i32| -> i32 {
@@ -858,25 +1079,37 @@ impl Simulation {
                     .metabolism
                     .capacity_raw(pool)
                     .clamp(0, i64::from(i32::MAX)) as i32;
-                cap.saturating_sub(cell_pool_raw(source, pool)).max(0)
+                let credit = self
+                    .reservations
+                    .reserved_pool_credit(id, pool.channel())
+                    .min(i64::from(i32::MAX)) as i32;
+                cap.saturating_sub(cell_pool_raw(source, pool))
+                    .saturating_sub(credit)
+                    .max(0)
             };
             let biomass_requested = i32::try_from(
                 i64::from(amount).saturating_mul(i64::from(combat.digest_biomass_ratio)),
             )
             .unwrap_or(i32::MAX);
+            let target_b = target
+                .free_biomass_raw()
+                .saturating_sub(target_b_reserved.min(i64::from(i32::MAX)) as i32)
+                .max(0);
+            let target_m = target
+                .free_membrane_raw()
+                .saturating_sub(target_m_reserved.min(i64::from(i32::MAX)) as i32)
+                .max(0);
             let b = biomass_requested
-                .min(target.free_biomass_raw())
+                .min(target_b)
                 .min(room(ResourceKind::Biomass));
-            let m = amount
-                .min(target.free_membrane_raw())
-                .min(room(ResourceKind::Membrane));
+            let m = amount.min(target_m).min(room(ResourceKind::Membrane));
             let capacity = self
                 .config
                 .metabolism
                 .max_energy_raw
                 .min(i64::from(i32::MAX)) as i32;
             let energy = scaled(combat.digest_energy_raw)
-                .min(target.energy_raw.max(0))
+                .min(i32::try_from(target_energy_available.max(0)).unwrap_or(i32::MAX))
                 .min(capacity.saturating_sub(source.energy_raw).max(0));
             (
                 combat.digest_cost_raw,
@@ -894,6 +1127,8 @@ impl Simulation {
                 0,
             )
         };
+        let source_energy_available = i64::from(source.energy_raw.max(0))
+            .saturating_sub(self.reservations.reserved_energy(id));
         let (action, threshold) = if digest {
             (
                 CompatibilityAction::Digest,
@@ -908,7 +1143,58 @@ impl Simulation {
         if !self.surface_compatibility_allows(id, partner, action, threshold) {
             return Ok(());
         }
-        if !self.spend_action_energy(id, cost)? {
+        if source_energy_available < cost {
+            self.reject_mechanical_action();
+            return Ok(());
+        }
+        let mut requests = Vec::with_capacity(5);
+        requests.push(ReservationRequest::new(
+            ReservationKey::EnergyDebit(id),
+            cost,
+        ));
+        requests.push(ReservationRequest::new(
+            ReservationKey::ContactAttack {
+                source: id,
+                target: partner,
+            },
+            i64::from(damage),
+        ));
+        if energy > 0 {
+            requests.push(ReservationRequest::new(
+                ReservationKey::EnergyDebit(partner),
+                i64::from(energy),
+            ));
+        }
+        if b > 0 {
+            requests.push(ReservationRequest::new(
+                ReservationKey::PoolDebit {
+                    cell: partner,
+                    channel: ResourceKind::Biomass.channel(),
+                },
+                i64::from(b),
+            ));
+        }
+        if m > 0 {
+            requests.push(ReservationRequest::new(
+                ReservationKey::PoolDebit {
+                    cell: partner,
+                    channel: ResourceKind::Membrane.channel(),
+                },
+                i64::from(m),
+            ));
+        }
+        let Some(ids) = self.reserve_action(id, action_ordinal, &requests) else {
+            return Ok(());
+        };
+        let spent = match self.spend_action_energy(id, cost) {
+            Ok(spent) => spent,
+            Err(error) => {
+                self.reservations.release_batch(&ids);
+                return Err(error);
+            }
+        };
+        if !spent {
+            self.reservations.release_batch(&ids);
             self.reject_mechanical_action();
             return Ok(());
         }
@@ -922,7 +1208,13 @@ impl Simulation {
             target.m_raw -= m;
             target.energy_raw -= energy;
         }
-        let (damage_raw, mitigated_raw) = self.apply_mitigated_damage(partner, damage)?;
+        let (damage_raw, mitigated_raw) = match self.apply_mitigated_damage(partner, damage) {
+            Ok(result) => result,
+            Err(error) => {
+                self.reservations.release_batch(&ids);
+                return Err(error);
+            }
+        };
         let cause = match self.cells.get(partner) {
             Some(target) if target.is_alive() => {
                 if target.membrane_integrity_raw <= 0 {
@@ -948,6 +1240,7 @@ impl Simulation {
         if energy > lost || b > 0 || m > 0 {
             activity.feeding = self.tick.get();
         }
+        self.reservations.settle_batch(&ids);
         if digest {
             self.counters.digests = self.counters.digests.saturating_add(1);
             self.counters.digest_energy_spent_raw =
@@ -1196,9 +1489,18 @@ impl Simulation {
         let tick = self.tick;
         let morpho = self.config.morphogenesis_config();
         let window = morpho.attach_intent_window_ticks;
-        self.pending_attach.retain(|_, request| {
-            request.tick <= tick && tick.get().saturating_sub(request.tick.get()) <= window
-        });
+        let expired: Vec<(CellId, CellId)> = self
+            .pending_attach
+            .iter()
+            .filter(|(_, request)| {
+                !(request.tick <= tick && tick.get().saturating_sub(request.tick.get()) <= window)
+            })
+            .map(|(cell_id, request)| (*cell_id, request.partner))
+            .collect();
+        for (cell_id, partner) in expired {
+            self.pending_attach.remove(&cell_id);
+            self.release_attachment_reservation(cell_id, partner);
+        }
         if self.pending_attach.is_empty() {
             return Ok(());
         }
@@ -1206,14 +1508,21 @@ impl Simulation {
         let threshold = self.config.mechanics.attach_min_surface_similarity_raw;
         let mut requests = Vec::with_capacity(all_requests.len());
         for request in all_requests {
+            if !self.pending_attach.contains_key(&request.cell) {
+                continue;
+            }
             if !self.surface_compatibility_allows(
                 request.cell,
                 request.partner,
                 CompatibilityAction::Attach,
                 threshold,
             ) {
-                self.pending_attach.remove(&request.cell);
-                self.pending_attach.remove(&request.partner);
+                if let Some(removed) = self.pending_attach.remove(&request.cell) {
+                    self.release_attachment_reservation(removed.cell, removed.partner);
+                }
+                if let Some(removed) = self.pending_attach.remove(&request.partner) {
+                    self.release_attachment_reservation(removed.cell, removed.partner);
+                }
                 continue;
             }
             requests.push(request);
@@ -1313,12 +1622,14 @@ impl Simulation {
             let _ = self.components.add_bond(bond.cell_a, bond.cell_b, tick);
             self.pending_attach.remove(&bond.cell_a);
             self.pending_attach.remove(&bond.cell_b);
+            self.settle_attachment_reservations_for_pair(bond.cell_a, bond.cell_b);
             self.counters.attaches = self.counters.attaches.saturating_add(1);
             self.ensure_transmission_junction(bond_id);
         }
         for rejection in &report.rejected {
             self.pending_attach.remove(&rejection.cell_a);
             self.pending_attach.remove(&rejection.cell_b);
+            self.release_attachment_reservations_for_pair(rejection.cell_a, rejection.cell_b);
             self.counters.attach_rejections = self.counters.attach_rejections.saturating_add(1);
             self.reject_mechanical_action();
         }

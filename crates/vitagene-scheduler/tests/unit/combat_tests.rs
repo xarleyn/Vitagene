@@ -11,6 +11,7 @@ use super::*;
 use vitagene_cell::{Cell, DeathCause};
 use vitagene_chemistry::ChemistryConfig;
 use vitagene_core::{CellId, Fx, GenomeId, Tick, Vec2};
+use vitagene_genevm::ActionIntent;
 use vitagene_metabolism::ResourceKind;
 use vitagene_world::{FieldChannel, WorldConfig};
 
@@ -528,4 +529,98 @@ fn combat_snapshot_roundtrip_determinism_and_legacy_compatibility() {
     assert_eq!(legacy_sim.counters().reinforces, 0);
     assert_eq!(legacy_sim.cells().get(id).unwrap().damage_raw, 0);
     assert_eq!(legacy_sim.reinforcement_of(id), None);
+}
+
+#[test]
+fn contact_attack_conflict_cluster_is_order_independent_and_audits_balanced() {
+    let build = || {
+        let (sim, attacker_a, target, attacker_b) = spawn_three(
+            base_config(),
+            BITE_ASM,
+            PASSIVE_ASM,
+            BITE_ASM,
+            Vec2::new(Fx::from_int(1), Fx::from_int(2)),
+            Vec2::new(Fx::from_int(2), Fx::from_int(2)),
+            Vec2::new(Fx::from_int(3), Fx::from_int(2)),
+        );
+        let tick = sim.tick();
+        let attack_a = ActionEnvelope::new(
+            tick,
+            attacker_a,
+            0,
+            ActionIntent::Digest {
+                target: 0,
+                amount: 65_536,
+            },
+        );
+        let attack_b = ActionEnvelope::new(
+            tick,
+            attacker_b,
+            0,
+            ActionIntent::Digest {
+                target: 0,
+                amount: 65_536,
+            },
+        );
+        (sim, attacker_a, target, attacker_b, attack_a, attack_b)
+    };
+    let (mut first, a1, target, a2, e1, e2) = build();
+    let (mut second, _, _, _, _, _) = build();
+    first
+        .resolve_action_envelopes(&[e1.clone(), e2.clone()])
+        .unwrap();
+    second.resolve_action_envelopes(&[e2, e1]).unwrap();
+    assert_eq!(first.state_hash(), second.state_hash());
+    assert_eq!(first.audit(), second.audit());
+    assert!(first.audit().balanced);
+    assert_eq!(first.counters().digests, 2);
+    assert_eq!(first.counters().action_rejected, 0);
+    let target_cell = first.cells().get(target).unwrap();
+    assert_eq!(target_cell.damage_raw, Fx::ONE.raw() / 2);
+    assert!(target_cell.energy_raw >= 0);
+    assert!(cell_pool(target_cell, ResourceKind::Biomass) >= 0);
+    assert!(cell_pool(target_cell, ResourceKind::Membrane) >= 0);
+    let source_a = first.cells().get(a1).unwrap();
+    let source_b = first.cells().get(a2).unwrap();
+    assert_eq!(
+        cell_pool(source_a, ResourceKind::Biomass) + cell_pool(source_b, ResourceKind::Biomass),
+        16 * 65_536 + 4 * 65_536,
+        "both attackers together receive exactly the target biomass debit"
+    );
+    assert!(first.reservation_ledger().is_empty());
+    assert!(first.reservation_ledger().settled_count() > 0);
+    assert_eq!(first.reservation_ledger().released_count(), 0);
+}
+
+#[test]
+fn attack_on_dead_target_is_rejected_without_spend_or_partial_mutation() {
+    let (mut sim, attacker, target) = spawn_two(
+        base_config(),
+        STRIKE_ASM,
+        PASSIVE_ASM,
+        Vec2::new(Fx::from_int(2), Fx::from_int(2)),
+        Vec2::new(Fx::from_int(3), Fx::from_int(2)),
+    );
+    let outcome = sim
+        .kill_cell(target, DeathCause::Environmental)
+        .unwrap()
+        .expect("target killed");
+    assert!(outcome.is_conserved());
+    let heat_before = sim.heat_raw();
+    let energy_before = sim.cells().get(attacker).unwrap().energy_raw;
+    let rejects_before = sim.counters().action_rejected;
+    let envelope = ActionEnvelope::new(
+        sim.tick(),
+        attacker,
+        0,
+        ActionIntent::Puncture { target: 0 },
+    );
+    sim.resolve_action_envelopes(&[envelope]).unwrap();
+    assert_eq!(sim.counters().punctures, 0);
+    assert_eq!(sim.heat_raw(), heat_before);
+    assert_eq!(sim.cells().get(attacker).unwrap().energy_raw, energy_before);
+    assert_eq!(sim.counters().action_rejected, rejects_before + 1);
+    assert!(sim.tick_capture().contacts.is_empty());
+    assert!(sim.reservation_ledger().is_empty());
+    assert!(sim.audit().balanced);
 }

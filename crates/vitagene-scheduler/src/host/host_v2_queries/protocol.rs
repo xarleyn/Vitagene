@@ -323,6 +323,12 @@ impl HostCore {
             SimV2QueryPayloadV1::GetTraceV2(query) => self
                 .query_trace_v2(query)
                 .map(|view| SimV2QueryResultV1::TraceV2(Box::new(view))),
+            SimV2QueryPayloadV1::GetPhenotype(query) => self
+                .query_phenotype(query)
+                .map(|view| SimV2QueryResultV1::Phenotype(Box::new(view))),
+            SimV2QueryPayloadV1::GetPhenotypeTable(query) => self
+                .query_phenotype_table(query)
+                .map(|view| SimV2QueryResultV1::PhenotypeTable(Box::new(view))),
         }
     }
 }

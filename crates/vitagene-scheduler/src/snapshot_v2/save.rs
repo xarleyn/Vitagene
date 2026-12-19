@@ -274,6 +274,7 @@ impl Simulation {
             mutation: scheduler_mutation_to_v2(self),
             conjugation: scheduler_conjugation_to_v2(self),
             differentiation: scheduler_differentiation_to_v2(self),
+            action_state: Some(scheduler_action_state_to_v2(self)?),
         };
         Ok(WorldSnapshotV2 {
             world_config,

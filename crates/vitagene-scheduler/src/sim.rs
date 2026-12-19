@@ -113,7 +113,8 @@ use vitagene_signaling::JunctionState;
 use vitagene_world::{FieldChannel, World, WorldError};
 
 use crate::actions::{
-    ActionEnvelope, MetabolicKey, is_metabolic_intent, metabolic_key, order_action_envelopes,
+    ActionEnvelope, MetabolicKey, ReservationKey, ReservationLedger, ReservationRequest,
+    is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 use crate::capture::{
@@ -630,6 +631,9 @@ pub struct Simulation {
     pub(crate) pending_attach: BTreeMap<CellId, AttachRequest>,
     pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
     pub(crate) reinforcements: BTreeMap<CellId, Reinforcement>,
+    /// Deterministic resource/attachment reservation ledger for conflict
+    /// resolution and pending staged operations (ADR-0010).
+    pub(crate) reservations: ReservationLedger,
     pub(crate) organic_fuel: Vec<i64>,
     pub(crate) organic_detritus: Vec<i64>,
     /// Exact global matter weight `sum(matter_raw * potential_u_per_q)`.
@@ -652,6 +656,10 @@ pub struct Simulation {
     pub(crate) capture_plan: TickCapturePlan,
     pub(crate) tick_capture: TickCapture,
     pub(crate) activity: BTreeMap<CellId, crate::frame::Activity>,
+    /// Ephemeral derived phenotype cache (`GenomeId -> PhenotypeV1`). Not
+    /// authoritative state, never hashed, persisted or RNG-consuming; rebuilt
+    /// deterministically on restore.
+    pub(crate) phenotype_cache: std::sync::Mutex<crate::phenotype::PhenotypeCache>,
     /// Ephemeral execution plan (not authoritative state, never hashed or
     /// persisted in snapshots).
     pub(crate) runtime: ExecutionRuntime,

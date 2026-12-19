@@ -59,10 +59,12 @@ pub use sim::{
     SimReplyV1, SimRequestV1, SimState, SimStatus, SnapshotRefV1,
 };
 pub use sim_v2_queries::{
-    ActionIntentPayloadV1, AnalyticsViewV1, BranchesViewV1, CellVmViewV1, DetectorStateV1,
-    FieldTilesResultV1, LineageViewV1, MilestonesResultV1, OrganismViewV1, SimV2QueryId,
-    SimV2QueryMessage, SimV2QueryMessageKind, SimV2QueryReply, SimV2QueryReplyBodyV1,
-    SimV2QueryRequest, SimV2QueryResultType, SimV2QueryResultV1, TraceEntryV2, TracePageV2,
+    ActionIntentPayloadV1, AnalyticsViewV1, BranchesViewV1, CellPhenotypeSlotV1, CellVmViewV1,
+    DetectorStateV1, FieldTilesResultV1, GenomeSlotV1, GetPhenotypeQueryV1,
+    GetPhenotypeTableQueryV1, LineageViewV1, MilestonesResultV1, OrganismViewV1, PhenotypeResultV1,
+    PhenotypeSlotV1, PhenotypeTableV1, PhenotypeTargetV1, SimV2QueryId, SimV2QueryMessage,
+    SimV2QueryMessageKind, SimV2QueryReply, SimV2QueryReplyBodyV1, SimV2QueryRequest,
+    SimV2QueryResultType, SimV2QueryResultV1, TraceEntryV2, TracePageV2, VisualPhenotypeV1,
 };
 pub use snapshot::{EncodedSection, SnapshotFixture, WorldSnapshot};
 pub use snapshot_v2::{WorldSnapshotV2, fixture_manifest_params_v2};

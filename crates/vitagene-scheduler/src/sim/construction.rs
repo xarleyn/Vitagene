@@ -90,6 +90,7 @@ impl Simulation {
             pending_attach: BTreeMap::new(),
             pending_hgt: BTreeMap::new(),
             reinforcements: BTreeMap::new(),
+            reservations: ReservationLedger::new(),
             organic_fuel: Vec::new(),
             organic_detritus: Vec::new(),
             weighted_matter_sum: 0,
@@ -109,6 +110,7 @@ impl Simulation {
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
             activity: BTreeMap::new(),
+            phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
             runtime: ExecutionRuntime::default(),
         };
         let mut sim = sim;

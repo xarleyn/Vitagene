@@ -395,6 +395,16 @@ impl Simulation {
     pub fn pending_metabolic_count(&self) -> usize {
         self.pending_metabolic.values().map(Vec::len).sum()
     }
+    /// Deterministic action admission/reservation ledger (active entries are
+    /// persisted in the v2 snapshot action-state extension).
+    pub fn reservation_ledger(&self) -> &crate::actions::ReservationLedger {
+        &self.reservations
+    }
+    /// Iterates pending metabolic envelopes in canonical `(CellId, FIFO)`
+    /// order. Each envelope preserves tick/phase/ordinal/provenance fields.
+    pub fn pending_action_envelopes(&self) -> impl Iterator<Item = &ActionEnvelope> {
+        self.pending_metabolic.values().flat_map(|list| list.iter())
+    }
 
     /// Current orientation heading of a live cell in raw Q16.16 turns
     /// (`1.0 = 65_536 = one full revolution`; new founders start at 0).

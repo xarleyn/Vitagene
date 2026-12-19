@@ -483,6 +483,7 @@ impl WorldSnapshotV2 {
                 mutation: None,
                 conjugation: None,
                 differentiation: None,
+                action_state: None,
             },
             cells: CellPageV2 {
                 next_cell_id: 1,

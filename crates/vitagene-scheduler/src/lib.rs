@@ -47,6 +47,7 @@ mod hash;
 pub mod host;
 mod intervention;
 pub mod lod;
+mod phenotype;
 mod replay;
 mod runtime;
 mod sim;
@@ -65,6 +66,9 @@ mod mechanics_tests;
 #[cfg(test)]
 #[path = "../tests/unit/mutation_v2_tests.rs"]
 mod mutation_v2_tests;
+#[cfg(test)]
+#[path = "../tests/unit/phenotype_tests.rs"]
+mod phenotype_tests;
 #[cfg(test)]
 #[path = "../tests/unit/replay_tests.rs"]
 mod replay_tests;
@@ -91,8 +95,10 @@ mod vit_110_tests;
 mod vit_112_tests;
 
 pub use actions::{
-    ActionEnvelope, MetabolicKey, PRIORITY_ABSORB, PRIORITY_CONVERT, PRIORITY_DIVIDE,
-    PRIORITY_REPAIR, PRIORITY_REPLICATE, PRIORITY_SYNTHESIZE, encode_envelope, encode_intent,
+    ActionConflictClass, ActionEnvelope, ActionTarget, MetabolicKey, PRIORITY_ABSORB,
+    PRIORITY_CONVERT, PRIORITY_DIVIDE, PRIORITY_REPAIR, PRIORITY_REPLICATE, PRIORITY_SYNTHESIZE,
+    Reservation, ReservationError, ReservationKey, ReservationKind, ReservationLedger,
+    ReservationRequest, action_conflict_class, action_target, encode_envelope, encode_intent,
     intent_priority, is_metabolic_intent, metabolic_key, order_action_envelopes,
 };
 pub use audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
@@ -142,6 +148,10 @@ pub use host::{
     QUOTA_SCOPE_ACTOR_PREFIX, QUOTA_UNIT_REQUEST_COUNT, SimHost, TrustedUiContext,
     default_genesis_simulation, desktop_living_simulation, spawn_desktop_living,
     spawn_desktop_living_with_repository,
+};
+pub use phenotype::{
+    CachedPhenotype, PhenotypeCache, PhenotypeCacheStats, phenotype_rgb8, visual_phenotype,
+    visual_phenotype_for_genome,
 };
 pub use replay::{
     ReplayCompatibilityCheck, ReplayEngineError, ReplayRunOptions, ReplayRunOutcome,

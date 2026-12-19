@@ -45,14 +45,15 @@ use vitagene_protocol::snapshot_v2::{
     MetabolismConfigV2, MorphogenesisConfigV2, NutrientPatchPatternV2, OrganismComponentV2,
     OrganismEdgeV2, OrganismStateV2, PendingActionsV2, PendingAttachV2, PendingHgtV2,
     PhysicsBodyV2, PhysicsConfigV2, PhysicsRemaindersV2, PhysicsStateV2, ReinforcementV2,
-    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, RngStateV2, RngStreamStateV2,
-    SchedulerAbioticV2, SchedulerCombatV2, SchedulerConjugationV2, SchedulerDifferentiationV2,
-    SchedulerMutationV2, SchedulerStateV2, SchedulerSurfaceV2, SchedulerTransmissionV2,
-    SignalChannelRateV2, SignalingConfigV2, SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2,
-    TemperatureCycleV2, TransmissionConfigV2, TransmissionDirectionV2, TransmissionImpulseV2,
-    V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT, V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT,
-    V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT, V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2,
-    VmConfigV2, VmPageV2, VmStateV2, WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
+    ReplayInputRecordV2, ReplaySegmentV2, ReplayStateV2, ReservationV2, RngStateV2,
+    RngStreamStateV2, SchedulerAbioticV2, SchedulerActionStateV2, SchedulerCombatV2,
+    SchedulerConjugationV2, SchedulerDifferentiationV2, SchedulerMutationV2, SchedulerStateV2,
+    SchedulerSurfaceV2, SchedulerTransmissionV2, SignalChannelRateV2, SignalingConfigV2,
+    SimCountersV2, SurfaceConfigV2, SurfaceMarkerV2, TemperatureCycleV2, TransmissionConfigV2,
+    TransmissionDirectionV2, TransmissionImpulseV2, V2_CELL_BOND_SLOTS, V2_FIELD_CHANNEL_COUNT,
+    V2_MAX_ACTIONS_PER_CELL, V2_SIGNAL_ID_COUNT, V2_UNMAPPED_SIGNAL_ID, V2_VM_COST_COUNT,
+    V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT, Vec2RawV2, VmConfigV2, VmPageV2, VmStateV2,
+    WorldConfigV2, WorldGeometryV2, WorldSnapshotV2,
 };
 use vitagene_protocol::{Digest, WorldId};
 use vitagene_replay::{
@@ -65,6 +66,7 @@ use vitagene_signaling::{
 };
 use vitagene_world::{Boundary, FieldChannel, World, WorldConfig};
 
+use crate::actions::{Reservation, ReservationKey, ReservationKind, ReservationLedger};
 use crate::capture::{TickCapture, TickCapturePlan};
 use crate::config::{
     AbioticConfig, CadenceConfig, CombatConfig, LightAxis, LightCycle, LightGradient,
@@ -675,6 +677,190 @@ fn action_envelope_from_v2(
         intent: action_intent_from_v2(&envelope.intent),
         reservation_ref: envelope.reservation_ref,
     })
+}
+
+fn reservation_to_v2(reservation: &Reservation) -> ReservationV2 {
+    let (kind, target_cell, channel) = match reservation.key {
+        ReservationKey::EnergyDebit(_) => (ReservationKind::EnergyDebit, None, None),
+        ReservationKey::PoolDebit { channel, .. } => {
+            (ReservationKind::PoolDebit, None, Some(channel))
+        }
+        ReservationKey::PoolCredit { cell, channel } => {
+            (ReservationKind::PoolCredit, Some(cell), Some(channel))
+        }
+        ReservationKey::BondSlot(_) => (ReservationKind::BondSlot, None, None),
+        ReservationKey::Attachment { target, .. } => {
+            (ReservationKind::Attachment, Some(target), None)
+        }
+        ReservationKey::Division(_) => (ReservationKind::Division, None, None),
+        ReservationKey::ContactAttack { target, .. } => {
+            (ReservationKind::ContactAttack, Some(target), None)
+        }
+        ReservationKey::ContactDefense(_) => (ReservationKind::ContactDefense, None, None),
+    };
+    ReservationV2 {
+        id: reservation.id,
+        tick: reservation.tick.get(),
+        phase: reservation.phase.code(),
+        source_cell: reservation.source_cell.raw(),
+        action_ordinal: reservation.action_ordinal,
+        kind: kind.code(),
+        target_cell: target_cell.map(CellId::raw),
+        channel,
+        amount_raw: reservation.amount_raw,
+    }
+}
+
+fn reservation_from_v2(dto: &ReservationV2) -> Result<Reservation, SimError> {
+    if dto.phase > 3 {
+        return Err(snap_err(format!(
+            "reservation {} phase {} out of range",
+            dto.id, dto.phase
+        )));
+    }
+    let kind = ReservationKind::from_code(dto.kind).ok_or_else(|| {
+        snap_err(format!(
+            "reservation {} has unknown kind {}",
+            dto.id, dto.kind
+        ))
+    })?;
+    let source_cell = CellId(dto.source_cell);
+    let channel_matches = matches!(dto.channel, Some(0..=5));
+    let key = match kind {
+        ReservationKind::EnergyDebit => {
+            if dto.target_cell.is_some() || dto.channel.is_some() {
+                return Err(snap_err("energy reservation must not carry target/channel"));
+            }
+            ReservationKey::EnergyDebit(source_cell)
+        }
+        ReservationKind::PoolDebit => {
+            if dto.target_cell.is_some() || !channel_matches {
+                return Err(snap_err("pool debit reservation requires channel 0..=5"));
+            }
+            ReservationKey::PoolDebit {
+                cell: source_cell,
+                channel: dto
+                    .channel
+                    .ok_or_else(|| snap_err("missing pool debit channel"))?,
+            }
+        }
+        ReservationKind::PoolCredit => {
+            if !channel_matches {
+                return Err(snap_err("pool credit reservation requires channel 0..=5"));
+            }
+            let cell = dto
+                .target_cell
+                .map(CellId)
+                .ok_or_else(|| snap_err("pool credit reservation requires target cell"))?;
+            ReservationKey::PoolCredit {
+                cell,
+                channel: dto
+                    .channel
+                    .ok_or_else(|| snap_err("missing pool credit channel"))?,
+            }
+        }
+        ReservationKind::BondSlot => {
+            if dto.target_cell.is_some() || dto.channel.is_some() || dto.amount_raw <= 0 {
+                return Err(snap_err("invalid bond slot reservation fields"));
+            }
+            ReservationKey::BondSlot(source_cell)
+        }
+        ReservationKind::Attachment => {
+            if dto.channel.is_some() || dto.amount_raw <= 0 {
+                return Err(snap_err("invalid attachment reservation fields"));
+            }
+            let target = dto
+                .target_cell
+                .map(CellId)
+                .ok_or_else(|| snap_err("attachment reservation requires target cell"))?;
+            ReservationKey::Attachment {
+                source: source_cell,
+                target,
+            }
+        }
+        ReservationKind::Division => {
+            if dto.target_cell.is_some() || dto.channel.is_some() || dto.amount_raw <= 0 {
+                return Err(snap_err("invalid division reservation fields"));
+            }
+            ReservationKey::Division(source_cell)
+        }
+        ReservationKind::ContactAttack => {
+            if dto.channel.is_some() || dto.amount_raw < 0 {
+                return Err(snap_err("invalid contact attack reservation fields"));
+            }
+            let target = dto
+                .target_cell
+                .map(CellId)
+                .ok_or_else(|| snap_err("contact attack reservation requires target cell"))?;
+            ReservationKey::ContactAttack {
+                source: source_cell,
+                target,
+            }
+        }
+        ReservationKind::ContactDefense => {
+            if dto.target_cell.is_some() || dto.channel.is_some() || dto.amount_raw < 0 {
+                return Err(snap_err("invalid contact defense reservation fields"));
+            }
+            ReservationKey::ContactDefense(source_cell)
+        }
+    };
+    Ok(Reservation {
+        id: dto.id,
+        tick: Tick(dto.tick),
+        phase: Phase::new(dto.phase),
+        source_cell,
+        action_ordinal: dto.action_ordinal,
+        key,
+        amount_raw: dto.amount_raw,
+    })
+}
+
+fn scheduler_action_state_to_v2(sim: &Simulation) -> Result<SchedulerActionStateV2, SimError> {
+    let tick = sim.tick.get();
+    let next_tick = tick
+        .checked_add(1)
+        .ok_or_else(|| snap_err("scheduler tick overflow while capturing action state"))?;
+    Ok(SchedulerActionStateV2 {
+        phase: u16::from(Phase::COMMIT_BARRIER.code()),
+        next_tick,
+        next_reservation_id: sim.reservations.next_id(),
+        settled_reservations: sim.reservations.settled_count(),
+        released_reservations: sim.reservations.released_count(),
+        reservations: sim.reservations.entries().map(reservation_to_v2).collect(),
+    })
+}
+
+fn restore_reservation_ledger(
+    action_state: Option<&SchedulerActionStateV2>,
+    tick: Tick,
+) -> Result<ReservationLedger, SimError> {
+    let Some(action_state) = action_state else {
+        return Ok(ReservationLedger::new());
+    };
+    if action_state.phase > 3 {
+        return Err(snap_err("snapshot scheduler action phase out of range"));
+    }
+    let expected_next_tick = tick
+        .get()
+        .checked_add(1)
+        .ok_or_else(|| snap_err("snapshot scheduler tick overflow"))?;
+    if action_state.next_tick != expected_next_tick {
+        return Err(snap_err(format!(
+            "snapshot scheduler next_tick {} does not equal tick+1 {}",
+            action_state.next_tick, expected_next_tick
+        )));
+    }
+    let mut entries = Vec::with_capacity(action_state.reservations.len());
+    for reservation in &action_state.reservations {
+        entries.push(reservation_from_v2(reservation)?);
+    }
+    ReservationLedger::from_parts(
+        action_state.next_reservation_id,
+        action_state.settled_reservations,
+        action_state.released_reservations,
+        entries,
+    )
+    .map_err(|error| snap_err(format!("invalid snapshot reservation ledger: {error:?}")))
 }
 
 fn death_cause_code(cause: DeathCause) -> u8 {

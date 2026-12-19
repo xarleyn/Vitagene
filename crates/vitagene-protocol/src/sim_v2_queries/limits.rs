@@ -14,14 +14,20 @@ pub const SIM_V2_QUERY_DETECTOR_STATE_SCHEMA_VERSION: u16 = 1;
 
 /// First query ID implemented by this codec.
 pub const SIM_V2_QUERY_ID_START: u16 = 0x4001;
-/// Last query ID implemented by this codec.
+/// Last query ID implemented by the original v2.1 query round.
 pub const SIM_V2_QUERY_ID_V1_END: u16 = 0x4008;
+/// Last query ID implemented by this codec (includes the additive phenotype
+/// extension `GetPhenotype = 0x4009`, `GetPhenotypeTable = 0x400A`).
+pub const SIM_V2_QUERY_ID_IMPLEMENTED_END: u16 = 0x400A;
 /// Last query ID in the reserved query namespace.
 pub const SIM_V2_QUERY_ID_END: u16 = 0x4FFF;
 /// First result type ID implemented by this codec.
 pub const SIM_V2_QUERY_RESULT_ID_START: u16 = 0x5001;
-/// Last result type ID implemented by this codec.
+/// Last result type ID implemented by the original v2.1 query round.
 pub const SIM_V2_QUERY_RESULT_ID_V1_END: u16 = 0x5008;
+/// Last result type ID implemented by this codec (includes the additive
+/// phenotype extension `Phenotype = 0x5009`, `PhenotypeTable = 0x500A`).
+pub const SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END: u16 = 0x500A;
 /// Last result type ID in the reserved result namespace.
 pub const SIM_V2_QUERY_RESULT_ID_END: u16 = 0x5FFF;
 

@@ -37,9 +37,21 @@ impl Simulation {
             .unwrap_or(Fx::ZERO);
         let body_index = BodyIndex::build(&self.bodies);
         for id in to_divide {
-            self.try_divide_cell(id, max_body_radius, &body_index)?;
+            let births_before = self.counters.births;
+            let outcome = self.try_divide_cell(id, max_body_radius, &body_index);
+            let key = ReservationKey::Division(id);
+            if outcome.is_ok() && self.counters.births > births_before {
+                self.reservations
+                    .settle_matching(|reservation| reservation.key == key);
+            } else {
+                self.reservations
+                    .release_matching(|reservation| reservation.key == key);
+            }
+            outcome?;
         }
         self.divide_requests.clear();
+        self.reservations
+            .release_matching(|reservation| matches!(reservation.key, ReservationKey::Division(_)));
         Ok(())
     }
 

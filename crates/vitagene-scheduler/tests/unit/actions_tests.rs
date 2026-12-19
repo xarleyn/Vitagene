@@ -207,3 +207,188 @@ fn metabolic_keys_follow_v1_resource_namespace() {
         Err(MetabolicError::UnsupportedChannel(6))
     );
 }
+
+#[test]
+fn envelope_projection_and_conflict_classes_follow_canonical_fields() {
+    let intent = ActionIntent::Transfer {
+        substance: 2,
+        amount: 65_536,
+        target: 0,
+    };
+    let mut envelope = ActionEnvelope::new(Tick(4), CellId(7), 3, intent);
+    assert_eq!(envelope.phase, Phase::TICK);
+    assert_eq!(envelope.source_gene_reference, None);
+    assert_eq!(envelope.source_instruction_address, None);
+    assert_eq!(envelope.reservation_ref, None);
+    assert_eq!(envelope.kind(), "Transfer");
+    assert_eq!(
+        envelope.target(),
+        ActionTarget::SubstanceTarget {
+            substance: 2,
+            target: 0
+        }
+    );
+    let mut expected_payload = Vec::new();
+    encode_intent(&intent, &mut expected_payload);
+    assert_eq!(envelope.payload_bytes(), expected_payload);
+    envelope = envelope.with_provenance(Some(5), Some(9), Some(42));
+    assert_eq!(envelope.source_gene_reference, Some(5));
+    assert_eq!(envelope.source_instruction_address, Some(9));
+    assert_eq!(envelope.reservation_ref, Some(42));
+
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Attach { target: 0 }),
+        Some(ActionConflictClass::Attachment)
+    );
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Transfer {
+            substance: 1,
+            amount: 1,
+            target: 0
+        }),
+        Some(ActionConflictClass::Transfer)
+    );
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Divide),
+        Some(ActionConflictClass::Division)
+    );
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Digest {
+            target: 0,
+            amount: 1
+        }),
+        Some(ActionConflictClass::Contact)
+    );
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Reinforce { amount: 1 }),
+        Some(ActionConflictClass::Contact)
+    );
+    assert_eq!(
+        action_conflict_class(&ActionIntent::Move {
+            heading: 0,
+            distance: 1
+        }),
+        None
+    );
+    assert_eq!(
+        action_target(&ActionIntent::Express { gene: 4 }),
+        ActionTarget::Gene(4)
+    );
+    assert_eq!(
+        action_target(&ActionIntent::Integrate { locus: 4 }),
+        ActionTarget::Locus(4)
+    );
+}
+
+#[test]
+fn ordering_tie_breaks_duplicate_keys_by_phase_and_payload_bytes() {
+    let a = env(1, 0, 2, ActionIntent::Rotate { delta: 1 });
+    let b = env(1, 0, 2, ActionIntent::Rotate { delta: 2 });
+    let mut order1 = vec![a.clone(), b.clone()];
+    let mut order2 = vec![b, a];
+    order_action_envelopes(&mut order1);
+    order_action_envelopes(&mut order2);
+    assert_eq!(order1, order2);
+    assert_eq!(order1[0].payload(), &ActionIntent::Rotate { delta: 1 });
+
+    let mut early_phase = env(1, 0, 2, ActionIntent::Divide);
+    early_phase.phase = Phase::PRE_TICK;
+    let late_phase = env(1, 0, 2, ActionIntent::Divide);
+    let mut p1 = vec![late_phase, early_phase.clone()];
+    let mut p2 = vec![early_phase, env(1, 0, 2, ActionIntent::Divide)];
+    order_action_envelopes(&mut p1);
+    order_action_envelopes(&mut p2);
+    assert_eq!(p1[0].phase, Phase::PRE_TICK);
+    assert_eq!(p1, p2);
+}
+
+#[test]
+fn reservation_ledger_is_atomic_ordered_and_accounts_settle_release() {
+    let mut ledger = ReservationLedger::new();
+    let requests = [
+        ReservationRequest::new(ReservationKey::EnergyDebit(CellId(1)), 10),
+        ReservationRequest::new(
+            ReservationKey::PoolDebit {
+                cell: CellId(1),
+                channel: 1,
+            },
+            5,
+        ),
+        ReservationRequest::new(
+            ReservationKey::PoolCredit {
+                cell: CellId(2),
+                channel: 1,
+            },
+            4,
+        ),
+        ReservationRequest::new(
+            ReservationKey::Attachment {
+                source: CellId(1),
+                target: CellId(2),
+            },
+            1,
+        ),
+        ReservationRequest::new(ReservationKey::Division(CellId(1)), 1),
+    ];
+    let ids = ledger
+        .reserve_batch(&requests, Tick(3), Phase::TICK, CellId(1), 7)
+        .unwrap();
+    assert_eq!(ids, vec![1, 2, 3, 4, 5]);
+    assert_eq!(ledger.next_id(), 6);
+    assert_eq!(ledger.len(), 5);
+    assert_eq!(ledger.reserved_energy(CellId(1)), 10);
+    assert_eq!(ledger.reserved_pool_debit(CellId(1), 1), 5);
+    assert_eq!(ledger.reserved_pool_credit(CellId(2), 1), 4);
+    assert_eq!(
+        ledger.entries().map(|entry| entry.id).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5]
+    );
+    let first = ledger.get(1).expect("entry 1");
+    assert_eq!(first.tick, Tick(3));
+    assert_eq!(first.phase, Phase::TICK);
+    assert_eq!(first.source_cell, CellId(1));
+    assert_eq!(first.action_ordinal, 7);
+
+    // Negative batch is rejected atomically without consuming ids.
+    let before_len = ledger.len();
+    let before_next = ledger.next_id();
+    assert_eq!(
+        ledger.reserve_batch(
+            &[ReservationRequest::new(
+                ReservationKey::EnergyDebit(CellId(3)),
+                -1
+            )],
+            Tick(3),
+            Phase::TICK,
+            CellId(3),
+            0
+        ),
+        Err(ReservationError::NegativeAmount)
+    );
+    assert_eq!(ledger.len(), before_len);
+    assert_eq!(ledger.next_id(), before_next);
+
+    // Settle one and release one; totals are updated exactly.
+    assert_eq!(ledger.settle(1).unwrap().id, 1);
+    assert_eq!(ledger.release(2).unwrap().id, 2);
+    assert_eq!(ledger.settled_count(), 1);
+    assert_eq!(ledger.released_count(), 1);
+    assert_eq!(ledger.reserved_energy(CellId(1)), 0);
+    assert_eq!(ledger.reserved_pool_debit(CellId(1), 1), 0);
+    assert_eq!(ledger.release_involving_cell(CellId(2)), 2);
+    assert_eq!(ledger.released_count(), 3);
+    assert_eq!(ledger.settle(5).unwrap().id, 5);
+    assert!(ledger.is_empty());
+    assert_eq!(ledger.settled_count(), 2);
+
+    // Restored parts rebuild identical totals and ordering.
+    let reconstructed = ReservationLedger::from_parts(6, 2, 3, Vec::new()).unwrap();
+    assert_eq!(reconstructed.next_id(), 6);
+    assert_eq!(reconstructed.settled_count(), 2);
+    assert_eq!(reconstructed.released_count(), 3);
+    assert!(ReservationLedger::from_parts(1, 0, 0, Vec::new()).is_ok());
+    assert_eq!(
+        ReservationLedger::from_parts(0, 0, 0, Vec::new()),
+        Err(ReservationError::InvalidLedger("next_id must be positive"))
+    );
+}

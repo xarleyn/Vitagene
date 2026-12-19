@@ -87,7 +87,7 @@ v2_query_u16_registry! {
 
 v2_query_u16_registry! {
     /// Read-only observation query IDs (`0x4001..=0x4FFF`;
-    /// `0x4009..=0x4FFF` reserved, never reused).
+    /// `0x400B..=0x4FFF` reserved, never reused).
     pub enum SimV2QueryId {
         GetCellVm = 0x4001,
         GetField = 0x4002,
@@ -97,12 +97,14 @@ v2_query_u16_registry! {
         GetMilestones = 0x4006,
         GetBranches = 0x4007,
         GetTraceV2 = 0x4008,
+        GetPhenotype = 0x4009,
+        GetPhenotypeTable = 0x400A,
     }
 }
 
 v2_query_u16_registry! {
     /// Typed query result IDs (`0x5001..=0x5FFF`;
-    /// `0x5009..=0x5FFF` reserved, never reused).
+    /// `0x500B..=0x5FFF` reserved, never reused).
     pub enum SimV2QueryResultType {
         CellVm = 0x5001,
         FieldTiles = 0x5002,
@@ -112,6 +114,8 @@ v2_query_u16_registry! {
         Milestones = 0x5006,
         Branches = 0x5007,
         TraceV2 = 0x5008,
+        Phenotype = 0x5009,
+        PhenotypeTable = 0x500A,
     }
 }
 
@@ -265,6 +269,8 @@ impl SimV2QueryId {
             Self::GetMilestones => SimV2QueryResultType::Milestones,
             Self::GetBranches => SimV2QueryResultType::Branches,
             Self::GetTraceV2 => SimV2QueryResultType::TraceV2,
+            Self::GetPhenotype => SimV2QueryResultType::Phenotype,
+            Self::GetPhenotypeTable => SimV2QueryResultType::PhenotypeTable,
         }
     }
 }
@@ -281,6 +287,8 @@ impl SimV2QueryResultType {
             Self::Milestones => SimV2QueryId::GetMilestones,
             Self::Branches => SimV2QueryId::GetBranches,
             Self::TraceV2 => SimV2QueryId::GetTraceV2,
+            Self::Phenotype => SimV2QueryId::GetPhenotype,
+            Self::PhenotypeTable => SimV2QueryId::GetPhenotypeTable,
         }
     }
 }

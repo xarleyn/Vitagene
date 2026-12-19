@@ -256,6 +256,8 @@ impl Simulation {
             }
         }
 
+        let reservations =
+            restore_reservation_ledger(snapshot.scheduler.action_state.as_ref(), tick)?;
         let reng_stream = |stream_id: u64| -> Result<Pcg32, SimError> {
             let stream = snapshot
                 .rng
@@ -378,6 +380,7 @@ impl Simulation {
             pending_attach,
             pending_hgt,
             reinforcements,
+            reservations,
             organic_fuel: snapshot.fields.organic_fuel.clone(),
             organic_detritus: snapshot.fields.organic_detritus.clone(),
             weighted_matter_sum: 0,
@@ -416,6 +419,7 @@ impl Simulation {
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
             activity: Default::default(),
+            phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
             runtime: crate::runtime::ExecutionRuntime::default(),
         };
         sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();

@@ -528,6 +528,73 @@ fn trace_result() -> TracePageV2 {
     }
 }
 
+fn visual_phenotype_at(digest_byte: u8, rgb8: [u8; 3]) -> VisualPhenotypeV1 {
+    VisualPhenotypeV1 {
+        schema_version: VISUAL_PHENOTYPE_SCHEMA_VERSION,
+        palette_version: VISUAL_PHENOTYPE_PALETTE_VERSION,
+        rgb8,
+        wall_thickness_q16: 32_768,
+        wall_waviness_q16: 16_384,
+        shape_class: 2,
+        shape_param_q16: 21_845,
+        phenotype_digest: digest(digest_byte).0,
+    }
+}
+
+fn phenotype_result() -> PhenotypeResultV1 {
+    PhenotypeResultV1 {
+        snapshot: snapshot_ref(),
+        genome: genome_ref(),
+        cell_id: Some(7),
+        cassette_present: true,
+        phenotype: visual_phenotype_at(0x90, [0x7a, 0xbe, 0xef]),
+    }
+}
+
+fn phenotype_table_result() -> PhenotypeTableV1 {
+    let first = visual_phenotype_at(0x10, [0x20, 0x40, 0x60]);
+    let second = visual_phenotype_at(0x20, [0x7a, 0xbe, 0xef]);
+    PhenotypeTableV1 {
+        snapshot: snapshot_ref(),
+        schema_version: VISUAL_PHENOTYPE_SCHEMA_VERSION,
+        palette_version: VISUAL_PHENOTYPE_PALETTE_VERSION,
+        palette: vec![
+            PhenotypeSlotV1 {
+                slot: 0,
+                color_index: visual_phenotype_color_index(first.rgb8),
+                phenotype: first,
+            },
+            PhenotypeSlotV1 {
+                slot: 1,
+                color_index: visual_phenotype_color_index(second.rgb8),
+                phenotype: second,
+            },
+        ],
+        genomes: vec![
+            GenomeSlotV1 {
+                slot: 0,
+                genome: GenomeRefV1::new(1, digest(0x10)),
+            },
+            GenomeSlotV1 {
+                slot: 1,
+                genome: GenomeRefV1::new(1, digest(0x20)),
+            },
+        ],
+        cells: vec![
+            CellPhenotypeSlotV1 {
+                cell_id: 7,
+                genome_slot: 0,
+                phenotype_slot: 0,
+            },
+            CellPhenotypeSlotV1 {
+                cell_id: 12,
+                genome_slot: 1,
+                phenotype_slot: 1,
+            },
+        ],
+    }
+}
+
 fn query_request(payload: SimV2QueryPayloadV1) -> SimV2QueryRequest {
     let snapshot = payload.snapshot().clone();
     SimV2QueryRequest {
@@ -634,6 +701,26 @@ fn request_payloads() -> Vec<(SimV2QueryId, SimV2QueryPayloadV1)> {
                 page: default_page(),
             })),
         ),
+        (
+            SimV2QueryId::GetPhenotype,
+            SimV2QueryPayloadV1::GetPhenotype(Box::new(GetPhenotypeQueryV1 {
+                snapshot: snapshot_ref(),
+                target: PhenotypeTargetV1::Genome(genome_ref()),
+            })),
+        ),
+        (
+            SimV2QueryId::GetPhenotype,
+            SimV2QueryPayloadV1::GetPhenotype(Box::new(GetPhenotypeQueryV1 {
+                snapshot: snapshot_ref(),
+                target: PhenotypeTargetV1::Cell { cell_id: 7 },
+            })),
+        ),
+        (
+            SimV2QueryId::GetPhenotypeTable,
+            SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(GetPhenotypeTableQueryV1 {
+                snapshot: snapshot_ref(),
+            })),
+        ),
     ]
 }
 
@@ -670,6 +757,14 @@ fn reply_results() -> Vec<(SimV2QueryId, SimV2QueryResultV1)> {
         (
             SimV2QueryId::GetTraceV2,
             SimV2QueryResultV1::TraceV2(Box::new(trace_result())),
+        ),
+        (
+            SimV2QueryId::GetPhenotype,
+            SimV2QueryResultV1::Phenotype(Box::new(phenotype_result())),
+        ),
+        (
+            SimV2QueryId::GetPhenotypeTable,
+            SimV2QueryResultV1::PhenotypeTable(Box::new(phenotype_table_result())),
         ),
     ]
 }
@@ -819,9 +914,11 @@ fn query_registries_are_permanent_and_disjoint() {
     assert_eq!(SIM_V2_QUERY_PROTOCOL_MINOR, 1);
     assert_eq!(SIM_V2_QUERY_ID_START, 0x4001);
     assert_eq!(SIM_V2_QUERY_ID_V1_END, 0x4008);
+    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400A);
     assert_eq!(SIM_V2_QUERY_ID_END, 0x4FFF);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_START, 0x5001);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_V1_END, 0x5008);
+    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500A);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_END, 0x5FFF);
 
     let expected_queries = [
@@ -833,6 +930,8 @@ fn query_registries_are_permanent_and_disjoint() {
         (SimV2QueryId::GetMilestones, 0x4006, "GetMilestones"),
         (SimV2QueryId::GetBranches, 0x4007, "GetBranches"),
         (SimV2QueryId::GetTraceV2, 0x4008, "GetTraceV2"),
+        (SimV2QueryId::GetPhenotype, 0x4009, "GetPhenotype"),
+        (SimV2QueryId::GetPhenotypeTable, 0x400A, "GetPhenotypeTable"),
     ];
     assert_eq!(SimV2QueryId::ALL.len(), expected_queries.len());
     let mut seen = BTreeSet::new();
@@ -864,6 +963,12 @@ fn query_registries_are_permanent_and_disjoint() {
         (SimV2QueryResultType::Milestones, 0x5006, "Milestones"),
         (SimV2QueryResultType::Branches, 0x5007, "Branches"),
         (SimV2QueryResultType::TraceV2, 0x5008, "TraceV2"),
+        (SimV2QueryResultType::Phenotype, 0x5009, "Phenotype"),
+        (
+            SimV2QueryResultType::PhenotypeTable,
+            0x500A,
+            "PhenotypeTable",
+        ),
     ];
     assert_eq!(SimV2QueryResultType::ALL.len(), expected_results.len());
     for (id, raw, name) in expected_results {
@@ -888,8 +993,8 @@ fn query_registries_are_permanent_and_disjoint() {
     }
 
     for reserved in [
-        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x4009,
-        0x4FFF, 0x5000, 0x5009, 0x5FFF, 0x1001, 0x100A, 0x2001,
+        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x400B,
+        0x4FFF, 0x5000, 0x500B, 0x5FFF, 0x1001, 0x100A, 0x2001,
     ] {
         assert!(
             SimV2QueryId::from_u16(reserved).is_err(),
@@ -909,10 +1014,10 @@ fn query_registries_are_permanent_and_disjoint() {
     let registries: [&[u16]; 12] = [
         &[0x0203, 0x0204],
         &[
-            0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008,
+            0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008, 0x4009, 0x400A,
         ],
         &[
-            0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5008,
+            0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5008, 0x5009, 0x500A,
         ],
         &[1, 2, 3, 4, 5],
         &[1, 2, 3, 4, 5, 6],
@@ -1182,7 +1287,7 @@ fn framing_versions_unknown_ids_and_malformed_bytes_are_rejected() {
     ));
 
     // Unknown / reserved / foreign query IDs at offset 88..90.
-    for bad in [0x4000u16, 0x4009, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
+    for bad in [0x4000u16, 0x400B, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
         assert!(
             matches!(
                 SimV2QueryMessage::decode(&patched(&request, 88, &bad.to_le_bytes())),
@@ -1250,10 +1355,10 @@ fn reply_status_body_and_result_compatibility_are_enforced() {
 
     // Unknown echoed query ID.
     let mut unknown_query = good.clone();
-    unknown_query.message_type = 0x4009;
+    unknown_query.message_type = 0x400B;
     assert!(matches!(
         unknown_query.validate(),
-        Err(ProtocolError::UnknownMessageType(0x4009))
+        Err(ProtocolError::UnknownMessageType(0x400B))
     ));
 
     // Rejected/Failed must carry an Error body.
@@ -2476,4 +2581,297 @@ fn arb_milestone_reason() -> impl Strategy<Value = MilestoneReasonV1> {
             }
         ),
     ]
+}
+
+// ---------------------------------------------------------------------------
+// VIT-83 visual phenotype extension (0x4009/0x400A, 0x5009/0x500A)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn visual_phenotype_golden_bytes_roundtrip_and_color_index() {
+    let phenotype = visual_phenotype_at(0x90, [0x7a, 0xbe, 0xef]);
+    let mut expected = Vec::with_capacity(52);
+    expected.extend_from_slice(&1u16.to_le_bytes());
+    expected.extend_from_slice(&1u16.to_le_bytes());
+    expected.extend_from_slice(&[0x7a, 0xbe, 0xef]);
+    expected.extend_from_slice(&32_768i32.to_le_bytes());
+    expected.extend_from_slice(&16_384i32.to_le_bytes());
+    expected.push(2);
+    expected.extend_from_slice(&21_845i32.to_le_bytes());
+    expected.extend_from_slice(&[0x90; 32]);
+    let encoded = phenotype.encode().unwrap();
+    assert_eq!(encoded, expected);
+    assert_eq!(VisualPhenotypeV1::decode(&encoded).unwrap(), phenotype);
+    assert_eq!(
+        phenotype.color_index(),
+        visual_phenotype_color_index([0x7a, 0xbe, 0xef])
+    );
+    assert_eq!(
+        visual_phenotype_color_index([0x7a, 0xbe, 0xef]),
+        ((0x7au16 >> 3) << 10) | ((0xbeu16 >> 3) << 5) | (0xefu16 >> 3)
+    );
+
+    // Every truncated prefix is a typed error, never a panic.
+    for len in 0..encoded.len() {
+        assert!(matches!(
+            VisualPhenotypeV1::decode(&encoded[..len]),
+            Err(ProtocolError::UnexpectedEof { .. })
+        ));
+    }
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(matches!(
+        VisualPhenotypeV1::decode(&trailing),
+        Err(ProtocolError::TrailingBytes(1))
+    ));
+}
+
+#[test]
+fn phenotype_dtos_validate_and_reject_malformed_wire_data() {
+    let base = visual_phenotype_at(0x90, [0x7a, 0xbe, 0xef]);
+
+    for mutated in [
+        VisualPhenotypeV1 {
+            schema_version: 2,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            palette_version: 0,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            shape_class: 5,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            wall_thickness_q16: -1,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            wall_thickness_q16: 65_537,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            wall_waviness_q16: -1,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            wall_waviness_q16: 65_537,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            shape_param_q16: -1,
+            ..base
+        },
+        VisualPhenotypeV1 {
+            shape_param_q16: 65_537,
+            ..base
+        },
+    ] {
+        assert!(
+            mutated.validate().is_err(),
+            "accepted invalid phenotype {mutated:?}"
+        );
+        assert!(mutated.encode().is_err());
+    }
+    assert!(matches!(
+        VisualPhenotypeV1 {
+            schema_version: 2,
+            ..base
+        }
+        .validate(),
+        Err(ProtocolError::UnsupportedMessageSchemaVersion {
+            message: "sim_v2_queries.visual_phenotype",
+            version: 2
+        })
+    ));
+
+    // Unknown target tag in a GetPhenotype payload.
+    let request = query_request(SimV2QueryPayloadV1::GetPhenotype(Box::new(
+        GetPhenotypeQueryV1 {
+            snapshot: snapshot_ref(),
+            target: PhenotypeTargetV1::Genome(genome_ref()),
+        },
+    )));
+    let mut bytes = request.encode().unwrap();
+    let tag_offset = bytes.len() - 37;
+    assert_eq!(bytes[tag_offset], 0);
+    bytes[tag_offset] = 9;
+    assert!(matches!(
+        SimV2QueryRequest::decode(&bytes),
+        Err(ProtocolError::InvalidEnumValue {
+            name: "PhenotypeTargetTag",
+            value: 9
+        })
+    ));
+
+    // PhenotypeResultV1 and table validation invariants.
+    let mut result = phenotype_result();
+    result.phenotype.shape_class = 5;
+    assert!(
+        SimV2QueryResultV1::Phenotype(Box::new(result))
+            .encode()
+            .is_err()
+    );
+
+    let mut table = phenotype_table_result();
+    table.palette.reverse();
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::NonCanonicalOrdering(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.palette[0].slot = 1;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.palette[0].color_index ^= 1;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.genomes.reverse();
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::NonCanonicalOrdering(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.genomes[0].slot = 1;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.cells.reverse();
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::NonCanonicalOrdering(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.cells[0].genome_slot = 2;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.cells[0].phenotype_slot = 2;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.palette[0].phenotype.palette_version = 2;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::InvalidPayload(_))
+    ));
+    let mut table = phenotype_table_result();
+    table.schema_version = 2;
+    assert!(matches!(
+        SimV2QueryResultV1::PhenotypeTable(Box::new(table)).encode(),
+        Err(ProtocolError::UnsupportedMessageSchemaVersion {
+            message: "sim_v2_queries.phenotype_table",
+            version: 2
+        })
+    ));
+
+    // Oversized decoded palette count and non-dense slots are rejected.
+    let encoded = SimV2QueryResultV1::PhenotypeTable(Box::new(phenotype_table_result()))
+        .encode()
+        .unwrap();
+    // result_type(2) + snapshot_ref(48) + schema(2) + palette_version(2) = 54.
+    let mut oversized = encoded.clone();
+    let too_many = (SIM_V2_QUERY_MAX_PHENOTYPE_TABLE_SLOTS + 1) as u32;
+    oversized[54..58].copy_from_slice(&too_many.to_le_bytes());
+    assert!(matches!(
+        SimV2QueryResultV1::decode(&oversized),
+        Err(ProtocolError::LengthLimitExceeded { .. })
+    ));
+    let mut truncated = encoded.clone();
+    truncated.pop();
+    assert!(matches!(
+        SimV2QueryResultV1::decode(&truncated),
+        Err(ProtocolError::UnexpectedEof { .. })
+    ));
+    let mut trailing = encoded;
+    trailing.push(0xff);
+    assert!(matches!(
+        SimV2QueryResultV1::decode(&trailing),
+        Err(ProtocolError::TrailingBytes(1))
+    ));
+}
+
+fn arb_visual_phenotype() -> impl Strategy<Value = VisualPhenotypeV1> {
+    (
+        1u16..=3,
+        proptest::array::uniform3(any::<u8>()),
+        0i32..=65_536,
+        0i32..=65_536,
+        0u8..=4,
+        0i32..=65_536,
+        proptest::array::uniform32(any::<u8>()),
+    )
+        .prop_map(
+            |(
+                palette_version,
+                rgb8,
+                wall_thickness_q16,
+                wall_waviness_q16,
+                shape_class,
+                shape_param_q16,
+                digest,
+            )| VisualPhenotypeV1 {
+                schema_version: VISUAL_PHENOTYPE_SCHEMA_VERSION,
+                palette_version,
+                rgb8,
+                wall_thickness_q16,
+                wall_waviness_q16,
+                shape_class,
+                shape_param_q16,
+                phenotype_digest: digest,
+            },
+        )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn proptest_visual_phenotype_and_get_phenotype_roundtrip(
+        phenotype in arb_visual_phenotype(),
+        cell_id in any::<u64>(),
+        is_cell in any::<bool>(),
+        cassette_present in any::<bool>(),
+    ) {
+        let encoded = phenotype.encode().unwrap();
+        prop_assert_eq!(VisualPhenotypeV1::decode(&encoded).unwrap(), phenotype);
+
+        let target = if is_cell {
+            PhenotypeTargetV1::Cell { cell_id }
+        } else {
+            PhenotypeTargetV1::Genome(genome_ref())
+        };
+        let request = query_request(SimV2QueryPayloadV1::GetPhenotype(Box::new(
+            GetPhenotypeQueryV1 {
+                snapshot: snapshot_ref(),
+                target,
+            },
+        )));
+        let request_bytes = request.encode().unwrap();
+        prop_assert_eq!(SimV2QueryRequest::decode(&request_bytes).unwrap(), request);
+
+        let result = PhenotypeResultV1 {
+            snapshot: snapshot_ref(),
+            genome: genome_ref(),
+            cell_id: is_cell.then_some(cell_id),
+            cassette_present,
+            phenotype,
+        };
+        let result = SimV2QueryResultV1::Phenotype(Box::new(result));
+        let result_bytes = result.encode().unwrap();
+        prop_assert_eq!(SimV2QueryResultV1::decode(&result_bytes).unwrap(), result);
+    }
 }

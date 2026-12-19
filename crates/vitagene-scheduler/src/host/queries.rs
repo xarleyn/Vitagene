@@ -47,6 +47,10 @@ impl HostCore {
                         }
                     }
                 }
+                let phenotype_q16_16 = self
+                    .sim
+                    .cached_phenotype(cell.genome)
+                    .map_or(0, |entry| entry.visual.wall_thickness_q16);
                 let details = CellDetailsV1 {
                     snapshot: self.current_snapshot(),
                     cell_id: cell.id.raw(),
@@ -61,9 +65,11 @@ impl HostCore {
                     radius_q16_16: cell.radius.raw(),
                     energy_q16_16: cell.energy_raw,
                     integrity_q16_16: cell.membrane_integrity_raw,
-                    // No phenotype expression scalar exists in the v1 cell
-                    // model; the DTO field is emitted as canonical zero.
-                    phenotype_q16_16: 0,
+                    // Compatibility scalar for the legacy v1 field: the PHN1
+                    // wall_thickness locus converted to Q16.16 (0 for neutral
+                    // default genomes). Full visual fields live in
+                    // GetPhenotype / GetPhenotypeTable.
+                    phenotype_q16_16,
                     age_ticks: cell.age_at(self.sim.tick()),
                     birth_depth: cell.birth_depth,
                     bond_ids,
@@ -329,18 +335,23 @@ impl HostCore {
         Some(GenomeRefV1::new(isa_version, digest))
     }
 
-    pub(super) fn find_genome_bytes(&self, genome: &GenomeRefV1) -> Option<Vec<u8>> {
+    pub(super) fn find_genome_id(&self, genome: &GenomeRefV1) -> Option<GenomeId> {
         let isa_version = u32::from(ISA_VERSION);
         if genome.isa_version != isa_version {
             return None;
         }
-        for (_, bytes) in self.sim.genomes().iter_bytes() {
+        for (id, bytes) in self.sim.genomes().iter_bytes() {
             let digest = ProtocolGenomeV1::compute_genome_hash(isa_version, bytes);
             if digest == genome.digest {
-                return Some(bytes.to_vec());
+                return Some(id);
             }
         }
         None
+    }
+
+    pub(super) fn find_genome_bytes(&self, genome: &GenomeRefV1) -> Option<Vec<u8>> {
+        let id = self.find_genome_id(genome)?;
+        self.sim.genomes().get_bytes(id).map(<[u8]>::to_vec)
     }
 
     pub(super) fn encode_cells_cursor(

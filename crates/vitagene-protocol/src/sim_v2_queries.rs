@@ -9,7 +9,8 @@
 //!   permanent result registry [`SimV2QueryResultType`] in `0x5001..=0x5FFF`;
 //! - read-only derived views: cell VM state, field tiles/metadata, organism
 //!   components, lineage DAG/events, analytics time series, milestone
-//!   detector state, branch/world metadata and [`TraceEntryV2`];
+//!   detector state, branch/world metadata, [`TraceEntryV2`] and the additive
+//!   visual phenotype views [`VisualPhenotypeV1`]/[`PhenotypeTableV1`];
 //! - explicit limits, strict canonical validation and typed errors.
 //!
 //! No v1 wire layout, registry ID or fixture is changed. No `sim_v2`
@@ -391,6 +392,7 @@ mod message;
 mod milestones;
 mod milestones_result;
 mod organism;
+mod phenotype;
 mod query;
 mod registry;
 mod result;
@@ -407,6 +409,7 @@ pub use message::*;
 pub use milestones::*;
 pub use milestones_result::*;
 pub use organism::*;
+pub use phenotype::*;
 pub use query::*;
 pub use registry::*;
 pub use result::*;

@@ -89,7 +89,20 @@
   - `audit() -> BalanceAudit`, `summary() -> SimSummary`;
   - `state_hash() -> [u8; 32]`, `state_hash_hex() -> String`;
   - `snapshot_frame(frame_id, world_id, branch_id, revision) ->
-    Result<SimFrameV1, SimError>` (protocol v1 Full-кадр, валидируется);
+    Result<SimFrameV1, SimError>` (protocol v1 Full-кадр, валидируется;
+    `FrameCellV1.phenotype_color_index` заполняется RGB555-индексом из
+    кэшированного визуального фенотипа);
+  - производный визуальный фенотип (VIT-83): эфемерный кэш
+    `GenomeId -> PhenotypeV1/VisualPhenotypeV1` — `phenotype_cache_stats()`,
+    `clear_phenotype_cache()`, `rebuild_phenotype_cache()`,
+    `invalidate_phenotype_cache(genome_id)`; функции `visual_phenotype`,
+    `phenotype_rgb8`, `visual_phenotype_for_genome`. Кэш не входит в
+    snapshot/`state_hash`, не потребляет RNG; геномы без валидной `PHN1`
+    получают нейтральный default. Host v2.1 запросы `GetPhenotype`
+    (`0x4009`) и `GetPhenotypeTable` (`0x400A`) читают фенотип по
+    genome/cell и отдают compact slot table для всех живых клеток;
+    v1 `CellDetailsV1.phenotype_q16_16` заполняется `wall_thickness_q16`
+    (0 для default) без изменения v1 layout;
   - аксессоры: `tick()`, `config()`, `cadence()`, `world()`, `cells()`,
     `bodies()`, `bonds()`, `genomes()`, `chemistry()`, `catalog()`,
     `components()`, `lineage()`, `counters()`, `metrics()`, `last_metrics()`,
@@ -110,9 +123,15 @@
   фаз (chemistry/metabolism/evolution/physics/stats), диагностическое
   `physics_heat_raw`.
 - `BalanceAudit`, `SimSummary`, `WorldBounds`, `SimConfigError`, `SimError`.
-- `ActionEnvelope`, `order_action_envelopes`, `intent_priority`,
-  `metabolic_key`, `encode_envelope`/`encode_intent` — канонический конверт
-  намерения (ADR-0010) и тотальный порядок разрешения.
+- `ActionEnvelope`, `ActionConflictClass`, `ActionTarget`,
+  `action_conflict_class`, `action_target`, `order_action_envelopes`,
+  `intent_priority`, `metabolic_key`, `encode_envelope`/`encode_intent` —
+  канонический конверт намерения (ADR-0010), проекция `kind`/`target`/`payload`
+  и тотальный порядок разрешения.
+- `ReservationLedger`, `ReservationKey`, `ReservationKind`, `Reservation`,
+  `ReservationRequest`, `ReservationError` — детерминированный реестр
+  резервов ресурсов/связей/делений; `Simulation::reservation_ledger()` и
+  `Simulation::pending_action_envelopes()` для наблюдения/трассировки.
 - `WorldEnv`, `field_cell_coords`, `sample_local_light_raw` — адаптер
   `EnvironmentExchange` к полям мира и локальным органическим сеткам.
 - `build_sense_inputs`, `cell_radius`, `cell_mass`, `founder_positions`.
@@ -159,13 +178,43 @@ Q16.16 тиках; `NEIGHBORS` = число соседей в радиусе `3*
 
 ### Разрешение действий (30 Гц)
 
-Каждое намерение оборачивается в `ActionEnvelope { tick, phase, source_cell,
-source_gene_reference, source_instruction_address, action_ordinal, intent,
-reservation_ref }` (`source_gene_reference`/`source_instruction_address` пока
-`None`: API VM v1 не отдаёт происхождение интента). Приоритеты v1 (больше —
-раньше): `ABSORB 90`, `SYNTHESIZE 80`, `CONVERT 70`, `REPAIR 60`,
-`REPLICATE 50`, `DIVIDE 40`, остальные 0. Порядок: приоритет desc, `CellId`
-asc, тик asc, `action_ordinal` asc.
+Каждое намерение оборачивается в канонический `ActionEnvelope { tick, phase,
+source_cell, source_gene_reference, source_instruction_address,
+action_ordinal, intent, reservation_ref }`, где `intent` — неизменённый
+`ActionIntent` (payload); `kind()`, `target()` (`ActionTarget`) и
+`payload_bytes()` дают каноническую проекцию `kind/target/payload` без
+изменения 45-op ISA. `source_gene_reference`/`source_instruction_address`
+честно равны `None`: API VM v1 (`run_tick`/`run_tick_summary`) не отдаёт
+происхождение отдельного интента, а debugger-трасса диагностическая и не
+меняет авторитетные конверты. `reservation_ref` заполняется только при
+наличии реального резерва (например, в сохранённых/трассируемых записях);
+VM-конверт создаётся с `None`.
+Приоритеты v1 (больше — раньше): `ABSORB 90`, `SYNTHESIZE 80`, `CONVERT 70`,
+`REPAIR 60`, `REPLICATE 50`, `DIVIDE 40`, остальные 0. Тотальный порядок:
+приоритет desc, `CellId` asc, тик asc, `action_ordinal` asc, `phase` asc,
+канонические байты конверта asc (tie-break делает результат независимым от
+порядка входа даже для вручную собранных дубликатов ключей).
+`resolve_action_envelopes` — публичная точка детерминированного пакетного
+разрешения (та же, что используют последовательный, быстрый и параллельный
+VM-пути).
+
+**Конфликтные кластеры и резервы.** `ATTACH`/`DETACH` (связи/слоты),
+`TRANSFER` (пулы донора и вместимость получателя), `DIVIDE`/`REPLICATE`
+(слот деления) и контактные `DIGEST`/`PUNCTURE`/`REINFORCE` (атака/защита)
+образуют многообъектные кластеры по конкретным клеткам/каналам. Перед любой
+мутацией интент атомарно резервирует нужные ключи через `ReservationLedger`
+(`EnergyDebit`, `PoolDebit`, `PoolCredit`, `BondSlot`, `Attachment`,
+`Division`, `ContactAttack`, `ContactDefense`); при успехе резерв
+`settle`-ится (потребляется), при отказе/истечении/смерти — `release`-ится
+без частичных изменений. Резервы с монотонными `next_id`, счётчиками
+settle/release и активными записями входят в аддитивное расширение
+`SchedulerStateV2.action_state` (версия расширения 8) и восстанавливаются на
+границе коммита; `world_epoch` остаётся эфемерной метаинформацией шлюза и не
+персистится (ADR-0010 §5). `DIVIDE` дедуплицируется по клетке и слоту
+деления, `ATTACH` удерживает направленный резерв до взаимного образования
+связи или истечения окна, `TRANSFER` не может дважды потратить один пул или
+превысить вместимость получателя, атака на мёртвую цель атомарно
+отклоняется.
 
 - `REPLICATE` → `CellStore::start_replication(cell_id, tick, L, &CellConfig)`;
   при успехе `copy_cost = 64u + L*u` (сырая цена из `ReplicationStart`)
@@ -403,9 +452,12 @@ snapshot-расширением, не меняя legacy-поток. Метрик
 вызывающего), `world_epoch = 0`, `summary` (cell_count/bond_count/
 field_tile_count = 0/state = Paused/speed 1:1/sim_time_q32_32 = tick/base_hz/
 median_birth_depth_q16_16/max_birth_depth), клетки по возрастанию `CellId`
-(координаты/скорость/радиус/энергия raw Q16.16, `kind = visual_flags =
-phenotype_color_index = 0`), связи по `BondId`, `field_tiles = []`. Кадр
-проходит `SimFrameV1::validate()` и кодируется/декодируется протоколом v1.
+(координаты/скорость/радиус/энергия raw Q16.16, `kind` = короткий отпечаток
+генома, `visual_flags`, `phenotype_color_index` = RGB555-индекс из
+кэшированного визуального фенотипа), связи по `BondId`, `field_tiles = []`.
+Кадр проходит `SimFrameV1::validate()` и кодируется/декодируется протоколом
+v1; wire-layout не изменён. Полный 8-битный RGB и плотные слоты доступны
+через `GetPhenotypeTable` (`PhenotypeTableV1`).
 
 ## Semantic LOD v0 (`vitagene_scheduler::lod`)
 
@@ -484,9 +536,17 @@ limit, пагинацию, `Unavailable`, детерминизм JSON, неиз�
   copy-fidelity/HGT — позже (VGEN v2); HGT-мутации в scheduler детерминированы
   без RNG (`locus`), но постоянный пользовательский профиль HGT не добавлен.
 - Snapshot v2 и `.vgo`-сериализация реализованы в `snapshot_v2`; аддитивные
-  расширения `WorldConfig` (маркер 2: signaling+combat) и `SchedulerState`
-  (маркер 1: боевые счётчики и `REINFORCE`) сохраняют байты дефолтных
-  снимков и восстанавливаются без replay.
+  расширения `WorldConfig` и `SchedulerState` (включая версию 8:
+  `action_state` с фазой коммита, `next_tick`, `next_reservation_id`,
+  счётчиками settle/release и активными резервами) сохраняют байты старых
+  дефолтных снимков и восстанавливаются без replay. Очереди
+  `pending_metabolic`/`pending_attach`/`divide_requests`, `action_ordinal`,
+  фазы конвертов и провенанс-поля входят в v2-секцию scheduling state;
+  v1 `state_hash` не меняет семантику (реестр не добавлен в legacy-поток).
+- Реестр резервов ограничен детерминированными ключами и не заменяет
+  распределённый транспорт/`PlacementEpoch` (отложены ADR-0010);
+  `source_gene_reference`/`source_instruction_address` остаются `None` до
+  появления происхождения интентов в публичном API VM.
 
 ## Проверка
 

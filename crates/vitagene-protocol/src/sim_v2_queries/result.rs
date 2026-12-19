@@ -15,6 +15,8 @@ pub enum SimV2QueryResultV1 {
     Milestones(Box<MilestonesResultV1>),
     Branches(Box<BranchesViewV1>),
     TraceV2(Box<TracePageV2>),
+    Phenotype(Box<PhenotypeResultV1>),
+    PhenotypeTable(Box<PhenotypeTableV1>),
 }
 
 impl SimV2QueryResultV1 {
@@ -29,6 +31,8 @@ impl SimV2QueryResultV1 {
             Self::Milestones(_) => SimV2QueryResultType::Milestones,
             Self::Branches(_) => SimV2QueryResultType::Branches,
             Self::TraceV2(_) => SimV2QueryResultType::TraceV2,
+            Self::Phenotype(_) => SimV2QueryResultType::Phenotype,
+            Self::PhenotypeTable(_) => SimV2QueryResultType::PhenotypeTable,
         }
     }
 
@@ -47,6 +51,8 @@ impl SimV2QueryResultV1 {
             Self::Milestones(v) => v.validate(),
             Self::Branches(v) => v.validate(),
             Self::TraceV2(v) => v.validate(),
+            Self::Phenotype(v) => v.validate(),
+            Self::PhenotypeTable(v) => v.validate(),
         }
     }
 
@@ -62,6 +68,8 @@ impl SimV2QueryResultV1 {
             Self::Milestones(v) => v.encode_into(enc),
             Self::Branches(v) => v.encode_into(enc),
             Self::TraceV2(v) => v.encode_into(enc),
+            Self::Phenotype(v) => v.encode_into(enc),
+            Self::PhenotypeTable(v) => v.encode_into(enc),
         }
     }
 
@@ -94,6 +102,12 @@ impl SimV2QueryResultV1 {
             SimV2QueryResultType::TraceV2 => {
                 Ok(Self::TraceV2(Box::new(TracePageV2::decode_from(dec)?)))
             }
+            SimV2QueryResultType::Phenotype => Ok(Self::Phenotype(Box::new(
+                PhenotypeResultV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::PhenotypeTable => Ok(Self::PhenotypeTable(Box::new(
+                PhenotypeTableV1::decode_from(dec)?,
+            ))),
         }
     }
 

@@ -63,6 +63,9 @@ impl Simulation {
     /// * Cells are sorted by `CellId`; bonds by `BondId`; `field_tiles` empty.
     /// * `kind`/`visual_flags`/`phenotype_color_index` are integer presentation
     ///   tags. Kind is a short genome fingerprint, never a species identifier.
+    /// * `phenotype_color_index` is the cached derived visual phenotype RGB555
+    ///   palette index (see [`crate::phenotype`]); the v1 wire layout is
+    ///   unchanged.
     pub fn snapshot_frame(
         &self,
         frame_id: u64,
@@ -70,6 +73,7 @@ impl Simulation {
         branch_id: BranchId,
         revision: u64,
     ) -> Result<SimFrameV1, SimError> {
+        let mut phenotype_cache = self.lock_phenotype_cache();
         let cells: Vec<FrameCellV1> = self
             .cells
             .iter()
@@ -87,9 +91,12 @@ impl Simulation {
                     .get_digest(cell.genome)
                     .map_or(0, |digest| u16::from_le_bytes([digest[0], digest[1]])),
                 visual_flags: self.activity_flags(cell),
-                phenotype_color_index: 0,
+                phenotype_color_index: phenotype_cache
+                    .resolve(&self.genomes, cell.genome)
+                    .map_or(0, |entry| entry.color_index),
             })
             .collect();
+        drop(phenotype_cache);
         let bonds: Vec<FrameBondV1> = self
             .bonds
             .iter()

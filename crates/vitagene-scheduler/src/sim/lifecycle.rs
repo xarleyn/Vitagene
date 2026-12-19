@@ -504,6 +504,7 @@ impl Simulation {
             .retain(|_, request| request.partner != id);
         self.pending_hgt.remove(&id);
         self.reinforcements.remove(&id);
+        self.reservations.release_involving_cell(id);
         self.tick_capture.dead_cells.insert(id.raw());
         self.tick_capture.deaths.push(CapturedDeath {
             tick: self.tick.get(),

@@ -487,6 +487,196 @@ pub struct PendingHgtV2 {
     pub donor_cell_id: u64,
     pub tick: u64,
 }
+fn write_opt_u8(enc: &mut Encoder, value: Option<u8>) {
+    match value {
+        Some(v) => {
+            enc.write_option_tag(true);
+            enc.write_u8(v);
+        }
+        None => enc.write_option_tag(false),
+    }
+}
+fn read_opt_u8(dec: &mut Decoder<'_>) -> Result<Option<u8>, ProtocolError> {
+    if dec.read_option_tag()? {
+        Ok(Some(dec.read_u8()?))
+    } else {
+        Ok(None)
+    }
+}
+/// One active scheduler reservation with stable provenance (ADR-0010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReservationV2 {
+    pub id: u64,
+    pub tick: u64,
+    pub phase: u8,
+    pub source_cell: u64,
+    pub action_ordinal: u16,
+    pub kind: u8,
+    pub target_cell: Option<u64>,
+    pub channel: Option<u8>,
+    pub amount_raw: i64,
+}
+/// Additive scheduler action-state extension: commit phase, next tick,
+/// reservation ledger counters and active reservations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerActionStateV2 {
+    pub phase: u16,
+    pub next_tick: u64,
+    pub next_reservation_id: u64,
+    pub settled_reservations: u64,
+    pub released_reservations: u64,
+    pub reservations: Vec<ReservationV2>,
+}
+impl SchedulerActionStateV2 {
+    fn validate(&self, tick: u64) -> Result<(), ProtocolError> {
+        if self.phase > 3 {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "scheduler action phase {} is not a known phase",
+                self.phase
+            )));
+        }
+        let expected_next = tick
+            .checked_add(1)
+            .ok_or_else(|| ProtocolError::InvalidPayload("scheduler tick overflow".to_owned()))?;
+        if self.next_tick != expected_next {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "scheduler action next_tick {} does not equal tick+1 {}",
+                self.next_tick, expected_next
+            )));
+        }
+        if self.next_reservation_id == 0 {
+            return Err(ProtocolError::InvalidPayload(
+                "scheduler next_reservation_id must be positive".to_owned(),
+            ));
+        }
+        ensure_strictly_sorted_by(&self.reservations, |r| r.id, "reservations")?;
+        if self.reservations.len() > V2_MAX_PENDING_ENTRIES {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "reservations",
+                actual: self.reservations.len() as u64,
+                limit: V2_MAX_PENDING_ENTRIES as u64,
+            });
+        }
+        for reservation in &self.reservations {
+            if reservation.id == 0 || reservation.id >= self.next_reservation_id {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "reservation id {} must be in 1..{}",
+                    reservation.id, self.next_reservation_id
+                )));
+            }
+            if reservation.phase > 3 {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "reservation {} phase {} is not a known phase",
+                    reservation.id, reservation.phase
+                )));
+            }
+            if reservation.amount_raw < 0 {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "reservation {} amount must be non-negative",
+                    reservation.id
+                )));
+            }
+            let channel_ok = matches!(reservation.channel, Some(0..=5));
+            let valid = match reservation.kind {
+                0 => {
+                    reservation.target_cell.is_none()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw >= 0
+                }
+                1 => reservation.target_cell.is_none() && channel_ok && reservation.amount_raw >= 0,
+                2 => reservation.target_cell.is_some() && channel_ok && reservation.amount_raw >= 0,
+                3 => {
+                    reservation.target_cell.is_none()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw > 0
+                }
+                4 => {
+                    reservation.target_cell.is_some()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw > 0
+                }
+                5 => {
+                    reservation.target_cell.is_none()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw > 0
+                }
+                6 => {
+                    reservation.target_cell.is_some()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw >= 0
+                }
+                7 => {
+                    reservation.target_cell.is_none()
+                        && reservation.channel.is_none()
+                        && reservation.amount_raw >= 0
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "reservation {} has invalid fields for kind {}",
+                    reservation.id, reservation.kind
+                )));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        enc.write_u16(self.phase);
+        enc.write_u64(self.next_tick);
+        enc.write_u64(self.next_reservation_id);
+        enc.write_u64(self.settled_reservations);
+        enc.write_u64(self.released_reservations);
+        enc.write_count_u32(
+            self.reservations.len(),
+            V2_MAX_PENDING_ENTRIES,
+            "reservations",
+        )?;
+        for reservation in &self.reservations {
+            enc.write_u64(reservation.id);
+            enc.write_u64(reservation.tick);
+            enc.write_u8(reservation.phase);
+            enc.write_u64(reservation.source_cell);
+            enc.write_u16(reservation.action_ordinal);
+            enc.write_u8(reservation.kind);
+            write_opt_u64(enc, reservation.target_cell);
+            write_opt_u8(enc, reservation.channel);
+            enc.write_i64(reservation.amount_raw);
+        }
+        Ok(())
+    }
+    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+        let phase = dec.read_u16()?;
+        let next_tick = dec.read_u64()?;
+        let next_reservation_id = dec.read_u64()?;
+        let settled_reservations = dec.read_u64()?;
+        let released_reservations = dec.read_u64()?;
+        let count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "reservations")?;
+        dec.ensure_remaining(count.saturating_mul(38))?;
+        let mut reservations = Vec::with_capacity(count);
+        for _ in 0..count {
+            reservations.push(ReservationV2 {
+                id: dec.read_u64()?,
+                tick: dec.read_u64()?,
+                phase: dec.read_u8()?,
+                source_cell: dec.read_u64()?,
+                action_ordinal: dec.read_u16()?,
+                kind: dec.read_u8()?,
+                target_cell: read_opt_u64(dec)?,
+                channel: read_opt_u8(dec)?,
+                amount_raw: dec.read_i64()?,
+            });
+        }
+        Ok(Self {
+            phase,
+            next_tick,
+            next_reservation_id,
+            settled_reservations,
+            released_reservations,
+            reservations,
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadingV2 {
@@ -863,6 +1053,9 @@ pub struct SchedulerStateV2 {
     /// Optional additive VIT-110 differentiation/epigenome-inheritance
     /// ledger extension.
     pub differentiation: Option<SchedulerDifferentiationV2>,
+    /// Optional additive VIT-33 action-state extension: commit phase,
+    /// next-tick marker and active reservation ledger.
+    pub action_state: Option<SchedulerActionStateV2>,
 }
 
 impl SchedulerStateV2 {
@@ -909,6 +1102,9 @@ impl SchedulerStateV2 {
         }
         if let Some(differentiation) = &self.differentiation {
             differentiation.validate()?;
+        }
+        if let Some(action_state) = &self.action_state {
+            action_state.validate(self.tick)?;
         }
         Ok(())
     }
@@ -969,7 +1165,62 @@ impl SchedulerStateV2 {
             enc.write_u64(hgt.donor_cell_id);
             enc.write_u64(hgt.tick);
         }
-        if let Some(differentiation) = &self.differentiation {
+        if let Some(action_state) = &self.action_state {
+            // Additive extension v8: all existing optional sections + VIT-33
+            // action-state/reservation ledger extension. Flags and sections
+            // are interleaved exactly like extensions v1..v7.
+            enc.write_u8(8);
+            match &self.combat {
+                Some(combat) => {
+                    enc.write_u8(1);
+                    combat.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.surface {
+                Some(surface) => {
+                    enc.write_u8(1);
+                    surface.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.transmission {
+                Some(transmission) => {
+                    enc.write_u8(1);
+                    transmission.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.abiotic {
+                Some(abiotic) => {
+                    enc.write_u8(1);
+                    abiotic.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.mutation {
+                Some(mutation) => {
+                    enc.write_u8(1);
+                    mutation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.conjugation {
+                Some(conjugation) => {
+                    enc.write_u8(1);
+                    conjugation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            match &self.differentiation {
+                Some(differentiation) => {
+                    enc.write_u8(1);
+                    differentiation.encode_into(&mut enc)?;
+                }
+                None => enc.write_u8(0),
+            }
+            action_state.encode_into(&mut enc)?;
+        } else if let Some(differentiation) = &self.differentiation {
             // Additive extension v7: all existing optional sections + VIT-110
             // differentiation/epigenome-inheritance ledger.
             enc.write_u8(7);
@@ -1192,6 +1443,7 @@ impl SchedulerStateV2 {
         let mut mutation = None;
         let mut conjugation = None;
         let mut differentiation = None;
+        let mut action_state = None;
         if dec.remaining() > 0 {
             let version = dec.read_u8()?;
             if version == 0 {
@@ -1340,6 +1592,40 @@ impl SchedulerStateV2 {
                     }
                     differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
                 }
+                8 => {
+                    let read_flag =
+                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
+                            match dec.read_u8()? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(ProtocolError::InvalidPayload(format!(
+                                    "v2 scheduler extension 8 {label} flag must be 0 or 1"
+                                ))),
+                            }
+                        };
+                    if read_flag(&mut dec, "combat")? {
+                        combat = Some(SchedulerCombatV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "surface")? {
+                        surface = Some(SchedulerSurfaceV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "transmission")? {
+                        transmission = Some(SchedulerTransmissionV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "abiotic")? {
+                        abiotic = Some(SchedulerAbioticV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "mutation")? {
+                        mutation = Some(SchedulerMutationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "conjugation")? {
+                        conjugation = Some(SchedulerConjugationV2::decode_from(&mut dec)?);
+                    }
+                    if read_flag(&mut dec, "differentiation")? {
+                        differentiation = Some(SchedulerDifferentiationV2::decode_from(&mut dec)?);
+                    }
+                    action_state = Some(SchedulerActionStateV2::decode_from(&mut dec)?);
+                }
                 other => {
                     return Err(ProtocolError::InvalidPayload(format!(
                         "unsupported v2 scheduler extension version {other}"
@@ -1370,6 +1656,7 @@ impl SchedulerStateV2 {
             mutation,
             conjugation,
             differentiation,
+            action_state,
         };
         value.validate()?;
         Ok(value)

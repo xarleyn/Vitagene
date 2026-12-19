@@ -343,6 +343,8 @@ pub enum SimV2QueryPayloadV1 {
     GetMilestones(Box<GetMilestonesQueryV1>),
     GetBranches(Box<GetBranchesQueryV1>),
     GetTraceV2(Box<GetTraceV2QueryV1>),
+    GetPhenotype(Box<GetPhenotypeQueryV1>),
+    GetPhenotypeTable(Box<GetPhenotypeTableQueryV1>),
 }
 
 impl SimV2QueryPayloadV1 {
@@ -357,6 +359,8 @@ impl SimV2QueryPayloadV1 {
             Self::GetMilestones(_) => SimV2QueryId::GetMilestones,
             Self::GetBranches(_) => SimV2QueryId::GetBranches,
             Self::GetTraceV2(_) => SimV2QueryId::GetTraceV2,
+            Self::GetPhenotype(_) => SimV2QueryId::GetPhenotype,
+            Self::GetPhenotypeTable(_) => SimV2QueryId::GetPhenotypeTable,
         }
     }
 
@@ -371,6 +375,8 @@ impl SimV2QueryPayloadV1 {
             Self::GetMilestones(q) => &q.snapshot,
             Self::GetBranches(q) => &q.snapshot,
             Self::GetTraceV2(q) => &q.snapshot,
+            Self::GetPhenotype(q) => &q.snapshot,
+            Self::GetPhenotypeTable(q) => &q.snapshot,
         }
     }
 
@@ -384,6 +390,8 @@ impl SimV2QueryPayloadV1 {
             Self::GetMilestones(q) => q.validate(),
             Self::GetBranches(q) => q.validate(),
             Self::GetTraceV2(q) => q.validate(),
+            Self::GetPhenotype(q) => q.validate(),
+            Self::GetPhenotypeTable(q) => q.validate(),
         }
     }
 
@@ -397,6 +405,8 @@ impl SimV2QueryPayloadV1 {
             Self::GetMilestones(q) => q.encode_into(enc),
             Self::GetBranches(q) => q.encode_into(enc),
             Self::GetTraceV2(q) => q.encode_into(enc),
+            Self::GetPhenotype(q) => q.encode_into(enc),
+            Self::GetPhenotypeTable(q) => q.encode_into(enc),
         }
     }
 
@@ -428,6 +438,12 @@ impl SimV2QueryPayloadV1 {
             ))),
             SimV2QueryId::GetTraceV2 => Ok(Self::GetTraceV2(Box::new(
                 GetTraceV2QueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetPhenotype => Ok(Self::GetPhenotype(Box::new(
+                GetPhenotypeQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetPhenotypeTable => Ok(Self::GetPhenotypeTable(Box::new(
+                GetPhenotypeTableQueryV1::decode_from(dec)?,
             ))),
         }
     }

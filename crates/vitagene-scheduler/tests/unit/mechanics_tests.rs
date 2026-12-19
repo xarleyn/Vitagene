@@ -7,7 +7,7 @@
 use super::*;
 use vitagene_cell::{Cell, DeathCause};
 use vitagene_core::{CellId, Fx, GenomeId, Tick, Vec2};
-use vitagene_genevm::VmState;
+use vitagene_genevm::{ActionIntent, VmState};
 use vitagene_genome::{Genome, assemble};
 use vitagene_lineage::{EdgeKind, LineageFate, MutationKind as LineageMutationKind};
 use vitagene_metabolism::ResourceKind;
@@ -575,4 +575,208 @@ fn mechanics_config_validation_rejects_invalid_values() {
         cfg.validate(),
         Err(SimConfigError::Morphogenesis(_))
     ));
+}
+
+fn passive_sim_with_three_at_base(config: SimConfig) -> (Simulation, CellId, CellId, CellId) {
+    let asm = "GENE Rest\n    HALT\nEND\n";
+    let mut sim = Simulation::from_asm(config, asm).expect("sim builds");
+    let genome = sim.genomes().iter().next().expect("founder").0;
+    let c1 = sim
+        .spawn_cell_at(genome, Vec2::new(Fx::from_int(1), Fx::from_int(2)))
+        .unwrap();
+    let c2 = sim
+        .spawn_cell_at(genome, Vec2::new(Fx::from_int(2), Fx::from_int(2)))
+        .unwrap();
+    let c3 = sim
+        .spawn_cell_at(genome, Vec2::new(Fx::from_int(3), Fx::from_int(2)))
+        .unwrap();
+    (sim, c1, c2, c3)
+}
+
+fn insert_manual_bond(sim: &mut Simulation, a: CellId, b: CellId) {
+    let (cell_a, cell_b) = if a < b { (a, b) } else { (b, a) };
+    let bond_id = sim.bonds.allocate_bond_id();
+    let slot_a = sim
+        .bonds
+        .slots(cell_a)
+        .iter()
+        .position(Option::is_none)
+        .expect("free slot a") as u8;
+    let slot_b = sim
+        .bonds
+        .slots(cell_b)
+        .iter()
+        .position(Option::is_none)
+        .expect("free slot b") as u8;
+    sim.bonds
+        .insert(vitagene_physics::Bond {
+            bond_id,
+            cell_a,
+            cell_b,
+            slot_a,
+            slot_b,
+            rest_length: Fx::ONE,
+            stiffness: Fx::from_int(1),
+            damping: Fx::ZERO,
+            strain_ticks: 0,
+        })
+        .unwrap();
+}
+
+#[test]
+fn transfer_conflict_cluster_is_order_independent_and_cannot_double_spend_capacity() {
+    let build = || {
+        let (mut sim, donor_a, recipient, donor_b) = passive_sim_with_three_at_base(base_config());
+        insert_manual_bond(&mut sim, donor_a, recipient);
+        insert_manual_bond(&mut sim, donor_b, recipient);
+        grant_cell_pool(&mut sim, recipient, ResourceKind::Fuel, 15 * 65_536);
+        grant_cell_pool(&mut sim, donor_a, ResourceKind::Fuel, 2 * 65_536);
+        grant_cell_pool(&mut sim, donor_b, ResourceKind::Fuel, 2 * 65_536);
+        let tick = sim.tick();
+        let a = ActionEnvelope::new(
+            tick,
+            donor_a,
+            0,
+            ActionIntent::Transfer {
+                substance: ResourceKind::Fuel.channel(),
+                amount: 65_536,
+                target: 0,
+            },
+        );
+        let b = ActionEnvelope::new(
+            tick,
+            donor_b,
+            0,
+            ActionIntent::Transfer {
+                substance: ResourceKind::Fuel.channel(),
+                amount: 65_536,
+                target: 0,
+            },
+        );
+        (sim, donor_a, recipient, donor_b, a, b)
+    };
+    let (mut first, d1, target, d2, a, b) = build();
+    let (mut second, _, _, _, _, _) = build();
+    first
+        .resolve_action_envelopes(&[a.clone(), b.clone()])
+        .unwrap();
+    second.resolve_action_envelopes(&[b, a]).unwrap();
+    assert_eq!(first.state_hash(), second.state_hash());
+    assert_eq!(first.audit(), second.audit());
+    assert!(first.audit().balanced);
+    assert_eq!(first.counters().transfers, 1);
+    assert_eq!(first.counters().action_rejected, 1);
+    assert_eq!(first.counters().transfer_energy_spent_raw, 64);
+    assert_eq!(
+        cell_pool(first.cells().get(target).unwrap(), ResourceKind::Fuel),
+        16 * 65_536,
+        "receiver capacity must not be exceeded by the second concurrent transfer"
+    );
+    let first_cell = first.cells().get(d1).unwrap();
+    let second_cell = first.cells().get(d2).unwrap();
+    let mut donor_amounts = [
+        cell_pool(first_cell, ResourceKind::Fuel),
+        cell_pool(second_cell, ResourceKind::Fuel),
+    ];
+    donor_amounts.sort_unstable();
+    assert_eq!(
+        donor_amounts,
+        [65_536, 2 * 65_536],
+        "only one donor may spend its reserved fuel"
+    );
+    assert!(first.reservation_ledger().is_empty());
+    assert_eq!(first.reservation_ledger().settled_count(), 3);
+    assert_eq!(first.reservation_ledger().released_count(), 0);
+}
+
+#[test]
+fn attach_reservations_settle_on_bond_and_release_on_expiry() {
+    let (mut sim, c1, c2, _c3) = passive_sim_with_three_at_base(base_config());
+    let tick = sim.tick();
+    let attach = ActionEnvelope::new(tick, c1, 0, ActionIntent::Attach { target: 0 });
+    sim.resolve_action_envelopes(std::slice::from_ref(&attach))
+        .unwrap();
+    assert!(sim.pending_attach.contains_key(&c1));
+    assert_eq!(sim.reservation_ledger().len(), 1);
+    assert_eq!(sim.reservation_ledger().released_count(), 0);
+    // A second attach from the same cell replaces the pending request and
+    // releases the old reservation deterministically.
+    let target_other = ActionEnvelope::new(tick, c1, 1, ActionIntent::Attach { target: 0 });
+    sim.resolve_action_envelopes(&[target_other]).unwrap();
+    assert_eq!(sim.reservation_ledger().len(), 1);
+    assert_eq!(sim.reservation_ledger().released_count(), 1);
+
+    // Mutual attach settles both reservations and forms exactly one bond.
+    let reverse = ActionEnvelope::new(tick, c2, 0, ActionIntent::Attach { target: 0 });
+    sim.resolve_action_envelopes(&[reverse]).unwrap();
+    assert_eq!(sim.bonds().len(), 1);
+    assert!(sim.pending_attach.is_empty());
+    assert!(sim.reservation_ledger().is_empty());
+    assert_eq!(sim.reservation_ledger().settled_count(), 2);
+    assert!(sim.audit().balanced);
+
+    // One-sided attach expires after the configured window and releases.
+    let (mut stale, a, b, _) = passive_sim_with_three_at_base(base_config());
+    let attach = ActionEnvelope::new(stale.tick(), a, 0, ActionIntent::Attach { target: 0 });
+    stale.resolve_action_envelopes(&[attach]).unwrap();
+    assert_eq!(stale.reservation_ledger().len(), 1);
+    let window = stale
+        .config()
+        .morphogenesis_config()
+        .attach_intent_window_ticks;
+    stale.tick = Tick(window.saturating_add(2));
+    stale.resolve_action_envelopes(&[]).unwrap();
+    assert!(!stale.pending_attach.contains_key(&a));
+    assert!(stale.reservation_ledger().is_empty());
+    assert_eq!(stale.reservation_ledger().released_count(), 1);
+    let _ = b;
+}
+
+#[test]
+fn divide_reservation_deduplicates_and_settles_at_evolution() {
+    let mut config = base_config();
+    config.initial_cells = 1;
+    config.max_cells = 8;
+    config.cell.initial_energy_raw = 6_000 * 256;
+    config.cell.initial_biomass_raw = 16 * 65_536;
+    config.cell.initial_membrane_raw = 8 * 65_536;
+    let mut sim = Simulation::from_asm(config, "GENE Rest\n    HALT\nEND\n").unwrap();
+    let parent = sim.cells().iter().next().unwrap().id;
+    sim.cells.get_mut(parent).unwrap().lifecycle = vitagene_cell::LifecycleState::ReadyToDivide {
+        started_tick: Tick(0),
+        ready_tick: Tick(0),
+        expires_tick: Tick(100_000),
+        genome_len_instructions: 2,
+        duration_ticks: 1,
+        reserved_b_raw: 8 * 65_536,
+        reserved_m_raw: 4 * 65_536,
+    };
+    let tick = sim.tick();
+    let d0 = ActionEnvelope::new(tick, parent, 0, ActionIntent::Divide);
+    let d1 = ActionEnvelope::new(tick, parent, 1, ActionIntent::Divide);
+    sim.resolve_action_envelopes(&[d0, d1]).unwrap();
+    assert!(sim.divide_requests.contains(&parent));
+    assert_eq!(sim.reservation_ledger().len(), 1);
+    assert_eq!(
+        sim.reservation_ledger()
+            .entries()
+            .filter(|entry| matches!(entry.key, ReservationKey::Division(id) if id == parent))
+            .count(),
+        1,
+        "duplicate DIVIDE intents must not double-reserve the division slot"
+    );
+    let before_next = sim.reservation_ledger().next_id();
+    assert_eq!(before_next, 2);
+
+    // Evolution (due on base tick 2) settles the reservation and creates a
+    // single daughter.
+    sim.step().unwrap();
+    sim.step().unwrap();
+    assert_eq!(sim.tick(), Tick(2));
+    assert!(!sim.divide_requests.contains(&parent));
+    assert!(sim.reservation_ledger().is_empty());
+    assert_eq!(sim.reservation_ledger().settled_count(), 1);
+    assert_eq!(sim.counters().births, 1);
+    assert_eq!(sim.cells().len(), 2);
+    assert!(sim.audit().balanced);
 }
