@@ -25,4 +25,5 @@ pub use lifecycle::{
 pub use store::{CellStore, CellStoreSnapshot, DivisionOutcome};
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;

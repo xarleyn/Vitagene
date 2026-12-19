@@ -56,4 +56,5 @@ pub use vitagene_cell::units::{
 };
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
