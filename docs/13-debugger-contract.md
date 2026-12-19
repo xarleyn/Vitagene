@@ -167,5 +167,17 @@
   или скрыты, а не заполняются догадками.
 - В `TraceEntryV1` не хватает `ip_after`, `budget_before/after`, полного
   `ActionIntent`, причины промотора и hit count; `intent`/`fault` — только id.
-- `SelectionOrigin`, durable `intervention_id`, песочница, редактор с apply и
-  сравнение — бэклог/будущие версии; не выдавать их за реализованные в v1.
+  Эти поля добавлены в версионируемые `TraceEntryV2`/`GetTraceV2`
+  ([sim-protocol-v2-queries.md](protocol/sim-protocol-v2-queries.md), VIT-54/81);
+  v1 остаётся без изменений и показывает `Unavailable` для пробелов.
+- Версионируемые query/DTO v2 (`GetCellVm`, `GetField`, `GetOrganism`,
+  `GetLineage`, `GetAnalytics`, `GetMilestones`+`DetectorState`, `GetBranches`)
+  определены (VIT-54) и исполняются `SimHost` (VIT-81); `Sensors`
+  (Observer/Cell Perspective) и `ActionResolution` по-прежнему не определены —
+  панели показывают `Unavailable`, а не догадки.
+- `SelectionOrigin`, durable `intervention_id`, песочница, редактор с apply,
+  Compare и trusted-local-UI approval/execute реализованы в v2 domain/desktop
+  (VIT-65/70) на базе `sim_v2`/sidecar; live VM register edits запрещены,
+  apply идёт только через protocol-команды с checkpoint-before/after.
+  Durable-история Division/Death событий и pre-host lineage остаётся
+  session-scoped/неполной и показывается честно.

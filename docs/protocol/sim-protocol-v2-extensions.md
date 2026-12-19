@@ -223,8 +223,15 @@ API: `propose`/`approve`/`execute`/`revoke`, `query_provenance`,
 `grant_capability*`, `set_quota_limits`. Хост требует репозиторий
 (`spawn_with_repository`); execute разрешён только в `Paused`.
 
-**Отложено (следующие задачи, не протокол):** desktop `SimBridge`/UI-поток
-propose → diff → trusted approve → execute (VIT-65 follow-up); UI-дифф и
-approve; read-only MCP-адаптер; удалённый транспорт/аутентификация.
+**Реализовано в desktop (VIT-65 UI/VIT-70):** SimBridge-транспорт
+`V2Request`/`V2TrustedApprove`/`V2Admin`; панель AI Activity / Interventions
+(policy grants/revokes, quota, draft/review diff, Propose → diff по
+`get_proposal_payload`/content hash → trusted local Approve → Execute →
+applied/replay, отзыв, read-only provenance); Genome Lab apply использует этот
+же транспорт и показывает checkpoint-before/after и типизированные ошибки.
+
+**Отложено (следующие задачи, не протокол):** `list_approvals` в host API (UI
+показывает approvals текущей сессии), UI-настройка quota (сейчас read-only),
+read-only MCP-адаптер; удалённый транспорт/аутентификация.
 Проверка: `cargo fmt -p vitagene-protocol`, `cargo test -p vitagene-protocol
 --offline`, `cargo clippy -p vitagene-protocol --all-targets --offline -- -D warnings`.

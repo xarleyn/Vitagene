@@ -457,12 +457,17 @@ Command Palette и Settings. Инспектор разбит на сворачи
 каждому принятому кадру (LIVE без 30 Гц-мерцания); `GetCell` во время Running
 обновляется с троттлингом `CELL_DETAILS_REFRESH_TICKS = 30` и помечается как
 периодический refresh; UI-коалесцинг кадров не считается `FrameGap`, а
-баннер уведомлений авто-скрывается через 5 секунд. Ещё не подключены:
-Save/Restore/Fork (хостовая интеграция VIT-53 и desktop UI), Genome
-Editor/Lab apply, v2-интервенции (VIT-65), Timeline/Event Log/World
-Browser/Lineage/Analytics/Milestones UI, host-исполнение v2-запросов
-GetField/GetCellVm/GetLineage/GetAnalytics/GetMilestones (DTO определены в
-VIT-54).
+баннер уведомлений авто-скрывается через 5 секунд. Подключены live
+checkpoint Save/Restore/Fork с реальным каталогом (VIT-53/80, overlay
+Checkpoints/Timeline), v2-интервенции с policy/capability/approval/
+idempotency/checkpoint-before/provenance (VIT-65 core + desktop UI flow),
+Genome Lab editor/compare/VM-only sandbox и реальный apply через v2
+(VIT-56/70), а также host-исполнение v2 query DTO (`GetCellVm/GetField/
+GetOrganism/GetLineage/GetAnalytics/GetMilestones/GetBranches/GetTraceV2`,
+VIT-54/81). Ещё не подключены: Timeline/Event Log/World Browser/Lineage/
+Analytics/Milestones UI-панели (в работе VIT-69/71), отдельные `Sensors`/
+`ActionResolution` DTO, durable полная история Division/Death и MCP/remote
+транспорт.
 
 **Definition of Done этапа 3 (UX/UI):** headless-вертикаль + `SimBridge`
 подключены к desktop; Full-кадры проходят проверку epoch/branch/revision с
