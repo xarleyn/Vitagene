@@ -46,7 +46,7 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
 - `Glyph::new(glyph)` / `Icon` — текстовая/Unicode-иконка с наследованием
   цвета и размера (SVG asset pipeline намеренно не входит в kit).
 - `Badge::new(label).tone(tone).glyph(glyph)`, `Status::new(label)` и
-  `StatusDot::new(id, label)` — семантические статусы с обязательными
+  `StatusDot::new(label)` — семантические статусы с обязательными
   глифом/текстом (не только цветом), `Role::Status`.
 - `Tooltip` + `attach_tooltip(element, text)` — обёртка над GPUI tooltip.
 - `Tabs::new(id, labels, selected)` и `SegmentedControl::new(id, labels,
@@ -86,7 +86,7 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
 
 ```rust
 use gpui::prelude::*;
-use gpui::{App, Context, Window, div};
+use gpui::{Context, IntoElement, div};
 use vitagene_ui_kit::{ActiveTheme, Button, ButtonVariant, Status, StatusTone, Tabs};
 
 fn toolbar(cx: &mut Context<MyView>) -> impl IntoElement {

@@ -140,6 +140,10 @@ cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
   дописывать отступы/размеры: например, `Button::new("id", "Save").w_full()`.
   Не затирай пользовательский `style` при рендере — накладывай его поверх
   базовых стилей.
+- Метод `Sizable::size(ControlSize)` пересекается по имени с GPUI
+  `Styled::size(width, height)`; при импортированном `gpui::prelude::*`
+  используйте UFCS `Sizable::size(control, ControlSize::Sm)` или явный
+  inherent-метод компонента (у `Tabs`/`SegmentedControl` он есть).
 
 ## 6. Правила вёрстки и интерактивности
 
