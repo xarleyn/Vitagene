@@ -295,6 +295,48 @@ fn lod_thresholds_are_inclusive_at_boundaries() {
 }
 
 #[test]
+fn interpolation_matches_unsorted_snapshots_with_births_gaps_and_duplicate_ids() {
+    let mut prev = WorldSnapshot::new(7);
+    let mut cur = WorldSnapshot::new(8);
+    for id in 1..=85 {
+        let x = id as f32;
+        if id % 4 != 0 {
+            prev.cells.push(cell(id, x, 0.0, 4.0, 0, 0.5));
+        }
+        if id % 5 != 0 {
+            cur.cells.push(cell(id, -x, 2.0, 5.0, 0, 0.8));
+        }
+    }
+    cur.bonds.push(RenderBond::from_strength(9, 1, 4, 0, 1.0));
+    let make = |left: &WorldSnapshot, right: &WorldSnapshot, alpha| {
+        build_view_frame_interpolated(
+            left,
+            right,
+            alpha,
+            &Camera::new(0.0, 0.0, 1.0),
+            viewport(),
+            &LodConfig::default(),
+        )
+    };
+    let mut reversed = prev.clone();
+    reversed.cells.reverse();
+    let mut rotated = cur.clone();
+    rotated.cells.rotate_left(13);
+    for alpha in [0.0, 0.25, 0.75, 1.0] {
+        let expected = make(&prev, &cur, alpha);
+        for (left, right) in [(&prev, &rotated), (&reversed, &cur), (&reversed, &rotated)] {
+            let got = make(left, right, alpha);
+            assert_eq!(got.cells, expected.cells);
+            assert_eq!(got.bonds, expected.bonds);
+        }
+    }
+    // Non-protocol callers can supply duplicate ids. Keep the previous
+    // last-write-wins lookup even for an otherwise sorted input.
+    prev.cells.insert(0, cell(1, -60.0, 0.0, 3.0, 0, 0.1));
+    assert_eq!(make(&prev, &cur, 0.0).cell(1).unwrap().world_x, 1.0);
+}
+
+#[test]
 fn interpolation_blends_position_radius_energy_and_bonds() {
     let camera = Camera::new(0.0, 0.0, 1.0);
     let vp = viewport();

@@ -99,6 +99,37 @@ fn clamp_alpha(alpha: f32) -> f32 {
     }
 }
 
+/// Protocol frames have sorted, unique cell ids. Walk those arrays once
+/// and keep the general snapshot API independent of input order.
+enum PreviousCells<'a> {
+    Sorted(&'a [RenderCell]),
+    Indexed(HashMap<u64, &'a RenderCell>),
+}
+
+impl<'a> PreviousCells<'a> {
+    fn new(previous: &'a [RenderCell], current: &[RenderCell]) -> Self {
+        if previous.windows(2).all(|pair| pair[0].id < pair[1].id)
+            && current.is_sorted_by_key(|cell| cell.id)
+        {
+            Self::Sorted(previous)
+        } else {
+            Self::Indexed(previous.iter().map(|cell| (cell.id, cell)).collect())
+        }
+    }
+
+    fn lookup(&mut self, id: u64) -> Option<&'a RenderCell> {
+        match self {
+            Self::Sorted(remaining) => {
+                while remaining.first().is_some_and(|cell| cell.id < id) {
+                    *remaining = &remaining[1..];
+                }
+                remaining.first().filter(|cell| cell.id == id)
+            }
+            Self::Indexed(cells) => cells.get(&id).copied(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn build_internal(
     previous: Option<&dyn WorldSnapshotLike>,
@@ -118,25 +149,15 @@ fn build_internal(
         );
     }
 
-    let prev_by_id: Option<HashMap<u64, &RenderCell>> = match previous {
-        Some(prev) if alpha < 1.0 => {
-            let mut map = HashMap::with_capacity(prev.cells().len());
-            for cell in prev.cells() {
-                map.insert(cell.id, cell);
-            }
-            Some(map)
-        }
-        _ => None,
-    };
+    let mut prev_by_id = previous
+        .filter(|_| alpha < 1.0)
+        .map(|prev| PreviousCells::new(prev.cells(), current.cells()));
 
     let viewport_rect = ScreenRect::from_viewport(viewport);
     let mut cells: Vec<CellInstance> = Vec::with_capacity(current.cells().len());
 
     for cell in current.cells() {
-        let prev_cell = prev_by_id
-            .as_ref()
-            .and_then(|map| map.get(&cell.id))
-            .copied();
+        let prev_cell = prev_by_id.as_mut().and_then(|cells| cells.lookup(cell.id));
         let cur_pos = cell.world_position();
         let cur_radius = cell.world_radius();
         let cur_energy = cell.energy_norm();

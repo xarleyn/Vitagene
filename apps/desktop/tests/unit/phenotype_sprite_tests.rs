@@ -34,7 +34,9 @@ fn sprite_channels_orientation_padding_and_inner_wall_are_preserved() {
     assert!(pixel(18, -18)[3] > 220);
     assert_eq!(pixel(18, 18)[3], 0);
     assert!(pixel(20, -20)[0] > center[0]);
-    assert!(bytes.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 220));
+    let (pixels, trailing) = bytes.as_chunks::<4>();
+    assert!(trailing.is_empty());
+    assert!(pixels.iter().any(|p| p[3] > 0 && p[3] < 220));
     for shape in CellWallShape::ALL {
         let mut p = phenotype(shape, 64.0, 0.0);
         p.wall_waviness_q16 = 65536;
@@ -42,7 +44,10 @@ fn sprite_channels_orientation_padding_and_inner_wall_are_preserved() {
         let key = SpriteKey::new(&p, 64.0, 1.0).unwrap();
         let sprite = key.raster(p).unwrap();
         let side = key.side() as usize;
-        for (index, pixel) in sprite.as_bytes(0).unwrap().chunks_exact(4).enumerate() {
+        let (pixels, trailing) = sprite.as_bytes(0).unwrap().as_chunks::<4>();
+        assert!(trailing.is_empty());
+        assert_eq!(pixels.len(), side * side);
+        for (index, pixel) in pixels.iter().enumerate() {
             if matches!(index % side, 0)
                 || index % side == side - 1
                 || index < side

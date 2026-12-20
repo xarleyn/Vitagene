@@ -480,7 +480,6 @@ impl DesktopRuntime {
         self.leaderboard_drive(cx);
         let running = self.bridge.status().state == SimState::Running;
         self.frames.advance(now, running);
-        self.update_vfx_frame(now);
 
         if let Some(previous) = self.last_animation_at {
             let dt_ms = now.saturating_duration_since(previous).as_secs_f32() * 1000.0;
@@ -577,34 +576,6 @@ impl DesktopRuntime {
         shared.vfx.set_selection(selected_cell, selected_pose);
         let clock = shared.vfx.clock_at(now);
         shared.vfx.ingest_batch(batch, clock);
-    }
-
-    /// Advances the VFX timeline in `on_animation_frame` using the last
-    /// prepared `ViewFrame` (the next prepaint re-projects against the current
-    /// camera).
-    pub(crate) fn update_vfx_frame(&mut self, now: Instant) {
-        let frame = self.shared.borrow().frame.clone();
-        let Some(frame) = frame else {
-            return;
-        };
-        let status = self.bridge.status();
-        let paused = status.state != SimState::Running;
-        let tick = self
-            .frames
-            .current_frame
-            .as_ref()
-            .map(|frame| frame.tick)
-            .unwrap_or(status.tick);
-        let reduced_motion = self.ui.visual.reduced_motion;
-        let (selected_cell, selected_pose) = self.vfx_selection_snapshot();
-        let mut shared = self.shared.borrow_mut();
-        shared.vfx.set_reduced_motion(reduced_motion);
-        shared
-            .vfx
-            .set_simulation_speed(status.speed_numerator, status.speed_denominator);
-        shared.vfx.set_playback(paused, tick);
-        shared.vfx.set_selection(selected_cell, selected_pose);
-        let _ = shared.vfx.update_frame(now, frame.as_ref(), selected_cell);
     }
 
     pub(crate) fn log_perf(&self) {

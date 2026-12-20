@@ -501,13 +501,16 @@ impl Element for WorldViewport {
                 });
             shared.vfx.set_selection(selection_cell, selection_pose);
             let hover_cell = shared.hover;
+            // Project once, against this frame and camera. Event ingestion
+            // in poll_bridge has already advanced the playback clock.
             let output = shared
                 .vfx
                 .update_frame(Instant::now(), frame.as_ref(), selection_cell);
-            let detail_close = frame
-                .cells
-                .iter()
-                .any(|cell| cell.screen_radius >= FX_LABEL_MIN_SCREEN_RADIUS_PX);
+            let detail_close = !output.instances.is_empty()
+                && frame
+                    .cells
+                    .iter()
+                    .any(|cell| cell.screen_radius >= FX_LABEL_MIN_SCREEN_RADIUS_PX);
             let fx_text = prepare_fx_text(
                 window,
                 Some(output),
