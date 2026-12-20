@@ -352,6 +352,7 @@ impl InterventionPreview {
 /// Local review/flow block (never fakes host success).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterventionBlock {
+    ExecutionPending,
     NoContext,
     NoSelectedCell,
     NoValidatedGenome,
@@ -371,6 +372,7 @@ pub enum InterventionBlock {
 impl InterventionBlock {
     pub const fn label_key(&self) -> &'static str {
         match self {
+            InterventionBlock::ExecutionPending => "interventions.execute_pending",
             InterventionBlock::NoContext => "interventions.block.no_context",
             InterventionBlock::NoSelectedCell => "interventions.block.no_cell",
             InterventionBlock::NoValidatedGenome => "interventions.block.no_genome",

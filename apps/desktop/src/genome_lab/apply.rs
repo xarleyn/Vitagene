@@ -167,13 +167,11 @@ impl GenomeLabState {
             self.apply.error = Some(ApplyBlock::Protocol(detail.clone()));
             return Err(ApplyBlock::Protocol(detail));
         }
-        let idempotency_text = format!(
-            "vitagene-desktop/genome-lab/{}/r{}/{}",
-            draft.id(),
-            draft.revision().raw(),
-            short_hex_bytes(&digest, 8)
-        );
-        let idempotency_key = match IdempotencyKey::new(idempotency_text) {
+        let idempotency_key = match crate::interventions::desktop_intervention_key(
+            "genome-lab",
+            &preconditions,
+            &intervention,
+        ) {
             Ok(key) => key,
             Err(error) => {
                 let detail = error.to_string();

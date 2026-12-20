@@ -9,6 +9,10 @@ impl InterventionsState {
         context: &ApplyWorldContext,
         genome: Option<GenomeV1>,
     ) -> Result<&InterventionPreview, InterventionBlock> {
+        if self.execution_pending() {
+            return Err(self.set_block(InterventionBlock::ExecutionPending));
+        }
+        self.invalidate_review();
         self.context = Some(context.clone());
         self.block = None;
         self.error = None;
@@ -22,26 +26,6 @@ impl InterventionsState {
                 kind.id()
             ))));
         }
-        let key_text = if self.draft.idempotency_key.trim().is_empty() {
-            format!(
-                "desktop-intervention/{}/t{}/r{}",
-                kind.id(),
-                context.expected_tick,
-                context.expected_revision
-            )
-        } else {
-            self.draft.idempotency_key.trim().to_owned()
-        };
-        let idempotency_key = match IdempotencyKey::new(key_text.clone()) {
-            Ok(key) => key,
-            Err(error) => {
-                return Err(self.set_block(InterventionBlock::InvalidDraft(format!(
-                    "idempotency_key: {error}"
-                ))));
-            }
-        };
-        self.draft.idempotency_key = key_text;
-
         let preconditions = PreconditionsV1 {
             world_id: context.world_id,
             branch_id: context.branch_id,
@@ -254,6 +238,16 @@ impl InterventionsState {
         if let Err(error) = intervention.validate() {
             return Err(self.set_block(InterventionBlock::Protocol(error.to_string())));
         }
+        // An empty field keeps automatic mode on subsequent edits.
+        let key = match self.draft.idempotency_key.trim() {
+            "" => desktop_intervention_key(kind.id(), &preconditions, &intervention),
+            manual => IdempotencyKey::new(manual),
+        };
+        let idempotency_key = key.map_err(|error| {
+            self.set_block(InterventionBlock::InvalidDraft(format!(
+                "idempotency_key: {error}"
+            )))
+        })?;
         let propose = ProposeInterventionV1 {
             preconditions: preconditions.clone(),
             idempotency_key: idempotency_key.clone(),
@@ -279,15 +273,6 @@ impl InterventionsState {
             content_hash,
             diff,
         });
-        self.proposal = None;
-        self.proposal_meta = None;
-        self.approve_request = None;
-        self.approval = None;
-        self.approval_meta = None;
-        self.approval_consumed = false;
-        self.execute_request = None;
-        self.applied = None;
-        self.applied_replayed = false;
         self.status_note_key = Some("interventions.review_ready");
         Ok(self.preview.as_ref().expect("preview stored"))
     }

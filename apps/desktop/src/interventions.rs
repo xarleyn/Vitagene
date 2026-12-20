@@ -38,6 +38,19 @@ use crate::genome_lab::{
 };
 use crate::sim_bridge::V2BridgeError;
 
+/// Bind retries to the complete reviewed intent, including its world, epoch,
+/// recipient and resources. The fixed namespace is only the input to key
+/// derivation. The actual proposal is hashed again with the resulting key.
+pub(crate) fn desktop_intervention_key(
+    source: &str,
+    preconditions: &PreconditionsV1,
+    intervention: &InterventionKindV1,
+) -> Result<IdempotencyKey, vitagene_protocol::ProtocolError> {
+    let namespace = IdempotencyKey::new(format!("desktop/{source}/v1"))?;
+    let intent = compute_proposal_content_hash(preconditions, &namespace, intervention)?;
+    IdempotencyKey::new(format!("{}/{}", namespace.as_str(), intent.to_hex()))
+}
+
 mod flow;
 mod model;
 mod replies;

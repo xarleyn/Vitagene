@@ -209,6 +209,7 @@ impl DesktopRuntime {
                 let _ = self.interventions.prepare_preview(&context, genome);
             }
             None => {
+                self.interventions.invalidate_review();
                 self.interventions
                     .record_block(InterventionBlock::NoContext);
             }
@@ -320,6 +321,12 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn interventions_replay_action(&mut self, cx: &mut Context<Self>) {
+        if self.interventions.preview.is_none() {
+            self.interventions
+                .record_block(InterventionBlock::NotReviewed);
+            cx.notify();
+            return;
+        }
         let Some(request) = self.interventions.execute_request.clone() else {
             return;
         };

@@ -93,14 +93,6 @@ pub(super) fn trace_event_to_fault(event: &TraceEvent) -> SandboxFaultView {
     }
 }
 
-pub(super) fn short_hex_bytes(bytes: &[u8], count: usize) -> String {
-    let mut out = String::with_capacity(count * 2);
-    for byte in bytes.iter().take(count) {
-        out.push_str(&format!("{byte:02X}"));
-    }
-    out
-}
-
 /// Deterministically map source lines to compiled instructions.
 ///
 /// The canonical disassembler emits one instruction per source line, so the

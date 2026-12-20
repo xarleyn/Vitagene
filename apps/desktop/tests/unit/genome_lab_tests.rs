@@ -610,6 +610,40 @@ fn sandbox_vm_only_determinism_steps_limits_trace_and_breakpoints() {
 }
 
 #[test]
+fn lab_auto_key_identifies_the_recipient_and_world_as_well_as_the_genome() {
+    let mut state = loaded_state(MODIFIED_ASM);
+    state.validate().unwrap();
+    let (base_ref, _) = genome_ref(VALID_ASM);
+    let prepare = |state: &mut GenomeLabState, id, tick| {
+        state
+            .apply_open(apply_context(id, base_ref.clone(), tick))
+            .unwrap();
+        state
+            .apply_state()
+            .preview
+            .as_ref()
+            .unwrap()
+            .idempotency_key
+            .clone()
+    };
+    let first = prepare(&mut state, 42, 100);
+    assert_eq!(first, prepare(&mut state, 42, 100));
+    assert_ne!(first, prepare(&mut state, 43, 100));
+    assert_ne!(first, prepare(&mut state, 42, 101));
+    state
+        .apply_set_target(ApplyTargetChoice::InjectFounder)
+        .unwrap();
+    let next = state
+        .apply_state()
+        .preview
+        .as_ref()
+        .unwrap()
+        .idempotency_key
+        .clone();
+    assert_ne!(next, first);
+}
+
+#[test]
 fn apply_dialog_states_diff_approval_unavailable_expired_single_use_and_apply_seams() {
     let mut state = loaded_state(VALID_ASM);
     let (base_ref, _) = genome_ref(VALID_ASM);

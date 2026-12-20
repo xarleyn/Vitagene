@@ -244,6 +244,76 @@ fn prepare_preview_blocks_and_builds_all_three_kinds() {
 }
 
 #[test]
+fn generated_keys_follow_the_reviewed_world_and_content_without_becoming_manual() {
+    let mut state = InterventionsState::new();
+    let mut ctx = context(5, 6);
+    state.select_kind(InterventionKindChoice::InjectGenome);
+    let auto = |state: &mut InterventionsState, ctx: &ApplyWorldContext| {
+        state
+            .prepare_preview(ctx, Some(genome()))
+            .unwrap()
+            .idempotency_key
+            .clone()
+    };
+    let first = auto(&mut state, &ctx);
+    assert_eq!(auto(&mut state, &ctx), first);
+    assert!(state.draft.idempotency_key.is_empty());
+    state.set_field(InterventionField::InjectMatter, "65537");
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+    let changed = auto(&mut state, &ctx);
+    assert_ne!(changed, first);
+    ctx.world_epoch += 1;
+    assert_ne!(auto(&mut state, &ctx), changed);
+    state.set_field(InterventionField::IdempotencyKey, "manual-key");
+    assert_eq!(auto(&mut state, &ctx).as_str(), "manual-key");
+    ctx.expected_revision += 1;
+    assert_eq!(auto(&mut state, &ctx).as_str(), "manual-key");
+    state.backspace_field(InterventionField::InjectMatter);
+    assert_eq!(
+        state.prepare_execute(5),
+        Err(InterventionBlock::NotReviewed)
+    );
+    auto(&mut state, &ctx);
+    state.push_field_char(InterventionField::InjectMatter, 'x');
+    assert!(state.prepare_preview(&ctx, Some(genome())).is_err());
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+    for field in [
+        InterventionField::IdempotencyKey,
+        InterventionField::EnvAuditLabel,
+    ] {
+        state.set_field(field, "я".repeat(63));
+        state.push_field_char(field, 'я');
+        state.push_field_char(field, 'я');
+        assert_eq!(state.draft.field(field).len(), 128);
+        state.backspace_field(field);
+        state.push_field_char(field, 'x');
+        state.push_field_char(field, 'я');
+        assert_eq!(state.draft.field(field).len(), 127);
+    }
+}
+
+#[test]
+fn failed_or_changed_review_cannot_resubmit_the_previous_plan() {
+    let mut state = InterventionsState::new();
+    let ctx = context(5, 6);
+    state.select_kind(InterventionKindChoice::InjectGenome);
+    state.prepare_preview(&ctx, Some(genome())).unwrap();
+    assert!(state.prepare_preview(&ctx, None).is_err());
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+    state.prepare_preview(&ctx, Some(genome())).unwrap();
+    state.select_kind(InterventionKindChoice::EditEnvironment);
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+    state.prepare_preview(&ctx, None).unwrap();
+    state
+        .select_origin(SelectionOriginV1::ScenarioDirected)
+        .unwrap();
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+    state.prepare_preview(&ctx, None).unwrap();
+    state.select_env_op(EnvironmentOpDraftKind::ApplyMatterPulse);
+    assert_eq!(state.prepare_propose(), Err(InterventionBlock::NotReviewed));
+}
+
+#[test]
 fn flow_accepts_proposal_approval_applied_and_checks_bindings() {
     let mut state = InterventionsState::new();
     let ctx = context(5, 6);
@@ -325,6 +395,20 @@ fn flow_accepts_proposal_approval_applied_and_checks_bindings() {
         checkpoint_after: CheckpointId::from_bytes([0x77; 32]),
         counts_as_natural_mutation: false,
     };
+    let mut edited = state.clone();
+    edited.begin_pending(321, InterventionOp::Execute);
+    edited.set_field(InterventionField::InjectMatter, "65537");
+    assert_eq!(
+        edited.prepare_preview(&ctx, Some(genome())),
+        Err(InterventionBlock::ExecutionPending)
+    );
+    assert_eq!(edited.take_pending(321), Some(InterventionOp::Execute));
+    edited.accept_applied(applied.clone()).unwrap();
+    assert_eq!(edited.applied_history, vec![applied.clone()]);
+    assert_eq!(
+        edited.prepare_execute(6),
+        Err(InterventionBlock::NotReviewed)
+    );
     let mut wrong_applied = applied.clone();
     wrong_applied.approval_id = ApprovalId::from_bytes([0xEE; 16]);
     assert_eq!(

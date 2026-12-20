@@ -199,7 +199,34 @@ impl InterventionsState {
 
     // -- draft editing ----------------------------------------------------
 
+    pub(super) fn execution_pending(&self) -> bool {
+        self.is_pending(|op| matches!(op, InterventionOp::Execute | InterventionOp::ReplayExecute))
+    }
+
+    pub(crate) fn invalidate_review(&mut self) {
+        self.preview = None;
+        // The host may already have applied this request. Keep its bindings
+        // until we can account for the response, even if editing continues.
+        if self.execution_pending() {
+            return;
+        }
+        self.proposal = None;
+        self.proposal_meta = None;
+        self.approve_request = None;
+        self.approval = None;
+        self.approval_meta = None;
+        self.approval_consumed = false;
+        self.execute_request = None;
+        self.applied = None;
+        self.applied_replayed = false;
+        self.status_note_key = None;
+        self.clear_error();
+    }
+
     pub fn select_kind(&mut self, kind: InterventionKindChoice) {
+        if self.draft.kind != kind {
+            self.invalidate_review();
+        }
         self.draft.kind = kind;
         if !kind.origin_allowed(self.draft.selection_origin) {
             self.draft.selection_origin = SelectionOriginV1::UserDirected;
@@ -220,12 +247,16 @@ impl InterventionsState {
             self.block = Some(block.clone());
             return Err(block);
         }
-        self.draft.selection_origin = origin;
+        if self.draft.selection_origin != origin {
+            self.invalidate_review();
+            self.draft.selection_origin = origin;
+        }
         self.block = None;
         Ok(())
     }
 
     pub fn select_env_op(&mut self, op: EnvironmentOpDraftKind) {
+        self.invalidate_review();
         self.draft.env_op = op;
         if op == EnvironmentOpDraftKind::ApplyMatterPulse {
             self.draft.env_field_id = "2".to_owned();
@@ -237,24 +268,34 @@ impl InterventionsState {
     }
 
     pub fn set_field(&mut self, field: InterventionField, value: impl Into<String>) {
-        *self.draft.field_mut(field) = value.into();
+        let value = value.into();
+        if self.draft.field(field) != value {
+            self.invalidate_review();
+            *self.draft.field_mut(field) = value;
+        }
     }
 
     pub fn push_field_char(&mut self, field: InterventionField, ch: char) {
-        if field == InterventionField::EnvAuditLabel {
-            if !ch.is_control() && self.draft.env_audit_label.len() < 128 {
-                self.draft.env_audit_label.push(ch);
+        let max_bytes = match field {
+            InterventionField::EnvAuditLabel => {
+                vitagene_protocol::sim_v2::SIM_V2_MAX_AUDIT_LABEL_BYTES
             }
-            return;
-        }
+            InterventionField::IdempotencyKey => {
+                vitagene_protocol::sim_v2::SIM_V2_MAX_IDEMPOTENCY_KEY_BYTES
+            }
+            _ => 64,
+        };
         let target = self.draft.field_mut(field);
-        if !ch.is_control() && target.len() < 64 {
+        if !ch.is_control() && target.len() + ch.len_utf8() <= max_bytes {
             target.push(ch);
+            self.invalidate_review();
         }
     }
 
     pub fn backspace_field(&mut self, field: InterventionField) {
-        self.draft.field_mut(field).pop();
+        if self.draft.field_mut(field).pop().is_some() {
+            self.invalidate_review();
+        }
     }
 
     // -- local actor capability policy -----------------------------------
