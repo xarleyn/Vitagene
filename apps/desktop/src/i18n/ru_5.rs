@@ -25,6 +25,10 @@ pub(super) const RU_5: &[(&str, &str)] = &[
     ("inspector.layers_loading", "Загрузка слоёв…"),
     ("inspector.layers_waiting", "Ожидаем данные"),
     ("inspector.layers_error", "⚠ Не удалось загрузить поля"),
+    (
+        "inspector.layers_busy",
+        "⚠ {} · После {} попыток движок всё ещё занят. Выключи и снова включи слой для повтора.",
+    ),
     ("inspector.layers_count", "✓ Видно слоёв {} / {}"),
     (
         "inspector.bonds_help",

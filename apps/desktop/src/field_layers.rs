@@ -9,6 +9,7 @@
 //! `Unavailable`.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
 
 use vitagene_protocol::BranchId;
 use vitagene_protocol::sim::{SimFrameV1, SimState, SnapshotRefV1};
@@ -39,6 +40,17 @@ pub const FIELD_MAX_TILES_PER_REQUEST: usize = SIM_V2_QUERY_MAX_FIELD_TILES;
 /// While running, refresh field layers at most once per this many base ticks
 /// (~0.5 s at 60 Hz). Paused/step/keyframe fetches are immediate.
 pub const FIELD_LAYER_REFRESH_TICKS_RUNNING: u64 = 30;
+
+/// Two delayed retries for a busy paused snapshot, matching GetCell backoff.
+const FIELD_BUSY_DELAYS_MS: [u64; 2] = [120, 240];
+pub const FIELD_BUSY_MAX_ATTEMPTS: usize = 1 + FIELD_BUSY_DELAYS_MS.len();
+
+#[derive(Debug, Clone, Copy)]
+struct BusyField {
+    attempts: usize,
+    /// None once the last attempt failed. Keep that failure visible.
+    retry_at: Option<Instant>,
+}
 
 /// Default visible layers: sun/light + nutrients (two-layer limit).
 pub const DEFAULT_FIELD_LAYERS: [u16; 2] = [0, 1];
@@ -94,8 +106,8 @@ pub struct FieldLayerState {
     pub oversized_grid: Option<FieldGrid>,
     /// True after a toggle was rejected by the 2-layer limit.
     pub limit_notice: bool,
-    /// True while at least one field query is in flight.
-    pub loading: bool,
+    /// Scoped to the corresponding field's last_requested key.
+    busy: BTreeMap<u16, BusyField>,
 }
 
 impl Default for FieldLayerState {
@@ -108,7 +120,7 @@ impl Default for FieldLayerState {
             last_error: None,
             oversized_grid: None,
             limit_notice: false,
-            loading: false,
+            busy: BTreeMap::new(),
         }
     }
 }
@@ -131,6 +143,7 @@ impl FieldLayerState {
             // ignored because it is no longer selected.
             self.layers.remove(&field_id);
             self.last_requested.remove(&field_id);
+            self.busy.remove(&field_id);
             return true;
         }
         if self.selected.len() >= FIELD_LAYER_SELECTION_LIMIT {
@@ -152,6 +165,7 @@ impl FieldLayerState {
         self.selected.clear();
         self.layers.clear();
         self.last_requested.clear();
+        self.busy.clear();
         true
     }
 
@@ -161,13 +175,39 @@ impl FieldLayerState {
 
     pub fn mark_pending(&mut self, request_id: u128, field_id: u16) {
         self.pending.insert(request_id, field_id);
-        self.loading = true;
     }
 
     pub fn take_pending(&mut self, request_id: u128) -> Option<u16> {
-        let field_id = self.pending.remove(&request_id);
-        self.loading = !self.pending.is_empty();
-        field_id
+        self.pending.remove(&request_id)
+    }
+
+    pub fn loading(&self) -> bool {
+        !self.pending.is_empty() || self.busy.values().any(|entry| entry.retry_at.is_some())
+    }
+
+    pub fn record_busy(&mut self, field_id: u16, now: Instant) {
+        let entry = self.busy.entry(field_id).or_insert(BusyField {
+            attempts: 0,
+            retry_at: None,
+        });
+        entry.retry_at = FIELD_BUSY_DELAYS_MS
+            .get(entry.attempts)
+            .map(|ms| now + Duration::from_millis(*ms));
+        entry.attempts += 1;
+    }
+
+    pub fn clear_busy(&mut self, field_id: u16) {
+        self.busy.remove(&field_id);
+    }
+
+    pub fn cancel_busy_retries(&mut self) {
+        self.busy.clear();
+    }
+
+    pub fn busy_exhausted(&self, field_id: u16) -> bool {
+        self.busy
+            .get(&field_id)
+            .is_some_and(|entry| entry.retry_at.is_none())
     }
 
     /// Records a successful layer result. Returns `true` when the field is
@@ -179,6 +219,7 @@ impl FieldLayerState {
             return false;
         }
         self.mark_requested(field_id, observed);
+        self.clear_busy(field_id);
         self.layers.insert(field_id, layer);
         self.last_error = None;
         true
@@ -201,19 +242,20 @@ impl FieldLayerState {
         self.last_requested.clear();
         self.last_error = None;
         self.oversized_grid = None;
-        self.loading = false;
+        self.busy.clear();
         self.limit_notice = false;
     }
 
     /// Return fields missing from this snapshot. A revision change without a
     /// matching tick advance can change field values even on the same tick.
     pub fn fields_to_request(
-        &self,
+        &mut self,
         world_epoch: u64,
         branch_id: BranchId,
         tick: u64,
         revision: u64,
         running: bool,
+        now: Instant,
     ) -> Vec<u16> {
         if self.oversized_grid.is_some() || !self.pending.is_empty() {
             return Vec::new();
@@ -228,8 +270,18 @@ impl FieldLayerState {
                 field_id: *field_id,
             };
             if self.last_requested.get(field_id) == Some(&key) {
+                if !running
+                    && self
+                        .busy
+                        .get(field_id)
+                        .and_then(|entry| entry.retry_at)
+                        .is_some_and(|deadline| now >= deadline)
+                {
+                    out.push(*field_id);
+                }
                 continue;
             }
+            self.busy.remove(field_id);
             if running
                 && let Some(prev) = self.last_requested.get(field_id)
                 && prev.world_epoch == world_epoch
@@ -246,7 +298,9 @@ impl FieldLayerState {
     }
 
     pub fn mark_requested(&mut self, field_id: u16, key: FieldRequestKey) {
-        self.last_requested.insert(field_id, key);
+        if self.last_requested.insert(field_id, key) != Some(key) {
+            self.clear_busy(field_id);
+        }
     }
 }
 

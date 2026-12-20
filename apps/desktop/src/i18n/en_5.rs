@@ -25,6 +25,10 @@ pub(super) const EN_5: &[(&str, &str)] = &[
     ("inspector.layers_loading", "Loading layers…"),
     ("inspector.layers_waiting", "Waiting for data"),
     ("inspector.layers_error", "⚠ Could not load field data"),
+    (
+        "inspector.layers_busy",
+        "⚠ {} · The engine is still busy after {} attempts. Turn the layer off and on to retry.",
+    ),
     ("inspector.layers_count", "✓ Visible layers {} / {}"),
     (
         "inspector.bonds_help",

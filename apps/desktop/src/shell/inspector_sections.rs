@@ -285,11 +285,25 @@ impl DesktopRuntime {
         }
         let selected = self.field_layers.selected.len();
         let active = overlay.legends.len();
+        let busy = FIELD_LAYER_CHANNELS
+            .iter()
+            .filter(|(id, _)| self.field_layers.busy_exhausted(*id))
+            .map(|(_, key)| tr(lang, key))
+            .collect::<Vec<_>>();
         let status = if selected == 0 {
             tr(lang, "inspector.layers_off")
         } else if let Some(grid) = self.field_layers.oversized_grid {
             localize::field_size_limit(lang, grid.width, grid.height)
-        } else if self.field_layers.loading {
+        } else if !busy.is_empty() {
+            tr_fmt(
+                lang,
+                "inspector.layers_busy",
+                &[
+                    &busy.join(", "),
+                    &field_layers::FIELD_BUSY_MAX_ATTEMPTS.to_string(),
+                ],
+            )
+        } else if self.field_layers.loading() {
             tr(lang, "inspector.layers_loading")
         } else if !overlay.available {
             tr(lang, "inspector.layers_waiting")
@@ -305,7 +319,7 @@ impl DesktopRuntime {
                 .text_xs()
                 .text_color(rgb(if selected == 0 {
                     MUTED
-                } else if active == 0 {
+                } else if active == 0 || !busy.is_empty() {
                     AMBER
                 } else {
                     TEAL

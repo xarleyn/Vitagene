@@ -102,8 +102,107 @@ fn field_tile_range_is_clipped_to_protocol_limit() {
 }
 
 #[test]
+fn paused_busy_uses_two_delayed_retries_and_keeps_each_failure_visible() {
+    use crate::sim_bridge::{SimBridge, V2BridgeError, V2Reply};
+    use vitagene_protocol::sim::SimErrorCode;
+    use vitagene_protocol::sim_v2::SimV2ErrorV1;
+
+    let mut app = gpui::TestApp::new();
+    let mut window = app.open_window(|window, cx| {
+        crate::DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(1))
+    });
+    window.update(|rt, _, _| {
+        let key = |field_id| FieldRequestKey {
+            world_epoch: 0,
+            branch_id: TEST_BRANCH,
+            tick: 7,
+            revision: 3,
+            field_id,
+        };
+        let due = |state: &mut FieldLayerState, now, running| {
+            state.fields_to_request(0, TEST_BRANCH, 7, 3, running, now)
+        };
+        let mut now = Instant::now();
+        rt.field_layers.mark_requested(0, key(0));
+        for (request_id, delay) in [(31, 120), (32, 240), (33, 0)] {
+            rt.field_layers.mark_requested(1, key(1));
+            rt.field_layers.mark_pending(request_id, 1);
+            assert!(due(&mut rt.field_layers, now, false).is_empty());
+            rt.handle_v2_reply(
+                V2Reply {
+                    request_id,
+                    result: Err(V2BridgeError::V2(SimV2ErrorV1::core(
+                        SimErrorCode::Busy,
+                        true,
+                        "worker busy",
+                    ))),
+                },
+                now,
+            );
+            if delay > 0 {
+                assert!(rt.field_layers.loading());
+                assert!(!rt.field_layers.busy_exhausted(1));
+                now += Duration::from_millis(delay);
+                let early = now - Duration::from_millis(1);
+                assert!(due(&mut rt.field_layers, early, false).is_empty());
+                assert!(due(&mut rt.field_layers, now, true).is_empty());
+                assert_eq!(due(&mut rt.field_layers, now, false), [1]);
+            }
+        }
+        // Success on the other layer cannot hide the terminal Busy message.
+        let layer = render_field_layer_from_tiles(&test_tiles(7), 32).unwrap();
+        assert!(rt.field_layers.apply_layer(key(0), layer));
+        assert!(rt.field_layers.busy_exhausted(1));
+        assert!(!rt.field_layers.loading());
+        now += Duration::from_secs(60);
+        assert!(due(&mut rt.field_layers, now, false).is_empty());
+        assert!(rt.field_layers.toggle(1));
+        assert!(rt.field_layers.toggle(1));
+        assert!(!rt.field_layers.busy_exhausted(1));
+        assert_eq!(due(&mut rt.field_layers, now, false), [1]);
+    });
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn busy_backoff_ends_on_success_or_snapshot_change() {
+    let mut state = FieldLayerState::default();
+    let key = FieldRequestKey {
+        world_epoch: 0,
+        branch_id: TEST_BRANCH,
+        tick: 7,
+        revision: 3,
+        field_id: 0,
+    };
+    let now = Instant::now();
+    state.mark_requested(0, key);
+    state.record_busy(0, now);
+    let layer = render_field_layer_from_tiles(&test_tiles(7), 32).unwrap();
+    assert!(state.apply_layer(key, layer));
+    assert!(!state.loading());
+    let later = now + Duration::from_secs(1);
+    assert_eq!(
+        state.fields_to_request(0, TEST_BRANCH, 7, 3, false, later),
+        [1]
+    );
+
+    state.record_busy(0, later);
+    assert_eq!(
+        state.fields_to_request(0, TEST_BRANCH, 7, 4, false, later),
+        [0, 1]
+    );
+    assert!(!state.loading());
+    state.mark_requested(0, FieldRequestKey { revision: 4, ..key });
+    state.record_busy(0, later);
+    state.reset_context();
+    assert!(!state.loading());
+}
+
+#[test]
 fn request_scheduling_throttles_running_and_refetches_on_pause_or_toggle() {
     let mut state = FieldLayerState::default();
+    let now = Instant::now();
     let key = |field_id, tick| FieldRequestKey {
         world_epoch: 0,
         branch_id: TEST_BRANCH,
@@ -113,7 +212,7 @@ fn request_scheduling_throttles_running_and_refetches_on_pause_or_toggle() {
     };
     // First tick: both default layers requested.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 10, 10, true),
+        state.fields_to_request(0, TEST_BRANCH, 10, 10, true, now),
         vec![0, 1]
     );
     state.mark_requested(0, key(0, 10));
@@ -121,40 +220,40 @@ fn request_scheduling_throttles_running_and_refetches_on_pause_or_toggle() {
     // Same/next ticks inside the 30-tick running window: no new requests.
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 11, 11, true)
+            .fields_to_request(0, TEST_BRANCH, 11, 11, true, now)
             .is_empty()
     );
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 39, 39, true)
+            .fields_to_request(0, TEST_BRANCH, 39, 39, true, now)
             .is_empty()
     );
     // After the throttle window a refresh is requested again.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 40, 40, true),
+        state.fields_to_request(0, TEST_BRANCH, 40, 40, true, now),
         vec![0, 1]
     );
     // Paused/step fetches immediately on a new tick.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 11, 11, false),
+        state.fields_to_request(0, TEST_BRANCH, 11, 11, false, now),
         vec![0, 1]
     );
     // While a request is in flight no duplicate queries are issued.
     state.mark_pending(99, 0);
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 41, 41, false)
+            .fields_to_request(0, TEST_BRANCH, 41, 41, false, now)
             .is_empty()
     );
     assert_eq!(state.take_pending(99), Some(0));
     // Layer result satisfies fresh request at the same frame tick.
     let layer = render_field_layer_from_tiles(&test_tiles(41), 32).unwrap();
     assert!(state.apply_layer(key(0, 41), layer));
-    let fields = state.fields_to_request(0, TEST_BRANCH, 41, 41, false);
+    let fields = state.fields_to_request(0, TEST_BRANCH, 41, 41, false, now);
     assert_eq!(fields, vec![1]);
     for running in [true, false] {
         assert_eq!(
-            state.fields_to_request(0, TEST_BRANCH, 41, 42, running),
+            state.fields_to_request(0, TEST_BRANCH, 41, 42, running, now),
             vec![0, 1]
         );
     }
@@ -284,9 +383,12 @@ fn field_pixel_limit_counts_area_and_resets_with_world_context() {
     };
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 8, 8, true)
+            .fields_to_request(0, TEST_BRANCH, 8, 8, true, Instant::now())
             .is_empty()
     );
     state.reset_context();
-    assert_eq!(state.fields_to_request(1, TEST_BRANCH, 0, 0, false), [0, 1]);
+    assert_eq!(
+        state.fields_to_request(1, TEST_BRANCH, 0, 0, false, Instant::now()),
+        [0, 1]
+    );
 }

@@ -135,16 +135,19 @@ impl DesktopRuntime {
             frame.tick,
             frame.revision,
             running,
+            now,
         );
         if fields.is_empty() || !self.live_reads.fields_due(now, running) {
             return;
         }
         let Some(config) = self.bridge.world_configuration(&frame) else {
+            self.field_layers.cancel_busy_retries();
             self.field_layers.last_error = Some(tr(self.ui.language, "field.bridge.no_grid"));
             return;
         };
         let grid = FieldGrid::from_geometry(&config.geometry);
         if grid.exceeds_pixel_limit() {
+            self.field_layers.cancel_busy_retries();
             self.field_layers.oversized_grid = Some(grid);
             self.field_layers.last_error = None;
             return;
@@ -168,6 +171,7 @@ impl DesktopRuntime {
             let range = match grid.tile_range(field_id, 0) {
                 Ok(range) => range,
                 Err(error) => {
+                    self.field_layers.clear_busy(field_id);
                     self.field_layers.last_error = Some(tr_fmt(
                         self.ui.language,
                         "field.bridge.range_error",
@@ -198,18 +202,39 @@ impl DesktopRuntime {
                     self.field_layers.mark_requested(field_id, key);
                 }
                 Err(error) => {
-                    self.field_layers.last_error = Some(tr_fmt(
-                        self.ui.language,
-                        "field.bridge.error",
-                        &[&field_id.to_string(), &error.code_name(), error.detail()],
-                    ));
                     self.field_layers.mark_requested(field_id, key);
+                    self.handle_field_query_error(field_id, error, now);
                 }
             }
         }
     }
 
-    pub(crate) fn handle_field_layer_reply(&mut self, reply: V2Reply) {
+    fn handle_field_query_error(
+        &mut self,
+        field_id: u16,
+        error: sim_bridge::V2BridgeError,
+        now: Instant,
+    ) {
+        if error.is_core(SimErrorCode::Busy) && error.retryable() {
+            // Keep the key even on a local queue rejection. Running reads
+            // remain tick-throttled; only a paused snapshot can retry in place.
+            self.field_layers.record_busy(field_id, now);
+            return;
+        }
+        self.field_layers.clear_busy(field_id);
+        let stale = error.is_core(SimErrorCode::StaleSnapshot)
+            || error.is_core(SimErrorCode::StaleEpoch)
+            || error.is_core(SimErrorCode::RevisionConflict);
+        if !stale || self.bridge.status().state != SimState::Running {
+            self.field_layers.last_error = Some(tr_fmt(
+                self.ui.language,
+                "field.bridge.error",
+                &[&field_id.to_string(), &error.code_name(), error.detail()],
+            ));
+        }
+    }
+
+    pub(crate) fn handle_field_layer_reply(&mut self, reply: V2Reply, now: Instant) {
         let Some(field_id) = self.field_layers.take_pending(reply.request_id) else {
             return;
         };
@@ -220,6 +245,9 @@ impl DesktopRuntime {
             // The layer was toggled off and back on while this reply was pending.
             return;
         };
+        if reply.result.is_ok() {
+            self.field_layers.clear_busy(field_id);
+        }
         match reply.result {
             Ok(V2BridgeResult::FieldTiles(result)) => {
                 let Some(frame) = self.frames.current_frame.as_ref() else {
@@ -283,23 +311,7 @@ impl DesktopRuntime {
                     &[&field_id.to_string()],
                 ));
             }
-            Err(error) => {
-                let transient = error.is_core(SimErrorCode::StaleSnapshot)
-                    || error.is_core(SimErrorCode::StaleEpoch)
-                    || error.is_core(SimErrorCode::RevisionConflict)
-                    || error.is_core(SimErrorCode::Busy);
-                if transient {
-                    // Keep the attempted key. Dropping it defeats the tick throttle
-                    // and can consume the entire command quota in a running world.
-                    self.field_layers.last_error = None;
-                } else {
-                    self.field_layers.last_error = Some(tr_fmt(
-                        self.ui.language,
-                        "field.bridge.error",
-                        &[&field_id.to_string(), &error.code_name(), error.detail()],
-                    ));
-                }
-            }
+            Err(error) => self.handle_field_query_error(field_id, error, now),
         }
     }
 
@@ -517,7 +529,7 @@ impl DesktopRuntime {
         self.stats.frames += 1;
         self.poll_requested = false;
         if self.pending_cell_query.is_some()
-            || self.field_layers.loading
+            || self.field_layers.loading()
             || self.pending_cell_query_retry.is_some()
             || self.pending_fit.is_some()
             || self.has_pending_debug_work()

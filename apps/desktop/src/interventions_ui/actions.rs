@@ -433,12 +433,20 @@ impl DesktopRuntime {
             return;
         }
         if self.phenotype_ui.selected_request == Some(reply.request_id) {
+            // LatestVisual may reach a conjugation tick after the exact
+            // GetCell read. Keep the inspector bound to that read's genome.
+            if let Ok(V2BridgeResult::Phenotype(result)) = &reply.result
+                && self.genome_view.genome.as_ref() != Some(&result.genome)
+            {
+                self.phenotype_ui.reset_selected();
+                return;
+            }
             self.handle_selected_phenotype_reply(reply);
             self.poll_requested = true;
             return;
         }
         if self.field_layers.has_pending(reply.request_id) {
-            self.handle_field_layer_reply(reply);
+            self.handle_field_layer_reply(reply, now);
             self.poll_requested = true;
             return;
         }

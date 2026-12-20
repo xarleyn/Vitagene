@@ -19,11 +19,15 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn request_genome_view(&mut self, genome: &GenomeRefV1) {
-        if self.genome_view.genome.as_ref() == Some(genome)
-            && (self.genome_view.bytes_len.is_some()
-                || !self.genome_view.instructions.is_empty()
-                || self.genome_view.pending_genome_request.is_some()
-                || self.genome_view.pending_disassembly_request.is_some())
+        // Conjugation can replace the genome without changing the cell id.
+        // Retire both the old phenotype and its in-flight request before the
+        // inspector can combine that result with bytes from the new genome.
+        if self.genome_view.genome.as_ref() != Some(genome) {
+            self.phenotype_ui.reset_selected();
+        } else if self.genome_view.bytes_len.is_some()
+            || !self.genome_view.instructions.is_empty()
+            || self.genome_view.pending_genome_request.is_some()
+            || self.genome_view.pending_disassembly_request.is_some()
         {
             return;
         }
@@ -552,3 +556,7 @@ impl DesktopRuntime {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/selected_phenotype_tests.rs"]
+mod selected_phenotype_tests;
