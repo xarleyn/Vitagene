@@ -1056,6 +1056,7 @@ struct DesktopRuntime {
     last_persisted_ui: String,
     /// Effective adaptive layout computed for the last rendered workspace.
     last_effective: EffectiveLayout,
+    palette_scroll: gpui::ScrollHandle,
     /// Active drag on an inspector/timeline resize handle.
     panel_drag: Option<PanelDragState>,
     /// Checkpoints / Timeline panel state (VIT-80).

@@ -379,7 +379,7 @@ impl DesktopRuntime {
             .aria_label(tr(lang, "help.title"))
             .w(relative(0.94))
             .max_w(px(self.metrics().scaled(1480.0)))
-            .max_h(px(self.metrics().scaled(940.0)))
+            .max_h(relative(0.92))
             .flex()
             .flex_col()
             .gap_2()

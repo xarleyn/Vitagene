@@ -558,7 +558,7 @@ impl DesktopRuntime {
             .aria_label(tr(self.ui.language, "lab.tab.apply"))
             .w(relative(0.88))
             .max_w(scaled_rem(1280.0))
-            .max_h(scaled_rem(920.0))
+            .max_h(relative(0.92))
             .flex()
             .flex_col()
             .gap_2()

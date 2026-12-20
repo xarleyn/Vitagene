@@ -20,7 +20,7 @@ impl DesktopRuntime {
     pub(crate) fn modal_backdrop(
         &self,
         cx: &mut Context<Self>,
-        content: impl IntoElement,
+        content: Stateful<Div>,
         on_dismiss: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let lang = self.ui.language;
@@ -29,53 +29,16 @@ impl DesktopRuntime {
             a11y_ui::OVERLAY_ROOT_KEY,
             a11y_ui::ControlKind::Container,
         );
-        let backdrop = div()
-            .id("modal-backdrop")
-            .role(gpui::Role::Group)
-            .aria_label(tr(lang, "a11y.region.overlay"))
-            .track_focus(&overlay_root)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_center()
-            .bg(rgba(0x03070DE6))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+        let backdrop = vitagene_ui_kit::ModalWindow::backdrop(
+            "modal-backdrop",
+            tr(lang, "a11y.region.overlay"),
+            content,
+            cx,
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_dismiss(this, cx);
-            }))
-            .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
-                // Modals own the wheel/pinch: never let the world viewport behind
-                // zoom while a modal is open.
-                cx.stop_propagation();
-            }))
-            .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
-                cx.stop_propagation();
-            }))
-            .child(
-                div()
-                    .id("modal-card-shield")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|_, _: &MouseUpEvent, _window, cx| {
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_scroll(cx.listener(|_, _: &ScrollEvent, _window, cx| {
-                        cx.stop_propagation();
-                    }))
-                    .on_pinch(cx.listener(|_, _: &PinchEvent, _window, cx| {
-                        cx.stop_propagation();
-                    }))
-                    .child(content),
-            );
+            }),
+        )
+        .track_focus(&overlay_root);
         a11y_ui::with_a11y_extra(
             backdrop,
             a11y_ui::A11yExtra {
@@ -107,11 +70,9 @@ impl DesktopRuntime {
         } else {
             format!("> {}", self.ui.palette.query)
         };
-        let row_count = entries.len().min(14);
         let rows = entries
             .into_iter()
             .enumerate()
-            .take(row_count)
             .map(|(index, entry)| {
                 let active = index == selected;
                 let (glyph, status_color) = match entry.availability {
@@ -130,8 +91,21 @@ impl DesktopRuntime {
                 let row_detail = entry.detail.clone();
                 let group_label = tr(lang, entry.group.label_key());
                 let shortcut = palette_shortcut_label(lang, entry.shortcut);
+                let row_tooltip = if shortcut.is_empty() {
+                    format!("{row_tooltip} · {group_label}")
+                } else {
+                    format!("{row_tooltip} · {group_label} · {shortcut}")
+                };
                 let mut row = div()
                     .id(SharedString::from(row_key.clone()))
+                    .debug_selector(move || {
+                        if active {
+                            "palette-selected".into()
+                        } else {
+                            format!("palette-row-{index}")
+                        }
+                    })
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -190,6 +164,8 @@ impl DesktopRuntime {
                             .child(
                                 div()
                                     .flex_none()
+                                    .max_w(relative(0.52))
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -197,14 +173,15 @@ impl DesktopRuntime {
                                     .pl_2()
                                     .child(
                                         div()
-                                            .flex_none()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_xs()
                                             .text_color(rgb(MUTED))
                                             .child(group_label),
                                     )
                                     .child(
                                         div()
-                                            .flex_none()
+                                            .truncate()
                                             .min_w(px(0.0))
                                             .text_xs()
                                             .text_color(rgb(CYAN))
@@ -228,7 +205,7 @@ impl DesktopRuntime {
                             div()
                                 .w_full()
                                 .min_w(px(0.0))
-                                .overflow_hidden()
+                                .truncate()
                                 .text_xs()
                                 .text_color(rgb(if executable { MUTED } else { AMBER }))
                                 .child(detail),
@@ -275,31 +252,34 @@ impl DesktopRuntime {
                         .child(format!("⚠ {}", notice.text)),
                 );
             }
-            column
+            column.id("palette-prompt")
         } else if count == 0 {
             div()
+                .id("palette-empty")
                 .text_xs()
                 .text_color(rgb(AMBER))
                 .child(tr(lang, "palette.no_matches"))
         } else {
-            let mut list = div().flex().flex_col().gap_1().children(rows);
-            if count > row_count {
-                list = list.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
-                    lang,
-                    "palette.total_count",
-                    &[&count.to_string()],
-                )));
-            }
-            list
+            div()
+                .id("palette-results")
+                .debug_selector(|| "palette-results".into())
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.palette_scroll)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows)
         };
         let card = div()
             .id("palette-overlay")
+            .debug_selector(|| "palette-overlay".into())
             .role(gpui::Role::Dialog)
             .aria_label(tr(lang, "palette.title"))
             .w(relative(0.72))
-            .min_w(px(self.metrics().scaled(360.0)))
             .max_w(px(self.metrics().scaled(620.0)))
-            .max_h(px(self.metrics().scaled(860.0)))
+            .max_h(relative(0.92))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_2()
@@ -310,6 +290,7 @@ impl DesktopRuntime {
             .bg(rgb(PANEL))
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -333,8 +314,13 @@ impl DesktopRuntime {
                         |this, _w, cx| this.close_overlay(cx),
                     )),
             )
-            .child(
+            .child(attach_tooltip(
                 div()
+                    .id("palette-query")
+                    .flex_none()
+                    .min_w_0()
+                    .truncate()
+                    .aria_label(query_line.clone())
                     .px_2()
                     .py_1()
                     .rounded_sm()
@@ -347,11 +333,13 @@ impl DesktopRuntime {
                     } else {
                         TEXT
                     }))
-                    .child(query_line),
-            )
+                    .child(query_line.clone()),
+                query_line,
+            ))
             .child(list)
             .child(
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "palette.hint")),

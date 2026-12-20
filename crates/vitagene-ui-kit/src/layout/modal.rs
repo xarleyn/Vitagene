@@ -24,6 +24,7 @@ use gpui::{
     Pixels, RenderOnce, Role, ScrollEvent, SharedString, StyleRefinement, Styled, Window, div, px,
     relative,
 };
+use gpui::{Div, Stateful};
 
 use crate::theme::ActiveTheme;
 
@@ -63,6 +64,45 @@ pub struct ModalWindow {
 }
 
 impl ModalWindow {
+    /// Wrap a host-owned dialog card without adding a second dialog or a
+    /// sizing parent. The host can attach its persistent focus handle and
+    /// accessibility metadata to the returned backdrop.
+    pub fn backdrop(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        card: Stateful<Div>,
+        cx: &App,
+        dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let card = card
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
+            .on_pinch(|_: &PinchEvent, _, cx| cx.stop_propagation());
+        div()
+            .id(id.into())
+            .debug_selector(|| "vitagene-modal-backdrop".to_string())
+            .role(Role::Group)
+            .aria_label(label.into())
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(cx
+                .theme()
+                .colors
+                .viewport_bg
+                .opacity(MODAL_BACKDROP_OPACITY))
+            .on_click(dismiss)
+            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
+            .on_pinch(|_: &PinchEvent, _, cx| cx.stop_propagation())
+            .child(card)
+    }
+
     /// Create a modal shell with a stable element id and accessible dialog
     /// label.
     pub fn new(id: impl Into<SharedString>, aria_label: impl Into<SharedString>) -> Self {
@@ -290,18 +330,6 @@ impl RenderOnce for ModalWindow {
             .border_1()
             .border_color(theme.colors.line)
             .bg(theme.colors.panel)
-            .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_mouse_up(MouseButton::Left, move |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_scroll(move |_event: &ScrollEvent, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_pinch(move |_event: &PinchEvent, _window, cx| {
-                cx.stop_propagation();
-            })
             .child(header);
         if let Some(width) = self.width {
             card = card.w(width).max_w(relative(0.92));
@@ -329,33 +357,17 @@ impl RenderOnce for ModalWindow {
         // the card dismisses; wheel/pinch propagation always stops here.
         let backdrop_id: SharedString = format!("{}-backdrop", self.id).into();
         let dismiss_backdrop = self.on_dismiss.clone();
-        let mut backdrop = div()
-            .id(backdrop_id)
-            .debug_selector(|| "vitagene-modal-backdrop".to_string())
-            .role(Role::Group)
-            .aria_label(self.aria_label.clone())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_center()
-            .bg(theme.colors.viewport_bg.opacity(MODAL_BACKDROP_OPACITY))
-            .on_click(
-                move |_event: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    if let Some(handler) = dismiss_backdrop.as_ref() {
-                        handler(window, cx);
-                    }
-                },
-            )
-            .on_scroll(move |_event: &ScrollEvent, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_pinch(move |_event: &PinchEvent, _window, cx| {
-                cx.stop_propagation();
-            })
-            .child(card);
+        let mut backdrop = Self::backdrop(
+            backdrop_id,
+            self.aria_label,
+            card,
+            cx,
+            move |_, window, cx| {
+                if let Some(handler) = dismiss_backdrop.as_ref() {
+                    handler(window, cx);
+                }
+            },
+        );
         backdrop.style().refine(&self.style);
         backdrop
     }

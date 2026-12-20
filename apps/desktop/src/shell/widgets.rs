@@ -2,35 +2,7 @@
 use crate::*;
 use vitagene_ui_kit::{KeyValueRow, ProgressBar, StatusTone};
 
-/// Small tooltip view used by GPUI's hover tooltip builder for buttons,
-/// palette rows and ISA opcode rows. Text is already localized at call time.
-struct TooltipView {
-    text: SharedString,
-}
-
-impl Render for TooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .max_w(px(420.0))
-            .rounded_sm()
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PANEL_ALT))
-            .text_xs()
-            .text_color(rgb(TEXT))
-            .child(self.text.clone())
-    }
-}
-
-pub(crate) fn attach_tooltip(
-    element: Stateful<Div>,
-    text: impl Into<SharedString>,
-) -> Stateful<Div> {
-    let text = text.into();
-    element.tooltip(move |_window, cx| cx.new(|_| TooltipView { text: text.clone() }).into())
-}
+pub(crate) use vitagene_ui_kit::attach_tooltip;
 
 /// Positioned tooltip bubble for the left rail (VIT-194).
 ///

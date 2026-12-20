@@ -129,6 +129,7 @@ impl DesktopRuntime {
             session_path,
             last_persisted_ui,
             last_effective,
+            palette_scroll: gpui::ScrollHandle::new(),
             panel_drag: None,
             checkpoints,
             timeline: TimelineState::new(),

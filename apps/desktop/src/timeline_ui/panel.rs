@@ -669,7 +669,7 @@ impl DesktopRuntime {
             .aria_label(tr(lang, "timeline.title"))
             .w(relative(0.92))
             .max_w(scaled_rem(1420.0))
-            .max_h(scaled_rem(920.0))
+            .max_h(relative(0.92))
             .flex()
             .flex_col()
             .gap_2()

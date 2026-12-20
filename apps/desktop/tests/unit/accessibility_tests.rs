@@ -1379,6 +1379,57 @@ fn accessibility_cvd_contrast_and_non_color_invariants() {
 }
 
 #[test]
+fn accessibility_compact_modals_keep_headers_and_keyboard_selection_in_view() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        for language in Language::ALL {
+            for scale in [100u16, 125, 150] {
+                cx.update(|_, app| {
+                    view.update(app, |runtime, cx| {
+                        runtime.ui.set_language(language);
+                        runtime.ui.visual.set_scale_percent(scale);
+                        runtime.ui.open_overlay(Overlay::Settings);
+                        cx.notify();
+                    });
+                });
+                let _ = draw_tree(&view, cx);
+                let card = cx.debug_bounds("settings-overlay").unwrap();
+                let body = cx.debug_bounds("settings-content").unwrap();
+                assert!(card.top() >= px(0.) && card.bottom() <= px(576.), "{card:?}");
+                assert!(body.top() > card.top() + px(24.) && body.bottom() <= card.bottom());
+                assert!(body.size.height > px(100.));
+                cx.simulate_click(card.origin + gpui::point(px(5.), px(5.)), Modifiers::none());
+                assert_eq!(read_overlay(&view, cx), Overlay::Settings);
+                cx.simulate_click(gpui::point(px(2.), px(2.)), Modifiers::none());
+                assert_eq!(read_overlay(&view, cx), Overlay::None);
+                let count = cx.update(|_, app| {
+                    view.update(app, |runtime, cx| {
+                        runtime.toggle_command_palette(cx);
+                        runtime.filtered_palette_entries().len()
+                    })
+                });
+                assert!(count > 14);
+                let _ = draw_tree(&view, cx);
+                tap_key(cx, "up");
+                let _ = draw_tree(&view, cx);
+                let card = cx.debug_bounds("palette-overlay").unwrap();
+                let list = cx.debug_bounds("palette-results").unwrap();
+                let row = cx.debug_bounds("palette-selected").unwrap();
+                assert_eq!(cx.update(|_, app| view.read(app).ui.palette.selected), count - 1);
+                assert!(card.top() >= px(0.) && card.bottom() <= px(576.), "{card:?}");
+                assert!(list.top() > card.top() && list.bottom() < card.bottom());
+                assert!(
+                    row.top() >= list.top() - px(1.) && row.bottom() <= list.bottom() + px(1.),
+                    "{language:?} {scale}% {row:?} outside {list:?}"
+                );
+                tap_key(cx, "escape");
+                assert_eq!(read_overlay(&view, cx), Overlay::None);
+            }
+        }
+    });
+}
+
+#[test]
 fn accessibility_left_rail_glyph_buttons_full_names_toggled_and_hit_areas_across_scales() {
     with_a11y_desktop(|view, cx| {
         cx.simulate_resize(size(px(1024.0), px(576.0)));

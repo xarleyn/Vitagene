@@ -104,6 +104,7 @@ impl DesktopRuntime {
 
     pub(crate) fn toggle_command_palette(&mut self, cx: &mut Context<Self>) {
         self.ui.toggle_overlay(Overlay::CommandPalette);
+        self.palette_scroll.scroll_to_item(0);
         cx.notify();
     }
 

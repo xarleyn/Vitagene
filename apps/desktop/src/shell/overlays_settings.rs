@@ -86,22 +86,24 @@ impl DesktopRuntime {
         );
         let card = div()
             .id("settings-overlay")
+            .debug_selector(|| "settings-overlay".into())
             .role(gpui::Role::Dialog)
             .aria_label(tr(lang, "settings.title"))
             .w(relative(0.76))
             .max_w(px(self.metrics().scaled(1040.0)))
-            .max_h(px(self.metrics().scaled(880.0)))
+            .max_h(relative(0.92))
             .flex()
             .flex_col()
             .gap_3()
             .p_4()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .rounded_md()
             .border_2()
             .border_color(rgb(CYAN))
             .bg(rgb(PANEL))
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -120,7 +122,15 @@ impl DesktopRuntime {
                         cx,
                         |this, _w, cx| this.close_overlay(cx),
                     )),
-            )
+            );
+        let body = div()
+            .id("settings-content")
+            .debug_selector(|| "settings-content".into())
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(
                 div()
                     .text_xs()
@@ -395,6 +405,6 @@ impl DesktopRuntime {
                     ))
                     .child(div().flex().flex_wrap().gap_1().children(status_legend)),
             );
-        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+        self.modal_backdrop(cx, card.child(body), |this, cx| this.close_overlay(cx))
     }
 }

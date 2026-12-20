@@ -677,7 +677,7 @@ impl DesktopRuntime {
             .aria_label(tr(lang, "wizard.title"))
             .w(relative(0.82))
             .max_w(px(self.metrics().scaled(1120.0)))
-            .max_h(px(self.metrics().scaled(880.0)))
+            .max_h(relative(0.92))
             .flex()
             .flex_col()
             .gap_3()

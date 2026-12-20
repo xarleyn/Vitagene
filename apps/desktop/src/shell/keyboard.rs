@@ -303,6 +303,7 @@ impl DesktopRuntime {
                                 }
                             }
                         }
+                        self.palette_scroll.scroll_to_item(self.ui.palette.selected);
                     }
                 }
                 Overlay::Settings => {
