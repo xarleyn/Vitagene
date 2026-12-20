@@ -72,6 +72,7 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("visual.mode.observed_behavior", "ACTIVITY"),
     ("life.light", "Light"),
     ("life.feeding", "Feeding"),
+    ("life.recycling", "Recycling"),
     ("life.colony", "Largest group"),
     ("life.single", "Single"),
     ("life.groups", "Groups"),

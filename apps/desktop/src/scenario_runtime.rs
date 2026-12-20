@@ -262,6 +262,8 @@ impl DesktopRuntime {
         self.ai_activity = AiActivityState::new();
         self.checkpoints = CheckpointsState::new(checkpoint_support);
         self.pending_fit = None;
+        self.navigation.minimap_density = None;
+        self.navigation.minimap_dragging = false;
         self.gap_banner = None;
         self.gap_banner_at = None;
         self.capabilities_error = None;
@@ -274,7 +276,8 @@ impl DesktopRuntime {
             shared.hover = None;
             shared.selected_genome_slot = None;
             shared.frame = None;
-            shared.camera_fitted = false;
+            shared.reset_overview();
+            shared.has_minimap_bounds = false;
             shared.vfx.reset();
         }
         let intent = SessionIntent {

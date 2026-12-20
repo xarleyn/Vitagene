@@ -239,7 +239,7 @@ fn minimap_density_binning_is_deterministic_and_bounded() {
         1,
         vec![test_cell(1, -20.0, 10.0), test_cell(2, 30.0, -15.0)],
     );
-    let frame_density = MinimapDensity::from_frame(&frame);
+    let frame_density = MinimapDensity::from_frame(&frame, frame_world_bounds(&frame));
     assert_eq!(frame_density.total_cells, 2);
     assert_eq!(
         frame_density
@@ -256,6 +256,140 @@ fn minimap_density_binning_is_deterministic_and_bounded() {
     assert_eq!(empty.max_bin, 0);
     assert!(empty.bounds.is_valid());
     assert!(empty.non_empty_bins().next().is_none());
+}
+
+#[test]
+fn minimap_uses_physical_extents_across_migration_and_extinction() {
+    let mut grid = vitagene_protocol::snapshot_v2::WorldGeometryV2 {
+        width_cells: 1024,
+        height_cells: 512,
+        cell_size_raw: fixed_from_f32(0.5),
+        chunk_size: 16,
+        boundary_toroidal: false,
+        spatial_cell_size_raw: fixed_from_f32(1.0),
+    };
+    let bounds = physical_world_bounds(&grid).unwrap();
+    assert_eq!(bounds, WorldRect::new(0.0, 0.0, 512.0, 256.0));
+    grid.boundary_toroidal = true;
+    assert_eq!(physical_world_bounds(&grid), Some(bounds));
+    let mut frame = test_frame(1, 1, 1, vec![test_cell(1, 128.0, 192.0)]);
+    for (x, bin_x) in [(128.0, 12), (384.0, 36)] {
+        frame.cells[0].x_q16_16 = fixed_from_f32(x);
+        let density = MinimapDensity::from_frame(&frame, bounds);
+        assert_eq!(density.at(bin_x, 8), 1);
+        assert_eq!(density.bounds, bounds);
+    }
+    let empty = MinimapDensity::from_frame(&test_frame(2, 2, 2, vec![]), bounds);
+    assert_eq!(empty.bounds, bounds);
+    assert_eq!(empty.total_cells, 0);
+    grid.width_cells = u32::MAX;
+    assert!(physical_world_bounds(&grid).is_none());
+    grid.width_cells = 0;
+    assert!(physical_world_bounds(&grid).is_none());
+}
+
+fn four_groups() -> SimFrameV1 {
+    let mut cells = Vec::new();
+    for x in [176.0, 336.0] {
+        for y in [176.0, 336.0] {
+            for i in 0..32 {
+                let mut cell = test_cell(
+                    cells.len() as u64 + 1,
+                    x - 10.0 + 4.0 * (i % 6) as f32,
+                    y - 10.0 + 4.0 * (i / 6) as f32,
+                );
+                cell.radius_q16_16 = fixed_from_f32(1.0);
+                cells.push(cell);
+            }
+        }
+    }
+    test_frame(1, 0, 0, cells)
+}
+
+#[test]
+fn overview_refits_current_groups_on_resize_and_keeps_them_clear_of_the_map() {
+    let frame = four_groups();
+    let mut shared = SharedViewport::new();
+    shared.has_bounds = true;
+    shared.view_size = ViewSize::new(1260.0, 832.0);
+    assert!(shared.fit_bounds(frame_world_bounds(&frame), 0.10));
+    shared.layout_camera();
+    let original = shared.camera;
+    assert_close(original.zoom(), 3.325);
+    shared.view_size = ViewSize::new(600.0, 600.0);
+    shared.has_minimap_bounds = true;
+    shared.minimap_bounds = Bounds {
+        origin: point(px(481.0), px(17.0)),
+        size: size(px(102.0), px(102.0)),
+    };
+    shared.layout_camera();
+    for cell in &frame.cells {
+        let position = Vec2::new(fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16));
+        let p = shared.camera.world_to_screen(position, shared.view_size);
+        let r = shared.camera.zoom();
+        assert!(p.x - r >= 0.0 && p.x + r <= 600.0);
+        assert!(p.y - r >= 0.0 && p.y + r <= 600.0);
+        assert!(p.x + r < 481.0 || p.y - r > 119.0);
+    }
+    let resized = shared.camera;
+    let migrated = WorldRect::new(100.0, 100.0, 500.0, 500.0);
+    shared.update_overview_bounds(migrated);
+    shared.layout_camera();
+    assert_eq!(
+        shared.camera, resized,
+        "movement alone must not move the camera"
+    );
+    shared.has_minimap_bounds = false;
+    shared.view_size = ViewSize::new(720.0, 480.0);
+    shared.layout_camera();
+    assert_eq!(shared.camera.center(), migrated.center());
+    assert_close(shared.camera.zoom(), 0.96);
+    shared.mark_camera_manual();
+    shared.camera.pan_by_screen_delta(15.0, 20.0);
+    let manual = shared.camera;
+    shared.view_size = ViewSize::new(1260.0, 832.0);
+    shared.layout_camera();
+    assert_eq!(shared.camera, manual);
+}
+
+#[test]
+fn focus_and_follow_zoom_once_and_home_restores_overview_without_losing_selection() {
+    let (mut app, mut window) = open_nav_desktop();
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        let mut frame = four_groups();
+        inject_frame(view, frame.clone());
+        view.select_cell(1);
+        view.shared.borrow_mut().camera.set_zoom(0.5);
+        view.focus_selection(cx);
+        assert_close(view.shared.borrow().camera.zoom(), 12.0);
+        view.shared.borrow_mut().camera.set_zoom(20.0);
+        view.focus_selection(cx);
+        assert_close(view.shared.borrow().camera.zoom(), 20.0);
+        view.shared.borrow_mut().camera.set_zoom(1.0);
+        view.toggle_follow_selection(cx);
+        assert_close(view.shared.borrow().camera.zoom(), 12.0);
+        view.shared.borrow_mut().camera.set_zoom(3.0);
+        frame.frame_id += 1;
+        frame.tick += 1;
+        frame.revision += 1;
+        frame.cells[0].x_q16_16 = fixed_from_f32(180.0);
+        inject_frame(view, frame.clone());
+        assert_close(view.shared.borrow().camera.zoom(), 3.0);
+        assert_close(view.shared.borrow().camera.center_x(), 180.0);
+        send_key(view, window, cx, "home", Modifiers::none());
+        assert!(!view.ui.follow_selection);
+        assert!(view.navigation.follow_target.is_none());
+        assert_eq!(view.selected_cell_id(), Some(1));
+        let center = frame_world_bounds(&frame).center();
+        assert_eq!(view.shared.borrow().camera.center(), center);
+        frame.frame_id += 1;
+        frame.tick += 1;
+        frame.revision += 1;
+        inject_frame(view, frame);
+        assert_eq!(view.shared.borrow().camera.center(), center);
+    });
+    close_nav_desktop(&mut app, window);
 }
 
 #[test]
@@ -316,7 +450,7 @@ fn minimap_density_10k_cpu_budget_and_no_host_side_effects() {
     }
     let frame = test_frame(1, 10, 1, cells);
     let started = Instant::now();
-    let density = MinimapDensity::from_frame(&frame);
+    let density = MinimapDensity::from_frame(&frame, frame_world_bounds(&frame));
     let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
     assert_eq!(density.total_cells, 10_000);
     assert!(

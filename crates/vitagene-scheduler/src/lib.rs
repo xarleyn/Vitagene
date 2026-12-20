@@ -42,6 +42,7 @@ mod config;
 mod ecology_tests;
 mod env;
 mod error;
+mod founder_layout;
 mod frame;
 mod hash;
 pub mod host;
@@ -158,6 +159,7 @@ pub use config::{
 };
 pub use env::{WorldEnv, field_cell_coords, sample_local_light_raw};
 pub use error::SimError;
+pub use founder_layout::{FounderPosition, four_shoals};
 pub use host::{
     CAP_ALL, CAP_INTERVENTION, CAP_INTERVENTION_EXECUTE, CAP_INTERVENTION_EXECUTE_EDIT_ENVIRONMENT,
     CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,

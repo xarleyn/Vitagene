@@ -247,6 +247,67 @@ fn bonded_transfer_across_a_corner_preserves_matter_and_charges_once() {
 }
 
 #[test]
+fn scavenger_collects_only_the_leftovers_of_a_real_kill_and_digests_in_darkness() {
+    use vitagene_protocol::sim::FrameCellV1;
+    use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID, field_cell_coords};
+
+    // Take one bite, then rupture the same prey. The nearby collector
+    // cannot photosynthesize in this world. No organic matter is seeded.
+    let attack =
+        "GENE Once\n LOAD R1, #1\n DIGEST R0, R1\n PUNCTURE R0\n PUNCTURE R0\n SILENCE Once\nEND\n";
+    let skimmer = vitagene_scheduler::host::REFERENCE_GENOMES[22].1;
+    let prey = pos(9, 8);
+    let collector = CellId(3);
+    let mut sim = build(
+        SimConfig {
+            light_uniform_raw: 0,
+            nutrients_uniform_raw: 0,
+            ..SimConfig::default()
+        },
+        &[
+            (attack, pos(8, 8)),
+            (REST, prey),
+            (skimmer, Vec2::new(prey.x + Fx::HALF, prey.y)),
+        ],
+    );
+    let (_, _, site) = field_cell_coords(sim.world(), prey);
+    let q = i64::from(Fx::ONE.raw());
+    assert_eq!(sim.audit().matter_detritus_pool_raw, 0);
+    vm_step(&mut sim);
+    assert!(sim.cells().get(CellId(2)).is_none());
+    assert_eq!(sim.counters().digests, 1);
+    // 8 biomass + 4 membrane, less the 2 + 1 already taken by the attacker.
+    assert_eq!(sim.organic_detritus()[site], 9 * q);
+    assert_eq!(sim.audit().matter_detritus_pool_raw, 9 * q);
+    sim.run_ticks(4).unwrap();
+    assert_eq!(sim.organic_detritus()[site], 5 * q);
+    let before = sim.cells().get(collector).unwrap();
+    assert_eq!(i64::from(before.d_raw), 4 * q);
+    let energy = before.energy_raw;
+    sim.run_ticks(6).unwrap();
+    let after = sim.cells().get(collector).unwrap();
+    assert_eq!(i64::from(after.d_raw), 3 * q);
+    assert!(after.energy_raw > energy);
+    assert_eq!(sim.organic_detritus()[site], 5 * q);
+    let frame = sim
+        .snapshot_frame(1, HOST_WORLD_ID, HOST_BRANCH_ID, 0)
+        .unwrap();
+    let flags = frame
+        .cells
+        .iter()
+        .find(|c| c.cell_id == collector.raw())
+        .unwrap()
+        .visual_flags;
+    assert_ne!(flags & FrameCellV1::RECYCLE, 0);
+    assert_eq!(
+        flags & (FrameCellV1::LIGHT_CAPTURE | FrameCellV1::CONTACT_FEED),
+        0
+    );
+    assert_eq!(sim.external_energy_input_raw(), 0);
+    assert!(sim.audit().balanced);
+}
+
+#[test]
 fn legacy_keeps_nearest_slots_empty_and_rejects_both_contact_intents() {
     let source = "GENE Test\n    SCAN NEAREST_DIST -> R6\n    DIGEST 0, 1\n    PUNCTURE 0\nEND\n";
     let mut sim = build(

@@ -70,6 +70,7 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ("visual.mode.observed_behavior", "АКТИВНОСТЬ"),
     ("life.light", "Свет"),
     ("life.feeding", "Охота"),
+    ("life.recycling", "Падаль"),
     ("life.colony", "Крупнейшая"),
     ("life.single", "Одиночки"),
     ("life.groups", "Группы"),

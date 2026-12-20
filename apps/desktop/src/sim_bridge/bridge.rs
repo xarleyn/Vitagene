@@ -33,7 +33,7 @@ impl SimBridge {
     }
 
     /// Spawns the desktop startup bridge on the real scheduler host with the
-    /// "living world" preset (see desktop_living_config) and
+    /// embedded Open Lagoon scenario and
     /// the default on-disk checkpoint repository.
     pub fn spawn_living_scenario() -> Result<Self, SimErrorV1> {
         Self::spawn_living_scenario_with_config(BridgeConfig::default())

@@ -170,6 +170,13 @@ impl CachedFieldImage {
 #[path = "../tests/unit/field_image_tests.rs"]
 mod field_image_tests;
 
+/// Keep fresh cell bounds for the next resize without chasing moving cells.
+struct Overview {
+    bounds: WorldRect,
+    padding: f32,
+    layout: Option<(ViewSize, ViewSize)>,
+}
+
 /// UI state shared between the root view (event handlers, inspector, status
 /// bar) and the [`WorldViewport`] element.
 pub struct SharedViewport {
@@ -177,6 +184,7 @@ pub struct SharedViewport {
     pub camera: Camera,
     /// `true` once the camera has been fitted to the first valid viewport.
     pub camera_fitted: bool,
+    overview: Option<Overview>,
     /// Window-space bounds of the viewport element from the last prepaint.
     pub bounds: Bounds<Pixels>,
     pub has_bounds: bool,
@@ -224,6 +232,7 @@ impl SharedViewport {
         Self {
             camera: Camera::default(),
             camera_fitted: false,
+            overview: None,
             bounds: Bounds {
                 origin: point(px(0.0), px(0.0)),
                 size: size(px(0.0), px(0.0)),
@@ -318,8 +327,29 @@ impl SharedViewport {
         }
     }
 
-    /// Fits explicit world bounds into the current viewport (`Home`).
+    pub(crate) fn reset_overview(&mut self) {
+        self.overview = None;
+        self.camera_fitted = false;
+    }
+
+    pub(crate) fn mark_camera_manual(&mut self) {
+        self.overview = None;
+        self.camera_fitted = true;
+    }
+
+    pub(crate) fn update_overview_bounds(&mut self, bounds: WorldRect) {
+        if let Some(overview) = &mut self.overview {
+            overview.bounds = bounds;
+        }
+    }
+
+    /// Fits the initial population or a fresh overview requested by Home.
     pub fn fit_bounds(&mut self, bounds: WorldRect, padding: f32) -> bool {
+        self.overview = Some(Overview {
+            bounds,
+            padding,
+            layout: None,
+        });
         if self.has_bounds
             && self.view_size.is_valid()
             && self.camera.fit_bounds(bounds, self.view_size, padding)
@@ -328,6 +358,64 @@ impl SharedViewport {
             true
         } else {
             false
+        }
+    }
+
+    /// The map is placed at the top right. Include its measured right inset
+    /// on the inner edges as room for the panel padding and border.
+    fn minimap_cover(&self) -> ViewSize {
+        if !self.has_minimap_bounds {
+            return ViewSize::default();
+        }
+        let map = self.minimap_bounds;
+        let left = px_f32(map.origin.x - self.bounds.origin.x);
+        let bottom = px_f32(map.origin.y - self.bounds.origin.y + map.size.height);
+        let inset = (self.view_size.width - left - px_f32(map.size.width)).max(0.0);
+        ViewSize::new(self.view_size.width - left + inset, bottom + inset)
+    }
+
+    /// Refit only on a layout change. Keep the largest usable scale and
+    /// translate just enough to clear the map, either to its left or below.
+    pub(crate) fn layout_camera(&mut self) {
+        let view = self.view_size;
+        if !view.is_valid() {
+            return;
+        }
+        let cover = self.minimap_cover();
+        let Some(overview) = &mut self.overview else {
+            if !self.camera_fitted {
+                self.fit_world();
+            }
+            return;
+        };
+        if overview.layout == Some((view, cover)) {
+            return;
+        }
+        let bounds = overview.bounds;
+        if !self.camera.fit_bounds(bounds, view, overview.padding) {
+            return;
+        }
+        overview.layout = Some((view, cover));
+        self.camera_fitted = true;
+        let zoom = self.camera.zoom();
+        let margin_x = (view.width - bounds.width() * zoom) * 0.5;
+        let margin_y = (view.height - bounds.height() * zoom) * 0.5;
+        if !cover.is_valid() || margin_x >= cover.width || margin_y >= cover.height {
+            return;
+        }
+        let left = (view.width - cover.width) / bounds.width();
+        let below = (view.height - cover.height) / bounds.height();
+        if left.max(below) <= 0.0 {
+            return;
+        }
+        self.camera.set_zoom(zoom.min(left.max(below)));
+        let zoom = self.camera.zoom();
+        if left >= below {
+            let dx = (view.width - bounds.width() * zoom) * 0.5 - cover.width;
+            self.camera.pan_by_screen_delta(dx.min(0.0), 0.0);
+        } else {
+            let dy = cover.height - (view.height - bounds.height() * zoom) * 0.5;
+            self.camera.pan_by_screen_delta(0.0, dy.max(0.0));
         }
     }
 }
@@ -452,13 +540,16 @@ impl Element for WorldViewport {
             // The minimap uses these measured bounds on the next layout pass.
             // A paused world may otherwise never redraw after a panel resize.
             if view_size != shared.view_size {
+                shared.has_minimap_bounds = false;
                 window.request_animation_frame();
             }
             shared.bounds = bounds;
             shared.has_bounds = true;
             shared.view_size = view_size;
-            if view_size.is_valid() && !shared.camera_fitted {
-                shared.fit_world();
+            let previous_camera = shared.camera;
+            shared.layout_camera();
+            if previous_camera != shared.camera {
+                window.request_animation_frame();
             }
             need_atlas = shared.atlas.is_none();
         }

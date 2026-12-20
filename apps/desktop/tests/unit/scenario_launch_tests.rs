@@ -232,19 +232,16 @@ fn reference_run(
         None,
         Some(&effective),
         loaded.dir.as_deref(),
-        config.initial_cells,
+        &config,
     )
     .expect("founders load");
-    assert!(
-        founders.positions.is_none(),
-        "parity fixtures use deterministic lattice founders"
-    );
     let genomes: Vec<_> = founders
         .roster
         .iter()
         .map(|(_, source)| vitagene_genome::assemble(source).expect("assemble founder"))
         .collect();
-    let mut sim = Simulation::new_with_founders(config, &genomes).expect("reference sim");
+    let mut sim = Simulation::new_with_founders_at(config, &genomes, founders.positions.as_deref())
+        .expect("reference sim");
     let tick0 = sim.state_hash_hex();
     for _ in 0..ticks {
         sim.step().expect("reference step");

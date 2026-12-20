@@ -33,6 +33,7 @@ pub struct EcologyOverlay {
     pub marks: Vec<(u64, u16)>,
     light: usize,
     feeding: usize,
+    recycling: usize,
     single: usize,
     groups: usize,
     largest: usize,
@@ -52,6 +53,7 @@ impl EcologyOverlay {
             result.colors.insert(cell.cell_id, action.palette_slot());
             result.light += usize::from(f & Cell::LIGHT_CAPTURE != 0);
             result.feeding += usize::from(f & Cell::CONTACT_FEED != 0);
+            result.recycling += usize::from(f & Cell::RECYCLE != 0);
             result.single += usize::from(f & Cell::LINKED == 0);
             if f & (Cell::STRIKE | Cell::NEWBORN | Cell::DAMAGED) != 0 {
                 result.marks.push((cell.cell_id, f));
@@ -116,6 +118,13 @@ impl DesktopRuntime {
                 Cell::CONTACT_FEED,
             ),
             (
+                "jump-recycle",
+                "life.recycling",
+                overlay.recycling,
+                Behavior::Recycling,
+                Cell::RECYCLE,
+            ),
+            (
                 "jump-colony",
                 "life.colony",
                 overlay.largest,
@@ -175,7 +184,9 @@ impl DesktopRuntime {
         };
         if let Some(id) = target {
             self.select_cell(id);
-            self.shared.borrow_mut().camera.set_zoom(16.0);
+            if self.shared.borrow().camera.zoom() < 16.0 {
+                self.shared.borrow_mut().camera.set_zoom(16.0);
+            }
             self.focus_selection(cx);
         }
     }

@@ -134,6 +134,13 @@ impl DesktopRuntime {
                 "g13_reef" => Some("lab.library.g13_reef"),
                 "g14_tide" => Some("lab.library.g14_tide"),
                 "g15_siphon" => Some("lab.library.g15_siphon"),
+                "g16_family_hunter" => Some("lab.library.g16_family_hunter"),
+                "g17_swarm" => Some("lab.library.g17_swarm"),
+                "g18_mimic" => Some("lab.library.g18_mimic"),
+                "g19_needle" => Some("lab.library.g19_needle"),
+                "g20_ember" => Some("lab.library.g20_ember"),
+                "g21_sail" => Some("lab.library.g21_sail"),
+                "g22_skimmer" => Some("lab.library.g22_skimmer"),
                 _ => None,
             };
             let text = key

@@ -319,32 +319,9 @@ pub(crate) struct PendingHgt {
 /// fill) with the given spacing, normalized under the world boundary. With
 /// `count == 0` returns an empty vector.
 pub fn founder_positions(count: u32, world: &World, spacing: Fx) -> Vec<Vec2> {
-    if count == 0 {
-        return Vec::new();
-    }
-    let n = count as usize;
-    let mut cols = 1usize;
-    while cols.saturating_mul(cols) < n {
-        cols += 1;
-    }
-    let rows = n.div_ceil(cols);
-    let extent = world.world_size();
-    let spacing_raw = i64::from(spacing.raw());
-    let block_w = spacing_raw.saturating_mul(cols.saturating_sub(1) as i64);
-    let block_h = spacing_raw.saturating_mul(rows.saturating_sub(1) as i64);
-    let origin_x = (i64::from(extent.x.raw()).saturating_sub(block_w)) / 2;
-    let origin_y = (i64::from(extent.y.raw()).saturating_sub(block_h)) / 2;
-    let mut out = Vec::with_capacity(n);
-    for index in 0..n {
-        let col = (index % cols) as i64;
-        let row = (index / cols) as i64;
-        let x = origin_x.saturating_add(col.saturating_mul(spacing_raw));
-        let y = origin_y.saturating_add(row.saturating_mul(spacing_raw));
-        let x = x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        let y = y.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        out.push(world.normalize_position(Vec2::new(Fx::from_raw(x), Fx::from_raw(y))));
-    }
-    out
+    crate::founder_layout::centered_lattice(count, world.world_size(), spacing)
+        .map(|position| world.normalize_position(position))
+        .collect()
 }
 
 /// Radius of a cell derived from structural pools `B + M` in raw q.

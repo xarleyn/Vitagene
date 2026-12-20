@@ -48,17 +48,15 @@ fn build_reference(
         None,
         Some(&scenario),
         loaded.dir.as_deref(),
-        config.initial_cells,
+        &config,
     )?;
-    if founders.positions.is_some() {
-        return Err("parity fixtures do not use explicit positions".into());
-    }
     let genomes: Vec<_> = founders
         .roster
         .iter()
         .map(|(_, source)| vitagene_genome::assemble(source).map_err(|e| e.to_string()))
         .collect::<Result<_, _>>()?;
-    Simulation::new_with_founders(config, &genomes).map_err(|e| e.to_string())
+    Simulation::new_with_founders_at(config, &genomes, founders.positions.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 struct ScenarioOverrides {
@@ -185,6 +183,61 @@ fn desktop_living_json_matches_the_embedded_lagoon_and_all_64_founders() {
 }
 
 #[test]
+fn open_lagoon_survives_portable_save_and_continues_on_two_workers() {
+    use vitagene_persistence::{CommitRequest, VgsImportOptions, WorldRepository};
+    use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID};
+    let mut sim = build_reference(
+        &AssetResolver::new(None, None, None, repo_root()),
+        "open_lagoon.json",
+        &ScenarioOverrides {
+            ticks: 0,
+            width: None,
+            height: None,
+            cells: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.config().max_cells, 2048);
+    assert_eq!(sim.cells().len(), 128);
+    assert_eq!(sim.genomes().len(), 14);
+    let mut groups = [0; 4];
+    let midpoint = vitagene_core::Fx::from_int(256);
+    for cell in sim.cells().iter() {
+        let quadrant =
+            usize::from(cell.position.x > midpoint) + 2 * usize::from(cell.position.y > midpoint);
+        groups[quadrant] += 1;
+    }
+    assert_eq!(groups, [32; 4]);
+    sim.run_ticks(300).unwrap();
+    assert!(sim.counters().digests > 0 && sim.counters().births > 0);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lagoon.vgs");
+    let id = {
+        let source = WorldRepository::open(dir.path().join("source")).unwrap();
+        let id = source
+            .commit_snapshot_v2(
+                &sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap(),
+                CommitRequest::manual(HOST_BRANCH_ID, None, "open-lagoon"),
+            )
+            .unwrap();
+        source.export_vgs_v2(&[id], &file).unwrap();
+        id
+    };
+    let target = WorldRepository::open(dir.path().join("import")).unwrap();
+    target
+        .import_vgs(&file, &VgsImportOptions::default())
+        .unwrap();
+    let mut restored =
+        Simulation::from_snapshot_v2(&target.load_checkpoint_v2(id).unwrap()).unwrap();
+    assert_eq!(sim.state_hash(), restored.state_hash());
+    restored.set_workers(2).unwrap();
+    sim.run_ticks(60).unwrap();
+    restored.run_ticks(60).unwrap();
+    assert_eq!(sim.state_hash(), restored.state_hash());
+    assert!(restored.audit().balanced);
+}
+
+#[test]
 fn shared_launch_plan_matches_cli_scenario_at_tick_0_and_after_n_ticks() {
     let root = repo_root();
     let resolver = AssetResolver::new(None, None, None, root.clone());
@@ -192,6 +245,16 @@ fn shared_launch_plan_matches_cli_scenario_at_tick_0_and_after_n_ticks() {
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp).unwrap();
     let cases = [
+        (
+            "open_lagoon.json",
+            ScenarioOverrides {
+                ticks: 6,
+                width: None,
+                height: None,
+                cells: None,
+            },
+            6u64,
+        ),
         (
             "desktop_living.json",
             ScenarioOverrides {

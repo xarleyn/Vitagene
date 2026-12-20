@@ -149,6 +149,7 @@ macro_rules! reference_genomes {
     };
 }
 
+/// Ordered by G-number. Append new entries to preserve both built-in rosters.
 pub const REFERENCE_GENOMES: &[(&str, &str)] = reference_genomes![
     "g0_phototroph",
     "g1_dark_response",
@@ -166,12 +167,25 @@ pub const REFERENCE_GENOMES: &[(&str, &str)] = reference_genomes![
     "g13_reef",
     "g14_tide",
     "g15_siphon",
+    "g16_family_hunter",
+    "g17_swarm",
+    "g18_mimic",
+    "g19_needle",
+    "g20_ember",
+    "g21_sail",
+    "g22_skimmer",
 ];
 
 /// Repeated slots set founder abundance only. No genome index is consulted after genesis.
 pub const LIVING_ROSTER: &[usize] = &[
     13, 13, 6, 3, 4, 8, 5, 9, 13, 13, 7, 1, 0, 10, 3, 11, 3, 14, 8, 5, 6, 7, 6, 15, 9, 12, 0, 3, 7,
     6, 7, 5,
+];
+
+/// One full cycle per shoal in the 128-founder scenario.
+pub const OPEN_LAGOON_ROSTER: &[usize] = &[
+    21, 13, 6, 3, 4, 22, 21, 9, 21, 13, 21, 1, 0, 19, 3, 4, 3, 21, 8, 5, 6, 7, 6, 20, 9, 21, 0, 3,
+    7, 6, 7, 5,
 ];
 
 pub fn desktop_living_simulation() -> Result<Simulation, SimError> {

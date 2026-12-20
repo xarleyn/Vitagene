@@ -62,7 +62,13 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ),
     (
         "scenario.desktop_living.desc",
-        "Desktop living-world preset: lagoon roster, periodic light and mutations; mirrors desktop_living_config.",
+        "Lagoon 256×256. 64 cells at the center, hunting, recycling and a day/night cycle.",
+    ),
+    ("scenario.desktop_living.title", "Lagoon"),
+    ("scenario.open_lagoon.title", "Open Lagoon"),
+    (
+        "scenario.open_lagoon.desc",
+        "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",
     ),
     (
         "tool.ecosystem_mechanics",

@@ -1,49 +1,62 @@
 #[allow(unused_imports)]
 use crate::*;
 
+/// Radius at which the cell's orientation and internal features become legible.
+const FOCUS_TARGET_RADIUS_PX: f32 = 12.0;
+
 impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Camera / selection helpers
     // ----------------------------------------------------------------------
 
     pub(crate) fn fit_world_to_bounds(&mut self, cx: &mut Context<Self>) {
+        self.stop_follow_keep_selection(None, Instant::now());
+        self.pending_fit = None;
         let bounds = self
             .frames
             .current_frame
             .as_ref()
+            .filter(|frame| !frame.cells.is_empty())
             .map(|frame| frame_world_bounds(frame))
-            .unwrap_or(WORLD_BOUNDS);
-        let fitted = self.shared.borrow_mut().fit_bounds(bounds, 0.04);
-        if fitted {
-            self.shared.borrow_mut().hover = None;
-            cx.notify();
+            .unwrap_or_else(|| self.current_minimap_density().bounds);
+        let mut shared = self.shared.borrow_mut();
+        shared.fit_bounds(bounds, 0.04);
+        shared.hover = None;
+        cx.notify();
+    }
+
+    pub(crate) fn focus_cell_camera(&mut self, cell: &FrameCellV1) {
+        self.pending_fit = None;
+        let mut shared = self.shared.borrow_mut();
+        shared.camera.set_center(Vec2::new(
+            fixed_to_f32(cell.x_q16_16),
+            fixed_to_f32(cell.y_q16_16),
+        ));
+        let radius = fixed_to_f32(cell.radius_q16_16);
+        let zoom = if radius > 0.0 {
+            (FOCUS_TARGET_RADIUS_PX / radius).max(FOCUS_MIN_ZOOM)
+        } else {
+            FOCUS_MIN_ZOOM
+        };
+        if shared.camera.zoom() < zoom {
+            shared.camera.set_zoom(zoom);
         }
+        shared.mark_camera_manual();
     }
 
     pub(crate) fn focus_selection(&mut self, cx: &mut Context<Self>) {
-        let target = {
-            let shared = self.shared.borrow();
-            let Some(selection) = shared.selection.as_ref() else {
-                return;
-            };
-            let current = self
-                .frames
-                .current_frame
-                .as_ref()
-                .and_then(|frame| find_cell(frame, selection.reference.cell_id))
-                .map(|cell| (cell.x_q16_16, cell.y_q16_16));
-            let (x_raw, y_raw) =
-                current.unwrap_or((selection.cell.x_q16_16, selection.cell.y_q16_16));
-            (fixed_to_f32(x_raw), fixed_to_f32(y_raw))
+        let Some(selection) = self.shared.borrow().selection.clone() else {
+            return;
         };
-        {
-            let mut shared = self.shared.borrow_mut();
-            shared.camera.set_center(Vec2::new(target.0, target.1));
-            if shared.camera.zoom() < FOCUS_MIN_ZOOM {
-                shared.camera.set_zoom(FOCUS_MIN_ZOOM);
-            }
-            shared.camera_fitted = true;
-        }
+        let cell = self
+            .frames
+            .current_frame
+            .as_ref()
+            .filter(|frame| selection.reference.matches_context(frame))
+            .and_then(|frame| find_cell(frame, selection.cell_id()))
+            .copied()
+            .unwrap_or(selection.cell);
+        self.focus_cell_camera(&cell);
         cx.notify();
     }
 
@@ -51,7 +64,7 @@ impl DesktopRuntime {
         let changed = {
             let mut shared = self.shared.borrow_mut();
             let changed = shared.camera.set_zoom(1.0);
-            shared.camera_fitted = true;
+            shared.mark_camera_manual();
             changed
         };
         if changed {
@@ -63,7 +76,7 @@ impl DesktopRuntime {
         {
             let mut shared = self.shared.borrow_mut();
             shared.camera.pan_by_screen_delta(dx, dy);
-            shared.camera_fitted = true;
+            shared.mark_camera_manual();
         }
         cx.notify();
     }
@@ -113,6 +126,7 @@ impl DesktopRuntime {
                 // Restored preference with no prior target arms follow on the
                 // next explicit selection.
                 self.navigation.follow_target = Some(FollowTarget { cell_id, reference });
+                self.focus_cell_camera(&cell);
                 follow_sync = true;
             }
         }

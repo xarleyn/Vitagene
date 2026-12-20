@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use vitagene_scheduler::{
-    LightAxis, LightCycle, LightGradient, NutrientPatchPattern, Ruleset, SimConfig,
-    TemperatureCycle, TemperaturePatchPattern, ToxinPatchPattern,
+    FounderPosition, LightAxis, LightCycle, LightGradient, NutrientPatchPattern, Ruleset,
+    SimConfig, TemperatureCycle, TemperaturePatchPattern, ToxinPatchPattern, four_shoals,
 };
 
 use crate::assets::{AssetResolver, DEFAULT_GENOME_REL};
@@ -48,7 +48,7 @@ pub struct ScenarioFile {
     pub founders: Option<Vec<FounderSpecFile>>,
     /// Optional explicit deterministic founder positions in roster order.
     pub founder_positions_q16: Option<Vec<FounderPositionFile>>,
-    /// Optional founder layout (`lattice` default or `explicit`).
+    /// Optional founder layout (`lattice` default, `four_shoals` or `explicit`).
     pub founder_layout: Option<String>,
     pub ruleset_version: Option<u32>,
     pub genome: Option<String>,
@@ -109,11 +109,14 @@ pub enum FounderPositionFile {
 }
 
 impl FounderPositionFile {
-    pub fn raw(self) -> (i32, i32) {
-        match self {
-            FounderPositionFile::Object { x_q16, y_q16 } => (x_q16, y_q16),
-            FounderPositionFile::Pair([x_q16, y_q16]) => (x_q16, y_q16),
-        }
+    fn position(self) -> FounderPosition {
+        let (x, y) = match self {
+            Self::Object { x_q16, y_q16 } | Self::Pair([x_q16, y_q16]) => (x_q16, y_q16),
+        };
+        let mut position = FounderPosition::ZERO;
+        position.x.0 = x;
+        position.y.0 = y;
+        position
     }
 }
 
@@ -807,11 +810,11 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
     }
     if let Some(layout) = scenario.founder_layout.as_deref() {
         match layout {
-            "lattice" => {
+            "lattice" | "four_shoals" => {
                 if scenario.founder_positions_q16.is_some() {
-                    return Err(
-                        "founder_layout=lattice conflicts with founder_positions_q16".into(),
-                    );
+                    return Err(format!(
+                        "founder_layout={layout} conflicts with founder_positions_q16"
+                    ));
                 }
             }
             "explicit" => {
@@ -824,7 +827,7 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
             }
             other => {
                 return Err(format!(
-                    "unknown founder_layout `{other}`: expected `lattice` or `explicit`"
+                    "unknown founder_layout `{other}`: expected `lattice`, `four_shoals` or `explicit`"
                 ));
             }
         }
@@ -886,9 +889,8 @@ fn read_resolved_genome(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FounderLoad {
     pub roster: Vec<(String, String)>,
-    /// Explicit founder positions as `(x_raw, y_raw)` pairs; the caller
-    /// converts them into its scheduler vector type.
-    pub positions: Option<Vec<(i32, i32)>>,
+    /// Explicit or generated positions in slot order. None keeps the legacy lattice.
+    pub positions: Option<Vec<FounderPosition>>,
 }
 
 pub fn load_founders(
@@ -896,12 +898,21 @@ pub fn load_founders(
     override_path: Option<&str>,
     scenario: Option<&ScenarioFile>,
     dir: Option<&Path>,
-    initial_cells: u32,
+    config: &SimConfig,
 ) -> Result<FounderLoad, String> {
-    use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
+    use vitagene_scheduler::host::{LIVING_ROSTER, OPEN_LAGOON_ROSTER, REFERENCE_GENOMES};
     if let Some(scenario) = scenario {
         validate_scenario(scenario)?;
     }
+    let initial_cells = config.initial_cells;
+    // Use the final configuration, including CLI, lab and wizard overrides.
+    // A genome override keeps generated geometry but discards file-specific
+    // explicit slot coordinates as it always has.
+    let positions = if scenario.and_then(|s| s.founder_layout.as_deref()) == Some("four_shoals") {
+        Some(four_shoals(config).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
     let single = scenario.and_then(|s| s.genome.as_deref());
     let roster = scenario.and_then(|s| s.founder_roster.as_ref());
     let founders = scenario.and_then(|s| s.founders.as_ref());
@@ -915,13 +926,13 @@ pub fn load_founders(
     if let Some(path) = override_path {
         return Ok(FounderLoad {
             roster: vec![read_resolved_genome(resolver, path, dir, false)?],
-            positions: None,
+            positions,
         });
     }
     if let Some(genome) = single {
         return Ok(FounderLoad {
             roster: vec![read_resolved_genome(resolver, genome, dir, true)?],
-            positions: None,
+            positions,
         });
     }
     if let Some(specs) = founders {
@@ -929,7 +940,8 @@ pub fn load_founders(
             .iter()
             .map(|spec| spec.count.unwrap_or(1) as usize)
             .sum();
-        let mut expanded: Vec<(String, String)> = Vec::with_capacity(declared);
+        let target = initial_cells as usize;
+        let mut expanded: Vec<(String, String)> = Vec::with_capacity(declared.min(target));
         let mut cache: BTreeMap<&str, (String, String)> = BTreeMap::new();
         for spec in specs {
             let count = spec.count.unwrap_or(1) as usize;
@@ -946,23 +958,20 @@ pub fn load_founders(
                 cache.insert(spec.genome.as_str(), value.clone());
                 value
             };
-            for _ in 0..count {
+            for _ in 0..count.min(target - expanded.len()) {
                 expanded.push(resolved.clone());
             }
         }
-        let target = initial_cells as usize;
         if target == 0 {
             return Err("founders require initial_cells >= 1".into());
         }
         if expanded.is_empty() {
             return Err("founders must expand to at least one slot".into());
         }
-        let base = expanded.clone();
         while expanded.len() < target {
-            let remaining = target - expanded.len();
-            expanded.extend(base.iter().take(remaining).cloned());
+            let extra = expanded.len().min(target - expanded.len());
+            expanded.extend_from_within(..extra);
         }
-        expanded.truncate(target);
         let positions = match scenario.and_then(|s| s.founder_positions_q16.as_ref()) {
             Some(positions) => {
                 if positions.len() != declared {
@@ -982,11 +991,11 @@ pub fn load_founders(
                         .iter()
                         .take(target)
                         .copied()
-                        .map(FounderPositionFile::raw)
+                        .map(FounderPositionFile::position)
                         .collect(),
                 )
             }
-            None => None,
+            None => positions,
         };
         return Ok(FounderLoad {
             roster: expanded,
@@ -999,18 +1008,22 @@ pub fn load_founders(
             .map_err(|error| format!("failed to read genome `{DEFAULT_GENOME_REL}`: {error}"))?;
         return Ok(FounderLoad {
             roster: vec![(loaded.label, loaded.source)],
-            positions: None,
+            positions,
         });
     }
     let loaded = match roster {
-        Some(FounderRoster::Preset(name)) if name == "lagoon" => LIVING_ROSTER
-            .iter()
-            .take(initial_cells as usize)
-            .map(|&index| {
-                let (name, source) = REFERENCE_GENOMES[index];
-                (format!("genomes/reference/{name}.asm"), source.to_owned())
-            })
-            .collect(),
+        Some(FounderRoster::Preset(name)) => match name.as_str() {
+            "lagoon" => LIVING_ROSTER,
+            "open_lagoon" => OPEN_LAGOON_ROSTER,
+            _ => return Err(format!("unknown founder_roster preset `{name}`")),
+        }
+        .iter()
+        .take(initial_cells as usize)
+        .map(|&index| {
+            let (name, source) = REFERENCE_GENOMES[index];
+            (format!("genomes/reference/{name}.asm"), source.to_owned())
+        })
+        .collect(),
         Some(FounderRoster::Paths(paths))
             if !paths.is_empty() && paths.len() <= initial_cells as usize =>
         {
@@ -1021,13 +1034,13 @@ pub fn load_founders(
         }
         _ => {
             return Err(
-                "founder_roster must be lagoon or an array of 1..initial_cells genome paths".into(),
+                "founder_roster must be lagoon, open_lagoon or an array of 1..initial_cells genome paths".into(),
             );
         }
     };
     Ok(FounderLoad {
         roster: loaded,
-        positions: None,
+        positions,
     })
 }
 

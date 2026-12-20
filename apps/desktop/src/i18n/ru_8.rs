@@ -62,7 +62,13 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ),
     (
         "scenario.desktop_living.desc",
-        "Стартовый пресет desktop: лагунный ростер, периодический свет и мутации; зеркало desktop_living_config.",
+        "Лагуна 256×256. 64 клетки в центре, охота, переработка остатков, смена дня и ночи.",
+    ),
+    ("scenario.desktop_living.title", "Лагуна"),
+    ("scenario.open_lagoon.title", "Большая Лагуна"),
+    (
+        "scenario.open_lagoon.desc",
+        "512×512. Четыре группы по 32 клетки. Охотники отдыхают до голода и обходят родню. Парусники образуют колонии, Сборщики доедают остатки.",
     ),
     (
         "tool.ecosystem_mechanics",

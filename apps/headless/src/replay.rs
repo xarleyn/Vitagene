@@ -188,7 +188,7 @@ fn build_genesis_simulation(args: &CliArgs) -> Result<Simulation, String> {
         args.genome.as_deref(),
         scenario.as_ref(),
         scenario_dir.as_deref(),
-        config.initial_cells,
+        &config,
     )?;
     let founder_positions = founder_load.positions;
     let mut genomes = Vec::new();

@@ -83,6 +83,91 @@ fn original_run(dir: &Path, ticks: &str) -> (String, String, String) {
 }
 
 #[test]
+fn four_shoals_uses_effective_geometry_in_the_manifest_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = dir.path().join("shoals.json");
+    let journal = dir.path().join("journal.jsonl");
+    let manifest = dir.path().join("manifest.json");
+    let report = dir.path().join("replay.json");
+    let genome =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../genomes/reference/g0_phototroph.asm");
+    let mut input = serde_json::json!({
+        "schema_version": 2,
+        "founder_layout": "four_shoals",
+        "founder_roster": "lagoon",
+        "world_width_cells": 40,
+        "world_height_cells": 40,
+        "initial_cells": 4,
+        "cell_size_q16": 131072,
+        "founder_spacing_q16": 393216
+    });
+    fs::write(&scenario, input.to_string()).unwrap();
+    let common = [
+        "--scenario",
+        scenario.to_str().unwrap(),
+        "--width",
+        "128",
+        "--height",
+        "64",
+        "--cells",
+        "9",
+        "--ticks",
+        "3",
+        "--genome",
+        genome.to_str().unwrap(),
+    ];
+    let mut args = common.to_vec();
+    args.extend([
+        "--report-json",
+        manifest.to_str().unwrap(),
+        "--replay-out",
+        journal.to_str().unwrap(),
+        "--no-timing",
+    ]);
+    run_ok(&args);
+    let original = read_json(&manifest);
+    let positions = original["world"]["founder_positions_q16"]
+        .as_array()
+        .unwrap();
+    assert_eq!(positions.len(), 9);
+    assert_eq!(positions[0]["x_q16"], 85 * 65_536);
+    assert_eq!(positions[0]["y_q16"], 41 * 65_536);
+    assert_eq!(positions[8]["x_q16"], 171 * 65_536);
+    assert_eq!(positions[8]["y_q16"], 84 * 65_536);
+    assert_eq!(original["genomes"].as_array().unwrap().len(), 1);
+    let mut replay = vec!["replay"];
+    replay.extend(common);
+    replay.extend([
+        "--journal",
+        journal.to_str().unwrap(),
+        "--json-out",
+        report.to_str().unwrap(),
+    ]);
+    run_ok(&replay);
+    let replayed = read_json(&report);
+    assert_eq!(replayed["status"], "compatible");
+    assert_eq!(replayed["final_state_hash"], original["state_hash"]);
+
+    // Explicit coordinates belong to their original slots. A CLI genome
+    // override still discards them for older scenarios.
+    input.as_object_mut().unwrap().remove("founder_roster");
+    input["founders"] = serde_json::json!([{"genome": genome, "count": 4}]);
+    input["founder_positions_q16"] = serde_json::json!([[0, 0], [1, 1], [2, 2], [3, 3]]);
+    fs::write(&scenario, input.to_string()).unwrap();
+    let (_, stderr) = run_fail(&common);
+    assert!(stderr.contains("four_shoals conflicts with founder_positions_q16"));
+    input["founder_layout"] = "explicit".into();
+    fs::write(&scenario, input.to_string()).unwrap();
+    run_ok(&args);
+    let lattice = read_json(&manifest);
+    assert_eq!(
+        lattice["world"]["founder_positions_q16"][0]["x_q16"],
+        122 * 65_536
+    );
+    assert_ne!(lattice["genesis_digest"], original["genesis_digest"]);
+}
+
+#[test]
 fn cli_replay_genesis_journal_matches_original_hash_checks_and_report_is_deterministic() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

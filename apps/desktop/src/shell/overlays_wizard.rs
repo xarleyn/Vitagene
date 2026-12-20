@@ -167,7 +167,12 @@ impl DesktopRuntime {
                         } else {
                             "○"
                         };
-                        let label = format!("{glyph} {}", scenario.id());
+                        let title = match scenario {
+                            ScenarioId::OpenLagoon => tr(lang, "scenario.open_lagoon.title"),
+                            ScenarioId::DesktopLiving => tr(lang, "scenario.desktop_living.title"),
+                            _ => scenario.id().to_owned(),
+                        };
+                        let label = format!("{glyph} {title}");
                         let id = match scenario {
                             ScenarioId::GenesisPhototroph => "wizard-scenario-genesis",
                             ScenarioId::DarkStarvation => "wizard-scenario-dark",
@@ -185,6 +190,7 @@ impl DesktopRuntime {
                             ScenarioId::S10SwarmCohesion => "wizard-scenario-s10",
                             ScenarioId::S11GreenBeard => "wizard-scenario-s11",
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
+                            ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
                             this.select_wizard_scenario(scenario, cx);

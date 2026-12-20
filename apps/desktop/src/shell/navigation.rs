@@ -108,25 +108,30 @@ impl DesktopRuntime {
         self.frames
             .current_frame
             .as_ref()
-            .map(|frame| MinimapDensity::from_frame(frame))
+            .map(|frame| {
+                let bounds = self
+                    .bridge
+                    .world_configuration(frame)
+                    .and_then(|config| physical_world_bounds(&config.geometry))
+                    .unwrap_or_else(|| frame_world_bounds(frame));
+                MinimapDensity::from_frame(frame, bounds)
+            })
             .unwrap_or_else(|| MinimapDensity::empty(WORLD_BOUNDS))
     }
 
-    pub(crate) fn refresh_minimap_density(&mut self, frame: &SimFrameV1) {
+    pub(crate) fn refresh_minimap_density(&mut self, frame: &SimFrameV1, bounds: WorldRect) {
         let started = Instant::now();
-        let density = MinimapDensity::from_frame(frame);
+        let density = MinimapDensity::from_frame(frame, bounds);
         self.navigation.last_minimap_update_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.navigation.minimap_density = Some(density);
     }
 
     pub(crate) fn toggle_minimap(&mut self, cx: &mut Context<Self>) {
         self.ui.toggle_minimap_visible();
-        if self.ui.minimap_visible {
-            if let Some(frame) = self.frames.current_frame.clone() {
-                self.refresh_minimap_density(&frame);
-            }
-        } else {
+        // Density is refreshed on every committed frame, even when hidden.
+        if !self.ui.minimap_visible {
             self.navigation.minimap_dragging = false;
+            self.shared.borrow_mut().has_minimap_bounds = false;
         }
         self.sync_ui_session_file();
         cx.notify();
@@ -177,13 +182,9 @@ impl DesktopRuntime {
             return;
         };
         let cell_id = selection.cell_id();
-        let cell_coords = if selection.reference.matches_context(&frame) {
-            find_cell(&frame, cell_id)
-                .map(|cell| (fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16)))
-        } else {
-            None
-        };
-        let Some((x, y)) = cell_coords else {
+        let Some(cell) =
+            find_cell(&frame, cell_id).filter(|_| selection.reference.matches_context(&frame))
+        else {
             let id = cell_id.to_string();
             self.navigation_notice_localized("navigation.notice.follow_dead", &[&id], now);
             cx.notify();
@@ -194,11 +195,7 @@ impl DesktopRuntime {
             cell_id,
             reference: selection.reference.clone(),
         });
-        {
-            let mut shared = self.shared.borrow_mut();
-            shared.camera.set_center(Vec2::new(x, y));
-            shared.camera_fitted = true;
-        }
+        self.focus_cell_camera(cell);
         self.navigation.notice = None;
         self.sync_ui_session_file();
         cx.notify();
@@ -230,7 +227,7 @@ impl DesktopRuntime {
             Some((x, y)) => {
                 let mut shared = self.shared.borrow_mut();
                 shared.camera.set_center(Vec2::new(x, y));
-                shared.camera_fitted = true;
+                shared.mark_camera_manual();
             }
             None => self.stop_follow_dead(target.cell_id, now),
         }

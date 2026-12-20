@@ -36,6 +36,21 @@ pub struct PreparedScenarioLaunch {
 }
 
 impl PreparedScenarioLaunch {
+    /// Always boot from the shipped recipe, independent of the working directory.
+    pub fn startup() -> Result<Self, String> {
+        let scenario = crate::scenario_shared::parse_scenario_str(include_str!(
+            "../../../scenarios/open_lagoon.json"
+        ))?;
+        let draft = WorldConfigDraft::from_scenario_file(&scenario)?;
+        Self::from_file(
+            &AssetResolver::from_env(None),
+            &scenario,
+            None,
+            &draft,
+            GameMode::Ecosystem,
+        )
+    }
+
     pub fn from_catalog_entry(
         resolver: &AssetResolver,
         entry: &ScenarioCatalogEntry,
@@ -70,13 +85,7 @@ impl PreparedScenarioLaunch {
         config
             .validate()
             .map_err(|error| format!("invalid configuration: {error}"))?;
-        let founders = load_founders(
-            resolver,
-            None,
-            Some(&effective),
-            scenario_dir,
-            config.initial_cells,
-        )?;
+        let founders = load_founders(resolver, None, Some(&effective), scenario_dir, &config)?;
         let scenario_name = effective
             .name
             .clone()
@@ -108,41 +117,12 @@ impl PreparedScenarioLaunch {
     /// by the real background launch and parity tests.
     pub fn build_simulation(&self) -> Result<Simulation, String> {
         let genomes: Vec<Genome> = self.assemble_genomes()?;
-        let positions: Option<Vec<_>> = match &self.founders.positions {
-            Some(raw) => {
-                // A tiny 1-cell simulation yields a typed Vec2 template without
-                // naming vitagene_core in the desktop crate; its public fixed
-                // point fields are then filled from the scenario values.
-                let mut template_config = SimConfig::default();
-                template_config.world.width_cells = 16;
-                template_config.world.height_cells = 16;
-                template_config.initial_cells = 1;
-                template_config.max_cells = 16;
-                let template_sim =
-                    Simulation::new(template_config, &genomes[0]).map_err(|error| {
-                        format!("failed to prepare founder position template: {error}")
-                    })?;
-                let template = template_sim
-                    .cells()
-                    .iter()
-                    .next()
-                    .map(|cell| cell.position)
-                    .ok_or_else(|| "founder position template simulation has no cell".to_owned())?;
-                Some(
-                    raw.iter()
-                        .map(|&(x, y)| {
-                            let mut position = template;
-                            position.x.0 = x;
-                            position.y.0 = y;
-                            position
-                        })
-                        .collect(),
-                )
-            }
-            None => None,
-        };
-        Simulation::new_with_founders_at(self.config.clone(), &genomes, positions.as_deref())
-            .map_err(|error| format!("failed to initialize scenario simulation: {error}"))
+        Simulation::new_with_founders_at(
+            self.config.clone(),
+            &genomes,
+            self.founders.positions.as_deref(),
+        )
+        .map_err(|error| format!("failed to initialize scenario simulation: {error}"))
     }
 }
 

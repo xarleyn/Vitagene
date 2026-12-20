@@ -1,49 +1,19 @@
 //! Headless-only scenario helpers layered over the shared scenario schema.
 //!
 //! Parsing/validation/apply/founder resolution live in `scenario_shared.rs`
-//! (also compiled into the desktop app). This module keeps CLI-only helpers
-//! (`FounderLoad` with `vitagene_core::Vec2` positions, feeding counters and
-//! benchmark configuration).
+//! (also compiled into desktop and MCP). This module keeps the CLI-only
+//! feeding counters and benchmark configuration.
 
-use std::path::Path;
-
-use crate::scenario_shared::load_founders as load_founders_shared;
 pub(crate) use crate::scenario_shared::{
-    ScenarioFile, apply_scenario, parse_scenario_str, validate_scenario,
+    ScenarioFile, apply_scenario, load_founders, parse_scenario_str, validate_scenario,
 };
 
 use vitagene_cell::CellConfig;
-use vitagene_core::{Fx, Vec2};
+use vitagene_core::Fx;
 use vitagene_scheduler::Simulation;
 use vitagene_world::WorldConfig;
 
-use crate::assets::AssetResolver;
 use crate::{BENCH_INITIAL_ENERGY_RAW, BENCH_SPACING_RAW};
-
-pub(crate) struct FounderLoad {
-    pub(crate) roster: Vec<(String, String)>,
-    pub(crate) positions: Option<Vec<Vec2>>,
-}
-
-pub(crate) fn load_founders(
-    resolver: &AssetResolver,
-    override_path: Option<&str>,
-    scenario: Option<&ScenarioFile>,
-    dir: Option<&Path>,
-    initial_cells: u32,
-) -> Result<FounderLoad, String> {
-    let loaded = load_founders_shared(resolver, override_path, scenario, dir, initial_cells)?;
-    let positions = loaded.positions.map(|positions| {
-        positions
-            .into_iter()
-            .map(|(x, y)| Vec2::new(Fx::from_raw(x), Fx::from_raw(y)))
-            .collect()
-    });
-    Ok(FounderLoad {
-        roster: loaded.roster,
-        positions,
-    })
-}
 
 #[derive(Default)]
 pub(crate) struct FeedingStats {

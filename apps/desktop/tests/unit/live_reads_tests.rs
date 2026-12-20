@@ -99,18 +99,10 @@ fn real_desktop_fields_and_effects_follow_the_same_rectangular_configuration() {
 
 #[test]
 fn lagoon_512_loads_light_and_nutrients_from_the_real_host() {
-    use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
-    let mut config = vitagene_scheduler::desktop_living_simulation()
-        .unwrap()
-        .config()
-        .clone();
-    config.world.width_cells = 512;
-    config.world.height_cells = 512;
-    let founders = LIVING_ROSTER
-        .iter()
-        .map(|&index| vitagene_genome::assemble(REFERENCE_GENOMES[index].1).unwrap())
-        .collect::<Vec<_>>();
-    let lagoon = Simulation::new_with_founders(config, &founders).unwrap();
+    let launch = crate::scenario_launch::PreparedScenarioLaunch::startup().unwrap();
+    let lagoon = launch.build_simulation().unwrap();
+    assert_eq!(lagoon.cells().len(), 128);
+    assert_eq!(lagoon.genomes().len(), 14);
     assert_desktop_fields(lagoon, 512, 512);
 }
 

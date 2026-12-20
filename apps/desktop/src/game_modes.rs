@@ -118,7 +118,8 @@ impl GameMode {
             GameMode::GodMode | GameMode::Survival | GameMode::DirectedEvolution => {
                 ScenarioId::S3PeriodicStress
             }
-            GameMode::Arena | GameMode::Ecosystem => ScenarioId::DarkStarvation,
+            GameMode::Arena => ScenarioId::DarkStarvation,
+            GameMode::Ecosystem => ScenarioId::OpenLagoon,
         }
     }
 
@@ -338,10 +339,11 @@ pub enum ScenarioId {
     S10SwarmCohesion,
     S11GreenBeard,
     DesktopLiving,
+    OpenLagoon,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 16] = [
+    pub const ALL: [ScenarioId; 17] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -358,6 +360,7 @@ impl ScenarioId {
         ScenarioId::S10SwarmCohesion,
         ScenarioId::S11GreenBeard,
         ScenarioId::DesktopLiving,
+        ScenarioId::OpenLagoon,
     ];
 
     /// Stable scenario id == JSON `name` (untranslated).
@@ -379,6 +382,7 @@ impl ScenarioId {
             ScenarioId::S10SwarmCohesion => "s10_swarm_cohesion",
             ScenarioId::S11GreenBeard => "s11_green_beard",
             ScenarioId::DesktopLiving => "desktop_living",
+            ScenarioId::OpenLagoon => "open_lagoon",
         }
     }
 
@@ -401,6 +405,7 @@ impl ScenarioId {
             ScenarioId::S10SwarmCohesion => "scenarios/s10_swarm_cohesion.json",
             ScenarioId::S11GreenBeard => "scenarios/s11_green_beard.json",
             ScenarioId::DesktopLiving => "scenarios/desktop_living.json",
+            ScenarioId::OpenLagoon => "scenarios/open_lagoon.json",
         }
     }
 
@@ -426,6 +431,7 @@ impl ScenarioId {
             ScenarioId::S10SwarmCohesion => "scenario.s10_swarm_cohesion.desc",
             ScenarioId::S11GreenBeard => "scenario.s11_green_beard.desc",
             ScenarioId::DesktopLiving => "scenario.desktop_living.desc",
+            ScenarioId::OpenLagoon => "scenario.open_lagoon.desc",
         }
     }
 

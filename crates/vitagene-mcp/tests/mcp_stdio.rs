@@ -1019,6 +1019,26 @@ fn read_only_launch_lagoon_counts_materialized_founders_and_roster_separately() 
 }
 
 #[test]
+fn read_only_launch_open_lagoon_reports_four_shoals() {
+    let mut client = open_read_only(&["--scenario", "scenarios/open_lagoon.json"]);
+    let summary = read_tool(&mut client, 2, "get_world_summary", json!({}));
+    let launch = &summary["data"]["launch"];
+    assert_eq!(launch["scenario"], "open_lagoon");
+    let founders = &launch["founders"];
+    assert_eq!(founders["source"], "open_lagoon");
+    assert_eq!(founders["layout"], "four_shoals");
+    assert_eq!(founders["roster_slots"], 32);
+    assert_eq!(founders["cell_count"], 128);
+    assert_eq!(founders["unique_genomes"], 14);
+    let order = founders["order"].as_array().unwrap();
+    assert_eq!(order.len(), 128);
+    let (shoals, tail) = order.as_chunks::<32>();
+    assert!(tail.is_empty());
+    assert!(shoals.iter().all(|shoal| shoal == &shoals[0]));
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
 fn read_only_launch_cli_overrides_roster_seed_and_ticks_without_trusting_file_name() {
     let dir = launch_dir();
     let genome = dir.join("g0_phototroph.asm");

@@ -110,10 +110,19 @@ impl SchedulerBackend {
     /// [`Self::connect_with_repository_dir`], including honest `Unavailable`
     /// fallback when the catalog cannot be opened.
     pub fn connect_living_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
+        let sim = crate::scenario_launch::PreparedScenarioLaunch::startup()
+            .and_then(|plan| plan.build_simulation())
+            .map_err(|detail| sim_error(SimErrorCode::InvalidPayload, false, detail))?;
         match WorldRepository::open(dir) {
             Ok(repository) => {
                 let diagnostics_repo = WorldRepository::open(dir).ok();
-                let host = vitagene_scheduler::spawn_desktop_living_with_repository(repository)?;
+                let host = SimHost::spawn_with_repository(
+                    sim,
+                    vitagene_scheduler::HOST_WORLD_ID,
+                    vitagene_scheduler::HOST_BRANCH_ID,
+                    vitagene_scheduler::HOST_WORLD_EPOCH,
+                    repository,
+                )?;
                 Ok(Self::from_host(host)
                     .with_checkpoint_support(CheckpointSupport::Available {
                         directory: dir.display().to_string(),
@@ -121,7 +130,7 @@ impl SchedulerBackend {
                     .with_diagnostics_repo(diagnostics_repo))
             }
             Err(error) => {
-                let host = vitagene_scheduler::spawn_desktop_living()?;
+                let host = SimHost::spawn(sim)?;
                 Ok(
                     Self::from_host(host).with_checkpoint_support(CheckpointSupport::Unavailable(
                         format!(

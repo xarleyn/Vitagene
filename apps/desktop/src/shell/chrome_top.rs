@@ -412,6 +412,9 @@ impl DesktopRuntime {
                     .child(format!("⚠ {}", notice.text)),
             );
         }
+        let show_activity = !synthetic
+            && hud.color_mode == CellColorMode::ObservedBehavior
+            && !self.shared.borrow().ecology.colors.is_empty();
         let top_left = if dev_mode {
             let source_visual = Self::source_visual_for_mode(lang, true, &hud.status);
             let source_line = if synthetic {
@@ -474,9 +477,7 @@ impl DesktopRuntime {
                 );
             if synthetic {
                 chip = chip.border_dashed();
-            } else if hud.color_mode == CellColorMode::ObservedBehavior
-                && !self.shared.borrow().ecology.colors.is_empty()
-            {
+            } else if show_activity {
                 chip = chip.child(self.ecology_panel(cx));
             }
             Some(
@@ -485,7 +486,7 @@ impl DesktopRuntime {
                     .max_h(relative(0.72))
                     .overflow_y_scroll(),
             )
-        } else if critical_items.is_empty() {
+        } else if critical_items.is_empty() && !show_activity {
             None
         } else {
             Some(
@@ -500,6 +501,7 @@ impl DesktopRuntime {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .when(show_activity, |chip| chip.child(self.ecology_panel(cx)))
                     .children(critical_items),
             )
         };

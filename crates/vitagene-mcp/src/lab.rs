@@ -196,13 +196,7 @@ fn build_simulation_from_scenario(
     config
         .validate()
         .map_err(|error| format!("invalid scenario configuration: {error}"))?;
-    let founders = load_founders(
-        resolver,
-        None,
-        Some(&file),
-        scenario_dir,
-        config.initial_cells,
-    )?;
+    let founders = load_founders(resolver, None, Some(&file), scenario_dir, &config)?;
     if founders.roster.is_empty() {
         return Err("scenario founder roster is empty".to_owned());
     }
@@ -212,36 +206,8 @@ fn build_simulation_from_scenario(
             vitagene_genome::assemble(genome_source).map_err(|error| format!("{path}: {error}"))?;
         genomes.push(genome);
     }
-    let positions = match &founders.positions {
-        Some(raw) => {
-            let mut template_config = SimConfig::default();
-            template_config.world.width_cells = 16;
-            template_config.world.height_cells = 16;
-            template_config.initial_cells = 1;
-            template_config.max_cells = 16;
-            let template_sim = Simulation::new(template_config, &genomes[0])
-                .map_err(|error| format!("failed to prepare founder position template: {error}"))?;
-            let template = template_sim
-                .cells()
-                .iter()
-                .next()
-                .map(|cell| cell.position)
-                .ok_or_else(|| "founder position template simulation has no cell".to_owned())?;
-            Some(
-                raw.iter()
-                    .map(|&(x, y)| {
-                        let mut position = template;
-                        position.x.0 = x;
-                        position.y.0 = y;
-                        position
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        }
-        None => None,
-    };
     let mut simulation =
-        Simulation::new_with_founders_at(config, &genomes, positions.as_deref())
+        Simulation::new_with_founders_at(config, &genomes, founders.positions.as_deref())
             .map_err(|error| format!("failed to initialize scenario simulation: {error}"))?;
     if pre_run_ticks > 0 {
         simulation

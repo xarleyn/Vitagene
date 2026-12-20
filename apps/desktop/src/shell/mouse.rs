@@ -300,7 +300,7 @@ impl DesktopRuntime {
         if let Some((dx, dy)) = pan_delta {
             let mut shared = self.shared.borrow_mut();
             shared.camera.pan_by_screen_delta(dx, dy);
-            shared.camera_fitted = true;
+            shared.mark_camera_manual();
             drop(shared);
             cx.notify();
             return;
@@ -473,7 +473,7 @@ impl DesktopRuntime {
             local.y.clamp(0.0, view_size.height),
         );
         if shared.camera.zoom_by_steps(steps, cursor, view_size) {
-            shared.camera_fitted = true;
+            shared.mark_camera_manual();
             drop(shared);
             cx.notify();
         }
@@ -499,7 +499,7 @@ impl DesktopRuntime {
             local.y.clamp(0.0, view_size.height),
         );
         if shared.camera.zoom_at_screen(cursor, factor, view_size) {
-            shared.camera_fitted = true;
+            shared.mark_camera_manual();
             drop(shared);
             cx.notify();
         }

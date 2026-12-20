@@ -17,6 +17,7 @@ use gpui::{
     Pixels, Point, Rgba, Style, StyleRefinement, Styled, Window, fill, point, px, rgb, size,
 };
 use vitagene_protocol::sim::SimFrameV1;
+use vitagene_protocol::snapshot_v2::WorldGeometryV2;
 use vitagene_render::{Camera, Vec2, ViewSize, WorldRect, fixed_to_f32};
 
 use crate::demo_world::WORLD_BOUNDS;
@@ -144,6 +145,21 @@ pub(crate) fn minimap_layout(
     }
 }
 
+/// The physical world is stable across births, migration and extinction.
+/// Synthetic sources with no geometry keep their snapshot-based fallback.
+pub(crate) fn physical_world_bounds(grid: &WorldGeometryV2) -> Option<WorldRect> {
+    let extent = |cells: u32| {
+        let raw = i64::from(cells) * i64::from(grid.cell_size_raw);
+        i32::try_from(raw).ok().filter(|v| *v > 0).map(fixed_to_f32)
+    };
+    Some(WorldRect::new(
+        0.0,
+        0.0,
+        extent(grid.width_cells)?,
+        extent(grid.height_cells)?,
+    ))
+}
+
 /// Deterministic binned cell-presence grid over the world bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MinimapDensity {
@@ -174,8 +190,7 @@ impl MinimapDensity {
     }
 
     /// Aggregates the committed frame cells into fixed world bins.
-    pub(crate) fn from_frame(frame: &SimFrameV1) -> Self {
-        let bounds = crate::frame_world_bounds(frame);
+    pub(crate) fn from_frame(frame: &SimFrameV1, bounds: WorldRect) -> Self {
         let points = frame
             .cells
             .iter()
@@ -382,10 +397,13 @@ impl Element for MinimapElement {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
         let mut shared = self.shared.borrow_mut();
+        if !shared.has_minimap_bounds || shared.minimap_bounds != bounds {
+            window.request_animation_frame();
+        }
         shared.minimap_bounds = bounds;
         shared.has_minimap_bounds = true;
     }
@@ -678,7 +696,7 @@ impl DesktopRuntime {
         let bounds = self.current_minimap_density().bounds;
         let mut shared = self.shared.borrow_mut();
         let changed = minimap_recenter_camera(&mut shared.camera, bounds, width, height, local);
-        shared.camera_fitted = true;
+        shared.mark_camera_manual();
         changed
     }
 

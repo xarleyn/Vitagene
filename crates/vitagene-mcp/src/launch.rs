@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use vitagene_core::{Fx, Vec2};
 use vitagene_protocol::{dto::GenomeV1, sim::GenomeRefV1};
 use vitagene_scheduler::{G0_PHOTOTROPH_ASM, SimConfig, SimHost, Simulation};
 
@@ -55,7 +54,7 @@ fn describe_founders(
     sim: &Simulation,
     source: &str,
     slots: usize,
-    explicit: bool,
+    layout: &str,
 ) -> (String, Value) {
     let mut indices = BTreeMap::new();
     let mut counts = Vec::new();
@@ -108,7 +107,7 @@ fn describe_founders(
         label,
         json!({
             "source": source,
-            "layout": if explicit { "explicit" } else { "lattice" },
+            "layout": layout,
             "roster_slots": slots,
             "cell_count": sim.cells().len(),
             "unique_genomes": counts.len(),
@@ -178,7 +177,7 @@ pub fn build_read_only_gateway(
             genome,
             file.as_ref(),
             loaded.as_ref().and_then(|asset| asset.dir.as_deref()),
-            config.initial_cells,
+            &config,
         )
         .map_err(|_| "failed to resolve founder genome or positions")?
     };
@@ -191,30 +190,31 @@ pub fn build_read_only_gateway(
                 .map_err(|_| format!("invalid founder genome at roster slot {slot}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let positions = founders.positions.map(|positions| {
-        positions
-            .into_iter()
-            .map(|(x, y)| Vec2::new(Fx::from_raw(x), Fx::from_raw(y)))
-            .collect::<Vec<_>>()
-    });
     let mut simulation =
-        Simulation::new_with_founders_at(config, &genomes, positions.as_deref())
+        Simulation::new_with_founders_at(config, &genomes, founders.positions.as_deref())
             .map_err(|error| format!("failed to build deterministic world: {error}"))?;
     let mut launch = LaunchInfo::from_config(simulation.config(), pre_run_ticks);
     let source = if embedded {
         "embedded_g0"
     } else if genome.is_some() {
         "genome"
-    } else if matches!(file.as_ref().and_then(|f| f.founder_roster.as_ref()), Some(FounderRoster::Preset(name)) if name == "lagoon")
+    } else if let Some(FounderRoster::Preset(name)) =
+        file.as_ref().and_then(|f| f.founder_roster.as_ref())
     {
-        "lagoon"
+        name.as_str()
     } else if file.is_some() {
         "scenario"
     } else {
         "assets_default"
     };
-    let (label, founders) =
-        describe_founders(&simulation, source, genomes.len(), positions.is_some());
+    let layout = if founders.positions.is_some() {
+        file.as_ref()
+            .and_then(|s| s.founder_layout.as_deref())
+            .unwrap_or("explicit")
+    } else {
+        "lattice"
+    };
+    let (label, founders) = describe_founders(&simulation, source, genomes.len(), layout);
     if !embedded {
         launch.founder_genome = label;
     }

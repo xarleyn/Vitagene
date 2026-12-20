@@ -66,14 +66,7 @@ fn launch(case: Case) -> Simulation {
     let mut config = SimConfig::default();
     apply_scenario(&mut config, &scenario);
     config.validate().unwrap();
-    let founders = load_founders(
-        &resolver,
-        None,
-        Some(&scenario),
-        Some(&dir),
-        config.initial_cells,
-    )
-    .unwrap();
+    let founders = load_founders(&resolver, None, Some(&scenario), Some(&dir), &config).unwrap();
     assert!(founders.positions.is_none());
     let mut genomes = Vec::new();
     for (index, (_, source)) in founders.roster.iter().enumerate() {

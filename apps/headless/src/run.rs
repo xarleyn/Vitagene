@@ -271,7 +271,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         args.genome.as_deref(),
         scenario.as_ref(),
         scenario_dir.as_deref(),
-        config.initial_cells,
+        &config,
     )?;
     let founder_positions = founder_load.positions;
     let mut founders = Vec::new();

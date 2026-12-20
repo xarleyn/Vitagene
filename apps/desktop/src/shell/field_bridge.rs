@@ -429,6 +429,15 @@ impl DesktopRuntime {
             .accept(Arc::clone(&frame), has_gap, was_running && !has_gap, now);
         self.apply_phenotype_table_to_frames();
         let reduced_motion = self.ui.visual.reduced_motion;
+        let configuration = self.bridge.world_configuration(&frame);
+        let physical = configuration
+            .as_ref()
+            .and_then(|config| physical_world_bounds(&config.geometry));
+        let occupied = if frame.cells.is_empty() {
+            physical.unwrap_or(WORLD_BOUNDS)
+        } else {
+            frame_world_bounds(&frame)
+        };
         // Keep a live selection bound to the current committed frame so the
         // selection ring and inspector follow the cell smoothly instead of
         // flipping between the click-time snapshot and the live frame every
@@ -459,13 +468,13 @@ impl DesktopRuntime {
             shared
                 .vfx
                 .set_playback(frame.summary.state != SimState::Running, frame.tick);
-            let configuration = self.bridge.world_configuration(&frame);
+            shared.update_overview_bounds(occupied);
             shared
                 .vfx
                 .set_world_geometry(configuration.as_ref().map(|config| &config.geometry));
             shared.vfx.observe_frame(frame.as_ref());
         }
-        self.refresh_minimap_density(&frame);
+        self.refresh_minimap_density(&frame, physical.unwrap_or(occupied));
         self.apply_follow_to_frame(&frame, now);
         self.refresh_selected_genome_slot();
         self.checkpoints_sync_context();
@@ -478,9 +487,9 @@ impl DesktopRuntime {
         if self.summary_history.len() > MAX_SUMMARY_HISTORY {
             self.summary_history.pop_front();
         }
-        if first_or_context_changed {
+        if first_or_context_changed || self.pending_fit.is_some() {
             // The introductory fit follows the actual founder positions.
-            self.pending_fit = Some(frame_world_bounds(&frame));
+            self.pending_fit = Some(occupied);
             let _ = self.apply_pending_fit();
         }
     }
