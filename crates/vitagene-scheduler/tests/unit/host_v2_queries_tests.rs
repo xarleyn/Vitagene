@@ -1909,6 +1909,184 @@ fn v2_phenotype_queries_cover_genome_cell_table_frame_and_errors() {
     assert_eq!(harness.host.state_hash().unwrap(), hash_before);
 }
 
+fn visual_cell(snapshot: SnapshotRefV1, cell_id: u64) -> SimV2QueryPayloadV1 {
+    SimV2QueryPayloadV1::GetPhenotype(Box::new(GetPhenotypeQueryV1 {
+        snapshot,
+        target: PhenotypeTargetV1::Cell { cell_id },
+    }))
+}
+
+fn visual_table(snapshot: SnapshotRefV1) -> SimV2QueryPayloadV1 {
+    SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(GetPhenotypeTableQueryV1 { snapshot }))
+}
+
+#[test]
+fn latest_phenotype_advances_only_visual_reads_and_correlates_the_actual_snapshot() {
+    let PopulatedWorld { sim, join_a, .. } = build_populated_world(populated_config());
+    let mut h = Harness::from_sim(sim);
+    h.step(2);
+    let old = h.snapshot();
+    let cell = h.build_request(visual_cell(old.clone(), join_a.raw()));
+    let table = h.build_request(visual_table(old.clone()));
+    let pinned = h.build_request(visual_table(SnapshotRefV1 {
+        snapshot_token: Some(vec![7]),
+        ..old.clone()
+    }));
+    let vm = h.build_request(SimV2QueryPayloadV1::GetCellVm(Box::new(GetCellVmQueryV1 {
+        snapshot: old.clone(),
+        cell_id: join_a.raw(),
+    })));
+    let genome = h.build_request(SimV2QueryPayloadV1::GetPhenotype(Box::new(
+        GetPhenotypeQueryV1 {
+            snapshot: old.clone(),
+            target: PhenotypeTargetV1::Genome(GenomeRefV1::new(
+                1,
+                vitagene_protocol::Digest::from_bytes([7; 32]),
+            )),
+        },
+    )));
+    let mut conflicting = h.build_request(visual_cell(old.clone(), join_a.raw()));
+    conflicting.revision += 1;
+    let page = |snapshot, cursor| {
+        SimV2QueryPayloadV1::GetOrganism(Box::new(GetOrganismQueryV1 {
+            snapshot,
+            anchor_cell_id: join_a.raw(),
+            page: PageRequestV1 { limit: 1, cursor },
+        }))
+    };
+    let SimV2QueryResultV1::Organism(first) = h.complete(|s| page(s, None)) else {
+        panic!("expected organism")
+    };
+    let continuation = h.build_request(page(old.clone(), Some(first.next_cursor.unwrap())));
+    h.step(3);
+    let now = h.snapshot();
+    let hash = h.host.state_hash().unwrap();
+    expect_rejected(h.send_request(cell.clone()), SimErrorCode::StaleSnapshot);
+    for strict in [pinned, vm, continuation, genome, conflicting] {
+        expect_rejected(
+            h.host.request_v2_query_latest(strict).unwrap(),
+            SimErrorCode::StaleSnapshot,
+        );
+    }
+    let latest = h.host.request_v2_query_latest(cell.clone()).unwrap();
+    assert_eq!(latest.request_id, cell.request_id);
+    assert_eq!(latest.accepted_at_tick, Some(now.tick));
+    assert_eq!(latest.revision, now.revision);
+    let SimV2QueryResultV1::Phenotype(view) = expect_completed(latest.clone()) else {
+        panic!("expected cell")
+    };
+    assert_eq!(view.cell_id, Some(join_a.raw()));
+    assert_eq!(view.snapshot, now);
+    let SimV2QueryResultV1::PhenotypeTable(view) =
+        expect_completed(h.host.request_v2_query_latest(table).unwrap())
+    else {
+        panic!("expected table")
+    };
+    assert_eq!(view.snapshot, now);
+    assert_eq!(h.host.state_hash().unwrap(), hash);
+    h.step(1);
+    assert_eq!(
+        h.host.request_v2_query_latest(cell.clone()).unwrap(),
+        latest
+    );
+    expect_rejected(h.send_request(cell), SimErrorCode::RequestIdConflict);
+}
+
+#[test]
+fn latest_phenotype_keeps_world_branch_revision_and_epoch_when_restore_reuses_cell_id() {
+    use vitagene_persistence::{CommitRequest, WorldRepository};
+    use vitagene_protocol::sim::RestoreCommandV1;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let config = SimConfig {
+        initial_cells: 1,
+        ..populated_config()
+    };
+    let original = Simulation::from_asm(config.clone(), DONOR_ASM).unwrap();
+    let cell_id = original.cells().ids().next().unwrap().raw();
+    let restored = Simulation::from_asm(config, JOIN_ASM).unwrap();
+    assert_eq!(restored.cells().ids().next().unwrap().raw(), cell_id);
+    let checkpoint_id = repo
+        .commit_snapshot_v2(
+            &restored.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap(),
+            CommitRequest::manual(HOST_BRANCH_ID, None, "visual-epoch-test"),
+        )
+        .unwrap();
+    let host = SimHost::spawn_with_repository(
+        original,
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        HOST_WORLD_EPOCH,
+        repo,
+    )
+    .unwrap();
+    let mut h = Harness {
+        host,
+        tick: 0,
+        revision: 0,
+        session: SESSION,
+        next_request_id: 1,
+    };
+    let initial = h.snapshot();
+    let cell = h.build_request(visual_cell(initial.clone(), cell_id));
+    let table = h.build_request(visual_table(initial.clone()));
+    let SimV2QueryResultV1::Phenotype(before) =
+        expect_completed(h.host.request_v2_query_latest(cell.clone()).unwrap())
+    else {
+        panic!("expected cell")
+    };
+    let restored = h.v1_command(SimCommandV1::Restore(RestoreCommandV1 { checkpoint_id }));
+    assert_eq!(restored.status, SimStatus::Completed, "{restored:?}");
+    assert_ne!(h.snapshot().world_epoch, initial.world_epoch);
+    for old in [cell, table] {
+        expect_rejected(
+            h.host.request_v2_query_latest(old).unwrap(),
+            SimErrorCode::StaleEpoch,
+        );
+    }
+    let SimV2QueryResultV1::Phenotype(after) = h.complete(|s| visual_cell(s, cell_id)) else {
+        panic!("expected cell")
+    };
+    assert_eq!(before.cell_id, after.cell_id);
+    assert_ne!(before.genome, after.genome);
+
+    let mut other_world = h.build_request(visual_cell(h.snapshot(), cell_id));
+    other_world.world_id = WorldId::from_bytes([0xaa; 16]);
+    let mut other_branch = h.build_request(visual_table(h.snapshot()));
+    other_branch.branch_id = BranchId::from_bytes([0x55; 16]);
+    set_snapshot(
+        &mut other_branch.payload,
+        SnapshotRefV1 {
+            branch_id: other_branch.branch_id,
+            ..h.snapshot()
+        },
+    );
+    let mut extra_revision = h.build_request(visual_cell(
+        SnapshotRefV1 {
+            revision: initial.revision,
+            ..h.snapshot()
+        },
+        cell_id,
+    ));
+    extra_revision.revision = initial.revision;
+    let mut future = h.build_request(visual_table(SnapshotRefV1 {
+        tick: h.tick + 3,
+        revision: h.revision + 3,
+        ..h.snapshot()
+    }));
+    future.revision += 3;
+    h.step(1);
+    for (request, code) in [
+        (other_world, SimErrorCode::NotFound),
+        (other_branch, SimErrorCode::StaleEpoch),
+        (extra_revision, SimErrorCode::StaleSnapshot),
+        (future, SimErrorCode::StaleSnapshot),
+    ] {
+        expect_rejected(h.host.request_v2_query_latest(request).unwrap(), code);
+    }
+}
+
 #[test]
 fn v2_phenotype_queries_respect_query_work_budget() {
     let sim = crate::host::default_genesis_simulation().expect("sim builds");

@@ -26,11 +26,12 @@ fn handle_v2(
 fn handle_v2_query(
     core: &mut HostCore,
     request: SimV2QueryRequest,
+    follow_phenotype: bool,
     reply: SyncSender<SimV2QueryReply>,
     cancel: CancelToken,
 ) {
     core.set_active_cancel(cancel);
-    core.handle_request_v2_query(request, reply);
+    core.handle_request_v2_query(request, follow_phenotype, reply);
     core.clear_active_cancel();
 }
 
@@ -78,10 +79,11 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                     }
                     Ok(HostMessage::RequestV2Query {
                         request,
+                        follow_phenotype,
                         reply,
                         cancel,
                     }) => {
-                        handle_v2_query(&mut core, *request, reply, cancel);
+                        handle_v2_query(&mut core, *request, follow_phenotype, reply, cancel);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Admin { call }) => {
@@ -124,10 +126,11 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                     }
                     Ok(HostMessage::RequestV2Query {
                         request,
+                        follow_phenotype,
                         reply,
                         cancel,
                     }) => {
-                        handle_v2_query(&mut core, *request, reply, cancel);
+                        handle_v2_query(&mut core, *request, follow_phenotype, reply, cancel);
                         core.pump_pending_saves();
                     }
                     Ok(HostMessage::Admin { call }) => {
@@ -200,10 +203,11 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                         }
                         HostMessage::RequestV2Query {
                             request,
+                            follow_phenotype,
                             reply,
                             cancel,
                         } => {
-                            handle_v2_query(&mut core, *request, reply, cancel);
+                            handle_v2_query(&mut core, *request, follow_phenotype, reply, cancel);
                             core.pump_pending_saves();
                             if core.state != SimState::Running {
                                 next_tick_at = None;

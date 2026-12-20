@@ -651,9 +651,30 @@ impl SimHost {
         request: SimV2QueryRequest,
         cancel: super::super::host::CancelToken,
     ) -> Result<vitagene_protocol::sim_v2_queries::SimV2QueryReply, SimErrorV1> {
+        self.dispatch_v2_query(request, cancel, false)
+    }
+
+    /// Allows in-process UI reads of cell phenotypes and whole phenotype
+    /// tables to follow ordinary ticks within the original world/branch/epoch.
+    /// The result carries the snapshot actually read. All other queries keep
+    /// exact snapshot semantics, including reads with explicit snapshot tokens.
+    pub fn request_v2_query_latest(
+        &self,
+        request: SimV2QueryRequest,
+    ) -> Result<vitagene_protocol::sim_v2_queries::SimV2QueryReply, SimErrorV1> {
+        self.dispatch_v2_query(request, super::super::host::CancelToken::new(), true)
+    }
+
+    fn dispatch_v2_query(
+        &self,
+        request: SimV2QueryRequest,
+        cancel: super::super::host::CancelToken,
+        follow_phenotype: bool,
+    ) -> Result<vitagene_protocol::sim_v2_queries::SimV2QueryReply, SimErrorV1> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.enqueue_message(super::super::host::HostMessage::RequestV2Query {
             request: Box::new(request),
+            follow_phenotype,
             reply: reply_tx,
             cancel,
         })?;

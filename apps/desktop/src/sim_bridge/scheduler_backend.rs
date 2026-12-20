@@ -594,11 +594,14 @@ impl FrameSource for SchedulerBackend {
         payload: SimV2QueryPayloadV1,
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<V2BridgeResult, V2BridgeError> {
-        let snapshot = payload.snapshot().clone();
-        let protocol_minor = payload.query_id().protocol_minor();
+        let visual_query = matches!(
+            payload,
+            SimV2QueryPayloadV1::GetPhenotype(_) | SimV2QueryPayloadV1::GetPhenotypeTable(_)
+        );
+        let snapshot = payload.snapshot();
         let request = SimV2QueryRequest {
             protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
-            protocol_minor,
+            protocol_minor: payload.query_id().protocol_minor(),
             request_id,
             session_id: self.session_id,
             world_id: self.world_id,
@@ -607,9 +610,14 @@ impl FrameSource for SchedulerBackend {
             revision: snapshot.revision,
             payload,
         };
-        let reply = self
-            .host
-            .request_v2_query_message(SimV2QueryMessage::Request(Box::new(request)));
+        let reply = if visual_query {
+            self.host
+                .request_v2_query_latest(request)
+                .map(|reply| SimV2QueryMessage::Reply(Box::new(reply)))
+        } else {
+            self.host
+                .request_v2_query_message(SimV2QueryMessage::Request(Box::new(request)))
+        };
         let result = match reply {
             Ok(SimV2QueryMessage::Reply(reply)) => self.interpret_v2_query_reply(*reply),
             Ok(SimV2QueryMessage::Request(_)) => Err(V2BridgeError::Sim(sim_error(

@@ -144,9 +144,43 @@ impl HostCore {
         Ok(())
     }
 
+    /// Called only after validating the original envelope, branch and epoch.
+    /// Each normal tick advances the revision once. An extra revision may
+    /// have replaced a cell's genome, so it must not be crossed here.
+    fn can_follow_phenotype(&self, request: &SimV2QueryRequest) -> bool {
+        let snapshot = match &request.payload {
+            SimV2QueryPayloadV1::GetPhenotype(query) => {
+                let GetPhenotypeQueryV1 {
+                    snapshot,
+                    target: PhenotypeTargetV1::Cell { .. },
+                } = query.as_ref()
+                else {
+                    return false;
+                };
+                snapshot
+            }
+            SimV2QueryPayloadV1::GetPhenotypeTable(query) => {
+                // Exhaustive on purpose: a future cursor must stay snapshot-bound.
+                let GetPhenotypeTableQueryV1 { snapshot } = query.as_ref();
+                snapshot
+            }
+            _ => return false,
+        };
+        snapshot.snapshot_token.is_none()
+            && snapshot.revision == request.revision
+            && self.revision != u64::MAX
+            && self
+                .tick_u64()
+                .checked_sub(snapshot.tick)
+                .is_some_and(|ticks| {
+                    ticks > 0 && self.revision.checked_sub(snapshot.revision) == Some(ticks)
+                })
+    }
+
     pub(crate) fn handle_request_v2_query(
         &mut self,
         request: SimV2QueryRequest,
+        follow_phenotype: bool,
         reply_tx: SyncSender<vitagene_protocol::sim_v2_queries::SimV2QueryReply>,
     ) {
         if let Err(error) = request.validate() {
@@ -172,7 +206,11 @@ impl HostCore {
 
         let key = (request.session_id, request.request_id);
         if let Some((cached_request, cached_reply)) = self.v2_query_cache.get(&key) {
-            if cached_request == &request {
+            // A retry is correlated with the original request. A strict read
+            // must never reuse a newer visual reply under the same ID.
+            if cached_request == &request
+                && (follow_phenotype || cached_reply.revision == request.revision)
+            {
                 let _ = reply_tx.try_send(cached_reply.clone());
             } else {
                 let reply = self.v2_query_error_reply(
@@ -242,13 +280,13 @@ impl HostCore {
             let _ = reply_tx.try_send(reply);
             return;
         }
-        let snapshot = request.payload.snapshot().clone();
-        if let Err(error) = self.check_v2_query_snapshot(&snapshot) {
+        let advancing = follow_phenotype && self.can_follow_phenotype(&request);
+        if !advancing && let Err(error) = self.check_v2_query_snapshot(request.payload.snapshot()) {
             let reply = self.v2_query_error_reply(&request, SimStatus::Rejected, error);
             let _ = reply_tx.try_send(reply);
             return;
         }
-        if request.revision != self.revision {
+        if !advancing && request.revision != self.revision {
             let reply = self.v2_query_error_reply(
                 &request,
                 SimStatus::Rejected,

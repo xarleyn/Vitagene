@@ -273,13 +273,7 @@ enum HostMessage {
     },
     RequestV2Query {
         request: Box<SimV2QueryRequest>,
-        reply: SyncSender<SimV2QueryReply>,
-        cancel: CancelToken,
-    },
-    RequestV2QueryLatest {
-        request_id: u128,
-        session_id: u128,
-        payload: Box<vitagene_protocol::sim_v2_queries::SimV2QueryPayloadV1>,
+        follow_phenotype: bool,
         reply: SyncSender<SimV2QueryReply>,
         cancel: CancelToken,
     },
