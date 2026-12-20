@@ -1059,7 +1059,7 @@ struct DesktopRuntime {
     session_path: Option<PathBuf>,
     /// Last canonical snapshot written to `session_path`, used to avoid
     /// redundant writes while the UI is unchanged.
-    last_persisted_ui: String,
+    last_persisted_ui: (Box<UiSession>, String),
     /// Effective adaptive layout computed for the last rendered workspace.
     last_effective: EffectiveLayout,
     palette_scroll: gpui::ScrollHandle,

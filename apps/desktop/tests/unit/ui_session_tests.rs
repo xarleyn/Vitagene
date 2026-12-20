@@ -117,6 +117,50 @@ fn key_event(key: &str, modifiers: Modifiers) -> KeyDownEvent {
 }
 
 #[test]
+fn session_sync_skips_unchanged_serialization_and_retries_failed_writes() {
+    let temp = TempSessionDir::new("session-sync");
+    let path = temp.session_path();
+    let (mut app, mut window) = open_desktop_with_session_path(Some(path.clone()));
+    window.update(|view, _, _| {
+        view.sync_ui_session_file();
+        let before = UiSession::serialization_count();
+        for _ in 0..240 {
+            view.sync_ui_session_file();
+        }
+        assert_eq!(UiSession::serialization_count(), before);
+
+        // This change is below the file's one-decimal precision.
+        let canonical = view.ui.persist_local();
+        let before = UiSession::serialization_count();
+        view.ui.layout.inspector_width += 0.001;
+        view.sync_ui_session_file();
+        view.sync_ui_session_file();
+        assert_eq!(UiSession::serialization_count(), before + 1);
+        assert_eq!(view.ui.persist_local(), canonical);
+
+        // A failed save must not acknowledge this change.
+        view.session_path = Some(temp.path.clone());
+        view.ui.toggle_language();
+        view.sync_ui_session_file();
+        view.session_path = Some(path.clone());
+        view.sync_ui_session_file();
+        assert_eq!(fs::read_to_string(&path).unwrap(), view.ui.persist_local());
+
+        // Equivalent Path components and signed zero can still format differently.
+        view.ui.genome_editor_recent_files = vec![PathBuf::from("folder//one.asm")];
+        view.ui.genome_editor_bounds = Some(ui_session::GenomeEditorBounds::default());
+        view.sync_ui_session_file();
+        view.ui.genome_editor_recent_files[0] = PathBuf::from("folder/one.asm");
+        view.sync_ui_session_file();
+        assert_eq!(fs::read_to_string(&path).unwrap(), view.ui.persist_local());
+        view.ui.genome_editor_bounds.as_mut().unwrap().x = -0.0;
+        view.sync_ui_session_file();
+        assert_eq!(fs::read_to_string(&path).unwrap(), view.ui.persist_local());
+    });
+    close_desktop(&mut app, window);
+}
+
+#[test]
 fn ui_metrics_scale_math_and_clamps() {
     // Clamps outside 75..=200 and exact factor math.
     let below = UiMetrics::from_percent(10);

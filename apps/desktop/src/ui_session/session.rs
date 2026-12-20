@@ -4,6 +4,11 @@ use super::*;
 use crate::genome_lab::{GenomeLabTab, MAX_RECENT_FILES};
 use crate::help::HelpState;
 
+#[cfg(test)]
+thread_local! {
+    static SERIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Default detached Genome Editor window size (logical pixels).
 pub(crate) const GENOME_EDITOR_DEFAULT_WIDTH_PX: f32 = 1280.0;
 pub(crate) const GENOME_EDITOR_DEFAULT_HEIGHT_PX: f32 = 900.0;
@@ -258,7 +263,7 @@ impl FocusModel {
 
 /// Complete UI session. Cloning preserves layout/onboarding/settings for
 /// headless tests and an in-memory app session (no world involvement).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UiSession {
     pub language: Language,
     pub layout: PanelLayout,
@@ -469,10 +474,33 @@ impl UiSession {
         Ok(intent)
     }
 
+    /// Cheap unchanged-frame check. Compare the model as a whole so a new
+    /// preference automatically participates. Float equality ignores signed
+    /// zero and Path equality normalizes separators, unlike the file format.
+    pub(crate) fn same_file_input(&self, other: &Self) -> bool {
+        let bounds = |b: GenomeEditorBounds| [b.x, b.y, b.width, b.height].map(f32::to_bits);
+        self == other
+            && self.layout.inspector_width.to_bits() == other.layout.inspector_width.to_bits()
+            && self.layout.timeline_height.to_bits() == other.layout.timeline_height.to_bits()
+            && self.genome_editor_bounds.map(bounds) == other.genome_editor_bounds.map(bounds)
+            && self
+                .genome_editor_recent_files
+                .iter()
+                .zip(&other.genome_editor_recent_files)
+                .all(|(a, b)| a.as_os_str() == b.as_os_str())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn serialization_count() -> usize {
+        SERIALIZATIONS.get()
+    }
+
     /// Deterministic local session snapshot (layout + UI prefs + onboarding).
     /// This is intentionally plain `key=value` lines: no world state, no
     /// secrets, stable order for tests/round-trip.
     pub fn persist_local(&self) -> String {
+        #[cfg(test)]
+        SERIALIZATIONS.set(SERIALIZATIONS.get() + 1);
         let mut collapsed = String::new();
         for panel in PanelId::ALL {
             collapsed.push(if self.layout.is_collapsed(panel) {

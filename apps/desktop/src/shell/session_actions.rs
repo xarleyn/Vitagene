@@ -19,17 +19,24 @@ impl DesktopRuntime {
         let Some(path) = self.session_path.as_deref() else {
             return;
         };
-        let snapshot = self.ui.persist_local();
-        if snapshot == self.last_persisted_ui {
+        let (source, saved) = &mut self.last_persisted_ui;
+        if self.ui.same_file_input(source) {
             return;
         }
-        match ui_session::save_session_file(path, &snapshot) {
-            Ok(()) => self.last_persisted_ui = snapshot,
-            Err(error) => eprintln!(
-                "[vitagene-desktop] failed to save UI session {}: {error}",
-                path.display()
-            ),
+        let snapshot = self.ui.persist_local();
+        if snapshot != *saved {
+            if let Err(error) = ui_session::save_session_file(path, &snapshot) {
+                eprintln!(
+                    "[vitagene-desktop] failed to save UI session {}: {error}",
+                    path.display()
+                );
+                return;
+            }
+            *saved = snapshot;
         }
+        // Transient UI changes and sub-pixel changes can serialize identically.
+        // Never advance the comparison baseline after a failed write.
+        source.as_mut().clone_from(&self.ui);
     }
 
     pub(crate) fn adjust_ui_scale(&mut self, delta: i32, cx: &mut Context<Self>) {

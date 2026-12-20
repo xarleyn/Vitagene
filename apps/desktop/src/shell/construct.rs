@@ -51,7 +51,7 @@ impl DesktopRuntime {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let color_mode = ui.visual.color_mode;
-        let last_persisted_ui = ui.persist_local();
+        let last_persisted_ui = (Box::new(ui.clone()), ui.persist_local());
         let last_effective = ui.effective_layout(1680.0, 1000.0);
         let mut checkpoints = CheckpointsState::new(bridge.status().checkpoint_support);
         checkpoints.save_draft.reason = ui.checkpoint_reason;
