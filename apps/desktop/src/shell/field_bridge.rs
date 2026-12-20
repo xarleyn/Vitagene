@@ -25,6 +25,7 @@ impl DesktopRuntime {
             match notice {
                 BridgeNotice::FrameGap(gap) => {
                     self.set_gap_banner(
+                        "viewport.gap_game",
                         tr_fmt(
                             lang,
                             "field.gap.frame",
@@ -42,6 +43,7 @@ impl DesktopRuntime {
                     reason, frame_id, ..
                 } => {
                     self.set_gap_banner(
+                        "viewport.stale_game",
                         tr_fmt(
                             lang,
                             "field.gap.stale",
@@ -54,6 +56,7 @@ impl DesktopRuntime {
                 }
                 BridgeNotice::InvalidFrame { frame_id, detail } => {
                     self.set_gap_banner(
+                        "viewport.invalid_game",
                         tr_fmt(lang, "field.gap.invalid", &[&frame_id.to_string(), &detail]),
                         now,
                     );
@@ -62,6 +65,7 @@ impl DesktopRuntime {
                 }
                 BridgeNotice::Resync { reason, count } => {
                     self.set_gap_banner(
+                        "viewport.resync_game",
                         tr_fmt(lang, "field.gap.resync", &[&count.to_string(), &reason]),
                         now,
                     );
@@ -279,6 +283,7 @@ impl DesktopRuntime {
             if !(self.frames.current_frame.is_none() && gap_event.last_frame_id == 0) {
                 let lang = self.ui.language;
                 self.set_gap_banner(
+                    "viewport.gap_game",
                     tr_fmt(
                         lang,
                         "field.gap.frame",

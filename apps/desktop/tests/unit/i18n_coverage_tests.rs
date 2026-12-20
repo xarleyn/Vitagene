@@ -209,7 +209,11 @@ fn canonical_telemetry_copy_is_owned_by_status_bar_only() {
     for language in Language::ALL {
         let status = tr(language, "statusbar.right_game");
         let upper_status = status.to_uppercase();
-        assert!(status.contains("TICK"));
+        let tick = match language {
+            Language::En => "TICK",
+            Language::Ru => "ТИК",
+        };
+        assert_eq!(status.matches(tick).count(), 1, "{status}");
         assert!(upper_status.contains("CELLS") || upper_status.contains("КЛЕТКИ"));
         assert!(!upper_status.contains("STATE"));
         assert!(!upper_status.contains("POPULATION"));
@@ -218,7 +222,15 @@ fn canonical_telemetry_copy_is_owned_by_status_bar_only() {
         let summary = tr(language, "timeline.summary_game");
         assert!(!summary.contains("{}"), "{summary}");
         let upper_summary = summary.to_uppercase();
-        for duplicate in ["TICK", "CELLS", "STATE", "SIMFRAMEV1", "FRAME SUMMARY"] {
+        for duplicate in [
+            "TICK",
+            "ТИК ",
+            "CELLS",
+            "КЛЕТКИ",
+            "STATE",
+            "SIMFRAMEV1",
+            "FRAME SUMMARY",
+        ] {
             assert!(
                 !upper_summary.contains(duplicate),
                 "timeline summary duplicates {duplicate}: {summary}"

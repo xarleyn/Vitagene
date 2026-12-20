@@ -119,6 +119,11 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("viewport.source_live", "LIVE · SimFrameV1 FULL"),
     ("viewport.frame_gap", "FRAME GAP · frames"),
     ("viewport.resync", "RESYNC KEYFRAME"),
+    ("viewport.gap_game", "Some frames were skipped"),
+    ("viewport.stale_game", "Outdated frame skipped"),
+    ("viewport.invalid_game", "Unable to display a frame"),
+    ("viewport.resync_game", "Refreshing the world view"),
+    ("viewport.refresh", "Refresh view"),
     (
         "viewport.empty_notice",
         "◇ EMPTY FRAME · SimFrameV1 has 0 cells · nothing to pick or inspect",

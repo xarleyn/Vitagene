@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use crate::*;
+use vitagene_ui_kit::TruncatedText;
 
 impl DesktopRuntime {
     pub(crate) fn timeline(
@@ -64,6 +65,7 @@ impl DesktopRuntime {
 
         div()
             .id("timeline-panel")
+            .debug_selector(|| "timeline-panel".into())
             .role(gpui::Role::Region)
             .aria_label(tr(lang, "a11y.region.timeline"))
             .h(px(timeline_height))
@@ -79,7 +81,7 @@ impl DesktopRuntime {
                     .flex_col()
                     .gap_1()
                     .px_3()
-                    .py_2()
+                    .py_1()
                     .bg(rgb(PANEL))
                     .border_t_1()
                     .border_color(rgb(if self.ui.focus.focused() == FocusRegion::Timeline {
@@ -103,22 +105,29 @@ impl DesktopRuntime {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        div()
-                                            .min_w(px(0.0))
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(rgb(CYAN))
-                                            .child(tr(lang, "panel.timeline")),
+                                        TruncatedText::new(
+                                            "timeline-title",
+                                            tr(lang, "panel.timeline"),
+                                        )
+                                        .text_xs()
+                                        .text_color(rgb(CYAN)),
                                     )
-                                    .child(if dev_mode {
-                                        div()
-                                            .flex_none()
+                                    .when(dev_mode, |row| {
+                                        row.child(
+                                            TruncatedText::new(
+                                                "timeline-analytics",
+                                                tr(lang, "timeline.no_analytics"),
+                                            )
                                             .text_xs()
-                                            .text_color(rgb(AMBER))
-                                            .child(tr(lang, "timeline.no_analytics"))
-                                    } else {
-                                        div()
-                                    }),
+                                            .text_color(rgb(AMBER)),
+                                        )
+                                    })
+                                    .child(
+                                        TruncatedText::new("timeline-summary", summary_text)
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .flex_1(),
+                                    ),
                             )
                             .child(
                                 div()
@@ -154,6 +163,8 @@ impl DesktopRuntime {
                     )
                     .child(
                         div()
+                            .id("timeline-speeds")
+                            .debug_selector(|| "timeline-speeds".into())
                             .flex()
                             .items_center()
                             .gap_1()
@@ -166,16 +177,6 @@ impl DesktopRuntime {
                                     .child(tr(lang, "timeline.speed")),
                             )
                             .children(speed_buttons),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(summary_text),
                     ),
             )
     }
@@ -206,17 +207,20 @@ impl DesktopRuntime {
                     .justify_between()
                     .gap_3()
                     .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(CYAN))
-                            .child(format!(
+                        TruncatedText::new(
+                            "guide-progress",
+                            format!(
                                 "{} · {} {}/{}",
                                 tr(lang, "onboarding.title"),
                                 tr(lang, "onboarding.progress"),
                                 index,
                                 total
-                            )),
+                            ),
+                        )
+                        .flex_1()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(CYAN)),
                     )
                     .child(
                         div()
@@ -340,16 +344,15 @@ impl DesktopRuntime {
                         .child(status_glyph),
                 )
                 .child(
-                    div()
+                    TruncatedText::new("guide-status", status_text)
                         .text_xs()
-                        .text_color(rgb(status_color))
-                        .child(status_text),
+                        .text_color(rgb(status_color)),
                 )
                 .child(
-                    div()
+                    TruncatedText::new("guide-hint", tr(lang, "onboarding.note"))
+                        .flex_1()
                         .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(tr(lang, "onboarding.note")),
+                        .text_color(rgb(MUTED)),
                 ),
         );
         if state.finished {

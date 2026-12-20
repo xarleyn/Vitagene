@@ -57,7 +57,7 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ),
     ("panel.onboarding", "ОБУЧЕНИЕ"),
     ("panel.camera", "КАМЕРА · ЛОКАЛЬНЫЙ ВИД"),
-    ("focus.viewport", "Вьюпорт"),
+    ("focus.viewport", "Мир"),
     ("focus.top_bar", "Верхняя полоса"),
     ("focus.left_rail", "Левый рельс"),
     ("focus.timeline", "Таймлайн"),
@@ -115,7 +115,12 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ),
     ("viewport.source_live", "LIVE · SimFrameV1 FULL"),
     ("viewport.frame_gap", "РАЗРЫВ КАДРОВ · кадры"),
-    ("viewport.resync", "ПЕРЕСИНХРОНИЗИРОВАТЬ KEYFRAME"),
+    ("viewport.resync", "ЗАПРОСИТЬ ОПОРНЫЙ КАДР"),
+    ("viewport.gap_game", "Часть кадров пропущена"),
+    ("viewport.stale_game", "Пропущен устаревший кадр"),
+    ("viewport.invalid_game", "Не удалось отобразить кадр"),
+    ("viewport.resync_game", "Обновляем вид мира"),
+    ("viewport.refresh", "Обновить вид"),
     (
         "viewport.empty_notice",
         "◇ ПУСТОЙ КАДР · в SimFrameV1 0 клеток · нечего выбрать или инспектировать",
@@ -577,7 +582,7 @@ pub(super) const RU_1: &[(&str, &str)] = &[
     ("statusbar.source_game", "{} {}"),
     (
         "statusbar.right_game",
-        "TICK {} · КЛЕТКИ {} · СВЯЗИ {} · {}",
+        "ТИК {} · КЛЕТКИ {} · СВЯЗИ {} · {}",
     ),
     (
         "timeline.summary_game",

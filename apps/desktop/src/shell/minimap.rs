@@ -570,6 +570,7 @@ impl DesktopRuntime {
             a11y_ui::a11y_focus_handle(cx, "minimap-map", a11y_ui::ControlKind::Viewport);
         let map = div()
             .id("minimap-map")
+            .debug_selector(|| "minimap-map".into())
             .relative()
             .w(px(layout.width_px))
             .h(px(layout.height_px))
@@ -614,6 +615,11 @@ impl DesktopRuntime {
             density.total_cells,
             tr(lang, "unit.cells")
         );
+        if layout.compact {
+            let description = format!("{title} · {legend}");
+            return attach_tooltip(map.aria_description(description.clone()), description)
+                .into_any_element();
+        }
         let panel = Self::overlay_chip()
             .flex()
             .flex_col()

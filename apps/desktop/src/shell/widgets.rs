@@ -54,6 +54,9 @@ impl DesktopRuntime {
         let focus_for_click = focus_handle.clone();
         let button = div()
             .id(id)
+            .min_w_0()
+            .min_h(px(24.0))
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
@@ -72,7 +75,7 @@ impl DesktopRuntime {
                 window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
             }))
-            .child(label);
+            .child(div().min_w_0().truncate().child(label));
         let button = a11y_ui::a11y_style_control(
             button,
             &focus_handle,
@@ -117,8 +120,16 @@ impl DesktopRuntime {
         let accessible = a11y_ui::accessible_label(label.as_ref());
         let focus_for_click = focus_handle.clone();
         let has_hint = hint.as_ref() != label.as_ref();
+        let tooltip = if has_hint && !hint.is_empty() {
+            SharedString::from(format!("{label} · {hint}"))
+        } else {
+            label.clone()
+        };
         let button = div()
             .id(id)
+            .min_w_0()
+            .min_h(px(24.0))
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
@@ -136,7 +147,7 @@ impl DesktopRuntime {
                 window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
             }))
-            .child(label);
+            .child(div().min_w_0().truncate().child(label));
         let button = a11y_ui::a11y_style_control(
             button,
             &focus_handle,
@@ -150,7 +161,7 @@ impl DesktopRuntime {
         } else {
             button
         };
-        attach_tooltip(button, hint)
+        attach_tooltip(button, tooltip)
     }
 
     pub(crate) fn metric_row(
@@ -158,6 +169,8 @@ impl DesktopRuntime {
         value: impl Into<SharedString>,
     ) -> impl IntoElement {
         div()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))

@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use crate::*;
 use gpui::{Anchor, AnchoredPositionMode, anchored, deferred, point};
-use vitagene_ui_kit::{Glyph, Popover, token_hsla};
+use vitagene_ui_kit::{Glyph, Popover, TruncatedText, token_hsla};
 
 const RAIL_TOOLTIP_LAYER_PRIORITY: usize = 120;
 
@@ -120,8 +120,19 @@ impl DesktopRuntime {
             .world_id
             .map(|id| short_hex(&id.to_hex(), 8))
             .unwrap_or_else(|| "—".to_string());
+        let world_summary = format!(
+            "{} {} · {} {} · {} {}",
+            tr(lang, "top.world"),
+            world_hex,
+            tr(lang, "top.epoch"),
+            status.world_epoch.unwrap_or(0),
+            tr(lang, "top.mode"),
+            mode.canonical_name(),
+        );
         div()
             .id("top-bar")
+            .debug_selector(|| "top-bar".into())
+            .overflow_hidden()
             .role(gpui::Role::Toolbar)
             .aria_label(tr(lang, "a11y.region.top_bar"))
             .h(px(self.metrics().top_bar_height()))
@@ -135,29 +146,33 @@ impl DesktopRuntime {
             .border_color(rgb(LINE))
             .child(
                 div()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .pr_2()
                     .flex()
                     .items_center()
                     .gap_3()
                     .child(
                         div()
+                            .flex_none()
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(CYAN))
                             .child("VITAGENE"),
                     )
-                    .child(div().text_xs().text_color(rgb(MUTED)).child("//"))
-                    .child(div().text_sm().text_color(rgb(TEXT)).child(format!(
-                        "{} {} · {} {} · {} {}",
-                        tr(lang, "top.world"),
-                        world_hex,
-                        tr(lang, "top.epoch"),
-                        status.world_epoch.unwrap_or(0),
-                        tr(lang, "top.mode"),
-                        mode.canonical_name(),
-                    ))),
+                    .child(
+                        TruncatedText::new("top-world", world_summary)
+                            .text_sm()
+                            .text_color(rgb(MUTED)),
+                    ),
             )
             .child(
                 div()
+                    .id("top-actions")
+                    .debug_selector(|| "top-actions".into())
+                    .min_w_0()
+                    .max_w(relative(0.79))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -409,34 +424,36 @@ impl DesktopRuntime {
                 )
             };
             let mut chip = Self::overlay_chip()
+                .debug_selector(|| "viewport-source".into())
                 .absolute()
+                .max_w(relative(0.48))
                 .top(px(inset))
                 .left(px(inset))
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(
-                    div()
+                    TruncatedText::new("viewport-title", tr(lang, "viewport.title"))
                         .text_xs()
-                        .text_color(rgb(CYAN))
-                        .child(tr(lang, "viewport.title")),
+                        .text_color(rgb(CYAN)),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(source_visual.color))
-                        .child(if synthetic {
+                    TruncatedText::new(
+                        "viewport-source-label",
+                        if synthetic {
                             format!("{} {}", source_visual.glyph, source_line)
                         } else {
                             source_line
-                        }),
+                        },
+                    )
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(source_visual.color)),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(if !hud.has_frame {
+                    TruncatedText::new(
+                        "viewport-source-counts",
+                        if !hud.has_frame {
                             tr(lang, "viewport.waiting")
                         } else {
                             format!(
@@ -449,7 +466,10 @@ impl DesktopRuntime {
                                     .replacen("{}", &DEFAULT_FRAME_RATE_HZ.to_string(), 1)
                                     .replacen("{:.2}", &format!("{:.2}", hud.alpha), 1)
                             )
-                        }),
+                        },
+                    )
+                    .text_xs()
+                    .text_color(rgb(MUTED)),
                 );
             if synthetic {
                 chip = chip.border_dashed();
@@ -474,20 +494,43 @@ impl DesktopRuntime {
             )
         };
 
+        let compact = self.navigation.minimap_layout.compact;
+        let mut view_info = div().flex().flex_col().items_end().min_w_0().child(
+            div().text_xs().text_color(rgb(CYAN)).child(format!(
+                "{} {:.2}×",
+                tr(lang, "viewport.zoom"),
+                hud.zoom
+            )),
+        );
+        if self.ui.follow_selection
+            && let Some(target) = &self.navigation.follow_target
+        {
+            view_info = view_info.child(
+                TruncatedText::new(
+                    "viewport-follow",
+                    tr_fmt(
+                        lang,
+                        "viewport.follow_active",
+                        &[&target.cell_id.to_string()],
+                    ),
+                )
+                .text_xs()
+                .text_color(rgb(AMBER)),
+            );
+        }
         let mut top_right = Self::overlay_chip()
+            .debug_selector(|| "viewport-corner".into())
             .absolute()
             .top(px(inset))
             .right(px(inset))
+            .max_w(relative(0.46))
             .flex()
             .flex_col()
             .items_end()
             .gap_1()
-            .child(div().text_xs().text_color(rgb(CYAN)).child(format!(
-                "{} {:.2}×",
-                tr(lang, "viewport.zoom"),
-                hud.zoom
-            )));
-        if dev_mode {
+            .when(compact, |corner| corner.p_1().flex_row().items_center())
+            .child(view_info);
+        if dev_mode && !compact {
             let field_status_short = if hud.field_overlay.available {
                 format!("✓ {}", hud.field_overlay.status)
             } else {
@@ -553,15 +596,6 @@ impl DesktopRuntime {
                 }
                 }
             }
-        }
-        if self.ui.follow_selection
-            && let Some(target) = &self.navigation.follow_target
-        {
-            top_right = top_right.child(div().text_xs().text_color(rgb(AMBER)).child(tr_fmt(
-                lang,
-                "viewport.follow_active",
-                &[&target.cell_id.to_string()],
-            )));
         }
         if self.ui.minimap_visible {
             top_right = top_right.child(self.minimap_panel(cx));
@@ -660,9 +694,7 @@ impl DesktopRuntime {
         let controls_corner = div()
             .id("viewport-controls-anchor")
             .debug_selector(|| "viewport-controls-anchor".into())
-            .absolute()
-            .left(px(inset))
-            .bottom(px(inset))
+            .flex_none()
             .child(controls_popover);
         let controls_corner = attach_tooltip(
             controls_corner,
@@ -710,9 +742,9 @@ impl DesktopRuntime {
         };
         let picking_unavailable = !hud.has_frame || hud.total_cells == 0;
         let mut bottom_right = Self::overlay_chip()
-            .absolute()
-            .right(px(inset))
-            .bottom(px(inset))
+            .debug_selector(|| "viewport-hover-hint".into())
+            .min_w_0()
+            .max_w(relative(0.62))
             .border_color(hover_border)
             .text_xs()
             .text_color(if hud.hover.is_some() {
@@ -720,49 +752,69 @@ impl DesktopRuntime {
             } else {
                 rgb(MUTED)
             })
-            .child(hover_text);
+            .child(
+                TruncatedText::new("viewport-hover", hover_text)
+                    .text_xs()
+                    .text_color(rgb(if hud.hover.is_some() { TEXT } else { MUTED })),
+            );
         if picking_unavailable {
             bottom_right = bottom_right.border_dashed();
         }
 
+        // An actionable gap notice replaces the passive pick hint, so it
+        // never sits over the current cell, controls or corner map.
         let banner = hud.gap_banner.as_ref().map(|gap_text| {
             div()
-                .absolute()
-                .top(px(metrics.scaled(84.0)))
-                .left(px(inset))
-                .right(px(inset))
+                .id("viewport-gap-banner")
+                .debug_selector(|| "viewport-gap-banner".into())
+                .min_w_0()
                 .flex()
-                .justify_center()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(AMBER))
+                .bg(rgba(0x1A1408F2))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(AMBER))
-                        .bg(rgba(0x1A1408F2))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(AMBER))
-                                .child(gap_text.clone()),
-                        )
-                        .child(Self::pill_button(
-                            "resync-banner",
-                            tr(lang, "viewport.resync"),
-                            false,
-                            AMBER,
-                            cx,
-                            |this, _window, cx| this.request_resync(cx),
-                        )),
+                    TruncatedText::new(
+                        "viewport-gap",
+                        if dev_mode {
+                            gap_text.clone()
+                        } else {
+                            tr(lang, self.gap_banner_label)
+                        },
+                    )
+                    .tooltip_text(gap_text.clone())
+                    .text_xs()
+                    .text_color(rgb(AMBER)),
+                )
+                .child(
+                    Self::pill_button(
+                        "resync-banner",
+                        tr(
+                            lang,
+                            if dev_mode {
+                                "viewport.resync"
+                            } else {
+                                "viewport.refresh"
+                            },
+                        ),
+                        false,
+                        AMBER,
+                        cx,
+                        |this, _window, cx| this.request_resync(cx),
+                    )
+                    .flex_none(),
                 )
         });
 
         let mut viewport = div()
             .id("world-viewport")
+            .debug_selector(|| "world-viewport".into())
             .relative()
             .flex_1()
             .min_h(px(0.0))
@@ -780,6 +832,11 @@ impl DesktopRuntime {
                 cx.listener(Self::on_viewport_mouse_down_middle),
             )
             .on_mouse_move(cx.listener(Self::on_viewport_mouse_move))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered && this.shared.borrow_mut().hover.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(Self::on_viewport_mouse_up_left),
@@ -802,11 +859,19 @@ impl DesktopRuntime {
         if let Some(top_left) = top_left {
             viewport = viewport.child(top_left);
         }
-        let viewport = viewport
-            .child(top_right)
+        let bottom_row = div()
+            .absolute()
+            .bottom(px(inset))
+            .left(px(inset))
+            .right(px(inset))
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap_2()
             .child(controls_corner)
-            .child(bottom_right)
+            .when(banner.is_none(), |area| area.child(bottom_right))
             .children(banner);
+        let viewport = viewport.child(top_right).child(bottom_row);
         a11y_ui::a11y_style_control(
             viewport,
             &viewport_handle,

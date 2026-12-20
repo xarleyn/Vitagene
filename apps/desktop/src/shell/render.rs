@@ -51,9 +51,14 @@ impl Render for DesktopRuntime {
         let metrics = self.metrics();
         window.set_rem_size(px(metrics.rem_size_px()));
         let viewport = window.viewport_size();
+        // The world may occupy a fraction of the window when panels are open.
+        let previous_view = self.shared.borrow().view_size;
+        let available = |outer: f32, inner: f32| {
+            if inner > 0.0 { outer.min(inner) } else { outer }
+        };
         self.navigation.minimap_layout = minimap_layout(
-            viewport.width.as_f32(),
-            viewport.height.as_f32(),
+            available(viewport.width.as_f32(), previous_view.width),
+            available(viewport.height.as_f32(), previous_view.height),
             metrics.factor(),
             window.scale_factor(),
             self.ui.visual.reduced_motion,

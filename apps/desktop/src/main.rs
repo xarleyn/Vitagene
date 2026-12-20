@@ -1009,6 +1009,7 @@ struct DesktopRuntime {
     stats: PerfStats,
     gap_banner: Option<String>,
     gap_banner_at: Option<Instant>,
+    gap_banner_label: &'static str,
     cell_details: Option<CachedCellDetails>,
     pending_cell_query: Option<PendingCellQuery>,
     pending_cell_query_retry: Option<CellQueryRetry>,

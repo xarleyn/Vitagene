@@ -83,6 +83,7 @@ impl ModalWindow {
         div()
             .id(id.into())
             .debug_selector(|| "vitagene-modal-backdrop".to_string())
+            .occlude()
             .role(Role::Group)
             .aria_label(label.into())
             .absolute()

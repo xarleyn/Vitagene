@@ -382,6 +382,11 @@ impl Element for WorldViewport {
         let need_atlas;
         {
             let mut shared = self.shared.borrow_mut();
+            // The minimap uses these measured bounds on the next layout pass.
+            // A paused world may otherwise never redraw after a panel resize.
+            if view_size != shared.view_size {
+                window.request_animation_frame();
+            }
             shared.bounds = bounds;
             shared.has_bounds = true;
             shared.view_size = view_size;

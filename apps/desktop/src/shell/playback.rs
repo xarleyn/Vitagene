@@ -73,7 +73,8 @@ impl DesktopRuntime {
         cx.notify();
     }
 
-    pub(crate) fn set_gap_banner(&mut self, text: String, now: Instant) {
+    pub(crate) fn set_gap_banner(&mut self, label: &'static str, text: String, now: Instant) {
+        self.gap_banner_label = label;
         self.gap_banner = Some(text);
         self.gap_banner_at = Some(now);
     }

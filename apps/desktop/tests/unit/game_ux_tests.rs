@@ -1406,7 +1406,11 @@ fn telemetry_has_one_canonical_status_bar_block_and_no_timeline_summary_duplicat
         let status_right = tr(language, "statusbar.right_game");
         let upper_status = status_right.to_uppercase();
         assert!(status_right.contains("{}"));
-        assert!(status_right.contains("TICK"), "{status_right}");
+        let tick = match language {
+            Language::En => "TICK",
+            Language::Ru => "ТИК",
+        };
+        assert!(status_right.starts_with(tick), "{status_right}");
         assert!(
             status_right.contains("CELLS") || status_right.contains("КЛЕТКИ"),
             "{status_right}"
@@ -1431,6 +1435,7 @@ fn telemetry_has_one_canonical_status_bar_block_and_no_timeline_summary_duplicat
         assert!(!summary.contains("{}"), "self-contained hint: {summary}");
         for duplicate in [
             "TICK",
+            "ТИК ",
             "CELLS",
             "STATE",
             "FRAME SUMMARY",

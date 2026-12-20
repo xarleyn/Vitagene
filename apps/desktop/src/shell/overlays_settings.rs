@@ -267,6 +267,7 @@ impl DesktopRuntime {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(Self::compact_button(
@@ -300,7 +301,13 @@ impl DesktopRuntime {
                                 CYAN,
                                 cx,
                                 |this, _w, cx| this.toggle_dev_mode(cx),
-                            ))
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .child(Self::compact_button(
                                 "settings-scale-down",
                                 "− 25%",

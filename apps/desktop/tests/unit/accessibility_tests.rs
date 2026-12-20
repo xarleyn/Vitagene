@@ -1289,14 +1289,11 @@ fn accessibility_status_bar_owns_single_canonical_telemetry_block() {
         assert_game_view_tree_clean(&tree, Language::Ru);
         let telemetry = find_by_element_id(&tree, "statusbar-telemetry").expect("ru telemetry");
         let label = node_label(telemetry);
-        assert!(
-            label.contains("TICK") && label.contains("КЛЕТКИ"),
-            "{label}"
-        );
+        assert!(label.contains("ТИК") && label.contains("КЛЕТКИ"), "{label}");
         let live = find_by_element_id(&tree, "a11y-live-status").expect("ru live status");
         let live_label = node_label(live);
         assert!(
-            !live_label.contains("TICK") && !live_label.contains("КЛЕТКИ"),
+            !live_label.contains("ТИК") && !live_label.contains("КЛЕТКИ"),
             "live announcement must stay concise: {live_label}"
         );
     });
@@ -1566,6 +1563,91 @@ fn accessibility_cvd_contrast_and_non_color_invariants() {
     assert!(ACCESSIBILITY_SPIKE.platform_tree.contains("AccessKit"));
     assert!(tr(Language::En, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
     assert!(tr(Language::Ru, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
+}
+
+#[test]
+fn accessibility_shell_keeps_actions_telemetry_and_speed_controls_inside_panels() {
+    with_a11y_desktop(|view, cx| {
+        for language in Language::ALL {
+            for scale in [100, 125, 150] {
+                for dev_mode in [false, true] {
+                    cx.simulate_resize(size(px(1024.), px(576.)));
+                    cx.update(|_, app| {
+                        view.update(app, |runtime, cx| {
+                            runtime.ui.set_language(language);
+                            runtime.ui.visual.set_scale_percent(scale);
+                            runtime.ui.visual.dev_mode = dev_mode;
+                            runtime.ui.layout.set_timeline_height(76.);
+                            cx.notify();
+                        });
+                    });
+                    let tree = draw_tree(&view, cx);
+                    for (container, child) in [
+                        ("top-bar", "top-actions"),
+                        ("status-bar", "statusbar-telemetry"),
+                        ("timeline-panel", "timeline-speeds"),
+                        ("world-viewport", "viewport-corner"),
+                        ("world-viewport", "viewport-hover-hint"),
+                    ] {
+                        let Some(panel) = cx.debug_bounds(container) else {
+                            assert_eq!(container, "timeline-panel");
+                            assert!(scale > 100);
+                            continue;
+                        };
+                        let item = cx.debug_bounds(child).expect("visible panel contents");
+                        assert!(
+                            item.left() >= panel.left()
+                                && item.right() <= panel.right()
+                                && item.top() >= panel.top()
+                                && item.bottom() <= panel.bottom()
+                                && item.size.width > px(80.),
+                            "{container} {language:?}, {scale}%, dev {dev_mode}: {item:?} in {panel:?}"
+                        );
+                    }
+                    let corner = cx.debug_bounds("viewport-corner").unwrap();
+                    let hint = cx.debug_bounds("viewport-hover-hint").unwrap();
+                    if dev_mode {
+                        let source = cx.debug_bounds("viewport-source").unwrap();
+                        assert!(
+                            source.right() <= corner.left(),
+                            "source overlaps minimap: {language:?} {scale}%: {source:?}, {corner:?}"
+                        );
+                    }
+                    assert!(
+                        corner.bottom() <= hint.top(),
+                        "minimap overlaps hint: {language:?} {scale}% dev {dev_mode}: {corner:?}, {hint:?}"
+                    );
+                    let world = find_by_element_id(&tree, "top-world").unwrap();
+                    assert!(node_label(world).contains(&tr(language, "top.epoch")));
+                    cx.update(|_, app| {
+                        view.update(app, |runtime, cx| {
+                            runtime.set_gap_banner(
+                                "viewport.gap_game",
+                                "FrameGap: ".repeat(32),
+                                Instant::now(),
+                            );
+                            cx.notify();
+                        });
+                    });
+                    let _ = draw_tree(&view, cx);
+                    let banner = cx.debug_bounds("viewport-gap-banner").unwrap();
+                    let controls = cx.debug_bounds("viewport-controls-anchor").unwrap();
+                    let corner = cx.debug_bounds("viewport-corner").unwrap();
+                    assert!(
+                        banner.left() >= controls.right() && banner.top() >= corner.bottom(),
+                        "gap covers map or controls: {language:?} {scale}% dev {dev_mode}: {banner:?} {controls:?} {corner:?}"
+                    );
+                    cx.update(|_, app| {
+                        view.update(app, |runtime, cx| {
+                            runtime.gap_banner = None;
+                            runtime.gap_banner_at = None;
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+        }
+    });
 }
 
 #[test]

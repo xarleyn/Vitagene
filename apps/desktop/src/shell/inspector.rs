@@ -381,7 +381,7 @@ impl DesktopRuntime {
                 ],
             )
         };
-        let mut telemetry = div()
+        let telemetry = div()
             .id("statusbar-telemetry")
             .debug_selector(|| "statusbar-telemetry".to_string())
             .role(gpui::Role::Group)
@@ -390,17 +390,12 @@ impl DesktopRuntime {
             .items_center()
             .gap_2()
             .text_xs()
-            .text_color(rgb(TEXT));
-        if dev_mode {
-            telemetry = telemetry
-                .min_w(px(0.0))
-                .flex_1()
-                .justify_end()
-                .overflow_hidden()
-                .child(div().truncate().child(right_text.clone()));
-        } else {
-            telemetry = telemetry.flex_none().child(right_text.clone());
-        }
+            .text_color(rgb(TEXT))
+            .min_w_0()
+            .flex_1()
+            .justify_end()
+            .overflow_hidden()
+            .child(div().min_w_0().truncate().child(right_text.clone()));
         let telemetry = attach_tooltip(telemetry, right_text.clone());
         let focus = self.focus_indicator();
         let metrics = self.metrics();
@@ -424,6 +419,14 @@ impl DesktopRuntime {
                 "layout.mode.standard"
             },
         );
+        let layout_label = format!(
+            "{} {}% · {} {}",
+            tr(lang, "settings.scale"),
+            metrics.percent(),
+            tr(lang, "layout.mode.label"),
+            layout_mode
+        );
+        let compact = self.last_effective.compact;
         div()
             .id("status-bar")
             .debug_selector(|| "status-bar".to_string())
@@ -446,10 +449,13 @@ impl DesktopRuntime {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .flex_none()
+                    .min_w_0()
+                    .max_w(relative(0.56))
+                    .overflow_hidden()
                     .child(
                         div()
                             .id("statusbar-state")
+                            .flex_none()
                             .role(gpui::Role::Group)
                             .aria_label(format!("{} {}", state_glyph, state_visual.label))
                             .flex()
@@ -469,9 +475,7 @@ impl DesktopRuntime {
                             ),
                     )
                     .child(
-                        div()
-                            .text_color(rgb(source_visual.color))
-                            .child(if dev_mode {
+                        vitagene_ui_kit::TruncatedText::new("statusbar-source", if dev_mode {
                                 tr_fmt(
                                     lang,
                                     "statusbar.source",
@@ -491,10 +495,11 @@ impl DesktopRuntime {
                                     "statusbar.source_game",
                                     &[source_visual.glyph, &source_visual.text],
                                 )
-                            }),
+                            }).text_xs().text_color(rgb(source_visual.color)),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .px_2()
                             .rounded_sm()
                             .border_1()
@@ -507,19 +512,17 @@ impl DesktopRuntime {
                             )),
                     )
                     .child(
-                        div()
+                        vitagene_ui_kit::TruncatedText::new(
+                            "statusbar-layout",
+                            if compact { format!("{}%", metrics.percent()) } else { layout_label.clone() },
+                        )
+                            .tooltip_text(layout_label)
+                            .text_xs()
                             .px_2()
                             .rounded_sm()
                             .border_1()
                             .border_color(rgb(LINE))
-                            .text_color(rgb(TEXT))
-                            .child(format!(
-                                "{} {}% · {} {}",
-                                tr(lang, "settings.scale"),
-                                metrics.percent(),
-                                tr(lang, "layout.mode.label"),
-                                layout_mode
-                            )),
+                            .text_color(rgb(TEXT)),
                     ),
             )
             .child(telemetry)

@@ -103,6 +103,7 @@ impl DesktopRuntime {
             stats: PerfStats::default(),
             gap_banner: None,
             gap_banner_at: None,
+            gap_banner_label: "viewport.gap_game",
             cell_details: None,
             pending_cell_query: None,
             pending_cell_query_retry: None,

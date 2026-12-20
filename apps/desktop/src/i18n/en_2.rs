@@ -235,7 +235,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
         "settings.dev_mode_help",
         "F3 toggles Dev Mode: shows protocol labels, versions, level-of-detail counts, CPU timings and diagnostic sections. Off by default (Game View).",
     ),
-    ("settings.scale", "UI scale %"),
+    ("settings.scale", "UI scale"),
     (
         "settings.scale_help",
         "Allowed range 75–200%; scales tokens, fonts, rows, panels and adaptive layout, and is stored in the UI session file only.",
