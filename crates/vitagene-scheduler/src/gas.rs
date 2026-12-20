@@ -48,6 +48,8 @@ pub struct ToxinUptake {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GasActivity {
+    /// Gross environmental D -> X before photooxidation this tick (ADR-0040).
+    pub seasonal_toxin_raw: i64,
     /// Actual uptake of local detritus into cells, excluding mineralization.
     pub detritus_absorbed_raw: i64,
     /// X taken from the field this tick, independent of successful detoxification.
@@ -59,6 +61,7 @@ pub struct GasActivity {
 
 impl GasActivity {
     pub(crate) fn clear(&mut self) {
+        self.seasonal_toxin_raw = 0;
         self.detritus_absorbed_raw = 0;
         self.toxin_absorbed_raw = 0;
         self.toxin_uptakes.clear();

@@ -351,7 +351,9 @@ impl DesktopRuntime {
             }
             return;
         }
-        if matches!(key, "1" | "2" | "3" | "4") && self.timeline.focus != TimelineFocus::ForkName {
+        if matches!(key, "1" | "2" | "3" | "4" | "5")
+            && self.timeline.focus != TimelineFocus::ForkName
+        {
             let index = key.parse::<usize>().unwrap_or(1).saturating_sub(1);
             if let Some(tab) = TimelineTab::ALL.get(index).copied() {
                 self.timeline_select_tab_action(tab, cx);

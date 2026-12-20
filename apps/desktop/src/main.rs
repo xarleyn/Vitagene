@@ -155,6 +155,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use field_layers::{
+    FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldGrid, FieldLayerState, FieldRequestKey,
+};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div,
     Entity, FocusHandle, FontWeight, Global, Image, ImageFormat, KeyDownEvent, KeyUpEvent,
@@ -178,14 +181,6 @@ use vitagene_render::{
     LodTier, MAX_FIELD_OVERLAY_LAYERS, PHENOTYPE_PALETTE_VERSION, RenderBond, RenderCell,
     RenderFieldLayer, Vec2, WorldRect, WorldSnapshot, bond_overlay_availability,
     compute_cell_visual, fixed_from_f32, fixed_to_f32, genome_palette_slot, glow_atlas_png,
-};
-#[cfg(test)]
-use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
-
-#[cfg(test)]
-use field_layers::render_field_layer_from_tiles;
-use field_layers::{
-    FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldGrid, FieldLayerState, FieldRequestKey,
 };
 
 use accessibility::{ACCESSIBILITY_SPIKE, FOCUS_RING, STATUS_CUES, cue_for_sim_state};
@@ -262,6 +257,9 @@ struct FramePipeline {
     previous_frame: Option<Arc<SimFrameV1>>,
     current_frame: Option<Arc<SimFrameV1>>,
     gas_report: Option<Arc<sim_bridge::GasReport>>,
+    observations: Option<Arc<sim_bridge::LocalObservations>>,
+    pub(crate) seasonal_phase: Option<vitagene_scheduler::SeasonalPhase>,
+    pub(crate) seasonal_toxin_raw: i64,
     gas_at_camera: bool,
     alpha: f32,
     interpolating: bool,
@@ -281,6 +279,9 @@ impl FramePipeline {
             previous_frame: None,
             current_frame: None,
             gas_report: None,
+            observations: None,
+            seasonal_phase: None,
+            seasonal_toxin_raw: 0,
             gas_at_camera: false,
             alpha: 1.0,
             interpolating: false,
@@ -317,6 +318,9 @@ impl FramePipeline {
 
     fn accept(&mut self, frame: Arc<SimFrameV1>, gap: bool, running: bool, now: Instant) {
         self.gas_report = None;
+        self.observations = None;
+        self.seasonal_phase = None;
+        self.seasonal_toxin_raw = 0;
         let mut snapshot = snapshot_from_sim_frame(&frame);
         let same_context = self.current_frame.as_ref().is_some_and(|previous| {
             previous.world_id == frame.world_id

@@ -91,7 +91,7 @@ pub struct BuiltWorld {
     pub meta: WorldMeta,
 }
 
-pub(crate) const MAX_RESET_RULESET: u32 = Ruleset::EcologyV5 as u32;
+pub(crate) const MAX_RESET_RULESET: u32 = Ruleset::EcologyV6 as u32;
 
 fn ruleset_from_version(version: u32) -> Result<Ruleset, String> {
     Ruleset::from_version(version).ok_or_else(|| {

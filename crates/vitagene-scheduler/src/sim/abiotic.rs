@@ -71,7 +71,7 @@ pub(super) fn temperature_gate_offset(cell_id: CellId, reaction_id: u8) -> i32 {
 }
 
 enum Substrate {
-    Detritus(usize),
+    Detritus { index: usize, in_plume: bool },
     DissolvedToxin(i32),
 }
 
@@ -79,12 +79,13 @@ impl Simulation {
     /// Runs deterministic abiotic decomposition (`REACTION_DECOMPOSITION`, id
     /// 7): each field cell's local detritus `D` loses
     /// `floor(D * decomposition_rate_q16 / 1.0)` raw units per environment
-    /// step and the exact same amount is deposited into the local `Nutrients`
-    /// field `N`. ADR-0034 adds a one-raw-unit floor and limits the transfer
-    /// by the local gas exchange. Nothing enters the cell metabolic queue.
+    /// step to the local `Nutrients` field. ADR-0034 adds a one-raw-unit
+    /// floor and limits the transfer by local gas exchange. ADR-0040 diverts
+    /// part of this amount into X inside the seasonal plume. Nothing enters
+    /// the cell metabolic queue.
     ///
-    /// Matter total is unchanged (`D` -> `N`, `1q -> 1q`); the chemical
-    /// potential drop (`D = 48u/q`, `N = 0`) is recorded in `heat_raw` using
+    /// Matter total is unchanged (`D` -> `N + X`); the chemical
+    /// potential drop (`D = 48u/q`, `X = 32u/q`) is recorded in `heat_raw` using
     /// the same global weighted-matter rounding as every other phase
     /// transition, so the exact energy audit closes.
     pub(super) fn abiotic_decomposition_step(&mut self) -> Result<(), SimError> {
@@ -95,6 +96,9 @@ impl Simulation {
         let width = self.world.width_cells();
         let height = self.world.height_cells();
         let gas_cycle = self.config.ruleset.uses_gas_cycle();
+        let plume = self
+            .seasonal_phase()
+            .filter(|phase| phase.toxin_center.is_some());
 
         for y in 0..height {
             for x in 0..width {
@@ -115,7 +119,8 @@ impl Simulation {
                 if amount <= 0 && !gas_cycle {
                     continue;
                 }
-                self.mineralize(x, y, Substrate::Detritus(index), amount.max(1))?;
+                let in_plume = plume.is_some_and(|phase| phase.in_plume(&self.config.world, x, y));
+                self.mineralize(x, y, Substrate::Detritus { index, in_plume }, amount.max(1))?;
             }
         }
 
@@ -156,7 +161,7 @@ impl Simulation {
         requested: i64,
     ) -> Result<(), SimError> {
         let (reaction, resource) = match source {
-            Substrate::Detritus(_) => (REACTION_DECOMPOSITION, ResourceKind::Detritus),
+            Substrate::Detritus { .. } => (REACTION_DECOMPOSITION, ResourceKind::Detritus),
             Substrate::DissolvedToxin(_) => (REACTION_PHOTOOXIDATION, ResourceKind::Toxin),
         };
         let current_n = i64::from(self.world.get_field(FieldChannel::Nutrients, x, y).raw());
@@ -169,7 +174,7 @@ impl Simulation {
             }
             return Ok(());
         }
-        let exchange = if gas_cycle {
+        let mut exchange = if gas_cycle {
             match GasExchange::plan(&self.world, x, y, reaction, amount) {
                 Ok(exchange) => Some(exchange),
                 Err(reason) => {
@@ -182,8 +187,25 @@ impl Simulation {
             None
         };
         let amount = exchange.as_ref().map_or(amount, |gas| gas.amount);
+        // Only D -> N changes the organic inventory. Reduce the planned
+        // O2 -> CO2 exchange by exactly the part of D retained as organic X.
+        let mut released = 0;
+        if matches!(source, Substrate::Detritus { in_plume: true, .. }) {
+            let stock = self.world.get_field(FieldChannel::Toxins, x, y).raw();
+            released = seasons::plume_yield_raw(amount, stock);
+            if released > 0 {
+                let gas = exchange
+                    .as_mut()
+                    .ok_or(SimError::Invariant("plume without gas cycle"))?;
+                gas.amount -= released;
+                gas.oxygen = Fx::from_raw(gas.oxygen.raw() + released as i32);
+                gas.carbon_dioxide = Fx::from_raw(gas.carbon_dioxide.raw() - released as i32);
+            }
+        }
+        let mineralized = amount - released;
         let before = self.weighted_matter_sum;
-        let after = before - i128::from(amount) * i128::from(resource.potential_u_per_q());
+        let after = before - i128::from(amount) * i128::from(resource.potential_u_per_q())
+            + i128::from(released) * i128::from(ResourceKind::Toxin.potential_u_per_q());
         let heat = potential_from_weighted_matter(before)
             .checked_sub(potential_from_weighted_matter(after))
             .ok_or(SimError::Overflow("heat"))?;
@@ -197,13 +219,25 @@ impl Simulation {
 
         // All fallible checks precede the first mutation of this site.
         match source {
-            Substrate::Detritus(index) => {
+            Substrate::Detritus { index, .. } => {
                 self.counters.decomposition_processed_raw = self
                     .counters
                     .decomposition_processed_raw
                     .checked_add(amount)
                     .ok_or(SimError::Overflow("decomposition ledger"))?;
                 self.organic_detritus[index] -= amount;
+                if released > 0 {
+                    let stock = self.world.get_field(FieldChannel::Toxins, x, y).raw();
+                    self.world.set_field(
+                        FieldChannel::Toxins,
+                        x,
+                        y,
+                        Fx::from_raw(stock + released as i32),
+                    );
+                    // This tick's releases are bounded by the checked
+                    // cumulative decomposition ledger above.
+                    self.gas_activity.seasonal_toxin_raw += released;
+                }
             }
             Substrate::DissolvedToxin(stock) => {
                 self.world.set_field(
@@ -218,13 +252,14 @@ impl Simulation {
             FieldChannel::Nutrients,
             x,
             y,
-            Fx::from_raw((current_n + amount) as i32),
+            Fx::from_raw((current_n + mineralized) as i32),
         );
         self.weighted_matter_sum = after;
         self.heat_raw = heat_after;
         if let Some(exchange) = exchange {
             exchange.commit(&mut self.world, x, y);
-            self.gas_activity.record(None, x, y, reaction, amount, None);
+            self.gas_activity
+                .record(None, x, y, reaction, mineralized, None);
         }
         Ok(())
     }

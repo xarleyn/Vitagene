@@ -363,7 +363,7 @@ OPTIONS:\n\
   --assets-dir <dir>      assets root (genomes/, scenarios/); overrides env\n\
                           VITAGENE_ASSETS_DIR and directories next to the executable\n\
   --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
-  --gas-region <X,Y>      include the local gas budget at field cell X,Y (rulesets 4 and 5)\n\
+  --gas-region <X,Y>      include the local gas budget at field cell X,Y (rulesets 4 through 6)\n\
   --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
   --lod-level <0..3>      semantic LOD JSON for final tick: 0 world, 1 chunks,\n\
                           2 cells, 3 cell_detail (names accepted)\n\
@@ -385,7 +385,7 @@ OPTIONS:\n\
   --replay-out <path>     write canonical replay journal JSONL importable by ReplayLog\n\
   --export-profile <current|legacy-v11> default current. Legacy omits the genesis\n\
                           binding, per-cell instruction counters and pigment costs\n\
-                          in new checkpoint career totals. Rulesets 4 and 5 require current.\n\
+                          in new checkpoint career totals. Rulesets 4 through 6 require current.\n\
   --artifacts-out <path>  write BLAKE3/size/schema-version artifact refs report\n\
                           (manifest/metrics/replay/hash-checks/checkpoint)\n\
   --bundle-out <path>     write canonical experiment-bundle v1 JSON\n\
@@ -445,7 +445,7 @@ OPTIONS:\n\
   --checkpoint-out <dir>  commit the replayed state as a v2 checkpoint\n\
   --export-profile <current|legacy-v11> default current. Legacy omits per-cell\n\
                           instruction counters and new pigment costs in career totals.\n\
-                          Rulesets 4 and 5 require current. Replay does not support --gas-region.\n\
+                          Rulesets 4 through 6 require current. Replay does not support --gas-region.\n\
   --seed/--cells/--width/--height/--max-cells/--genome/--scenario/--assets-dir\n\
                           genesis simulation inputs (with --journal, no checkpoint)\n\
   --help, -h              show this help\n\

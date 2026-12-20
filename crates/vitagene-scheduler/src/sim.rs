@@ -799,6 +799,8 @@ mod evolution;
 #[path = "../tests/unit/execution_plan_tests.rs"]
 mod execution_plan_tests;
 mod lifecycle;
+mod seasons;
+pub use seasons::SeasonalPhase;
 #[cfg(test)]
 #[path = "../tests/unit/sensor_read_tests.rs"]
 mod sensor_read_tests;

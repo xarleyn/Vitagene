@@ -332,15 +332,15 @@ impl SchedulerBackend {
     }
 
     pub(super) fn drain_frame(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
-        let (frame, stats, gas) = self.host.take_latest_frame_with_gas();
+        let (frame, stats, observations) = self.host.take_latest_frame_with_observations();
         if self.last_publication != stats {
             self.last_publication = stats;
             emit(SourceOutput::HostPublicationStats(stats));
         }
         if let Some(frame) = frame {
             self.observe_frame(&frame);
-            emit(match gas {
-                Some(report) => SourceOutput::FrameWithGas(frame, report),
+            emit(match observations {
+                Some(report) => SourceOutput::FrameWithObservations(frame, report),
                 None => SourceOutput::Frame(frame),
             });
         }

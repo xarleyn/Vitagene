@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+fn season_clock_tracks_the_loaded_configuration_in_both_languages() {
+    use crate::scenario_launch::{PreparedScenarioLaunch, StartupOptions};
+    let launch = PreparedScenarioLaunch::from_startup_options(StartupOptions::default()).unwrap();
+    let mut now = launch.build_simulation().unwrap().tick();
+    for (tick, ru, en) in [
+        (0, "Рост · такт 1 из 1200", "Growth · tick 1 of 1200"),
+        (
+            2399,
+            "Изобилие · такт 1200 из 1200",
+            "Abundance · tick 1200 of 1200",
+        ),
+        (
+            2400,
+            "Помутнение · такт 1 из 1200",
+            "Murky water · tick 1 of 1200",
+        ),
+        (
+            4799,
+            "Затишье · такт 1200 из 1200",
+            "Lull · tick 1200 of 1200",
+        ),
+    ] {
+        while now.get() < tick {
+            now = now.checked_next().unwrap();
+        }
+        let phase = launch.config.seasonal_phase_at(now).unwrap();
+        assert_eq!(season_label(Language::Ru, phase), ru);
+        assert_eq!(season_label(Language::En, phase), en);
+    }
+}
+
 // GPUI 0.3 stores debug selectors only with debug assertions. In optimized
 // tests activate the same rendered buttons via the focus chain and Enter.
 #[cfg(not(debug_assertions))]
@@ -26,6 +58,61 @@ fn activate_button(view: &Entity<DesktopRuntime>, cx: &mut gpui::VisualTestConte
         prefer_character_input: false,
     });
     cx.simulate_event(KeyUpEvent { keystroke });
+}
+
+#[test]
+fn season_map_switches_to_light_and_toxin_on_a_paused_archipelago() {
+    use crate::scenario_launch::{PreparedScenarioLaunch, StartupOptions};
+    use crate::sim_bridge::SchedulerBackend;
+    let sim = PreparedScenarioLaunch::from_startup_options(StartupOptions::default())
+        .unwrap()
+        .build_simulation()
+        .unwrap();
+    let phase = sim.seasonal_phase().unwrap();
+    let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::from_host(host)),
+        Default::default(),
+    );
+    let mut app = gpui::TestAppContext::single();
+    {
+        let (view, cx) =
+            app.add_window_view(|window, cx| DesktopRuntime::new_for_test(window, cx, bridge));
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        let until = Instant::now() + Duration::from_secs(12);
+        while !cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.poll_bridge(Instant::now());
+                cx.notify();
+                runtime.frames.gas_report.is_some() && runtime.frames.seasonal_phase == Some(phase)
+            })
+        }) {
+            assert!(
+                Instant::now() < until,
+                "missing season descriptor for first frame"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|window, app| window.draw(app).clear(app));
+        cx.run_until_parked();
+        #[cfg(debug_assertions)]
+        {
+            let body = cx.debug_bounds("inspector-body").unwrap();
+            let bounds = cx.debug_bounds("season-layers").unwrap();
+            assert!(body.contains(&bounds.center()));
+            assert!(body.contains(&cx.debug_bounds("season-label").unwrap().center()));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        }
+        #[cfg(not(debug_assertions))]
+        activate_button(&view, cx, "season-layers");
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            let runtime = view.read(app);
+            assert_eq!(runtime.field_layers.selected, [0, 3]);
+            assert_eq!(runtime.frames.current_frame.as_ref().unwrap().tick, 0);
+        });
+    }
+    app.update(|cx| cx.shutdown());
 }
 
 #[test]

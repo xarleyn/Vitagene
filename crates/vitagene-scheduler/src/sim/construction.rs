@@ -353,7 +353,9 @@ impl Simulation {
         let light_gradient = self.config.light_gradient;
         let light_cycle = self.config.light_cycle;
         let nutrient_patches = self.config.nutrient_patches;
-        if let Some(cycle) = light_cycle {
+        if self.config.ruleset.uses_seasonal_ecology() {
+            self.apply_seasonal_light(Tick::ZERO);
+        } else if let Some(cycle) = light_cycle {
             self.world.fill_field(
                 FieldChannel::Light,
                 Fx::from_raw(cycle.level_raw_at(Tick::ZERO)),

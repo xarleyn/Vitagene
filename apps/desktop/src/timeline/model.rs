@@ -70,14 +70,16 @@ pub enum TimelineTab {
     Milestones,
     EventLog,
     Timeline,
+    Chronicle,
 }
 
 impl TimelineTab {
-    pub const ALL: [TimelineTab; 4] = [
+    pub const ALL: [TimelineTab; 5] = [
         TimelineTab::Analytics,
         TimelineTab::Milestones,
         TimelineTab::EventLog,
         TimelineTab::Timeline,
+        TimelineTab::Chronicle,
     ];
 
     pub const fn index(self) -> usize {
@@ -86,6 +88,7 @@ impl TimelineTab {
             TimelineTab::Milestones => 1,
             TimelineTab::EventLog => 2,
             TimelineTab::Timeline => 3,
+            TimelineTab::Chronicle => 4,
         }
     }
 
@@ -95,6 +98,7 @@ impl TimelineTab {
             TimelineTab::Milestones => "milestones",
             TimelineTab::EventLog => "event_log",
             TimelineTab::Timeline => "timeline",
+            TimelineTab::Chronicle => "chronicle",
         }
     }
 
@@ -104,6 +108,7 @@ impl TimelineTab {
             TimelineTab::Milestones => "timeline.tab.milestones",
             TimelineTab::EventLog => "timeline.tab.event_log",
             TimelineTab::Timeline => "timeline.tab.timeline",
+            TimelineTab::Chronicle => "timeline.tab.chronicle",
         }
     }
 

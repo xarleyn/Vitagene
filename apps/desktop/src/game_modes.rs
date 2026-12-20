@@ -119,7 +119,7 @@ impl GameMode {
                 ScenarioId::S3PeriodicStress
             }
             GameMode::Arena => ScenarioId::DarkStarvation,
-            GameMode::Ecosystem => ScenarioId::OpenLagoon,
+            GameMode::Ecosystem => ScenarioId::TidalArchipelago,
         }
     }
 
@@ -340,6 +340,7 @@ pub enum ScenarioId {
     S11GreenBeard,
     DesktopLiving,
     OpenLagoon,
+    TidalArchipelago,
     GuardedLagoon,
     FilterBay,
     FilterGarden,
@@ -348,7 +349,7 @@ pub enum ScenarioId {
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 22] = [
+    pub const ALL: [ScenarioId; 23] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -366,6 +367,7 @@ impl ScenarioId {
         ScenarioId::S11GreenBeard,
         ScenarioId::DesktopLiving,
         ScenarioId::OpenLagoon,
+        ScenarioId::TidalArchipelago,
         ScenarioId::GuardedLagoon,
         ScenarioId::FilterBay,
         ScenarioId::FilterGarden,
@@ -393,6 +395,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "s11_green_beard",
             ScenarioId::DesktopLiving => "desktop_living",
             ScenarioId::OpenLagoon => "open_lagoon",
+            ScenarioId::TidalArchipelago => "tidal_archipelago",
             ScenarioId::GuardedLagoon => "guarded_lagoon",
             ScenarioId::FilterBay => "filter_bay",
             ScenarioId::FilterGarden => "filter_garden",
@@ -421,6 +424,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "scenarios/s11_green_beard.json",
             ScenarioId::DesktopLiving => "scenarios/desktop_living.json",
             ScenarioId::OpenLagoon => "scenarios/open_lagoon.json",
+            ScenarioId::TidalArchipelago => "scenarios/tidal_archipelago.json",
             ScenarioId::GuardedLagoon => "scenarios/guarded_lagoon.json",
             ScenarioId::FilterBay => "scenarios/filter_bay.json",
             ScenarioId::FilterGarden => "scenarios/filter_garden.json",
@@ -452,6 +456,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "scenario.s11_green_beard.desc",
             ScenarioId::DesktopLiving => "scenario.desktop_living.desc",
             ScenarioId::OpenLagoon => "scenario.open_lagoon.desc",
+            ScenarioId::TidalArchipelago => "scenario.tidal_archipelago.desc",
             ScenarioId::GuardedLagoon => "scenario.guarded_lagoon.desc",
             ScenarioId::FilterBay => "scenario.filter_bay.desc",
             ScenarioId::FilterGarden => "scenario.filter_garden.desc",

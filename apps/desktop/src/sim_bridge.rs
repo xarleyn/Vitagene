@@ -67,7 +67,7 @@ use vitagene_protocol::{
 };
 use vitagene_scheduler::SimHost;
 use vitagene_scheduler::host::FramePublicationStats;
-pub(crate) use vitagene_scheduler::{GasFailure, GasRegion, GasReport};
+pub(crate) use vitagene_scheduler::{GasFailure, GasRegion, GasReport, host::LocalObservations};
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
 

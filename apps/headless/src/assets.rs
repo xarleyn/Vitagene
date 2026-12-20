@@ -213,6 +213,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
         source: include_str!("../../../scenarios/sunlit_refuge.json"),
     },
     EmbeddedAsset {
+        relative_path: "scenarios/tidal_archipelago.json",
+        source: include_str!("../../../scenarios/tidal_archipelago.json"),
+    },
+    EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",
         source: include_str!("../../../scenarios/breathing_lagoon.json"),
     },

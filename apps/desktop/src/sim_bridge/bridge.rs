@@ -319,8 +319,15 @@ impl SimBridge {
         lock(&self.shared).take_latest()
     }
 
+    #[cfg(test)]
     pub(crate) fn poll_frame_with_gas(&self) -> Option<(FrameDelivery, Option<Arc<GasReport>>)> {
         lock(&self.shared).take_latest_with_gas()
+    }
+
+    pub(crate) fn poll_frame_with_observations(
+        &self,
+    ) -> Option<(FrameDelivery, Option<Arc<LocalObservations>>)> {
+        lock(&self.shared).take_latest_with_observations()
     }
 
     /// Drains explicit bridge notices (gaps, stale/invalid frames, errors, resync).

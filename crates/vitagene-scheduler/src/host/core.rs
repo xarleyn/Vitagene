@@ -15,6 +15,7 @@ impl HostCore {
     ) -> Self {
         let mutation_event_cursor = sim.lineage().next_event_id().raw().saturating_sub(1);
         Self {
+            chronicle: crate::chronicle::Chronicle::new(&sim),
             gas_monitor: crate::GasMonitor::new(&sim),
             sim,
             shared,
@@ -144,6 +145,7 @@ impl HostCore {
     }
 
     pub(super) fn clear_session_state(&mut self) {
+        self.chronicle = crate::chronicle::Chronicle::new(&self.sim);
         self.subscription = None;
         self.trace_subscriptions.clear();
         self.breakpoints.clear();
@@ -328,7 +330,13 @@ impl HostCore {
         if frame.validate().is_ok() {
             self.shared.publish_frame(
                 frame,
-                self.gas_monitor.as_ref().map(|m| m.report(&self.sim)),
+                Arc::new(LocalObservations {
+                    tick: self.tick_u64(),
+                    gas: self.gas_monitor.as_ref().map(|m| m.report(&self.sim)),
+                    chronicle: self.chronicle.report(),
+                    seasonal_phase: self.sim.seasonal_phase(),
+                    seasonal_toxin_raw: self.sim.gas_activity().seasonal_toxin_raw,
+                }),
             );
         } else {
             self.shared.record_frame_failure();
@@ -442,6 +450,7 @@ impl HostCore {
     /// enabled breakpoints at the tick boundary (emitting `BreakpointHit`).
     /// Returns true when at least one breakpoint matched in this tick.
     pub(super) fn commit_completed_tick(&mut self) -> bool {
+        self.chronicle.observe(&self.sim);
         if let Some(monitor) = &mut self.gas_monitor {
             monitor.observe(&self.sim);
         }

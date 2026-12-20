@@ -958,6 +958,8 @@ pub enum Ruleset {
     EcologyV4 = vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET,
     /// Local, oxygen-limited photooxidation in water on top of v4 (ADR-0037).
     EcologyV5 = vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET,
+    /// Seasonal light, local contamination and division arbitration (ADR-0038).
+    EcologyV6 = vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET,
 }
 
 /// At full light a water site can oxidize this fraction (1 / divisor)
@@ -1112,6 +1114,7 @@ impl Ruleset {
             3 => Some(Self::EcologyV3),
             vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET => Some(Self::EcologyV4),
             vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET => Some(Self::EcologyV5),
+            vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET => Some(Self::EcologyV6),
             _ => None,
         }
     }
@@ -1125,19 +1128,25 @@ impl Ruleset {
     }
 
     pub const fn uses_gas_cycle(self) -> bool {
-        matches!(self, Self::EcologyV4 | Self::EcologyV5)
+        matches!(self, Self::EcologyV4) || self.uses_photooxidation()
     }
 
     pub const fn uses_photooxidation(self) -> bool {
-        matches!(self, Self::EcologyV5)
+        matches!(self, Self::EcologyV5) || self.uses_seasonal_ecology()
+    }
+
+    pub const fn uses_seasonal_ecology(self) -> bool {
+        matches!(self, Self::EcologyV6)
     }
 
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
         let wear = match self {
             Self::Legacy => 0,
-            Self::Ecology | Self::EcologyV3 | Self::EcologyV4 | Self::EcologyV5 => {
-                age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS
-            }
+            Self::Ecology
+            | Self::EcologyV3
+            | Self::EcologyV4
+            | Self::EcologyV5
+            | Self::EcologyV6 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
     }
@@ -1486,7 +1495,7 @@ impl SimConfig {
             || self.abiotic.carbon_dioxide_patches.is_some()
         {
             return Err(SimConfigError::InvalidAbioticConfig(
-                "gas patches require ruleset 4 or 5",
+                "gas patches require ruleset 4, 5 or 6",
             ));
         }
         self.differentiation.validate()?;

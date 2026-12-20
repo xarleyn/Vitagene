@@ -17,6 +17,7 @@ use crate::timeline::{
 };
 
 mod actions;
+mod chronicle;
 mod panel;
 mod render_helpers;
 mod sections;

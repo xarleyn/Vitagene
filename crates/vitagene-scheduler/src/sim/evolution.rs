@@ -1,4 +1,5 @@
 use super::*;
+use vitagene_core::mix64;
 
 impl Simulation {
     pub(super) fn evolution_phase(&mut self) -> Result<(), SimError> {
@@ -29,6 +30,15 @@ impl Simulation {
             self.counters.division_rejections += to_divide.len() as u64;
             self.clear_division_requests();
             return Ok(());
+        }
+        // ADR-0039: draw only when ready parents outnumber the open slots.
+        // mix64 is bijective, so tickets cannot tie for distinct parents.
+        // Keep the entire queue: a failed placement leaves the slot open.
+        if self.config.ruleset.uses_seasonal_ecology()
+            && to_divide.len() > self.config.max_cells as usize - self.cells.len()
+        {
+            let round = mix64(self.config.seed ^ mix64(self.tick.get()));
+            to_divide.sort_unstable_by_key(|id| mix64(round ^ id.raw()));
         }
         // Radius upper bound for spatial broadphase queries during this phase;
         // daughters never exceed their parent's radius, so the start-of-phase

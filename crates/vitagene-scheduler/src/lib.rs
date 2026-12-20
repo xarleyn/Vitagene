@@ -36,6 +36,10 @@
 mod actions;
 mod audit;
 mod capture;
+mod chronicle;
+pub use chronicle::{
+    Chronicle as EvolutionMonitor, EvolutionChronicle, MutationFamily, ProgramChange,
+};
 mod config;
 #[cfg(test)]
 #[path = "../tests/unit/ecology_tests.rs"]
@@ -197,8 +201,8 @@ pub use runtime::ExecutionRuntime;
 #[cfg(feature = "phase-timings")]
 pub use sim::StepStage;
 pub use sim::{
-    FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_field_inputs, cell_mass,
-    cell_radius, founder_positions,
+    FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, SeasonalPhase, Simulation, build_field_inputs,
+    cell_mass, cell_radius, founder_positions,
 };
 
 /// Compatibility wrapper for bare-world sampling, without kin or bond inputs.

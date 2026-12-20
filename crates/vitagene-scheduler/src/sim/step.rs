@@ -99,7 +99,9 @@ impl Simulation {
         observer: &mut impl FnMut(StepStage),
     ) -> Result<(), SimError> {
         self.tick = next;
-        if let Some(cycle) = self.config.light_cycle {
+        if self.config.ruleset.uses_seasonal_ecology() {
+            self.apply_seasonal_light(next);
+        } else if let Some(cycle) = self.config.light_cycle {
             self.world
                 .fill_field(FieldChannel::Light, Fx::from_raw(cycle.level_raw_at(next)));
         }

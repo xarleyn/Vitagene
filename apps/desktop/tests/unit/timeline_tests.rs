@@ -1304,6 +1304,74 @@ fn pump(
 }
 
 #[test]
+fn chronicle_receives_real_mutations_on_step_and_opens_in_both_languages() {
+    use crate::sim_bridge::SchedulerBackend;
+    use vitagene_scheduler::{G0_PHOTOTROPH_ASM, SimConfig, SimHost, Simulation};
+    let mut config = SimConfig {
+        initial_cells: 1,
+        max_cells: 16,
+        ..SimConfig::default()
+    };
+    config.offspring.mutation_enabled = true;
+    config.offspring.mutation_rate_ppm = 1_000_000;
+    let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    let backend = SchedulerBackend::from_host(SimHost::spawn(sim).unwrap());
+    let (mut app, mut window) =
+        open_desktop(SimBridge::spawn(Box::new(backend), BridgeConfig::default()));
+    pump(
+        &mut window,
+        "first frame",
+        Box::new(|v| v.frames.observations.is_some()),
+    );
+    window.update(|view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        view.on_root_key_down(
+            &key_event(
+                "t",
+                Modifiers {
+                    control: true,
+                    shift: true,
+                    ..Modifiers::none()
+                },
+            ),
+            window,
+            cx,
+        );
+        view.timeline_handle_key(&key_event("5", Modifiers::none()), cx);
+        assert_eq!(view.timeline.tab, TimelineTab::Chronicle);
+        view.bridge.step(150).unwrap();
+    });
+    pump(
+        &mut window,
+        "mutation stories",
+        Box::new(|v| {
+            v.frames
+                .observations
+                .as_ref()
+                .is_some_and(|r| r.tick == 150)
+        }),
+    );
+    for lang in Language::ALL {
+        window.update(|view, _, cx| {
+            let r = view.frames.observations.as_ref().unwrap();
+            assert_eq!(r.tick, view.frames.current_frame.as_ref().unwrap().tick);
+            assert!(r.gas.is_none() && r.seasonal_phase.is_none());
+            assert!(
+                r.chronicle
+                    .stories
+                    .iter()
+                    .any(|f| f.parent == 1 && f.birth_tick <= r.tick)
+            );
+            view.ui.language = lang;
+            cx.notify();
+        });
+        window.draw();
+    }
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
 fn timeline_shortcut_palette_render_and_demo_unavailable_states() {
     let (mut app, mut window) = open_desktop(SimBridge::spawn_demo(4));
     window.update(|view, window, cx| {

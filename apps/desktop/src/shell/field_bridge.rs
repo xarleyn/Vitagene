@@ -79,13 +79,18 @@ impl DesktopRuntime {
         }
 
         let was_running = self.bridge.status().state == SimState::Running;
-        let delivered_frame = if let Some((delivery, gas)) = self.bridge.poll_frame_with_gas() {
-            self.accept_delivery(delivery, was_running, now);
-            self.frames.gas_report = gas;
-            true
-        } else {
-            false
-        };
+        let delivered_frame =
+            if let Some((delivery, observations)) = self.bridge.poll_frame_with_observations() {
+                self.accept_delivery(delivery, was_running, now);
+                self.frames.gas_report = observations.as_ref().and_then(|r| r.gas.clone());
+                self.frames.seasonal_phase = observations.as_ref().and_then(|r| r.seasonal_phase);
+                self.frames.seasonal_toxin_raw =
+                    observations.as_ref().map_or(0, |r| r.seasonal_toxin_raw);
+                self.frames.observations = observations;
+                true
+            } else {
+                false
+            };
         self.drain_vfx_events(now);
         self.drain_query_results(now);
         self.checkpoints_drive(now);

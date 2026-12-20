@@ -237,10 +237,20 @@ pub struct FramePublicationStats {
     pub failed: u64,
 }
 
+/// Local read-only observations published atomically with a full frame.
+#[derive(Debug, Default)]
+pub struct LocalObservations {
+    pub tick: u64,
+    pub gas: Option<Arc<crate::GasReport>>,
+    pub chronicle: crate::EvolutionChronicle,
+    pub seasonal_phase: Option<crate::SeasonalPhase>,
+    pub seasonal_toxin_raw: i64,
+}
+
 #[derive(Default)]
 struct FrameSlot {
     latest: Option<SimFrameV1>,
-    gas: Option<Arc<crate::GasReport>>,
+    observations: Option<Arc<LocalObservations>>,
     stats: FramePublicationStats,
 }
 
@@ -262,16 +272,16 @@ impl HostShared {
         }
     }
 
-    fn publish_frame(&self, frame: SimFrameV1, gas: Option<Arc<crate::GasReport>>) {
+    fn publish_frame(&self, frame: SimFrameV1, observations: Arc<LocalObservations>) {
         let mut slot = lock(&self.frames);
-        let previous_gas = std::mem::replace(&mut slot.gas, gas);
+        let previous_observations = slot.observations.replace(observations);
         let previous = slot.latest.replace(frame);
         if previous.is_some() {
             slot.stats.overwritten = slot.stats.overwritten.saturating_add(1);
         }
         // Release the slot before deallocating the replaced frame.
         drop(slot);
-        drop(previous_gas);
+        drop(previous_observations);
     }
 
     fn record_frame_failure(&self) {
@@ -291,8 +301,19 @@ impl HostShared {
         FramePublicationStats,
         Option<Arc<crate::GasReport>>,
     ) {
+        let (frame, stats, reports) = self.take_frame_with_observations();
+        (frame, stats, reports.and_then(|r| r.gas.clone()))
+    }
+
+    fn take_frame_with_observations(
+        &self,
+    ) -> (
+        Option<SimFrameV1>,
+        FramePublicationStats,
+        Option<Arc<LocalObservations>>,
+    ) {
         let mut slot = lock(&self.frames);
-        (slot.latest.take(), slot.stats, slot.gas.take())
+        (slot.latest.take(), slot.stats, slot.observations.take())
     }
 
     fn push_event(&self, event: SimEventV1) {
@@ -688,6 +709,17 @@ impl SimHost {
         self.shared.take_frame_with_gas()
     }
 
+    /// Drain the latest frame and its matching local observations together.
+    pub fn take_latest_frame_with_observations(
+        &self,
+    ) -> (
+        Option<SimFrameV1>,
+        FramePublicationStats,
+        Option<Arc<LocalObservations>>,
+    ) {
+        self.shared.take_frame_with_observations()
+    }
+
     /// Drains buffered observational events (`StateChanged`, `SimulationError`,
     /// `BreakpointHit`, `TraceDropped`, `CellBorn`/`CellDied`, `Mutation`, and
     /// the ephemeral VFX events `0x200C..=0x2012`).
@@ -818,6 +850,7 @@ struct BreakpointEntry {
 
 struct HostCore {
     sim: Simulation,
+    chronicle: crate::chronicle::Chronicle,
     gas_monitor: Option<crate::GasMonitor>,
     shared: Arc<HostShared>,
     identity: Arc<Mutex<HostIdentity>>,

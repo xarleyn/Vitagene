@@ -174,8 +174,8 @@ pub struct SimCounters {
     pub transmission_maintenance_energy_spent_raw: i64,
     /// Raw energy spent on plasticity updates (recorded as heat).
     pub transmission_plasticity_energy_spent_raw: i64,
-    /// Raw detritus `D` converted to field `Nutrients` `N` by abiotic
-    /// decomposition (raw Q16.16 q, VIT-113).
+    /// Detritus processed by abiotic decomposition, including the fraction
+    /// retained as toxin under ruleset 6 (raw Q16.16 q, VIT-113/232).
     pub decomposition_processed_raw: i64,
     /// Total thermal damage applied to cells by local Temperature exposure
     /// (Q16.16 damage units, VIT-113).

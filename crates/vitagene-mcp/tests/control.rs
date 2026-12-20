@@ -14,13 +14,20 @@ const G10_ASM: &str = include_str!("../../../genomes/reference/g10_stalker.asm")
 static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn unique_dir() -> PathBuf {
-    let seq = TEST_SEQ.fetch_add(1, Ordering::AcqRel);
-    let dir = std::env::temp_dir().join(format!(
-        "vitagene-mcp-control-test-{}-{seq}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    // Windows can reuse a previous test PID while its grant catalog remains.
+    // Claim a fresh directory atomically, never reopen another run's world.
+    loop {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "vitagene-mcp-control-test-{}-{seq}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("cannot create test directory {}: {error}", dir.display()),
+        }
+    }
 }
 
 fn control_adapter() -> Adapter {
@@ -190,7 +197,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         .unwrap();
     assert_eq!(
         tool.input_schema["properties"]["ruleset_version"]["enum"],
-        json!([1, 2, 3, 4, 5])
+        json!([1, 2, 3, 4, 5, 6])
     );
     let reset = |version| {
         call_ok(
@@ -205,6 +212,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         Ruleset::EcologyV3,
         Ruleset::EcologyV4,
         Ruleset::EcologyV5,
+        Ruleset::EcologyV6,
     ] {
         let next = reset(ruleset as u32);
         let mut expected = SimConfig {
@@ -225,7 +233,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
     let rejected = call_err(
         &adapter,
         "reset_world",
-        json!({"genome_asm": G0_ASM, "ruleset_version": 6}),
+        json!({"genome_asm": G0_ASM, "ruleset_version": 7}),
     );
     assert_eq!(rejected["error"]["code"], "InvalidArgument");
     let current_hash = &current["data"]["world"]["state_hash"];
@@ -233,7 +241,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         &assert_committed_hash(&adapter, &current["snapshot"]),
         current_hash
     );
-    assert_eq!(&reset(5)["data"]["world"]["state_hash"], current_hash);
+    assert_eq!(&reset(6)["data"]["world"]["state_hash"], current_hash);
 }
 
 #[test]

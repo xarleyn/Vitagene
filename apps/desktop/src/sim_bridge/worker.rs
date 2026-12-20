@@ -16,7 +16,7 @@ pub(super) fn process_outputs(
             SourceOutput::Frame(frame) => {
                 accept_frame(shared, frame, None, &mut resync_reason);
             }
-            SourceOutput::FrameWithGas(frame, report) => {
+            SourceOutput::FrameWithObservations(frame, report) => {
                 accept_frame(shared, frame, Some(report), &mut resync_reason);
             }
             SourceOutput::Control(control) => lock(shared).apply_control(control),
@@ -31,10 +31,10 @@ pub(super) fn process_outputs(
 fn accept_frame(
     shared: &Mutex<BridgeShared>,
     frame: SimFrameV1,
-    gas: Option<Arc<GasReport>>,
+    observations: Option<Arc<LocalObservations>>,
     resync_reason: &mut Option<String>,
 ) {
-    let result = lock(shared).accept_frame_with_gas(frame, gas);
+    let result = lock(shared).accept_frame_with_observations(frame, observations);
     if let Err(rejection) = result
         && resync_reason.is_none()
     {

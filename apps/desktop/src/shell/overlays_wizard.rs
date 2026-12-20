@@ -169,6 +169,9 @@ impl DesktopRuntime {
                         };
                         let title = match scenario {
                             ScenarioId::OpenLagoon => tr(lang, "scenario.open_lagoon.title"),
+                            ScenarioId::TidalArchipelago => {
+                                tr(lang, "scenario.tidal_archipelago.title")
+                            }
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
@@ -198,6 +201,7 @@ impl DesktopRuntime {
                             ScenarioId::S11GreenBeard => "wizard-scenario-s11",
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
+                            ScenarioId::TidalArchipelago => "wizard-scenario-tidal-archipelago",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
                             ScenarioId::FilterBay => "wizard-scenario-filter-bay",
                             ScenarioId::FilterGarden => "wizard-scenario-filter-garden",

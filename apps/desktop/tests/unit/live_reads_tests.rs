@@ -99,14 +99,30 @@ fn real_desktop_fields_and_effects_follow_the_same_rectangular_configuration() {
 
 #[test]
 fn lagoon_512_loads_light_and_nutrients_from_the_real_host() {
-    let launch = crate::scenario_launch::PreparedScenarioLaunch::startup().unwrap();
+    let launch = crate::scenario_launch::PreparedScenarioLaunch::from_startup_options(
+        crate::scenario_launch::StartupOptions::from_args(["--open-lagoon"]),
+    )
+    .unwrap();
     let lagoon = launch.build_simulation().unwrap();
     assert_eq!(lagoon.cells().len(), 128);
     assert_eq!(lagoon.genomes().len(), 14);
     assert_desktop_fields(lagoon, 512, 512);
 }
 
+#[test]
+fn default_world_has_768_units_across_96_field_sites() {
+    let launch = crate::scenario_launch::PreparedScenarioLaunch::from_startup_options(
+        crate::scenario_launch::StartupOptions::default(),
+    )
+    .unwrap();
+    let sim = launch.build_simulation().unwrap();
+    assert_eq!(sim.config().world.world_size().x.raw(), 768 * 65536);
+    assert_eq!(sim.config().world.world_size().y.raw(), 768 * 65536);
+    assert_desktop_fields(sim, 96, 96);
+}
+
 fn assert_desktop_fields(sim: Simulation, width: u16, height: u16) {
+    let world_size = sim.config().world.world_size();
     let host = SimHost::spawn(sim).unwrap();
     let bridge = SimBridge::spawn(
         Box::new(SchedulerBackend::from_host(host)),
@@ -132,7 +148,10 @@ fn assert_desktop_fields(sim: Simulation, width: u16, height: u16) {
                 );
                 return false;
             }
-            let size = (f32::from(width), f32::from(height));
+            let size = (
+                world_size.x.raw() as f32 / 65536.0,
+                world_size.y.raw() as f32 / 65536.0,
+            );
             for (id, layer) in layers.iter().enumerate() {
                 assert_eq!(layer.field_id, id as u16);
                 assert_eq!((layer.width, layer.height), (width, height));

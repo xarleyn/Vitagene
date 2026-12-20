@@ -4,6 +4,26 @@ use crate::*;
 
 // Protocol field IDs, shared with the layer picker.
 const GAS_FIELDS: [(&str, usize); 2] = [("O₂", 4), ("CO₂", 5)];
+const SEASON_FIELDS: [u16; 2] = [FIELD_LAYER_CHANNELS[0].0, field_layers::TOXIN_LAYER_ID];
+
+fn season_label(lang: Language, phase: vitagene_scheduler::SeasonalPhase) -> String {
+    let key = match phase.index {
+        0 => "season.growth",
+        1 => "season.abundance",
+        2 => "season.turbidity",
+        3 => "season.lull",
+        _ => return String::new(),
+    };
+    tr_fmt(
+        lang,
+        "season.progress",
+        &[
+            &tr(lang, key),
+            &phase.tick_in_season.saturating_add(1).to_string(),
+            &phase.season_ticks.to_string(),
+        ],
+    )
+}
 
 #[cfg(test)]
 #[path = "../../tests/unit/gas_inspector_tests.rs"]
@@ -125,6 +145,42 @@ impl DesktopRuntime {
                     .text_color(rgb(CYAN))
                     .child(tr(lang, "gas.title")),
             );
+        if let Some(phase) = self.frames.seasonal_phase {
+            body = body.child(
+                div()
+                    .debug_selector(|| "season-label".into())
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(if phase.toxin_center.is_some() {
+                        AMBER
+                    } else {
+                        TEAL
+                    }))
+                    .child(season_label(lang, phase)),
+            );
+            if phase.toxin_center.is_some() {
+                body = body.child(Self::metric_row(
+                    tr(lang, "season.plume"),
+                    quantity(self.frames.seasonal_toxin_raw, false),
+                ));
+            }
+            body = body.child(
+                Self::compact_button(
+                    "season-layers",
+                    tr(lang, "season.layers"),
+                    self.field_layers.selected == SEASON_FIELDS,
+                    TEAL,
+                    cx,
+                    |this, _, cx| {
+                        this.clear_field_layers(cx);
+                        for id in SEASON_FIELDS {
+                            this.toggle_field_layer(id, cx);
+                        }
+                    },
+                )
+                .debug_selector(|| "season-layers".into())
+                .min_h(hit),
+            );
+        }
         let selected = hud.selected.as_ref().filter(|view| view.current_present);
         let focus = if let Some(view) = selected {
             let id = view.cell.cell_id.to_string();

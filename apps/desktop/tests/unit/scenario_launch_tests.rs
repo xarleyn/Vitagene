@@ -84,7 +84,9 @@ fn guarded_lagoon_starts_from_the_wizard_recipe_and_restores_mid_escape() {
         GameMode::Ecosystem,
     )
     .unwrap();
-    let ordinary = PreparedScenarioLaunch::from_startup_options(Default::default()).unwrap();
+    let ordinary =
+        PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args(["--open-lagoon"]))
+            .unwrap();
     assert_eq!(ordinary.config, launch.config);
     assert_eq!(ordinary.founders.positions, launch.founders.positions);
     assert_eq!(wizard.config, launch.config);
@@ -368,13 +370,52 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
 }
 
 #[test]
+fn default_archipelago_matches_wizard_and_explicit_startup() {
+    use crate::scenario_launch::StartupOptions;
+    let standard = PreparedScenarioLaunch::from_startup_options(StartupOptions::default()).unwrap();
+    let flags = StartupOptions::from_args(["--tidal-archipelago", "--start-paused"]);
+    assert!(flags.start_paused);
+    let explicit = PreparedScenarioLaunch::from_startup_options(flags).unwrap();
+    let catalog = ScenarioCatalog::load_from_env();
+    let recommended = GameMode::Ecosystem.recommended_scenario();
+    assert_eq!(recommended, ScenarioId::TidalArchipelago);
+    let entry = catalog.entry(recommended).unwrap();
+    let wizard = PreparedScenarioLaunch::from_catalog_entry(
+        catalog.resolver(),
+        entry,
+        entry.draft.as_ref().unwrap(),
+        GameMode::Ecosystem,
+    )
+    .unwrap();
+    let sim = standard.build_simulation().unwrap();
+    assert!(sim.config().ruleset.uses_seasonal_ecology());
+    assert_eq!(sim.config().seed, 43);
+    assert_eq!(sim.cells().len(), 128);
+    assert_eq!(sim.genomes().len(), 7);
+    assert_eq!(sim.config().max_cells, 16_384);
+    for launch in [explicit, wizard] {
+        assert_eq!(launch.scenario_id, recommended);
+        assert_eq!(launch.config, standard.config);
+        assert_eq!(
+            launch.build_simulation().unwrap().state_hash(),
+            sim.state_hash()
+        );
+    }
+}
+
+#[test]
 fn breathing_lagoon_wizard_and_explicit_startup_share_a_genesis() {
     use crate::scenario_launch::StartupOptions;
     let ordinary = StartupOptions::from_args(["--unknown"]);
     assert_eq!(ordinary, StartupOptions::default());
     let standard = PreparedScenarioLaunch::from_startup_options(ordinary).unwrap();
-    assert_eq!(standard.scenario_id, ScenarioId::OpenLagoon);
-    assert!(!standard.config.ruleset.uses_gas_cycle());
+    assert_eq!(standard.scenario_id, ScenarioId::TidalArchipelago);
+    assert!(standard.config.ruleset.uses_seasonal_ecology());
+    let legacy =
+        PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args(["--open-lagoon"]))
+            .unwrap();
+    assert_eq!(legacy.scenario_id, ScenarioId::OpenLagoon);
+    assert!(!legacy.config.ruleset.uses_gas_cycle());
     let options = StartupOptions::from_args(["--start-paused", "--breathing-lagoon"]);
     assert!(options.start_paused);
     assert!(!StartupOptions::from_args(["--breathing-lagoon"]).start_paused);

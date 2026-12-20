@@ -2089,7 +2089,10 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
         revision: frame.revision,
         snapshot_token: None,
     };
-    let last_chunk = DESKTOP_LIVING_WORLD_CELLS.div_ceil(64).saturating_sub(1) as i32;
+    let config = bridge.world_configuration(&frame).expect("current world");
+    let grid = field_layers::FieldGrid::from_geometry(&config.geometry);
+    assert_eq!((grid.width, grid.height), (96, 96));
+    let range = grid.tile_range(0, 0).unwrap();
     let req_light = bridge
         .v2_query_field(
             snapshot.clone(),
@@ -2097,8 +2100,8 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
             0,
             0,
             0,
-            last_chunk,
-            last_chunk,
+            range.max_chunk_x,
+            range.max_chunk_y,
             FIELD_QUERY_PAGE_LIMIT,
             None,
         )
@@ -2110,8 +2113,8 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
             0,
             0,
             0,
-            last_chunk,
-            last_chunk,
+            range.max_chunk_x,
+            range.max_chunk_y,
             FIELD_QUERY_PAGE_LIMIT,
             None,
         )
@@ -2139,7 +2142,7 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
             other => panic!("unexpected GetField reply: {other:?}"),
         };
         assert_eq!(result.field_id, field_id);
-        assert_eq!(result.tiles.len(), 16, "256x256 world = 4x4 64px tiles");
+        assert_eq!(result.tiles.len(), 4, "96x96 field in four clipped tiles");
         assert!(!result.catalog.is_empty(), "field catalog attached");
         assert!(
             result
@@ -2148,11 +2151,13 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
                 .any(|entry| entry.field_id == field_id),
             "catalog contains requested layer"
         );
-        let layer = render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS)
+        let layer = grid
+            .render_layer(&result)
             .expect("tiles convert to render layer");
-        assert_eq!(layer.width, 256);
-        assert_eq!(layer.height, 256);
-        assert_eq!(layer.values.len(), 256 * 256);
+        assert_eq!(layer.width, 96);
+        assert_eq!(layer.height, 96);
+        assert_eq!(layer.bounds, WorldRect::new(0.0, 0.0, 768.0, 768.0));
+        assert_eq!(layer.values.len(), 96 * 96);
         assert_eq!(layer.field_id, field_id);
         assert_eq!(layer.tick, frame.tick);
         let plan = build_field_overlays_from_render_layers(&[layer], frame.tick, 2);
@@ -2163,7 +2168,7 @@ fn field_layer_real_bridge_getfield_returns_live_light_and_nutrients() {
         assert_eq!(plan.active[0].legend.field_id, field_id);
         assert_eq!(
             plan.active[0].rgba.len(),
-            256 * 256 * 4,
+            96 * 96 * 4,
             "CPU RGBA8 heatmap generated"
         );
     }

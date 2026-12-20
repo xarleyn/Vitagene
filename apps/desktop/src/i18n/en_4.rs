@@ -290,6 +290,80 @@ pub(super) const EN_4: &[(&str, &str)] = &[
     ("timeline.tab.milestones", "MILESTONES"),
     ("timeline.tab.event_log", "EVENT LOG"),
     ("timeline.tab.timeline", "TIMELINE"),
+    ("timeline.tab.chronicle", "CHRONICLE"),
+    ("chronicle.title", "Evolution chronicle"),
+    (
+        "chronicle.digest",
+        "The parent had no DIGEST instruction. This family's founder acquired it.",
+    ),
+    (
+        "chronicle.bites",
+        "First observed bite transferring matter on tick {}. Cell #{} bit #{}. Total successful bites in this family — {}. Received {} q.",
+    ),
+    (
+        "chronicle.parent_bite",
+        "The founding cell bit its own parent.",
+    ),
+    (
+        "chronicle.no_bites",
+        "No matter transfers through DIGEST observed in this family yet.",
+    ),
+    (
+        "chronicle.bite_baseline",
+        "Bite transfers observed after tick {}. No earlier bite history available.",
+    ),
+    ("chronicle.offline", "This frame has no family data."),
+    (
+        "chronicle.scope",
+        "Tick {} · {} families shown · {} active · {} archived",
+    ),
+    (
+        "chronicle.method",
+        "Highlights include the largest families and recent events. Each family includes its founder and all descendants, even after further mutations. Families may overlap.",
+    ),
+    (
+        "chronicle.empty",
+        "No births with a changed program recorded since observation began.",
+    ),
+    (
+        "chronicle.since",
+        "Events restored after tick {}. Career records lost before loading — {}. Earlier families may be missing.",
+    ),
+    (
+        "chronicle.limits",
+        "Family starts skipped due to limits or incomplete ancestry — {}. Stories evicted from the archive — {}.",
+    ),
+    (
+        "chronicle.birth",
+        "Cell #{} · born on tick {} · parent #{} · genome {} → {}",
+    ),
+    ("chronicle.live", "{} of {} alive · {}%"),
+    ("chronicle.extinct", "Family died out on tick {}"),
+    (
+        "chronicle.spread",
+        "{} descendants born · peak of {} alive on tick {}",
+    ),
+    (
+        "chronicle.majority",
+        "First exceeded half the population on tick {}",
+    ),
+    ("chronicle.observed", "Observations"),
+    ("chronicle.program", "Program change"),
+    (
+        "chronicle.note",
+        "Code conditions describe when an instruction is available. They do not prove execution or explain the success of the family.",
+    ),
+    ("chronicle.moved", "Moved instruction {}"),
+    (
+        "chronicle.copy",
+        "Genome copying moved between genes. Division itself requires a separate DIVIDE instruction.",
+    ),
+    ("chronicle.before", "Before"),
+    ("chronicle.after", "After"),
+    ("chronicle.added", "Added"),
+    ("chronicle.removed", "Removed"),
+    ("chronicle.sample", "First differing line"),
+    ("chronicle.unavailable", "Program comparison unavailable."),
     ("timeline.focus.tabs", "TABS"),
     ("timeline.focus.metrics", "METRICS"),
     ("timeline.focus.milestones", "MILESTONES"),
@@ -298,7 +372,7 @@ pub(super) const EN_4: &[(&str, &str)] = &[
     ("timeline.focus.fork_name", "FORK NAME"),
     (
         "timeline.hint",
-        "Tab focus · ←/→ switch tab/filter · 1-4 tabs · R raw/displayed · F5 refresh · Esc close",
+        "Tab focus · ←/→ switch tab/filter · 1–5 tabs · R raw/displayed · F5 refresh · Esc close",
     ),
     ("timeline.refresh", "REFRESH"),
     ("timeline.loading", "Loading query…"),

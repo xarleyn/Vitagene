@@ -33,7 +33,11 @@ impl StartupOptions {
         let mut options = Self::default();
         for arg in args {
             let arg = arg.as_ref();
-            if arg == "--breathing-lagoon" {
+            if arg == "--tidal-archipelago" {
+                options.preset = Some(ScenarioId::TidalArchipelago);
+            } else if arg == "--open-lagoon" {
+                options.preset = Some(ScenarioId::OpenLagoon);
+            } else if arg == "--breathing-lagoon" {
                 options.preset = Some(ScenarioId::BreathingLagoon);
             } else if arg == "--guarded-lagoon" {
                 options.preset = Some(ScenarioId::GuardedLagoon);
@@ -74,7 +78,9 @@ impl PreparedScenarioLaunch {
     }
 
     pub(crate) fn from_startup_options(options: StartupOptions) -> Result<Self, String> {
-        let preset = options.preset.unwrap_or(ScenarioId::OpenLagoon);
+        let preset = options
+            .preset
+            .unwrap_or(GameMode::Ecosystem.recommended_scenario());
         let recipe = crate::assets::EMBEDDED_SCENARIOS
             .iter()
             .find(|asset| asset.relative_path == preset.asset_path())
