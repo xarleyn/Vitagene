@@ -112,8 +112,13 @@ impl Simulation {
         &mut self,
         cell_cfg: &CellConfig,
         deaths: &mut super::lifecycle::DeathBatch,
+        temperature: Option<i32>,
     ) -> Result<(), SimError> {
         let config = self.config.abiotic.temperature;
+        let uniform_dose = temperature.map(|t| config.thermal_damage_raw_per_tick(t));
+        if uniform_dose == Some(0) || config.thermal_damage_per_span_raw == 0 {
+            return Ok(());
+        }
         let ids: Vec<CellId> = self.cells.ids().collect();
         for id in ids {
             let Some(position) = self
@@ -124,11 +129,10 @@ impl Simulation {
             else {
                 continue;
             };
-            let local_raw = self
-                .world
-                .sample_field(FieldChannel::Temperature, position)
-                .raw();
-            let dose = config.thermal_damage_raw_per_tick(local_raw);
+            let dose = uniform_dose.unwrap_or_else(|| {
+                let local = self.world.sample_field(FieldChannel::Temperature, position);
+                config.thermal_damage_raw_per_tick(local.raw())
+            });
             if dose <= 0 {
                 continue;
             }

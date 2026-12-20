@@ -30,6 +30,26 @@ impl ActivePigments {
         cool_q16: 0,
         dark_q16: 0,
     };
+
+    pub(super) fn resolve(
+        cache: &mut crate::phenotype::PhenotypeCache,
+        genomes: &vitagene_genome::GenomeStore,
+        genome: GenomeId,
+        maintained: bool,
+    ) -> Result<ActivePigments, SimError> {
+        if !maintained {
+            return Ok(ActivePigments::ZERO);
+        }
+        let entry = cache
+            .resolve(genomes, genome)
+            .ok_or(SimError::MissingGenome(genome))?;
+        let phenotype = entry.phenotype.clamped();
+        Ok(ActivePigments {
+            warm_q16: q0_16_to_q16(phenotype.pigment_warm),
+            cool_q16: q0_16_to_q16(phenotype.pigment_cool),
+            dark_q16: q0_16_to_q16(phenotype.pigment_dark),
+        })
+    }
 }
 
 impl Simulation {
@@ -40,18 +60,12 @@ impl Simulation {
         genome: GenomeId,
         maintained: bool,
     ) -> Result<ActivePigments, SimError> {
-        if !maintained {
-            return Ok(ActivePigments::ZERO);
-        }
-        let entry = self
-            .cached_phenotype(genome)
-            .ok_or(SimError::MissingGenome(genome))?;
-        let phenotype = entry.phenotype.clamped();
-        Ok(ActivePigments {
-            warm_q16: q0_16_to_q16(phenotype.pigment_warm),
-            cool_q16: q0_16_to_q16(phenotype.pigment_cool),
-            dark_q16: q0_16_to_q16(phenotype.pigment_dark),
-        })
+        ActivePigments::resolve(
+            &mut self.lock_phenotype_cache(),
+            &self.genomes,
+            genome,
+            maintained,
+        )
     }
 
     /// Active pigments for a live cell id, or zeros when the cell is absent,
@@ -74,11 +88,12 @@ impl Simulation {
     pub(super) fn phenotype_maintenance_phase(&mut self) -> Result<(), SimError> {
         let phenotype = self.config.phenotype;
         let detritus_capacity = self.config.metabolism.max_detritus_raw;
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some(cell) = self.cells.get(id) else {
-                continue;
-            };
+        let cache = self
+            .phenotype_cache
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        for cell in self.cells.iter_mut() {
+            let id = cell.id;
             if !cell.is_alive() {
                 continue;
             }
@@ -87,8 +102,8 @@ impl Simulation {
             let integrity = cell.envelope_integrity_q16.clamp(0, Q16_ONE_RAW);
             let genome = cell.genome;
             let position = cell.position;
-            let loci = self
-                .cached_phenotype(genome)
+            let loci = cache
+                .resolve(&self.genomes, genome)
                 .ok_or(SimError::MissingGenome(genome))?
                 .phenotype
                 .clamped();
@@ -104,11 +119,8 @@ impl Simulation {
                 let paid_env_raw = i64::try_from(envelope_cost).unwrap_or(0);
                 let paid_pig_raw = i64::try_from(pigment_cost).unwrap_or(0);
                 let paid_i32 = paid_raw as i32;
-                {
-                    let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
-                    cell.energy_raw = cell.energy_raw.saturating_sub(paid_i32);
-                    cell.phenotype_maintained = true;
-                }
+                cell.energy_raw = cell.energy_raw.saturating_sub(paid_i32);
+                cell.phenotype_maintained = true;
                 if paid_raw > 0 {
                     self.careers
                         .phenotype_maintenance(id, paid_env_raw, paid_raw);
@@ -143,13 +155,10 @@ impl Simulation {
                 let i32_room = (i64::from(i32::MAX) - current_d).max(0);
                 let to_cell = release_m.min(room).min(i32_room);
                 let excess = release_m - to_cell;
-                {
-                    let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
-                    cell.phenotype_maintained = false;
-                    cell.envelope_q16 = new_envelope;
-                    cell.envelope_integrity_q16 = new_integrity;
-                    cell.d_raw = (current_d + to_cell) as i32;
-                }
+                cell.phenotype_maintained = false;
+                cell.envelope_q16 = new_envelope;
+                cell.envelope_integrity_q16 = new_integrity;
+                cell.d_raw = (current_d + to_cell) as i32;
                 self.counters.envelope_maint_unpaid_ticks =
                     self.counters.envelope_maint_unpaid_ticks.saturating_add(1);
                 if pigment_cost > 0 {
@@ -181,6 +190,10 @@ impl Simulation {
     /// `1.0` yields zero damage for normal light ranges.
     pub(super) fn photodamage_phase(&mut self) -> Result<(), SimError> {
         let phenotype = self.config.phenotype;
+        // The light sample is clamped to [0, 1] and damage is monotone.
+        if phenotype.photo_base_damage_raw(LIGHT_FULL_RAW) == 0 {
+            return Ok(());
+        }
         let ids: Vec<CellId> = self.cells.ids().collect();
         for id in ids {
             let Some((position, genome, maintained)) = self.cells.get(id).and_then(|cell| {
@@ -232,11 +245,8 @@ impl Simulation {
         if targets.is_empty() {
             return Ok(());
         }
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some(cell) = self.cells.get(id) else {
-                continue;
-            };
+        for cell in self.cells.iter_mut() {
+            let id = cell.id;
             if !cell.is_alive() || !cell.phenotype_maintained {
                 continue;
             }
@@ -273,12 +283,9 @@ impl Simulation {
             }
             let mass_delta_i32 = i32::try_from(mass_delta)
                 .map_err(|_| SimError::Invariant("envelope build mass delta must fit i32"))?;
-            {
-                let cell = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
-                cell.envelope_q16 = new_envelope;
-                cell.m_raw -= mass_delta_i32;
-                cell.energy_raw -= cost_i32;
-            }
+            cell.envelope_q16 = new_envelope;
+            cell.m_raw -= mass_delta_i32;
+            cell.energy_raw -= cost_i32;
             if cost_raw > 0 {
                 self.careers
                     .record(id, |c| credit(&mut c.envelope_raw, cost_raw));

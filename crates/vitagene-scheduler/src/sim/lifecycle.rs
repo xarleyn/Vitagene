@@ -93,13 +93,37 @@ impl Simulation {
 
     fn survival_phase(&mut self, deaths: &mut DeathBatch) -> Result<(), SimError> {
         let cell_cfg = self.config.cell.clone();
-        self.maintenance_paid_part(&cell_cfg, deaths)?;
+        // Death returns may change toxins before and during dose processing.
+        // Temperature is read-only throughout survival.
+        let temperature = if self.config.ruleset.uses_ecology() {
+            self.uniform_field_raw(FieldChannel::Temperature)
+        } else {
+            None
+        };
+        self.maintenance_paid_part(&cell_cfg, deaths, temperature)?;
         self.expire_reinforcements();
         if self.config.ruleset.uses_ecology() {
             self.toxin_dose_phase(&cell_cfg, deaths)?;
-            self.temperature_stress_phase(&cell_cfg, deaths)?;
+            self.temperature_stress_phase(&cell_cfg, deaths, temperature)?;
         }
         self.sweep_unviable(&cell_cfg, deaths)
+    }
+
+    // A bilinear sample of a constant field is exact even at the seam.
+    // Cap the sequential scan at one 64-byte cache line per live cell so
+    // sparse worlds never have to traverse a whole large field. Recheck
+    // the current buffer each time, including after restore or field edits.
+    fn uniform_field_raw(&self, channel: FieldChannel) -> Option<i32> {
+        const SAMPLES_PER_CELL: usize = 64 / size_of::<Fx>();
+        let field = self.world.fields().current(channel);
+        if field.len() > self.cells.len().saturating_mul(SAMPLES_PER_CELL) {
+            return None;
+        }
+        let first = *field.first()?;
+        field
+            .iter()
+            .all(|&value| value == first)
+            .then_some(first.raw())
     }
 
     pub(super) fn expire_reinforcements(&mut self) {
@@ -119,7 +143,7 @@ impl Simulation {
         deaths: &mut DeathBatch,
     ) -> Result<(), SimError> {
         let rate = self.config.combat.toxin_damage_per_q_tick_raw;
-        if rate <= 0 {
+        if rate <= 0 || self.uniform_field_raw(FieldChannel::Toxins) == Some(0) {
             return Ok(());
         }
         let ids: Vec<CellId> = self.cells.ids().collect();
@@ -196,6 +220,7 @@ impl Simulation {
         &mut self,
         cell_cfg: &CellConfig,
         batch: &mut DeathBatch,
+        temperature: Option<i32>,
     ) -> Result<(), SimError> {
         let mut paid_total: i64 = 0;
         let mut deaths = Vec::new();
@@ -209,10 +234,11 @@ impl Simulation {
                 .ruleset
                 .maintenance_at(cell_cfg.maintenance_cost_raw, cell.age_ticks);
             let cost = if self.config.ruleset.uses_ecology() {
-                let temperature_raw = self
-                    .world
-                    .sample_field(FieldChannel::Temperature, cell.position)
-                    .raw();
+                let temperature_raw = temperature.unwrap_or_else(|| {
+                    self.world
+                        .sample_field(FieldChannel::Temperature, cell.position)
+                        .raw()
+                });
                 self.config
                     .abiotic
                     .temperature
@@ -249,27 +275,30 @@ impl Simulation {
 
     pub(super) fn accumulate_light_for_cells(&mut self) {
         let phenotype = self.config.phenotype;
-        let ids: Vec<CellId> = self.cells.ids().collect();
-        for id in ids {
-            let Some((position, genome, maintained)) = self
-                .cells
-                .get(id)
-                .filter(|cell| cell.is_alive())
-                .map(|cell| (cell.position, cell.genome, cell.phenotype_maintained))
-            else {
+        let light = self
+            .uniform_field_raw(FieldChannel::Light)
+            .map(|raw| raw.clamp(0, LIGHT_FULL_RAW));
+        let cache = self
+            .phenotype_cache
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        for cell in self.cells.iter_mut() {
+            if !cell.is_alive() {
                 continue;
-            };
-            let light_raw = sample_local_light_raw(&self.world, position);
-            let adjusted = match self.active_pigments_for_genome(genome, maintained) {
-                Ok(active) => {
-                    phenotype.adjusted_light_q16(light_raw, active.warm_q16, active.dark_q16)
-                }
-                Err(_) => light_raw,
-            };
-            let env = TestEnvironment::new().with_light_raw(adjusted);
-            if let Some(cell) = self.cells.get_mut(id) {
-                let _ = accumulate_light(cell, &env);
             }
+            let light_raw =
+                light.unwrap_or_else(|| sample_local_light_raw(&self.world, cell.position));
+            let active = super::envelope::ActivePigments::resolve(
+                cache,
+                &self.genomes,
+                cell.genome,
+                cell.phenotype_maintained,
+            );
+            let adjusted = active.map_or(light_raw, |active| {
+                phenotype.adjusted_light_q16(light_raw, active.warm_q16, active.dark_q16)
+            });
+            let env = TestEnvironment::new().with_light_raw(adjusted);
+            let _ = accumulate_light(cell, &env);
         }
     }
 

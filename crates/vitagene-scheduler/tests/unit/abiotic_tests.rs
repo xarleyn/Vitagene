@@ -248,6 +248,53 @@ fn temperature_gate_slows_reactions_monotonically_and_default_is_neutral() {
 }
 
 #[test]
+fn uniform_temperature_respects_a_nonzero_reference_and_current_buffer_edits() {
+    let mut config = abiotic_config();
+    config.initial_cells = 1;
+    config.abiotic.temperature.reference_raw = -Fx::HALF.raw();
+    let temp = config.abiotic.temperature;
+    let cost = i64::from(config.cell.maintenance_cost_raw);
+    let start = Vec2::new(Fx::from_ratio(7, 2), Fx::from_ratio(7, 2));
+    let genome = assemble(IDLE_ASM).unwrap();
+    let mut sim = Simulation::new_with_founders_at(config, &[genome], Some(&[start])).unwrap();
+    let mut baseline = 0;
+    let mut damage = 0;
+    for (tick, raw) in [0, Fx::ONE_RAW, -Fx::ONE_RAW, 0, 0, 0]
+        .into_iter()
+        .enumerate()
+    {
+        // Tick 2 changes only the last sample. Tick 3 chemistry sees a
+        // uniform cold field, and the final pass returns to uniform zero.
+        if tick == 1 {
+            sim.world
+                .set_field(FieldChannel::Temperature, 3, 3, Fx::from_raw(raw));
+        } else {
+            sim.world
+                .fill_field(FieldChannel::Temperature, Fx::from_raw(raw));
+        }
+        sim.step().unwrap();
+        let actual = sim
+            .world
+            .sample_field(FieldChannel::Temperature, start)
+            .raw();
+        if tick < 2 {
+            assert_eq!(actual, raw);
+            assert!(temp.thermal_damage_raw_per_tick(raw) > 0);
+        }
+        baseline += temp.maintenance_cost_at(cost, actual);
+        damage += i64::from(temp.thermal_damage_raw_per_tick(actual));
+        assert_eq!(sim.counters().maintenance_paid_raw, baseline);
+        assert_eq!(sim.counters().thermal_damage_raw, damage);
+        assert!(sim.audit().balanced);
+        if tick == 2 {
+            sim =
+                Simulation::from_snapshot_v2(&sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap())
+                    .unwrap();
+        }
+    }
+}
+
+#[test]
 fn temperature_monotonically_affects_maintenance_and_thermal_damage() {
     let mut maintenance = Vec::new();
     let mut integrity = Vec::new();

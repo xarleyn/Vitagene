@@ -410,6 +410,27 @@ fn toxin_excretion_moves_x_to_field_preserves_mass_and_charges_energy() {
 }
 
 #[test]
+fn toxin_returned_by_unpaid_maintenance_affects_survivor_in_the_same_tick() {
+    let mut config = base_config();
+    config.world = WorldConfig::new(4, 4, Fx::from_int(4));
+    config.combat.toxin_damage_per_q_tick_raw = 8192;
+    let center = Vec2::from_ints(14, 14);
+    let (mut sim, first, second) = spawn_two(config, PASSIVE_ASM, PASSIVE_ASM, center, center);
+    grant_cell_pool(&mut sim, first, ResourceKind::Toxin, Fx::ONE_RAW);
+    let debtor = sim.cells.get_mut(first).unwrap();
+    sim.initial_energy_pool_raw -= i64::from(debtor.energy_raw);
+    debtor.energy_raw = 0;
+    assert_eq!(sim.world.field_total_raw(FieldChannel::Toxins), 0);
+    assert!(sim.audit().balanced);
+    step_checked(&mut sim);
+    assert_eq!(sim.counters().deaths, 1);
+    assert_eq!(sim.world.get_field(FieldChannel::Toxins, 3, 3), Fx::ONE);
+    assert_eq!(sim.cells.get(second).unwrap().damage_raw, 8192);
+    assert_eq!(sim.tick_capture().toxin_damage.len(), 1);
+    assert_eq!(sim.tick_capture().toxin_damage[0].cell_id, second);
+}
+
+#[test]
 fn toxin_dose_response_scales_with_concentration_and_kills_at_threshold() {
     let mut config = base_config();
     config.toxins_uniform_raw = 65_536; // 1q uniform
