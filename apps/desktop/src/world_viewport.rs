@@ -305,6 +305,7 @@ pub struct WorldViewport {
     atlas_image: Arc<Image>,
     palette: [Rgba; PALETTE_SLOTS as usize],
     lod_config: LodConfig,
+    diagnostic_labels: bool,
     style: StyleRefinement,
 }
 
@@ -328,8 +329,14 @@ impl WorldViewport {
             atlas_image,
             palette,
             lod_config,
+            diagnostic_labels: false,
             style: StyleRefinement::default(),
         }
+    }
+
+    pub(crate) fn diagnostic_labels(mut self, enabled: bool) -> Self {
+        self.diagnostic_labels = enabled;
+        self
     }
 }
 
@@ -515,6 +522,8 @@ impl Element for WorldViewport {
                 selection_cell,
                 hover_cell,
                 detail_close,
+                view_size,
+                self.diagnostic_labels,
             );
             shared.frame = Some(Rc::clone(&frame));
             (shared.atlas.clone(), fx_text)
@@ -1191,7 +1200,7 @@ pub(crate) fn fx_instance_detail_close(instance: &FxInstance, scene_detail_close
     radius_px.is_finite() && radius_px >= FX_LABEL_MIN_SCREEN_RADIUS_PX
 }
 
-/// Exact-value detail line for bond/mass/signal VFX. Visible compact labels are
+/// Exact-value detail line for bond/mass/signal VFX. Compact diagnostics are
 /// limited to small scenes so a 10k-cell viewport stays readable; selected or
 /// hovered cells always expose exact raw values and units. Exposed to tests so
 /// the raw/units contract is verified without shaping text.
@@ -1254,29 +1263,79 @@ pub(crate) fn fx_detail_text(
     }
 }
 
+/// Reserve the actual shaped line, before painting. A sparse screen grid keeps
+/// work proportional to the pixels covered by text, without pairwise scans.
+#[derive(Default)]
+pub(crate) struct FxTextGrid {
+    occupied: HashSet<(u32, u32)>,
+}
+
+impl FxTextGrid {
+    pub(crate) fn place(&mut self, view: ViewSize, center: Vec2, line: ViewSize) -> Option<Vec2> {
+        const TILE_PX: f32 = 4.0;
+        if !view.is_valid()
+            || !line.is_valid()
+            || !center.is_finite()
+            || line.width > view.width
+            || line.height > view.height
+            || !(0.0..view.width).contains(&center.x)
+            || !(0.0..view.height).contains(&center.y)
+        {
+            return None;
+        }
+        let left = (center.x - line.width * 0.5).clamp(0.0, view.width - line.width);
+        let top = (center.y - line.height * 0.5).clamp(0.0, view.height - line.height);
+        let columns = (left / TILE_PX) as u32..((left + line.width) / TILE_PX).ceil() as u32;
+        let rows = (top / TILE_PX) as u32..((top + line.height) / TILE_PX).ceil() as u32;
+        let tiles = rows.flat_map(|row| columns.clone().map(move |col| (col, row)));
+        if tiles.clone().any(|key| self.occupied.contains(&key)) {
+            return None;
+        }
+        self.occupied.extend(tiles);
+        Some(Vec2::new(left + line.width * 0.5, top + line.height * 0.5))
+    }
+}
+
+pub(crate) fn fx_compact_labels(dev_mode: bool, count: usize) -> bool {
+    const MAX_COMPACT_EFFECTS: usize = 24;
+    dev_mode && count <= MAX_COMPACT_EFFECTS
+}
+
 fn prepare_fx_text(
     window: &Window,
     output: Option<&FxFrameOutput>,
     selected_cell: Option<u64>,
     hover_cell: Option<u64>,
     scene_detail_close: bool,
+    view_size: ViewSize,
+    diagnostic_labels: bool,
 ) -> Vec<PreparedFxText> {
     let Some(output) = output else {
         return Vec::new();
     };
     let mut texts = Vec::new();
-    let compact_allowed = output.instances.len() <= 24;
+    let mut focused = Vec::new();
+    let mut diagnostics = Vec::new();
+    let compact_allowed = fx_compact_labels(diagnostic_labels, output.instances.len());
     for instance in &output.instances {
         if !fx_instance_detail_close(instance, scene_detail_close) {
             continue;
         }
-        let detail = fx_detail_text(
-            instance,
-            instance.lod,
-            selected_cell,
-            hover_cell,
-            compact_allowed,
-        );
+        let exact = fx_detail_text(instance, instance.lod, selected_cell, hover_cell, false);
+        let prioritized = exact.is_some()
+            || matches!(&instance.descriptor, FxDescriptor::Death(d) if d.persistent_marker);
+        let labels = if prioritized {
+            &mut focused
+        } else {
+            &mut diagnostics
+        };
+        let detail = exact.or_else(|| {
+            if compact_allowed {
+                fx_detail_text(instance, instance.lod, None, None, true)
+            } else {
+                None
+            }
+        });
         match &instance.descriptor {
             FxDescriptor::Attack(attack) => {
                 if instance.lod == FxLodTier::Far {
@@ -1350,7 +1409,7 @@ fn prepare_fx_text(
                         death.ghost.center_screen.y + death.ghost.radius_px + 12.0,
                     );
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         label,
                         position,
@@ -1359,7 +1418,7 @@ fn prepare_fx_text(
                     );
                     let cause_position = Vec2::new(position.x, position.y + 14.0);
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         death.cause.label(),
                         cause_position,
@@ -1388,7 +1447,7 @@ fn prepare_fx_text(
                         (transfer.line_start.y + transfer.line_end.y) * 0.5,
                     );
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         &detail,
                         Vec2::new(midpoint.x, midpoint.y - 12.0),
@@ -1422,7 +1481,7 @@ fn prepare_fx_text(
                 );
                 if let Some(detail) = detail {
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         &detail,
                         Vec2::new(
@@ -1452,7 +1511,7 @@ fn prepare_fx_text(
                 );
                 if let Some(detail) = detail {
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         &detail,
                         Vec2::new(top.x, top.y - 14.0),
@@ -1475,7 +1534,7 @@ fn prepare_fx_text(
                 );
                 if let Some(detail) = detail {
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         &detail,
                         Vec2::new(
@@ -1505,7 +1564,7 @@ fn prepare_fx_text(
                 );
                 if let Some(detail) = detail {
                     push_fx_text(
-                        &mut texts,
+                        labels,
                         window,
                         &detail,
                         Vec2::new(top.x, top.y - 14.0),
@@ -1516,6 +1575,24 @@ fn prepare_fx_text(
             }
         }
     }
+    // A selected death marker or an inspected exchange wins against nearby
+    // background effects. Event descriptions and geometry stay untouched.
+    if !focused.is_empty() || !diagnostics.is_empty() {
+        focused.append(&mut diagnostics);
+        focused.append(&mut texts);
+        texts = focused;
+    }
+    let mut grid = FxTextGrid::default();
+    texts.retain_mut(|text| {
+        let extent = ViewSize::new(text.line.width().as_f32(), text.line_height);
+        if let Some(center) = grid.place(view_size, Vec2::new(text.x, text.y), extent) {
+            text.x = center.x;
+            text.y = center.y;
+            true
+        } else {
+            false
+        }
+    });
     texts
 }
 

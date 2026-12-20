@@ -378,6 +378,7 @@ impl DesktopRuntime {
             Arc::clone(&self.atlas_image),
             LodConfig::default(),
         )
+        .diagnostic_labels(self.ui.visual.dev_mode)
         .size_full();
         let cell_count = fmt_count(hud.total_cells);
         let bond_count = fmt_count(hud.total_bonds);

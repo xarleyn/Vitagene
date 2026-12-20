@@ -1319,6 +1319,36 @@ fn transfer_coalesces_and_skips_missing_bond_or_anchors() {
 }
 
 #[test]
+fn fx_small_scene_has_raw_overlays_only_in_diagnostics() {
+    use crate::world_viewport::fx_compact_labels;
+    assert!(!fx_compact_labels(false, 1));
+    assert!(fx_compact_labels(true, 24));
+    assert!(!fx_compact_labels(true, 25));
+}
+
+#[test]
+fn fx_labels_fit_the_view_and_cannot_obscure_an_earlier_label() {
+    let mut grid = crate::world_viewport::FxTextGrid::default();
+    let view = ViewSize::new(300., 140.);
+    let label = ViewSize::new(80., 14.);
+    let anchor = Vec2::new(8., 2.);
+    assert_eq!(grid.place(view, anchor, label), Some(Vec2::new(40., 7.)));
+    assert_eq!(grid.place(view, Vec2::new(85., 10.), label), None);
+    // The rejected line did not claim any of its free tiles.
+    assert_eq!(
+        grid.place(view, Vec2::new(132., 7.), label),
+        Some(Vec2::new(132., 7.))
+    );
+    assert_eq!(
+        grid.place(view, Vec2::new(298., 139.), label),
+        Some(Vec2::new(260., 133.))
+    );
+    assert_eq!(grid.place(view, Vec2::new(-1., 50.), label), None);
+    assert_eq!(grid.place(view, Vec2::new(f32::NAN, 20.), label), None);
+    assert_eq!(grid.place(view, anchor, ViewSize::new(301., 14.)), None);
+}
+
+#[test]
 fn transfer_detail_text_exposes_exact_raw_units_and_fuel() {
     let map = bond_scene(FxLodTier::Near);
     let mut player = VfxPlayer::default();
