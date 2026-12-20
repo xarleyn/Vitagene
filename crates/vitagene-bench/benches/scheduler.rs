@@ -17,6 +17,8 @@ use vitagene_world::WorldConfig;
 
 #[path = "scheduler/division.rs"]
 mod division;
+#[path = "scheduler/population.rs"]
+mod population;
 #[path = "../examples/baseline_10k/workloads.rs"]
 mod workloads;
 
@@ -134,6 +136,12 @@ fn bench_mass_death(c: &mut Criterion) {
 
 /// Isolated striker/target pairs. Hit one at tick 2, rupture at tick 4.
 fn setup_contact_death(kind: BenchmarkKind) -> Simulation {
+    let mut sim = contact_pairs(kind, "GENE Break\n    PUNCTURE R0\nEND\n");
+    sim.run_ticks(3).expect("first contact");
+    sim
+}
+
+fn contact_pairs(kind: BenchmarkKind, source: &str) -> Simulation {
     let (columns, width, height) = match kind {
         BenchmarkKind::P1k => (25, 256, 256),
         BenchmarkKind::P10k => (100, 1024, 512),
@@ -150,7 +158,7 @@ fn setup_contact_death(kind: BenchmarkKind) -> Simulation {
         ..SimConfig::default()
     };
     let founders = [
-        assemble("GENE Break\n    PUNCTURE R0\nEND\n").unwrap(),
+        assemble(source).unwrap(),
         assemble("GENE Rest WHEN ENERGY > 5000\n    HALT\nEND\n").unwrap(),
     ];
     let mut positions = Vec::with_capacity(kind.cells() as usize);
@@ -162,7 +170,6 @@ fn setup_contact_death(kind: BenchmarkKind) -> Simulation {
     let mut sim = Simulation::new_with_founders_at(config, &founders, Some(&positions))
         .expect("contact death simulation");
     sim.set_workers(1).unwrap();
-    sim.run_ticks(3).expect("first contact");
     sim
 }
 
@@ -254,6 +261,7 @@ criterion_group!(
     bench_mass_death,
     bench_contact_death,
     bench_isolated_10k,
-    division::bench_mass_division
+    division::bench_mass_division,
+    population::bench_population
 );
 criterion_main!(scheduler_benches);
