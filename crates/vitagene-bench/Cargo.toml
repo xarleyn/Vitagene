@@ -14,7 +14,6 @@ vitagene-genevm.workspace = true
 vitagene-genome.workspace = true
 vitagene-scheduler.workspace = true
 vitagene-world.workspace = true
-vitagene-render.workspace = true
 
 [features]
 gpu = ["dep:vitagene-gpu"]
@@ -28,6 +27,7 @@ criterion = "=0.8.2"
 tempfile.workspace = true
 vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
+vitagene-render.workspace = true
 
 [[bench]]
 name = "scheduler"

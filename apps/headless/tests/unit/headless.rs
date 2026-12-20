@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::cli::{CliArgs, CompareHashFormat, parse_args};
+use crate::cli::{CliArgs, CompareHashFormat, ExportProfile, parse_args};
 use crate::run::run;
 use crate::scenario::{
     ScenarioFile, apply_scenario, bench_config, parse_scenario_str, validate_scenario,
@@ -109,6 +109,7 @@ fn parse_args_parses_all_flags() {
             compare_hash_format: Some(CompareHashFormat::Text),
             metrics_out: Some("metrics.json".to_owned()),
             checkpoint_out: Some("checkpoint".to_owned()),
+            export_profile: ExportProfile::Current,
             replay_out: Some("replay.jsonl".to_owned()),
             artifacts_out: Some("artifacts.json".to_owned()),
             bundle_out: Some("bundle.json".to_owned()),
@@ -136,6 +137,20 @@ fn parse_args_parses_all_flags() {
             version: false,
         }
     );
+}
+
+#[test]
+fn legacy_export_requires_an_explicit_profile_and_an_output() {
+    let profile = |name| parse_args(["--export-profile", name].into_iter().map(String::from));
+    assert_eq!(
+        profile("current").unwrap().export_profile,
+        ExportProfile::Current
+    );
+    let legacy = profile("legacy-v11").unwrap().export_profile;
+    assert_eq!(legacy, ExportProfile::LegacyV11);
+    assert!(legacy.validate(false).is_err());
+    assert!(legacy.validate(true).is_ok());
+    assert!(profile("legacy").is_err());
 }
 
 #[test]
