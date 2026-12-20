@@ -1019,6 +1019,73 @@ fn last_instruction_on_budget_boundary_finishes_in_both_modes() {
 }
 
 #[test]
+fn resume_after_genome_shrink_steps_into_remaining_gene() {
+    let original =
+        assemble("GENE Keep\n LOAD R2, #7\nEND\nGENE Gone PRIORITY 10\n REPLICATE\n HALT\nEND\n")
+            .unwrap();
+    let shortened = assemble("GENE Keep\n LOAD R2, #7\nEND\n").unwrap();
+    let inputs = SenseInputs::new();
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    let mut actions = CellActions::new();
+    let first = vm.step_instruction(&original, &inputs, &mut actions);
+    assert_eq!(first.gene, 1);
+    assert!(!first.tick_finished);
+    assert_eq!(vm.state.ip, 1);
+
+    let step = vm.step_instruction(&shortened, &inputs, &mut actions);
+    assert_eq!((step.tick, step.gene, step.ip), (1, 0, 0));
+    assert_eq!(step.opcode, Some(Opcode::Load));
+    assert!(step.executed && step.tick_finished);
+    assert_eq!(step.stop_reason, Some(StopReason::AllGenesDone));
+    let cost = vm.config.gene_activation_cost(&shortened.genes[0])
+        + vm.config.instruction_cost(Some(Opcode::Load));
+    assert_eq!(step.fuel_delta, -cost);
+    assert_eq!(vm.state.fuel, one(10) + first.fuel_delta - cost);
+    assert_eq!(vm.state.register(2), one(7));
+    assert_eq!(vm.state.faults, 0);
+    assert_eq!(vm.trace.len(), 2);
+    assert_eq!(actions.as_slice(), &[ActionIntent::Replicate]);
+    assert_eq!((vm.state.active_gene, vm.state.ip), (NO_GENE, 0));
+    assert!(!vm.is_tick_in_progress());
+}
+
+#[test]
+fn resume_after_genome_shrink_finishes_tick_at_breakpoint() {
+    let original =
+        assemble("GENE Keep\n REPLICATE\nEND\nGENE Gone\n LOAD R1, #4\n HALT\nEND\n").unwrap();
+    let shortened = assemble("GENE Keep\n REPLICATE\nEND\n").unwrap();
+    let inputs = SenseInputs::new();
+    let mut vm = GeneVm::with_fuel(VmConfig::default(), one(10));
+    let mut actions = CellActions::new();
+    let bp = vm.add_breakpoint(Breakpoint::any().gene(1).ip(1));
+    let mut partial = vm.run_tick(&original, &inputs, &mut actions);
+    assert_eq!(partial.stop_reason, StopReason::Breakpoint);
+    assert_eq!(partial.executed_instructions, 2);
+    assert!(vm.remove_breakpoint(bp));
+
+    let mut fast = vm.clone();
+    let mut fast_actions = actions.clone();
+    let report = vm.run_tick(&shortened, &inputs, &mut actions);
+    partial.stop_reason = StopReason::AllGenesDone;
+    assert_eq!(report, partial);
+    assert_eq!(vm.trace.len(), 2);
+    assert_eq!(actions.as_slice(), &[ActionIntent::Replicate]);
+    assert!(!vm.is_tick_in_progress());
+
+    let summary = fast.run_tick_summary(&shortened, &inputs, &mut fast_actions);
+    assert_eq!(summary.executed_instructions, report.executed_instructions);
+    assert_eq!(summary.faults, report.faults);
+    assert_eq!(fast.state, vm.state);
+    assert_eq!(fast.trace, vm.trace);
+    assert_eq!(fast_actions, actions);
+
+    let next = vm.run_tick(&shortened, &inputs, &mut actions);
+    assert_eq!(next.tick, 2);
+    assert_eq!(next.executed_instructions, 1);
+    assert_eq!(vm.state.epigenome.mask(), &[true]);
+}
+
+#[test]
 fn breakpoints_pause_resume_and_do_not_change_results() {
     let genome = assemble(DOC_PROGRAM).unwrap();
     let inputs = SenseInputs::new()

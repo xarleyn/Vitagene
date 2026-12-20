@@ -238,17 +238,13 @@ impl GeneVm {
             }
 
             let gene_idx = self.state.active_gene;
-            let gene = &genome.genes[gene_idx as usize];
-            let gene_len = gene.instructions.len();
-            let ip = self.state.ip as usize;
-            if ip >= gene_len {
+            let Some(instruction) = self.current_instruction(genome) else {
                 ctx.gene_loaded = false;
                 self.state.active_gene = NO_GENE;
                 self.state.ip = 0;
                 continue;
-            }
-            let word = gene.instructions[ip].word();
-            if self.breakpoint_hit(gene_idx, self.state.ip, word) {
+            };
+            if self.breakpoint_hit(gene_idx, self.state.ip, instruction.word()) {
                 let report =
                     ctx.report
                         .clone()
@@ -302,13 +298,12 @@ impl GeneVm {
         loop {
             if ctx.gene_loaded {
                 let gene_idx = self.state.active_gene;
-                let gene_len = genome.genes[gene_idx as usize].instructions.len();
-                if self.state.ip as usize >= gene_len {
+                let Some(instruction) = self.current_instruction(genome) else {
                     ctx.gene_loaded = false;
                     self.state.active_gene = NO_GENE;
                     self.state.ip = 0;
                     continue;
-                }
+                };
                 if ctx.budget_remaining == 0 {
                     let tick = self.state.tick;
                     let report = self.finish_tick(ctx, StopReason::BudgetExhausted, actions);
@@ -329,8 +324,8 @@ impl GeneVm {
                     };
                 }
                 let ip = self.state.ip;
-                let word = genome.genes[gene_idx as usize].instructions[ip as usize].word();
-                let opcode = Instruction::from_word(word).opcode();
+                let word = instruction.word();
+                let opcode = instruction.opcode();
                 match self.execute_instruction(&mut ctx, gene_idx, genome, inputs, actions) {
                     ExecOutcome::OutOfFuel => {
                         let tick = self.state.tick;
@@ -463,6 +458,17 @@ impl GeneVm {
     // -----------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------
+
+    // A resumed tick keeps its original gene order. Treat a missing active
+    // gene like an instruction pointer past the end of its code.
+    fn current_instruction(&self, genome: &Genome) -> Option<Instruction> {
+        genome
+            .genes
+            .get(usize::from(self.state.active_gene))?
+            .instructions
+            .get(self.state.ip as usize)
+            .copied()
+    }
 
     fn begin_context(
         &mut self,
