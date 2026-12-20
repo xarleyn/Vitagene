@@ -116,6 +116,13 @@ impl CheckpointSupport {
     }
 }
 
+/// Local dispatch policy only. The host checks which visual reads may advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V2QueryMode {
+    Exact,
+    LatestVisual,
+}
+
 /// Protocol-typed control commands/queries accepted by [`SimBridge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeCommand {
@@ -155,6 +162,7 @@ pub enum BridgeCommand {
     V2Query {
         request_id: u128,
         payload: SimV2QueryPayloadV1,
+        mode: V2QueryMode,
     },
     /// Dedicated local trusted-UI approval path. Only
     /// [`SimBridge::v2_trusted_approve`] may enqueue this variant; the generic

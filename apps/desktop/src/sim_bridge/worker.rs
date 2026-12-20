@@ -220,11 +220,12 @@ pub(super) fn handle_worker_command(
         BridgeCommand::V2Query {
             request_id,
             payload,
+            mode,
         } => {
             let mut outputs = Vec::new();
             let result = {
                 let mut emit = |output: SourceOutput| outputs.push(output);
-                source.apply_v2_query(request_id, payload, &mut emit)
+                source.apply_v2_query(request_id, payload, mode, &mut emit)
             };
             lock(shared).record_v2_result(request_id, result);
             finish_outputs(source, shared, outputs, false);

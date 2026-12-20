@@ -350,15 +350,16 @@ pub trait FrameSource: Send {
         Err(v2_unavailable())
     }
 
-    /// Read-only protocol v2.1 query (`SimHost::request_v2_query_message`).
+    /// Read-only protocol v2.1 query with an explicit local snapshot policy.
     /// Sources without host query execution report `CheckpointUnavailable`.
     fn apply_v2_query(
         &mut self,
         request_id: u128,
         payload: SimV2QueryPayloadV1,
+        mode: V2QueryMode,
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<V2BridgeResult, V2BridgeError> {
-        let _ = (request_id, payload, emit);
+        let _ = (request_id, payload, mode, emit);
         Err(v2_query_unavailable())
     }
 }

@@ -928,6 +928,88 @@ fn scheduler_backend_connects_and_exposes_real_host_metadata() {
 }
 
 #[test]
+fn field_overlay_follows_ticks_while_generic_and_range_queries_stay_exact() {
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::connect().unwrap()),
+        BridgeConfig::default(),
+    );
+    assert!(wait_until(|| bridge.poll_frame().is_some()));
+    let initial = bridge.status();
+    let old = SnapshotRefV1 {
+        world_epoch: initial.world_epoch.unwrap(),
+        branch_id: initial.branch_id.unwrap(),
+        tick: initial.tick,
+        revision: initial.revision,
+        snapshot_token: None,
+    };
+    bridge.step(2).unwrap();
+    assert!(wait_until(|| bridge.status().tick == old.tick + 2));
+    let current = bridge.status();
+    let range = FieldTileRangeV1 {
+        field_id: 0,
+        layer: 0,
+        min_chunk_x: 0,
+        min_chunk_y: 0,
+        max_chunk_x: 0,
+        max_chunk_y: 0,
+    };
+    let exact = [
+        bridge
+            .v2_query_field_range(old.clone(), range, 1, None)
+            .unwrap(),
+        bridge
+            .v2_query_field(old.clone(), 0, 0, 0, 0, 0, 0, 1, None)
+            .unwrap(),
+        bridge
+            .v2_query(SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+                snapshot: old.clone(),
+                range,
+                page: PageRequestV1 {
+                    limit: 1,
+                    cursor: None,
+                },
+            })))
+            .unwrap(),
+        bridge
+            .v2_query(SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(
+                GetPhenotypeTableQueryV1 {
+                    snapshot: old.clone(),
+                },
+            )))
+            .unwrap(),
+    ];
+    let overlay = bridge
+        .v2_query_field_overlay(old.clone(), range, 1, None)
+        .unwrap();
+    let phenotype = bridge.v2_query_phenotype_table(old).unwrap();
+    let mut replies = BTreeMap::new();
+    assert!(wait_until(|| {
+        for reply in bridge.take_v2_results() {
+            replies.insert(reply.request_id, reply.result);
+        }
+        replies.len() == exact.len() + 2
+    }));
+    for id in exact {
+        assert!(
+            replies[&id]
+                .as_ref()
+                .unwrap_err()
+                .is_core(SimErrorCode::StaleSnapshot)
+        );
+    }
+    let V2BridgeResult::FieldTiles(tiles) = replies[&overlay].as_ref().unwrap() else {
+        panic!("expected field tiles")
+    };
+    assert_eq!(tiles.snapshot.tick, current.tick);
+    assert_eq!(tiles.snapshot.revision, current.revision);
+    assert_eq!(tiles.tiles.len(), 1);
+    let V2BridgeResult::PhenotypeTable(table) = replies[&phenotype].as_ref().unwrap() else {
+        panic!("expected phenotype table")
+    };
+    assert_eq!(table.snapshot, tiles.snapshot);
+}
+
+#[test]
 fn bridge_drives_real_scheduler_pause_step_and_get_cell_queries() {
     let dir = TestDir::new("pause-step");
     let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {

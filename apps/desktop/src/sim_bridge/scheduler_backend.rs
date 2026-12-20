@@ -592,12 +592,9 @@ impl FrameSource for SchedulerBackend {
         &mut self,
         request_id: u128,
         payload: SimV2QueryPayloadV1,
+        mode: V2QueryMode,
         emit: &mut dyn FnMut(SourceOutput),
     ) -> Result<V2BridgeResult, V2BridgeError> {
-        let visual_query = matches!(
-            payload,
-            SimV2QueryPayloadV1::GetPhenotype(_) | SimV2QueryPayloadV1::GetPhenotypeTable(_)
-        );
         let snapshot = payload.snapshot();
         let request = SimV2QueryRequest {
             protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
@@ -610,7 +607,7 @@ impl FrameSource for SchedulerBackend {
             revision: snapshot.revision,
             payload,
         };
-        let reply = if visual_query {
+        let reply = if mode == V2QueryMode::LatestVisual {
             self.host
                 .request_v2_query_latest(request)
                 .map(|reply| SimV2QueryMessage::Reply(Box::new(reply)))

@@ -142,10 +142,19 @@ impl SimBridge {
     /// domain errors such as `Busy`/`StaleSnapshot`/`StaleEpoch`/
     /// `RevisionConflict`/`InvalidPayload`).
     pub fn v2_query(&self, payload: SimV2QueryPayloadV1) -> Result<u128, V2BridgeError> {
+        self.v2_query_with_mode(payload, V2QueryMode::Exact)
+    }
+
+    fn v2_query_with_mode(
+        &self,
+        payload: SimV2QueryPayloadV1,
+        mode: V2QueryMode,
+    ) -> Result<u128, V2BridgeError> {
         let request_id = self.next_v2_request_id();
         self.send_v2_command(BridgeCommand::V2Query {
             request_id,
             payload,
+            mode,
         })?;
         Ok(request_id)
     }
@@ -280,9 +289,10 @@ impl SimBridge {
         snapshot: SnapshotRefV1,
         target: PhenotypeTargetV1,
     ) -> Result<u128, V2BridgeError> {
-        self.v2_query(SimV2QueryPayloadV1::GetPhenotype(Box::new(
-            GetPhenotypeQueryV1 { snapshot, target },
-        )))
+        self.v2_query_with_mode(
+            SimV2QueryPayloadV1::GetPhenotype(Box::new(GetPhenotypeQueryV1 { snapshot, target })),
+            V2QueryMode::LatestVisual,
+        )
     }
 
     /// `GetPhenotype` bound to a live cell id in `snapshot`.
@@ -297,9 +307,10 @@ impl SimBridge {
     /// `GetPhenotypeTable` (0x400A): compact per-cell phenotype slots for the
     /// whole viewport (VIT-84 natural phenotype colour mode).
     pub fn v2_query_phenotype_table(&self, snapshot: SnapshotRefV1) -> Result<u128, V2BridgeError> {
-        self.v2_query(SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(
-            GetPhenotypeTableQueryV1 { snapshot },
-        )))
+        self.v2_query_with_mode(
+            SimV2QueryPayloadV1::GetPhenotypeTable(Box::new(GetPhenotypeTableQueryV1 { snapshot })),
+            V2QueryMode::LatestVisual,
+        )
     }
 
     /// `GetField` (0x4002) over an explicit validated `FieldTileRangeV1`.
@@ -315,6 +326,25 @@ impl SimBridge {
             range,
             page: PageRequestV1 { limit, cursor },
         })))
+    }
+
+    /// A complete overlay may follow ordinary ticks. Always use the returned
+    /// snapshot. Partial pages, cursors and pinned reads remain exact.
+    pub fn v2_query_field_overlay(
+        &self,
+        snapshot: SnapshotRefV1,
+        range: FieldTileRangeV1,
+        limit: u32,
+        cursor: Option<Vec<u8>>,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query_with_mode(
+            SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+                snapshot,
+                range,
+                page: PageRequestV1 { limit, cursor },
+            })),
+            V2QueryMode::LatestVisual,
+        )
     }
 
     /// `GetField` (0x4002): paginated 64x64 field tiles + catalog metadata

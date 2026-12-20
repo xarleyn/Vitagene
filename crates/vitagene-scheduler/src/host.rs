@@ -273,7 +273,7 @@ enum HostMessage {
     },
     RequestV2Query {
         request: Box<SimV2QueryRequest>,
-        follow_phenotype: bool,
+        follow_visual: bool,
         reply: SyncSender<SimV2QueryReply>,
         cancel: CancelToken,
     },

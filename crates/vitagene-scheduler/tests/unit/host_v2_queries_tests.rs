@@ -1018,8 +1018,7 @@ fn v2_query_request_validation_limits_cursors_and_staleness_errors() {
     expect_rejected(reply, SimErrorCode::RequestIdConflict);
 }
 
-#[test]
-fn field_pagination_uses_documented_tile_mapping_and_stale_cursors() {
+fn field_test_host() -> Harness {
     let config = SimConfig {
         initial_cells: 1,
         max_cells: 4,
@@ -1028,7 +1027,112 @@ fn field_pagination_uses_documented_tile_mapping_and_stale_cursors() {
         ..SimConfig::default()
     };
     let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).expect("big sim");
-    let mut harness = Harness::from_sim(sim);
+    Harness::from_sim(sim)
+}
+
+#[test]
+fn latest_field_only_advances_complete_ranges_and_replays_the_same_snapshot() {
+    let mut h = field_test_host();
+    h.step(1);
+    let old = h.snapshot();
+    let range = FieldTileRangeV1 {
+        field_id: 0,
+        layer: 0,
+        min_chunk_x: 0,
+        min_chunk_y: 0,
+        max_chunk_x: 1,
+        max_chunk_y: 1,
+    };
+    let field = |snapshot, limit, cursor| {
+        SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+            snapshot,
+            range,
+            page: PageRequestV1 { limit, cursor },
+        }))
+    };
+    let SimV2QueryResultV1::FieldTiles(first) = h.complete(|s| field(s, 1, None)) else {
+        panic!("expected first page")
+    };
+    let request = h.build_request(field(old.clone(), 4, None));
+    let partial = h.build_request(field(old.clone(), 3, None));
+    let continuation = h.build_request(field(old.clone(), 4, Some(first.next_cursor.unwrap())));
+    let pinned = h.build_request(field(
+        SnapshotRefV1 {
+            snapshot_token: Some(vec![1]),
+            ..old.clone()
+        },
+        4,
+        None,
+    ));
+    let mut mismatched = h.build_request(field(old.clone(), 4, None));
+    mismatched.revision += 1;
+    let mut other_branch = h.build_request(field(old.clone(), 4, None));
+    other_branch.branch_id = BranchId::from_bytes([0x55; 16]);
+    set_snapshot(
+        &mut other_branch.payload,
+        SnapshotRefV1 {
+            branch_id: other_branch.branch_id,
+            ..old.clone()
+        },
+    );
+    let mut other_epoch = h.build_request(field(old.clone(), 4, None));
+    other_epoch.world_epoch += 1;
+    set_snapshot(
+        &mut other_epoch.payload,
+        SnapshotRefV1 {
+            world_epoch: other_epoch.world_epoch,
+            ..old.clone()
+        },
+    );
+    let mut extra_revision = h.build_request(field(
+        SnapshotRefV1 {
+            revision: old.revision - 1,
+            ..old
+        },
+        4,
+        None,
+    ));
+    extra_revision.revision -= 1;
+    h.step(2);
+    let now = h.snapshot();
+    let hash = h.host.state_hash().unwrap();
+    expect_rejected(h.send_request(request.clone()), SimErrorCode::StaleSnapshot);
+    for strict in [partial, continuation, pinned, mismatched, extra_revision] {
+        expect_rejected(
+            h.host.request_v2_query_latest(strict).unwrap(),
+            SimErrorCode::StaleSnapshot,
+        );
+    }
+    for stale in [other_branch, other_epoch] {
+        expect_rejected(
+            h.host.request_v2_query_latest(stale).unwrap(),
+            SimErrorCode::StaleEpoch,
+        );
+    }
+    let reply = h.host.request_v2_query_latest(request.clone()).unwrap();
+    assert_eq!(reply.request_id, request.request_id);
+    assert_eq!(reply.accepted_at_tick, Some(now.tick));
+    assert_eq!(reply.revision, now.revision);
+    let actual = expect_completed(reply.clone());
+    assert_eq!(actual, h.complete(|s| field(s, 4, None)));
+    let SimV2QueryResultV1::FieldTiles(view) = actual else {
+        panic!("expected field tiles")
+    };
+    assert_eq!(view.snapshot, now);
+    assert_eq!(view.tiles.len(), 4);
+    assert!(view.next_cursor.is_none());
+    assert_eq!(h.host.state_hash().unwrap(), hash);
+    h.step(1);
+    assert_eq!(
+        h.host.request_v2_query_latest(request.clone()).unwrap(),
+        reply
+    );
+    expect_rejected(h.send_request(request), SimErrorCode::RequestIdConflict);
+}
+
+#[test]
+fn field_pagination_uses_documented_tile_mapping_and_stale_cursors() {
+    let mut harness = field_test_host();
 
     let mut collected = Vec::new();
     let mut cursor = None;
