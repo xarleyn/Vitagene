@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use vitagene_protocol::BranchId;
+use vitagene_protocol::sim::{SimFrameV1, SimState, SnapshotRefV1};
 use vitagene_protocol::sim_v2_queries::{
     FieldTileRangeV1, FieldTilesResultV1, SIM_V2_QUERY_MAX_FIELD_TILES, SimV2FieldScale,
 };
@@ -50,6 +51,30 @@ pub struct FieldRequestKey {
     pub tick: u64,
     pub revision: u64,
     pub field_id: u16,
+}
+
+impl FieldRequestKey {
+    /// Only an ordinary run of ticks can move an unpinned overlay read.
+    /// A same-tick intervention advances the revision without advancing time.
+    pub fn accepts_observation(self, reply: &SnapshotRefV1) -> bool {
+        self.world_epoch == reply.world_epoch
+            && self.branch_id == reply.branch_id
+            && reply.snapshot_token.is_none()
+            && reply
+                .tick
+                .checked_sub(self.tick)
+                .is_some_and(|elapsed| self.revision.checked_add(elapsed) == Some(reply.revision))
+    }
+
+    pub fn matches_frame(reply: &SnapshotRefV1, frame: &SimFrameV1) -> bool {
+        // While running, a result can either lag or precede a coalesced frame.
+        // On pause or step, show only a result from this exact revision.
+        reply.world_epoch == frame.world_epoch
+            && reply.branch_id == frame.branch_id
+            && (frame.summary.state == SimState::Running || reply.tick == frame.tick)
+            && i128::from(reply.tick) - i128::from(frame.tick)
+                == i128::from(reply.revision) - i128::from(frame.revision)
+    }
 }
 
 /// Pure UI state for live `GetField` overlays.
@@ -144,10 +169,13 @@ impl FieldLayerState {
 
     /// Records a successful layer result. Returns `true` when the field is
     /// still selected (late replies for deselected fields are dropped).
-    pub fn apply_layer(&mut self, field_id: u16, layer: RenderFieldLayer) -> bool {
-        if !self.is_selected(field_id) {
+    pub fn apply_layer(&mut self, observed: FieldRequestKey, layer: RenderFieldLayer) -> bool {
+        let field_id = observed.field_id;
+        if !self.is_selected(field_id) || layer.field_id != field_id || layer.tick != observed.tick
+        {
             return false;
         }
+        self.mark_requested(field_id, observed);
         self.layers.insert(field_id, layer);
         self.last_error = None;
         true
@@ -173,9 +201,8 @@ impl FieldLayerState {
         self.limit_notice = false;
     }
 
-    /// Returns the fields that should be requested for the given frame key, or
-    /// `None` when a query for the same field+snapshot is already in flight or
-    /// was already issued.
+    /// Return fields missing from this snapshot. A revision change without a
+    /// matching tick advance can change field values even on the same tick.
     pub fn fields_to_request(
         &self,
         world_epoch: u64,
@@ -183,7 +210,6 @@ impl FieldLayerState {
         tick: u64,
         revision: u64,
         running: bool,
-        frame_tick: u64,
     ) -> Vec<u16> {
         if !self.pending.is_empty() {
             return Vec::new();
@@ -200,17 +226,12 @@ impl FieldLayerState {
             if self.last_requested.get(field_id) == Some(&key) {
                 continue;
             }
-            let have_fresh = self
-                .layers
-                .get(field_id)
-                .is_some_and(|layer| layer.tick == frame_tick);
-            if have_fresh {
-                continue;
-            }
             if running
                 && let Some(prev) = self.last_requested.get(field_id)
                 && prev.world_epoch == world_epoch
                 && prev.branch_id == branch_id
+                && i128::from(tick) - i128::from(prev.tick)
+                    == i128::from(revision) - i128::from(prev.revision)
                 && tick.saturating_sub(prev.tick) < FIELD_LAYER_REFRESH_TICKS_RUNNING
             {
                 continue;
@@ -225,125 +246,150 @@ impl FieldLayerState {
     }
 }
 
-/// Builds and protocol-validates the `GetField` tile range covering a square
-/// `world_cells × world_cells` field grid. Returns an explicit error when the
-/// required tile count exceeds the protocol limit (256 tiles); callers show
-/// that honestly instead of requesting an invalid range or zero-filling tiles.
+use vitagene_protocol::snapshot_v2::{V2_Q16_ONE_RAW, WorldGeometryV2};
+
+/// Field resolution in cells and the physical side of one cell in Q16.16.
+/// The wire tile size is independent of the world's simulation chunk size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldGrid {
+    pub width: u32,
+    pub height: u32,
+    pub cell_size_raw: i32,
+}
+
+impl FieldGrid {
+    pub fn from_geometry(geometry: &WorldGeometryV2) -> Self {
+        Self {
+            width: geometry.width_cells,
+            height: geometry.height_cells,
+            cell_size_raw: geometry.cell_size_raw,
+        }
+    }
+
+    /// Validate both the single-page protocol limit and Q16.16 world extents
+    /// before requesting tiles or reserving any per-cell storage.
+    pub fn tile_range(self, field_id: u16, layer: u16) -> Result<FieldTileRangeV1, String> {
+        let Self {
+            width,
+            height,
+            cell_size_raw,
+        } = self;
+        if width == 0 || height == 0 || cell_size_raw <= 0 {
+            return Err(format!(
+                "invalid field grid {width}×{height} @ {cell_size_raw}"
+            ));
+        }
+        let columns = width.div_ceil(FIELD_TILE_SIDE);
+        let rows = height.div_ceil(FIELD_TILE_SIDE);
+        let tile_count = u64::from(columns) * u64::from(rows);
+        if tile_count > FIELD_MAX_TILES_PER_REQUEST as u64 {
+            return Err(format!(
+                "{width}×{height} field grid needs {tile_count} tiles; protocol limit is {FIELD_MAX_TILES_PER_REQUEST} tiles per GetField range"
+            ));
+        }
+        if i64::from(width.max(height)) * i64::from(cell_size_raw) > i64::from(i32::MAX) {
+            return Err("field grid exceeds Q16.16 world bounds".to_owned());
+        }
+        let range = FieldTileRangeV1 {
+            field_id,
+            layer,
+            min_chunk_x: 0,
+            min_chunk_y: 0,
+            max_chunk_x: columns as i32 - 1,
+            max_chunk_y: rows as i32 - 1,
+        };
+        range
+            .validate()
+            .map_err(|error| format!("GetField range rejected by protocol: {error}"))?;
+        Ok(range)
+    }
+
+    /// Accept exactly one complete grid in protocol order (chunk_x, chunk_y).
+    /// Never display missing cells as measured zeroes.
+    pub fn render_layer(self, result: &FieldTilesResultV1) -> Option<RenderFieldLayer> {
+        let requested = self.tile_range(result.field_id, result.layer).ok()?;
+        result.validate().ok()?;
+        let expected = (0..=requested.max_chunk_x)
+            .flat_map(|x| (0..=requested.max_chunk_y).map(move |y| (x, y)));
+        if result.next_cursor.is_some()
+            || !result
+                .tiles
+                .iter()
+                .map(|tile| (tile.chunk_x, tile.chunk_y))
+                .eq(expected)
+        {
+            return None;
+        }
+
+        let width = u16::try_from(self.width).ok()?;
+        let height = u16::try_from(self.height).ok()?;
+        let stride = usize::from(width);
+        let side = FIELD_TILE_SIDE as usize;
+        let range = FieldRange::new(result.range_min_q16_16, result.range_max_q16_16);
+        let mut values = vec![0u8; stride * usize::from(height)];
+        for tile in &result.tiles {
+            let x = tile.chunk_x as usize * side;
+            let y = tile.chunk_y as usize * side;
+            let columns = side.min(stride - x);
+            let rows = side.min(usize::from(height) - y);
+            for (dy, row) in tile.values_q16_16.chunks_exact(side).take(rows).enumerate() {
+                let start = (y + dy) * stride + x;
+                let output = &mut values[start..start + columns];
+                for (value, &raw) in output.iter_mut().zip(row) {
+                    *value = (normalize_absolute(raw, range)? * 255.0).round() as u8;
+                }
+            }
+        }
+        let scale = match result.scale {
+            SimV2FieldScale::Absolute => FieldScale::Absolute,
+            SimV2FieldScale::Relative => FieldScale::Relative,
+            SimV2FieldScale::Log => FieldScale::Log,
+        };
+        let extent =
+            |cells: u16| (i32::from(cells) * self.cell_size_raw) as f32 / V2_Q16_ONE_RAW as f32;
+        Some(RenderFieldLayer {
+            id: u32::from(result.field_id),
+            bounds: WorldRect::new(0.0, 0.0, extent(width), extent(height)),
+            width,
+            height,
+            values,
+            opacity: result.opacity_q16_16 as f32 / V2_Q16_ONE_RAW as f32,
+            field_id: result.field_id,
+            layer: result.layer,
+            channel: result.channel.as_u16(),
+            units: result.units.clone().unwrap_or_default(),
+            range,
+            scale,
+            derived: result.derived,
+            tick: result.snapshot.tick,
+        })
+    }
+
+    #[cfg(test)]
+    fn square(side: u32) -> Self {
+        Self {
+            width: side,
+            height: side,
+            cell_size_raw: V2_Q16_ONE_RAW,
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn field_tile_range_for_world(
     world_cells: u32,
     field_id: u16,
     layer: u16,
 ) -> Result<FieldTileRangeV1, String> {
-    if world_cells == 0 {
-        return Err("world has no field cells (0×0)".to_owned());
-    }
-    let chunks = world_cells.div_ceil(FIELD_TILE_SIDE);
-    let tile_count = u64::from(chunks) * u64::from(chunks);
-    if tile_count > FIELD_MAX_TILES_PER_REQUEST as u64 {
-        return Err(format!(
-            "{world_cells}×{world_cells} field grid needs {tile_count} tiles; protocol limit is {FIELD_MAX_TILES_PER_REQUEST} tiles per GetField range"
-        ));
-    }
-    let max_chunk = chunks as i32 - 1;
-    let range = FieldTileRangeV1 {
-        field_id,
-        layer,
-        min_chunk_x: 0,
-        min_chunk_y: 0,
-        max_chunk_x: max_chunk,
-        max_chunk_y: max_chunk,
-    };
-    range
-        .validate()
-        .map_err(|error| format!("GetField range rejected by protocol: {error}"))?;
-    Ok(range)
+    FieldGrid::square(world_cells).tile_range(field_id, layer)
 }
 
-/// Stitches `GetField` 64×64 raw Q16.16 tiles into a normalized
-/// [`RenderFieldLayer`] covering the square `world_cells` × `world_cells`
-/// field grid. Returns `None` when the result has no tiles, mismatched tile
-/// sizes, or dimensions that do not fit `u16`.
+#[cfg(test)]
 pub fn render_field_layer_from_tiles(
     result: &FieldTilesResultV1,
     world_cells: u32,
 ) -> Option<RenderFieldLayer> {
-    if result.tiles.is_empty() || world_cells == 0 || world_cells > u32::from(u16::MAX) {
-        return None;
-    }
-    if usize::from(result.tile_width) * usize::from(result.tile_height) == 0 {
-        return None;
-    }
-    let width = world_cells as usize;
-    let height = world_cells as usize;
-    let tile_side_x = usize::from(result.tile_width);
-    let tile_side_y = usize::from(result.tile_height);
-    if tile_side_x != 64 || tile_side_y != 64 {
-        return None;
-    }
-    let range = FieldRange::new(result.range_min_q16_16, result.range_max_q16_16);
-    let mut values = vec![0u8; width * height];
-    let mut any_tile = false;
-    for tile in &result.tiles {
-        if tile.values_q16_16.len() != tile_side_x * tile_side_y {
-            return None;
-        }
-        let Some(base_x) = tile.chunk_x.checked_mul(64) else {
-            continue;
-        };
-        let Some(base_y) = tile.chunk_y.checked_mul(64) else {
-            continue;
-        };
-        if base_x < 0 || base_y < 0 {
-            continue;
-        }
-        let base_x = base_x as usize;
-        let base_y = base_y as usize;
-        if base_x >= width || base_y >= height {
-            continue;
-        }
-        any_tile = true;
-        for local_y in 0..tile_side_y {
-            let gy = base_y + local_y;
-            if gy >= height {
-                break;
-            }
-            for local_x in 0..tile_side_x {
-                let gx = base_x + local_x;
-                if gx >= width {
-                    break;
-                }
-                let raw = tile.values_q16_16[local_y * tile_side_x + local_x];
-                let normalized = normalize_absolute(raw, range).unwrap_or(0.0);
-                values[gy * width + gx] = (normalized * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    if !any_tile {
-        return None;
-    }
-    let scale = match result.scale {
-        SimV2FieldScale::Absolute => FieldScale::Absolute,
-        SimV2FieldScale::Relative => FieldScale::Relative,
-        SimV2FieldScale::Log => FieldScale::Log,
-    };
-    let channel = result.channel.as_u16();
-    let opacity = result.opacity_q16_16.min(65_536) as f32 / 65_536.0;
-    Some(RenderFieldLayer {
-        id: u32::from(result.field_id),
-        bounds: WorldRect::new(0.0, 0.0, width as f32, height as f32),
-        width: world_cells as u16,
-        height: world_cells as u16,
-        values,
-        opacity,
-        field_id: result.field_id,
-        layer: result.layer,
-        channel,
-        units: result.units.clone().unwrap_or_default(),
-        range,
-        scale,
-        derived: result.derived,
-        tick: result.snapshot.tick,
-    })
+    FieldGrid::square(world_cells).render_layer(result)
 }
 
 #[cfg(test)]

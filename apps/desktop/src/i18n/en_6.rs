@@ -841,6 +841,10 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ),
     ("field.gap.invalid", "INVALID FRAME #{} DROPPED · {}"),
     ("field.gap.resync", "RESYNC #{} · {}"),
+    (
+        "field.bridge.no_grid",
+        "The field grid dimensions are unavailable for this frame.",
+    ),
     ("field.bridge.range_error", "GetField {}: {}"),
     ("field.bridge.error", "GetField {}: {} — {}"),
     (

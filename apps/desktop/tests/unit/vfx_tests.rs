@@ -10,6 +10,7 @@ use vitagene_protocol::sim::{
     DamageKindV1, FrameCellV1, SignalEmitEventV1, SimEventPayloadV1, SimEventV1, SimFrameV1,
     SimState, TransmissionFireEventV1, TransmissionImpulseEventV1, TransmissionPlasticityEventV1,
 };
+use vitagene_protocol::snapshot_v2::WorldGeometryV2;
 use vitagene_protocol::{BranchId, WorldId};
 use vitagene_render::fx::{
     FxAttackKind, FxBondAnchor, FxClock, FxConfig, FxDamageKind, FxDeathCause, FxDescriptor,
@@ -492,6 +493,99 @@ fn attack_puncture_and_digest_descriptors_wrap_toroidally() {
     let glyphs: Vec<_> = attack.packets.iter().map(|packet| packet.glyph).collect();
     assert_eq!(glyphs, vec!["B", "M", "F"]);
     assert!(attack.packets.iter().all(|packet| packet.extraction));
+}
+
+fn torus(width_cells: u32, height_cells: u32, cell_size: f32) -> WorldGeometryV2 {
+    WorldGeometryV2 {
+        width_cells,
+        height_cells,
+        cell_size_raw: fixed_from_f32(cell_size),
+        chunk_size: 16,
+        boundary_toroidal: true,
+        spatial_cell_size_raw: fixed_from_f32(1.0),
+    }
+}
+
+#[test]
+fn vfx_geometry_uses_both_physical_extents_for_contact_and_extraction() {
+    // Identity projection makes packet endpoints directly comparable to world units.
+    for (grid, source, target, expected) in [
+        (
+            torus(32, 32, 1.0),
+            Vec2::new(31.0, 8.0),
+            Vec2::new(1.0, 8.0),
+            Vec2::new(1.0, 0.0),
+        ),
+        (
+            torus(768, 256, 0.5),
+            Vec2::new(383.0, 8.0),
+            Vec2::new(1.0, 8.0),
+            Vec2::new(1.0, 0.0),
+        ),
+        (
+            torus(768, 256, 0.5),
+            Vec2::new(8.0, 1.0),
+            Vec2::new(8.0, 127.0),
+            Vec2::new(0.0, -1.0),
+        ),
+    ] {
+        let mut map = FxSceneMap::new();
+        for (id, point) in [(1, source), (2, target)] {
+            map.add_cell(vitagene_render::fx::FxCellAnchor::new(
+                id,
+                point,
+                point,
+                1.0,
+                FxLodTier::Near,
+            ));
+        }
+        for kind in [AttackKindV1::Puncture, AttackKindV1::Digest] {
+            let mut player = VfxPlayer::default();
+            player.set_world_geometry(Some(&grid));
+            player.ingest_events_at(clock(0, 1, false), &[attack_event(1, 1, 1, 2, kind)]);
+            let output = player.update_scene(clock(100, 1, false), &map, None);
+            let FxDescriptor::Attack(attack) = &output.instances[0].descriptor else {
+                panic!("expected an attack");
+            };
+            assert_eq!(attack.contact_direction, expected);
+            if kind == AttackKindV1::Digest {
+                assert!(!attack.packets.is_empty());
+                let local_source =
+                    Vec2::new(target.x - 2.0 * expected.x, target.y - 2.0 * expected.y);
+                for packet in &attack.packets {
+                    assert_eq!(packet.from, target);
+                    assert_eq!(packet.to, local_source);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vfx_geometry_survives_a_gap_but_not_a_world_change() {
+    let mut player = VfxPlayer::default();
+    assert_eq!(player.world_size(), None);
+    player.set_world_geometry(Some(&torus(256, 256, 1.0)));
+    player.clear_active();
+    assert_eq!(player.world_size(), Some(FxWorldSize::new(256.0, 256.0)));
+    player.reset();
+    assert_eq!(player.world_size(), None);
+    let grid = torus(192, 64, 2.0);
+    for invalid in [
+        None,
+        Some(WorldGeometryV2 {
+            boundary_toroidal: false,
+            ..grid
+        }),
+        Some(torus(192, 0, 2.0)),
+        Some(torus(192, 64, 0.0)),
+        Some(torus(u32::MAX, 64, 2.0)),
+    ] {
+        player.set_world_geometry(Some(&grid));
+        assert_eq!(player.world_size(), Some(FxWorldSize::new(384.0, 128.0)));
+        player.set_world_geometry(invalid.as_ref());
+        assert_eq!(player.world_size(), None);
+    }
 }
 
 #[test]
@@ -1053,10 +1147,12 @@ fn desktop_context_change_and_gap_reset_vfx_on_frame_delivery() {
 fn fx_scene_from_frame(frame: &SimFrameV1) -> FxSceneMap {
     let mut map = FxSceneMap::new();
     for cell in &frame.cells {
+        // Identity projection for the demo, which has no toroidal configuration.
+        let point = Vec2::new(fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16));
         map.add_cell(vitagene_render::fx::FxCellAnchor::new(
             cell.cell_id,
-            Vec2::new(fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16)),
-            Vec2::new(0.0, 0.0),
+            point,
+            point,
             fixed_to_f32(cell.radius_q16_16),
             FxLodTier::Near,
         ));

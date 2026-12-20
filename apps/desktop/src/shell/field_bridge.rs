@@ -95,13 +95,21 @@ impl DesktopRuntime {
         // Context; poll_bridge only drains the bridge reply into
         // `handle_v2_reply` above (queued for the next drive).
         self.interventions_sync_context();
-        if delivered_frame {
-            self.maybe_refresh_trace();
+        let running = self.bridge.status().state == SimState::Running;
+        if (!running || delivered_frame) && self.live_reads.debugger_due(now, running) {
+            if delivered_frame {
+                self.maybe_refresh_trace();
+            }
+            self.maybe_query_cell_vm();
         }
         self.maybe_query_cell_details(now);
-        self.maybe_query_cell_vm();
-        self.maybe_query_field_layers();
-        self.maybe_query_phenotype_table();
+        self.maybe_query_field_layers(now);
+        if self.color_mode == CellColorMode::PhenotypeNatural
+            && self.phenotype_ui.table_request.is_none()
+            && self.live_reads.phenotype_due(now, running)
+        {
+            self.maybe_query_phenotype_table();
+        }
         let _ = self.apply_pending_fit();
         if self.bridge.status().state != SimState::Running {
             self.frames.snap();
@@ -112,7 +120,7 @@ impl DesktopRuntime {
     /// Deduplicated/throttled per snapshot (`FIELD_LAYER_REFRESH_TICKS_RUNNING`
     /// while running; immediate on selection toggle, pause/step and context
     /// change). Queries never mutate simulation state.
-    pub(crate) fn maybe_query_field_layers(&mut self) {
+    fn maybe_query_field_layers(&mut self, now: Instant) {
         let Some(frame) = self.frames.current_frame.clone() else {
             return;
         };
@@ -127,11 +135,15 @@ impl DesktopRuntime {
             frame.tick,
             frame.revision,
             running,
-            frame.tick,
         );
-        if fields.is_empty() {
+        if fields.is_empty() || !self.live_reads.fields_due(now, running) {
             return;
         }
+        let Some(config) = self.bridge.world_configuration(&frame) else {
+            self.field_layers.last_error = Some(tr(self.ui.language, "field.bridge.no_grid"));
+            return;
+        };
+        let grid = FieldGrid::from_geometry(&config.geometry);
         let snapshot = SnapshotRefV1 {
             world_epoch: frame.world_epoch,
             branch_id: frame.branch_id,
@@ -147,7 +159,7 @@ impl DesktopRuntime {
                 revision: frame.revision,
                 field_id,
             };
-            let range = match field_tile_range_for_world(DESKTOP_LIVING_WORLD_CELLS, field_id, 0) {
+            let range = match grid.tile_range(field_id, 0) {
                 Ok(range) => range,
                 Err(error) => {
                     self.field_layers.last_error = Some(tr_fmt(
@@ -159,12 +171,22 @@ impl DesktopRuntime {
                     continue;
                 }
             };
-            match self.bridge.v2_query_field_range(
-                snapshot.clone(),
-                range,
-                FIELD_QUERY_PAGE_LIMIT,
-                None,
-            ) {
+            let request = if running {
+                self.bridge.v2_query_field_overlay(
+                    snapshot.clone(),
+                    range,
+                    FIELD_QUERY_PAGE_LIMIT,
+                    None,
+                )
+            } else {
+                self.bridge.v2_query_field_range(
+                    snapshot.clone(),
+                    range,
+                    FIELD_QUERY_PAGE_LIMIT,
+                    None,
+                )
+            };
+            match request {
                 Ok(request_id) => {
                     self.field_layers.mark_pending(request_id, field_id);
                     self.field_layers.mark_requested(field_id, key);
@@ -185,8 +207,27 @@ impl DesktopRuntime {
         let Some(field_id) = self.field_layers.take_pending(reply.request_id) else {
             return;
         };
+        if !self.field_layers.is_selected(field_id) {
+            return;
+        }
+        let Some(&requested) = self.field_layers.last_requested.get(&field_id) else {
+            // The layer was toggled off and back on while this reply was pending.
+            return;
+        };
         match reply.result {
             Ok(V2BridgeResult::FieldTiles(result)) => {
+                let Some(frame) = self.frames.current_frame.as_ref() else {
+                    return;
+                };
+                let Some(config) = self.bridge.world_configuration(frame) else {
+                    return;
+                };
+                let observed = &result.snapshot;
+                if !requested.accepts_observation(observed)
+                    || !FieldRequestKey::matches_frame(observed, frame)
+                {
+                    return;
+                }
                 if result.field_id != field_id || result.layer != 0 {
                     self.field_layers.last_error = Some(tr_fmt(
                         self.ui.language,
@@ -207,9 +248,15 @@ impl DesktopRuntime {
                     ));
                     return;
                 }
-                match render_field_layer_from_tiles(&result, DESKTOP_LIVING_WORLD_CELLS) {
+                let grid = FieldGrid::from_geometry(&config.geometry);
+                match grid.render_layer(&result) {
                     Some(layer) => {
-                        if self.field_layers.apply_layer(field_id, layer) {
+                        let observed = FieldRequestKey {
+                            tick: observed.tick,
+                            revision: observed.revision,
+                            ..requested
+                        };
+                        if self.field_layers.apply_layer(observed, layer) {
                             self.frames
                                 .set_field_layers(self.field_layers.selected_layers());
                         }
@@ -236,9 +283,8 @@ impl DesktopRuntime {
                     || error.is_core(SimErrorCode::RevisionConflict)
                     || error.is_core(SimErrorCode::Busy);
                 if transient {
-                    // Snapshot moved between request and reply: retry on the
-                    // next accepted frame instead of flashing an error.
-                    self.field_layers.last_requested.remove(&field_id);
+                    // Keep the attempted key. Dropping it defeats the tick throttle
+                    // and can consume the entire command quota in a running world.
                     self.field_layers.last_error = None;
                 } else {
                     self.field_layers.last_error = Some(tr_fmt(
@@ -253,6 +299,7 @@ impl DesktopRuntime {
 
     pub(crate) fn toggle_field_layer(&mut self, field_id: u16, cx: &mut Context<Self>) {
         if self.field_layers.toggle(field_id) {
+            self.live_reads.refresh_fields();
             self.frames
                 .set_field_layers(self.field_layers.selected_layers());
             self.record_onboarding_event(OnboardingEvent::EnvironmentExperiment);
@@ -332,6 +379,7 @@ impl DesktopRuntime {
             self.debugger_v2.reset_context();
             self.sync_trace_for_selection_change(None);
             self.field_layers.reset_context();
+            self.live_reads = Default::default();
             self.frames.set_field_layers(Vec::new());
             self.phenotype_ui.reset_table();
             self.reset_vfx_context();
@@ -374,6 +422,10 @@ impl DesktopRuntime {
             shared
                 .vfx
                 .set_playback(frame.summary.state != SimState::Running, frame.tick);
+            let configuration = self.bridge.world_configuration(&frame);
+            shared
+                .vfx
+                .set_world_geometry(configuration.as_ref().map(|config| &config.geometry));
             shared.vfx.observe_frame(frame.as_ref());
         }
         self.refresh_minimap_density(&frame);
@@ -390,8 +442,7 @@ impl DesktopRuntime {
             self.summary_history.pop_front();
         }
         if first_or_context_changed {
-            // Fit the real scheduler world (near-origin 32x32 field units)
-            // instead of the older synthetic demo frame region.
+            // The introductory fit follows the actual founder positions.
             self.pending_fit = Some(frame_world_bounds(&frame));
             let _ = self.apply_pending_fit();
         }
@@ -434,6 +485,7 @@ impl DesktopRuntime {
         self.stats.frames += 1;
         self.poll_requested = false;
         if self.pending_cell_query.is_some()
+            || self.field_layers.loading
             || self.pending_cell_query_retry.is_some()
             || self.pending_fit.is_some()
             || self.has_pending_debug_work()

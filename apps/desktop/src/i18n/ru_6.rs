@@ -908,6 +908,10 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     ("field.gap.invalid", "НЕВАЛИДНЫЙ КАДР #{} ОТБРОШЕН · {}"),
     ("field.gap.resync", "РЕСИНХРОНИЗАЦИЯ #{} · {}"),
+    (
+        "field.bridge.no_grid",
+        "Для этого кадра нет размеров сетки полей.",
+    ),
     ("field.bridge.range_error", "GetField {}: {}"),
     ("field.bridge.error", "GetField {}: {} — {}"),
     (

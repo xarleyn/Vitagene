@@ -108,12 +108,12 @@ fn request_scheduling_throttles_running_and_refetches_on_pause_or_toggle() {
         world_epoch: 0,
         branch_id: TEST_BRANCH,
         tick,
-        revision: 0,
+        revision: tick,
         field_id,
     };
     // First tick: both default layers requested.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 10, 0, true, 10),
+        state.fields_to_request(0, TEST_BRANCH, 10, 10, true),
         vec![0, 1]
     );
     state.mark_requested(0, key(0, 10));
@@ -121,35 +121,148 @@ fn request_scheduling_throttles_running_and_refetches_on_pause_or_toggle() {
     // Same/next ticks inside the 30-tick running window: no new requests.
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 11, 0, true, 11)
+            .fields_to_request(0, TEST_BRANCH, 11, 11, true)
             .is_empty()
     );
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 39, 0, true, 39)
+            .fields_to_request(0, TEST_BRANCH, 39, 39, true)
             .is_empty()
     );
     // After the throttle window a refresh is requested again.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 40, 0, true, 40),
+        state.fields_to_request(0, TEST_BRANCH, 40, 40, true),
         vec![0, 1]
     );
     // Paused/step fetches immediately on a new tick.
     assert_eq!(
-        state.fields_to_request(0, TEST_BRANCH, 11, 0, false, 11),
+        state.fields_to_request(0, TEST_BRANCH, 11, 11, false),
         vec![0, 1]
     );
     // While a request is in flight no duplicate queries are issued.
     state.mark_pending(99, 0);
     assert!(
         state
-            .fields_to_request(0, TEST_BRANCH, 41, 0, false, 41)
+            .fields_to_request(0, TEST_BRANCH, 41, 41, false)
             .is_empty()
     );
     assert_eq!(state.take_pending(99), Some(0));
     // Layer result satisfies fresh request at the same frame tick.
     let layer = render_field_layer_from_tiles(&test_tiles(41), 32).unwrap();
-    assert!(state.apply_layer(0, layer));
-    let fields = state.fields_to_request(0, TEST_BRANCH, 41, 0, false, 41);
+    assert!(state.apply_layer(key(0, 41), layer));
+    let fields = state.fields_to_request(0, TEST_BRANCH, 41, 41, false);
     assert_eq!(fields, vec![1]);
+    for running in [true, false] {
+        assert_eq!(
+            state.fields_to_request(0, TEST_BRANCH, 41, 42, running),
+            vec![0, 1]
+        );
+    }
+}
+
+#[test]
+fn rectangular_grid_clips_both_axes_and_scales_world_bounds() {
+    let grid = FieldGrid::from_geometry(&WorldGeometryV2 {
+        width_cells: 131,
+        height_cells: 66,
+        cell_size_raw: V2_Q16_ONE_RAW * 3 / 2,
+        chunk_size: 16,
+        boundary_toroidal: true,
+        spatial_cell_size_raw: V2_Q16_ONE_RAW / 2,
+    });
+    let range = grid.tile_range(6, 2).unwrap();
+    assert_eq!((range.field_id, range.layer), (6, 2));
+    assert_eq!((range.min_chunk_x, range.min_chunk_y), (0, 0));
+    assert_eq!((range.max_chunk_x, range.max_chunk_y), (2, 1));
+
+    // Use a unique pattern across each seam. The host pads both edge tiles.
+    let mut result = test_tiles(91);
+    result.tiles.clear();
+    result.range_max_q16_16 = 255;
+    for chunk_x in 0..=2 {
+        for chunk_y in 0..=1 {
+            let mut values = vec![0; 64 * 64];
+            for y in 0..64 {
+                for x in 0..64 {
+                    let gx = chunk_x * 64 + x;
+                    let gy = chunk_y * 64 + y;
+                    if gx < 131 && gy < 66 {
+                        values[y * 64 + x] = ((gy * 131 + gx) % 251) as i32;
+                    }
+                }
+            }
+            result.tiles.push(FieldTileDataV1 {
+                chunk_x: chunk_x as i32,
+                chunk_y: chunk_y as i32,
+                values_q16_16: values,
+            });
+        }
+    }
+    let layer = grid.render_layer(&result).unwrap();
+    assert_eq!((layer.width, layer.height, layer.tick), (131, 66, 91));
+    assert_eq!(layer.bounds, WorldRect::new(0.0, 0.0, 196.5, 99.0));
+    assert_eq!(layer.values.len(), 131 * 66);
+    for (index, &value) in layer.values.iter().enumerate() {
+        assert_eq!(value, (index % 251) as u8, "field cell {index}");
+    }
+}
+
+#[test]
+fn rejects_missing_duplicate_out_of_grid_and_partial_tiles() {
+    let grid = FieldGrid {
+        width: 3,
+        height: 65,
+        cell_size_raw: V2_Q16_ONE_RAW / 2,
+    };
+    let mut result = test_tiles(7);
+    assert!(grid.render_layer(&result).is_none());
+    result.tiles.push(result.tiles[0].clone());
+    assert!(grid.render_layer(&result).is_none());
+    for (x, y) in [(0, 2), (1, 0), (i32::MAX, 1), (-1, 0), (0, -1)] {
+        result.tiles[1].chunk_x = x;
+        result.tiles[1].chunk_y = y;
+        assert!(grid.render_layer(&result).is_none(), "tile ({x}, {y})");
+    }
+    result.tiles[1].chunk_x = 0;
+    result.tiles[1].chunk_y = 1;
+    let layer = grid.render_layer(&result).unwrap();
+    assert_eq!(layer.bounds, WorldRect::new(0.0, 0.0, 1.5, 32.5));
+    result.next_cursor = Some(vec![1]);
+    assert!(grid.render_layer(&result).is_none());
+    result.next_cursor = None;
+    result.tile_width = 32;
+    assert!(grid.render_layer(&result).is_none());
+    result.tile_width = 64;
+    result.tiles[1].values_q16_16.pop();
+    assert!(grid.render_layer(&result).is_none());
+}
+
+#[test]
+fn validates_rectangular_protocol_and_world_limits_before_allocating() {
+    let grid = |width, height, cell_size_raw| FieldGrid {
+        width,
+        height,
+        cell_size_raw,
+    };
+    let one = V2_Q16_ONE_RAW;
+    for (w, h) in [(16_384, 64), (64, 16_384), (2_048, 512)] {
+        let range = grid(w, h, one).tile_range(1, 0).unwrap();
+        assert_eq!(field_range_tile_count(&range), 256);
+    }
+    let result = test_tiles(1);
+    for invalid in [
+        grid(0, 1, one),
+        grid(1, 0, one),
+        grid(3, 5, 0),
+        grid(3, 5, -one),
+        grid(2, 1, i32::MAX),
+        grid(1, 2, i32::MAX),
+        grid(16_385, 1, one),
+        grid(64, 16_385, one),
+        grid(2_048, 513, one),
+        grid(u32::MAX, u32::MAX, one),
+    ] {
+        assert!(invalid.tile_range(0, 0).is_err(), "{invalid:?}");
+        assert!(invalid.render_layer(&result).is_none(), "{invalid:?}");
+    }
 }

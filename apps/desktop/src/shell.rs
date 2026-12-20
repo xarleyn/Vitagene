@@ -11,6 +11,7 @@ mod inspector_chrome;
 mod inspector_sections;
 mod inspector_selected;
 mod keyboard;
+mod live_reads;
 mod minimap;
 mod mouse;
 mod navigation;
@@ -52,6 +53,7 @@ use inspector_sections::*;
 use inspector_selected::*;
 #[allow(unused_imports)]
 use keyboard::*;
+pub(crate) use live_reads::LiveReads;
 #[allow(unused_imports)]
 pub(crate) use minimap::*;
 #[allow(unused_imports)]

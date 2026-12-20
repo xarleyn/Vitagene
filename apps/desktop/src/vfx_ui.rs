@@ -13,6 +13,7 @@ use vitagene_protocol::sim::{
     AttackKindV1, CellDamageEventV1, CellTransferEventV1, DamageKindV1, FrameCellV1,
     SimEventPayloadV1, SimEventV1, SimFrameV1, TransmissionFireEventV1,
 };
+use vitagene_protocol::snapshot_v2::WorldGeometryV2;
 use vitagene_render::fixed_to_f32;
 use vitagene_render::frame::ViewFrame;
 use vitagene_render::fx::{
@@ -22,7 +23,6 @@ use vitagene_render::fx::{
     FxTransmissionFireEvent, FxTransmissionImpulseEvent, FxTransmissionPlasticityEvent,
     FxUnavailableEffect, FxUnavailableReason, FxUpdateOptions, FxWorldSize,
 };
-use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
 
 use crate::sim_bridge::VfxEventBatch;
 
@@ -260,12 +260,11 @@ impl Default for VfxPlayer {
 impl VfxPlayer {
     pub fn new(config: FxConfig) -> Self {
         let reduced_motion = config.reduced_motion;
-        let world = DESKTOP_LIVING_WORLD_CELLS as f32;
         Self {
             timeline: FxTimeline::new(config.clone()),
             config,
             reduced_motion,
-            world_size: Some(FxWorldSize::new(world, world)),
+            world_size: None,
             paused: false,
             tick: 0,
             started_at: None,
@@ -287,6 +286,22 @@ impl VfxPlayer {
             output: None,
             recent_unavailable: VecDeque::new(),
         }
+    }
+
+    /// Bind contact vectors to the committed frame's physical extents.
+    /// Unknown or walled worlds use the direct screen displacement.
+    pub fn set_world_geometry(&mut self, geometry: Option<&WorldGeometryV2>) {
+        self.set_world_size(geometry.and_then(|grid| {
+            if !grid.boundary_toroidal || grid.cell_size_raw <= 0 {
+                return None;
+            }
+            let extent = |cells: u32| {
+                let raw = i64::from(cells) * i64::from(grid.cell_size_raw);
+                i32::try_from(raw).ok().map(fixed_to_f32)
+            };
+            let size = FxWorldSize::new(extent(grid.width_cells)?, extent(grid.height_cells)?);
+            size.is_valid().then_some(size)
+        }));
     }
 
     /// Overrides the toroidal world dimensions used for shortest contact
@@ -503,6 +518,7 @@ impl VfxPlayer {
     pub fn reset(&mut self) {
         self.timeline.reset();
         self.timeline.set_reduced_motion(self.reduced_motion);
+        self.world_size = None;
         self.current_cells.clear();
         self.previous_cells.clear();
         self.frame_observed = false;

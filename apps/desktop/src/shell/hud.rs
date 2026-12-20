@@ -392,6 +392,7 @@ impl DesktopRuntime {
         self.ui.visual.color_mode = mode;
         self.shared.borrow_mut().color_mode = mode;
         if mode == CellColorMode::PhenotypeNatural {
+            self.live_reads.refresh_phenotype();
             self.phenotype_ui.table_last_key = None;
             self.poll_requested = true;
         }

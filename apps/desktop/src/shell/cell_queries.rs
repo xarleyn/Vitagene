@@ -172,10 +172,7 @@ impl DesktopRuntime {
             }
             return;
         }
-        // Throttle background `GetCell` refreshes while the world is running:
-        // querying every 30 Hz frame floods the bridge worker and makes the
-        // inspector values churn. Paused/step/keyframe frames still fetch the
-        // exact snapshot so single-step inspection stays authoritative.
+        // Only an exact answer can satisfy a paused or single-step inspection.
         let cached = self.cell_details.as_ref().filter(|cache| {
             cache.details.cell_id == cell_id
                 && cache.snapshot.world_epoch == frame.world_epoch
@@ -184,32 +181,10 @@ impl DesktopRuntime {
         let cached_matches = cached.is_some_and(|cache| {
             cache.snapshot.tick == frame.tick && cache.snapshot.revision == frame.revision
         });
-        let refresh_due = match cached {
-            Some(_) if cached_matches => false,
-            Some(cache) if frame.summary.state == SimState::Running => {
-                frame.tick
-                    >= cache
-                        .snapshot
-                        .tick
-                        .saturating_add(CELL_DETAILS_REFRESH_TICKS)
-            }
-            Some(_) => true,
-            None => true,
-        };
-        if !refresh_due {
+        if cached_matches {
             return;
         }
         let query_key = (frame.tick, frame.revision, cell_id);
-        if frame.summary.state == SimState::Running
-            && let Some((last_tick, _, last_cell)) = self.last_cell_query_snapshot
-            && last_cell == cell_id
-            && last_tick != frame.tick
-            && frame.tick < last_tick.saturating_add(CELL_DETAILS_REFRESH_TICKS)
-        {
-            // Previous attempt (successful or failed) belongs to a recent
-            // running snapshot; wait for the next refresh window.
-            return;
-        }
         if self
             .last_cell_query_snapshot
             .is_some_and(|key| key != query_key)

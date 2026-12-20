@@ -173,11 +173,13 @@ use vitagene_render::{
     build_field_overlays_from_render_layers, compute_cell_visual, fixed_from_f32, fixed_to_f32,
     genome_palette_slot, glow_atlas_png,
 };
+#[cfg(test)]
 use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;
 
+#[cfg(test)]
+use field_layers::render_field_layer_from_tiles;
 use field_layers::{
-    FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldLayerState, FieldRequestKey,
-    field_tile_range_for_world, render_field_layer_from_tiles,
+    FIELD_LAYER_CHANNELS, FIELD_QUERY_PAGE_LIMIT, FieldGrid, FieldLayerState, FieldRequestKey,
 };
 
 use accessibility::{ACCESSIBILITY_SPIKE, FOCUS_RING, STATUS_CUES, cue_for_sim_state};
@@ -237,10 +239,6 @@ const FOCUS_MIN_ZOOM: f32 = 2.0;
 const MAX_CELL_QUERY_ATTEMPTS: u8 = 3;
 /// Linear backoff base between retryable `GetCell` attempts.
 const CELL_QUERY_RETRY_BASE_MS: u64 = 120;
-/// Minimum committed-tick distance between background `GetCell` refreshes for
-/// a live selection while the world is running (30 ticks ≈ 0.5 s at 60 Hz).
-/// Paused/step frames still fetch the exact snapshot.
-const CELL_DETAILS_REFRESH_TICKS: u64 = 30;
 
 /// Non-blocking notice banner auto-hidden after this long.
 const GAP_BANNER_AUTO_HIDE: Duration = Duration::from_secs(5);
@@ -1021,6 +1019,7 @@ struct DesktopRuntime {
     live_debugger: LiveDebuggerState,
     /// Protocol v2.1 debugger state (`GetCellVm` + `GetTraceV2`, VIT-116).
     debugger_v2: DebuggerV2State,
+    live_reads: shell::LiveReads,
     field_layers: FieldLayerState,
     /// Local Genome Lab document workspace (VIT-130/VIT-70): multi-tab draft
     /// editor, validation, compare, VM-only sandbox and safe apply dialog.

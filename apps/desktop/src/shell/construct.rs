@@ -114,6 +114,7 @@ impl DesktopRuntime {
             genome_view: GenomeViewerState::default(),
             live_debugger: LiveDebuggerState::default(),
             debugger_v2: DebuggerV2State::default(),
+            live_reads: Default::default(),
             field_layers: FieldLayerState::default(),
             genome_lab,
             library: Default::default(),
