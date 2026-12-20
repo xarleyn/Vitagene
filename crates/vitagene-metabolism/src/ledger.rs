@@ -13,8 +13,8 @@
 //! * Light is an external energy input only when a photosynthesis reaction
 //!   executes; it is never counted as matter.
 
-use vitagene_cell::CellStore;
-use vitagene_cell::units::Q_RAW;
+use vitagene_cell::units::{Q_RAW, potential_from_weighted_matter};
+use vitagene_cell::{CellStore, PhenotypeMechanicsConfig};
 
 use crate::env::TestEnvironment;
 use crate::resource::ResourceKind;
@@ -54,17 +54,27 @@ impl MatterLedger {
         }
     }
 
-    /// Builds a snapshot from a cell store and a [`TestEnvironment`].
+    /// Builds a snapshot using the default wall mass configuration.
+    /// Use [`Self::from_world_with_config`] for custom phenotype mechanics.
+    pub fn from_world(cells: &CellStore, env: &TestEnvironment) -> Self {
+        Self::from_world_with_config(cells, env, &PhenotypeMechanicsConfig::default())
+    }
+
+    /// Builds a snapshot with the built wall counted once as membrane matter.
     ///
     /// Environment `Detritus` maps to the `detritus` bucket; all other local
     /// resources map to `fields`.
-    pub fn from_world(cells: &CellStore, env: &TestEnvironment) -> Self {
+    pub fn from_world_with_config(
+        cells: &CellStore,
+        env: &TestEnvironment,
+        phenotype: &PhenotypeMechanicsConfig,
+    ) -> Self {
         let mut ledger = Self::new();
         for cell in cells.iter() {
             for resource in ResourceKind::ALL {
-                let idx = resource.index();
-                ledger.cells[idx] += i64::from(resource.cell_raw(cell));
+                ledger.add_cells_raw(resource, i64::from(resource.cell_raw(cell)));
             }
+            ledger.add_cells_raw(ResourceKind::Membrane, cell.envelope_mass_raw(phenotype));
         }
         for resource in ResourceKind::ALL {
             let idx = resource.index();
@@ -188,12 +198,16 @@ impl PotentialLedger {
         resource.potential_raw(self.matter_raw_for(resource))
     }
 
-    /// Total chemical potential in raw energy.
+    /// Total chemical potential in raw energy. Round only after combining all
+    /// resources, so fractional contributions survive transfers between pools.
     pub fn total_raw(&self) -> i64 {
-        ResourceKind::ALL
-            .iter()
-            .map(|resource| self.potential_for(*resource))
-            .sum()
+        let weighted = ResourceKind::ALL
+            .into_iter()
+            .map(|resource| {
+                i128::from(self.matter_raw_for(resource)) * i128::from(resource.potential_u_per_q())
+            })
+            .sum();
+        potential_from_weighted_matter(weighted)
     }
 }
 
