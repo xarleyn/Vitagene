@@ -5583,6 +5583,7 @@ dependencies = [
 name = "vitagene-desktop"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "gpui",
  "gpui_platform",
  "image",

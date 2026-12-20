@@ -142,6 +142,9 @@ mod world_browser;
 mod world_browser_tests;
 mod world_browser_ui;
 mod world_viewport;
+#[cfg(test)]
+#[path = "../tests/unit/world_viewport_perf.rs"]
+mod world_viewport_perf;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

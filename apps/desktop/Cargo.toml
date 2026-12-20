@@ -24,4 +24,5 @@ vitagene-scheduler.workspace = true
 vitagene-ui-leaderboard = { path = "../../crates/vitagene-ui-leaderboard" }
 
 [dev-dependencies]
+criterion = "=0.8.2"
 gpui = { workspace = true, features = ["test-support"] }
