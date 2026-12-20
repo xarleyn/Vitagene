@@ -691,7 +691,7 @@ protocol readiness) и фактических возможностей исто�
 детерминированный state hash, G0-фототроф делится на тике 100, аудит
 массы/энергии сходится, есть CLI и JSON-сценарии. `apps/desktop` подключён к
 реальному `vitagene-scheduler::host::SimHost` через `SimBridge`
-(`SchedulerBackend`): живой мир G0 (8 основателей, рост 8→16→29→46+ клеток),
+(`SchedulerBackend`). Доступны стартовая «Лагуна» с 64 основателями,
 Play/Pause/Step/SetSpeed, `GetWorldSummary/GetCell/GetCells/GetGenome/
 DisassembleGenome/GetCapabilities`, Inspector на `GetCell` с
 `SnapshotRef`-корреляцией; `DemoFrameBackend` остался только явным fallback.
@@ -742,11 +742,13 @@ vertical/HGT, species heuristic и extinct archive с честными caveats;
 overlay (VIT-73: read-only track агентских действий/interventions/research
 metadata, approval inbox с пересчётом content hash и trusted approve,
 policy-гранты и двухшаговый pause/revoke действий агента, честный локальный
-статус без fake online). Desktop стартует на «живом» preset
-`desktop_living` (`desktop_living_config`: 256×256, периодический свет,
-12 основателей, мутации 2%/деление, cap 1024 клетки), который держит
-много поколений и эволюцию минуты, а не короткий дефолтный bloom; полевые
-слои (`Light/Sun`, `Nutrients`, `Temperature`, `Toxins`, `Oxygen`,
+статус без fake online). Стартовая [«Лагуна»](../scenarios/README.md#desktop_livingjson)
+создаётся по конфигурации `desktop_living_config`. Список из 32 позиций
+повторяется дважды. На сетке 256×256 стартуют 64 клетки с 15 разными
+программами (G0, G1 и G3–G15). В цикле из 600 тиков на свет приходится 480,
+на темноту 120. Вероятность мутации при делении составляет 2 %, предел
+популяции — 1024 живые клетки. Полевые слои
+(`Light/Sun`, `Nutrients`, `Temperature`, `Toxins`, `Oxygen`,
 `Carbon Dioxide`, `Signal`) запрашиваются через `GetField` v2.1 и рисуются
 CPU `RenderImage` heatmap (1–2 слоя, переключатель в Inspector → Field
 Overlays, throttle 30 тиков при Running, stale-легенды честные); модалки

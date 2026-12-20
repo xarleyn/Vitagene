@@ -124,6 +124,67 @@ fn run_cli(
 }
 
 #[test]
+fn desktop_living_json_matches_the_embedded_lagoon_and_all_64_founders() {
+    use scenario_shared::FounderRoster;
+    use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
+
+    let scenario =
+        parse_scenario_str(include_str!("../../../scenarios/desktop_living.json")).unwrap();
+    assert_eq!(
+        scenario.founder_roster,
+        Some(FounderRoster::Preset("lagoon".into()))
+    );
+    assert_eq!(scenario.ruleset_version, Some(2));
+    let from_json = build_reference(
+        &AssetResolver::new(None, None, None, repo_root()),
+        "desktop_living.json",
+        &ScenarioOverrides {
+            ticks: 0,
+            width: None,
+            height: None,
+            cells: None,
+        },
+    )
+    .unwrap();
+    // The embedded launch uses desktop_living_config(). Compare the entire
+    // effective config, including defaults absent from the scenario file.
+    let embedded = vitagene_scheduler::desktop_living_simulation().unwrap();
+    assert_eq!(from_json.config(), embedded.config());
+    assert_eq!(from_json.config().seed, 42);
+    assert_eq!(LIVING_ROSTER.len(), 32);
+
+    // Pin the founder mix independently of pigments and genome digests.
+    // The library includes G2, which has no slot in this particular preset.
+    let counts_by_genome = [4, 2, 0, 8, 2, 6, 8, 8, 4, 4, 2, 2, 2, 8, 2, 2];
+    let programs: Vec<_> = REFERENCE_GENOMES
+        .iter()
+        .map(|(_, source)| vitagene_genome::assemble(source).unwrap().encode().unwrap())
+        .collect();
+    for (label, sim) in [("JSON", &from_json), ("embedded", &embedded)] {
+        assert_eq!(sim.cells().len(), 64, "{label}");
+        assert_eq!(sim.genomes().len(), 15, "{label}");
+        let mut actual = [0; 16];
+        for (slot, cell) in sim.cells().iter().enumerate() {
+            let index = LIVING_ROSTER[slot % LIVING_ROSTER.len()];
+            let name = REFERENCE_GENOMES[index].0;
+            assert!(
+                name.starts_with(&format!("g{index}_")),
+                "{label} slot {slot}: {name}"
+            );
+            assert!(cell.is_alive());
+            assert_eq!(
+                sim.genomes().get_bytes(cell.genome),
+                Some(programs[index].as_slice()),
+                "{label} founder {slot} should carry {name}"
+            );
+            actual[index] += 1;
+        }
+        assert_eq!(actual, counts_by_genome, "{label}");
+    }
+    assert_eq!(from_json.state_hash(), embedded.state_hash());
+}
+
+#[test]
 fn shared_launch_plan_matches_cli_scenario_at_tick_0_and_after_n_ticks() {
     let root = repo_root();
     let resolver = AssetResolver::new(None, None, None, root.clone());
@@ -131,6 +192,16 @@ fn shared_launch_plan_matches_cli_scenario_at_tick_0_and_after_n_ticks() {
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp).unwrap();
     let cases = [
+        (
+            "desktop_living.json",
+            ScenarioOverrides {
+                ticks: 6,
+                width: None,
+                height: None,
+                cells: None,
+            },
+            6u64,
+        ),
         (
             "genesis_phototroph.json",
             ScenarioOverrides {

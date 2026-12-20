@@ -2008,11 +2008,20 @@ fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
     assert_eq!(config.world.height_cells, 256);
     assert_eq!(config.initial_cells, 64);
     assert_eq!(config.max_cells, 1024);
-    assert!(config.light_cycle.is_some());
+    assert_eq!(
+        config.light_cycle,
+        Some(crate::LightCycle {
+            period_ticks: 600,
+            on_ticks: 480,
+            on_level_raw: crate::LIGHT_FULL_RAW,
+            off_level_raw: 0,
+        })
+    );
     assert!(config.offspring.mutation_enabled);
     assert_eq!(config.offspring.mutation_rate_ppm, 20_000);
 
     let mut sim = crate::desktop_living_simulation().expect("living simulation builds");
+    assert_eq!(sim.config(), &config);
     // 700 base ticks at 60 Hz == 11.67 s: the startup must still have a live,
     // actively developing population past the user's 10-second observation bar.
     sim.run_ticks(700).expect("700 ticks run");
@@ -2026,7 +2035,7 @@ fn desktop_living_scenario_is_valid_and_alive_past_ten_seconds() {
         "living world never divided: {summary:?}"
     );
     assert!(
-        summary.genomes > 1,
-        "mutations should intern multiple genomes: {summary:?}"
+        sim.counters().mutation_events > 0,
+        "living world produced no mutation events: {summary:?}"
     );
 }
