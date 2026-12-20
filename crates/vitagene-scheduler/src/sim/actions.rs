@@ -204,9 +204,15 @@ impl Simulation {
         mut envelopes: Vec<ActionEnvelope>,
     ) -> Result<(), SimError> {
         order_action_envelopes(&mut envelopes);
+        self.resolve_ordered_actions(envelopes.iter())
+    }
+
+    pub(super) fn resolve_ordered_actions<'a>(
+        &mut self,
+        mut envelopes: impl Iterator<Item = &'a ActionEnvelope>,
+    ) -> Result<(), SimError> {
         let mut deaths = ContactDeaths::default();
         let result = envelopes
-            .iter()
             .try_for_each(|envelope| self.resolve_non_metabolic_envelope(envelope, &mut deaths));
         // A later failure never rolls back an already committed death.
         deaths.finish(self)?;

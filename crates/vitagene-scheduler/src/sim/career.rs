@@ -38,16 +38,25 @@ impl CareerLedger {
     }
 
     pub(super) fn intent(&mut self, id: CellId, intent: &ActionIntent) {
+        self.intents(id, std::slice::from_ref(intent));
+    }
+
+    pub(super) fn intents(&mut self, id: CellId, intents: &[ActionIntent]) {
+        if intents.is_empty() {
+            return;
+        }
         self.record(id, |c| {
-            credit(&mut c.actions, 1);
-            match intent {
-                ActionIntent::Absorb { .. } => credit(&mut c.absorb_attempts, 1),
-                ActionIntent::Digest { .. } | ActionIntent::Puncture { .. } => {
-                    credit(&mut c.attack_attempts, 1)
+            for intent in intents {
+                credit(&mut c.actions, 1);
+                match intent {
+                    ActionIntent::Absorb { .. } => credit(&mut c.absorb_attempts, 1),
+                    ActionIntent::Digest { .. } | ActionIntent::Puncture { .. } => {
+                        credit(&mut c.attack_attempts, 1)
+                    }
+                    ActionIntent::Repair { .. } => credit(&mut c.repair_attempts, 1),
+                    ActionIntent::Transfer { .. } => credit(&mut c.transfer_attempts, 1),
+                    _ => {}
                 }
-                ActionIntent::Repair { .. } => credit(&mut c.repair_attempts, 1),
-                ActionIntent::Transfer { .. } => credit(&mut c.transfer_attempts, 1),
-                _ => {}
             }
         });
     }

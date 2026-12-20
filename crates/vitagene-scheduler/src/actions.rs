@@ -265,6 +265,31 @@ pub fn order_action_envelopes(envelopes: &mut [ActionEnvelope]) {
     });
 }
 
+/// VM lanes and the deterministic worker merge emit cells in ascending ID
+/// order. Keeping each priority together preserves that order. The normal
+/// comparator handles exceptional ties (e.g. saturated ordinals) and unsorted
+/// inputs while taking a single linear pass over an already sorted bucket.
+#[derive(Default)]
+pub(crate) struct VmActionBatch {
+    buckets: BTreeMap<std::cmp::Reverse<u8>, Vec<ActionEnvelope>>,
+}
+
+impl VmActionBatch {
+    pub(crate) fn push(&mut self, action: ActionEnvelope) {
+        self.buckets
+            .entry(std::cmp::Reverse(action.priority()))
+            .or_default()
+            .push(action);
+    }
+
+    pub(crate) fn ordered(&mut self) -> impl Iterator<Item = &ActionEnvelope> {
+        for bucket in self.buckets.values_mut() {
+            order_action_envelopes(bucket);
+        }
+        self.buckets.values().flatten()
+    }
+}
+
 /// True for intents handled by the metabolism subsystem (`ABSORB`,
 /// `SYNTHESIZE`, `CONVERT`).
 pub const fn is_metabolic_intent(intent: &ActionIntent) -> bool {

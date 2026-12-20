@@ -187,6 +187,51 @@ fn wide_offset_gradient_samples_the_same_column_in_both_directions() {
 }
 
 #[test]
+fn ordered_slots_and_sparse_fallback_match_full_perception_after_gaps_in_all_three_maps() {
+    let make = || {
+        let config = SimConfig {
+            initial_cells: 8,
+            max_cells: 32,
+            ..SimConfig::default()
+        };
+        let mut sim = Simulation::from_asm(config, crate::G0_PHOTOTROPH_ASM).unwrap();
+        sim.run_ticks(2).unwrap();
+        sim.kill_cell(CellId(3), DeathCause::UserCommand).unwrap();
+        sim
+    };
+    for missing in [false, true] {
+        let (mut reference, mut fast) = (make(), make());
+        reference.capture_plan.instruction_cells.insert(CellId(1));
+        for sim in [&mut fast, &mut reference] {
+            if missing {
+                for id in [CellId(1), CellId(4), CellId(8)] {
+                    sim.vm_states.remove(&id);
+                    sim.instruction_counts.remove(&id);
+                    sim.pending_metabolic.remove(&id);
+                }
+            }
+            // Extra entries sort before, inside and after the live range.
+            for id in [CellId(0), CellId(3), CellId(99)] {
+                sim.vm_states.insert(id, VmState::new(0));
+                sim.instruction_counts.insert(id, u128::MAX);
+                sim.pending_metabolic.entry(id).or_default();
+            }
+        }
+        for _ in 0..10 {
+            reference.step().unwrap();
+            fast.step().unwrap();
+            assert_eq!(fast.state_hash(), reference.state_hash());
+            assert_eq!(fast.vm_states, reference.vm_states);
+            assert_eq!(fast.instruction_counts, reference.instruction_counts);
+            assert_eq!(fast.pending_metabolic, reference.pending_metabolic);
+            assert_eq!(fast.career_snapshot(), reference.career_snapshot());
+            assert_eq!(fast.counters(), reference.counters());
+            assert_eq!(fast.audit(), reference.audit());
+        }
+    }
+}
+
+#[test]
 fn mutating_population_matches_complete_perception_through_birth_and_reload() {
     let mut cfg = SimConfig {
         initial_cells: 8,

@@ -5,6 +5,56 @@ fn env(cell: u64, ordinal: u16, tick: u64, intent: ActionIntent) -> ActionEnvelo
 }
 
 #[test]
+fn vm_priority_buckets_match_flat_sort_even_with_shuffled_lanes_and_ties() {
+    let intents = [
+        ActionIntent::Divide,
+        ActionIntent::Replicate,
+        ActionIntent::Repair { amount: 1 },
+        ActionIntent::Absorb {
+            channel: 0,
+            amount: 7,
+        },
+        ActionIntent::Convert {
+            from: 0,
+            to: 1,
+            amount: 3,
+        },
+        ActionIntent::Synthesize {
+            product: 2,
+            amount: 1,
+        },
+        ActionIntent::Rotate { delta: -3 },
+        ActionIntent::Rotate { delta: 4 },
+    ];
+    let mut emitted = Vec::new();
+    for id in 1..=33 {
+        for (ordinal, intent) in intents.into_iter().enumerate() {
+            emitted.push(env(id, ordinal as u16, 3, intent));
+            for tick in [4, 2, 4] {
+                emitted.push(env(id, u16::MAX, tick, intent).with_provenance(
+                    Some(ordinal as u16),
+                    None,
+                    Some(tick),
+                ));
+            }
+        }
+    }
+    let mut reference = emitted.clone();
+    order_action_envelopes(&mut reference);
+    for shift in [0, 1, 33, 72] {
+        emitted.rotate_left(shift);
+        let mut batch = VmActionBatch::default();
+        for action in &emitted {
+            batch.push(action.clone());
+        }
+        assert!(batch.ordered().eq(&reference));
+        assert!(batch.ordered().eq(&reference));
+        emitted.reverse();
+    }
+    assert_eq!(VmActionBatch::default().ordered().count(), 0);
+}
+
+#[test]
 fn ordering_is_priority_then_cell_then_tick_then_ordinal() {
     let mut envelopes = vec![
         env(

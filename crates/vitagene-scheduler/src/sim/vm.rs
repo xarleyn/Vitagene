@@ -1,4 +1,39 @@
 use super::*;
+use crate::actions::VmActionBatch;
+
+// Most ordered maps already have one entry per live cell. Walk them in
+// lockstep instead of searching each B-tree from its root for every cell.
+// Preflight keeps sparse/legacy maps lazy and avoids traversing unbounded
+// instruction history when archived records outnumber the live population.
+enum CellSlots<'a, T> {
+    Ordered(std::collections::btree_map::IterMut<'a, CellId, T>),
+    ById(&'a mut BTreeMap<CellId, T>),
+}
+
+impl<'a, T> CellSlots<'a, T> {
+    fn new(cells: &CellStore, map: &'a mut BTreeMap<CellId, T>) -> Self {
+        if map.len() >= cells.len() && map.len() - cells.len() <= cells.len() {
+            let mut keys = map.keys().copied().peekable();
+            if cells.ids().all(|id| {
+                while keys.next_if(|&key| key < id).is_some() {}
+                keys.next_if_eq(&id).is_some()
+            }) {
+                return Self::Ordered(map.iter_mut());
+            }
+        }
+        Self::ById(map)
+    }
+
+    fn next_slot(&mut self, id: CellId, create: impl FnOnce() -> T) -> Result<&mut T, SimError> {
+        match self {
+            Self::Ordered(entries) => entries
+                .find(|&(&key, _)| key == id)
+                .map(|(_, value)| value)
+                .ok_or(SimError::Invariant("cell slots requested out of order")),
+            Self::ById(map) => Ok(map.entry(id).or_insert_with(create)),
+        }
+    }
+}
 
 impl Simulation {
     // A single observer may read a neighbor that does not read anything
@@ -333,7 +368,7 @@ impl Simulation {
         }
         self.vm_states = merged.into_iter().collect();
 
-        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+        let mut resolved = VmActionBatch::default();
         for output in outputs {
             let base = output.chunk_index * chunk_size;
             let mut action_cursor = 0usize;
@@ -375,11 +410,11 @@ impl Simulation {
                 let count = lane.action_count as usize;
                 let action_slice = &output.actions[action_cursor..action_cursor + count];
                 action_cursor += count;
+                self.careers.intents(id, action_slice);
                 let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
                 for (ordinal, intent) in action_slice.iter().enumerate() {
                     let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                     let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
-                    self.careers.intent(id, intent);
                     self.counters.action_envelopes =
                         self.counters.action_envelopes.saturating_add(1);
                     if is_metabolic_intent(intent) {
@@ -406,7 +441,7 @@ impl Simulation {
             }
         }
 
-        self.resolve_action_batch(resolved)?;
+        self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }
 
@@ -423,8 +458,11 @@ impl Simulation {
             .enabled
             .then_some(self.config.transmission.receive_slot);
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
-        let mut resolved: Vec<ActionEnvelope> = Vec::new();
+        let mut resolved = VmActionBatch::default();
 
+        let mut states = CellSlots::new(&self.cells, &mut self.vm_states);
+        let mut instructions = CellSlots::new(&self.cells, &mut self.instruction_counts);
+        let mut metabolic = CellSlots::new(&self.cells, &mut self.pending_metabolic);
         for cell in self.cells.iter_mut() {
             if !cell.is_alive() {
                 continue;
@@ -456,13 +494,13 @@ impl Simulation {
                 transmission_receive,
                 reads,
             );
-            let mut vm = self
+            let vm = self
                 .vm_slot
-                .take()
+                .as_mut()
                 .ok_or(SimError::Invariant("VM scratch slot missing"))?;
             vm.clear_trace();
             let (executed_instructions, faults, fuel_after) = {
-                let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
+                let state_slot = states.next_slot(id, || VmState::new(0))?;
                 std::mem::swap(&mut vm.state, state_slot);
                 vm.state.fuel = energy_before;
                 let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
@@ -470,7 +508,6 @@ impl Simulation {
                 std::mem::swap(&mut vm.state, state_slot);
                 (report.executed_instructions, report.faults, fuel_after)
             };
-            self.vm_slot = Some(vm);
             cell.energy_raw = fuel_after;
             let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
             self.careers.record(id, |c| credit(&mut c.vm_raw, spent));
@@ -490,24 +527,24 @@ impl Simulation {
             self.vm_instructions_u128 = self
                 .vm_instructions_u128
                 .saturating_add(u128::from(executed_instructions));
-            let scoped_instructions = self.instruction_counts.entry(id).or_insert(0);
+            let scoped_instructions = instructions.next_slot(id, || 0)?;
             *scoped_instructions =
                 scoped_instructions.saturating_add(u128::from(executed_instructions));
             self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
+            self.careers.intents(id, self.action_buf.as_slice());
             let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                 let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
-                self.careers.intent(id, intent);
                 self.counters.action_envelopes = self.counters.action_envelopes.saturating_add(1);
                 if is_metabolic_intent(intent) {
                     let entry = match pending_entry {
                         Some(ref mut existing) => &mut **existing,
                         None => {
-                            let inserted = self.pending_metabolic.entry(id).or_insert_with(|| {
+                            let inserted = metabolic.next_slot(id, || {
                                 Vec::with_capacity(PENDING_METABOLIC_LIMIT.min(12))
-                            });
+                            })?;
                             pending_entry = Some(inserted);
                             pending_entry.as_mut().expect("entry just inserted")
                         }
@@ -523,7 +560,7 @@ impl Simulation {
             }
         }
 
-        self.resolve_action_batch(resolved)?;
+        self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }
 }
