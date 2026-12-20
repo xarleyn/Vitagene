@@ -31,6 +31,38 @@ fn mutate(graph: &mut LineageGraph, id: u64, parents: &[u64], kind: MutationKind
 }
 
 #[test]
+fn sorted_delta_matches_full_export_for_sparse_and_repeated_events() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 4, 10);
+    for (event, child, parent) in [(90, 9, 4), (95, 7, 9), (99, 9, 4), (100, 5, 4)] {
+        graph
+            .add_event(
+                LineageEventId(event),
+                GenomeId(child),
+                &[LineageEdge::new(
+                    GenomeId(parent),
+                    GenomeId(child),
+                    EdgeKind::VerticalMutation,
+                )],
+                MutationKind::Point,
+                Tick(event),
+                CellId(event),
+                LineageId(10),
+                None,
+            )
+            .unwrap();
+    }
+    for cursor in [0, 1, 4, 89, 90, 95, 99, 100, u64::MAX] {
+        let expected: Vec<_> = graph
+            .records_sorted()
+            .into_iter()
+            .filter(|record| record.event_id.raw() > cursor)
+            .collect();
+        assert_eq!(graph.records_sorted_after(LineageEventId(cursor)), expected);
+    }
+}
+
+#[test]
 fn hgt_only_edges_do_not_increase_birth_depth() {
     let mut graph = LineageGraph::new();
     founder(&mut graph, 1, 10);

@@ -208,6 +208,19 @@ impl LineageGraph {
         records
     }
 
+    /// Return only events newer than the cursor, in the same canonical
+    /// order as `records_sorted`. Event IDs may be sparse.
+    pub fn records_sorted_after(&self, cursor: LineageEventId) -> Vec<&MutationRecord> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let mut records: Vec<_> = self
+            .events
+            .range((Excluded(cursor), Unbounded))
+            .map(|(_, record)| record)
+            .collect();
+        records.sort_by_key(|record| (record.birth_depth, record.genome_id, record.event_id));
+        records
+    }
+
     /// Exports cloned records (including typed edges and event IDs) in canonical order.
     pub fn export_records(&self) -> Vec<MutationRecord> {
         self.records_sorted().into_iter().cloned().collect()

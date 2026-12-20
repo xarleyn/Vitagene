@@ -465,15 +465,19 @@ impl HostCore {
         if excess > 0 {
             self.observed_lineage_events.drain(..excess);
         }
-        let new_records: Vec<vitagene_lineage::MutationRecord> = self
+        let new_records = self
             .sim
             .lineage()
-            .records_sorted()
-            .into_iter()
-            .filter(|record| record.event_id.raw() > self.mutation_event_cursor)
-            .cloned()
-            .collect();
-        let mut mutation_events = Vec::new();
+            .records_sorted_after(vitagene_lineage::LineageEventId(self.mutation_event_cursor));
+        // Several independent births and a transfer can all intern the
+        // same genome on this tick. Only the actual child has a parent.
+        let mut divisions = BTreeMap::new();
+        if !new_records.is_empty() {
+            for division in &capture.divisions {
+                divisions.insert(division.child_cell_id, division);
+            }
+        }
+        let mut mutation_events = Vec::with_capacity(new_records.len());
         for record in new_records {
             self.mutation_event_cursor = self.mutation_event_cursor.max(record.event_id.raw());
             let Some(genome) = self.genome_ref(record.genome_id) else {
@@ -491,17 +495,14 @@ impl HostCore {
             if mutation_kind.is_origin() {
                 parent_genomes.clear();
             }
-            let mut parent_cell_id = capture
-                .divisions
-                .iter()
-                .find(|division| {
-                    division.child_genome_id == record.genome_id
-                        || division.child_cell_id == record.cell_id.raw()
+            let parent_cell_id = divisions
+                .get(&record.cell_id.raw())
+                .filter(|division| {
+                    division.tick == record.tick.get()
+                        && division.child_genome_id == record.genome_id
+                        && division.parent_cell_id != record.cell_id.raw()
                 })
                 .map(|division| division.parent_cell_id);
-            if parent_cell_id == Some(record.cell_id.raw()) {
-                parent_cell_id = None;
-            }
             mutation_events.push(SimEventPayloadV1::Mutation(MutationEventV2 {
                 lineage_event_id: record.event_id.raw(),
                 mutation_kind,

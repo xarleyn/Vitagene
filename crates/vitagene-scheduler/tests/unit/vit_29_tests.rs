@@ -280,6 +280,156 @@ fn host_emits_versioned_mutation_event_from_committed_lineage_record() {
 }
 
 #[test]
+fn host_mutation_parent_matches_each_division_when_children_share_one_genome() {
+    let mut config = SimConfig {
+        initial_cells: 2,
+        initial_spacing: vitagene_core::Fx::from_int(8),
+        max_cells: 4,
+        ..SimConfig::default()
+    };
+    config.cell.initial_energy_raw = 2_000 * 256;
+    config.cell.initial_biomass_raw = 16 * 65_536;
+    config.cell.initial_membrane_raw = 8 * 65_536;
+    config.offspring.mutation_enabled = true;
+    config.offspring.mutation_rate_ppm = vitagene_evolution::MUTATION_RATE_SCALE;
+    // Whole-genome duplication always yields the same interned child genome.
+    let mut weights = [0u16; 9];
+    weights[MutationKind::GenomeDuplication.index()] = 1;
+    let genome = assemble(IDLE_ASM)
+        .unwrap()
+        .with_mutator_locus(MutatorLocus::weighted(0, weights, 0));
+    let build = || {
+        let mut sim = Simulation::new(config.clone(), &genome).unwrap();
+        for id in sim.cells.ids().collect::<Vec<_>>() {
+            sim.cells.get_mut(id).unwrap().lifecycle = LifecycleState::ReadyToDivide {
+                started_tick: Tick(0),
+                ready_tick: Tick(0),
+                expires_tick: Tick(100),
+                genome_len_instructions: 1,
+                duration_ticks: 1,
+                reserved_b_raw: 8 * 65_536,
+                reserved_m_raw: 4 * 65_536,
+            };
+            sim.divide_requests.insert(id);
+        }
+        sim
+    };
+    let mut control = build();
+    control.run_ticks(2).unwrap();
+    let divisions = &control.tick_capture().divisions;
+    assert_eq!(divisions.len(), 2);
+    assert_eq!(divisions[0].child_genome_id, divisions[1].child_genome_id);
+    assert_ne!(divisions[0].parent_cell_id, divisions[1].parent_cell_id);
+    let mut state = HostState::spawn(build());
+    state.step(2);
+    assert_eq!(
+        state.host.state_hash().unwrap().as_bytes(),
+        &control.state_hash()
+    );
+    let events = state.host.drain_events();
+    let mutations: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            SimEventPayloadV1::Mutation(mutation) => Some(mutation),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(mutations.len(), 2);
+    assert_eq!(mutations[0].genome, mutations[1].genome);
+    assert_ne!(mutations[0].lineage_event_id, mutations[1].lineage_event_id);
+    for division in divisions {
+        let event = mutations
+            .iter()
+            .find(|m| m.cell_id == division.child_cell_id)
+            .unwrap();
+        assert_eq!(event.mutation_kind, MutationKindV2::GenomeDuplication);
+        assert_eq!(
+            event.parent_cell_id,
+            Some(division.parent_cell_id),
+            "wrong parent for child {}",
+            division.child_cell_id
+        );
+    }
+}
+
+#[test]
+fn host_mutation_parent_is_absent_for_unrelated_transfer_of_the_same_genome() {
+    use vitagene_core::{Fx, Vec2};
+    let mut config = SimConfig {
+        initial_cells: 3,
+        max_cells: 4,
+        world: vitagene_world::WorldConfig::new(8, 8, Fx::from_int(4)).with_chunk_size(8),
+        ..SimConfig::default()
+    };
+    config.cell.initial_energy_raw = 2_000 * 256;
+    config.cell.initial_biomass_raw = 16 * 65_536;
+    config.cell.initial_membrane_raw = 8 * 65_536;
+    config.offspring.mutation_enabled = false;
+    let recipient = assemble(
+        "GENE Receive\n    LOAD R0, #0\n    EXCHANGE R0\n    INTEGRATE 1\n    SILENCE Receive\nEND\n",
+    ).unwrap();
+    let donor = assemble(IDLE_ASM).unwrap();
+    let integrated = vitagene_genome::integrate_donor_gene(&recipient, &donor, 1).unwrap();
+    let founders = [recipient, donor, integrated];
+    // The first two cells exchange a gene. The isolated third cell carries
+    // the result from genesis and divides unchanged on the same tick.
+    let positions = [
+        Vec2::new(Fx::from_int(2), Fx::from_int(2)),
+        Vec2::new(Fx::from_int(5), Fx::from_int(2)),
+        Vec2::new(Fx::from_int(18), Fx::from_int(18)),
+    ];
+    let build = || {
+        let mut sim =
+            Simulation::new_with_founders_at(config.clone(), &founders, Some(&positions)).unwrap();
+        let parent = sim.cells.ids().last().unwrap();
+        sim.cells.get_mut(parent).unwrap().lifecycle = LifecycleState::ReadyToDivide {
+            started_tick: Tick(0),
+            ready_tick: Tick(0),
+            expires_tick: Tick(100),
+            genome_len_instructions: 5,
+            duration_ticks: 1,
+            reserved_b_raw: 8 * 65_536,
+            reserved_m_raw: 4 * 65_536,
+        };
+        sim.divide_requests.insert(parent);
+        sim
+    };
+    let mut control = build();
+    let recipient = control.cells.ids().next().unwrap();
+    control.run_ticks(2).unwrap();
+    assert_eq!(control.counters().hgt_integrations, 1);
+    let [division] = control.tick_capture().divisions.as_slice() else {
+        panic!("expected one unrelated division on the transfer tick");
+    };
+    assert_ne!(division.child_cell_id, recipient.raw());
+    assert_ne!(division.parent_cell_id, recipient.raw());
+    assert_eq!(
+        division.child_genome_id,
+        control.cells.get(recipient).unwrap().genome
+    );
+    let mut state = HostState::spawn(build());
+    state.step(2);
+    assert_eq!(
+        state.host.state_hash().unwrap().as_bytes(),
+        &control.state_hash()
+    );
+    let events = state.host.drain_events();
+    let transfer = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            SimEventPayloadV1::Mutation(m)
+                if m.mutation_kind == MutationKindV2::HorizontalTransfer =>
+            {
+                Some(m)
+            }
+            _ => None,
+        })
+        .expect("transfer event");
+    assert_eq!(transfer.cell_id, recipient.raw());
+    assert_eq!(transfer.parent_cell_id, None);
+}
+
+#[test]
 fn host_memory_write_breakpoint_watchpoint_pauses_at_completed_tick() {
     let config = SimConfig {
         initial_cells: 1,
