@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "name": "predator_playground_reaper",
+  "description": "Авторская программа g16_reaper и 24 фототрофа G0 на решётке 5 × 5 при полном освещении.",
+  "ruleset_version": 2,
+  "founders": [
+    {"genome": "../../../../../genomes/reference/g0_phototroph.asm", "count": 24},
+    {"genome": "reaper.asm", "count": 1}
+  ],
+  "seed": 42,
+  "ticks": 600,
+  "initial_cells": 25,
+  "max_cells": 512,
+  "world_width_cells": 32,
+  "world_height_cells": 32,
+  "cell_size_q16": 65536,
+  "chunk_size": 16,
+  "founder_spacing_q16": 262144,
+  "light_q16": 65536,
+  "light_gradient_q16": 0,
+  "nutrients_q16": 1572864,
+  "toxins_q16": 0,
+  "temperature_q16": 0,
+  "oxygen_q16": 65536,
+  "carbon_dioxide_q16": 65536,
+  "decomposition_rate_q16": 512,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "mutation_rate_ppm": 0,
+  "summary_every": 100
+}
