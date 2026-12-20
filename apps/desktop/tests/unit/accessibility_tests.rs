@@ -1666,6 +1666,30 @@ fn accessibility_shell_keeps_actions_telemetry_and_speed_controls_inside_panels(
 }
 
 #[test]
+fn dismissing_the_guide_restores_viewport_shortcuts() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.), px(576.)));
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.onboarding.reopen();
+                runtime.ui.visual.dev_mode = false;
+                cx.notify();
+            });
+        });
+        tab_to(&view, cx, "onboarding-dismiss");
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_element_id(&tree, "onboarding-dismiss").is_none());
+        tap_key(cx, "f3");
+        assert!(cx.update(|_, app| view.read(app).ui.visual.dev_mode));
+        assert_eq!(
+            cx.update(|_, app| view.read(app).ui.focus.focused()),
+            FocusRegion::Viewport
+        );
+    });
+}
+
+#[test]
 fn accessibility_compact_modals_keep_headers_and_keyboard_selection_in_view() {
     with_a11y_desktop(|view, cx| {
         cx.simulate_resize(size(px(1024.0), px(576.0)));

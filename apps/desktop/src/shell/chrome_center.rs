@@ -271,8 +271,11 @@ impl DesktopRuntime {
                                 false,
                                 AMBER,
                                 cx,
-                                |this, _window, cx| {
+                                |this, window, cx| {
                                     this.ui.onboarding.dismiss();
+                                    // The button leaves the focus tree with the guide.
+                                    this.ui.focus.set(FocusRegion::Viewport);
+                                    window.focus(&this.focus_handle, cx);
                                     this.sync_ui_session_file();
                                     cx.notify();
                                 },
