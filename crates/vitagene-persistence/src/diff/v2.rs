@@ -623,6 +623,30 @@ fn scheduler_fields(left: &SchedulerStateV2, right: &SchedulerStateV2) -> Vec<Fi
         }
         _ => {}
     }
+    match (&left.careers, &right.careers) {
+        (Some(a), Some(b)) => {
+            diff_scalar_fields!(a, b, "careers", &mut out, [capacity, evicted]);
+            push_slice_field(&mut out, "careers.live", &a.live, &b.live);
+            push_slice_field(&mut out, "careers.archived", &a.archived, &b.archived);
+            // The v2 root keys records by cell ID. Retention evicts in
+            // stored queue order, even for deaths within the same tick.
+            // A counter difference can precede the first differing ID.
+            if let Some((index, (before, after))) = a
+                .archived
+                .iter()
+                .zip(&b.archived)
+                .enumerate()
+                .find(|(_, (x, y))| x.cell_id != y.cell_id)
+            {
+                out.push(field_modified(
+                    format!("careers.archived[{index}].cell_id"),
+                    before.cell_id.to_string(),
+                    after.cell_id.to_string(),
+                ));
+            }
+        }
+        (a, b) => push_generic_field(&mut out, "careers.present", &a.is_some(), &b.is_some()),
+    }
     if left.long_state != right.long_state {
         match (&left.long_state, &right.long_state) {
             (Some(left_value), Some(right_value)) => {
