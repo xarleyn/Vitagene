@@ -15,6 +15,9 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 use vitagene_world::WorldConfig;
 
+#[path = "../examples/baseline_10k/workloads.rs"]
+mod workloads;
+
 const P1K_SEED: u64 = DEFAULT_SEED;
 const P1K_TICKS_PER_ITER: u64 = 10;
 const P10K_TICKS_PER_ITER: u64 = 2;
@@ -197,11 +200,57 @@ fn bench_contact_death(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_isolated_10k(c: &mut Criterion) {
+    let mut group = c.benchmark_group("scheduler_isolated_10k");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(5));
+    group.throughput(Throughput::Elements(u64::from(BenchmarkKind::P10k.cells())));
+    let mut checked = false;
+    group.bench_function("resolve_moves", |b| {
+        if !checked {
+            let (mut sim, moves) = workloads::movement_batch();
+            sim.resolve_action_envelopes(&moves).expect("sample moves");
+            workloads::check_movement(&sim);
+            checked = true;
+        }
+        b.iter_batched_ref(
+            workloads::movement_batch,
+            |(sim, moves)| {
+                sim.resolve_action_envelopes(moves).expect("resolve moves");
+                black_box(sim.counters().moves);
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    let side = u64::from(vitagene_bench::config::E10K_WORLD_CELLS);
+    group.throughput(Throughput::Elements(side * side));
+    let world = std::cell::OnceCell::new();
+    group.bench_function("chemistry_step", |b| {
+        let sim = world.get_or_init(|| {
+            let sim = workloads::evolving();
+            let report = sim
+                .chemistry()
+                .clone()
+                .step(&mut sim.world().clone())
+                .expect("sample fields");
+            assert!(report.is_conserved());
+            sim
+        });
+        b.iter_batched_ref(
+            || (sim.chemistry().clone(), sim.world().clone()),
+            |(chemistry, fields)| black_box(chemistry.step(fields).expect("field update")),
+            BatchSize::PerIteration,
+        );
+    });
+    group.finish();
+}
+
 criterion_group!(
     scheduler_benches,
     bench_passive_tick,
     bench_full_run_ticks,
     bench_mass_death,
-    bench_contact_death
+    bench_contact_death,
+    bench_isolated_10k
 );
 criterion_main!(scheduler_benches);
