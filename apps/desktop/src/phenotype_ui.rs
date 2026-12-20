@@ -87,54 +87,62 @@ fn phenotype_preview_widget(
         .border_color(rgb(LINE))
         .bg(rgb(VIEWPORT_BG))
         .overflow_hidden()
-        .child(gpui::canvas(
-            move |bounds, _window, _cx| bounds,
-            move |bounds, _prepaint, window, _cx| {
-                let center_x = bounds.origin.x.as_f32() + bounds.size.width.as_f32() * 0.5;
-                let center_y = bounds.origin.y.as_f32() + bounds.size.height.as_f32() * 0.5;
-                let instance =
-                    CellPhenotypeInstance::from_visual(&visual, radius, LodTier::Near, 0.0);
-                let boundary = instance.boundary(radius);
-                if boundary.len() < 3 {
-                    return;
-                }
-                let mut fill = PathBuilder::fill();
-                for (index, offset) in boundary.iter().enumerate() {
-                    let vertex = point(px(center_x + offset.x), px(center_y + offset.y));
-                    if index == 0 {
-                        fill.move_to(vertex);
-                    } else {
-                        fill.line_to(vertex);
+        .child(
+            gpui::canvas(
+                move |bounds, _window, _cx| {
+                    // Validate the actual drawing surface, not just the outer frame.
+                    #[cfg(test)]
+                    assert!(bounds.size.height >= px(f32::from(size_px) - 2.0));
+                    bounds
+                },
+                move |bounds, _prepaint, window, _cx| {
+                    let center_x = bounds.origin.x.as_f32() + bounds.size.width.as_f32() * 0.5;
+                    let center_y = bounds.origin.y.as_f32() + bounds.size.height.as_f32() * 0.5;
+                    let instance =
+                        CellPhenotypeInstance::from_visual(&visual, radius, LodTier::Near, 0.0);
+                    let boundary = instance.boundary(radius);
+                    if boundary.len() < 3 {
+                        return;
                     }
-                }
-                fill.close();
-                if let Ok(path) = fill.build() {
-                    window.paint_path(path, rgb(visual.color().to_rgb_hex()));
-                }
-                if let Some(stroke_px) = instance.wall_stroke_px() {
-                    let inner = instance.inner_boundary(radius);
-                    let stroke_points = if inner.len() >= 3 {
-                        inner.as_slice()
-                    } else {
-                        boundary.as_slice()
-                    };
-                    let mut stroke = PathBuilder::stroke(px(stroke_px.max(1.0)));
-                    for (index, offset) in stroke_points.iter().enumerate() {
+                    let mut fill = PathBuilder::fill();
+                    for (index, offset) in boundary.iter().enumerate() {
                         let vertex = point(px(center_x + offset.x), px(center_y + offset.y));
                         if index == 0 {
-                            stroke.move_to(vertex);
+                            fill.move_to(vertex);
                         } else {
-                            stroke.line_to(vertex);
+                            fill.line_to(vertex);
                         }
                     }
-                    stroke.close();
-                    let wall = lighten_phenotype_rgb(visual.rgb8, 0.35);
-                    if let Ok(path) = stroke.build() {
-                        window.paint_path(path, rgb(wall));
+                    fill.close();
+                    if let Ok(path) = fill.build() {
+                        window.paint_path(path, rgb(visual.color().to_rgb_hex()));
                     }
-                }
-            },
-        ))
+                    if let Some(stroke_px) = instance.wall_stroke_px() {
+                        let inner = instance.inner_boundary(radius);
+                        let stroke_points = if inner.len() >= 3 {
+                            inner.as_slice()
+                        } else {
+                            boundary.as_slice()
+                        };
+                        let mut stroke = PathBuilder::stroke(px(stroke_px.max(1.0)));
+                        for (index, offset) in stroke_points.iter().enumerate() {
+                            let vertex = point(px(center_x + offset.x), px(center_y + offset.y));
+                            if index == 0 {
+                                stroke.move_to(vertex);
+                            } else {
+                                stroke.line_to(vertex);
+                            }
+                        }
+                        stroke.close();
+                        let wall = lighten_phenotype_rgb(visual.rgb8, 0.35);
+                        if let Ok(path) = stroke.build() {
+                            window.paint_path(path, rgb(wall));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
 impl DesktopRuntime {
