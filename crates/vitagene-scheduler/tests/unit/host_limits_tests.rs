@@ -551,6 +551,7 @@ fn bounded_request_queue_returns_typed_busy() {
             world_id: HOST_WORLD_ID,
             branch_id: HOST_BRANCH_ID,
             world_epoch: HOST_WORLD_EPOCH,
+            config: None,
         })),
         trusted_ui_token: 1,
         limits: HostLimits {
@@ -653,6 +654,7 @@ fn pending_jobs_cap_rejects_save_without_repository_mutation() {
         world_id: HOST_WORLD_ID,
         branch_id: HOST_BRANCH_ID,
         world_epoch: HOST_WORLD_EPOCH,
+        config: None,
     }));
     let limits = HostLimits {
         max_pending_jobs: 1,

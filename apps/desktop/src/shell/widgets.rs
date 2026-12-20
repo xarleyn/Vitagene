@@ -166,32 +166,57 @@ impl DesktopRuntime {
             .child(KeyValueRow::new(label, value))
     }
 
-    /// Energy row with explicit raw / `u` / `E` units (`1u = 256 raw`,
-    /// `1E = 65536 raw`). The bar is the normalized `E` value for display only.
-    pub(crate) fn energy_row(lang: Language, raw: i32, dev_mode: bool) -> impl IntoElement {
-        let e_value = raw as f32 / 65536.0;
-        let u_value = raw as f32 / 256.0;
-        let bar_fraction = e_value.clamp(0.0, 1.0);
-        let energy_label = tr(lang, "inspector.energy");
-        let energy_value = if dev_mode {
-            format!("E {e_value:.4} · u {u_value:.2} · raw {raw}")
-        } else {
-            format!("E {e_value:.4}")
+    /// Only normalize against the capacity of the frame's own world.
+    pub(crate) fn energy_fraction(raw: i32, capacity: Option<i64>) -> Option<f32> {
+        capacity
+            .filter(|&value| value > 0)
+            .map(|value| (f64::from(raw) / value as f64).clamp(0.0, 1.0) as f32)
+    }
+
+    pub(crate) fn energy_row(
+        lang: Language,
+        raw: i32,
+        capacity: Option<i64>,
+        dev_mode: bool,
+    ) -> impl IntoElement {
+        const RAW_PER_E: f64 = 65_536.0;
+        const RAW_PER_U: f64 = 256.0;
+        let energy = f64::from(raw) / RAW_PER_E;
+        let fraction = Self::energy_fraction(raw, capacity);
+        let label = tr(lang, "inspector.energy");
+        let value = match capacity.filter(|&value| value > 0) {
+            Some(max_raw) => {
+                let max = max_raw as f64 / RAW_PER_E;
+                format!("{energy:.4} / {max} E")
+            }
+            None => format!("{energy:.4} E"),
         };
-        div()
+        let mut row = div()
             .flex()
             .flex_col()
             .gap_1()
+            .min_w_0()
+            .w_full()
             .py(scaled_rem(BASE_METRIC_ROW_PADDING_Y_PX))
-            .border_b_1()
-            .border_color(rgb(LINE))
-            .child(KeyValueRow::new(energy_label.clone(), energy_value))
-            .child(
-                ProgressBar::new("inspector-energy-bar", bar_fraction)
-                    .aria_label(energy_label)
+            .child(KeyValueRow::new(label.clone(), value.clone()));
+        if let Some(fraction) = fraction {
+            row = row.child(
+                ProgressBar::new("inspector-energy-bar", fraction)
+                    .aria_label(label)
+                    .aria_value(format!("{value} · {:.1}%", f64::from(fraction) * 100.0))
                     .tone(StatusTone::Warning)
                     .w_full(),
-            )
+            );
+        }
+        if dev_mode {
+            row = row.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(format!("{:.2} u · raw {raw}", f64::from(raw) / RAW_PER_U)),
+            );
+        }
+        row
     }
 
     pub(crate) fn overlay_chip() -> Div {

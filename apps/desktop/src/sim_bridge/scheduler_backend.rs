@@ -457,6 +457,16 @@ impl SchedulerBackend {
 }
 
 impl FrameSource for SchedulerBackend {
+    fn world_configuration(
+        &self,
+    ) -> Option<(
+        BranchId,
+        u64,
+        Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>,
+    )> {
+        self.host.world_configuration()
+    }
+
     fn label(&self) -> &'static str {
         SCHEDULER_SOURCE_LABEL
     }

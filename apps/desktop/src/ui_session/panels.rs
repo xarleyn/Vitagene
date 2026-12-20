@@ -205,6 +205,8 @@ impl InspectorSection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectorSectionState {
     pub(super) collapsed: [bool; InspectorSection::COUNT],
+    // Transient selection defaults must not overwrite the saved world layout.
+    auto_folded: [bool; InspectorSection::COUNT],
 }
 
 impl Default for InspectorSectionState {
@@ -219,14 +221,34 @@ impl InspectorSectionState {
             collapsed: std::array::from_fn(|index| {
                 InspectorSection::ALL[index].default_collapsed()
             }),
+            auto_folded: [false; InspectorSection::COUNT],
         }
     }
 
     pub fn is_collapsed(&self, section: InspectorSection) -> bool {
-        self.collapsed[section.index()]
+        self.collapsed[section.index()] || self.auto_folded[section.index()]
+    }
+
+    /// Called only on crossing the world/cell boundary. Switching between
+    /// selected cells keeps user-opened sections and the keyboard cursor.
+    pub fn set_cell_context(&mut self, selected: bool) {
+        self.auto_folded.fill(false);
+        if selected {
+            for section in [
+                InspectorSection::Camera,
+                InspectorSection::VisualEncoding,
+                InspectorSection::FieldOverlays,
+                InspectorSection::Bonds,
+                InspectorSection::FrameSource,
+                InspectorSection::LiveDebugger,
+            ] {
+                self.auto_folded[section.index()] = true;
+            }
+        }
     }
 
     pub fn set_collapsed(&mut self, section: InspectorSection, collapsed: bool) {
+        self.auto_folded[section.index()] = false;
         self.collapsed[section.index()] = collapsed;
     }
 
@@ -238,19 +260,25 @@ impl InspectorSectionState {
     }
 
     pub fn expand_all(&mut self) {
+        self.auto_folded.fill(false);
         self.collapsed = [false; InspectorSection::COUNT];
     }
 
     pub fn collapse_all(&mut self) {
+        self.auto_folded.fill(false);
         self.collapsed = [true; InspectorSection::COUNT];
     }
 
     pub fn all_collapsed(&self) -> bool {
-        self.collapsed.iter().all(|collapsed| *collapsed)
+        InspectorSection::ALL
+            .into_iter()
+            .all(|section| self.is_collapsed(section))
     }
 
     pub fn all_expanded(&self) -> bool {
-        self.collapsed.iter().all(|collapsed| !*collapsed)
+        InspectorSection::ALL
+            .into_iter()
+            .all(|section| !self.is_collapsed(section))
     }
 
     pub fn reset(&mut self) {

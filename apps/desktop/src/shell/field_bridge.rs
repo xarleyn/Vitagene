@@ -309,6 +309,9 @@ impl DesktopRuntime {
             }
             changed
         };
+        if selection_context_changed {
+            self.ui.inspector_sections.set_cell_context(false);
+        }
         if self.navigation.follow_target.is_some()
             && (selection_context_changed || first_or_context_changed)
         {

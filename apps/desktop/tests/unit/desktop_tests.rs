@@ -1640,9 +1640,11 @@ fn inspector_section_summaries_are_data_derived_and_defaults_collapse_verbose_bl
             let cell = frame.cells[0];
             view.select_cell(cell.cell_id);
 
-            // Verbose Unavailable/host blocks start collapsed; primary content
-            // and existing viewer/debugger groups start expanded.
+            // Entering cell mode folds world controls and the debugger.
             for section in [
+                InspectorSection::Camera,
+                InspectorSection::VisualEncoding,
+                InspectorSection::LiveDebugger,
                 InspectorSection::FrameSource,
                 InspectorSection::FieldOverlays,
                 InspectorSection::Bonds,
@@ -1658,10 +1660,7 @@ fn inspector_section_summaries_are_data_derived_and_defaults_collapse_verbose_bl
                 InspectorSection::Selection,
                 InspectorSection::GetCell,
                 InspectorSection::SimFrame,
-                InspectorSection::Camera,
-                InspectorSection::VisualEncoding,
                 InspectorSection::GenomeViewer,
-                InspectorSection::LiveDebugger,
             ] {
                 assert!(
                     !view.ui.is_inspector_section_collapsed(section),
@@ -1736,6 +1735,74 @@ fn inspector_section_summaries_are_data_derived_and_defaults_collapse_verbose_bl
             let ru = view.inspector_section_summary(&hud, InspectorSection::Selection);
             assert!(ru.contains("метрик"));
             assert!(!ru.contains("⟦"));
+        });
+        window.draw();
+    });
+}
+
+#[test]
+fn inspector_energy_scale_and_reference_identity_are_not_inferred_from_appearance() {
+    let raw = (5.6961_f64 * 65_536.0).round() as i32;
+    let ratio = DesktopRuntime::energy_fraction(raw, Some(16 * 65_536)).unwrap();
+    assert!((ratio - 0.35600625).abs() < 0.000001);
+    assert_eq!(DesktopRuntime::energy_fraction(raw, None), None);
+    assert_eq!(DesktopRuntime::energy_fraction(raw, Some(0)), None);
+    let arbitrary = GenomeRefV1::new(1, Digest::from_bytes([0x11; 32]));
+    assert!(DesktopRuntime::inspector_reference_name(Language::En, &arbitrary).is_none());
+}
+
+#[test]
+fn inspector_crosses_the_world_cell_boundary_once_and_preserves_manual_layout() {
+    let world = DemoWorld::new(8);
+    with_desktop(8, |window| {
+        window.update(|view, _, cx| {
+            let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
+            view.ui.visual.dev_mode = false;
+            let world_sections = view.visible_inspector_sections();
+            assert_eq!(
+                world_sections,
+                [
+                    InspectorSection::VisualEncoding,
+                    InspectorSection::FieldOverlays,
+                    InspectorSection::Bonds,
+                    InspectorSection::Camera
+                ]
+            );
+            let saved = view.ui.inspector_sections.mask();
+            view.select_cell(frame.cells[0].cell_id);
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::VisualEncoding)
+            );
+            assert_eq!(view.ui.inspector_sections.mask(), saved);
+            assert_eq!(
+                view.visible_inspector_sections()[..2],
+                [InspectorSection::Selection, InspectorSection::GenomeViewer]
+            );
+            view.toggle_inspector_section(InspectorSection::Camera, cx);
+            view.select_cell(frame.cells[1].cell_id);
+            assert!(
+                !view
+                    .ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
+            assert_eq!(view.ui.inspector_section_focus, InspectorSection::Camera);
+            view.clear_selection_inner(cx);
+            assert_eq!(view.visible_inspector_sections(), world_sections);
+            assert!(
+                !view
+                    .ui
+                    .is_inspector_section_collapsed(InspectorSection::VisualEncoding)
+            );
+            view.select_cell(frame.cells[0].cell_id);
+            assert!(
+                view.ui
+                    .is_inspector_section_collapsed(InspectorSection::Camera)
+            );
         });
         window.draw();
     });

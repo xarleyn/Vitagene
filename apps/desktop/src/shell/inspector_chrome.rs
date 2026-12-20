@@ -8,10 +8,9 @@ impl DesktopRuntime {
     // ----------------------------------------------------------------------
 
     pub(crate) fn show_unavailable_inspector_section(&self) -> bool {
-        if !self.ui.visual.dev_mode {
-            return false;
-        }
-        self.selected_cell_id().is_none() || !self.ui.layout.is_collapsed(PanelId::LiveDebugger)
+        self.ui.visual.dev_mode
+            && self.selected_cell_id().is_some()
+            && !self.ui.layout.is_collapsed(PanelId::LiveDebugger)
     }
 
     pub(crate) fn inspector_unavailable_item_count(&self) -> usize {
@@ -29,39 +28,36 @@ impl DesktopRuntime {
     /// used for keyboard focus movement so hidden sections are skipped.
     pub(crate) fn visible_inspector_sections(&self) -> Vec<InspectorSection> {
         let mut sections = Vec::new();
-        if !self.ui.visual.dev_mode {
-            if self.selected_cell_id().is_some() {
-                sections.push(InspectorSection::Selection);
-            }
-            sections.push(InspectorSection::Camera);
-            if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
-                sections.push(InspectorSection::VisualEncoding);
-            }
-            return sections;
-        }
+        let dev = self.ui.visual.dev_mode;
         if self.selected_cell_id().is_some() {
             sections.push(InspectorSection::Selection);
-            sections.push(InspectorSection::GetCell);
-            sections.push(InspectorSection::SimFrame);
-            sections.push(InspectorSection::Vm);
-            sections.push(InspectorSection::Regulation);
-            sections.push(InspectorSection::Energy);
+            if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
+                sections.push(InspectorSection::GenomeViewer);
+            }
+            if dev {
+                sections.extend([
+                    InspectorSection::GetCell,
+                    InspectorSection::SimFrame,
+                    InspectorSection::Vm,
+                    InspectorSection::Regulation,
+                    InspectorSection::Energy,
+                ]);
+                if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+                    sections.push(InspectorSection::LiveDebugger);
+                }
+                if self.show_unavailable_inspector_section() {
+                    sections.push(InspectorSection::Unavailable);
+                }
+            }
         }
-        sections.push(InspectorSection::Camera);
-        sections.push(InspectorSection::FrameSource);
         if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
             sections.push(InspectorSection::VisualEncoding);
             sections.push(InspectorSection::FieldOverlays);
             sections.push(InspectorSection::Bonds);
         }
-        if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
-            sections.push(InspectorSection::GenomeViewer);
-        }
-        if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
-            sections.push(InspectorSection::LiveDebugger);
-        }
-        if self.show_unavailable_inspector_section() {
-            sections.push(InspectorSection::Unavailable);
+        sections.push(InspectorSection::Camera);
+        if dev {
+            sections.push(InspectorSection::FrameSource);
         }
         sections
     }
@@ -72,6 +68,7 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
     ) {
         self.ui.inspector_section_focus = section;
+        self.navigation.color_picker_open = false;
         self.ui.toggle_inspector_section(section);
         self.sync_ui_session_file();
         cx.notify();
@@ -99,6 +96,12 @@ impl DesktopRuntime {
     /// Never invents placeholder values when data is unavailable.
     pub(crate) fn inspector_section_title(&self, section: InspectorSection) -> String {
         let lang = self.ui.language;
+        if section == InspectorSection::Selection {
+            return tr(lang, "inspector.vitals");
+        }
+        if section == InspectorSection::GenomeViewer {
+            return tr(lang, "inspector.lineage");
+        }
         if self.ui.visual.dev_mode {
             return tr(lang, section.label_key());
         }
@@ -106,6 +109,8 @@ impl DesktopRuntime {
             InspectorSection::Selection => tr(lang, "inspector.section.selection_game"),
             InspectorSection::Camera => tr(lang, "inspector.section.camera_game"),
             InspectorSection::VisualEncoding => tr(lang, "inspector.section.visual_encoding_game"),
+            InspectorSection::FieldOverlays => tr(lang, "inspector.fields"),
+            InspectorSection::Bonds => tr(lang, "inspector.bond_count"),
             _ => tr(lang, section.label_key()),
         }
     }
@@ -116,16 +121,11 @@ impl DesktopRuntime {
             return match section {
                 InspectorSection::Selection => {
                     if let Some(view) = &hud.selected {
-                        let energy_raw = view
-                            .details
-                            .as_ref()
-                            .map(|details| details.details.energy_q16_16)
-                            .unwrap_or(view.cell.energy_q16_16);
-                        let energy = format!("{:.3}", energy_raw as f32 / 65_536.0);
-                        tr_fmt(
-                            lang,
-                            "inspector.summary.selection",
-                            &[&SELECTION_METRIC_ROWS.to_string(), &energy],
+                        let energy = f64::from(Self::inspector_energy_raw(view)) / 65_536.0;
+                        format!(
+                            "{energy:.4} E · {} {}",
+                            tr(lang, "inspector.bond_count"),
+                            view.bond_count
                         )
                     } else {
                         tr(lang, "inspector.no_selection_title")
@@ -146,26 +146,44 @@ impl DesktopRuntime {
                         format!("{} {}", mode.glyph(), tr(lang, visual_mode_game_key(mode)));
                     tr_fmt(
                         lang,
-                        "inspector.summary.visual_encoding_game",
-                        &[&mode_text],
+                        "inspector.visual_summary",
+                        &[&mode_text, &hud.field_overlay.legends.len().to_string()],
                     )
                 }
+                InspectorSection::FieldOverlays => format!(
+                    "{} / {}",
+                    hud.field_overlay.legends.len(),
+                    hud.field_overlay.max_layers
+                ),
+                InspectorSection::Bonds if hud.has_frame => fmt_count(hud.total_bonds),
+                InspectorSection::Bonds => tr(lang, "inspector.layers_waiting"),
+                InspectorSection::GenomeViewer => hud
+                    .selected
+                    .as_ref()
+                    .and_then(|view| view.details.as_ref())
+                    .map(|info| format!("{}…", short_hex(&info.details.genome.digest.to_hex(), 8)))
+                    .unwrap_or_else(|| {
+                        hud.selected
+                            .as_ref()
+                            .map(|view| self.inspector_cell_status(view))
+                            .unwrap_or_default()
+                    }),
                 _ => tr(lang, "inspector.summary.game_hidden"),
             };
         }
         match section {
             InspectorSection::Selection => {
                 if let Some(view) = &hud.selected {
-                    let energy_raw = view
-                        .details
-                        .as_ref()
-                        .map(|details| details.details.energy_q16_16)
-                        .unwrap_or(view.cell.energy_q16_16);
+                    let energy_raw = Self::inspector_energy_raw(view);
                     let energy = format!("{:.3}", energy_raw as f32 / 65_536.0);
                     tr_fmt(
                         lang,
                         "inspector.summary.selection",
-                        &[&SELECTION_METRIC_ROWS.to_string(), &energy],
+                        &[
+                            &(SELECTION_METRIC_ROWS + usize::from(view.details.is_some()))
+                                .to_string(),
+                            &energy,
+                        ],
                     )
                 } else {
                     tr(lang, "inspector.no_selection_title")
@@ -382,26 +400,33 @@ impl DesktopRuntime {
             a11y_ui::a11y_focus_handle(cx, section.toggle_id(), a11y_ui::ControlKind::Button);
         let hint = tr(lang, "inspector.section.keyboard_hint");
         let entity = cx.entity();
-        KitInspectorSection::new(
+        let mut header = KitInspectorSection::new(
             section.toggle_id(),
             self.inspector_section_title(section),
             expanded,
         )
-        .summary(summary)
-        .state_labels(
-            tr(lang, "inspector.section.expanded"),
-            tr(lang, "inspector.section.collapsed"),
-        )
         .compact(true)
         .selected(focused)
-        .tooltip(hint.clone())
-        .aria_description(hint)
+        .tooltip(if expanded {
+            hint.clone()
+        } else {
+            format!("{summary} · {hint}")
+        })
+        .aria_description(if expanded {
+            hint.clone()
+        } else {
+            format!("{summary} · {hint}")
+        })
         .focus_handle(section_handle)
         .on_toggle(move |_next, _window, app| {
             entity.update(app, |this, cx| {
                 this.toggle_inspector_section(section, cx);
             });
-        })
+        });
+        if !expanded {
+            header = header.summary(summary);
+        }
+        header
     }
 
     pub(crate) fn inspector_section_with_body(
@@ -411,58 +436,70 @@ impl DesktopRuntime {
         body: Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        let section_element = self
+        self.inspector_section_with_info(section, summary, None, body, cx)
+    }
+
+    pub(crate) fn inspector_section_with_info(
+        &self,
+        section: InspectorSection,
+        summary: String,
+        description: Option<String>,
+        body: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut section_element = self
             .inspector_section_toggle(section, summary, cx)
             .pt_2()
             .border_t_1()
             .border_color(rgb(LINE))
             .content(body);
-        div().child(section_element)
+        if let Some(info) = description {
+            section_element = section_element.description(info);
+        }
+        div().flex_none().min_w_0().w_full().child(section_element)
     }
 
     pub(crate) fn inspector_section_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.ui.language;
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(Self::compact_button(
-                        "inspector-expand-all",
-                        tr(lang, "inspector.expand_all"),
-                        self.ui.inspector_sections.all_expanded(),
-                        CYAN,
-                        cx,
-                        |this, _window, cx| {
-                            this.ui.expand_all_inspector_sections();
-                            this.sync_ui_session_file();
-                            cx.notify();
-                        },
-                    ))
-                    .child(Self::compact_button(
-                        "inspector-collapse-all",
-                        tr(lang, "inspector.collapse_all"),
-                        self.ui.inspector_sections.all_collapsed(),
-                        CYAN,
-                        cx,
-                        |this, _window, cx| {
-                            this.ui.collapse_all_inspector_sections();
-                            this.sync_ui_session_file();
-                            cx.notify();
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
-                    .text_color(rgb(MUTED))
-                    .child(tr(lang, "inspector.section.keyboard_hint")),
-            )
+        let visible = self.visible_inspector_sections();
+        div().flex().flex_col().gap_1().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(Self::compact_button(
+                    "inspector-expand-all",
+                    tr(lang, "inspector.expand_all"),
+                    visible
+                        .iter()
+                        .all(|section| !self.ui.is_inspector_section_collapsed(*section)),
+                    CYAN,
+                    cx,
+                    |this, _window, cx| {
+                        for section in this.visible_inspector_sections() {
+                            this.ui.set_inspector_section_collapsed(section, false);
+                        }
+                        this.sync_ui_session_file();
+                        cx.notify();
+                    },
+                ))
+                .child(Self::compact_button(
+                    "inspector-collapse-all",
+                    tr(lang, "inspector.collapse_all"),
+                    visible
+                        .iter()
+                        .all(|section| self.ui.is_inspector_section_collapsed(*section)),
+                    CYAN,
+                    cx,
+                    |this, _window, cx| {
+                        for section in this.visible_inspector_sections() {
+                            this.ui.set_inspector_section_collapsed(section, true);
+                        }
+                        this.sync_ui_session_file();
+                        cx.notify();
+                    },
+                )),
+        )
     }
 }

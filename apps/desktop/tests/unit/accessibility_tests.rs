@@ -733,6 +733,190 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
 }
 
 #[test]
+fn inspector_passport_uses_real_world_capacity_and_correlated_cell_details() {
+    use crate::sim_bridge::{BridgeConfig, SchedulerBackend};
+    use vitagene_scheduler::{SimConfig, SimHost, Simulation};
+    const CAPACITY: i64 = 12 * 65_536;
+    let mut config = SimConfig::default();
+    config.metabolism.max_energy_raw = CAPACITY;
+    let source = vitagene_scheduler::host::REFERENCE_GENOMES[3].1;
+    let host = SimHost::spawn(Simulation::from_asm(config, source).unwrap()).unwrap();
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::from_host(host)),
+        BridgeConfig::default(),
+    );
+    let mut app = TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+            runtime.ui.layout.set_inspector_width(240.0);
+            runtime
+        });
+        cx.simulate_accessibility_activation();
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (energy, integrity, genome) = loop {
+            let data = cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.poll_bridge(Instant::now());
+                    let frame = runtime.frames.current_frame.clone()?;
+                    if runtime.selected_cell_id().is_none() {
+                        runtime.select_cell(frame.cells[0].cell_id);
+                    }
+                    let info = runtime.cell_details.as_ref()?;
+                    let mut other = (*frame).clone();
+                    other.world_epoch += 1;
+                    assert!(runtime.bridge.world_configuration(&other).is_none());
+                    assert_eq!(
+                        runtime
+                            .bridge
+                            .world_configuration(&frame)
+                            .unwrap()
+                            .metabolism
+                            .max_energy_raw,
+                        CAPACITY
+                    );
+                    cx.notify();
+                    Some((
+                        info.details.energy_q16_16,
+                        info.details.integrity_q16_16,
+                        info.details.genome.clone(),
+                    ))
+                })
+            });
+            if let Some(values) = data {
+                break values;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "real scheduler did not return selected cell"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        for lang in Language::ALL {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(lang);
+                    cx.notify();
+                })
+            });
+            let tree = draw_tree(&view, cx);
+            assert_game_view_tree_clean(&tree, lang);
+            assert_eq!(
+                DesktopRuntime::inspector_reference_name(lang, &genome),
+                Some(tr(lang, "lab.library.g3_sunseed"))
+            );
+            for (id, expected) in [
+                ("inspector-energy-bar", f64::from(energy) / CAPACITY as f64),
+                ("inspector-integrity-bar", f64::from(integrity) / 65_536.0),
+            ] {
+                let node = find_by_element_id(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
+                assert_eq!(node_role(node), "ProgressIndicator");
+                assert!((node["aria"]["numeric_value"].as_f64().unwrap() - expected).abs() < 1e-6);
+            }
+            let passport = cx.debug_bounds("inspector-passport").unwrap();
+            let body = cx.debug_bounds("inspector-body").unwrap();
+            assert!(
+                body.top() >= passport.bottom() && body.size.height > px(90.0),
+                "{passport:?} {body:?}"
+            );
+            for id in [
+                "focus-selection",
+                "follow-selection-button",
+                "clear-selection",
+                "inspector-copy-genome",
+                "open-genome-lab",
+            ] {
+                let node = find_by_element_id(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
+                assert!(node_actions(node).contains(&"Click"));
+            }
+        }
+        tab_to(&view, cx, "follow-selection-button");
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            find_by_element_id(&tree, "follow-selection-button").unwrap()["aria"]["toggled"],
+            "True"
+        );
+        tab_to(&view, cx, "open-genome-lab");
+        tap_key(cx, "space");
+        assert_eq!(read_overlay(&view, cx), Overlay::GenomeLab);
+        tap_key(cx, "escape");
+        tab_to(&view, cx, "clear-selection");
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert!(find_by_element_id(&tree, "inspector-toggle-selection").is_none());
+        assert!(find_by_element_id(&tree, "inspector-toggle-camera").is_some());
+    }
+    app.update(|app| app.shutdown());
+}
+
+#[test]
+fn inspector_color_picker_and_field_grid_are_operable_by_keyboard() {
+    with_a11y_desktop(|view, cx| {
+        let tree = tab_to(&view, cx, "inspector-color-picker");
+        assert_eq!(
+            find_by_element_id(&tree, "inspector-color-picker").unwrap()["aria"]["expanded"],
+            false
+        );
+        assert!(find_by_element_id(&tree, "color-mode-energy").is_none());
+        tap_key(cx, "enter");
+        tab_to(&view, cx, "color-mode-energy");
+        tap_key(cx, "space");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("inspector-color-picker")
+        );
+        assert_eq!(
+            cx.update(|_, app| view.read(app).color_mode),
+            CellColorMode::EnergyRawEmax
+        );
+        tap_key(cx, "enter");
+        tab_to(&view, cx, "color-mode-genome");
+        tap_key(cx, "escape");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("inspector-color-picker")
+        );
+        assert_eq!(
+            cx.update(|_, app| view.read(app).color_mode),
+            CellColorMode::EnergyRawEmax
+        );
+
+        tab_to(&view, cx, "inspector-toggle-field-overlays");
+        tap_key(cx, "enter");
+        let tree = tab_to(&view, cx, "field-layer-0");
+        for id in 0..7 {
+            let button = find_by_element_id(&tree, &format!("field-layer-{id}")).unwrap();
+            assert!(node_actions(button).contains(&"Click"));
+            assert_eq!(
+                button["aria"]["toggled"],
+                if id < 2 { "True" } else { "False" }
+            );
+        }
+        tap_key(cx, "space");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            find_by_element_id(&tree, "field-layer-0").unwrap()["aria"]["toggled"],
+            "False"
+        );
+        tab_to(&view, cx, "field-layer-2");
+        tap_key(cx, "enter");
+        tab_to(&view, cx, "field-layer-3");
+        tap_key(cx, "space");
+        cx.update(|_, app| {
+            assert_eq!(view.read(app).field_layers.selected, [1, 2]);
+            assert!(view.read(app).field_layers.limit_notice);
+        });
+        tab_to(&view, cx, "field-layer-clear");
+        tap_key(cx, "enter");
+        assert!(cx.update(|_, app| view.read(app).field_layers.selected.is_empty()));
+    });
+}
+
+#[test]
 fn accessibility_inspector_section_toggle_expanded_state_and_keyboard_activation() {
     with_a11y_desktop(|view, cx| {
         let _ = draw_tree(&view, cx);
@@ -873,11 +1057,17 @@ fn accessibility_game_view_hides_protocol_jargon_and_dev_mode_restores_details()
             "DEV badge label: {}",
             node_label(badge)
         );
-        let dump = serde_json::to_string(&tree).expect("serialize dev tree");
-        assert!(
-            dump.contains("UNAVAILABLE IN V1"),
-            "Dev Mode restores technical sections"
-        );
+        for id in [
+            "inspector-toggle-unavailable",
+            "inspector-toggle-genome-viewer",
+            "inspector-toggle-live-debugger",
+            "inspector-toggle-selection",
+        ] {
+            assert!(
+                find_by_element_id(&tree, id).is_none(),
+                "world mode hides {id}"
+            );
+        }
         assert!(find_by_element_id(&tree, "inspector-toggle-frame-source").is_some());
 
         // F3 toggles back to Game View.
@@ -1395,7 +1585,10 @@ fn accessibility_compact_modals_keep_headers_and_keyboard_selection_in_view() {
                 let _ = draw_tree(&view, cx);
                 let card = cx.debug_bounds("settings-overlay").unwrap();
                 let body = cx.debug_bounds("settings-content").unwrap();
-                assert!(card.top() >= px(0.) && card.bottom() <= px(576.), "{card:?}");
+                assert!(
+                    card.top() >= px(0.) && card.bottom() <= px(576.),
+                    "{card:?}"
+                );
                 assert!(body.top() > card.top() + px(24.) && body.bottom() <= card.bottom());
                 assert!(body.size.height > px(100.));
                 cx.simulate_click(card.origin + gpui::point(px(5.), px(5.)), Modifiers::none());
@@ -1415,8 +1608,14 @@ fn accessibility_compact_modals_keep_headers_and_keyboard_selection_in_view() {
                 let card = cx.debug_bounds("palette-overlay").unwrap();
                 let list = cx.debug_bounds("palette-results").unwrap();
                 let row = cx.debug_bounds("palette-selected").unwrap();
-                assert_eq!(cx.update(|_, app| view.read(app).ui.palette.selected), count - 1);
-                assert!(card.top() >= px(0.) && card.bottom() <= px(576.), "{card:?}");
+                assert_eq!(
+                    cx.update(|_, app| view.read(app).ui.palette.selected),
+                    count - 1
+                );
+                assert!(
+                    card.top() >= px(0.) && card.bottom() <= px(576.),
+                    "{card:?}"
+                );
                 assert!(list.top() > card.top() && list.bottom() < card.bottom());
                 assert!(
                     row.top() >= list.top() - px(1.) && row.bottom() <= list.bottom() + px(1.),

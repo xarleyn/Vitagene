@@ -300,6 +300,19 @@ impl SimBridge {
         lock(&self.shared).status()
     }
 
+    /// Never combine a frame with limits from another world or restore epoch.
+    pub(crate) fn world_configuration(
+        &self,
+        frame: &SimFrameV1,
+    ) -> Option<Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>> {
+        let state = lock(&self.shared);
+        let (branch, epoch, config) = state.world_config.as_ref()?;
+        (config.world_id == frame.world_id
+            && *branch == frame.branch_id
+            && *epoch == frame.world_epoch)
+            .then(|| Arc::clone(config))
+    }
+
     /// Drains the latest full frame slot. Never blocks on the worker.
     pub fn poll_frame(&self) -> Option<FrameDelivery> {
         lock(&self.shared).take_latest()

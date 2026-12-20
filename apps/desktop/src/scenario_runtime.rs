@@ -267,6 +267,7 @@ impl DesktopRuntime {
         self.capabilities_error = None;
         self.host_capabilities = None;
         self.capabilities_request = None;
+        self.ui.inspector_sections.set_cell_context(false);
         {
             let mut shared = self.shared.borrow_mut();
             shared.selection = None;

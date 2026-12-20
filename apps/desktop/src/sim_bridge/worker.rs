@@ -131,7 +131,12 @@ pub(super) fn apply_checkpoint_command(
         };
         match sub_reply {
             Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
-                lock(shared).subscription = Some(subscription);
+                let config = source.world_configuration();
+                {
+                    let mut state = lock(shared);
+                    state.subscription = Some(subscription);
+                    state.world_config = config;
+                }
                 source.attach_subscription(subscription);
                 finish_outputs(source, shared, sub_outputs, true);
             }
@@ -313,7 +318,12 @@ pub(super) fn worker_loop(
     };
     match reply {
         Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
-            lock(&shared).subscription = Some(subscription);
+            let config = source.world_configuration();
+            {
+                let mut state = lock(&shared);
+                state.subscription = Some(subscription);
+                state.world_config = config;
+            }
             source.attach_subscription(subscription);
         }
         Ok(_) => {

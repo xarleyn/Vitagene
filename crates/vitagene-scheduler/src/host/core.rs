@@ -132,10 +132,14 @@ impl HostCore {
     }
 
     pub(super) fn sync_identity(&self) {
+        let config = crate::snapshot_v2::world_config_to_v2(self.sim.config(), self.world_id)
+            .ok()
+            .map(Arc::new);
         let mut identity = lock(&self.identity);
         identity.world_id = self.world_id;
         identity.branch_id = self.branch_id;
         identity.world_epoch = self.world_epoch;
+        identity.config = config;
     }
 
     pub(super) fn clear_session_state(&mut self) {

@@ -248,6 +248,17 @@ pub enum SourceOutput {
 /// `SimFrameV1` frames it receives from that worker through `emit`; it must
 /// not fabricate frames or duplicate bridge sequencing logic.
 pub trait FrameSource: Send {
+    /// Optional immutable protocol configuration for this subscription.
+    fn world_configuration(
+        &self,
+    ) -> Option<(
+        BranchId,
+        u64,
+        Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>,
+    )> {
+        None
+    }
+
     /// Short honest label shown in the UI (e.g. `"SYNTHETIC DEMO"`).
     fn label(&self) -> &'static str;
 

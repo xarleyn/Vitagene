@@ -2,6 +2,214 @@
 use crate::*;
 
 impl DesktopRuntime {
+    /// The protocol digest identifies the entire assembled genome. A shared
+    /// phenotype is not sufficient evidence for a reference name.
+    pub(crate) fn inspector_reference_name(lang: Language, genome: &GenomeRefV1) -> Option<String> {
+        static CATALOG: std::sync::OnceLock<Vec<(GenomeRefV1, String)>> =
+            std::sync::OnceLock::new();
+        let catalog = CATALOG.get_or_init(|| {
+            let isa = u32::from(vitagene_genome::ISA_VERSION);
+            vitagene_scheduler::host::REFERENCE_GENOMES
+                .iter()
+                .filter_map(|(name, source)| {
+                    let bytes = vitagene_genome::assemble(source).ok()?.encode().ok()?;
+                    let digest = vitagene_protocol::dto::GenomeV1::compute_genome_hash(isa, &bytes);
+                    Some((GenomeRefV1::new(isa, digest), format!("lab.library.{name}")))
+                })
+                .collect()
+        });
+        let mut matches = catalog.iter().filter(|(reference, _)| reference == genome);
+        let (_, key) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(tr(lang, key))
+    }
+
+    /// Prefer the current frame over stale details from the periodic query.
+    pub(crate) fn inspector_energy_raw(view: &SelectedView) -> i32 {
+        view.details
+            .as_ref()
+            .filter(|data| data.matches_current)
+            .map_or(view.cell.energy_q16_16, |data| data.details.energy_q16_16)
+    }
+
+    pub(crate) fn inspector_cell_status(&self, view: &SelectedView) -> String {
+        let lang = self.ui.language;
+        if let Some(info) = &view.details {
+            return if info.matches_current {
+                String::new()
+            } else {
+                tr_fmt(
+                    lang,
+                    "inspector.data_tick",
+                    &[&info.snapshot.tick.to_string()],
+                )
+            };
+        }
+        if view.query_error.is_some() || !view.current_present {
+            tr(lang, "inspector.no_cell_data")
+        } else if self.pending_cell_query.is_some() || self.pending_cell_query_retry.is_some() {
+            tr(lang, "inspector.await_cell")
+        } else {
+            tr(lang, "inspector.no_cell_data")
+        }
+    }
+
+    pub(crate) fn inspector_passport(
+        &self,
+        hud: &Hud,
+        view: &SelectedView,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui.language;
+        let hit = px(self.metrics().min_hit_area());
+        let status = Self::selection_visual_for(lang, view.current_present, view.stale);
+        let state = if !view.current_present {
+            "inspector.not_in_frame"
+        } else if view.stale {
+            "inspector.stale"
+        } else {
+            "inspector.live"
+        };
+        let cell = &view.cell;
+        let color = hud
+            .selected_visual
+            .as_ref()
+            .filter(|style| style.available)
+            .map(|style| style.color.to_rgb_hex())
+            .unwrap_or_else(|| {
+                GLOW_PALETTE[usize::from(cell.kind) % GLOW_PALETTE.len()].to_rgb_hex()
+            });
+        let heading = format!(
+            "{} #{}",
+            tr(lang, "inspector.cell"),
+            view.state.reference.cell_id
+        );
+        let mut header = div()
+            .id("inspector-passport")
+            .debug_selector(|| "inspector-passport".into())
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(self.metrics().swatch_size()))
+                            .rounded_sm()
+                            .bg(rgb(color)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT))
+                            .child(heading),
+                    )
+                    .child(div().text_xs().text_color(rgb(status.color)).child(format!(
+                        "{} {}",
+                        status.glyph,
+                        tr(lang, state)
+                    ))),
+            );
+        let mut identity = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(TEXT));
+        if let Some(info) = &view.details {
+            if let Some(name) = Self::inspector_reference_name(lang, &info.details.genome) {
+                identity = identity.child(
+                    div()
+                        .text_color(rgb(CYAN))
+                        .font_weight(FontWeight::BOLD)
+                        .child(name),
+                );
+            }
+            identity = identity.child(tr_fmt(
+                lang,
+                "inspector.age_ticks",
+                &[&info.details.age_ticks.to_string()],
+            ));
+        }
+        let note = self.inspector_cell_status(view);
+        if !note.is_empty() {
+            identity = identity.child(div().text_color(rgb(AMBER)).child(note));
+        }
+        let xy = format!(
+            "x {:+.2}  ·  y {:+.2}",
+            fixed_to_f32(cell.x_q16_16),
+            fixed_to_f32(cell.y_q16_16)
+        );
+        header = header
+            .child(identity)
+            .child(div().text_xs().text_color(rgb(TEXT)).child(xy));
+        let follow = self.ui.follow_selection;
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .items_center()
+            .min_w_0()
+            .child(
+                Self::compact_button_with_hint(
+                    "focus-selection",
+                    tr(lang, "inspector.focus_short"),
+                    tr(lang, "inspector.focus_button"),
+                    false,
+                    CYAN,
+                    cx,
+                    |this, _, cx| this.focus_selection(cx),
+                )
+                .min_h(hit)
+                .text_color(rgb(TEXT)),
+            )
+            .child(
+                Self::compact_button_with_hint(
+                    "follow-selection-button",
+                    format!(
+                        "{} {}",
+                        if follow { "✓" } else { "○" },
+                        tr(lang, "inspector.follow_short")
+                    ),
+                    format!("{} · Ctrl+Shift+O", tr(lang, "inspector.follow_selection")),
+                    follow,
+                    TEAL,
+                    cx,
+                    |this, _, cx| this.toggle_follow_selection(cx),
+                )
+                .min_h(hit)
+                .text_color(rgb(if follow { TEAL } else { TEXT })),
+            )
+            .child(
+                Self::compact_button_with_hint(
+                    "clear-selection",
+                    tr(lang, "inspector.clear_short"),
+                    tr(lang, "inspector.clear_button"),
+                    false,
+                    CYAN,
+                    cx,
+                    |this, window, cx| {
+                        this.clear_selection_inner(cx);
+                        window.focus(&this.focus_handle, cx);
+                    },
+                )
+                .min_h(hit)
+                .text_color(rgb(TEXT)),
+            );
+        header.child(controls)
+    }
+
     pub(crate) fn inspector_selected(
         &self,
         hud: &Hud,
@@ -15,74 +223,100 @@ impl DesktopRuntime {
         let simframe_summary = self.inspector_section_summary(hud, InspectorSection::SimFrame);
         let cell = &view.cell;
         let details = view.details.as_ref();
-        let palette_index = usize::from(cell.kind) % GLOW_PALETTE.len();
-        let palette_color = rgb(GLOW_PALETTE[palette_index].to_rgb_hex());
-        let status_visual = Self::selection_visual_for(lang, view.current_present, view.stale);
-        let status_text = status_visual.label.clone();
-        let status_color = status_visual.color;
-        let status_glyph = status_visual.glyph;
-        let mut status_chip = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(rgb(status_color))
-            .text_xs()
-            .text_color(rgb(status_color))
-            .child(div().font_weight(FontWeight::BOLD).child(status_glyph))
-            .child(div().child(status_text));
-        if status_visual.dashed {
-            status_chip = status_chip.border_dashed();
-        }
-        let x_raw = details.map(|d| d.details.x_q16_16).unwrap_or(cell.x_q16_16);
-        let y_raw = details.map(|d| d.details.y_q16_16).unwrap_or(cell.y_q16_16);
-        let vx_raw = details
-            .map(|d| d.details.vx_q16_16)
-            .unwrap_or(cell.vx_q16_16);
-        let vy_raw = details
-            .map(|d| d.details.vy_q16_16)
-            .unwrap_or(cell.vy_q16_16);
-        let radius_raw = details
-            .map(|d| d.details.radius_q16_16)
-            .unwrap_or(cell.radius_q16_16);
-        let energy_raw = details
-            .map(|d| d.details.energy_q16_16)
-            .unwrap_or(cell.energy_q16_16);
-        let x = fixed_to_f32(x_raw);
-        let y = fixed_to_f32(y_raw);
-        let radius = fixed_to_f32(radius_raw);
-        let vx = fixed_to_f32(vx_raw);
-        let vy = fixed_to_f32(vy_raw);
         let reference = &view.state.reference;
-
-        let mut metrics = div().flex().flex_col().flex_none();
-        metrics = metrics.child(Self::energy_row(lang, energy_raw, dev_mode));
-        metrics = metrics.child(Self::metric_row(
-            tr(lang, "inspector.position"),
-            format!("x {x:+.3} · y {y:+.3} u"),
-        ));
-        if dev_mode {
-            metrics = metrics.child(Self::metric_row(
-                tr(lang, "inspector.position_raw"),
-                format!("x {x_raw} · y {y_raw}"),
-            ));
+        let capacity = self
+            .frames
+            .current_frame
+            .as_deref()
+            .filter(|frame| reference.matches_context(frame))
+            .and_then(|frame| self.bridge.world_configuration(frame))
+            .map(|config| config.metabolism.max_energy_raw);
+        let mut metrics =
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_none()
+                .min_w_0()
+                .child(Self::energy_row(
+                    lang,
+                    Self::inspector_energy_raw(view),
+                    capacity,
+                    dev_mode,
+                ));
+        if let Some(info) = details {
+            let raw = info.details.integrity_q16_16;
+            let integrity = f64::from(raw) / 65_536.0;
+            let label = tr(lang, "inspector.integrity_short");
+            let value = format!("{integrity:.4} · {:.1}%", integrity * 100.0);
+            metrics = metrics
+                .child(vitagene_ui_kit::KeyValueRow::new(
+                    label.clone(),
+                    value.clone(),
+                ))
+                .child(
+                    vitagene_ui_kit::ProgressBar::new("inspector-integrity-bar", integrity as f32)
+                        .aria_label(label)
+                        .aria_value(value)
+                        .tone(vitagene_ui_kit::StatusTone::Positive)
+                        .w_full(),
+                );
         }
+        let bond_count = details.filter(|info| info.matches_current).map_or_else(
+            || view.bond_count.to_string(),
+            |info| info.details.bond_ids.len().to_string(),
+        );
         metrics = metrics.child(Self::metric_row(
-            tr(lang, "inspector.radius"),
-            format!("{radius:.3} u · raw {radius_raw}"),
-        ));
-        metrics = metrics.child(Self::metric_row(
-            tr(lang, "inspector.velocity"),
-            format!("vx {vx:+.3} · vy {vy:+.3}"),
+            tr(lang, "inspector.bond_count"),
+            bond_count,
         ));
         if dev_mode {
-            metrics = metrics.child(Self::metric_row(
-                tr(lang, "inspector.velocity_raw"),
-                format!("vx {vx_raw} · vy {vy_raw}"),
-            ));
+            let x_raw = cell.x_q16_16;
+            let y_raw = cell.y_q16_16;
+            let radius_raw = cell.radius_q16_16;
+            let vx_raw = cell.vx_q16_16;
+            let vy_raw = cell.vy_q16_16;
+            metrics = metrics
+                .child(Self::metric_row(
+                    tr(lang, "inspector.position_raw"),
+                    format!("x {x_raw} · y {y_raw}"),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "inspector.radius"),
+                    format!("{:.3} u · raw {radius_raw}", fixed_to_f32(radius_raw)),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "inspector.velocity"),
+                    format!(
+                        "vx {:+.3} · vy {:+.3}",
+                        fixed_to_f32(vx_raw),
+                        fixed_to_f32(vy_raw)
+                    ),
+                ))
+                .child(Self::metric_row(
+                    tr(lang, "inspector.velocity_raw"),
+                    format!("vx {vx_raw} · vy {vy_raw}"),
+                ));
+        }
+        let selection_section = self.inspector_section_with_body(
+            InspectorSection::Selection,
+            selection_summary,
+            metrics,
+            cx,
+        );
+        let mut selected = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(selection_section);
+        if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
+            selected = selected.child(self.inspector_genome_viewer_section(hud, cx));
+        }
+        if !dev_mode {
+            return selected;
         }
 
         let genome_text = details
@@ -287,54 +521,14 @@ impl DesktopRuntime {
             _ => tr(lang, "inspector.no_current_frame"),
         };
 
-        // Selection identity/status stays visible regardless of section state;
-        // only detailed rows live inside collapsible sections.
-        let selection_header = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(self.metrics().swatch_size()))
-                            .rounded_sm()
-                            .bg(palette_color),
-                    )
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child(if dev_mode {
-                                format!("{} #{}", tr(lang, "inspector.cell"), reference.cell_id)
-                            } else {
-                                tr_fmt(
-                                    lang,
-                                    "inspector.selected_heading_game",
-                                    &[&reference.cell_id.to_string()],
-                                )
-                            }),
-                    ),
-            )
-            .child(status_chip)
-            .child(div().text_xs().text_color(rgb(MUTED)).child(tr(
-                lang,
-                if dev_mode {
-                    "inspector.snapshot_bound"
-                } else {
-                    "inspector.snapshot_bound_game"
-                },
-            )));
-        let selection_section = self.inspector_section_with_body(
-            InspectorSection::Selection,
-            selection_summary,
-            metrics,
-            cx,
-        );
+        let get_cell_metrics = if details.is_some() {
+            get_cell_metrics
+        } else {
+            div().child(Self::metric_row(
+                tr(lang, "inspector.query"),
+                view.query_note.clone(),
+            ))
+        };
         let getcell_section = self.inspector_section_with_body(
             InspectorSection::GetCell,
             getcell_summary,
@@ -378,43 +572,13 @@ impl DesktopRuntime {
         let vm_section = self.inspector_vm_section(hud, cx);
         let regulation_section = self.inspector_regulation_section(hud, cx);
         let energy_section = self.inspector_energy_section(hud, cx);
-        let selection_actions = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(Self::pill_button(
-                "focus-selection",
-                tr(lang, "inspector.focus_button"),
-                false,
-                CYAN,
-                cx,
-                |this, _window, cx| this.focus_selection(cx),
-            ))
-            .child(Self::pill_button(
-                "clear-selection",
-                tr(lang, "inspector.clear_button"),
-                false,
-                CYAN,
-                cx,
-                |this, _window, cx| this.clear_selection_inner(cx),
-            ));
-
-        let mut selected = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(selection_header)
-            .child(selection_section);
-        if dev_mode {
-            selected = selected
-                .child(self.phenotype_block(lang, hud.selected_phenotype.as_ref()))
-                .child(getcell_section)
-                .child(simframe_section)
-                .child(vm_section)
-                .child(regulation_section)
-                .child(energy_section);
-        }
-        selected.child(selection_actions)
+        selected
+            .child(self.phenotype_block(lang, hud.selected_phenotype.as_ref()))
+            .child(getcell_section)
+            .child(simframe_section)
+            .child(vm_section)
+            .child(regulation_section)
+            .child(energy_section)
     }
 
     pub(crate) fn inspector_unavailable(lang: Language) -> Div {

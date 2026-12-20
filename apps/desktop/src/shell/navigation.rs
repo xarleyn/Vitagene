@@ -38,6 +38,7 @@ pub(crate) struct FollowTarget {
 
 /// UI-local navigation state (never part of the world or checkpoint).
 pub(crate) struct NavigationState {
+    pub color_picker_open: bool,
     pub follow_target: Option<FollowTarget>,
     pub notice: Option<NavigationNotice>,
     pub minimap_density: Option<MinimapDensity>,
@@ -49,6 +50,7 @@ pub(crate) struct NavigationState {
 impl Default for NavigationState {
     fn default() -> Self {
         Self {
+            color_picker_open: false,
             follow_target: None,
             notice: None,
             minimap_density: None,

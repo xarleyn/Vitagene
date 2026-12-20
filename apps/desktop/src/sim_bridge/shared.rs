@@ -21,6 +21,11 @@ fn is_vfx_observable_event(event: &SimEventV1) -> bool {
 }
 
 pub(super) struct BridgeShared {
+    pub(super) world_config: Option<(
+        BranchId,
+        u64,
+        Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>,
+    )>,
     pub(super) source_label: &'static str,
     pub(super) checkpoint_support: CheckpointSupport,
     pub(super) state: SimState,
@@ -64,6 +69,7 @@ pub(super) struct BridgeShared {
 impl BridgeShared {
     pub(super) fn new(source_label: &'static str, checkpoint_support: CheckpointSupport) -> Self {
         Self {
+            world_config: None,
             source_label,
             checkpoint_support,
             state: SimState::Paused,
@@ -159,6 +165,7 @@ impl BridgeShared {
         // establishes the new context. Never keep a pre-restore frame in the
         // latest slot.
         self.context = None;
+        self.world_config = None;
         self.slot = None;
         self.slot_coalesced = false;
         self.last_delivered = None;

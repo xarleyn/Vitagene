@@ -291,11 +291,12 @@ enum HostMessage {
 
 /// Shared host identity updated atomically when Restore/Fork changes epoch or
 /// branch.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct HostIdentity {
     world_id: WorldId,
     branch_id: BranchId,
     world_epoch: u64,
+    config: Option<Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>>,
 }
 
 struct PendingSave {
@@ -492,6 +493,9 @@ impl SimHost {
             world_id,
             branch_id,
             world_epoch,
+            config: crate::snapshot_v2::world_config_to_v2(sim.config(), world_id)
+                .ok()
+                .map(Arc::new),
         }));
         static NEXT_TRUSTED_UI_TOKEN: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(1);
@@ -539,6 +543,23 @@ impl SimHost {
     /// Current protocol world epoch of this host.
     pub fn world_epoch(&self) -> u64 {
         lock(&self.identity).world_epoch
+    }
+
+    /// Immutable protocol configuration bound to the current branch and epoch.
+    /// Unlike a frame subscription rate, the cadence belongs to the world.
+    pub fn world_configuration(
+        &self,
+    ) -> Option<(
+        BranchId,
+        u64,
+        Arc<vitagene_protocol::snapshot_v2::WorldConfigV2>,
+    )> {
+        let identity = lock(&self.identity);
+        Some((
+            identity.branch_id,
+            identity.world_epoch,
+            Arc::clone(identity.config.as_ref()?),
+        ))
     }
 
     /// Effective resource limits configured for this host.

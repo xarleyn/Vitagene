@@ -2,6 +2,49 @@
 use crate::*;
 
 impl DesktopRuntime {
+    fn inspector_world_summary(&self, hud: &Hud) -> Div {
+        let lang = self.ui.language;
+        let source = Self::source_visual_for_mode(lang, false, &hud.status);
+        let mut summary = div().flex().flex_col().gap_1().flex_none().child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(CYAN))
+                .child(tr(lang, "inspector.world_title")),
+        );
+        if let Some(frame) = &self.frames.current_frame {
+            summary = summary.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(rgb(TEXT))
+                    .child(tr_fmt(
+                        lang,
+                        "inspector.world_counts",
+                        &[&fmt_count(hud.total_cells), &fmt_count(hud.total_bonds)],
+                    )),
+            );
+            if let Some(config) = self.bridge.world_configuration(frame) {
+                summary = summary.child(Self::metric_row(
+                    tr(lang, "inspector.world_rate"),
+                    tr_fmt(lang, "inspector.hz", &[&config.cadence.base_hz.to_string()]),
+                ));
+            }
+        }
+        summary.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(rgb(source.color))
+                .child(source.glyph)
+                .child(source.text),
+        )
+    }
+
     pub(crate) fn inspector(
         &self,
         hud: &Hud,
@@ -19,15 +62,52 @@ impl DesktopRuntime {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_2()
             .p_3()
-            .overflow_y_scroll()
+            .min_h_0()
+            .overflow_hidden()
             .bg(rgb(PANEL))
             .border_l_1()
             .border_color(rgb(if focus_ring_visible { CYAN } else { LINE }));
 
+        let notices = self.inspector_critical_notices(hud);
+        if !notices.is_empty() {
+            let mut notice_column = div()
+                .id("inspector-notices")
+                .flex_none()
+                .max_h(px(88.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .role(gpui::Role::Alert);
+            for notice in notices {
+                notice_column = notice_column.child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(rgb(AMBER))
+                        .child(notice),
+                );
+            }
+            panel = panel.child(notice_column);
+        }
+        let mut content = div()
+            .id(if hud.selected.is_some() {
+                "inspector-cell-scroll"
+            } else {
+                "inspector-world-scroll"
+            })
+            .debug_selector(|| "inspector-body".into())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .overflow_y_scroll();
         if let Some(view) = &hud.selected {
-            panel = panel.child(self.inspector_selected(hud, view, cx));
+            panel = panel.child(self.inspector_passport(hud, view, cx));
+            content = content.child(self.inspector_selected(hud, view, cx));
         } else {
             let (empty_title_key, empty_detail_key) = if !hud.has_frame {
                 if dev_mode {
@@ -47,33 +127,20 @@ impl DesktopRuntime {
                         "inspector.empty_world_body_game",
                     )
                 }
-            } else if dev_mode {
-                (
-                    "inspector.no_selection_title",
-                    "inspector.no_selection_body",
-                )
             } else {
-                (
-                    "inspector.no_selection_title",
-                    "inspector.no_selection_body_game",
-                )
+                ("inspector.world", "inspector.world_hint")
             };
             panel = panel.child(
                 div()
                     .flex()
                     .flex_col()
+                    .flex_none()
                     .gap_1()
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(CYAN))
-                            .child(tr(lang, "panel.inspector")),
-                    )
-                    .child(
-                        div()
-                            .text_lg()
+                            .text_sm()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(CYAN))
                             .child(tr(lang, empty_title_key)),
                     )
                     .child(
@@ -85,16 +152,21 @@ impl DesktopRuntime {
             );
         }
 
-        let notices = self.inspector_critical_notices(hud);
-        if !notices.is_empty() {
-            let mut notice_column = div().flex().flex_col().gap_1();
-            for notice in notices {
-                notice_column =
-                    notice_column.child(div().text_xs().text_color(rgb(AMBER)).child(notice));
+        if hud.selected.is_some() && dev_mode {
+            if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
+                content = content.child(self.inspector_live_debugger_section(hud, cx));
             }
-            panel = panel.child(notice_column);
+            if self.show_unavailable_inspector_section() {
+                content = content.child(self.inspector_unavailable_section(hud, cx));
+            }
         }
         panel = panel.child(self.inspector_section_toolbar(cx));
+        if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
+            content = content
+                .child(self.inspector_visual_encoding_section(hud, cx))
+                .child(self.inspector_field_overlays_section(hud, cx))
+                .child(self.inspector_bonds_section(hud, cx));
+        }
 
         let camera_body = div()
             .flex()
@@ -116,15 +188,11 @@ impl DesktopRuntime {
                         tr(lang, "inspector.viewport"),
                         format!("{:.0} × {:.0} px", hud.view_w, hud.view_h),
                     ))
-                    .child(if dev_mode {
-                        let alpha_row = Self::metric_row(
+                    .when(dev_mode, |camera| {
+                        camera.child(Self::metric_row(
                             tr(lang, "inspector.alpha"),
                             format!("{:.2}", hud.alpha),
-                        )
-                        .into_any_element();
-                        alpha_row
-                    } else {
-                        div().into_any_element()
+                        ))
                     }),
             )
             .child(
@@ -158,14 +226,6 @@ impl DesktopRuntime {
                         |this, _window, cx| this.open_go_to_cell_prompt(cx),
                     ))
                     .child(Self::pill_button(
-                        "follow-selection-button",
-                        tr(lang, "inspector.follow_selection"),
-                        self.ui.follow_selection,
-                        AMBER,
-                        cx,
-                        |this, _window, cx| this.toggle_follow_selection(cx),
-                    ))
-                    .child(Self::pill_button(
                         "minimap-toggle-button",
                         tr(lang, "inspector.minimap_toggle"),
                         self.ui.minimap_visible,
@@ -175,7 +235,7 @@ impl DesktopRuntime {
                     )),
             );
         let camera_summary = self.inspector_section_summary(hud, InspectorSection::Camera);
-        panel = panel.child(self.inspector_section_with_body(
+        content = content.child(self.inspector_section_with_body(
             InspectorSection::Camera,
             camera_summary,
             camera_body,
@@ -254,7 +314,7 @@ impl DesktopRuntime {
         if dev_mode {
             let frame_source_summary =
                 self.inspector_section_summary(hud, InspectorSection::FrameSource);
-            panel = panel.child(self.inspector_section_with_body(
+            content = content.child(self.inspector_section_with_body(
                 InspectorSection::FrameSource,
                 frame_source_summary,
                 frame_source_body,
@@ -262,26 +322,11 @@ impl DesktopRuntime {
             ));
         }
 
-        if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
-            panel = panel.child(self.inspector_visual_encoding_section(hud, cx));
-            if dev_mode {
-                panel = panel.child(self.inspector_field_overlays_section(hud, cx));
-                panel = panel.child(self.inspector_bonds_section(hud, cx));
-            }
-        }
-        if dev_mode {
-            if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
-                panel = panel.child(self.inspector_genome_viewer_section(hud, cx));
-            }
-            if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
-                panel = panel.child(self.inspector_live_debugger_section(hud, cx));
-            }
-            if self.show_unavailable_inspector_section() {
-                panel = panel.child(self.inspector_unavailable_section(hud, cx));
-            }
+        if hud.selected.is_none() {
+            content = content.child(self.inspector_world_summary(hud));
         }
 
-        panel
+        panel.child(content)
     }
 
     pub(crate) fn status_bar(&self, hud: &Hud) -> impl IntoElement {

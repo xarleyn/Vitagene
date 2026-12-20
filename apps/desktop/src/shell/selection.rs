@@ -100,7 +100,12 @@ impl DesktopRuntime {
         self.reset_cell_query_state();
         self.reset_genome_view();
         self.debugger_v2.reset_vm();
-        self.shared.borrow_mut().selection = Some(state);
+        let entering = self.shared.borrow_mut().selection.replace(state).is_none();
+        if entering {
+            self.navigation.color_picker_open = false;
+            self.ui.inspector_sections.set_cell_context(true);
+            self.ui.inspector_section_focus = InspectorSection::Selection;
+        }
         if self.ui.follow_selection {
             if let Some(target) = &mut self.navigation.follow_target {
                 target.reference = reference;
@@ -141,6 +146,13 @@ impl DesktopRuntime {
         self.debugger_v2.reset_vm();
         self.sync_trace_for_selection_change(None);
         if had_selection {
+            self.ui.inspector_sections.set_cell_context(false);
+            if !self
+                .visible_inspector_sections()
+                .contains(&self.ui.inspector_section_focus)
+            {
+                self.ui.inspector_section_focus = InspectorSection::Camera;
+            }
             self.snap_interpolation();
             cx.notify();
         }
