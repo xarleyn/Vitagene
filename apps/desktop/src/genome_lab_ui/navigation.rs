@@ -14,19 +14,10 @@ use vitagene_genome_editor::opcode_instruction_template;
 pub(crate) const MAX_LAB_OPCODE_ROWS: usize = 45;
 
 /// Headless filter/selection model for the ISA opcode palette.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OpcodePaletteModel {
     query: String,
     selected: usize,
-}
-
-impl Default for OpcodePaletteModel {
-    fn default() -> Self {
-        Self {
-            query: String::new(),
-            selected: 0,
-        }
-    }
 }
 
 impl OpcodePaletteModel {
@@ -173,26 +164,9 @@ impl LabEditorState {
 }
 
 impl DesktopRuntime {
-    /// Gene index executed by the most recent honest sandbox step/trace event,
-    /// or `None` when no current sandbox result exists. Never invents a live
-    /// highlight from the world or a stale sandbox result.
-    pub(crate) fn lab_sandbox_active_gene(&self) -> Option<u16> {
-        if !self.genome_lab.sandbox_is_current() {
-            return None;
-        }
-        let sandbox = self.genome_lab.sandbox_state();
-        if let Some(step) = &sandbox.last_step {
-            return step.outcome.executed.then_some(step.outcome.gene);
-        }
-        sandbox
-            .last_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.trace.last())
-            .map(|event| event.gene)
-    }
-
     pub(crate) fn lab_editor_can_insert_opcode(&self) -> bool {
-        self.genome_lab.draft().is_some()
+        self.genome_lab.tab() != GenomeLabTab::Sandbox
+            && self.genome_lab.draft().is_some()
             && !self.genome_lab.apply_state().open
             && !self.genome_lab_apply_busy()
     }
@@ -215,7 +189,13 @@ impl DesktopRuntime {
             return;
         };
         self.lab_editor.selected_gene_symbol = Some(symbol_index);
-        self.set_lab_selection(target.selection, Some(target.line_index), cx);
+        if self.genome_lab.tab() == GenomeLabTab::Sandbox {
+            self.lab_editor.sandbox_viewport.update(cx, |vp, cx| {
+                vp.reveal_line(target.line_index, cx);
+            });
+        } else {
+            self.set_lab_selection(target.selection, Some(target.line_index), cx);
+        }
         self.lab_editor.pending_focus = Some(LabFocusTarget::Editor);
         cx.notify();
     }
@@ -427,16 +407,11 @@ impl DesktopRuntime {
                 .min_h(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
                 .px_1()
                 .py_1()
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(if sandbox_active {
-                    AMBER
-                } else if selected {
-                    CYAN
-                } else {
-                    LINE
-                }))
-                .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
+                .when(sandbox_active || selected, |row| {
+                    row.border_l_2()
+                        .border_color(rgb(if sandbox_active { AMBER } else { CYAN }))
+                })
+                .bg(rgb(if selected { PANEL } else { PANEL_ALT }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     window.focus(&focus_for_click, cx);
@@ -451,7 +426,7 @@ impl DesktopRuntime {
                         .gap_1()
                         .w_full()
                         .min_w(px(0.0))
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(rgb(if selected { CYAN } else { TEXT }))
                         .child(div().min_w(px(0.0)).truncate().child(format!(
                             "{} {gene_label} {}",
@@ -470,7 +445,8 @@ impl DesktopRuntime {
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_xs()
+                        .font_family(vitagene_ui_kit::theme::system_mono_family())
+                        .text_size(px(11.0))
                         .text_color(rgb(MUTED))
                         .child(format!(
                             "{} {priority} · {} {cost}",
@@ -481,6 +457,7 @@ impl DesktopRuntime {
             let row = if sandbox_active {
                 row.child(
                     div()
+                        .debug_selector(|| "lab-sbx-active-gene".into())
                         .text_xs()
                         .text_color(rgb(AMBER))
                         .child(format!("▶ {}", tr(lang, "lab.genes.sandbox_active"))),
@@ -579,11 +556,9 @@ impl DesktopRuntime {
                 .min_h(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
                 .px_1()
                 .py_1()
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(if selected { CYAN } else { LINE }))
-                .bg(rgb(if selected { 0x0E2635 } else { PANEL_ALT }))
-                .text_xs()
+                .when(selected, |row| row.border_l_2().border_color(rgb(CYAN)))
+                .bg(rgb(if selected { PANEL } else { PANEL_ALT }))
+                .text_size(px(12.0))
                 .text_color(rgb(if can_insert {
                     if selected { CYAN } else { TEXT }
                 } else {
@@ -610,6 +585,8 @@ impl DesktopRuntime {
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
+                        .font_family(vitagene_ui_kit::theme::system_mono_family())
+                        .text_size(px(11.0))
                         .text_color(rgb(MUTED))
                         .child(descriptor.operands.to_string()),
                 );

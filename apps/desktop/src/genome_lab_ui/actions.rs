@@ -57,6 +57,7 @@ impl DesktopRuntime {
     }
 
     pub(super) fn genome_lab_validate_action(&mut self, cx: &mut Context<Self>) {
+        self.lab_notice = None;
         self.sync_lab_editor(cx);
         if let Some(revision) = self.genome_lab.revision()
             && self.genome_lab.save_and_validate(revision).is_ok()
@@ -365,8 +366,8 @@ impl DesktopRuntime {
         if key == "escape" {
             if self.lab_guard.is_some() {
                 self.genome_lab_guard_cancel(cx);
-            } else if self.lab_template_picker_open {
-                self.lab_template_picker_open = false;
+            } else if self.lab_popup != LabPopup::Closed {
+                self.lab_popup = LabPopup::Closed;
             } else if self.genome_lab.apply_state().open {
                 self.genome_lab.apply_close();
             } else {

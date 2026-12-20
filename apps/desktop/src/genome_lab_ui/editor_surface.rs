@@ -31,6 +31,7 @@ use vitagene_genome_editor::navigation::power_tools::{
 use vitagene_genome_editor::{
     Diagnostic, EditorDocument, FormatError, Formatter, QuickFix, Selection, apply_quick_fix,
 };
+use vitagene_ui_editor::viewport::ReadOnlyEditorViewport;
 use vitagene_ui_editor::{
     DiagnosticsEngine, EditorLanguage, EditorShortcut, EditorViewModel, EditorViewport,
     EditorViewportEvent, ExplorerModel, ExplorerPanel, ExplorerPanelEvent, FindReplaceModel,
@@ -47,8 +48,8 @@ pub(super) fn limit_lab_input(text: &mut String) {
     }
 }
 
-/// Minimum viewport height in logical pixels inside the Genome Lab editor
-/// center; the live height is `flex_1` and grows to fill the workspace.
+/// Former fixed height, retained as a regression baseline for large windows.
+#[cfg(test)]
 pub(crate) const LAB_EDITOR_VIEWPORT_HEIGHT_PX: f32 = 420.0;
 /// Maximum outline rows rendered in the desktop panel.
 pub(crate) const MAX_LAB_OUTLINE_ROWS: usize = 64;
@@ -309,6 +310,7 @@ pub(crate) enum LabFocusTarget {
 /// Shared desktop editor integration state (one instance per `DesktopRuntime`).
 pub(crate) struct LabEditorState {
     pub(crate) viewport: Entity<EditorViewport>,
+    pub(crate) sandbox_viewport: Entity<ReadOnlyEditorViewport>,
     pub(crate) find_query_input: Entity<LabInput>,
     pub(crate) find_replace_input: Entity<LabInput>,
     pub(crate) goto_input: Entity<LabInput>,
@@ -353,6 +355,7 @@ pub(crate) struct LabEditorState {
 impl LabEditorState {
     pub(crate) fn new(cx: &mut Context<DesktopRuntime>, language: Language) -> Self {
         let viewport = cx.new(|cx| EditorViewport::new(EditorViewModel::from_source(""), cx));
+        let sandbox_viewport = cx.new(|cx| ReadOnlyEditorViewport::new(cx));
         let viewport_revision = viewport.read_with(cx, |vp, _| vp.model().document().revision());
         let find_query_input = cx.new(|cx| {
             LabInput::new(
@@ -425,6 +428,7 @@ impl LabEditorState {
         problems.set_language(editor_language(language));
         Self {
             viewport,
+            sandbox_viewport,
             find_query_input,
             find_replace_input,
             goto_input,
@@ -479,6 +483,10 @@ impl DesktopRuntime {
             return;
         };
         match target {
+            LabFocusTarget::Editor if self.genome_lab.tab() == GenomeLabTab::Sandbox => {
+                let handle = self.lab_editor.sandbox_viewport.focus_handle(cx);
+                window.focus(&handle, cx);
+            }
             LabFocusTarget::Editor => {
                 let viewport = self.lab_editor.viewport.clone();
                 viewport.update(cx, |vp, cx| vp.focus_self(window, cx));
@@ -739,6 +747,9 @@ impl DesktopRuntime {
         }
         let explorer_source = self.genome_lab.edit_buffer().to_string();
         self.sync_lab_explorer_source(&explorer_source, cx);
+        if self.genome_lab.tab() == GenomeLabTab::Sandbox {
+            self.sync_lab_sandbox_viewport(cx);
+        }
     }
 
     fn refresh_lab_editor_derived(&mut self, source: &str) {
@@ -862,6 +873,9 @@ impl DesktopRuntime {
                 byte_to_char(&source, selection.end()),
             ))
         };
+        if source != self.genome_lab.edit_buffer() {
+            self.lab_notice = None;
+        }
         self.genome_lab.sync_from_editor_document(document, cursor);
         self.genome_lab_selection = selection_chars;
         self.genome_lab_scroll_offset = scroll_top.max(0.0);

@@ -7,364 +7,495 @@ fn sanitized_text(value: &str) -> String {
     crate::i18n::sanitize_display(value)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+pub(crate) enum LabPopup {
+    #[default]
+    Closed,
+    File(usize),
+    Templates(usize),
+    Recent(usize),
+    Status,
+}
+
+#[derive(Clone, Copy)]
+enum FileAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Import,
+    Export,
+    Cell,
+    Templates,
+    Recent,
+    Close,
+    Template(GenomeTemplateId),
+    RecentFile(usize),
+    Back,
+}
+
+const FILE_ACTIONS: [(FileAction, &str); 10] = [
+    (FileAction::New, "lab.doc.new"),
+    (FileAction::Open, "lab.doc.open"),
+    (FileAction::Save, "lab.doc.save"),
+    (FileAction::SaveAs, "lab.doc.save_as"),
+    (FileAction::Import, "lab.doc.import_vgen"),
+    (FileAction::Export, "lab.doc.export_vgen"),
+    (FileAction::Cell, "lab.doc.import_cell"),
+    (FileAction::Templates, "lab.doc.templates"),
+    (FileAction::Recent, "lab.doc.recent"),
+    (FileAction::Close, "lab.doc.close_tab"),
+];
+
+const MODES: [(GenomeLabTab, &str, &str); 5] = [
+    (GenomeLabTab::Editor, "lab-tab-editor", "lab.chrome.editor"),
+    (
+        GenomeLabTab::Explorer,
+        "lab-tab-explorer",
+        "lab.chrome.explorer",
+    ),
+    (
+        GenomeLabTab::Compare,
+        "lab-tab-compare",
+        "lab.chrome.compare",
+    ),
+    (
+        GenomeLabTab::Sandbox,
+        "lab-tab-sandbox",
+        "lab.chrome.sandbox",
+    ),
+    (GenomeLabTab::Apply, "lab-tab-apply", "lab.chrome.apply"),
+];
+
 impl DesktopRuntime {
-    fn lab_doc_button(
+    pub(super) fn lab_doc_button(
         id: SharedString,
         label: impl Into<SharedString>,
         tooltip: impl Into<SharedString>,
         active: bool,
-        accent: u32,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut DesktopRuntime, &mut Window, &mut Context<DesktopRuntime>) + 'static,
     ) -> Stateful<Div> {
-        let label: SharedString = label.into();
         let tooltip: SharedString = tooltip.into();
         let key = id.to_string();
         let handle = a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
-        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let transient = key.starts_with("lab-file-item-") || key.starts_with("lab-start-");
         let focus_for_click = handle.clone();
+        let selector = key.clone();
         let button = div()
             .id(id)
+            .debug_selector(move || selector.clone())
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(if active { rgb(accent) } else { rgb(LINE) })
-            .bg(if active { rgb(0x0E2635) } else { rgb(0x0A131D) })
-            .text_xs()
-            .text_color(if active { rgb(accent) } else { rgb(MUTED) })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
+            .h(px(28.0))
+            .min_w(px(26.0))
+            .px(px(6.0))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&focus_for_click, cx);
+                if !transient {
+                    window.focus(&focus_for_click, cx);
+                }
+                cx.stop_propagation();
                 on_click(this, window, cx);
             }))
-            .child(label);
-        let button =
-            a11y_ui::a11y_style_control(button, &handle, &key, gpui::Role::Button, accessible)
-                .aria_toggled(a11y_ui::toggled(active));
-        attach_tooltip(button, tooltip)
+            .child(div().min_w(px(0.0)).truncate().child(label.into()));
+        let button = a11y_ui::a11y_style_control(
+            button,
+            &handle,
+            &key,
+            gpui::Role::Button,
+            tooltip.to_string(),
+        );
+        attach_tooltip(lab_button_style(button, &key, active), tooltip)
     }
 
-    /// Shared document tab bar, file toolbar, templates picker, recent list and
-    /// non-color status/notice line. Rendered by both the overlay and the
-    /// detached Genome Editor window from the same runtime state.
-    pub(crate) fn genome_lab_documents_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn activate_lab_file(&mut self, action: FileAction, cx: &mut Context<Self>) {
+        self.lab_popup = LabPopup::Closed;
+        match action {
+            FileAction::New => self.genome_lab_new_empty_tab(cx),
+            FileAction::Open => self.genome_lab_open_prompt(cx),
+            FileAction::Save => self.genome_lab_file_save_action(cx),
+            FileAction::SaveAs => self.genome_lab_save_as_action(cx),
+            FileAction::Import => self.genome_lab_import_vgen_prompt(cx),
+            FileAction::Export => self.genome_lab_export_prompt(cx),
+            FileAction::Cell => self.genome_lab_import_selected_cell_action(cx),
+            FileAction::Close => self.genome_lab_request_close_active_tab(cx),
+            FileAction::Templates => self.lab_popup = LabPopup::Templates(0),
+            FileAction::Recent => self.lab_popup = LabPopup::Recent(0),
+            FileAction::Template(template) => self.genome_lab_new_from_template(template, cx),
+            FileAction::RecentFile(index) => self.genome_lab_open_recent(index, cx),
+            FileAction::Back => self.lab_popup = LabPopup::File(0),
+        }
+        cx.notify();
+    }
+
+    fn lab_file_entries(&self) -> Vec<(FileAction, String, String)> {
         let lang = self.ui.language;
-        let active_id = self.genome_lab.active_tab_id();
-        let tabs = self.genome_lab.tabs();
-        let mut tab_buttons = Vec::new();
-        for tab in tabs.iter() {
-            let active = tab.id == active_id;
-            let dirty = tab.is_dirty();
-            let state_glyph = if dirty { "●" } else { "○" };
-            let state_text = if dirty {
-                tr(lang, "lab.doc.tab_dirty")
-            } else {
-                tr(lang, "lab.doc.tab_clean")
-            };
-            let label = format!(
-                "{} {} {state_glyph} {state_text}",
-                if active { "▸" } else { "·" },
-                sanitized_text(&tab.title)
-            );
-            let tooltip = match tab.path.as_ref() {
-                Some(path) => format!(
-                    "{}\n{}: {}",
-                    sanitized_text(&tab.title),
-                    tr(lang, "lab.doc.path_label"),
-                    sanitized_text(&path.to_string_lossy())
-                ),
-                None => sanitized_text(&tab.title),
-            };
-            let tab_id = tab.id;
-            let tab_button = Self::lab_doc_button(
-                SharedString::from(format!("lab-doc-tab-{}", tab_id.raw())),
-                label,
-                tooltip,
-                active,
-                CYAN,
-                cx,
-                move |this, _window, cx| {
-                    this.genome_lab_switch_tab_id(tab_id, cx);
-                },
-            );
-            let close_label = format!("✕ {}", tr(lang, "lab.doc.close_tab"));
-            let close_button = Self::lab_doc_button(
-                SharedString::from(format!("lab-doc-tab-close-{}", tab_id.raw())),
-                "✕",
-                close_label,
-                false,
-                AMBER,
-                cx,
-                move |this, _window, cx| {
-                    this.genome_lab_request_close_tab(tab_id, cx);
-                },
-            );
-            tab_buttons.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(tab_button)
-                    .child(close_button),
-            );
-        }
-
-        let active_tab = self.genome_lab.active_tab();
-        let title_line = sanitized_text(&active_tab.title);
-        let path_text = active_tab
-            .path
-            .as_ref()
-            .map(|path| sanitized_text(&path.to_string_lossy()))
-            .unwrap_or_else(|| tr(lang, "lab.doc.path_none"));
-        let dirty = active_tab.is_dirty();
-        let status_glyph = if dirty { "●" } else { "✓" };
-        let status_text = if dirty {
-            tr(lang, "lab.doc.status_unsaved")
-        } else {
-            tr(lang, "lab.doc.status_saved")
+        let back = || {
+            (
+                FileAction::Back,
+                format!("‹ {}", tr(lang, "lab.chrome.back")),
+                "Esc".to_owned(),
+            )
         };
-        let dirty_count = self.genome_lab.dirty_tab_count();
-
-        let toolbar = div()
-            .id("lab-doc-toolbar")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .w_full()
-            .min_w(px(0.0))
-            .overflow_x_scroll()
-            .child(Self::lab_compact_button(
-                "lab-doc-new",
-                tr(lang, "lab.doc.new"),
-                false,
-                CYAN,
-                cx,
-                |this, _w, cx| this.genome_lab_new_empty_tab(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-open",
-                tr(lang, "lab.doc.open"),
-                false,
-                CYAN,
-                cx,
-                |this, _w, cx| this.genome_lab_open_prompt(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-save",
-                tr(lang, "lab.doc.save"),
-                false,
-                CYAN,
-                cx,
-                |this, _w, cx| this.genome_lab_file_save_action(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-save-as",
-                tr(lang, "lab.doc.save_as"),
-                false,
-                CYAN,
-                cx,
-                |this, _w, cx| this.genome_lab_save_as_action(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-import-vgen",
-                tr(lang, "lab.doc.import_vgen"),
-                false,
-                TEAL,
-                cx,
-                |this, _w, cx| this.genome_lab_import_vgen_prompt(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-export-vgen",
-                tr(lang, "lab.doc.export_vgen"),
-                false,
-                TEAL,
-                cx,
-                |this, _w, cx| this.genome_lab_export_prompt(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-import-cell",
-                tr(lang, "lab.doc.import_cell"),
-                false,
-                TEAL,
-                cx,
-                |this, _w, cx| this.genome_lab_import_selected_cell_action(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-doc-templates",
-                tr(lang, "lab.doc.templates"),
-                self.lab_template_picker_open,
-                CYAN,
-                cx,
-                |this, _w, cx| this.genome_lab_toggle_template_picker(cx),
-            ));
-
-        let mut bar = div()
-            .id("lab-documents-bar")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .w_full()
-            .min_w(px(0.0))
-            .rounded_sm()
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PANEL_ALT))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(CYAN))
-                            .child(tr(lang, "lab.doc.workspace_title")),
+        match self.lab_popup {
+            LabPopup::File(_) => FILE_ACTIONS
+                .iter()
+                .map(|&(action, key)| {
+                    let mut text = tr(lang, key);
+                    if matches!(action, FileAction::Templates | FileAction::Recent) {
+                        text.push_str("   ›");
+                    }
+                    (action, text.clone(), text)
+                })
+                .collect(),
+            LabPopup::Templates(_) => GenomeTemplateId::ALL
+                .into_iter()
+                .map(|template| {
+                    let text = tr(lang, template.label_key());
+                    (
+                        FileAction::Template(template),
+                        text,
+                        template.suggested_file_name().to_string(),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(format!("{title_line} · {path_text}")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if dirty { AMBER } else { TEAL }))
-                            .child(format!("{status_glyph} {status_text}")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .children(tab_buttons),
-            )
-            .child(toolbar);
-
-        if self.lab_template_picker_open {
-            let picker = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2()
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(TEAL))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEAL))
-                        .child(tr(lang, "lab.doc.picker.title")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .children(GenomeTemplateId::ALL.into_iter().map(|template| {
-                            let label = tr(lang, template.label_key());
-                            let id = match template {
-                                GenomeTemplateId::Minimal => "lab-template-minimal",
-                                GenomeTemplateId::Phototroph => "lab-template-phototroph",
-                            };
-                            Self::lab_compact_button(
-                                id,
-                                format!("+ {label} · {}", template.suggested_file_name()),
-                                false,
-                                TEAL,
-                                cx,
-                                move |this, _w, cx| this.genome_lab_new_from_template(template, cx),
-                            )
-                        }))
-                        .child(Self::lab_compact_button(
-                            "lab-template-cancel",
-                            tr(lang, "lab.doc.picker.cancel"),
-                            false,
-                            AMBER,
-                            cx,
-                            |this, _w, cx| this.genome_lab_toggle_template_picker(cx),
-                        )),
-                );
-            bar = bar.child(picker);
-        }
-
-        if !self.ui.genome_editor_recent_files.is_empty() {
-            let mut recent = div().flex().flex_wrap().items_center().gap_1().child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(tr(lang, "lab.doc.recent")),
-            );
-            for (index, path) in self
+                })
+                .chain(std::iter::once(back()))
+                .collect(),
+            LabPopup::Recent(_) => self
                 .ui
                 .genome_editor_recent_files
                 .iter()
                 .take(crate::genome_lab::MAX_RECENT_FILES)
                 .enumerate()
-            {
-                let label = sanitized_text(&file_name_lossy(path));
-                let tooltip = sanitized_text(&path.to_string_lossy());
-                recent = recent.child(Self::lab_doc_button(
-                    SharedString::from(format!("lab-recent-{index}")),
-                    format!("↺ {label}"),
-                    tooltip,
-                    false,
-                    CYAN,
-                    cx,
-                    move |this, _window, cx| this.genome_lab_open_recent(index, cx),
-                ));
-            }
-            bar = bar.child(recent);
+                .map(|(index, path)| {
+                    (
+                        FileAction::RecentFile(index),
+                        sanitized_text(&file_name_lossy(path)),
+                        sanitized_text(&path.to_string_lossy()),
+                    )
+                })
+                .chain(std::iter::once(back()))
+                .collect(),
+            _ => Vec::new(),
         }
+    }
 
-        if let Some(notice) = &self.lab_notice {
-            let is_error = notice.error.is_some();
-            let glyph = if is_error { "⚠" } else { "✓" };
-            let color = if is_error { AMBER } else { TEAL };
-            let mut line = tr(lang, notice.message_key);
-            if let Some(detail) = &notice.detail
-                && !detail.is_empty()
-            {
-                line = format!("{line} · {}", sanitized_text(detail));
-            }
-            if let Some(error) = &notice.error {
-                let error_label = tr(lang, error.label_key());
-                let error_detail = sanitized_text(&error.detail());
-                if error_detail.is_empty() {
-                    line = format!("{line} · {error_label}");
-                } else {
-                    line = format!("{line} · {error_label}: {error_detail}");
+    fn toggle_file_menu(&mut self, cx: &mut Context<Self>) {
+        self.lab_popup = match self.lab_popup {
+            LabPopup::Closed | LabPopup::Status => LabPopup::File(0),
+            _ => LabPopup::Closed,
+        };
+        cx.notify();
+    }
+
+    /// Capture before the focused text editor can consume popup navigation.
+    pub(crate) fn lab_chrome_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if self.lab_guard.is_some() || self.genome_lab.apply_state().open {
+            return mods.control && matches!(key.as_str(), "s" | "o" | "n" | "w" | "tab");
+        }
+        if mods.alt && !mods.control && !mods.platform && !mods.shift {
+            match key.as_str() {
+                "f" => self.toggle_file_menu(cx),
+                "i" => self.toggle_lab_status(cx),
+                "1" | "2" | "3" | "4" | "5" => {
+                    self.lab_popup = LabPopup::Closed;
+                    let index = (key.as_bytes()[0] - b'1') as usize;
+                    self.catalogue_genome_lab_tab(MODES[index].0, cx);
                 }
+                _ => return false,
             }
-            bar = bar.child(
+            return true;
+        }
+        if mods.control && !mods.platform && !mods.alt {
+            match (mods.shift, key.as_str()) {
+                (false, "n") => self.activate_lab_file(FileAction::New, cx),
+                (false, "o") => self.activate_lab_file(FileAction::Open, cx),
+                (false, "s") => self.activate_lab_file(FileAction::Save, cx),
+                (true, "s") => self.activate_lab_file(FileAction::SaveAs, cx),
+                (false, "w") => self.activate_lab_file(FileAction::Close, cx),
+                (_, "tab") => {
+                    self.lab_popup = LabPopup::Closed;
+                    self.genome_lab_cycle_tab(!mods.shift, cx);
+                }
+                _ => return self.lab_popup != LabPopup::Closed,
+            }
+            return true;
+        }
+        if self.lab_popup == LabPopup::Closed {
+            return false;
+        }
+        if self.lab_popup == LabPopup::Status {
+            if matches!(key.as_str(), "escape" | "esc")
+                && !self.lab_editor.problems.picker().is_open()
+            {
+                self.toggle_lab_status(cx);
+            } else {
+                self.lab_editor_problems_key(event, cx);
+            }
+            return true;
+        }
+        let entries = self.lab_file_entries();
+        let count = entries.len();
+        let (LabPopup::File(index) | LabPopup::Templates(index) | LabPopup::Recent(index)) =
+            self.lab_popup
+        else {
+            return false;
+        };
+        let index = index.min(count - 1);
+        let next = match key.as_str() {
+            "up" => (index + count - 1) % count,
+            "down" => (index + 1) % count,
+            "tab" if mods.shift => (index + count - 1) % count,
+            "tab" => (index + 1) % count,
+            "home" => 0,
+            "end" => count - 1,
+            "escape" | "esc" | "left" => {
+                self.lab_popup = match self.lab_popup {
+                    LabPopup::Templates(_) => LabPopup::File(7),
+                    LabPopup::Recent(_) => LabPopup::File(8),
+                    _ => LabPopup::Closed,
+                };
+                cx.notify();
+                return true;
+            }
+            "enter" | "space" | "right" => {
+                let action = entries[index].0;
+                if !event.is_held
+                    && (key != "right"
+                        || matches!(action, FileAction::Templates | FileAction::Recent))
+                {
+                    self.activate_lab_file(action, cx);
+                }
+                return true;
+            }
+            _ => return true,
+        };
+        self.lab_popup = match self.lab_popup {
+            LabPopup::Templates(_) => LabPopup::Templates(next),
+            LabPopup::Recent(_) => LabPopup::Recent(next),
+            _ => LabPopup::File(next),
+        };
+        cx.notify();
+        true
+    }
+
+    /// Single shared row. Keep the window controls fixed outside the tab scroller.
+    pub(crate) fn genome_lab_documents_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let lang = self.ui.language;
+        let active_id = self.genome_lab.active_tab_id();
+        let file_open = !matches!(self.lab_popup, LabPopup::Closed | LabPopup::Status);
+        let mut bar = div()
+            .id("lab-documents-bar")
+            .debug_selector(|| "lab-documents-bar".to_string())
+            .role(gpui::Role::Toolbar)
+            .aria_label(tr(lang, "lab.title"))
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(36.0))
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .child(
+                Self::lab_doc_button(
+                    "lab-file".into(),
+                    format!("{} ▾", tr(lang, "lab.chrome.file")),
+                    tr_fmt(lang, "lab.chrome.alt", &[&tr(lang, "lab.chrome.file"), "F"]),
+                    file_open,
+                    cx,
+                    |rt, _, cx| rt.toggle_file_menu(cx),
+                )
+                .aria_expanded(file_open),
+            );
+        for (index, (id, glyph)) in [
+            ("lab-doc-new", "+".to_owned()),
+            ("lab-doc-open", tr(lang, "lab.chrome.open")),
+            ("lab-doc-save", tr(lang, "lab.chrome.save")),
+            ("lab-doc-save-as", "…".to_owned()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (action, key) = FILE_ACTIONS[index];
+            bar = bar.child(Self::lab_doc_button(
+                id.into(),
+                glyph,
+                tr(lang, key),
+                false,
+                cx,
+                move |rt, _, cx| rt.activate_lab_file(action, cx),
+            ));
+        }
+        let mut tabs = div()
+            .id("lab-document-tabs")
+            .debug_selector(|| "lab-document-tabs".into())
+            .track_scroll(&self.lab_tab_scroll)
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .overflow_x_scroll();
+        for tab in self.genome_lab.tabs() {
+            let active = tab.id == active_id;
+            let title = sanitized_text(&tab.title);
+            let label = if tab.is_dirty() {
+                format!("● {title}")
+            } else {
+                title.clone()
+            };
+            let tooltip = tab
+                .path
+                .as_ref()
+                .map(|p| sanitized_text(&p.to_string_lossy()))
+                .unwrap_or(title);
+            let id = tab.id;
+            tabs = tabs.child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(color))
-                    .child(format!("{glyph} {line}")),
+                    .when(active, |item| {
+                        item.debug_selector(|| "lab-active-document".into())
+                    })
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        Self::lab_doc_button(
+                            format!("lab-doc-tab-{}", id.raw()).into(),
+                            label,
+                            tooltip,
+                            active,
+                            cx,
+                            move |rt, _, cx| {
+                                rt.lab_popup = LabPopup::Closed;
+                                rt.genome_lab_switch_tab_id(id, cx);
+                            },
+                        )
+                        .max_w(px(156.0))
+                        .aria_toggled(a11y_ui::toggled(active)),
+                    )
+                    .child(Self::lab_doc_button(
+                        format!("lab-doc-tab-close-{}", id.raw()).into(),
+                        "✕",
+                        tr(lang, "lab.doc.close_tab"),
+                        false,
+                        cx,
+                        move |rt, _, cx| {
+                            rt.lab_popup = LabPopup::Closed;
+                            rt.genome_lab_request_close_tab(id, cx)
+                        },
+                    )),
             );
         }
-
-        if dirty_count > 1 {
-            bar = bar.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                "● {}: {dirty_count}",
-                tr(lang, "lab.doc.status_unsaved")
-            )));
+        bar = bar.child(tabs);
+        for (index, (tab, id, label)) in MODES.into_iter().enumerate() {
+            let active = self.genome_lab.tab() == tab;
+            let tooltip = tr_fmt(
+                lang,
+                "lab.chrome.alt",
+                &[&tr(lang, tab.label_key()), &(index + 1).to_string()],
+            );
+            bar = bar.child(
+                Self::lab_doc_button(
+                    id.into(),
+                    tr(lang, label),
+                    tooltip,
+                    active,
+                    cx,
+                    move |rt, _, cx| {
+                        rt.lab_popup = LabPopup::Closed;
+                        rt.catalogue_genome_lab_tab(tab, cx);
+                    },
+                )
+                .aria_toggled(a11y_ui::toggled(active)),
+            );
         }
-
         bar
+    }
+
+    pub(super) fn lab_popup_view(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let content = match self.lab_popup {
+            LabPopup::Closed => return None,
+            LabPopup::Status => self.lab_status_panel(cx),
+            LabPopup::File(index) | LabPopup::Templates(index) | LabPopup::Recent(index) => {
+                self.lab_file_menu(index, cx)
+            }
+        };
+        Some(
+            div()
+                .id("lab-popup-dismiss")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_click(cx.listener(|rt, _, _, cx| {
+                    cx.stop_propagation();
+                    rt.lab_popup = LabPopup::Closed;
+                    cx.notify();
+                }))
+                .child(content),
+        )
+    }
+
+    fn lab_file_menu(&self, selected: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let lang = self.ui.language;
+        let mut menu = div()
+            .id("lab-file-menu")
+            .debug_selector(|| "lab-file-menu".into())
+            .role(gpui::Role::Menu)
+            .aria_label(tr(lang, "lab.chrome.file"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(342.0))
+            .max_w(relative(1.0))
+            .max_h(relative(1.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(px(6.0))
+            .bg(rgb(PANEL_ALT))
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded_sm()
+            .shadow_lg()
+            .occlude()
+            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        if matches!(self.lab_popup, LabPopup::Recent(_))
+            && self.ui.genome_editor_recent_files.is_empty()
+        {
+            menu = menu.child(
+                div()
+                    .p(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "lab.chrome.empty")),
+            );
+        }
+        for (index, (action, label, tooltip)) in self.lab_file_entries().into_iter().enumerate() {
+            let active = selected == index;
+            let item = Self::lab_doc_button(
+                format!("lab-file-item-{index}").into(),
+                label,
+                tooltip,
+                active,
+                cx,
+                move |rt, _, cx| rt.activate_lab_file(action, cx),
+            )
+            .w_full()
+            .justify_start()
+            .role(gpui::Role::MenuItem)
+            .aria_selected(active)
+            .when(active, |item| item.border_2().border_color(rgb(CYAN)));
+            menu = menu.child(item);
+        }
+        menu.child(
+            div()
+                .text_size(px(11.0))
+                .text_color(rgb(MUTED))
+                .p(px(6.0))
+                .child(tr(lang, "lab.chrome.shortcuts")),
+        )
     }
 
     pub(crate) fn genome_lab_guard_overlay(&self, cx: &mut Context<Self>) -> AnyElement {

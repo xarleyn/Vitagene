@@ -84,6 +84,11 @@ impl DesktopRuntime {
     /// Restores per-tab selection/scroll into the main overlay fields and the
     /// detached window view-state mirror.
     pub(crate) fn restore_active_tab_view_state(&mut self) {
+        self.lab_tab_scroll
+            .scroll_to_item(self.genome_lab.active_index());
+        self.lab_editor.notice_key = None;
+        self.lab_editor.notice_detail = None;
+        self.lab_editor.fold_notice_key = None;
         let (id, cursor, selection, scroll_offset) = {
             let tab = self.genome_lab.active_tab();
             (
@@ -108,6 +113,7 @@ impl DesktopRuntime {
     fn switch_lab_surface_to_editor(&mut self) {
         self.ui.genome_editor_tab = GenomeLabTab::Editor;
         self.genome_lab.set_tab(GenomeLabTab::Editor);
+        self.lab_editor.pending_focus = Some(LabFocusTarget::Editor);
     }
 
     fn finish_document_change(&mut self, cx: &mut Context<Self>) {
@@ -132,7 +138,7 @@ impl DesktopRuntime {
 
     pub(crate) fn genome_lab_record_recent_file(&mut self, path: &Path) {
         if push_recent_file(&mut self.ui.genome_editor_recent_files, path) {
-            self.lab_template_picker_open = false;
+            self.lab_popup = LabPopup::Closed;
         }
     }
 
@@ -164,7 +170,7 @@ impl DesktopRuntime {
         let label = self.lab_untitled_label();
         match self.genome_lab.open_untitled(&label) {
             Ok(_) => {
-                self.lab_template_picker_open = false;
+                self.lab_popup = LabPopup::Closed;
                 self.lab_notice = Some(LabNotice::message("lab.doc.created_untitled"));
                 self.switch_lab_surface_to_editor();
                 self.finish_document_change(cx);
@@ -174,11 +180,6 @@ impl DesktopRuntime {
                 cx.notify();
             }
         }
-    }
-
-    pub(crate) fn genome_lab_toggle_template_picker(&mut self, cx: &mut Context<Self>) {
-        self.lab_template_picker_open = !self.lab_template_picker_open;
-        cx.notify();
     }
 
     pub(crate) fn genome_lab_new_from_template(
@@ -194,7 +195,7 @@ impl DesktopRuntime {
         let title = tr(self.ui.language, template.label_key());
         match self.genome_lab.open_template(template, title) {
             Ok(_) => {
-                self.lab_template_picker_open = false;
+                self.lab_popup = LabPopup::Closed;
                 self.lab_notice = Some(LabNotice::with_detail(
                     "lab.doc.created_template",
                     tr(self.ui.language, template.label_key()),
@@ -228,7 +229,7 @@ impl DesktopRuntime {
                     .open_asm_file(path.to_path_buf(), title, source)
                 {
                     Ok(_) => {
-                        self.lab_template_picker_open = false;
+                        self.lab_popup = LabPopup::Closed;
                         self.lab_notice = Some(LabNotice::with_detail(
                             "lab.doc.opened",
                             sanitized_text(&path.to_string_lossy()),
@@ -623,7 +624,7 @@ impl DesktopRuntime {
                 );
                 match result {
                     Ok(_) => {
-                        self.lab_template_picker_open = false;
+                        self.lab_popup = LabPopup::Closed;
                         let detail = format!(
                             "{} bytes · {}",
                             imported.bytes.len(),
@@ -697,7 +698,7 @@ impl DesktopRuntime {
             .open_imported_genome(genome_ref, bytes, title, origin)
         {
             Ok(_) => {
-                self.lab_template_picker_open = false;
+                self.lab_popup = LabPopup::Closed;
                 self.lab_notice = Some(LabNotice::with_detail(
                     notice_key,
                     sanitized_text(&notice_detail),
@@ -791,7 +792,7 @@ impl DesktopRuntime {
                 cell_id: Some(cell_id),
             },
             "lab.doc.imported_cell",
-            format!("cell #{cell_id}"),
+            format!("#{cell_id}"),
         );
     }
 
@@ -864,7 +865,7 @@ impl DesktopRuntime {
             .open_reference_genome(index, name.to_string(), &bytes)
         {
             Ok(_) => {
-                self.lab_template_picker_open = false;
+                self.lab_popup = LabPopup::Closed;
                 self.lab_notice = Some(LabNotice::with_detail(
                     "lab.doc.imported_library",
                     format!("G{index} {name}"),

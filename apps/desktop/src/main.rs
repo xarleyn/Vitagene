@@ -1033,8 +1033,10 @@ struct DesktopRuntime {
     lab_notice: Option<LabNotice>,
     /// Pending in-window dirty guard (tab close: Cancel/Discard/Save).
     lab_guard: Option<LabGuardRequest>,
-    /// Whether the New-from-template picker is expanded in Genome Lab.
-    lab_template_picker_open: bool,
+    /// Shared file menu and validation details, including keyboard selection.
+    lab_popup: genome_lab_ui::LabPopup,
+    /// Reveal the active document without moving the mode or window controls.
+    lab_tab_scroll: gpui::ScrollHandle,
     /// Explicit import, separate from background selection/trace reads.
     lab_pending_cell_import: Option<PendingGenomeImport>,
     /// Tab to close after a successful Save As invoked from the dirty guard.

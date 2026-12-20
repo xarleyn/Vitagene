@@ -12,149 +12,115 @@ impl DesktopRuntime {
             .min_w(px(0.0))
             .gap_2();
         if self.genome_lab.draft().is_none() {
-            body = body.child(
-                Self::lab_section(tr(lang, "lab.editor"), CYAN)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(AMBER))
-                            .child(tr(lang, "lab.no_draft")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(tr(lang, "lab.load_hint")),
-                    )
-                    .child(Self::lab_compact_button(
-                        "lab-reload",
-                        tr(lang, "lab.reload_selected"),
-                        true,
-                        CYAN,
-                        cx,
-                        |this, _w, cx| {
-                            this.genome_lab_import_selected_cell_action(cx);
-                        },
-                    )),
-            );
-            if let Some(error) = self.genome_lab.last_error() {
-                body = body.child(
+            return body
+                .items_center()
+                .justify_center()
+                .gap(px(16.0))
+                .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(AMBER))
-                        .child(format!("⚠ {error}")),
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(16.0))
+                        .text_color(rgb(TEXT))
+                        .child(tr(lang, "lab.chrome.start")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(Self::lab_doc_button(
+                            "lab-start-open".into(),
+                            tr(lang, "lab.chrome.open"),
+                            tr(lang, "lab.doc.open"),
+                            false,
+                            cx,
+                            |rt, _, cx| rt.genome_lab_open_prompt(cx),
+                        ))
+                        .child(Self::lab_doc_button(
+                            "lab-start-templates".into(),
+                            tr(lang, "lab.chrome.template"),
+                            tr(lang, "lab.doc.templates"),
+                            false,
+                            cx,
+                            |rt, _, cx| {
+                                rt.lab_popup = LabPopup::Templates(0);
+                                cx.notify();
+                            },
+                        ))
+                        .child(Self::lab_doc_button(
+                            "lab-reload".into(),
+                            tr(lang, "lab.chrome.selected"),
+                            tr(lang, "lab.reload_selected"),
+                            false,
+                            cx,
+                            |rt, _, cx| rt.genome_lab_import_selected_cell_action(cx),
+                        )),
                 );
-            }
-            return body;
         }
 
-        let dirty = self.genome_lab.is_dirty();
         let action_bar = div()
+            .id("lab-editor-actions")
+            .debug_selector(|| "lab-editor-actions".into())
             .flex()
-            .flex_wrap()
+            .flex_none()
             .items_center()
-            .gap_1()
-            .child(Self::lab_compact_button(
-                "lab-save",
-                tr(lang, "lab.save_draft"),
-                dirty,
-                CYAN,
+            .gap(px(2.0))
+            .min_w(px(0.0))
+            .overflow_x_scroll()
+            .child(Self::lab_doc_button(
+                "lab-save".into(),
+                tr(lang, "lab.chrome.draft"),
+                tr(lang, "lab.chrome.draft"),
+                self.genome_lab.is_dirty(),
                 cx,
-                |this, _w, cx| this.genome_lab_save_draft(cx),
+                |rt, _, cx| rt.genome_lab_save_draft(cx),
             ))
-            .child(Self::lab_compact_button(
-                "lab-validate",
+            .child(Self::lab_doc_button(
+                "lab-validate".into(),
+                tr(lang, "lab.chrome.validate"),
                 tr(lang, "lab.validate"),
                 false,
-                CYAN,
                 cx,
-                |this, _w, cx| this.genome_lab_validate_action(cx),
+                |rt, _, cx| rt.genome_lab_validate_action(cx),
             ))
-            .child(Self::lab_compact_button(
-                "lab-revert",
+            .child(Self::lab_doc_button(
+                "lab-revert".into(),
+                tr(lang, "lab.chrome.revert"),
                 tr(lang, "lab.revert"),
                 false,
-                AMBER,
                 cx,
-                |this, _w, cx| {
-                    this.genome_lab.revert_edit_buffer();
-                    this.sync_lab_editor(cx);
+                |rt, _, cx| {
+                    rt.genome_lab.revert_edit_buffer();
+                    rt.sync_lab_editor(cx);
                     cx.notify();
                 },
             ))
-            .child(Self::lab_compact_button(
-                "lab-editor-find",
+            .child(Self::lab_doc_button(
+                "lab-editor-find".into(),
+                tr(lang, "lab.chrome.find"),
                 tr(lang, "lab.find.action"),
                 false,
-                CYAN,
                 cx,
-                |this, _w, cx| this.lab_editor_open_find(false, cx),
+                |rt, _, cx| rt.lab_editor_open_find(false, cx),
             ))
-            .child(Self::lab_compact_button(
-                "lab-editor-format",
+            .child(Self::lab_doc_button(
+                "lab-editor-format".into(),
+                tr(lang, "lab.chrome.format"),
                 tr(lang, "lab.editor.format_button"),
                 false,
-                CYAN,
                 cx,
-                |this, _w, cx| this.lab_editor_format_document(cx),
+                |rt, _, cx| rt.lab_editor_format_document(cx),
             ))
-            .child(Self::lab_compact_button(
-                "lab-editor-outline",
+            .child(Self::lab_doc_button(
+                "lab-editor-outline".into(),
+                tr(lang, "lab.chrome.outline"),
                 tr(lang, "lab.outline.action"),
                 self.lab_editor.outline_open,
-                CYAN,
                 cx,
-                |this, _w, cx| this.lab_editor_toggle_outline(cx),
-            ))
-            .child(Self::lab_compact_button(
-                "lab-reload",
-                tr(lang, "lab.reload_selected"),
-                false,
-                CYAN,
-                cx,
-                |this, _w, cx| {
-                    this.genome_lab_import_selected_cell_action(cx);
-                },
+                |rt, _, cx| rt.lab_editor_toggle_outline(cx),
             ));
-        body = body.child(
-            Self::lab_section(tr(lang, "lab.editor"), CYAN)
-                .flex_none()
-                .child(action_bar),
-        );
-
-        if let Some(key) = self.genome_lab.last_message_key() {
-            let mut line = tr(lang, key);
-            if let Some(error) = self.genome_lab.last_error() {
-                line = format!("{line} · {error}");
-            }
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(if self.genome_lab.last_error().is_some() {
-                        AMBER
-                    } else {
-                        TEAL
-                    }))
-                    .child(line),
-            );
-        }
-        if let Some(key) = self.lab_editor.notice_key {
-            let mut line = tr(lang, key);
-            if let Some(detail) = self.lab_editor.notice_detail.as_ref() {
-                line = format!("{line} · {detail}");
-            }
-            let color = if key.contains(".format.") || key.ends_with(".failed") {
-                AMBER
-            } else {
-                TEAL
-            };
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(color))
-                    .child(format!("◇ {line}")),
-            );
-        }
+        body = body.child(action_bar);
 
         // Find / Replace bar.
         if self.lab_editor.find_open {
@@ -257,161 +223,59 @@ impl DesktopRuntime {
                 body.child(Self::lab_section(tr(lang, "lab.editor.goto_title"), CYAN).child(bar));
         }
 
-        // Source editor viewport + folding model status. The viewport frame
-        // grows with the center pane (`flex_1`); the 420 px token is only the
-        // minimal fallback height, not the normal fixed mode.
-        let viewport = self.lab_editor.viewport.clone();
-        let mut editor = Self::lab_section(tr(lang, "lab.editor"), CYAN)
-            .flex_1()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(tr(lang, "lab.editor_help")),
-            )
-            .child(
-                div()
-                    .id("lab-editor-viewport-frame")
-                    .debug_selector(|| "lab-editor-viewport-frame".into())
-                    .w_full()
-                    .flex_1()
-                    .min_h(px(LAB_EDITOR_VIEWPORT_HEIGHT_PX))
-                    .min_w(px(0.0))
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .overflow_hidden()
-                    .child(viewport),
-            );
-        if dirty {
-            editor = editor.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(AMBER))
-                    .child(format!("⚠ {}", tr(lang, "lab.editor_map_stale"))),
-            );
-        }
-        let folded = self.lab_editor.folding.folded_count();
-        if let Some(key) = self.lab_editor.fold_notice_key {
-            editor = editor.child(div().text_xs().text_color(rgb(AMBER)).child(tr_fmt(
-                lang,
-                key,
-                &[&folded.to_string()],
-            )));
-        }
-        if folded > 0 {
-            editor = editor.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
-                lang,
-                "lab.editor.fold_pending",
-                &[&folded.to_string()],
-            )));
-        }
-        body = body.child(editor);
-        body
+        body.child(
+            div()
+                .id("lab-editor-viewport-frame")
+                .debug_selector(|| "lab-editor-viewport-frame".into())
+                .aria_description(tr(lang, "lab.chrome.edit_help"))
+                .w_full()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(self.lab_editor.viewport.clone()),
+        )
     }
 
     pub(super) fn lab_inspector_details(&self, lang: Language) -> Div {
+        let tab = self.genome_lab.active_tab();
+        let source = tab
+            .path
+            .as_ref()
+            .map(|path| crate::i18n::sanitize_display(&path.to_string_lossy()))
+            .unwrap_or_else(|| crate::i18n::sanitize_display(&tab.title));
         let draft_id = self
             .genome_lab
             .draft_id()
             .map(|id| id.to_string())
-            .unwrap_or_else(|| "—".to_string());
+            .unwrap_or_else(|| "—".to_owned());
         let revision = self
             .genome_lab
             .revision()
             .map(|rev| rev.to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let (state_glyph, state_text, state_color, state_dashed) =
-            match self.genome_lab.draft_state() {
-                Some(vitagene_genome_lab::DraftState::Editing) => {
-                    ("✎", tr(lang, "lab.state.editing"), AMBER, true)
-                }
-                Some(vitagene_genome_lab::DraftState::Valid) => {
-                    ("✓", tr(lang, "lab.state.valid"), TEAL, false)
-                }
-                Some(vitagene_genome_lab::DraftState::Invalid) => {
-                    ("⚠", tr(lang, "lab.state.invalid"), AMBER, true)
-                }
-                None => ("—", "—".to_string(), MUTED, false),
-            };
-        let state_badge = (
-            format!("{state_glyph} {state_text}"),
-            state_color,
-            state_dashed,
-        );
-        let state_name = match self.genome_lab.draft_state() {
-            Some(vitagene_genome_lab::DraftState::Editing) => tr(lang, "lab.state.editing"),
-            Some(vitagene_genome_lab::DraftState::Valid) => tr(lang, "lab.state.valid"),
-            Some(vitagene_genome_lab::DraftState::Invalid) => tr(lang, "lab.state.invalid"),
-            None => "—".to_string(),
-        };
-        let source_line = match (self.genome_lab.base(), self.genome_lab.draft()) {
-            (Some(base), Some(draft)) => tr_fmt(
-                lang,
-                "lab.source_line",
-                &[
-                    &base
-                        .genome_ref
-                        .as_ref()
-                        .map(|genome| short_hex(&genome.digest.to_hex(), 16))
-                        .unwrap_or_else(|| short_hex(&format!("{:02X?}", &base.digest[..4]), 16)),
-                    &tr(lang, "lab.digest"),
-                    &draft
-                        .compile()
-                        .map(|c| c.instruction_count())
-                        .unwrap_or(0)
-                        .to_string(),
-                ],
-            ),
-            _ => tr(lang, "lab.load_hint"),
-        };
-        let mut section = Self::lab_section(tr(lang, "lab.workspace.details"), CYAN)
-            .child(Self::metric_row(tr(lang, "lab.source"), source_line))
-            .child(Self::metric_row(
-                tr(lang, "lab.draft"),
-                format!("{draft_id} · {revision}"),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Self::metric_row(
-                        tr(lang, "lab.state"),
-                        format!("{} {}", state_badge.0, state_name),
-                    ))
-                    .child(Self::lab_badge(state_badge.0, state_badge.1, state_badge.2)),
-            );
-        if let Some(view) = self.genome_lab.validation_view() {
-            section = section.child(Self::metric_row(
-                tr(lang, "lab.digest"),
-                view.digest
-                    .map(|digest| {
-                        short_hex(
-                            &digest
-                                .iter()
-                                .map(|b| format!("{b:02X}"))
-                                .collect::<String>(),
-                            24,
-                        )
-                    })
-                    .unwrap_or_else(|| tr(lang, "lab.validation_not_run")),
-            ));
-        }
-        let dirty = self.genome_lab.is_dirty();
-        section.child(
-            div()
-                .text_xs()
-                .text_color(rgb(if dirty { AMBER } else { TEAL }))
-                .child(if dirty {
-                    format!("⚠ {}", tr(lang, "lab.dirty"))
-                } else {
-                    format!("✓ {}", tr(lang, "lab.clean"))
-                }),
-        )
+            .unwrap_or_else(|| "—".to_owned());
+        Self::lab_section(tr(lang, "lab.workspace.details"), CYAN)
+            .child(Self::metric_row(tr(lang, "lab.source"), source))
+            .child(Self::metric_row(tr(lang, "lab.draft"), draft_id))
+            .child(Self::metric_row(tr(lang, "lab.revision"), revision))
+            .when_some(
+                self.genome_lab
+                    .compiled()
+                    .filter(|_| !self.genome_lab.is_dirty()),
+                |panel, genome| {
+                    let digest = genome
+                        .digest
+                        .iter()
+                        .map(|byte| format!("{byte:02X}"))
+                        .collect::<String>();
+                    panel.child(
+                        div()
+                            .font_family(vitagene_ui_kit::theme::system_mono_family())
+                            .text_size(px(11.0))
+                            .child(format!("{} · {digest}", tr(lang, "lab.digest"))),
+                    )
+                },
+            )
     }
 
     pub(super) fn lab_editor_outline_panel(&self, cx: &mut Context<Self>) -> Option<Div> {

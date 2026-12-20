@@ -194,6 +194,7 @@ struct RenderInputs {
     core: EditorStateCore,
     cursor_visible: bool,
     focused: bool,
+    read_only: bool,
 }
 
 struct TextRect {
@@ -442,9 +443,17 @@ fn prepare_frame(
             shape_single(&text_system, glyph, font_size, &theme.font_family, style)
         });
 
-        let current_line = line == cursor_line;
-        let fold_glyph = core.fold_indicator_for_line(line).map(|(folded, _)| {
-            let glyph = if folded {
+        let current_line =
+            line == cursor_line && (!inputs.read_only || !core.selection_set.primary().is_caret());
+        let indicator = if inputs.read_only {
+            current_line.then_some(true)
+        } else {
+            core.fold_indicator_for_line(line).map(|(folded, _)| folded)
+        };
+        let fold_glyph = indicator.map(|folded| {
+            let glyph = if inputs.read_only {
+                "▶"
+            } else if folded {
                 FOLD_COLLAPSED_GLYPH
             } else {
                 FOLD_EXPANDED_GLYPH
@@ -2717,6 +2726,7 @@ impl Render for EditorViewport {
             core: self.model.core_state(),
             cursor_visible,
             focused,
+            read_only: false,
         };
         let bounds_cell = self.bounds.clone();
         let focus_handle = self.focus_handle.clone();
@@ -2773,5 +2783,129 @@ impl Render for EditorViewport {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(canvas)
             .children(overlays)
+    }
+}
+
+/// Virtualized source projection with one optional execution marker. This
+/// surface never installs an input handler or shares an editable document.
+pub struct ReadOnlyEditorViewport {
+    model: EditorViewModel,
+    focus_handle: FocusHandle,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl ReadOnlyEditorViewport {
+    /// Start with no source or execution marker.
+    pub fn new(cx: &App) -> Self {
+        Self {
+            model: EditorViewModel::from_source(""),
+            focus_handle: cx.focus_handle().tab_stop(true),
+            bounds: Rc::new(Cell::new(Bounds::default())),
+        }
+    }
+
+    /// Inspect the projection without exposing edit operations.
+    pub fn model(&self) -> &EditorViewModel {
+        &self.model
+    }
+
+    /// Reveal the selected instruction on change, preserving manual scroll
+    /// across unrelated host redraws. Ignore invalid UTF-8 byte ranges.
+    pub fn show(&mut self, source: &str, instruction: Option<SourceSpan>, cx: &mut Context<Self>) {
+        let selection = instruction
+            .filter(|span| {
+                source
+                    .get(span.start..span.end)
+                    .is_some_and(|s| !s.is_empty())
+            })
+            .map_or(Selection::caret(0), |span| {
+                Selection::new(span.end, span.start)
+            });
+        if self.model.source() != source {
+            self.model.set_source(source);
+        } else if self.model.selection() == selection {
+            return;
+        }
+        self.model.set_selection(selection);
+        if !selection.is_caret() {
+            self.model.scroll_into_view(selection.start());
+        }
+        cx.notify();
+    }
+
+    /// Manual navigation must not change the execution marker.
+    pub fn reveal_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.model.scroll_to_line(line);
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let line = self.model.line_height();
+        let page = self.model.viewport_size().height.max(line);
+        match event.keystroke.key.as_str() {
+            "up" => self.model.scroll_by(-line),
+            "down" => self.model.scroll_by(line),
+            "pageup" | "page_up" => self.model.scroll_by(-page),
+            "pagedown" | "page_down" => self.model.scroll_by(page),
+            "home" => self.model.set_scroll_top(Pixels::ZERO),
+            "end" => self.model.set_scroll_top(self.model.max_scroll_top()),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Focusable for ReadOnlyEditorViewport {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ReadOnlyEditorViewport {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bounds = self.bounds.clone();
+        let size = bounds.get().size;
+        if size.height > Pixels::ZERO && size != self.model.viewport_size() {
+            self.model.set_viewport_size(size);
+            let selection = self.model.selection();
+            if !selection.is_caret() {
+                self.model.scroll_into_view(selection.start());
+            }
+        }
+        self.model.set_scale_factor(window.scale_factor());
+        let inputs = RenderInputs {
+            core: self.model.core_state(),
+            cursor_visible: false,
+            focused: self.focus_handle.is_focused(window),
+            read_only: true,
+        };
+        let source = canvas(
+            move |rect, window, _cx| {
+                bounds.set(rect);
+                prepare_frame(rect, &inputs, window)
+            },
+            paint_frame,
+        )
+        .size_full();
+        div()
+            .id("vitagene-read-only-editor-viewport")
+            .size_full()
+            .overflow_hidden()
+            .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
+            )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(this.model.line_height());
+                this.model.scroll_by(-delta.y);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(source)
     }
 }

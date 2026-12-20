@@ -35,6 +35,7 @@ mod helpers;
 mod navigation;
 mod overlay;
 mod sandbox;
+mod status;
 mod workspace;
 #[allow(unused_imports)]
 use actions::*;
@@ -45,21 +46,21 @@ use compare::*;
 #[allow(unused_imports)]
 use documents::*;
 #[allow(unused_imports)]
-use documents_ui::*;
+pub(crate) use documents_ui::LabPopup;
 #[allow(unused_imports)]
 use editor::*;
+#[cfg(test)]
+pub(crate) use editor_surface::LAB_EDITOR_VIEWPORT_HEIGHT_PX;
 #[allow(unused_imports)]
 use editor_surface::*;
 #[allow(unused_imports)]
-pub(crate) use editor_surface::{
-    LAB_EDITOR_VIEWPORT_HEIGHT_PX, LabEditorState, LabFocusTarget, LabInputEvent, LabInputId,
-};
+pub(crate) use editor_surface::{LabEditorState, LabFocusTarget, LabInputEvent, LabInputId};
 #[allow(unused_imports)]
 use explorer::*;
 #[allow(unused_imports)]
-pub(crate) use helpers::apply_block_from_v2_error;
-#[allow(unused_imports)]
 use helpers::*;
+#[allow(unused_imports)]
+pub(crate) use helpers::{apply_block_from_v2_error, lab_button_style};
 #[allow(unused_imports)]
 use navigation::*;
 #[allow(unused_imports)]

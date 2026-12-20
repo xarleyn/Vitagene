@@ -22,6 +22,8 @@ pub(crate) const LAB_WORKSPACE_NARROW_WIDTH_PX: f32 = 1000.0;
 pub(crate) const LAB_WORKSPACE_STATUS_SLOT_HEIGHT_PX: f32 = 24.0;
 /// Maximum height of a collapsed side drawer on narrow widths.
 pub(crate) const LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX: f32 = 260.0;
+/// Reserve space for the source and step controls under the open drawer.
+const DRAWER_HEIGHT_FRACTION: f32 = 0.40;
 /// Overlay card width fraction of the main window viewport.
 pub(crate) const LAB_WORKSPACE_OVERLAY_WIDTH_FRACTION: f32 = 0.9;
 /// Overlay card height fraction of the main window viewport.
@@ -129,7 +131,7 @@ impl DesktopRuntime {
             .min_w(px(0.0))
             .min_h(px(0.0))
             .p_2();
-        if tab == GenomeLabTab::Editor {
+        if matches!(tab, GenomeLabTab::Editor | GenomeLabTab::Sandbox) {
             pane.overflow_hidden().child(body)
         } else {
             pane.overflow_y_scroll().child(body)
@@ -144,7 +146,9 @@ impl DesktopRuntime {
             .w_full()
             .min_w(px(0.0))
             .child(self.lab_workspace_genes_section(cx))
-            .child(self.lab_workspace_opcodes_section(cx))
+            .when(tab != GenomeLabTab::Sandbox, |pane| {
+                pane.child(self.lab_workspace_opcodes_section(cx))
+            })
             .child(self.reference_library(cx));
         if tab == GenomeLabTab::Editor
             && let Some(outline) = self.lab_editor_outline_panel(cx)
@@ -155,25 +159,22 @@ impl DesktopRuntime {
     }
 
     fn lab_workspace_inspector_content(&self, tab: GenomeLabTab, cx: &mut Context<Self>) -> Div {
+        if tab == GenomeLabTab::Sandbox {
+            return self.lab_sandbox_inspector(cx);
+        }
         let lang = self.ui.language;
         let phenotype_model = self
             .genome_lab
             .compiled()
             .map(|assembled| PhenotypeBlockModel::from_genome(&assembled.genome))
             .unwrap_or_else(PhenotypeBlockModel::unavailable);
-        let mut content = div()
+        div()
             .flex()
             .flex_col()
             .gap_2()
             .w_full()
             .min_w(px(0.0))
             .child(self.phenotype_inspector_compact(lang, Some(&phenotype_model), cx))
-            .child(self.lab_inspector_details(lang))
-            .child(self.lab_validation_panel(cx));
-        if tab == GenomeLabTab::Editor {
-            content = content.child(self.lab_editor_problems_panel(cx));
-        }
-        content
     }
 
     fn lab_workspace_nav_pane(
@@ -247,11 +248,11 @@ impl DesktopRuntime {
             .flex_none()
             .w_full()
             .min_w(px(0.0))
-            .max_h(px(metrics.scaled(LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX)))
+            .h(px(metrics.scaled(LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX)))
+            .max_h(relative(DRAWER_HEIGHT_FRACTION))
             .overflow_y_scroll()
             .p_2()
-            .rounded_sm()
-            .border_1()
+            .border_b_1()
             .border_color(rgb(LINE))
             .bg(rgb(PANEL_ALT))
             .child(self.lab_workspace_nav_content(tab, cx))
@@ -274,71 +275,14 @@ impl DesktopRuntime {
             .flex_none()
             .w_full()
             .min_w(px(0.0))
-            .max_h(px(metrics.scaled(LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX)))
+            .h(px(metrics.scaled(LAB_WORKSPACE_DRAWER_MAX_HEIGHT_PX)))
+            .max_h(relative(DRAWER_HEIGHT_FRACTION))
             .overflow_y_scroll()
             .p_2()
-            .rounded_sm()
-            .border_1()
+            .border_b_1()
             .border_color(rgb(LINE))
             .bg(rgb(PANEL_ALT))
             .child(self.lab_workspace_inspector_content(tab, cx))
-    }
-
-    fn lab_workspace_status_slot(&self, layout: LabWorkspaceLayout) -> Stateful<Div> {
-        let lang = self.ui.language;
-        let draft_id = self
-            .genome_lab
-            .draft_id()
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let revision = self
-            .genome_lab
-            .revision()
-            .map(|rev| rev.to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let (state_glyph, state_text, state_color) = match self.genome_lab.draft_state() {
-            Some(vitagene_genome_lab::DraftState::Editing) => {
-                ("✎", tr(lang, "lab.state.editing"), AMBER)
-            }
-            Some(vitagene_genome_lab::DraftState::Valid) => {
-                ("✓", tr(lang, "lab.state.valid"), TEAL)
-            }
-            Some(vitagene_genome_lab::DraftState::Invalid) => {
-                ("⚠", tr(lang, "lab.state.invalid"), AMBER)
-            }
-            None => ("—", "—".to_string(), MUTED),
-        };
-        div()
-            .id("lab-status-slot")
-            .debug_selector(|| "lab-workspace-status-slot".into())
-            .role(gpui::Role::Status)
-            .aria_label(tr(lang, "lab.workspace.status_slot"))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .w_full()
-            .h(px(layout.status_slot_height_px))
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .px_2()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PANEL_ALT))
-            .text_xs()
-            .text_color(rgb(MUTED))
-            .child(div().min_w(px(0.0)).truncate().child(format!(
-                "{} {draft_id} · {} {revision}",
-                tr(lang, "lab.draft"),
-                tr(lang, "lab.revision"),
-            )))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(state_color))
-                    .child(format!("{state_glyph} {state_text}")),
-            )
     }
 
     /// Shared 3-pane Genome Lab workspace used by the modal overlay and the
@@ -357,6 +301,7 @@ impl DesktopRuntime {
 
         let mut root = div()
             .id("lab-workspace-root")
+            .relative()
             .debug_selector(|| "lab-workspace-root".into())
             .flex()
             .flex_col()
@@ -438,6 +383,7 @@ impl DesktopRuntime {
         }
 
         root.child(row)
-            .child(self.lab_workspace_status_slot(layout))
+            .child(self.lab_workspace_status_slot(layout, cx))
+            .children(self.lab_popup_view(cx))
     }
 }

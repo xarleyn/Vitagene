@@ -90,6 +90,11 @@ impl Render for DesktopRuntime {
             .role(gpui::Role::Application)
             .aria_label(tr(lang, "a11y.region.app"))
             .key_context("VitageneLab")
+            .capture_key_down(cx.listener(|this, event, _, cx| {
+                if this.ui.overlay == Overlay::GenomeLab && this.lab_chrome_key(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(Self::on_root_key_down))
             .on_key_up(cx.listener(Self::on_root_key_up))
             .on_mouse_move(cx.listener(Self::on_root_mouse_move))

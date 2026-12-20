@@ -1,5 +1,93 @@
 #[allow(unused_imports)]
 use super::*;
+use vitagene_ui_kit::ButtonVariant;
+use vitagene_ui_kit::theme::{FONT_UI_SM_PX, TOKEN_SELECTION};
+
+/// Keep the desktop focus registry and use the shared kit's emphasis levels.
+fn lab_button_variant(id: &str, active: bool) -> ButtonVariant {
+    match id {
+        "lab-doc-save" | "lab-guard-save" | "lab-start-open" => ButtonVariant::Primary,
+        "lab-apply-open" | "lab-apply-propose" | "lab-apply-approve" | "lab-apply-execute"
+            if active =>
+        {
+            ButtonVariant::Primary
+        }
+        "lab-popout"
+        | "lab-close"
+        | "lab-doc-new"
+        | "lab-doc-save-as"
+        | "lab-status-dismiss"
+        | "lab-apply-close"
+        | "lab-find-close"
+        | "lab-window-reattach-editor"
+        | "lab-window-close-editor" => ButtonVariant::Ghost,
+        _ if id.starts_with("lab-tab-")
+            || id.starts_with("lab-doc-tab-")
+            || id.starts_with("lab-file-item-")
+            || id.starts_with('g') =>
+        {
+            ButtonVariant::Ghost
+        }
+        _ => ButtonVariant::Secondary,
+    }
+}
+
+#[test]
+fn lab_button_tiers_and_contrast_follow_the_shared_theme() {
+    use crate::accessibility::contrast_ratio;
+    for (id, active, expected) in [
+        ("lab-doc-save", false, ButtonVariant::Primary),
+        ("lab-apply-execute", true, ButtonVariant::Primary),
+        ("lab-apply-execute", false, ButtonVariant::Secondary),
+        ("lab-editor-format", false, ButtonVariant::Secondary),
+        ("lab-close", false, ButtonVariant::Ghost),
+    ] {
+        assert_eq!(lab_button_variant(id, active), expected);
+    }
+    for (fg, bg) in [
+        (PANEL, CYAN),
+        (PANEL, TEXT),
+        (TEXT, LINE),
+        (TEXT, PANEL),
+        (TEXT, PANEL_ALT),
+        (CYAN, TOKEN_SELECTION),
+        (MUTED, PANEL),
+        (MUTED, PANEL_ALT),
+        (TEAL, PANEL_ALT),
+        (AMBER, PANEL_ALT),
+    ] {
+        assert!(contrast_ratio(fg, bg) >= 4.5, "{fg:x} over {bg:x}");
+    }
+    for surface in [PANEL, PANEL_ALT, LINE, TOKEN_SELECTION] {
+        assert!(contrast_ratio(FOCUS_RING.color, surface) >= 3.0);
+    }
+    assert_eq!(FOCUS_RING.width_px, 2.0);
+}
+
+pub(crate) fn lab_button_style(button: Stateful<Div>, id: &str, active: bool) -> Stateful<Div> {
+    let variant = lab_button_variant(id, active);
+    let button = button
+        .rounded_sm()
+        .cursor_pointer()
+        .min_h(px(crate::accessibility::MIN_HIT_AREA_PX))
+        .min_w(px(crate::accessibility::MIN_HIT_AREA_PX))
+        .text_size(px(FONT_UI_SM_PX))
+        .focus(|style| style.border_2().border_color(rgb(CYAN)));
+    match variant {
+        ButtonVariant::Primary => button
+            .bg(rgb(CYAN))
+            .text_color(rgb(PANEL))
+            .font_weight(FontWeight::BOLD)
+            .hover(|s| s.bg(rgb(TEXT)))
+            .focus(|s| s.bg(rgb(PANEL)).text_color(rgb(CYAN))),
+        ButtonVariant::Ghost if !active => button.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(LINE))),
+        _ => button
+            .bg(rgb(if active { TOKEN_SELECTION } else { LINE }))
+            .text_color(rgb(if active { CYAN } else { TEXT }))
+            .when(active, |b| b.border_b_1().border_color(rgb(CYAN)))
+            .hover(|s| s.bg(rgb(TOKEN_SELECTION)).text_color(rgb(CYAN))),
+    }
+}
 
 impl DesktopRuntime {
     /// Genome Lab button variant that focuses the active lab surface (overlay
@@ -9,7 +97,7 @@ impl DesktopRuntime {
         id: &'static str,
         label: impl Into<SharedString>,
         active: bool,
-        accent: u32,
+        _accent: u32,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut DesktopRuntime, &mut Window, &mut Context<DesktopRuntime>) + 'static,
     ) -> Stateful<Div> {
@@ -24,18 +112,8 @@ impl DesktopRuntime {
             .flex()
             .items_center()
             .justify_center()
-            .px_2()
-            .py_1()
-            .min_h(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
-            .min_w(scaled_rem(crate::accessibility::MIN_HIT_AREA_PX))
-            .rounded_sm()
-            .border_1()
-            .border_color(if active { rgb(accent) } else { rgb(LINE) })
-            .bg(if active { rgb(0x0E2635) } else { rgb(0x0A131D) })
-            .text_xs()
-            .text_color(if active { rgb(accent) } else { rgb(MUTED) })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
+            .px(px(8.0))
+            .py(px(4.0))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&focus_for_click, cx);
                 on_click(this, window, cx);
@@ -44,7 +122,7 @@ impl DesktopRuntime {
         let button =
             a11y_ui::a11y_style_control(button, &handle, &key, gpui::Role::Button, accessible)
                 .aria_toggled(a11y_ui::toggled(active));
-        crate::shell::attach_tooltip(button, tooltip)
+        crate::shell::attach_tooltip(lab_button_style(button, id, active), tooltip)
     }
 }
 

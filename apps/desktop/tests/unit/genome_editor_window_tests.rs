@@ -266,6 +266,114 @@ fn assert_drawer_within_root(cx: &mut VisualTestContext, selector: &'static str)
 }
 
 #[gpui::test]
+async fn sandbox_controls_inspector_and_source_fit_wide_and_narrow(cx: &mut TestAppContext) {
+    let (view, window_cx) = cx.add_window_view(|window, cx| {
+        let mut runtime = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        runtime.poll_requested = false;
+        runtime
+    });
+    load_valid_draft_visual(&view, window_cx);
+    view.update(window_cx, |view, cx| {
+        view.catalogue_genome_lab_tab(GenomeLabTab::Sandbox, cx);
+    });
+    window_cx.simulate_resize(size(px(1400.0), px(900.0)));
+    draw_visual(window_cx);
+    let step = debug_rect(window_cx, "lab-sbx-step");
+    window_cx.simulate_click(step.center(), Modifiers::none());
+    draw_visual(window_cx);
+    let inspector = debug_rect(window_cx, "lab-workspace-inspector");
+    let center = debug_rect(window_cx, "lab-workspace-center");
+    let source = debug_rect(window_cx, "lab-sbx-source");
+    let marker = debug_rect(window_cx, "lab-sbx-active-gene");
+    let nav = debug_rect(window_cx, "lab-workspace-nav");
+    assert!(left(&marker) >= left(&nav) && right(&marker) <= right(&nav));
+    assert!(height(&source) > height(&center) / 2.0);
+    assert!(bottom(&source) <= bottom(&center) + 0.5);
+    assert!(right(&source) <= right(&center) + 0.5);
+    for id in [
+        "lab-sbx-inspection",
+        "lab-sbx-registers",
+        "lab-sbx-memory",
+        "lab-sbx-trace",
+    ] {
+        let section = debug_rect(window_cx, id);
+        assert!(left(&section) >= left(&inspector) - 0.5);
+        assert!(right(&section) <= right(&inspector) + 0.5);
+        assert!(height(&section) > 0.0);
+    }
+    for (a, b) in [("lab-sbx-R0", "lab-sbx-R1"), ("lab-sbx-M0", "lab-sbx-M1")] {
+        let first = debug_rect(window_cx, a);
+        let second = debug_rect(window_cx, b);
+        assert!((top(&first) - top(&second)).abs() <= 0.5);
+        assert!(left(&first) >= left(&inspector));
+        assert!(right(&first) <= left(&second));
+        assert!(right(&second) <= right(&inspector));
+    }
+    view.update(window_cx, |view, _| {
+        assert_eq!(view.lab_sandbox_active_gene(), Some(0));
+    });
+    window_cx.simulate_resize(size(px(920.0), px(820.0)));
+    draw_visual(window_cx);
+    assert!(window_cx.debug_bounds("lab-sbx-registers").is_none());
+    let toggle = debug_rect(window_cx, "lab-workspace-toggle-inspector");
+    window_cx.simulate_click(toggle.center(), Modifiers::none());
+    draw_visual(window_cx);
+    assert_drawer_within_root(window_cx, "lab-workspace-inspector-drawer");
+    let source = debug_rect(window_cx, "lab-sbx-source");
+    assert!(height(&source) > 0.0);
+    let registers = debug_rect(window_cx, "lab-sbx-registers");
+    let drawer = debug_rect(window_cx, "lab-workspace-inspector-drawer");
+    assert!(right(&registers) <= right(&drawer) + 0.5);
+    window_cx.simulate_resize(size(px(1024.), px(576.)));
+    view.update(window_cx, |runtime, cx| {
+        runtime.ui.visual.set_scale_percent(150);
+        cx.notify();
+    });
+    draw_visual(window_cx);
+    let small_source = debug_rect(window_cx, "lab-sbx-source");
+    assert!(height(&small_source) >= 54., "source collapsed with open inspector: {small_source:?}");
+    assert_drawer_within_root(window_cx, "lab-workspace-inspector-drawer");
+    view.update(window_cx, |runtime, cx| {
+        runtime.ui.visual.set_scale_percent(100);
+        cx.notify();
+    });
+    window_cx.simulate_resize(size(px(920.), px(820.)));
+    draw_visual(window_cx);
+    let run = debug_rect(window_cx, "lab-sbx-run");
+    window_cx.simulate_click(run.center(), Modifiers::none());
+    draw_visual(window_cx);
+    view.update(window_cx, |view, _| {
+        let snapshot = view
+            .genome_lab
+            .sandbox_state()
+            .last_snapshot
+            .as_ref()
+            .unwrap();
+        assert!(snapshot.stop_reason.is_some());
+        assert!(snapshot.steps_taken > 1);
+    });
+    let restart = debug_rect(window_cx, "lab-sbx-step");
+    window_cx.simulate_click(restart.center(), Modifiers::none());
+    draw_visual(window_cx);
+    view.update(window_cx, |view, _| {
+        let snapshot = view
+            .genome_lab
+            .sandbox_state()
+            .last_snapshot
+            .as_ref()
+            .unwrap();
+        assert_eq!(snapshot.steps_taken, 1);
+        assert!(snapshot.stop_reason.is_none());
+    });
+    let reset = debug_rect(window_cx, "lab-sbx-start");
+    window_cx.simulate_click(reset.center(), Modifiers::none());
+    draw_visual(window_cx);
+    view.update(window_cx, |view, _| {
+        assert_eq!(view.lab_sandbox_active_gene(), None)
+    });
+}
+
+#[gpui::test]
 async fn overlay_workspace_shared_three_pane_fills_height_and_collapses_narrow(
     cx: &mut TestAppContext,
 ) {
@@ -321,6 +429,173 @@ async fn overlay_workspace_shared_three_pane_fills_height_and_collapses_narrow(
     window_cx.simulate_click(toggle.center(), Modifiers::none());
     draw_visual(window_cx);
     assert!(window_cx.debug_bounds("lab-workspace-nav-drawer").is_none());
+}
+
+fn exercise_lab_chrome(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext) {
+    for (w, h) in [(1680.0, 1000.0), (1024.0, 576.0)] {
+        cx.simulate_resize(size(px(w), px(h)));
+        for scale in [100, 125, 150] {
+            view.update(cx, |rt, cx| {
+                rt.ui.visual.set_scale_percent(scale);
+                rt.set_language(
+                    if scale == 100 {
+                        Language::En
+                    } else {
+                        Language::Ru
+                    },
+                    cx,
+                );
+                cx.notify();
+            });
+            draw_visual(cx);
+            let header = debug_rect(cx, "lab-header");
+            let status = debug_rect(cx, "lab-workspace-status-slot");
+            let editor = debug_rect(cx, "lab-editor-viewport-frame");
+            assert!((height(&header) - 36.0).abs() <= 1.0, "{header:?}");
+            assert!(
+                bottom(&status) <= h && height(&status) >= 24.0,
+                "{status:?}"
+            );
+            assert!(
+                top(&editor) >= bottom(&header) && bottom(&editor) <= top(&status),
+                "{editor:?}"
+            );
+            assert!(height(&editor) > h * 0.45, "{editor:?}");
+            let mut last = left(&header);
+            let slots = debug_rect(cx, "lab-document-tabs");
+            assert!(
+                width(&slots) >= 100.0,
+                "no readable document title at {w} {scale}%: {slots:?}"
+            );
+            for name in [
+                "lab-file",
+                "lab-doc-new",
+                "lab-doc-open",
+                "lab-doc-save",
+                "lab-doc-save-as",
+                "lab-tab-editor",
+                "lab-tab-explorer",
+                "lab-tab-compare",
+                "lab-tab-sandbox",
+                "lab-tab-apply",
+            ] {
+                let control = debug_rect(cx, name);
+                assert!(
+                    left(&control) >= last - 1.0
+                        && right(&control) <= right(&header)
+                        && top(&control) >= top(&header)
+                        && bottom(&control) <= bottom(&header)
+                        && height(&control) >= 24.0
+                        && width(&control) >= 24.0,
+                    "{name} {control:?} in {header:?}"
+                );
+                last = right(&control);
+            }
+        }
+    }
+    let before = view.read_with(cx, |rt, _| rt.genome_lab.edit_buffer().to_owned());
+    let code = debug_rect(cx, "lab-editor-viewport-frame");
+    cx.simulate_click(code.center(), Modifiers::none());
+    cx.simulate_keystrokes("alt-f");
+    draw_visual(cx);
+    let menu = debug_rect(cx, "lab-file-menu");
+    let last = debug_rect(cx, "lab-file-item-9");
+    assert!(
+        bottom(&last) <= bottom(&menu) && bottom(&menu) <= 576.0,
+        "{last:?} in {menu:?}"
+    );
+    for key in ["end", "up", "up", "enter"] {
+        cx.simulate_keystrokes(key);
+    }
+    draw_visual(cx);
+    assert_eq!(
+        view.read_with(cx, |rt, _| rt.lab_popup),
+        crate::genome_lab_ui::LabPopup::Templates(0)
+    );
+    cx.simulate_keystrokes("escape escape");
+    draw_visual(cx);
+    assert!(cx.debug_bounds("lab-file-menu").is_none());
+    cx.simulate_keystrokes("alt-i");
+    draw_visual(cx);
+    let panel = debug_rect(cx, "lab-status-details");
+    assert!(
+        top(&panel) >= 0.0 && bottom(&panel) <= 576.0 && height(&panel) > 40.0,
+        "{panel:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    draw_visual(cx);
+    assert!(cx.debug_bounds("lab-status-details").is_none());
+    assert_eq!(
+        view.read_with(cx, |rt, _| rt.genome_lab.edit_buffer().to_owned()),
+        before
+    );
+    let bar = debug_rect(cx, "lab-workspace-status-slot");
+    cx.simulate_click(bar.center(), Modifiers::none());
+    draw_visual(cx);
+    assert!(cx.debug_bounds("lab-status-details").is_some());
+    cx.simulate_click(bar.center(), Modifiers::none());
+    draw_visual(cx);
+    assert!(cx.debug_bounds("lab-status-details").is_none());
+}
+
+#[gpui::test]
+async fn genome_lab_empty_state_opens_templates_and_reveals_new_tabs(cx: &mut TestAppContext) {
+    let (view, main) = cx.add_window_view(|window, cx| {
+        let mut rt = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        rt.poll_requested = false;
+        rt.ui.open_overlay(Overlay::GenomeLab);
+        rt.ui.visual.set_scale_percent(150);
+        rt
+    });
+    main.simulate_resize(size(px(1024.0), px(576.0)));
+    draw_visual(main);
+    let templates = debug_rect(main, "lab-start-templates");
+    main.simulate_click(templates.center(), Modifiers::none());
+    draw_visual(main);
+    let item = debug_rect(main, "lab-file-item-0");
+    main.simulate_click(item.center(), Modifiers::none());
+    draw_visual(main);
+    assert!(main.debug_bounds("lab-file-menu").is_none());
+    assert!(main.debug_bounds("lab-editor-viewport-frame").is_some());
+    let initial = view.read_with(main, |rt, _| rt.genome_lab.tab_count());
+    for index in 1..=5 {
+        main.simulate_keystrokes("ctrl-n");
+        draw_visual(main);
+        assert_eq!(
+            view.read_with(main, |rt, _| rt.genome_lab.tab_count()),
+            initial + index
+        );
+    }
+    let slots = debug_rect(main, "lab-document-tabs");
+    let current = debug_rect(main, "lab-active-document");
+    assert!(
+        left(&current) >= left(&slots) - 1.0 && right(&current) <= right(&slots) + 1.0,
+        "active tab {current:?} outside {slots:?}"
+    );
+}
+
+#[gpui::test]
+async fn file_menu_and_single_status_bar_work_from_focused_editor_on_both_surfaces(
+    cx: &mut TestAppContext,
+) {
+    let (view, main) = cx.add_window_view(|window, cx| {
+        let mut rt = DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4));
+        rt.poll_requested = false;
+        rt
+    });
+    load_valid_draft_visual(&view, main);
+    exercise_lab_chrome(&view, main);
+    view.update(main, |rt, cx| rt.open_detached_genome_editor(cx));
+    main.run_until_parked();
+    main.cx.run_until_parked();
+    let editor = main
+        .cx
+        .windows()
+        .into_iter()
+        .find(|window| window.downcast::<GenomeEditorWindow>().is_some())
+        .unwrap();
+    let mut detached = VisualTestContext::from_window(editor, &main.cx.clone());
+    exercise_lab_chrome(&view, &mut detached);
 }
 
 #[gpui::test]

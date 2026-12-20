@@ -106,7 +106,7 @@ fn wait_v2_reply(
     }
 }
 
-fn bridge_state_hash(bridge: &SimBridge) -> String {
+pub(super) fn bridge_state_hash(bridge: &SimBridge) -> String {
     let request_id = bridge.v2_state_hash().expect("state_hash queued");
     match wait_v2_reply(bridge, request_id).expect("state_hash reply") {
         V2BridgeResult::StateHash(digest) => digest.to_hex(),

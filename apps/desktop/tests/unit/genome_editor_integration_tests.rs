@@ -1206,12 +1206,87 @@ fn genes_outline_navigates_and_opcode_palette_inserts_at_cursor_with_undo() {
         view.genome_lab.sandbox_start().expect("sandbox start");
         let step = view.genome_lab.sandbox_step().expect("sandbox step");
         let expected_gene = step.outcome.executed.then_some(step.outcome.gene);
+        assert_eq!(view.lab_sandbox_active_gene(), None);
+        view.catalogue_genome_lab_tab(crate::genome_lab::GenomeLabTab::Sandbox, cx);
+        view.sync_lab_editor(cx);
         assert_eq!(view.lab_sandbox_active_gene(), expected_gene);
         view.genome_lab
             .set_edit_buffer("GENE Main\n    HALT\nEND\n");
         assert_eq!(view.lab_sandbox_active_gene(), None);
     });
 
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn sandbox_source_follows_step_and_run_without_editing_the_draft() {
+    use crate::genome_lab::GenomeLabTab;
+    use crate::scenario_launch_tests::bridge_state_hash;
+    use crate::sim_bridge::{BridgeConfig, SchedulerBackend};
+
+    let backend = SchedulerBackend::connect().unwrap();
+    let bridge = SimBridge::spawn(Box::new(backend), BridgeConfig::default());
+    let hash = bridge_state_hash(&bridge);
+    let mut app = TestApp::new();
+    let mut window = app.open_window(|window, cx| {
+        let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+        runtime.poll_requested = false;
+        runtime
+    });
+    load_source(&mut window, VALID_ASM);
+    set_editor_selection(&mut window, Selection::new(1, 4));
+    let before = editor_selection(&window);
+    let marker = |window: &TestAppWindow<DesktopRuntime>| {
+        window.read(|view, cx| {
+            view.lab_editor.sandbox_viewport.read_with(cx, |vp, _| {
+                let span = vp.model().selection().span();
+                vp.model().source()[span.start..span.end].trim().to_string()
+            })
+        })
+    };
+    window.update(|view, _, cx| {
+        view.catalogue_genome_lab_tab(GenomeLabTab::Sandbox, cx);
+        view.genome_lab.sandbox_start().unwrap();
+    });
+    window.draw();
+    assert_eq!(marker(&window), "");
+    window.update(|view, _, cx| {
+        view.genome_lab.sandbox_step().unwrap();
+        assert_eq!(view.lab_sandbox_active_gene(), Some(0));
+        assert!(!view.lab_editor_can_insert_opcode());
+        cx.notify();
+    });
+    window.draw();
+    assert_eq!(marker(&window), "SENSE NUTRIENTS -> R0");
+    window.update(|view, _, cx| {
+        let first = view.lab_editor.gene_outline.visible_gene_entries()[0].symbol_index;
+        view.lab_editor_navigate_gene_symbol(first, cx);
+    });
+    window.draw();
+    window.simulate_keystroke("down");
+    window.simulate_keystroke("backspace");
+    window.simulate_keystroke("a");
+    window.draw();
+    assert_eq!(marker(&window), "SENSE NUTRIENTS -> R0");
+    window.update(|view, _, cx| {
+        view.genome_lab.sandbox_run(None).unwrap();
+        cx.notify();
+    });
+    window.draw();
+    assert_eq!(marker(&window), "HALT");
+    assert_eq!(editor_selection(&window), before);
+    assert_eq!(editor_source(&window), VALID_ASM);
+    window.update(|view, _, cx| {
+        assert_eq!(view.genome_lab.edit_buffer(), VALID_ASM);
+        assert!(!view.genome_lab.is_dirty());
+        assert_eq!(bridge_state_hash(&view.bridge), hash);
+        view.genome_lab.set_edit_buffer(BRACKET_ASM);
+        assert_eq!(view.lab_sandbox_active_gene(), None);
+        cx.notify();
+    });
+    window.draw();
+    assert_eq!(marker(&window), "");
     drop(window);
     app.update(|cx| cx.shutdown());
 }

@@ -195,7 +195,7 @@ impl DesktopRuntime {
             PaletteAction::GenomeNewFromTemplate => {
                 self.ui.close_overlay();
                 self.genome_lab_ensure_surface(cx);
-                self.lab_template_picker_open = true;
+                self.lab_popup = crate::genome_lab_ui::LabPopup::Templates(0);
                 cx.notify();
             }
             PaletteAction::GenomeOpenFile => {

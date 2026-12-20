@@ -84,6 +84,7 @@ impl GenomeEditorWindow {
         self.runtime.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn select_tab(&mut self, tab: GenomeLabTab, cx: &mut Context<Self>) {
         self.view_state.tab = tab;
         let state = self.view_state.clone();
@@ -253,8 +254,8 @@ impl GenomeEditorWindow {
                     rt.genome_lab_guard_cancel(cx);
                     closed_overlay = true;
                     cx.notify();
-                } else if rt.lab_template_picker_open {
-                    rt.lab_template_picker_open = false;
+                } else if rt.lab_popup != crate::genome_lab_ui::LabPopup::Closed {
+                    rt.lab_popup = crate::genome_lab_ui::LabPopup::Closed;
                     closed_overlay = true;
                     cx.notify();
                 } else if rt.genome_lab.apply_state().open {
@@ -308,13 +309,13 @@ impl GenomeEditorWindow {
         id: &'static str,
         label: impl Into<SharedString>,
         active: bool,
-        accent: u32,
+        _accent: u32,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let label: SharedString = label.into();
         let accessible = a11y_ui::accessible_label(label.as_ref());
-        div()
+        let button = div()
             .id(id)
             .accessibility_id(id)
             .role(gpui::Role::Button)
@@ -328,19 +329,12 @@ impl GenomeEditorWindow {
             .justify_center()
             .px_2()
             .py_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(if active { rgb(accent) } else { rgb(LINE) })
-            .bg(if active { rgb(0x0E2635) } else { rgb(0x0A131D) })
-            .text_xs()
-            .text_color(if active { rgb(accent) } else { rgb(MUTED) })
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x12283A)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.focus_handle, cx);
                 on_click(this, window, cx);
             }))
-            .child(label)
+            .child(label);
+        crate::genome_lab_ui::lab_button_style(button, id, active)
     }
 
     fn close_prompt_overlay(&self, prompt: ClosePromptKind, cx: &mut Context<Self>) -> AnyElement {
@@ -501,6 +495,7 @@ impl Render for GenomeEditorWindow {
             self.view_state.scroll_offset = shared_view.3;
             self.view_state.tab = runtime.read_with(cx, |rt, _| rt.ui.genome_editor_tab);
         }
+        self.view_state.tab = runtime.read_with(cx, |rt, _| rt.ui.genome_editor_tab);
         let view_state = self.view_state.clone();
         let focus_handle = self.focus_handle.clone();
         let modal_active = runtime.read_with(cx, |rt, _| {
@@ -559,88 +554,72 @@ impl Render for GenomeEditorWindow {
             }
         }
 
-        let tabs = GenomeLabTab::ALL
-            .into_iter()
-            .map(|tab| {
-                let active = self.view_state.tab == tab;
-                let label = format!(
-                    "{} {}",
-                    if active { "▸" } else { "·" },
-                    tr(lang, tab.label_key())
-                );
-                let id = match tab {
-                    GenomeLabTab::Editor => "lab-tab-editor",
-                    GenomeLabTab::Explorer => "lab-tab-explorer",
-                    GenomeLabTab::Compare => "lab-tab-compare",
-                    GenomeLabTab::Sandbox => "lab-tab-sandbox",
-                    GenomeLabTab::Apply => "lab-tab-apply",
-                };
-                Self::editor_button(id, label, active, CYAN, cx, move |this, _w, cx| {
-                    this.select_tab(tab, cx);
-                })
-            })
-            .collect::<Vec<_>>();
-
-        let header = div()
+        let mut header = div()
+            .id("lab-header")
+            .debug_selector(|| "lab-header".into())
             .flex()
             .flex_none()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .p_3()
+            .gap(px(4.0))
+            .px_3()
+            .h(px(36.0))
+            .min_w(px(0.0))
+            .w_full()
             .border_b_1()
             .border_color(rgb(LINE))
-            .bg(rgb(PANEL_ALT))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(CYAN))
-                            .child(tr(lang, "lab.title")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(tr(lang, "lab.window.subtitle")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap_1()
-                    .children(tabs)
-                    .child(Self::editor_button(
-                        "lab-window-reattach-editor",
-                        tr(lang, "lab.window.reattach"),
-                        false,
-                        AMBER,
-                        cx,
-                        |this, window, cx| this.on_reattach(window, cx),
-                    ))
-                    .child(Self::editor_button(
-                        "lab-window-close-editor",
-                        tr(lang, "lab.window.close"),
-                        false,
-                        AMBER,
-                        cx,
-                        |this, window, cx| this.on_close_request(window, cx),
-                    )),
-            );
+            .bg(rgb(PANEL))
+            .child(documents_bar);
+        let reattach = tr(lang, "lab.window.reattach");
+        let close = tr(lang, "lab.window.close");
+        header = header
+            .child(crate::shell::attach_tooltip(
+                Self::editor_button(
+                    "lab-window-reattach-editor",
+                    "↙",
+                    false,
+                    CYAN,
+                    cx,
+                    |this, window, cx| this.on_reattach(window, cx),
+                )
+                .aria_label(reattach.clone())
+                .h(px(28.0))
+                .w(px(28.0))
+                .p_0()
+                .flex_none(),
+                reattach,
+            ))
+            .child(crate::shell::attach_tooltip(
+                Self::editor_button(
+                    "lab-window-close-editor",
+                    "✕",
+                    false,
+                    CYAN,
+                    cx,
+                    |this, window, cx| this.on_close_request(window, cx),
+                )
+                .aria_label(close.clone())
+                .h(px(28.0))
+                .w(px(28.0))
+                .p_0()
+                .flex_none(),
+                close,
+            ));
 
         let mut root = div()
             .id("genome-editor-window-root")
             .debug_selector(|| "genome-editor-window-root".into())
             .track_focus(&self.focus_handle)
             .key_context("VitageneLab")
+            .capture_key_down(cx.listener(|this, event, _, cx| {
+                if this.pending_close_prompt.is_none()
+                    && this
+                        .runtime
+                        .update(cx, |rt, cx| rt.lab_chrome_key(event, cx))
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .relative()
             .size_full()
@@ -693,7 +672,6 @@ impl Render for GenomeEditorWindow {
             );
         }
 
-        root = root.child(div().flex_none().px_3().pt_2().child(documents_bar));
         root = root.child(
             div()
                 .id("genome-editor-workspace-host")
