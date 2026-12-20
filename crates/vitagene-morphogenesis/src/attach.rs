@@ -28,6 +28,8 @@ pub enum MorphogenesisError {
     UnknownCell(CellId),
     #[error("invalid component tracker snapshot: {0}")]
     InvalidSnapshot(&'static str),
+    #[error("organism id space exhausted")]
+    OrganismIdExhausted,
 }
 
 /// Available energy and matter budget of one cell.

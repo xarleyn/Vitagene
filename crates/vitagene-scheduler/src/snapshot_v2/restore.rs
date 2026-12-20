@@ -317,6 +317,17 @@ impl Simulation {
                 .collect(),
         };
         let components = ComponentTracker::from_snapshot(component_snapshot)?;
+        // The split budget assumes the graph partitions exactly the live
+        // cells. A hash over live-cell owners alone cannot reveal extras.
+        if components.cell_count() != cell_store.len()
+            || cell_store
+                .ids()
+                .any(|id| components.component_of(id).is_none())
+        {
+            return Err(snap_err(
+                "organism graph does not cover exactly the live cells",
+            ));
+        }
 
         let limits = SegmentLimits::new(
             usize_from_u64(snapshot.replay.segment_target_bytes, "replay.target")?,

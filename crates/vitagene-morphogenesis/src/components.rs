@@ -112,7 +112,7 @@ pub enum ComponentEvent {
 /// future splits/merges behave identically after restore.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ComponentTrackerSnapshot {
-    /// Next raw `OrganismId` value the allocator will hand out.
+    /// Next raw `OrganismId` value, or `u64::MAX` if exhausted.
     pub next_organism_id: u64,
     /// Live components sorted by ID.
     pub components: Vec<OrganismComponent>,
@@ -153,9 +153,47 @@ impl ComponentTracker {
         }
     }
 
-    /// Next raw organism ID that will be allocated.
+    /// Next raw organism ID, or `u64::MAX` if exhausted.
     pub fn next_organism_id_raw(&self) -> u64 {
         self.next_organism_id
+    }
+
+    /// Check a budget without consuming IDs. The next value must still fit
+    /// after allocation and exceed every issued ID, even after restore.
+    pub fn ensure_organism_capacity(&self, count: u64) -> Result<(), MorphogenesisError> {
+        self.next_organism_id
+            .checked_add(count)
+            .map(|_| ())
+            .ok_or(MorphogenesisError::OrganismIdExhausted)
+    }
+
+    /// Preflight one removal before the caller updates non-graph state.
+    /// A clean component splits into at most one fragment per neighbor and
+    /// the first fragment retains its ID. Cycles can reduce the actual cost.
+    pub fn ensure_cell_removal_capacity(
+        &self,
+        cell: CellId,
+        tick: Tick,
+    ) -> Result<(), MorphogenesisError> {
+        if self
+            .ensure_organism_capacity(self.cell_count() as u64)
+            .is_ok()
+        {
+            return Ok(());
+        }
+        if !self.has_pending_removals() {
+            let neighbors = self.adjacency.get(&cell).map_or(0, BTreeSet::len);
+            if self
+                .ensure_organism_capacity(neighbors.saturating_sub(1) as u64)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        let mut staged = self.clone();
+        staged.remove_cell(cell);
+        staged.resolve_removals_in_place(tick)?;
+        Ok(())
     }
 
     /// Number of live tracked cells.
@@ -232,11 +270,26 @@ impl ComponentTracker {
     ///
     /// Returns a [`ComponentEvent::Created`] event, or an empty vector if the
     /// cell is already tracked.
+    ///
+    /// # Panics
+    /// Panics before mutation on ID exhaustion. Use [`Self::try_add_cell`]
+    /// to handle an exhausted allocator.
+    #[track_caller]
     pub fn add_cell(&mut self, cell: CellId, tick: Tick) -> Vec<ComponentEvent> {
+        self.try_add_cell(cell, tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// Registers an isolated cell, leaving the tracker unchanged on failure.
+    pub fn try_add_cell(
+        &mut self,
+        cell: CellId,
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
         if self.adjacency.contains_key(&cell) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let organism_id = self.allocate_organism_id();
+        let organism_id = self.allocate_organism_id()?;
         self.adjacency.insert(cell, BTreeSet::new());
         self.cell_to_component.insert(cell, organism_id);
         self.components.insert(
@@ -248,11 +301,11 @@ impl ComponentTracker {
                 predecessors: Vec::new(),
             },
         );
-        vec![ComponentEvent::Created {
+        Ok(vec![ComponentEvent::Created {
             tick,
             organism_id,
             cell,
-        }]
+        }])
     }
 
     /// Adds an undirected bond edge, resolving pending removals first.
@@ -262,15 +315,53 @@ impl ComponentTracker {
     /// to different components they are merged according to the stable ID
     /// rules (larger component keeps its ID; ties: earlier `creation_tick`,
     /// then smaller minimum `CellId`, then smaller `OrganismId`).
+    ///
+    /// # Panics
+    /// Panics before mutation on ID exhaustion. See [`Self::try_add_bond`].
+    #[track_caller]
     pub fn add_bond(&mut self, cell_a: CellId, cell_b: CellId, tick: Tick) -> Vec<ComponentEvent> {
-        let mut events = self.resolve_removals(tick);
+        self.try_add_bond(cell_a, cell_b, tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// Resolves pending splits and adds the edge as one atomic operation.
+    pub fn try_add_bond(
+        &mut self,
+        cell_a: CellId,
+        cell_b: CellId,
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
+        let missing = if cell_a == cell_b {
+            0
+        } else {
+            [cell_a, cell_b]
+                .into_iter()
+                .filter(|id| !self.adjacency.contains_key(id))
+                .count() as u64
+        };
+        self.ensure_organism_capacity(missing)?;
+        if self.has_pending_removals() {
+            return self.with_split_budget(missing, |tracker| {
+                tracker.add_bond_in_place(cell_a, cell_b, tick)
+            });
+        }
+        self.add_bond_in_place(cell_a, cell_b, tick)
+    }
+
+    fn add_bond_in_place(
+        &mut self,
+        cell_a: CellId,
+        cell_b: CellId,
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
+        let mut events = self.resolve_removals_in_place(tick)?;
         if cell_a == cell_b {
-            return events;
+            return Ok(events);
         }
         let (lo, hi) = canonical_pair(cell_a, cell_b);
         for cell in [lo, hi] {
             if !self.adjacency.contains_key(&cell) {
-                events.extend(self.add_cell(cell, tick));
+                events.extend(self.try_add_cell(cell, tick)?);
             }
         }
         if let Some(neighbors) = self.adjacency.get_mut(&lo) {
@@ -280,13 +371,13 @@ impl ComponentTracker {
             neighbors.insert(lo);
         }
         let Some(&component_a) = self.cell_to_component.get(&lo) else {
-            return events;
+            return Ok(events);
         };
         let Some(&component_b) = self.cell_to_component.get(&hi) else {
-            return events;
+            return Ok(events);
         };
         if component_a == component_b {
-            return events;
+            return Ok(events);
         }
         let kept = self.choose_merge_winner(component_a, component_b);
         let absorbed = if kept == component_a {
@@ -302,7 +393,7 @@ impl ComponentTracker {
                 cells: merged_cells,
             });
         }
-        events
+        Ok(events)
     }
 
     /// Removes an undirected bond edge, marking its component dirty.
@@ -351,23 +442,55 @@ impl ComponentTracker {
     }
 
     /// Removes multiple edges and resolves affected components in one batch.
+    ///
+    /// # Panics
+    /// Panics before mutation on ID exhaustion. See [`Self::try_remove_bonds_batch`].
+    #[track_caller]
     pub fn remove_bonds_batch(
         &mut self,
         edges: &[(CellId, CellId)],
         tick: Tick,
     ) -> Vec<ComponentEvent> {
-        for &(a, b) in edges {
-            self.remove_bond(a, b);
-        }
-        self.resolve_removals(tick)
+        self.try_remove_bonds_batch(edges, tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// Removes edges and resolves splits, leaving the graph intact on error.
+    pub fn try_remove_bonds_batch(
+        &mut self,
+        edges: &[(CellId, CellId)],
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
+        self.with_split_budget(0, |tracker| {
+            for &(a, b) in edges {
+                tracker.remove_bond(a, b);
+            }
+            tracker.resolve_removals_in_place(tick)
+        })
     }
 
     /// Removes multiple cells and resolves affected components in one batch.
+    ///
+    /// # Panics
+    /// Panics before mutation on ID exhaustion. See [`Self::try_remove_cells_batch`].
+    #[track_caller]
     pub fn remove_cells_batch(&mut self, cells: &[CellId], tick: Tick) -> Vec<ComponentEvent> {
-        for &cell in cells {
-            self.remove_cell(cell);
-        }
-        self.resolve_removals(tick)
+        self.try_remove_cells_batch(cells, tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// Removes cells and resolves splits, leaving the graph intact on error.
+    pub fn try_remove_cells_batch(
+        &mut self,
+        cells: &[CellId],
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
+        self.with_split_budget(0, |tracker| {
+            for &cell in cells {
+                tracker.remove_cell(cell);
+            }
+            tracker.resolve_removals_in_place(tick)
+        })
     }
 
     /// Recomputes all dirty components deterministically after removals.
@@ -380,7 +503,31 @@ impl ComponentTracker {
     /// its predecessors as historical predecessors. A component with no
     /// remaining cells emits [`ComponentEvent::Extinct`]. A component that
     /// remains connected emits no split event.
+    ///
+    /// # Panics
+    /// Panics before resolution on ID exhaustion. See [`Self::try_resolve_removals`].
+    #[track_caller]
     pub fn resolve_removals(&mut self, tick: Tick) -> Vec<ComponentEvent> {
+        self.try_resolve_removals(tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// On failure, previously queued removals stay pending. Use a fallible
+    /// batch method to include the removals themselves in the same operation.
+    pub fn try_resolve_removals(
+        &mut self,
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
+        if !self.has_pending_removals() {
+            return Ok(Vec::new());
+        }
+        self.with_split_budget(0, |tracker| tracker.resolve_removals_in_place(tick))
+    }
+
+    fn resolve_removals_in_place(
+        &mut self,
+        tick: Tick,
+    ) -> Result<Vec<ComponentEvent>, MorphogenesisError> {
         let mut dirty: Vec<OrganismId> = self.dirty_components.iter().copied().collect();
         self.dirty_components.clear();
         dirty.sort_unstable();
@@ -457,7 +604,7 @@ impl ComponentTracker {
                 is_new: false,
             }];
             for cells in other_groups {
-                let new_id = self.allocate_organism_id();
+                let new_id = self.allocate_organism_id()?;
                 let component = OrganismComponent {
                     id: new_id,
                     cells: cells.clone(),
@@ -480,7 +627,7 @@ impl ComponentTracker {
                 fragments,
             });
         }
-        events
+        Ok(events)
     }
 
     /// Dominant founder-lineage label and its cell count within a component.
@@ -720,10 +867,31 @@ impl ComponentTracker {
         Ok(())
     }
 
-    fn allocate_organism_id(&mut self) -> OrganismId {
-        let raw = self.next_organism_id.max(1);
-        self.next_organism_id = raw.saturating_add(1);
-        OrganismId(raw)
+    // A deletion-only series issues at most one new ID per original cell:
+    // a fragment either survives or goes extinct with a distinct deletion.
+    // Only near exhaustion stage the exact operation on a tracker copy so
+    // that a conservative bound never rejects a valid split or no-op.
+    fn with_split_budget<T>(
+        &mut self,
+        extra: u64,
+        operation: impl FnOnce(&mut Self) -> Result<T, MorphogenesisError>,
+    ) -> Result<T, MorphogenesisError> {
+        let bound = (self.cell_count() as u64).checked_add(extra);
+        if bound.is_some_and(|count| self.ensure_organism_capacity(count).is_ok()) {
+            return operation(self);
+        }
+        let mut staged = self.clone();
+        let result = operation(&mut staged)?;
+        *self = staged;
+        Ok(result)
+    }
+
+    fn allocate_organism_id(&mut self) -> Result<OrganismId, MorphogenesisError> {
+        let raw = self.next_organism_id;
+        self.next_organism_id = raw
+            .checked_add(1)
+            .ok_or(MorphogenesisError::OrganismIdExhausted)?;
+        Ok(OrganismId(raw))
     }
 
     fn choose_merge_winner(&self, component_a: OrganismId, component_b: OrganismId) -> OrganismId {

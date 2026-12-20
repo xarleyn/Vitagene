@@ -66,7 +66,7 @@ impl Simulation {
                 self.counters.bond_upkeep_ruptures.saturating_add(1);
         }
         if !report.ruptured_bonds.is_empty() {
-            let _ = self.components.resolve_removals(self.tick);
+            self.components.try_resolve_removals(self.tick)?;
         }
         Ok(())
     }
@@ -87,7 +87,7 @@ impl Simulation {
         let mut deaths = DeathBatch::default();
         let result = self.survival_phase(&mut deaths);
         // Even when a later return overflows, commit the successful prefix.
-        self.finish_death_indexes(deaths);
+        self.finish_death_indexes(deaths)?;
         result
     }
 
@@ -505,9 +505,11 @@ impl Simulation {
         id: CellId,
         cause: DeathCause,
     ) -> Result<Option<DeathOutcome>, SimError> {
+        self.components
+            .ensure_cell_removal_capacity(id, self.tick)?;
         let mut deaths = DeathBatch::default();
         let result = self.kill_cell_in_batch(id, cause, &mut deaths)?;
-        self.finish_death_indexes(deaths);
+        self.finish_death_indexes(deaths)?;
         Ok(result)
     }
 
@@ -633,21 +635,20 @@ impl Simulation {
         self.counters.last_death_tick = Some(self.tick);
     }
 
-    fn finish_death_indexes(&mut self, mut deaths: DeathBatch) {
+    fn finish_death_indexes(&mut self, mut deaths: DeathBatch) -> Result<(), SimError> {
         match deaths.ids.as_slice() {
-            [] => return,
+            [] => return Ok(()),
             &[id] => {
                 self.world.remove_cell(id);
                 self.remove_dead_bodies(&deaths.ids);
-                self.components.remove_cell(id);
-                self.components.resolve_removals(self.tick);
+                self.components.try_remove_cells_batch(&[id], self.tick)?;
                 self.pending_attach
                     .retain(|_, request| request.partner != id);
                 self.reservations.release_involving_cell(id);
             }
             ids => {
                 self.world.spatial_mut().remove_cells_in_order(ids);
-                self.components.remove_cells_in_order(ids, self.tick);
+                self.components.try_remove_cells_in_order(ids, self.tick)?;
                 let dead: BTreeSet<_> = ids.iter().copied().collect();
                 self.bodies.retain(|body| !dead.contains(&body.id));
                 self.pending_attach
@@ -665,12 +666,13 @@ impl Simulation {
         for cell in self.cells.iter() {
             deaths.genomes.remove(&cell.genome);
             if deaths.genomes.is_empty() {
-                return;
+                return Ok(());
             }
         }
         for genome in deaths.genomes {
             let _ = self.lineage.mark_extinct(genome);
         }
+        Ok(())
     }
 
     /// Body positions and velocities are updated by stable ID during actions.
@@ -818,7 +820,7 @@ impl Simulation {
             self.components.remove_bond(event.cell_a, event.cell_b);
         }
         if !report.ruptured_bonds.is_empty() {
-            let _ = self.components.resolve_removals(self.tick);
+            self.components.try_resolve_removals(self.tick)?;
         }
         Ok(())
     }

@@ -193,6 +193,9 @@ fn plan_inject(
     if sim.cells().len() >= sim.config().max_cells as usize {
         return Err(InterventionError::MaxCellsReached);
     }
+    sim.components
+        .ensure_organism_capacity(1)
+        .map_err(|_| InterventionError::Overflow("organism id"))?;
     let genome = decode_valid_genome(&params.genome)?;
     let matter_raw = i64::try_from(params.initial_matter_raw)
         .map_err(|_| InterventionError::ValueOutOfRange("inject.initial_matter_raw"))?;
@@ -652,7 +655,9 @@ impl Simulation {
             .insert(cell_id, VmState::new(plan.free_energy_raw as i32));
         self.headings
             .insert(cell_id, params.placement.orientation_q16_16);
-        let _ = self.components.add_cell(cell_id, self.tick);
+        self.components
+            .try_add_cell(cell_id, self.tick)
+            .map_err(|_| InterventionError::Overflow("organism id"))?;
         let lineage_id = self
             .lineage
             .lineages()

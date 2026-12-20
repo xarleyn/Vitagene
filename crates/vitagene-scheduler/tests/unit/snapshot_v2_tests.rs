@@ -206,6 +206,44 @@ fn snapshot_v2_manifest_payload_and_repository_roundtrip() {
 }
 
 #[test]
+fn snapshot_v2_restoration_requires_exact_organism_membership() {
+    let sim = Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap();
+    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let mut missing = snapshot.clone();
+    missing.organisms.components.pop().unwrap();
+    let mut replaced = snapshot.clone();
+    replaced.organisms.components.last_mut().unwrap().cells[0] = snapshot.cells.next_cell_id;
+    // The extra member is invisible to the legacy live-cell mapping hash.
+    // Use a vacant ID in an otherwise internally valid graph.
+    let mut extra = snapshot.clone();
+    let last = extra.organisms.components.last_mut().unwrap();
+    let live = last.cells[0];
+    let phantom = snapshot.cells.next_cell_id;
+    last.cells.push(phantom);
+    extra
+        .organisms
+        .edges
+        .push(vitagene_protocol::snapshot_v2::OrganismEdgeV2 {
+            cell_a: live,
+            cell_b: phantom,
+        });
+    for invalid in [missing, replaced, extra] {
+        invalid.organisms.encode_payload().unwrap();
+        assert!(matches!(
+            Simulation::from_snapshot_v2(&invalid),
+            Err(crate::error::SimError::Snapshot(reason))
+                if reason.contains("organism graph")
+        ));
+    }
+    assert_eq!(
+        Simulation::from_snapshot_v2(&snapshot)
+            .unwrap()
+            .state_hash(),
+        sim.state_hash()
+    );
+}
+
+#[test]
 fn snapshot_v2_restore_rejects_hash_mismatch_and_bad_payloads() {
     let mut sim = Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap();
     sim.run_ticks(3).unwrap();

@@ -8,15 +8,59 @@ impl Simulation {
     /// never escape to the host.
     pub fn step(&mut self) -> Result<(), SimError> {
         self.tick_capture = TickCapture::default();
-        let result = self.step_inner();
+        let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
+        self.ensure_tick_organism_ids(next)?;
+        let result = self.step_inner(next);
         if result.is_err() {
             self.tick_capture = TickCapture::default();
         }
         result
     }
 
-    pub(super) fn step_inner(&mut self) -> Result<(), SimError> {
-        let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
+    // With no merges, S new split IDs and E extinctions after D deaths
+    // satisfy C + S - E <= N - D. Each extinction costs a distinct death.
+    // This also bounds ordered removals with intermediate fragments.
+    pub(super) fn split_id_bound(&self) -> Result<u64, SimError> {
+        let cells = self.components.cell_count();
+        let components = self.components.component_count();
+        let bound = cells
+            .checked_sub(components)
+            .ok_or(SimError::Invariant("more organisms than tracked cells"))?;
+        Ok(bound as u64)
+    }
+
+    fn ensure_tick_organism_ids(&self, next: Tick) -> Result<(), SimError> {
+        let cadence = self.config.cadence;
+        let vm_due = cadence.is_due(next, cadence.genevm_hz);
+        let cells = self.cells.len() as u64;
+        // A single attachment phase selects disjoint mutual pairs. Each
+        // successful merge can enable at most one extra split later.
+        let merges = if vm_due { cells / 2 } else { 0 };
+        // Each surviving parent divides at most once. With K survivors,
+        // births <= min(K, max_cells - K), even when deaths free slots
+        // in an initially full world. Without VM only queued requests count.
+        let births = if cadence.is_due(next, cadence.evolution_hz) {
+            let candidates = if vm_due {
+                cells
+            } else {
+                self.divide_requests.len() as u64
+            };
+            candidates
+                .min(cells)
+                .min(u64::from(self.config.max_cells) / 2)
+        } else {
+            0
+        };
+        let required = self
+            .split_id_bound()?
+            .checked_add(merges)
+            .and_then(|count| count.checked_add(births))
+            .ok_or(MorphogenesisError::OrganismIdExhausted)?;
+        self.components.ensure_organism_capacity(required)?;
+        Ok(())
+    }
+
+    fn step_inner(&mut self, next: Tick) -> Result<(), SimError> {
         self.tick = next;
         if let Some(cycle) = self.config.light_cycle {
             self.world

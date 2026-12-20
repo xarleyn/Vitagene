@@ -27,28 +27,38 @@ impl ComponentTracker {
     /// Equivalent final state to calling `remove_cell` and `resolve_removals`
     /// for each ID in order, including all intermediate split IDs. Use this
     /// only when intermediate component events are not needed.
+    ///
+    /// # Panics
+    /// Panics before mutation on ID exhaustion. See [`Self::try_remove_cells_in_order`].
+    #[track_caller]
     pub fn remove_cells_in_order(&mut self, cells: &[CellId], tick: Tick) {
-        // A restored allocator close to saturation could reuse an ID. The
-        // parent links below require unique IDs. At most one new fragment
-        // per original cell can appear over the entire deletion series.
-        if self
-            .next_organism_id
-            .checked_add(self.cell_count() as u64)
-            .is_none()
-        {
-            for &id in cells {
-                self.remove_cell(id);
-                self.resolve_removals(tick);
-            }
-            return;
-        }
+        self.try_remove_cells_in_order(cells, tick)
+            .expect("organism id space exhausted")
+    }
+
+    /// Commits the entire ordered series only if all intermediate IDs fit.
+    pub fn try_remove_cells_in_order(
+        &mut self,
+        cells: &[CellId],
+        tick: Tick,
+    ) -> Result<(), MorphogenesisError> {
+        self.with_split_budget(0, |tracker| {
+            tracker.remove_cells_in_order_in_place(cells, tick)
+        })
+    }
+
+    fn remove_cells_in_order_in_place(
+        &mut self,
+        cells: &[CellId],
+        tick: Tick,
+    ) -> Result<(), MorphogenesisError> {
         let mut ids = cells.iter().copied();
         // The first deletion also resolves any earlier dirty edges.
         if self.has_pending_removals()
             && let Some(id) = ids.next()
         {
             self.remove_cell(id);
-            self.resolve_removals(tick);
+            self.resolve_removals_in_place(tick)?;
         }
         let mut order = Vec::new();
         let mut removed = BTreeSet::new();
@@ -68,7 +78,7 @@ impl ComponentTracker {
             }
         }
         if order.is_empty() {
-            return;
+            return Ok(());
         }
 
         // Discover the surviving fragments once. Components store cells in
@@ -148,7 +158,7 @@ impl ComponentTracker {
             if let Some((&kept, rest)) = children.split_first() {
                 nodes[kept].owner = Some(owner);
                 for &child in rest {
-                    let new_id = self.allocate_organism_id();
+                    let new_id = self.allocate_organism_id()?;
                     parents.insert(new_id, owner);
                     nodes[child].owner = Some(new_id);
                 }
@@ -189,5 +199,6 @@ impl ComponentTracker {
                 self.cell_to_component.insert(cell, id);
             }
         }
+        Ok(())
     }
 }

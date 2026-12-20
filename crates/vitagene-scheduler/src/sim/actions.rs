@@ -138,17 +138,20 @@ impl ContactDeaths {
         Ok(())
     }
 
-    fn flush_components(&mut self, sim: &mut Simulation) {
+    fn flush_components(&mut self, sim: &mut Simulation) -> Result<(), SimError> {
         let pending = &self.batch.ids[self.components_done..];
         if !pending.is_empty() {
-            sim.components.remove_cells_in_order(pending, sim.tick);
+            sim.components
+                .try_remove_cells_in_order(pending, sim.tick)?;
             self.components_done = self.batch.ids.len();
         }
+        Ok(())
     }
 
-    fn finish(mut self, sim: &mut Simulation) {
-        self.flush_components(sim);
+    fn finish(mut self, sim: &mut Simulation) -> Result<(), SimError> {
+        self.flush_components(sim)?;
         sim.remove_dead_bodies(&self.batch.ids);
+        Ok(())
     }
 }
 
@@ -163,6 +166,21 @@ impl Simulation {
         &mut self,
         envelopes: &[ActionEnvelope],
     ) -> Result<(), SimError> {
+        // This entry point can run outside step(). Contacts and detachments
+        // precede the single merge phase; no births occur in this batch.
+        let bound = self.split_id_bound()?;
+        if self.components.ensure_organism_capacity(bound).is_err()
+            && envelopes.iter().any(|e| {
+                matches!(
+                    e.intent,
+                    ActionIntent::Detach { .. }
+                        | ActionIntent::Digest { .. }
+                        | ActionIntent::Puncture { .. }
+                )
+            })
+        {
+            return Err(MorphogenesisError::OrganismIdExhausted.into());
+        }
         for e in envelopes {
             self.careers.intent(e.source_cell, &e.intent);
         }
@@ -178,7 +196,7 @@ impl Simulation {
             .iter()
             .try_for_each(|envelope| self.resolve_non_metabolic_envelope(envelope, &mut deaths));
         // A later failure never rolls back an already committed death.
-        deaths.finish(self);
+        deaths.finish(self)?;
         result?;
         self.resolve_attach_batch()
     }
@@ -826,9 +844,9 @@ impl Simulation {
             return Ok(());
         };
         self.clear_bond_slots_for(event.cell_a, event.cell_b, event.bond_id);
-        deaths.flush_components(self);
+        deaths.flush_components(self)?;
         self.components.remove_bond(event.cell_a, event.cell_b);
-        let _ = self.components.resolve_removals(self.tick);
+        self.components.try_resolve_removals(self.tick)?;
         self.counters.detaches = self.counters.detaches.saturating_add(1);
         Ok(())
     }
@@ -2079,7 +2097,8 @@ impl Simulation {
             if let Some(cell_b) = self.cells.get_mut(bond.cell_b) {
                 let _ = cell_b.attach_bond(bond.slot_b as usize, bond_id);
             }
-            let _ = self.components.add_bond(bond.cell_a, bond.cell_b, tick);
+            self.components
+                .try_add_bond(bond.cell_a, bond.cell_b, tick)?;
             self.pending_attach.remove(&bond.cell_a);
             self.pending_attach.remove(&bond.cell_b);
             self.settle_attachment_reservations_for_pair(bond.cell_a, bond.cell_b);

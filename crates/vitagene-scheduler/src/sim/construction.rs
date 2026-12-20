@@ -278,6 +278,7 @@ impl Simulation {
         if !self.genomes.contains(genome) {
             return Err(SimError::MissingGenome(genome));
         }
+        self.components.ensure_organism_capacity(1)?;
         let normalized = self.world.normalize_position(position);
         let cell_id = self
             .cells
@@ -298,7 +299,7 @@ impl Simulation {
         self.insert_body_sorted(PhysicsBody::new(cell_id, normalized, radius, mass));
         self.vm_states.insert(cell_id, VmState::new(0));
         self.headings.insert(cell_id, 0);
-        let _ = self.components.add_cell(cell_id, self.tick);
+        self.components.try_add_cell(cell_id, self.tick)?;
         if !self.lineage.contains(genome) {
             let digest = self.genomes.get_digest(genome);
             let lineage = match self.config.ruleset {

@@ -152,6 +152,7 @@ impl Simulation {
             self.counters.division_rejections += 1;
             return Ok(());
         }
+        self.components.ensure_organism_capacity(1)?;
         let offspring = reproduce_genome(
             &mut self.genomes,
             parent.genome,
@@ -330,7 +331,7 @@ impl Simulation {
                 self.pending_metabolic.remove(&child.id);
                 let inherited_heading = self.heading_of(parent_id);
                 self.headings.insert(child.id, inherited_heading);
-                let _ = self.components.add_cell(child.id, self.tick);
+                self.components.try_add_cell(child.id, self.tick)?;
                 if offspring.mutated {
                     if !self.lineage.contains(parent.genome) {
                         let digest = self.genomes.get_digest(parent.genome);
