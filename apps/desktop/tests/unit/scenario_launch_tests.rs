@@ -39,6 +39,10 @@ fn guarded_lagoon_templates_are_named_by_the_whole_genome() {
         "ink_sail",
         "mantle",
         "filter",
+        "alert_sail",
+        "armored_filter",
+        "dawn_spore",
+        "reclaim_sail",
     ] {
         let index = library.iter().position(|(id, _)| *id == name).unwrap();
         let bytes = vitagene_genome::assemble(library[index].1)
@@ -121,6 +125,62 @@ fn guarded_lagoon_starts_from_the_wizard_recipe_and_restores_mid_escape() {
     resumed.run_ticks(32).unwrap();
     assert!(sim.audit().balanced && resumed.audit().balanced);
     assert_eq!(sim.state_hash(), resumed.state_hash());
+}
+
+#[test]
+fn garden_and_refuge_match_wizard_genesis_and_separate_both_toxin_flows() {
+    use crate::scenario_launch::StartupOptions;
+    use vitagene_scheduler::{GasMonitor, Ruleset};
+    let catalog = ScenarioCatalog::load_from_env();
+    for (flag, id, cells, rules) in [
+        (
+            "--filter-garden",
+            ScenarioId::FilterGarden,
+            18,
+            Ruleset::EcologyV4,
+        ),
+        (
+            "--sunlit-refuge",
+            ScenarioId::SunlitRefuge,
+            64,
+            Ruleset::EcologyV5,
+        ),
+    ] {
+        let launch = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
+            flag,
+            "--start-paused",
+        ]))
+        .unwrap();
+        let entry = catalog.entry(id).unwrap();
+        let wizard = PreparedScenarioLaunch::from_catalog_entry(
+            catalog.resolver(),
+            entry,
+            entry.draft.as_ref().unwrap(),
+            GameMode::Ecosystem,
+        )
+        .unwrap();
+        let mut sim = launch.build_simulation().unwrap();
+        assert_eq!(launch.scenario_id, id);
+        assert_eq!(sim.config().ruleset, rules);
+        assert_eq!(sim.cells().len(), cells);
+        assert_eq!(
+            wizard.build_simulation().unwrap().state_hash(),
+            sim.state_hash()
+        );
+        let mut monitor = GasMonitor::new(&sim).unwrap();
+        for _ in 0..60 {
+            sim.step().unwrap();
+            monitor.observe(&sim);
+        }
+        let report = monitor.report(&sim);
+        assert!(report.total.detoxified_raw > 0);
+        assert_eq!(
+            report.total.photooxidized_raw > 0,
+            rules.uses_photooxidation()
+        );
+        assert_eq!(report.total.oxygen_inflow_raw, 0);
+        assert!(sim.audit().balanced);
+    }
 }
 
 #[test]

@@ -233,6 +233,7 @@ fn gas_inspector_maps_non_unit_positions_and_clipped_edge_regions() {
         height: 11,
         cell_size_raw: SIZE,
         tile_size: 8,
+        photooxidation_enabled: false,
         total: GasRegion::default(),
         regions: vec![GasRegion::default(); 6],
     };

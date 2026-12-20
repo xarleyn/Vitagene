@@ -956,7 +956,13 @@ pub enum Ruleset {
     EcologyV3 = 3,
     /// Finite local gas cycle and fuel grazing on top of v3 (ADR-0034).
     EcologyV4 = vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET,
+    /// Local, oxygen-limited photooxidation in water on top of v4 (ADR-0037).
+    EcologyV5 = vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET,
 }
+
+/// At full light a water site can oxidize this fraction (1 / divisor)
+/// of its X stock per environment step, subject to Q16.16 resolution.
+pub(crate) const PHOTOOXIDATION_DIVISOR: i64 = 2_048;
 
 /// Bound the per-site work at genesis. Patch coordinates are never recomputed during a tick.
 pub const MAX_GAS_PATCHES: u32 = vitagene_protocol::snapshot_v2::MAX_GAS_PATCHES;
@@ -1105,6 +1111,7 @@ impl Ruleset {
             2 => Some(Self::Ecology),
             3 => Some(Self::EcologyV3),
             vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET => Some(Self::EcologyV4),
+            vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET => Some(Self::EcologyV5),
             _ => None,
         }
     }
@@ -1114,17 +1121,21 @@ impl Ruleset {
     }
 
     pub const fn uses_v3_mechanics(self) -> bool {
-        matches!(self, Self::EcologyV3 | Self::EcologyV4)
+        matches!(self, Self::EcologyV3) || self.uses_gas_cycle()
     }
 
     pub const fn uses_gas_cycle(self) -> bool {
-        matches!(self, Self::EcologyV4)
+        matches!(self, Self::EcologyV4 | Self::EcologyV5)
+    }
+
+    pub const fn uses_photooxidation(self) -> bool {
+        matches!(self, Self::EcologyV5)
     }
 
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
         let wear = match self {
             Self::Legacy => 0,
-            Self::Ecology | Self::EcologyV3 | Self::EcologyV4 => {
+            Self::Ecology | Self::EcologyV3 | Self::EcologyV4 | Self::EcologyV5 => {
                 age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS
             }
         };
@@ -1347,9 +1358,10 @@ impl SimConfig {
     /// solver versions independently with the same biological rules.
     pub fn set_ruleset_profile(&mut self, ruleset: Ruleset) {
         self.ruleset = ruleset;
-        self.physics.solver_version = match ruleset {
-            Ruleset::Legacy | Ruleset::Ecology => vitagene_physics::PHYSICS_SOLVER_VERSION,
-            Ruleset::EcologyV3 | Ruleset::EcologyV4 => vitagene_physics::PHYSICS_SOLVER_VERSION_V2,
+        self.physics.solver_version = if ruleset.uses_v3_mechanics() {
+            vitagene_physics::PHYSICS_SOLVER_VERSION_V2
+        } else {
+            vitagene_physics::PHYSICS_SOLVER_VERSION
         };
         self.morphogenesis.physics.solver_version = self.physics.solver_version;
     }
@@ -1474,7 +1486,7 @@ impl SimConfig {
             || self.abiotic.carbon_dioxide_patches.is_some()
         {
             return Err(SimConfigError::InvalidAbioticConfig(
-                "gas patches require ruleset 4",
+                "gas patches require ruleset 4 or 5",
             ));
         }
         self.differentiation.validate()?;

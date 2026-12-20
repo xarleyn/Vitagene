@@ -4,6 +4,9 @@ use crate::Simulation;
 use vitagene_core::CellId;
 use vitagene_world::FieldChannel;
 
+/// Environmental X + O2 -> N + CO2 (ADR-0037), outside the cell reaction catalog.
+pub const REACTION_PHOTOOXIDATION: u8 = 9;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GasFailure {
     Oxygen,
@@ -36,12 +39,20 @@ pub struct GasBite {
     pub membrane_raw: i64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ToxinUptake {
+    pub x: u32,
+    pub y: u32,
+    pub amount_raw: i64,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GasActivity {
     /// Actual uptake of local detritus into cells, excluding mineralization.
     pub detritus_absorbed_raw: i64,
     /// X taken from the field this tick, independent of successful detoxification.
     pub toxin_absorbed_raw: i64,
+    pub toxin_uptakes: Vec<ToxinUptake>,
     pub flows: Vec<GasFlow>,
     pub bites: Vec<GasBite>,
 }
@@ -50,6 +61,7 @@ impl GasActivity {
     pub(crate) fn clear(&mut self) {
         self.detritus_absorbed_raw = 0;
         self.toxin_absorbed_raw = 0;
+        self.toxin_uptakes.clear();
         self.flows.clear();
         self.bites.clear();
     }

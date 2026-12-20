@@ -50,7 +50,9 @@ mod gas_report;
 #[path = "../tests/unit/gas_transport.rs"]
 mod gas_transport;
 pub use config::MAX_GAS_PATCHES;
-pub use gas::{GasActivity, GasBite, GasFailure, GasFlow, GasInventory};
+pub use gas::{
+    GasActivity, GasBite, GasFailure, GasFlow, GasInventory, REACTION_PHOTOOXIDATION, ToxinUptake,
+};
 pub use gas_report::{GAS_TILE_SIZE, GasMonitor, GasRegion, GasReport};
 pub use vitagene_world::FieldChannel as ScenarioFieldChannel;
 mod hash;

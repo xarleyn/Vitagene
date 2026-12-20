@@ -359,6 +359,90 @@ fn single_founder_replay_binds_the_program_and_rejects_unverified_legacy_journal
 }
 
 #[test]
+fn gas_worlds_require_complete_exports_from_genesis_and_checkpoint() {
+    for (ruleset, scenario) in [
+        (4, "scenarios/filter_bay.json"),
+        (5, "scenarios/sunlit_refuge.json"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("start");
+        let journal = dir.path().join("journal.jsonl");
+        let rejected = dir.path().join("rejected");
+        let continued = dir.path().join("continued");
+        let direct = dir.path().join("direct");
+        let start = checkpoint.to_str().unwrap();
+        let log = journal.to_str().unwrap();
+        let output = run_ok(&[
+            "--scenario",
+            scenario,
+            "--ticks",
+            "6",
+            "--gas-region",
+            "0,0",
+            "--checkpoint-out",
+            start,
+            "--replay-out",
+            log,
+        ]);
+        assert!(output.contains("gas: scope=0,0 "));
+        let saved = head_snapshot(&checkpoint);
+        assert_eq!(saved.world_config.ruleset_version, ruleset);
+        assert!(saved.world_config.gas_cycle.is_some());
+        assert!(saved.scheduler.long_state.is_some());
+
+        for mut args in [
+            vec!["--scenario", scenario],
+            vec!["replay", "--scenario", scenario, "--journal", log],
+            vec!["replay", "--checkpoint", start],
+        ] {
+            args.extend([
+                "--ticks",
+                "12",
+                "--export-profile",
+                "legacy-v11",
+                "--checkpoint-out",
+                rejected.to_str().unwrap(),
+            ]);
+            let (stdout, stderr) = run_fail(&args);
+            assert!(
+                stderr.contains(&format!(
+                    "ruleset {ruleset} requires --export-profile current"
+                )),
+                "{stderr}"
+            );
+            if args[0] == "replay" {
+                let report: Value = serde_json::from_str(&stdout).unwrap();
+                assert_eq!(report["error"]["code"], "unsupported_export_profile");
+                assert_eq!(report["replayed_ticks"], 0);
+            }
+            assert!(!rejected.exists());
+        }
+
+        let (_, stderr) = run_fail(&["replay", "--checkpoint", start, "--gas-region", "0,0"]);
+        assert!(stderr.contains("replay does not support --gas-region"));
+        run_ok(&[
+            "replay",
+            "--checkpoint",
+            start,
+            "--ticks",
+            "12",
+            "--checkpoint-out",
+            continued.to_str().unwrap(),
+        ]);
+        run_ok(&[
+            "--scenario",
+            scenario,
+            "--ticks",
+            "12",
+            "--checkpoint-out",
+            direct.to_str().unwrap(),
+        ]);
+        assert_eq!(head_snapshot(&checkpoint), saved);
+        assert_eq!(head_snapshot(&continued), head_snapshot(&direct));
+    }
+}
+
+#[test]
 fn empty_journal_cannot_establish_genesis_without_a_checkpoint() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("empty.jsonl");

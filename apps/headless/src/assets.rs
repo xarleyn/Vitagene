@@ -164,6 +164,22 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/defense/filter.asm",
         source: include_str!("../../../genomes/defense/filter.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/alert_sail.asm",
+        source: include_str!("../../../genomes/defense/alert_sail.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/armored_filter.asm",
+        source: include_str!("../../../genomes/defense/armored_filter.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/dawn_spore.asm",
+        source: include_str!("../../../genomes/defense/dawn_spore.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/reclaim_sail.asm",
+        source: include_str!("../../../genomes/defense/reclaim_sail.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -187,6 +203,14 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/filter_bay.json",
         source: include_str!("../../../scenarios/filter_bay.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/filter_garden.json",
+        source: include_str!("../../../scenarios/filter_garden.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/sunlit_refuge.json",
+        source: include_str!("../../../scenarios/sunlit_refuge.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",

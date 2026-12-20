@@ -148,6 +148,10 @@ impl DesktopRuntime {
                 "ink_sail" => Some("lab.library.ink_sail"),
                 "mantle" => Some("lab.library.mantle"),
                 "filter" => Some("lab.library.filter"),
+                "alert_sail" => Some("lab.library.alert_sail"),
+                "armored_filter" => Some("lab.library.armored_filter"),
+                "dawn_spore" => Some("lab.library.dawn_spore"),
+                "reclaim_sail" => Some("lab.library.reclaim_sail"),
                 _ => None,
             };
             let text = key

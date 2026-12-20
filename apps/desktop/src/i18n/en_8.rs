@@ -69,6 +69,16 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("scenario.breathing_lagoon.title", "Breathing Lagoon"),
     ("scenario.guarded_lagoon.title", "Ink Lagoon"),
     ("scenario.filter_bay.title", "Azure Bay"),
+    ("scenario.filter_garden.title", "Cleaner Garden"),
+    (
+        "scenario.filter_garden.desc",
+        "Eight mats share scarce oxygen with nearby cleaners. Mats release it by day. Cleaners spend it on toxins. Needles approach two pairs.",
+    ),
+    ("scenario.sunlit_refuge.title", "Sunlit Refuge"),
+    (
+        "scenario.sunlit_refuge.desc",
+        "Ink keeps spores dormant. Sunlight and cleaners consume oxygen as they clear the water. Find the waking spores and watch sails dodge needles.",
+    ),
     (
         "scenario.filter_bay.desc",
         "Two shoals start in toxic water. Wardens reinforce their membranes, while Cleaners spend oxygen to break down toxins. Show the Toxins layer and click Detox in Activity mode.",
@@ -89,6 +99,10 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("lab.library.ink_sail", "Ink Sail"),
     ("lab.library.mantle", "Warden"),
     ("lab.library.filter", "Cleaner"),
+    ("lab.library.alert_sail", "Alert Sail"),
+    ("lab.library.armored_filter", "Armored Cleaner"),
+    ("lab.library.dawn_spore", "Dawn Spore"),
+    ("lab.library.reclaim_sail", "Thrifty Sail"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",

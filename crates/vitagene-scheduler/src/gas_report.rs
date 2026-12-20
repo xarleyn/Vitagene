@@ -1,6 +1,6 @@
 //! Gas observations in complete base-tick intervals. Only the observer
 //! stores window data. The same observer serves the desktop and headless.
-use crate::{GasBite, GasFailure, GasFlow, Simulation};
+use crate::{GasBite, GasFailure, GasFlow, REACTION_PHOTOOXIDATION, Simulation};
 use std::sync::Arc;
 use vitagene_core::CellId;
 use vitagene_metabolism::{
@@ -22,8 +22,12 @@ pub struct GasRegion {
     pub detritus_raw: i64,
     /// X in the water at the end of the interval, excluding intracellular stores.
     pub toxins_raw: i64,
+    /// X taken from the water, counted where the cell absorbed it.
+    pub toxin_absorbed_raw: i64,
     /// X converted to intracellular N during the interval, at the reaction site.
     pub detoxified_raw: i64,
+    /// X oxidized in the water; excludes all cellular conversion.
+    pub photooxidized_raw: i64,
     pub returned_nutrients_raw: i64,
     pub grazed_raw: i64,
     pub shortages: u64,
@@ -48,9 +52,12 @@ impl GasRegion {
             if flow.reaction_id == REACTION_DETOXIFICATION {
                 self.detoxified_raw += flow.amount_raw;
             }
+            if flow.reaction_id == REACTION_PHOTOOXIDATION {
+                self.photooxidized_raw += flow.amount_raw;
+            }
             if matches!(
                 flow.reaction_id,
-                REACTION_DIGESTION | REACTION_DECOMPOSITION
+                REACTION_DIGESTION | REACTION_DECOMPOSITION | REACTION_PHOTOOXIDATION
             ) {
                 self.returned_nutrients_raw += flow.amount_raw;
                 if flow.cell_id.is_some() {
@@ -88,6 +95,7 @@ pub struct GasReport {
     pub height: u32,
     pub cell_size_raw: i32,
     pub tile_size: u32,
+    pub photooxidation_enabled: bool,
     pub total: GasRegion,
     pub regions: Vec<GasRegion>,
 }
@@ -159,6 +167,7 @@ impl GasMonitor {
             height,
             cell_size_raw: sim.world().cell_size().raw(),
             tile_size: GAS_TILE_SIZE,
+            photooxidation_enabled: sim.config().ruleset.uses_photooxidation(),
             total: GasRegion::default(),
             regions: vec![GasRegion::default(); n],
         };
@@ -184,6 +193,11 @@ impl GasMonitor {
             let i = report.index(flow.x, flow.y);
             report.regions[i].account(flow);
             report.total.account(flow);
+        }
+        for uptake in &sim.gas_activity().toxin_uptakes {
+            let i = report.index(uptake.x, uptake.y);
+            report.regions[i].toxin_absorbed_raw += uptake.amount_raw;
+            report.total.toxin_absorbed_raw += uptake.amount_raw;
         }
         for bite in &sim.gas_activity().bites {
             let i = report.index(bite.x, bite.y);

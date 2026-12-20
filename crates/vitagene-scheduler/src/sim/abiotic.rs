@@ -1,11 +1,12 @@
 use super::*;
-use crate::GasFailure;
+use crate::config::PHOTOOXIDATION_DIVISOR;
+use crate::{GasFailure, REACTION_PHOTOOXIDATION};
 use vitagene_metabolism::{REACTION_DECOMPOSITION, REACTION_PHOTOSYNTHESIS};
 
 const Q16_ONE_RAW: i64 = Fx::ONE_RAW as i64;
 
 /// One local exchange, checked before the corresponding matter transaction.
-/// Only environmental decomposition may take less than the requested amount.
+/// Only environmental exchanges may take less than the requested amount.
 pub(super) struct GasExchange {
     oxygen: Fx,
     carbon_dioxide: Fx,
@@ -28,7 +29,7 @@ impl GasExchange {
         } else {
             (oxygen, carbon)
         };
-        let minimum = if reaction == REACTION_DECOMPOSITION {
+        let minimum = if matches!(reaction, REACTION_DECOMPOSITION | REACTION_PHOTOOXIDATION) {
             1
         } else {
             requested
@@ -67,6 +68,11 @@ pub(super) fn temperature_gate_offset(cell_id: CellId, reaction_id: u8) -> i32 {
     let mixed = cell_id.raw().wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ u64::from(reaction_id).wrapping_mul(0x85EB_CA6B);
     (mixed & 0xFFFF) as i32
+}
+
+enum Substrate {
+    Detritus(usize),
+    DissolvedToxin(i32),
 }
 
 impl Simulation {
@@ -109,86 +115,117 @@ impl Simulation {
                 if amount <= 0 && !gas_cycle {
                     continue;
                 }
-                let current_n =
-                    i64::from(self.world.get_field(FieldChannel::Nutrients, x, y).raw());
-                // Keep the field cell within its i32 raw storage without
-                // dropping matter: any remainder stays in detritus for a later
-                // environment step.
-                let headroom = (i64::from(i32::MAX) - current_n).max(0);
-                let amount = amount.max(1).min(headroom);
-                if amount == 0 {
-                    if gas_cycle {
-                        self.gas_activity.record(
-                            None,
-                            x,
-                            y,
-                            REACTION_DECOMPOSITION,
-                            0,
-                            Some(GasFailure::Reaction),
-                        );
-                    }
+                self.mineralize(x, y, Substrate::Detritus(index), amount.max(1))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// ADR-0037. Light gates the rate, never the material or energy balance.
+    /// The product fits in i64 (positive i32 times at most 65536).
+    pub(super) fn photooxidation_step(&mut self) -> Result<(), SimError> {
+        if self.world.field_total_raw(FieldChannel::Toxins) == 0 {
+            return Ok(());
+        }
+        for y in 0..self.world.height_cells() {
+            for x in 0..self.world.width_cells() {
+                let stock = self.world.get_field(FieldChannel::Toxins, x, y).raw();
+                if stock <= 0 {
                     continue;
                 }
-                let exchange = if gas_cycle {
-                    match GasExchange::plan(&self.world, x, y, REACTION_DECOMPOSITION, amount) {
-                        Ok(exchange) => Some(exchange),
-                        Err(reason) => {
-                            self.gas_activity.record(
-                                None,
-                                x,
-                                y,
-                                REACTION_DECOMPOSITION,
-                                0,
-                                Some(reason),
-                            );
-                            continue;
-                        }
-                    }
-                } else {
-                    None
-                };
-                let amount = exchange.as_ref().map_or(amount, |gas| gas.amount);
-
-                let weighted_before = self.weighted_matter_sum;
-                let weighted_after = weighted_before
-                    - i128::from(amount) * i128::from(ResourceKind::Detritus.potential_u_per_q());
-                let potential_before = potential_from_weighted_matter(weighted_before);
-                let potential_after = potential_from_weighted_matter(weighted_after);
-                let heat = potential_before
-                    .checked_sub(potential_after)
-                    .ok_or(SimError::Overflow("heat"))?;
-                if heat < 0 {
-                    return Err(SimError::Invariant("decomposition heat negative"));
+                let light = self.world.get_field(FieldChannel::Light, x, y).raw();
+                if light <= 0 {
+                    continue;
                 }
-                let heat_after = self
-                    .heat_raw
-                    .checked_add(heat)
-                    .ok_or(SimError::Overflow("heat"))?;
-                let processed = self
+                let dose = i64::from(stock) * i64::from(light.min(Fx::ONE_RAW))
+                    / (Q16_ONE_RAW * PHOTOOXIDATION_DIVISOR);
+                self.mineralize(x, y, Substrate::DissolvedToxin(stock), dose.max(1))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Both substrates produce dissolved N. Only the detritus path can run
+    /// under the old gas-free profiles and contributes to the legacy ledger.
+    fn mineralize(
+        &mut self,
+        x: u32,
+        y: u32,
+        source: Substrate,
+        requested: i64,
+    ) -> Result<(), SimError> {
+        let (reaction, resource) = match source {
+            Substrate::Detritus(_) => (REACTION_DECOMPOSITION, ResourceKind::Detritus),
+            Substrate::DissolvedToxin(_) => (REACTION_PHOTOOXIDATION, ResourceKind::Toxin),
+        };
+        let current_n = i64::from(self.world.get_field(FieldChannel::Nutrients, x, y).raw());
+        let amount = requested.min(i64::from(i32::MAX) - current_n);
+        let gas_cycle = self.config.ruleset.uses_gas_cycle();
+        if amount <= 0 {
+            if gas_cycle {
+                self.gas_activity
+                    .record(None, x, y, reaction, 0, Some(GasFailure::Reaction));
+            }
+            return Ok(());
+        }
+        let exchange = if gas_cycle {
+            match GasExchange::plan(&self.world, x, y, reaction, amount) {
+                Ok(exchange) => Some(exchange),
+                Err(reason) => {
+                    self.gas_activity
+                        .record(None, x, y, reaction, 0, Some(reason));
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let amount = exchange.as_ref().map_or(amount, |gas| gas.amount);
+        let before = self.weighted_matter_sum;
+        let after = before - i128::from(amount) * i128::from(resource.potential_u_per_q());
+        let heat = potential_from_weighted_matter(before)
+            .checked_sub(potential_from_weighted_matter(after))
+            .ok_or(SimError::Overflow("heat"))?;
+        if heat < 0 {
+            return Err(SimError::Invariant("decomposition heat negative"));
+        }
+        let heat_after = self
+            .heat_raw
+            .checked_add(heat)
+            .ok_or(SimError::Overflow("heat"))?;
+
+        // All fallible checks precede the first mutation of this site.
+        match source {
+            Substrate::Detritus(index) => {
+                self.counters.decomposition_processed_raw = self
                     .counters
                     .decomposition_processed_raw
                     .checked_add(amount)
                     .ok_or(SimError::Overflow("decomposition ledger"))?;
-
-                // Every fallible check precedes the first mutation of this site.
-                self.organic_detritus[index] = detritus - amount;
+                self.organic_detritus[index] -= amount;
+            }
+            Substrate::DissolvedToxin(stock) => {
                 self.world.set_field(
-                    FieldChannel::Nutrients,
+                    FieldChannel::Toxins,
                     x,
                     y,
-                    Fx::from_raw((current_n + amount) as i32),
+                    Fx::from_raw(stock - amount as i32),
                 );
-                self.weighted_matter_sum = weighted_after;
-                self.heat_raw = heat_after;
-                self.counters.decomposition_processed_raw = processed;
-                if let Some(exchange) = exchange {
-                    exchange.commit(&mut self.world, x, y);
-                    self.gas_activity
-                        .record(None, x, y, REACTION_DECOMPOSITION, amount, None);
-                }
             }
         }
-
+        self.world.set_field(
+            FieldChannel::Nutrients,
+            x,
+            y,
+            Fx::from_raw((current_n + amount) as i32),
+        );
+        self.weighted_matter_sum = after;
+        self.heat_raw = heat_after;
+        if let Some(exchange) = exchange {
+            exchange.commit(&mut self.world, x, y);
+            self.gas_activity.record(None, x, y, reaction, amount, None);
+        }
         Ok(())
     }
 

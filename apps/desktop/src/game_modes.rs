@@ -342,11 +342,13 @@ pub enum ScenarioId {
     OpenLagoon,
     GuardedLagoon,
     FilterBay,
+    FilterGarden,
+    SunlitRefuge,
     BreathingLagoon,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 20] = [
+    pub const ALL: [ScenarioId; 22] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -366,6 +368,8 @@ impl ScenarioId {
         ScenarioId::OpenLagoon,
         ScenarioId::GuardedLagoon,
         ScenarioId::FilterBay,
+        ScenarioId::FilterGarden,
+        ScenarioId::SunlitRefuge,
         ScenarioId::BreathingLagoon,
     ];
 
@@ -391,6 +395,8 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "open_lagoon",
             ScenarioId::GuardedLagoon => "guarded_lagoon",
             ScenarioId::FilterBay => "filter_bay",
+            ScenarioId::FilterGarden => "filter_garden",
+            ScenarioId::SunlitRefuge => "sunlit_refuge",
             ScenarioId::BreathingLagoon => "breathing_lagoon",
         }
     }
@@ -417,6 +423,8 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "scenarios/open_lagoon.json",
             ScenarioId::GuardedLagoon => "scenarios/guarded_lagoon.json",
             ScenarioId::FilterBay => "scenarios/filter_bay.json",
+            ScenarioId::FilterGarden => "scenarios/filter_garden.json",
+            ScenarioId::SunlitRefuge => "scenarios/sunlit_refuge.json",
             ScenarioId::BreathingLagoon => "scenarios/breathing_lagoon.json",
         }
     }
@@ -446,6 +454,8 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "scenario.open_lagoon.desc",
             ScenarioId::GuardedLagoon => "scenario.guarded_lagoon.desc",
             ScenarioId::FilterBay => "scenario.filter_bay.desc",
+            ScenarioId::FilterGarden => "scenario.filter_garden.desc",
+            ScenarioId::SunlitRefuge => "scenario.sunlit_refuge.desc",
             ScenarioId::BreathingLagoon => "scenario.breathing_lagoon.desc",
         }
     }

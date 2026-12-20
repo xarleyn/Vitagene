@@ -91,11 +91,11 @@ pub struct BuiltWorld {
     pub meta: WorldMeta,
 }
 
+pub(crate) const MAX_RESET_RULESET: u32 = Ruleset::EcologyV5 as u32;
+
 fn ruleset_from_version(version: u32) -> Result<Ruleset, String> {
     Ruleset::from_version(version).ok_or_else(|| {
-        format!(
-            "unknown ruleset_version {version}: expected 1 (Legacy), 2 (Ecology) or 3 (EcologyV3)"
-        )
+        format!("unknown ruleset_version {version}: expected 1..={MAX_RESET_RULESET}")
     })
 }
 

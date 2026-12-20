@@ -257,10 +257,24 @@ impl DesktopRuntime {
                 quantity(area.toxins_raw, false),
             ))
             .child(Self::metric_row(
+                tr(lang, "gas.uptake"),
+                quantity(area.toxin_absorbed_raw, false),
+            ))
+            .child(Self::metric_row(
                 tr(lang, "gas.detox"),
                 quantity(area.detoxified_raw, false),
             ));
-        if report.total.toxins_raw > 0 || report.total.detoxified_raw > 0 {
+        if report.photooxidation_enabled {
+            body = body.child(Self::metric_row(
+                tr(lang, "gas.photooxidized"),
+                quantity(area.photooxidized_raw, false),
+            ));
+        }
+        if report.total.toxins_raw > 0
+            || report.total.toxin_absorbed_raw > 0
+            || report.total.detoxified_raw > 0
+            || report.total.photooxidized_raw > 0
+        {
             body = body.child(
                 Self::compact_button(
                     "gas-toxin-layer",

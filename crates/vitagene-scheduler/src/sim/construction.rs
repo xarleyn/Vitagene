@@ -328,11 +328,10 @@ impl Simulation {
         self.components.try_add_cell(cell_id, self.tick)?;
         if !self.lineage.contains(genome) {
             let digest = self.genomes.get_digest(genome);
-            let lineage = match self.config.ruleset {
-                crate::Ruleset::Legacy => FOUNDER_LINEAGE_ID,
-                crate::Ruleset::Ecology | crate::Ruleset::EcologyV3 | crate::Ruleset::EcologyV4 => {
-                    LineageId(cell_id.raw())
-                }
+            let lineage = if self.config.ruleset.uses_ecology() {
+                LineageId(cell_id.raw())
+            } else {
+                FOUNDER_LINEAGE_ID
             };
             self.lineage
                 .add_founder(genome, self.tick, cell_id, lineage, digest)?;

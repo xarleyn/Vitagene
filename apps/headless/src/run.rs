@@ -58,8 +58,16 @@ fn print_gas(
     let report = monitor.report(sim);
     let print = |name: &str, r: &vitagene_scheduler::GasRegion| {
         let id = |cell: Option<CellId>| cell.map_or_else(|| "-".into(), |id| id.raw().to_string());
+        let photo = if sim.config().ruleset.uses_photooxidation() {
+            format!(
+                " toxin_absorbed_raw={} photooxidized_raw={}",
+                r.toxin_absorbed_raw, r.photooxidized_raw
+            )
+        } else {
+            String::new()
+        };
         println!(
-            "gas: scope={name} from={} to={} oxygen_raw={} carbon_dioxide_raw={} oxygen_inflow_raw={} carbon_dioxide_inflow_raw={} produced_raw={} consumed_raw={} detritus_raw={} returned_nutrients_raw={} grazed_raw={} shortages={} last_failure={:?} producer={} eater={} scavenger={} toxins_raw={} detoxified_raw={}",
+            "gas: scope={name} from={} to={} oxygen_raw={} carbon_dioxide_raw={} oxygen_inflow_raw={} carbon_dioxide_inflow_raw={} produced_raw={} consumed_raw={} detritus_raw={} returned_nutrients_raw={} grazed_raw={} shortages={} last_failure={:?} producer={} eater={} scavenger={} toxins_raw={} detoxified_raw={}{photo}",
             report.start_tick,
             report.end_tick,
             r.oxygen_raw,
@@ -332,9 +340,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     }
     let mut sim = Simulation::new_with_founders_at(config, &genomes, founder_positions.as_deref())
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
-    if args.export_profile == ExportProfile::LegacyV11 && args.checkpoint_out.is_some() {
-        sim.use_legacy_v11_career_accounting();
-    }
+    args.prepare_export(&mut sim)?;
     let initial_founder_positions: Vec<Vec2> =
         sim.cells().iter().map(|cell| cell.position).collect();
 
@@ -351,14 +357,11 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let mut gas = vitagene_scheduler::GasMonitor::new(&sim);
     if let Some((x, y)) = args.gas_region {
         if gas.is_none() {
-            return Err("--gas-region requires ruleset 4".into());
+            return Err("--gas-region requires ruleset 4 or 5".into());
         }
         if x >= sim.world().width_cells() || y >= sim.world().height_cells() {
             return Err("--gas-region outside field grid".into());
         }
-    }
-    if gas.is_some() && args.export_profile == ExportProfile::LegacyV11 {
-        return Err("ruleset 4 requires the complete export profile".into());
     }
     let initial_inventory = sim.gas_inventory().map(|g| g.closed_sums());
     let mut feeding = FeedingStats::default();

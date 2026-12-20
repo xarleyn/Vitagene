@@ -10,6 +10,7 @@ fn report(tick: u64) -> Arc<GasReport> {
         height: 1,
         cell_size_raw: 1 << 16,
         tile_size: 8,
+        photooxidation_enabled: false,
         total: GasRegion::default(),
         regions: vec![GasRegion::default()],
     })

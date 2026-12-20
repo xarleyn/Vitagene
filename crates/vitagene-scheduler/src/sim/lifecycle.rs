@@ -539,6 +539,11 @@ impl Simulation {
                                 self.tick.get();
                             if gas_cycle {
                                 self.gas_activity.toxin_absorbed_raw += summary.absorbed_raw;
+                                self.gas_activity.toxin_uptakes.push(crate::ToxinUptake {
+                                    x: fx,
+                                    y: fy,
+                                    amount_raw: summary.absorbed_raw,
+                                });
                             }
                         }
                         if let Some((id, exchange)) = exchange {

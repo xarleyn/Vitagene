@@ -29,7 +29,7 @@ use crate::assets::AssetResolver;
 use crate::error::AdapterError;
 use crate::formats::{genome_ref_json, hex_encode, world_summary_json};
 use crate::host::{ObservedSnapshot, WorldGateway};
-use crate::lab::{WorldSpec, build_control_world};
+use crate::lab::{MAX_RESET_RULESET, WorldSpec, build_control_world};
 use crate::limits::{
     DEFAULT_PAGE_LIMIT, MAX_EMBEDDED_ASM_BYTES, MAX_PAGE_LIMIT, MAX_PRE_RUN_TICKS,
 };
@@ -532,7 +532,7 @@ impl Adapter {
             nutrients_q16: optional_i32_arg(&args, "nutrients_q16")?,
             mutation_enabled: optional_bool(&args, "mutation_enabled")?,
             mutation_rate_ppm: optional_u32_arg(&args, "mutation_rate_ppm", 0, 1_000_000)?,
-            ruleset_version: optional_u32_arg(&args, "ruleset_version", 1, 3)?,
+            ruleset_version: optional_u32_arg(&args, "ruleset_version", 1, MAX_RESET_RULESET)?,
             label: optional_string(&args, "label", 120)?,
         };
         let pre_run_ticks = spec.pre_run_ticks.unwrap_or(0);

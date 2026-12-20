@@ -171,6 +171,8 @@ impl DesktopRuntime {
                             ScenarioId::OpenLagoon => tr(lang, "scenario.open_lagoon.title"),
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
+                            ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
+                            ScenarioId::SunlitRefuge => tr(lang, "scenario.sunlit_refuge.title"),
                             ScenarioId::BreathingLagoon => {
                                 tr(lang, "scenario.breathing_lagoon.title")
                             }
@@ -198,6 +200,8 @@ impl DesktopRuntime {
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
                             ScenarioId::FilterBay => "wizard-scenario-filter-bay",
+                            ScenarioId::FilterGarden => "wizard-scenario-filter-garden",
+                            ScenarioId::SunlitRefuge => "wizard-scenario-sunlit-refuge",
                             ScenarioId::BreathingLagoon => "wizard-scenario-breathing-lagoon",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {

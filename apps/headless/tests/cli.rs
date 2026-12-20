@@ -865,10 +865,10 @@ fn cli_ecology_v3_is_opt_in_and_checked_independently_of_the_json_schema() {
     let checked = run(Some(3));
     assert_ne!(checked, default);
     assert_eq!(checked, run(Some(3)));
-    std::fs::write(&scenario, r#"{"ruleset_version":5}"#).unwrap();
+    std::fs::write(&scenario, r#"{"ruleset_version":6}"#).unwrap();
     let invalid = binary().arg("--scenario").arg(&scenario).output().unwrap();
     assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown ruleset_version 5"));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown ruleset_version 6"));
 }
 
 #[test]

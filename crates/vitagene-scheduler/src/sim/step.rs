@@ -170,6 +170,9 @@ impl Simulation {
         if self.config.ruleset.uses_ecology() {
             self.abiotic_decomposition_step()?;
         }
+        if self.config.ruleset.uses_photooxidation() {
+            self.photooxidation_step()?;
+        }
         self.counters.chemistry_steps += 1;
         self.last_chemistry_report = Some(report);
         Ok(())

@@ -39,6 +39,10 @@ impl StartupOptions {
                 options.preset = Some(ScenarioId::GuardedLagoon);
             } else if arg == "--filter-bay" {
                 options.preset = Some(ScenarioId::FilterBay);
+            } else if arg == "--filter-garden" {
+                options.preset = Some(ScenarioId::FilterGarden);
+            } else if arg == "--sunlit-refuge" {
+                options.preset = Some(ScenarioId::SunlitRefuge);
             }
             options.start_paused |= arg == "--start-paused";
         }

@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::data_schemas::success_envelope_schema;
 use super::schema::*;
 use crate::events::{EVENT_FILTER_VALUES, MUTATION_KIND_VALUES};
+use crate::lab::MAX_RESET_RULESET;
 use crate::limits::{
     DEFAULT_EVENT_MAX_QUEUE, DEFAULT_EVENT_POLL_LIMIT, DEFAULT_EVENT_WAIT_TIMEOUT_MS,
     DEFAULT_PAGE_LIMIT, MAX_EMBEDDED_ASM_BYTES, MAX_EVENT_MAX_QUEUE, MAX_EVENT_POLL_LIMIT,
@@ -150,7 +151,7 @@ pub(super) fn control_tool_definitions() -> Vec<Tool> {
                 "nutrients_q16": {"type": "integer", "minimum": 0, "maximum": 2147483647},
                 "mutation_enabled": {"type": "boolean"},
                 "mutation_rate_ppm": {"type": "integer", "minimum": 0, "maximum": 1000000},
-                "ruleset_version": {"type": "integer", "enum": [1, 2, 3]}
+                "ruleset_version": {"type": "integer", "enum": (1..=MAX_RESET_RULESET).collect::<Vec<_>>()}
             }),
             &[],
         ),

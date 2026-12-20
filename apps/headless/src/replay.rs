@@ -16,7 +16,7 @@ use vitagene_scheduler::{
 };
 
 use crate::assets::AssetResolver;
-use crate::cli::{CliArgs, ExportProfile};
+use crate::cli::CliArgs;
 use crate::export::{commit_checkpoint, write_hash_checks};
 use crate::scenario::{
     ScenarioFile, apply_scenario, load_founders, parse_scenario_str, validate_scenario,
@@ -55,6 +55,9 @@ fn fail_with_report(
 }
 
 fn validate_cli(args: &CliArgs) -> Result<(), String> {
+    if args.gas_region.is_some() {
+        return Err("replay does not support --gas-region".to_owned());
+    }
     if args.bench
         || args.verify_artifacts.is_some()
         || args.verify_bundle.is_some()
@@ -297,8 +300,8 @@ pub(crate) fn run_replay_command(args: &CliArgs) -> Result<(), String> {
             (sim, None, None)
         };
 
-    if args.export_profile == ExportProfile::LegacyV11 {
-        sim.use_legacy_v11_career_accounting();
+    if let Err(error) = args.prepare_export(&mut sim) {
+        return fail_with_report(args, "error", "unsupported_export_profile", error, None);
     }
     let compatibility_world_id = checkpoint_world_id.unwrap_or(HEADLESS_WORLD_ID);
     let actual_compatibility =

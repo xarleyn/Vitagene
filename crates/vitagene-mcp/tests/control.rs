@@ -180,7 +180,18 @@ fn control_mode_capabilities_and_reset_step_state_hash() {
 
 #[test]
 fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
+    use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
+
     let adapter = control_adapter();
+    let tools = adapter.tool_definitions();
+    let tool = tools
+        .iter()
+        .find(|t| t.name.as_ref() == "reset_world")
+        .unwrap();
+    assert_eq!(
+        tool.input_schema["properties"]["ruleset_version"]["enum"],
+        json!([1, 2, 3, 4, 5])
+    );
     let reset = |version| {
         call_ok(
             &adapter,
@@ -188,30 +199,41 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
             json!({"genome_asm": G0_ASM, "initial_cells": 4, "seed": 42, "ruleset_version": version}),
         )
     };
-    let old = reset(2);
-    let checked = reset(3);
-    let checked_hash = &checked["data"]["world"]["state_hash"];
-    assert!(checked_hash.is_string());
-    let mut expected = vitagene_scheduler::SimConfig {
-        initial_cells: 4,
-        seed: 42,
-        ..Default::default()
-    };
-    expected.set_ruleset_profile(vitagene_scheduler::Ruleset::EcologyV3);
-    assert_eq!(expected.physics.solver_version, 2);
-    let sim = vitagene_scheduler::Simulation::from_asm(expected, G0_ASM).unwrap();
-    assert_eq!(checked_hash, &json!(sim.state_hash_hex()));
-    assert_ne!(&old["data"]["world"]["state_hash"], checked_hash);
-    call_err(
+    let mut current = reset(1);
+    for ruleset in [
+        Ruleset::Ecology,
+        Ruleset::EcologyV3,
+        Ruleset::EcologyV4,
+        Ruleset::EcologyV5,
+    ] {
+        let next = reset(ruleset as u32);
+        let mut expected = SimConfig {
+            initial_cells: 4,
+            seed: 42,
+            ..Default::default()
+        };
+        expected.set_ruleset_profile(ruleset);
+        if ruleset.uses_v3_mechanics() {
+            assert_eq!(expected.physics.solver_version, 2);
+        }
+        let sim = Simulation::from_asm(expected, G0_ASM).unwrap();
+        let hash = &next["data"]["world"]["state_hash"];
+        assert_eq!(hash, &json!(sim.state_hash_hex()));
+        assert_ne!(hash, &current["data"]["world"]["state_hash"]);
+        current = next;
+    }
+    let rejected = call_err(
         &adapter,
         "reset_world",
-        json!({"genome_asm": G0_ASM, "ruleset_version": 4}),
+        json!({"genome_asm": G0_ASM, "ruleset_version": 6}),
     );
+    assert_eq!(rejected["error"]["code"], "InvalidArgument");
+    let current_hash = &current["data"]["world"]["state_hash"];
     assert_eq!(
-        &call_ok(&adapter, "get_state_hash", json!({}))["data"]["state_hash"],
-        checked_hash
+        &assert_committed_hash(&adapter, &current["snapshot"]),
+        current_hash
     );
-    assert_eq!(&reset(3)["data"]["world"]["state_hash"], checked_hash);
+    assert_eq!(&reset(5)["data"]["world"]["state_hash"], current_hash);
 }
 
 #[test]
@@ -228,6 +250,21 @@ fn control_mode_resets_from_scenario_path() {
     assert_eq!(reset["data"]["summary"]["tick"], 0);
     assert_eq!(reset["data"]["summary"]["genome_count"], 3);
     assert!(reset["data"]["world"]["state_hash"].is_string());
+
+    let mut previous_hash = reset["data"]["world"]["state_hash"].clone();
+    for version in [4, 5] {
+        let result = call_ok(
+            &adapter,
+            "reset_world",
+            json!({"scenario": scenario.to_string_lossy(), "ruleset_version": version}),
+        );
+        assert_eq!(result["data"]["summary"]["tick"], 0);
+        let hash = assert_committed_hash(&adapter, &result["snapshot"]);
+        assert_ne!(hash, previous_hash);
+        previous_hash = hash;
+        let step = call_ok(&adapter, "step_world", json!({"ticks": 6}));
+        assert_eq!(step["data"]["step"]["completed_count"], 6);
+    }
 }
 
 #[test]
