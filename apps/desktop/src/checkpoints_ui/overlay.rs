@@ -84,7 +84,31 @@ impl DesktopRuntime {
                 .aria_selected(browsing)
             })
             .collect::<Vec<_>>();
-        let mut body = div().flex().flex_col().gap_2();
+        let mut body = div()
+            .id("checkpoints-content")
+            .debug_selector(|| "checkpoints-content".into())
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(tr(lang, "checkpoint.subtitle")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(availability_color))
+                    .child(availability_badge),
+            )
+            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                "◎ {} · {}",
+                tr(lang, self.checkpoints.focus.label_key()),
+                tr(lang, "checkpoint.hint")
+            )));
         if let Some(reason) = self.checkpoints.unavailable_reason() {
             body = body.child(
                 div()
@@ -113,32 +137,9 @@ impl DesktopRuntime {
         if let Some(inspected) = self.checkpoint_inspected_section(lang) {
             body = body.child(inspected);
         }
-        if let Some(error) = &self.checkpoints.last_error {
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgb(AMBER))
-                    .text_xs()
-                    .text_color(rgb(AMBER))
-                    .child(tr(lang, "checkpoint.error_title"))
-                    .child(error.display(lang))
-                    .child(Self::compact_button(
-                        "checkpoint-error-refresh",
-                        tr(lang, "checkpoint.refresh"),
-                        false,
-                        AMBER,
-                        cx,
-                        |this, _window, cx| this.checkpoints_refresh_action(cx),
-                    )),
-            );
-        }
-        let card = div()
+        let mut card = div()
             .id("checkpoints-overlay")
+            .debug_selector(|| "checkpoints-overlay".into())
             .role(gpui::Role::Dialog)
             .aria_label(tr(lang, "checkpoint.title"))
             .w(relative(0.9))
@@ -148,34 +149,23 @@ impl DesktopRuntime {
             .flex_col()
             .gap_2()
             .p_4()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .rounded_md()
             .border_2()
             .border_color(rgb(CYAN))
             .bg(rgb(PANEL))
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(CYAN))
-                                    .child(tr(lang, "checkpoint.title")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(tr(lang, "checkpoint.subtitle")),
-                            ),
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(CYAN))
+                            .child(tr(lang, "checkpoint.title")),
                     )
                     .child(Self::compact_button(
                         "checkpoints-close",
@@ -185,20 +175,52 @@ impl DesktopRuntime {
                         cx,
                         |this, _window, cx| this.close_overlay(cx),
                     )),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(availability_color))
-                    .child(availability_badge),
-            )
-            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "◎ {} · {}",
-                tr(lang, self.checkpoints.focus.label_key()),
-                tr(lang, "checkpoint.hint")
-            )))
-            .child(body);
-        self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))
+            );
+        if let Some(error) = &self.checkpoints.last_error {
+            let message = error.display(lang);
+            let diagnostic = error.diagnostic();
+            let show_detail = self.ui.visual.dev_mode && !message.contains(&diagnostic);
+            let mut alert = div()
+                .id("checkpoint-error")
+                .debug_selector(|| "checkpoint-error".into())
+                .role(gpui::Role::Alert)
+                .aria_label(message.clone())
+                .aria_description(diagnostic.clone())
+                .flex_none()
+                .max_h(scaled_rem(112.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(AMBER))
+                .text_xs()
+                .text_color(rgb(AMBER))
+                .child(div().flex_none().child(message));
+            if show_detail {
+                alert = alert.child(
+                    div()
+                        .id("checkpoint-diagnostic")
+                        .flex_none()
+                        .debug_selector(|| "checkpoint-diagnostic".into())
+                        .child(diagnostic),
+                );
+            }
+            if error.is_stale_cursor() {
+                alert = alert.child(Self::compact_button(
+                    "checkpoint-error-refresh",
+                    tr(lang, "checkpoint.refresh"),
+                    false,
+                    AMBER,
+                    cx,
+                    |this, _window, cx| this.checkpoints_refresh_action(cx),
+                ));
+            }
+            card = card.child(alert);
+        }
+        self.modal_backdrop(cx, card.child(body), |this, cx| this.close_overlay(cx))
     }
 }
 

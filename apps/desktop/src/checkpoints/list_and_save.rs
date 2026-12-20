@@ -84,8 +84,44 @@ impl CheckpointsState {
         self.job_request.is_some_and(|(id, _)| id == request_id)
     }
 
-    pub(super) fn set_error(&mut self, error: CheckpointError) {
+    pub fn begin_user_query(&mut self) {
+        if self
+            .last_error
+            .as_ref()
+            .is_some_and(|error| error.operation.is_command())
+        {
+            self.clear_error();
+        }
+    }
+
+    pub fn set_error(&mut self, error: CheckpointError) {
+        // A late list, detail or poll reply must not replace the cause of
+        // a rejected command. A new user action clears the old error.
+        if !error.operation.is_command()
+            && self
+                .last_error
+                .as_ref()
+                .is_some_and(|prior| prior.operation.is_command())
+        {
+            return;
+        }
+        if error.operation.is_command() {
+            self.last_action = LastCheckpointAction::None;
+        }
+        if error.operation == CheckpointOperation::Save {
+            self.clear_committed_job();
+        }
         self.last_error = Some(error);
+    }
+
+    pub(super) fn clear_resolved_error(&mut self, operation: CheckpointOperation) {
+        if self.last_error.as_ref().is_some_and(|error| {
+            error.operation == operation
+                || (operation == CheckpointOperation::Refresh
+                    && error.operation == CheckpointOperation::LoadMore)
+        }) {
+            self.last_error = None;
+        }
     }
 
     pub(super) fn ensure_known_branch(
@@ -382,7 +418,7 @@ impl CheckpointsState {
                         self.inspected_checkpoint = None;
                     }
                 }
-                self.last_error = None;
+                self.clear_resolved_error(operation);
             }
             Err(error) => {
                 let mut typed = CheckpointError::from_sim(operation, &error);
@@ -472,7 +508,27 @@ impl CheckpointsState {
         Ok(command)
     }
 
+    fn clear_committed_job(&mut self) {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.status.state == JobStateV1::Committed)
+        {
+            self.job = None;
+        }
+    }
+
     pub fn mark_save_sent(&mut self, request_id: u128, metadata: SaveMetadata) {
+        // Never show a previous success as the result of a preflight refusal.
+        self.clear_committed_job();
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.status.state == JobStateV1::Failed)
+        {
+            self.job = None;
+        }
+        self.last_action = LastCheckpointAction::None;
         self.save_request = Some(request_id);
         self.job_metadata = Some(metadata.clone());
         self.pending_save = Some(metadata);

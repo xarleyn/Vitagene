@@ -18,7 +18,7 @@ use vitagene_protocol::{BranchId, CheckpointId, CheckpointReason, Digest};
 use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID, SimHost};
 
 use crate::checkpoints::{
-    CheckpointFocus, CheckpointOperation, CheckpointsState, LastCheckpointAction,
+    CheckpointError, CheckpointFocus, CheckpointOperation, CheckpointsState, LastCheckpointAction,
     MAX_JOB_POLL_ATTEMPTS, SaveMetadata, checkpoint_reason_label, job_state_label,
 };
 use crate::i18n::{Language, catalog_parity_report, tr};
@@ -498,6 +498,12 @@ fn quota_failed_save_job_is_surfaced_without_fake_checkpoint() {
     let error = state.last_error.as_ref().expect("failed job error");
     assert_eq!(error.operation, CheckpointOperation::Save);
     assert_eq!(error.code, Some(SimErrorCode::QuotaExceeded));
+    assert!(
+        error
+            .display(Language::Ru)
+            .contains("Хранилищу выделено 1 байт")
+    );
+    assert!(error.display(Language::En).contains("storage quota"));
     assert!(!error.display(Language::En).contains("⟦missing:"));
 }
 
@@ -596,6 +602,11 @@ fn unknown_checkpoint_and_stale_cursor_errors_are_typed() {
     let display = typed.display(Language::Ru);
     assert!(display.contains("StaleSnapshot"));
     assert!(!display.contains("⟦missing:"));
+    state.mark_list_request(13, refresh.branch_id, refresh.append);
+    assert_eq!(state.last_error.as_ref(), Some(&typed));
+    assert!(state.on_list_reply(13, Ok(list_checkpoints(&bridge, HOST_BRANCH_ID, 16, None))));
+    assert!(state.last_error.is_none());
+    assert_eq!(state.checkpoints.len(), 2);
 
     // Unknown checkpoint through the state GetCheckpoint handler.
     state.mark_detail_request(12, unknown);
@@ -616,6 +627,171 @@ fn error_from_code(code: SimErrorCode, detail: &str) -> SimErrorV1 {
         code,
         retryable: false,
         detail: detail.to_owned(),
+    }
+}
+
+fn snapshot_budget_error(operation: CheckpointOperation) -> SimErrorV1 {
+    error_from_code(
+        SimErrorCode::QuotaExceeded,
+        &format!("snapshot work budget exceeded for {operation:?}: estimated 11468805 > 10000000"),
+    )
+}
+
+#[test]
+fn checkpoint_limits_use_the_code_and_detail_and_keep_the_original_diagnostic() {
+    for operation in [
+        CheckpointOperation::Save,
+        CheckpointOperation::Restore,
+        CheckpointOperation::Fork,
+    ] {
+        let source = snapshot_budget_error(operation);
+        let error = CheckpointError::from_sim(operation, &source);
+        let ru = error.display(Language::Ru);
+        let en = error.display(Language::En);
+        assert!(ru.contains("11\u{202f}468\u{202f}805 единиц работы"));
+        assert!(ru.contains("10\u{202f}000\u{202f}000"));
+        assert!(en.contains("11,468,805 processing units"));
+        assert!(en.contains("10,000,000"));
+        for lang in Language::ALL {
+            let message = error.display(lang);
+            assert!(message.contains(&tr(lang, operation.label_key())));
+            assert!(!message.contains(&source.detail));
+        }
+        assert_eq!(
+            error.diagnostic(),
+            format!("QuotaExceeded · {}", source.detail)
+        );
+    }
+    for (code, detail, ru, en) in [
+        (
+            SimErrorCode::QuotaExceeded,
+            "host request rate limit exceeded: max 2048 requests per 60000 ms",
+            "2\u{202f}048 за 60\u{202f}000 мс",
+            "2,048 requests per 60,000 ms",
+        ),
+        (
+            SimErrorCode::QuotaExceeded,
+            "pending checkpoint job limit exceeded: max 32",
+            "Очередь сохранений заполнена",
+            "limit is 32 jobs",
+        ),
+        (
+            SimErrorCode::NoSpace,
+            "uncompressed FieldTile v2 requires 83886226 bytes, CAS limit is 67108864",
+            "Поля мира до сжатия",
+            "World fields take 83,886,226 bytes before compression",
+        ),
+        (
+            SimErrorCode::NoSpace,
+            "uncompressed EvolutionState v2 requires 67174410 bytes, CAS limit is 67108864",
+            "История родства организмов до сжатия",
+            "Organism ancestry takes 67,174,410 bytes before compression",
+        ),
+        (
+            SimErrorCode::PersistenceFailure,
+            "length limit exceeded for long_state.cell_instructions: 1048577 > 1048576",
+            "1\u{202f}048\u{202f}577 записей",
+            "Cell instruction history contains 1,048,577 records",
+        ),
+        (
+            SimErrorCode::PersistenceFailure,
+            "length limit exceeded for field_cells: 1048577 > 1048576",
+            "Сетка мира содержит 1\u{202f}048\u{202f}577 ячеек",
+            "The world grid has 1,048,577 cells",
+        ),
+    ] {
+        let error =
+            CheckpointError::from_sim(CheckpointOperation::Save, &error_from_code(code, detail));
+        assert!(error.diagnostic().contains(detail));
+        for (lang, expected) in [(Language::Ru, ru), (Language::En, en)] {
+            let message = error.display(lang);
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("{}") && !message.contains("⟦missing:"));
+            assert!(!message.contains(detail));
+        }
+    }
+    for (code, detail) in [
+        (SimErrorCode::NoSpace, "disk full"),
+        (
+            SimErrorCode::NoSpace,
+            "snapshot work budget exceeded for Save: estimated 20 > 10",
+        ),
+        (
+            SimErrorCode::QuotaExceeded,
+            "snapshot work budget exceeded for Save: estimated x > 10",
+        ),
+    ] {
+        let error =
+            CheckpointError::from_sim(CheckpointOperation::Save, &error_from_code(code, detail));
+        assert!(error.display(Language::Ru).contains(detail));
+    }
+    let unsafe_detail = error_from_code(SimErrorCode::NoSpace, "disk\nfull\u{202e}");
+    let error = CheckpointError::from_sim(CheckpointOperation::Save, &unsafe_detail);
+    assert_eq!(error.diagnostic(), "NoSpace · disk·full·");
+    assert!(error.display(Language::Ru).contains(&error.diagnostic()));
+}
+
+#[test]
+fn checkpoint_rejection_survives_a_frame_and_late_background_replies() {
+    let now = Instant::now();
+    let summary = sample_summary(1, 3, HOST_BRANCH_ID, "old");
+    let id = summary.checkpoint_id;
+    let metadata = SaveMetadata {
+        reason: CheckpointReason::Manual,
+        label: summary.label.clone(),
+        pin: true,
+    };
+    for operation in [
+        CheckpointOperation::Save,
+        CheckpointOperation::Restore,
+        CheckpointOperation::Fork,
+    ] {
+        let mut state = available_state(HOST_BRANCH_ID);
+        state.mark_save_sent(1, metadata.clone());
+        assert!(state.on_save_reply(1, Ok(job_status(1, JobStateV1::Committed, Some(id))), now));
+        assert!(matches!(
+            state.last_action,
+            LastCheckpointAction::Saved { .. }
+        ));
+        state.mark_list_request(2, HOST_BRANCH_ID, false);
+        state.mark_detail_request(3, id);
+        let error = snapshot_budget_error(operation);
+        let expected = CheckpointError::from_sim(operation, &error);
+        match operation {
+            CheckpointOperation::Save => {
+                state.mark_save_sent(4, metadata.clone());
+                assert!(state.on_save_reply(4, Err(error), now));
+                assert!(state.job.is_none());
+            }
+            CheckpointOperation::Restore => {
+                state.mark_restore_sent(4, id);
+                assert!(state.on_restore_reply(4, Err(error)));
+            }
+            CheckpointOperation::Fork => {
+                state.mark_fork_sent(4, id, "branch".to_owned());
+                assert!(state.on_fork_reply(4, Err(error)));
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(state.last_action, LastCheckpointAction::None);
+        state.observe_context(HOST_WORLD_ID, HOST_BRANCH_ID, 0, 4, 1);
+        assert!(state.on_list_reply(
+            2,
+            Ok(CheckpointListV1 {
+                branch_id: HOST_BRANCH_ID,
+                checkpoints: vec![summary.clone()],
+                next_cursor: None,
+            })
+        ));
+        assert!(state.on_checkpoint_reply(3, Ok(summary.clone())));
+        assert_eq!(state.last_error.as_ref(), Some(&expected));
+        state.mark_save_sent(5, metadata.clone());
+        assert!(state.on_save_reply(5, Ok(job_status(2, JobStateV1::Committed, Some(id))), now));
+        assert!(state.last_error.is_none());
+        assert!(matches!(
+            state.last_action,
+            LastCheckpointAction::Saved { .. }
+        ));
     }
 }
 
@@ -1053,6 +1229,84 @@ fn open_checkpoint_desktop(bridge: SimBridge) -> (TestApp, TestAppWindow<Vitagen
     });
     window.draw();
     (app, window)
+}
+
+#[test]
+fn checkpoint_alert_stays_above_the_scroll_area_and_keeps_focus_and_diagnostics() {
+    use gpui::private::serde_json::{self, Value};
+    use gpui::{TestAppContext, px, size};
+    let mut app = TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = VitageneDesktop::new_for_test(window, cx, SimBridge::spawn_demo(4));
+            view.poll_requested = false;
+            view
+        });
+        cx.simulate_accessibility_activation();
+        cx.simulate_resize(size(px(1024.), px(576.)));
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.open_checkpoints(cx);
+                runtime.ui.visual.set_scale_percent(150);
+                runtime.checkpoints.focus = CheckpointFocus::Branch;
+                cx.notify();
+            });
+        });
+        let quota = CheckpointError::from_sim(
+            CheckpointOperation::Save,
+            &snapshot_budget_error(CheckpointOperation::Save),
+        );
+        let stale = CheckpointError::from_sim(
+            CheckpointOperation::LoadMore,
+            &error_from_code(SimErrorCode::StaleSnapshot, "stale cursor"),
+        );
+        for (error, language, dev_mode) in [
+            (&quota, Language::Ru, false),
+            (&quota, Language::En, true),
+            (&stale, Language::Ru, false),
+        ] {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(language);
+                    runtime.ui.visual.dev_mode = dev_mode;
+                    runtime.checkpoints.last_error = Some(error.clone());
+                    cx.notify();
+                });
+            });
+            for _ in 0..2 {
+                cx.update(|window, app| {
+                    window.draw(app).clear(app);
+                });
+                cx.run_until_parked();
+            }
+            let json = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+            let tree: Value = serde_json::from_str(&json).unwrap();
+            let message = error.display(language);
+            let node = tree["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .find(|node| node["aria"]["role"] == "Alert" && node["aria"]["label"] == message)
+                .expect("checkpoint error exposed as an alert");
+            assert_eq!(node["aria"]["description"], error.diagnostic());
+            assert_eq!(
+                json.contains("checkpoint-error-refresh"),
+                error.is_stale_cursor()
+            );
+            assert_eq!(cx.debug_bounds("checkpoint-diagnostic").is_some(), dev_mode);
+            let card = cx.debug_bounds("checkpoints-overlay").unwrap();
+            let content = cx.debug_bounds("checkpoints-content").unwrap();
+            let alert = cx.debug_bounds("checkpoint-error").unwrap();
+            assert!(card.top() >= px(0.) && card.bottom() <= px(576.));
+            assert!(alert.top() > card.top() && alert.bottom() <= content.top());
+            assert!(content.size.height > px(90.) && content.bottom() <= card.bottom());
+            assert_eq!(
+                cx.update(|_, app| view.read(app).checkpoints.focus),
+                CheckpointFocus::Branch
+            );
+        }
+    }
+    app.update(|cx| cx.shutdown());
 }
 
 #[test]

@@ -244,11 +244,16 @@ impl DesktopRuntime {
                     checkpoint,
                 ));
             if let Some(error) = &job.status.error {
-                body = body.child(div().text_xs().text_color(rgb(AMBER)).child(format!(
-                    "⚠ {} · {}",
-                    error.code.name(),
-                    sanitize_display(&error.detail)
-                )));
+                let error =
+                    crate::checkpoints::CheckpointError::from_sim(CheckpointOperation::Save, error);
+                if self.checkpoints.last_error.as_ref() != Some(&error) {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(AMBER))
+                            .child(error.display(lang)),
+                    );
+                }
             }
             if job.exhausted && matches!(job.status.state, JobStateV1::Queued | JobStateV1::Writing)
             {

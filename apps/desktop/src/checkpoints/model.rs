@@ -29,6 +29,10 @@ pub enum CheckpointOperation {
 }
 
 impl CheckpointOperation {
+    pub(super) const fn is_command(self) -> bool {
+        matches!(self, Self::Save | Self::Restore | Self::Fork)
+    }
+
     pub const fn label_key(self) -> &'static str {
         match self {
             Self::Save => "checkpoint.op.save",
@@ -92,29 +96,133 @@ impl CheckpointError {
 
     pub fn is_stale_cursor(&self) -> bool {
         matches!(
+            self.operation,
+            CheckpointOperation::LoadMore | CheckpointOperation::Refresh
+        ) && matches!(
             self.code,
             Some(SimErrorCode::StaleSnapshot | SimErrorCode::StaleEpoch)
         )
     }
 
-    /// Localized, non-color status line (`glyph operation: CODE · detail`).
+    // Protocol v1 has no numeric error arguments. Match the code and exact
+    // host grammar together. Unknown or malformed details keep the fallback.
+    fn limit_message(&self, lang: Language) -> Option<String> {
+        let details = self.detail.as_str();
+        let (key, values, separator) = match self.code? {
+            SimErrorCode::QuotaExceeded => {
+                if let Some(limit) =
+                    details.strip_prefix("pending checkpoint job limit exceeded: max ")
+                {
+                    let limit = grouped_count(limit.parse().ok()?, lang);
+                    return Some(crate::i18n::tr_fmt(
+                        lang,
+                        "checkpoint.err.pending_jobs",
+                        &[&limit],
+                    ));
+                } else if let Some(values) =
+                    details.strip_prefix("storage quota exceeded (hard quota): required ")
+                {
+                    (
+                        "checkpoint.err.storage",
+                        values.strip_suffix(" bytes")?,
+                        " bytes, limit ",
+                    )
+                } else if let Some(values) =
+                    details.strip_prefix("host request rate limit exceeded: max ")
+                {
+                    (
+                        "checkpoint.err.request_rate",
+                        values.strip_suffix(" ms")?,
+                        " requests per ",
+                    )
+                } else {
+                    let values = details.strip_prefix("snapshot work budget exceeded for ")?;
+                    let (command, counts) = values.split_once(": estimated ")?;
+                    if !matches!(
+                        (self.operation, command),
+                        (CheckpointOperation::Save, "Save")
+                            | (CheckpointOperation::Restore, "Restore")
+                            | (CheckpointOperation::Fork, "Fork")
+                    ) {
+                        return None;
+                    }
+                    ("checkpoint.err.work_limit", counts, " > ")
+                }
+            }
+            SimErrorCode::NoSpace => {
+                let values = details.strip_prefix("uncompressed ")?;
+                let (kind, counts) = values.split_once(" v2 requires ")?;
+                let key = match kind {
+                    "FieldTile" => "checkpoint.err.field_bytes",
+                    "EvolutionState" => "checkpoint.err.ancestry_bytes",
+                    _ => return None,
+                };
+                (key, counts, " bytes, CAS limit is ")
+            }
+            SimErrorCode::PersistenceFailure => {
+                let values = details.strip_prefix("length limit exceeded for ")?;
+                let (field, counts) = values.split_once(": ")?;
+                let key = match field {
+                    "long_state.cell_instructions" => "checkpoint.err.instruction_history",
+                    "field_cells" => "checkpoint.err.field_area",
+                    _ => return None,
+                };
+                (key, counts, " > ")
+            }
+            _ => return None,
+        };
+        let (actual, limit) = values.split_once(separator)?;
+        let actual = grouped_count(actual.parse().ok()?, lang);
+        let limit = grouped_count(limit.parse().ok()?, lang);
+        Some(crate::i18n::tr_fmt(lang, key, &[&actual, &limit]))
+    }
+
+    /// The original host detail is still available in developer mode and
+    /// to assistive technology when the player sees a localized explanation.
+    pub fn diagnostic(&self) -> String {
+        let code = self.code.map(|code| code.name()).unwrap_or("ERROR");
+        if self.detail.is_empty() {
+            code.to_owned()
+        } else {
+            format!("{code} · {}", sanitize_display(&self.detail))
+        }
+    }
+
+    /// Localized status line with an explicit operation and a non-color cue.
     pub fn display(&self, lang: Language) -> String {
         let operation = sanitize_display(&tr(lang, self.operation.label_key()));
         let body = if let Some(key) = self.message_key {
-            sanitize_display(&tr(lang, key))
+            let code = self.code.map(|code| code.name()).unwrap_or("ERROR");
+            format!("{code} · {}", sanitize_display(&tr(lang, key)))
         } else {
-            sanitize_display(&self.detail)
+            self.limit_message(lang)
+                .unwrap_or_else(|| self.diagnostic())
         };
-        let code = self.code.map(|code| code.name()).unwrap_or("ERROR");
         if self.is_stale_cursor() {
             format!(
-                "⚠ {operation}: {code} · {body} · {}",
+                "⚠ {operation} · {body} · {}",
                 sanitize_display(&tr(lang, "checkpoint.err.refresh_needed"))
             )
         } else {
-            format!("⚠ {operation}: {code} · {body}")
+            format!("⚠ {operation} · {body}")
         }
     }
+}
+
+fn grouped_count(value: u64, lang: Language) -> String {
+    let digits = value.to_string();
+    let separator = match lang {
+        Language::Ru => '\u{202f}',
+        Language::En => ',',
+    };
+    let mut formatted = String::new();
+    for (index, digit) in digits.char_indices() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            formatted.push(separator);
+        }
+        formatted.push(digit);
+    }
+    formatted
 }
 
 /// Save form draft (UI-local; never persisted in the world).

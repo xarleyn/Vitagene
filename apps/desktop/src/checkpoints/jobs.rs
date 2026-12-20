@@ -65,7 +65,7 @@ impl CheckpointsState {
                     reason: metadata.reason,
                     pin: metadata.pin,
                 };
-                self.last_error = None;
+                self.clear_resolved_error(CheckpointOperation::GetJob);
                 self.refresh_needed = true;
             }
             JobStateV1::Failed => {
@@ -111,7 +111,7 @@ impl CheckpointsState {
                         "checkpoint.err.job_timeout",
                     ));
                 } else if from_poll {
-                    self.last_error = None;
+                    self.clear_resolved_error(CheckpointOperation::GetJob);
                 }
             }
         }

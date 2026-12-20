@@ -321,6 +321,38 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ("checkpoint.op.get_job", "GET JOB"),
     ("checkpoint.op.get_checkpoint", "GET CHECKPOINT"),
     ("checkpoint.err.refresh_needed", "refresh required"),
+    (
+        "checkpoint.err.work_limit",
+        "This snapshot needs {} processing units. The current limit is {}.",
+    ),
+    (
+        "checkpoint.err.request_rate",
+        "Too many requests. The limit is {} requests per {} ms. Try again later.",
+    ),
+    (
+        "checkpoint.err.pending_jobs",
+        "The save queue is full. The limit is {} jobs. Wait for a save to finish.",
+    ),
+    (
+        "checkpoint.err.storage",
+        "The repository would need {} bytes, exceeding its storage quota of {} bytes.",
+    ),
+    (
+        "checkpoint.err.field_bytes",
+        "World fields take {} bytes before compression. The limit per object is {} bytes. Freeing disk space will not help.",
+    ),
+    (
+        "checkpoint.err.ancestry_bytes",
+        "Organism ancestry takes {} bytes before compression. The limit per object is {} bytes. Freeing disk space will not help.",
+    ),
+    (
+        "checkpoint.err.instruction_history",
+        "Cell instruction history contains {} records. This save format can hold up to {}.",
+    ),
+    (
+        "checkpoint.err.field_area",
+        "The world grid has {} cells. This save format can hold up to {}.",
+    ),
     ("checkpoint.err.label_too_long", "label exceeds 256 bytes"),
     ("checkpoint.err.invalid_label", "label is invalid"),
     (

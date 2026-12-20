@@ -326,7 +326,7 @@ impl CheckpointsState {
                     *existing = summary.clone();
                 }
                 self.inspected_checkpoint = Some(summary);
-                self.last_error = None;
+                self.clear_resolved_error(CheckpointOperation::GetCheckpoint);
             }
             Err(error) => {
                 self.set_error(CheckpointError::from_sim(

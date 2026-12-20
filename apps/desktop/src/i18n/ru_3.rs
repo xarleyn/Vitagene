@@ -342,12 +342,44 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ("checkpoint.inspected_title", "ПРОВЕРЕННЫЙ CHECKPOINT"),
     ("checkpoint.op.save", "СОХРАНЕНИЕ"),
     ("checkpoint.op.restore", "ВОССТАНОВЛЕНИЕ"),
-    ("checkpoint.op.fork", "ФОРК"),
+    ("checkpoint.op.fork", "СОЗДАНИЕ ВЕТКИ"),
     ("checkpoint.op.refresh", "ОБНОВЛЕНИЕ"),
     ("checkpoint.op.load_more", "ЗАГРУЗКА ЕЩЁ"),
     ("checkpoint.op.get_job", "GET JOB"),
     ("checkpoint.op.get_checkpoint", "GET CHECKPOINT"),
     ("checkpoint.err.refresh_needed", "требуется обновление"),
+    (
+        "checkpoint.err.work_limit",
+        "Для обработки снимка нужно {} единиц работы. Доступно {}.",
+    ),
+    (
+        "checkpoint.err.request_rate",
+        "Слишком много запросов. Разрешено до {} за {} мс. Повтори позже.",
+    ),
+    (
+        "checkpoint.err.pending_jobs",
+        "Очередь сохранений заполнена. Лимит заданий — {}. Дождись завершения записи.",
+    ),
+    (
+        "checkpoint.err.storage",
+        "С учётом нового снимка потребуется {} байт. Хранилищу выделено {} байт.",
+    ),
+    (
+        "checkpoint.err.field_bytes",
+        "Поля мира до сжатия занимают {} байт при лимите {} байт на один объект. Освобождение места на диске не поможет.",
+    ),
+    (
+        "checkpoint.err.ancestry_bytes",
+        "История родства организмов до сжатия занимает {} байт при лимите {} байт на один объект. Освобождение места на диске не поможет.",
+    ),
+    (
+        "checkpoint.err.instruction_history",
+        "В истории выполнения программ клеток {} записей при лимите {}. Этот формат уже не вмещает всю историю.",
+    ),
+    (
+        "checkpoint.err.field_area",
+        "Сетка мира содержит {} ячеек при лимите {} для этого формата сохранений.",
+    ),
     ("checkpoint.err.label_too_long", "метка длиннее 256 байт"),
     ("checkpoint.err.invalid_label", "некорректная метка"),
     (

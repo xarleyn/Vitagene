@@ -94,12 +94,14 @@ impl DesktopRuntime {
 
     pub(crate) fn checkpoints_refresh_action(&mut self, cx: &mut Context<Self>) {
         self.checkpoints_sync_context();
+        self.checkpoints.begin_user_query();
         self.checkpoints_request_refresh(false);
         cx.notify();
     }
 
     pub(crate) fn checkpoints_load_more_action(&mut self, cx: &mut Context<Self>) {
         self.checkpoints_sync_context();
+        self.checkpoints.begin_user_query();
         self.checkpoints_request_refresh(true);
         cx.notify();
     }
@@ -120,7 +122,7 @@ impl DesktopRuntime {
         let command = match self.checkpoints.build_save_command() {
             Ok(command) => command,
             Err(error) => {
-                self.checkpoints.last_error = Some(error);
+                self.checkpoints.set_error(error);
                 cx.notify();
                 return;
             }
@@ -146,7 +148,7 @@ impl DesktopRuntime {
         let command = match self.checkpoints.build_restore_command(state) {
             Ok(command) => command,
             Err(error) => {
-                self.checkpoints.last_error = Some(error);
+                self.checkpoints.set_error(error);
                 cx.notify();
                 return;
             }
@@ -168,7 +170,7 @@ impl DesktopRuntime {
         let command = match self.checkpoints.build_fork_command(state) {
             Ok(command) => command,
             Err(error) => {
-                self.checkpoints.last_error = Some(error);
+                self.checkpoints.set_error(error);
                 cx.notify();
                 return;
             }
@@ -189,6 +191,7 @@ impl DesktopRuntime {
 
     pub(crate) fn checkpoints_inspect_action(&mut self, cx: &mut Context<Self>) {
         self.checkpoints_sync_context();
+        self.checkpoints.begin_user_query();
         let checkpoint_id = match self.checkpoints.begin_inspect_selected() {
             Ok(id) => id,
             Err(error) => {
