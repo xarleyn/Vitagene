@@ -190,8 +190,8 @@ impl ContactGrid {
                 return;
             }
             // Two i32::MIN components reach 2^63, one past i64::MAX.
-            let distance_sq = u64::from(dx.unsigned_abs()).pow(2)
-                + u64::from(dy.unsigned_abs()).pow(2);
+            let distance_sq =
+                u64::from(dx.unsigned_abs()).pow(2) + u64::from(dy.unsigned_abs()).pow(2);
             if distance_sq < u64::from(limit).pow(2) {
                 out.push(Contact {
                     index: j,

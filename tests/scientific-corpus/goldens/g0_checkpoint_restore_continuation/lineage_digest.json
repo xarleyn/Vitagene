@@ -10,7 +10,7 @@
     {
       "role": "founder",
       "path": "genomes/reference/g0_phototroph.asm",
-      "source_blake3": "550e818706e38828dd111f5d141450e637f6d9da15c034e11a8f3199f7deb679",
+      "source_blake3": "2c1975e62ad3070eaf963d1b9fac1322770a6ee0580cb108f25fb87b41920739",
       "canonical_blake3": "d23bc9e28aa05f714bed59a06da8c8d95182e4d01f2f5ee14475cf9fb4e01099",
       "instructions": 7,
       "genes": 3
@@ -28,7 +28,7 @@
     "replication_starts": 8,
     "division_attempts": 8
   },
-  "lineage_digest": "3fb851dc368bd67edbf1266a916fb072beff06cc74e0691f4cf323b87a30b1db",
+  "lineage_digest": "3355fa0b3db58e1462983237013d3536a49f9f76a5ec5b1e2211d90828777289",
   "milestone_count": 6,
   "milestone_ticks": [
     20,

@@ -30,7 +30,7 @@
     {
       "kind": "genome",
       "path": "genomes/reference/g0_phototroph.asm",
-      "blake3": "550e818706e38828dd111f5d141450e637f6d9da15c034e11a8f3199f7deb679"
+      "blake3": "2c1975e62ad3070eaf963d1b9fac1322770a6ee0580cb108f25fb87b41920739"
     },
     {
       "kind": "genome",
@@ -101,7 +101,7 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "565a37e1c96dba28c652261fb2f50c1401af5e9f7dc5389ba999495abdaf05f2",
+          "blake3": "4b10543bbeafaa501e613c08e4562f4a00b5826a2dced23be62a2398f665fc2c",
           "size_bytes": 1221
         },
         {
@@ -116,7 +116,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "bdfa59628bd8b07f44cc9a44dc52097eab6ca01c31b416ba03ee84445c01b61c",
+          "blake3": "99feb23521a8f6dc68388c427a0722e66aef2fcd953cf97490e561f7c2da18b6",
           "size_bytes": 5373
         },
         {
@@ -147,7 +147,7 @@
         },
         {
           "path": "lineage_digest.json",
-          "blake3": "619b1f8b0ab00c757b80fc8aecdfe092af057e286e59943615af7f62a87fdaf5",
+          "blake3": "a9c1d79eceb7c88eb60aec2fbc94be76c1383e6b02941f456207dcb561df3549",
           "size_bytes": 1218
         },
         {
@@ -162,7 +162,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "743ba629a045060008493f322a94655ec3cedf66845850ee8ba35eb15d7a8ee9",
+          "blake3": "25e76093b0c821c92e3348c39ab3b50c7cdb5e2144d7680b81ae0cc4d57dde0a",
           "size_bytes": 5604
         },
         {
@@ -184,7 +184,7 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "ac3a605287d7782b7615201e0f35b4d595c897233d74e175f6a33472bc885072",
+          "blake3": "f009e36d54c98b5c0bac849989f3446fabec3b313c0f5bc68a0780d24ba2c205",
           "size_bytes": 1203
         },
         {
@@ -199,7 +199,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "743ba629a045060008493f322a94655ec3cedf66845850ee8ba35eb15d7a8ee9",
+          "blake3": "25e76093b0c821c92e3348c39ab3b50c7cdb5e2144d7680b81ae0cc4d57dde0a",
           "size_bytes": 5604
         },
         {
@@ -350,7 +350,7 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "a8b3148bf7868434110c88ae64cc4d43b292d7d767e0495784e8dbbc0a34242f",
+          "blake3": "ce5cbf5bcbfba67e1c34313e23d597e65466fc87a38d8b499e488996fe44c999",
           "size_bytes": 1179
         },
         {
@@ -365,7 +365,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "14fda0e2e1cd51b1d129bf9e34de4c14fd76da56a5fe5c2d89e71d2a6e87c5ea",
+          "blake3": "42b3d988343309ee4a9c284c7ca530066373613a0801e19ecaf5d1ac8d20eef1",
           "size_bytes": 6154
         },
         {
@@ -387,7 +387,7 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "7ffc4d72f2f7844a2a599daa170c4a7ee72f4ccfb7d563d65f8758bc99a97628",
+          "blake3": "509e0e12f343470fdb550ee84a5a2601dcbb1f2fa74e99eff25d6ce7c92ded20",
           "size_bytes": 1229
         },
         {
@@ -402,7 +402,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "9353c5f7857ab63fd5fbad80a3dfc9a3839d4c38b1cd7edaf8881c6f994a8e97",
+          "blake3": "df505bfa7553355d613096de129ce27c8ad7bec411d0fbeceacc957aabcb8174",
           "size_bytes": 5920
         },
         {
@@ -424,7 +424,7 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "d366ad0a82809c570e28576bd258507820173580f72b4fc1179aea854f13593d",
+          "blake3": "f9d8f83bbf0cd98793116a921f4600cf2de8156ec1a0cf2c6b1c6e1ea2714acd",
           "size_bytes": 1439
         },
         {
@@ -439,7 +439,7 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "ba36387355dd986681b405c13f82612225b131111185d163d362f5b9f23f9d62",
+          "blake3": "62c9ff6796c6adab4d2f5e37558c03d3ec677fc8427ba12b44c6adb5f2a41859",
           "size_bytes": 5988
         },
         {

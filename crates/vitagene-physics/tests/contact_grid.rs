@@ -148,8 +148,14 @@ fn soft_contact_scales_the_full_depth_before_saturating_the_force() {
         };
         let mut bodies = initial;
         bodies[0].radius = Fx::from_raw(radius.raw() - 1);
-        let report = step_physics(&world, &mut bodies, &mut BondStore::new(), &settings, Tick(1))
-            .unwrap();
+        let report = step_physics(
+            &world,
+            &mut bodies,
+            &mut BondStore::new(),
+            &settings,
+            Tick(1),
+        )
+        .unwrap();
         assert_eq!(report.contact_pairs, 1);
         // V1 clips 44_000 to just under 32_768 before subtracting 10_000.
         let force = Fx::from_int(if version == 1 { 11_384 } else { 17_000 });
