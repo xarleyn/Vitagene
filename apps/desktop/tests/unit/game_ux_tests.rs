@@ -1566,3 +1566,57 @@ fn desktop_session_wizard_intent_and_onboarding_persist_without_bridge_commands(
     window.draw();
     close_ux_desktop(&mut app, window);
 }
+
+#[test]
+fn rail_actions_are_glyph_icons_with_full_names_and_no_dead_wls_buttons() {
+    let expected = [
+        ("rail-genome-lab", "rail.genome_lab", Overlay::GenomeLab),
+        ("rail-checkpoints", "rail.checkpoints", Overlay::Checkpoints),
+        ("rail-timeline", "rail.timeline", Overlay::Timeline),
+        (
+            "rail-world-browser",
+            "rail.world_browser",
+            Overlay::WorldBrowser,
+        ),
+        (
+            "rail-interventions",
+            "rail.interventions",
+            Overlay::Interventions,
+        ),
+        ("rail-ai-activity", "rail.ai_activity", Overlay::AiActivity),
+    ];
+    assert_eq!(RailAction::ALL.len(), expected.len());
+    let mut seen_overlays = std::collections::BTreeSet::new();
+    for (action, (id, label_key, overlay)) in RailAction::ALL.into_iter().zip(expected) {
+        assert_eq!(action.id(), id);
+        assert_eq!(action.label_key(), label_key);
+        assert_eq!(action.overlay(), overlay);
+        assert!(
+            seen_overlays.insert(format!("{overlay:?}")),
+            "duplicate rail overlay target for {id}"
+        );
+        let glyph = action.glyph();
+        assert_eq!(glyph.chars().count(), 1, "compact icon glyph for {id}");
+        assert!(!glyph.chars().any(char::is_whitespace));
+        assert!(!["W", "L", "S"].contains(&glyph));
+        let en = tr(Language::En, label_key);
+        let ru = tr(Language::Ru, label_key);
+        assert!(!en.contains("⟦missing:") && !ru.contains("⟦missing:"));
+        assert_ne!(en, ru);
+        assert_ne!(en, glyph);
+        assert_ne!(ru, glyph);
+        assert!(!["W", "L", "S"].contains(&en.as_str()));
+        assert!(!["W", "L", "S"].contains(&ru.as_str()));
+        assert!(en.chars().count() > glyph.chars().count());
+        assert!(ru.chars().count() > glyph.chars().count());
+    }
+    // No leftover decorative W/L/S placeholders in the rail action catalog.
+    for legacy in ["W", "L", "S"] {
+        assert!(
+            RailAction::ALL
+                .iter()
+                .all(|action| action.glyph() != legacy),
+            "legacy decorative rail button {legacy} must be removed"
+        );
+    }
+}

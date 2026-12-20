@@ -153,6 +153,14 @@ live-регион объявляет состояние и события без
     не влияет на мир), полный список хоткеев остаётся в GUIDE/Help и
     `aria_description` вьюпорта, а в Command Palette есть пункт
     `Controls / Управление`.
+16. **Левый рельс — иконки и тултипы справа (VIT-194).** Кнопки rail —
+    фиксированные квадратные иконочные кнопки с компактным глифом (kit `Glyph`)
+    без текстовой подписи внутри; полное локализованное имя живёт в
+    `aria_label` и tooltip. Hover/focus tooltip рисуется справа от панели во
+    временном `anchored`-слое в пределах окна (1024×576 при масштабе UI
+    100–150%), не обрезается у левого края и не меняет раскладку вьюпорта;
+    `aria_toggled` отражает активную панель, hit-area ≥24 px, focus-ring 2 px
+    cyan. Декоративных кнопок-заглушек (`W`/`L`/`S`) без действия в rail нет.
 
 ## 6.5. Состояния, команды и синхронизация
 
@@ -603,6 +611,16 @@ protocol readiness) и фактических возможностей исто�
   и шортката — `flex_none` и не перекрывается; detail показывается только у
   активной строки и не дублирует label («Play · Play» запрещён); модалка
   адаптивна и на 1024×576 имеет ширину около 620 логических px.
+- **Левый рельс (VIT-194):** `RailAction::ALL` — шесть реальных переходов
+  (`rail-genome-lab`, `rail-checkpoints`, `rail-timeline`,
+  `rail-world-browser`, `rail-interventions`, `rail-ai-activity`) в прежнем
+  порядке. Внутри кнопки — только односимвольный глиф `Glyph`; полное
+  локализованное имя (EN/RU `rail.*`) задаёт `aria_label`, hover/focus tooltip
+  и `Role::Tooltip`. Tooltip позиционируется справа от rail через локальный
+  `anchored` слой с `snap_to_window` margin и не влияет на bounds rail/viewport.
+  `aria_toggled` показывает открытый overlay; прежние декоративные `W`/`L`/`S`
+  удалены. Headless-тесты проверяют 1024×576 и масштаб 100/125/150%:
+  hit-area ≥24 px, фокус/hover tooltip справа и в пределах окна, EN/RU имена.
 - **Game View / Dev Mode (VIT-192):** `dev_mode=false` по умолчанию; `F3`,
   Settings-переключатель `Dev mode` (доступное имя «Dev mode»/«Режим
   разработчика») и команда палитры `Toggle Dev Mode` меняют только
@@ -684,7 +702,8 @@ jump-to-cell и follow-selection (см. 6.7), а также:
   семантика `Unavailable`/Intervention/Replay, таблица ISA v1 из всех 45
   `OPCODE_DESCRIPTORS` с переходом в Genome Viewer и клавиатурной навигацией.
 - **Tooltips** (hover/focus, не только цветом) для кнопок, палитры и строк
-  opcode; полное EN/RU покрытие видимых строк (включая подписи render-режимов
+  opcode; rail-кнопки используют компактные глифы с полным именем в tooltip
+  справа от rail (VIT-194); полное EN/RU покрытие видимых строк (включая подписи render-режимов
   через desktop-маппинг), ISA мнемоники/ID/единицы не переводятся. Подключены live
 checkpoint Save/Restore/Fork с реальным каталогом (VIT-53/80, overlay
 Checkpoints/Timeline), v2-интервенции с policy/capability/approval/

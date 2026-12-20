@@ -147,6 +147,7 @@ impl DesktopRuntime {
             viewport_controls_open: false,
             viewport_controls_dismissed_pointer: false,
             viewport_controls_guide_focus: None,
+            rail_tooltip_hovered: None,
             restore_detached_on_first_render: ui_detached,
             detached: DetachedPanels::default(),
             main_window: None,

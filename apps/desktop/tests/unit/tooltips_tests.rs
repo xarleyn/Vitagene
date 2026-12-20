@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::RailAction;
 use crate::command_palette::{PaletteAvailability, PaletteContext, build_palette_entries};
 use crate::ui_session::PanelLayout;
 use vitagene_protocol::sim::SimState;
@@ -87,4 +88,42 @@ fn tooltips_are_localized_non_color_and_trigger_on_hover_or_focus() {
         assert!(!focused_opcode_detail(Language::En, index).is_empty());
     }
     assert!(!focused_opcode_detail(Language::En, 999).contains("⟦missing:"));
+}
+
+#[test]
+fn rail_tooltips_use_full_localized_names_and_compact_distinct_glyphs() {
+    let mut glyphs = std::collections::BTreeSet::new();
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for action in RailAction::ALL {
+        let id = action.id();
+        let glyph = action.glyph();
+        assert!(seen_ids.insert(id), "duplicate rail id {id}");
+        assert!(
+            glyph.chars().count() <= 2,
+            "rail glyph for {id} must be compact, got {glyph:?}"
+        );
+        assert!(
+            glyphs.insert(glyph),
+            "rail glyph for {id} collides with another action: {glyph:?}"
+        );
+        assert!(
+            !["W", "L", "S"].contains(&glyph),
+            "legacy placeholder glyph {glyph:?} must not remain"
+        );
+        let en = tr(Language::En, action.label_key());
+        let ru = tr(Language::Ru, action.label_key());
+        assert!(!en.is_empty() && !ru.is_empty(), "{id} label");
+        assert!(!en.contains("⟦missing:"), "{id} EN label");
+        assert!(!ru.contains("⟦missing:"), "{id} RU label");
+        assert!(!ru.contains("⟦EN fallback:"), "{id} RU label");
+        assert_ne!(en, ru, "rail tooltip for {id} must be localized");
+        assert_ne!(en, glyph, "{id} tooltip is full name, not glyph");
+        assert_ne!(ru, glyph, "{id} tooltip is full name, not glyph");
+        assert!(
+            !["W", "L", "S"].contains(&en.as_str()) && !["W", "L", "S"].contains(&ru.as_str()),
+            "rail tooltip for {id} must not be a placeholder letter"
+        );
+    }
+    assert_eq!(seen_ids.len(), 6, "remaining rail actions");
+    assert_eq!(glyphs.len(), 6, "unique rail glyphs");
 }

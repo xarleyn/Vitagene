@@ -18,6 +18,9 @@ impl Render for DesktopRuntime {
         if self.ui.overlay != Overlay::None && self.viewport_controls_open {
             self.viewport_controls_open = false;
         }
+        if self.ui.overlay != Overlay::None {
+            self.rail_tooltip_hovered = None;
+        }
         self.viewport_controls_dismissed_pointer = false;
         let reduced_motion = self.ui.visual.reduced_motion;
         self.shared
@@ -72,7 +75,7 @@ impl Render for DesktopRuntime {
             .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .child(self.left_rail(cx))
+            .child(self.left_rail(window, cx))
             .child(self.center_column(&hud, effective, cx));
         if show_inspector {
             workspace = workspace

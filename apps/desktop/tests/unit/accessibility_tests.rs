@@ -178,6 +178,27 @@ fn hover_tree_dump(tree: &Value) -> String {
     serde_json::to_string_pretty(tree).unwrap_or_default()
 }
 
+fn collect_role_nodes<'a>(tree: &'a Value, node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
+    if node_role(node) == role {
+        out.push(node);
+    }
+    if let Some(children) = node["children"].as_array() {
+        for child in children {
+            if let Some(id) = child.as_str()
+                && let Some(child_node) = nodes(tree).get(id)
+            {
+                collect_role_nodes(tree, child_node, role, out);
+            }
+        }
+    }
+}
+
+fn find_tooltip_node<'a>(tree: &'a Value, label: &str) -> Option<&'a Value> {
+    nodes(tree)
+        .values()
+        .find(|node| node_role(node) == "Tooltip" && node_label(node) == label)
+}
+
 #[test]
 fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
     with_a11y_desktop(|view, cx| {
@@ -1355,4 +1376,239 @@ fn accessibility_cvd_contrast_and_non_color_invariants() {
     assert!(ACCESSIBILITY_SPIKE.platform_tree.contains("AccessKit"));
     assert!(tr(Language::En, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
     assert!(tr(Language::Ru, ACCESSIBILITY_SPIKE.note_key).contains("AccessKit"));
+}
+
+#[test]
+fn accessibility_left_rail_glyph_buttons_full_names_toggled_and_hit_areas_across_scales() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        for scale in [100u16, 125, 150] {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(Language::En);
+                    runtime.ui.close_overlay();
+                    runtime.ui.visual.set_scale_percent(scale);
+                    runtime.ui.visual.dev_mode = false;
+                    cx.notify();
+                });
+            });
+            let tree = draw_tree(&view, cx);
+            let rail = find_by_element_id(&tree, "left-rail").expect("left rail navigation region");
+            let mut rail_buttons = Vec::new();
+            collect_role_nodes(&tree, rail, "Button", &mut rail_buttons);
+            assert_eq!(
+                rail_buttons.len(),
+                RailAction::ALL.len(),
+                "left rail contains only real action buttons (no W/L/S stubs) at {scale}%: {:?}",
+                rail_buttons
+                    .iter()
+                    .map(|node| node_label(node))
+                    .collect::<Vec<_>>()
+            );
+            let expected_labels: BTreeSet<String> = RailAction::ALL
+                .iter()
+                .map(|action| tr(Language::En, action.label_key()))
+                .collect();
+            let actual_labels: BTreeSet<String> = rail_buttons
+                .iter()
+                .map(|node| node_label(node).to_string())
+                .collect();
+            assert_eq!(actual_labels, expected_labels);
+            let rail_bounds = cx.debug_bounds("left-rail").expect("left rail bounds");
+            for action in RailAction::ALL {
+                let id = action.id();
+                let node = find_by_element_id(&tree, id)
+                    .unwrap_or_else(|| panic!("missing rail control {id} at {scale}%"));
+                assert_eq!(node_role(node), "Button");
+                let label = tr(Language::En, action.label_key());
+                assert_eq!(node_label(node), label.as_str());
+                assert!(
+                    !["W", "L", "S"].contains(&node_label(node)),
+                    "legacy placeholder label on {id}"
+                );
+                assert_ne!(action.glyph(), label.as_str());
+                assert!(
+                    action.glyph().chars().count() <= 2,
+                    "rail glyph for {id} must stay compact: {:?}",
+                    action.glyph()
+                );
+                assert_eq!(node["aria"]["toggled"].as_str(), Some("False"));
+                let actions = node_actions(node);
+                assert!(actions.contains(&"Click"), "{id} supports Click");
+                assert!(actions.contains(&"Focus"), "{id} supports Focus");
+                let bounds = cx
+                    .debug_bounds(id)
+                    .unwrap_or_else(|| panic!("missing bounds for {id} at {scale}%"));
+                assert!(
+                    bounds.size.width >= px(24.0) && bounds.size.height >= px(24.0),
+                    "{id} hit area below 24 px at {scale}%: {bounds:?}"
+                );
+                assert!(
+                    bounds.origin.x >= rail_bounds.origin.x - px(0.5)
+                        && bounds.origin.x + bounds.size.width
+                            <= rail_bounds.origin.x + rail_bounds.size.width + px(0.5),
+                    "{id} stays inside the rail at {scale}%: button={bounds:?} rail={rail_bounds:?}"
+                );
+            }
+        }
+
+        // Active overlay state is exposed through aria_toggled on the matching
+        // rail action, while other rail actions stay false.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.visual.set_scale_percent(100);
+                runtime.ui.open_overlay(Overlay::Timeline);
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        for action in RailAction::ALL {
+            let node = find_by_element_id(&tree, action.id()).expect("rail action");
+            let expected = if action == RailAction::Timeline {
+                "True"
+            } else {
+                "False"
+            };
+            assert_eq!(node["aria"]["toggled"].as_str(), Some(expected));
+        }
+
+        // RU labels are full localized names, never raw single letters/glyphs.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.set_language(Language::Ru);
+                runtime.ui.close_overlay();
+                cx.notify();
+            });
+        });
+        let tree = draw_tree(&view, cx);
+        for action in RailAction::ALL {
+            let node = find_by_element_id(&tree, action.id()).expect("ru rail action");
+            let label = tr(Language::Ru, action.label_key());
+            assert_eq!(node_label(node), label.as_str());
+            assert!(!label.contains("⟦missing:"));
+            assert_ne!(label, tr(Language::En, action.label_key()));
+            assert_ne!(action.glyph(), label.as_str());
+        }
+    });
+}
+
+#[test]
+fn accessibility_left_rail_right_tooltip_visible_on_hover_and_focus_within_window() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        let tree = draw_tree(&view, cx);
+        assert!(
+            find_tooltip_node(&tree, &tr(Language::En, "rail.genome_lab")).is_none(),
+            "rail tooltip is hidden until hover/focus"
+        );
+
+        for scale in [100u16, 125, 150] {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(Language::En);
+                    runtime.ui.close_overlay();
+                    runtime.ui.visual.set_scale_percent(scale);
+                    cx.notify();
+                });
+            });
+            let _ = draw_tree(&view, cx);
+            let button_bounds = cx
+                .debug_bounds("rail-genome-lab")
+                .unwrap_or_else(|| panic!("missing Genome Lab bounds at {scale}%"));
+            cx.simulate_mouse_move(button_bounds.center(), None, Modifiers::none());
+            let _ = draw_tree(&view, cx);
+            let tree = draw_tree(&view, cx);
+            let label = tr(Language::En, "rail.genome_lab");
+            let tooltip = find_tooltip_node(&tree, &label).unwrap_or_else(|| {
+                panic!(
+                    "Genome Lab right-side tooltip missing on hover at {scale}%: {}",
+                    hover_tree_dump(&tree)
+                )
+            });
+            assert_eq!(node_role(tooltip), "Tooltip");
+            assert_eq!(node_label(tooltip), label.as_str());
+
+            let rail_bounds = cx.debug_bounds("left-rail").expect("left rail bounds");
+            let tip_bounds = cx
+                .debug_bounds("rail-tooltip")
+                .unwrap_or_else(|| panic!("missing rail tooltip bounds at {scale}%"));
+            let viewport = cx.update(|window, _| window.viewport_size());
+            assert!(
+                tip_bounds.origin.x >= rail_bounds.origin.x + rail_bounds.size.width,
+                "tooltip must sit to the right of the rail at {scale}%: tip={tip_bounds:?} rail={rail_bounds:?}"
+            );
+            assert!(
+                tip_bounds.origin.x + tip_bounds.size.width <= viewport.width,
+                "tooltip clipped at right edge at {scale}%: tip={tip_bounds:?} viewport={viewport:?}"
+            );
+            assert!(
+                tip_bounds.origin.y >= px(0.0)
+                    && tip_bounds.origin.y + tip_bounds.size.height <= viewport.height,
+                "tooltip clipped vertically at {scale}%: tip={tip_bounds:?} viewport={viewport:?}"
+            );
+            assert!(
+                tip_bounds.size.width > px(20.0) && tip_bounds.size.height > px(10.0),
+                "tooltip collapsed at {scale}%: {tip_bounds:?}"
+            );
+            assert!(
+                tip_bounds.origin.y <= button_bounds.center().y
+                    && tip_bounds.origin.y + tip_bounds.size.height >= button_bounds.center().y,
+                "tooltip should align with the active rail button at {scale}%: tip={tip_bounds:?} button={button_bounds:?}"
+            );
+
+            // The floating tooltip layer must not shift the rail or viewport layout.
+            let button_after = cx
+                .debug_bounds("rail-genome-lab")
+                .expect("Genome Lab bounds with tooltip visible");
+            assert_eq!(button_after, button_bounds);
+        }
+
+        // Moving the pointer away hides the tooltip.
+        let viewport = cx.update(|window, _| window.viewport_size());
+        cx.simulate_mouse_move(viewport.center(), None, Modifiers::none());
+        let _ = draw_tree(&view, cx);
+        let tree = draw_tree(&view, cx);
+        assert!(
+            nodes(&tree)
+                .values()
+                .all(|node| node_role(node) != "Tooltip"),
+            "rail tooltip hides after hover ends"
+        );
+
+        // Keyboard focus also reveals the right-side tooltip (hover/focus a11y).
+        let _ = tab_to(&view, cx, "rail-genome-lab");
+        let _ = draw_tree(&view, cx);
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_element_id(&tree).as_deref(),
+            Some("rail-genome-lab")
+        );
+        let label = tr(Language::En, "rail.genome_lab");
+        let tooltip = find_tooltip_node(&tree, &label)
+            .unwrap_or_else(|| panic!("focused rail tooltip missing: {}", hover_tree_dump(&tree)));
+        assert_eq!(node_role(tooltip), "Tooltip");
+        let rail_bounds = cx.debug_bounds("left-rail").expect("left rail bounds");
+        let tip_bounds = cx
+            .debug_bounds("rail-tooltip")
+            .expect("focused tooltip bounds");
+        assert!(tip_bounds.origin.x >= rail_bounds.origin.x + rail_bounds.size.width);
+
+        // Localized RU tooltip text follows the focused control.
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.set_language(Language::Ru);
+                cx.notify();
+            });
+        });
+        let _ = draw_tree(&view, cx);
+        let tree = draw_tree(&view, cx);
+        let ru_label = tr(Language::Ru, "rail.genome_lab");
+        let tooltip = find_tooltip_node(&tree, &ru_label).unwrap_or_else(|| {
+            panic!(
+                "ru focused rail tooltip missing: {}",
+                hover_tree_dump(&tree)
+            )
+        });
+        assert!(node_label(tooltip).contains("Лаборатория"));
+    });
 }

@@ -1,6 +1,9 @@
 #[allow(unused_imports)]
 use crate::*;
-use vitagene_ui_kit::Popover;
+use gpui::{Anchor, AnchoredPositionMode, anchored, deferred, point};
+use vitagene_ui_kit::{Glyph, Popover, token_hsla};
+
+const RAIL_TOOLTIP_LAYER_PRIORITY: usize = 120;
 
 fn controls_group(lang: Language, title_key: &str, rows: &[&str]) -> Div {
     div()
@@ -21,6 +24,86 @@ fn controls_group(lang: Language, title_key: &str, rows: &[&str]) -> Div {
                 .text_color(rgb(TEXT))
                 .child(tr(lang, key))
         }))
+}
+
+/// Primary navigation actions in the left rail, in deterministic order.
+///
+/// The rail is icon-only: each action renders a compact glyph, while the full
+/// localized name lives in `aria_label` and the right-side tooltip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RailAction {
+    GenomeLab,
+    Checkpoints,
+    Timeline,
+    WorldBrowser,
+    Interventions,
+    AiActivity,
+}
+
+impl RailAction {
+    pub(crate) const ALL: [RailAction; 6] = [
+        RailAction::GenomeLab,
+        RailAction::Checkpoints,
+        RailAction::Timeline,
+        RailAction::WorldBrowser,
+        RailAction::Interventions,
+        RailAction::AiActivity,
+    ];
+
+    pub(crate) const fn id(self) -> &'static str {
+        match self {
+            RailAction::GenomeLab => "rail-genome-lab",
+            RailAction::Checkpoints => "rail-checkpoints",
+            RailAction::Timeline => "rail-timeline",
+            RailAction::WorldBrowser => "rail-world-browser",
+            RailAction::Interventions => "rail-interventions",
+            RailAction::AiActivity => "rail-ai-activity",
+        }
+    }
+
+    pub(crate) const fn glyph(self) -> &'static str {
+        match self {
+            RailAction::GenomeLab => "✎",
+            RailAction::Checkpoints => "★",
+            RailAction::Timeline => "◷",
+            RailAction::WorldBrowser => "◈",
+            RailAction::Interventions => "⚡",
+            RailAction::AiActivity => "✦",
+        }
+    }
+
+    pub(crate) const fn label_key(self) -> &'static str {
+        match self {
+            RailAction::GenomeLab => "rail.genome_lab",
+            RailAction::Checkpoints => "rail.checkpoints",
+            RailAction::Timeline => "rail.timeline",
+            RailAction::WorldBrowser => "rail.world_browser",
+            RailAction::Interventions => "rail.interventions",
+            RailAction::AiActivity => "rail.ai_activity",
+        }
+    }
+
+    pub(crate) const fn overlay(self) -> Overlay {
+        match self {
+            RailAction::GenomeLab => Overlay::GenomeLab,
+            RailAction::Checkpoints => Overlay::Checkpoints,
+            RailAction::Timeline => Overlay::Timeline,
+            RailAction::WorldBrowser => Overlay::WorldBrowser,
+            RailAction::Interventions => Overlay::Interventions,
+            RailAction::AiActivity => Overlay::AiActivity,
+        }
+    }
+
+    pub(crate) fn open(self, runtime: &mut DesktopRuntime, cx: &mut Context<DesktopRuntime>) {
+        match self {
+            RailAction::GenomeLab => runtime.open_genome_lab(cx),
+            RailAction::Checkpoints => runtime.open_checkpoints(cx),
+            RailAction::Timeline => runtime.open_timeline(cx),
+            RailAction::WorldBrowser => runtime.open_world_browser(cx),
+            RailAction::Interventions => runtime.open_interventions(cx),
+            RailAction::AiActivity => runtime.open_ai_activity(cx),
+        }
+    }
 }
 
 impl DesktopRuntime {
@@ -157,50 +240,33 @@ impl DesktopRuntime {
             )
     }
 
-    pub(crate) fn rail_button(
-        label: &'static str,
-        active: bool,
-        metrics: UiMetrics,
-    ) -> impl IntoElement {
-        let (bg, border, fg) = if active {
-            (rgb(0x0E2635), rgb(CYAN), rgb(CYAN))
-        } else {
-            (rgb(0x0B141F), rgb(LINE), rgb(MUTED))
-        };
-
-        div()
-            .size(px(metrics.rail_button_size()))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .text_xs()
-            .text_color(fg)
-            .child(label)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rail_action_button(
         &self,
-        id: &'static str,
-        label: impl Into<SharedString>,
+        action: RailAction,
         active: bool,
+        window: &Window,
         cx: &mut Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let label: SharedString = label.into();
-        let label_text = label.clone();
+    ) -> Div {
+        let lang = self.ui.language;
+        let id = action.id();
+        let label = tr(lang, action.label_key());
+        let glyph = action.glyph();
         let key = id.to_string();
+        let metrics = self.metrics();
+        let button_size = metrics.rail_button_size();
+        let rail_width = metrics.left_rail_width();
         let focus_handle =
             a11y_ui::a11y_focus_handle(cx, key.clone(), a11y_ui::ControlKind::Button);
-        let accessible = a11y_ui::accessible_label(label.as_ref());
+        let accessible = a11y_ui::accessible_label(&label);
         let focus_for_click = focus_handle.clone();
-        let button_size = self.metrics().rail_button_size();
+        let focused = focus_handle.is_focused(window);
+        let hovered = self.rail_tooltip_hovered == Some(id);
+        let show_tooltip = self.ui.overlay == Overlay::None && (hovered || focused);
+        let debug_id = id;
         let button = div()
             .id(id)
+            .debug_selector(move || debug_id.to_string())
             .size(px(button_size))
             .flex()
             .justify_center()
@@ -209,16 +275,29 @@ impl DesktopRuntime {
             .border_1()
             .border_color(if active { rgb(CYAN) } else { rgb(LINE) })
             .bg(if active { rgb(0x0E2635) } else { rgb(0x0B141F) })
-            .text_xs()
-            .text_color(if active { rgb(CYAN) } else { rgb(MUTED) })
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x12283A)))
+            .on_hover(cx.listener(move |this, is_hovered: &bool, _window, cx| {
+                if *is_hovered {
+                    if this.rail_tooltip_hovered != Some(id) {
+                        this.rail_tooltip_hovered = Some(id);
+                        cx.notify();
+                    }
+                } else if this.rail_tooltip_hovered == Some(id) {
+                    this.rail_tooltip_hovered = None;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&focus_for_click, cx);
-                on_click(this, cx);
+                action.open(this, cx);
                 cx.notify();
             }))
-            .child(label_text);
+            .child(
+                Glyph::new(glyph)
+                    .size(px(metrics.scaled(16.0)))
+                    .color(token_hsla(if active { CYAN } else { MUTED })),
+            );
         let button = a11y_ui::a11y_style_control(
             button,
             &focus_handle,
@@ -227,56 +306,31 @@ impl DesktopRuntime {
             accessible,
         )
         .aria_toggled(a11y_ui::toggled(active))
-        .aria_description(tr(self.ui.language, "a11y.control.focus_hint"));
-        attach_tooltip(button, label)
+        .aria_description(tr(lang, "a11y.control.focus_hint"));
+        let mut wrapper = div().relative();
+        if show_tooltip {
+            let gap = metrics.scaled(8.0);
+            let tooltip_x = button_size + (rail_width - button_size) / 2.0 + gap;
+            wrapper = wrapper.child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .anchor(Anchor::LeftCenter)
+                        .position(point(px(tooltip_x), px(button_size / 2.0)))
+                        .snap_to_window_with_margin(px(metrics.scaled(8.0)))
+                        .child(rail_tooltip_bubble(label)),
+                )
+                .priority(RAIL_TOOLTIP_LAYER_PRIORITY),
+            );
+        }
+        wrapper.child(button)
     }
 
-    pub(crate) fn left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn left_rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.ui.language;
-        let genome_button = self.rail_action_button(
-            "rail-genome-lab",
-            tr(lang, "a11y.rail.genome_lab"),
-            self.ui.overlay == Overlay::GenomeLab,
-            cx,
-            |this, cx| this.open_genome_lab(cx),
-        );
-        let interventions_button = self.rail_action_button(
-            "rail-interventions",
-            tr(lang, "interventions.rail"),
-            self.ui.overlay == Overlay::Interventions,
-            cx,
-            |this, cx| this.open_interventions(cx),
-        );
-        let checkpoints_button = self.rail_action_button(
-            "rail-checkpoints",
-            tr(lang, "checkpoint.rail"),
-            self.ui.overlay == Overlay::Checkpoints,
-            cx,
-            |this, cx| this.open_checkpoints(cx),
-        );
-        let timeline_button = self.rail_action_button(
-            "rail-timeline",
-            tr(lang, "timeline.rail"),
-            self.ui.overlay == Overlay::Timeline,
-            cx,
-            |this, cx| this.open_timeline(cx),
-        );
-        let world_browser_button = self.rail_action_button(
-            "rail-world-browser",
-            tr(lang, "wb.rail"),
-            self.ui.overlay == Overlay::WorldBrowser,
-            cx,
-            |this, cx| this.open_world_browser(cx),
-        );
-        let ai_activity_button = self.rail_action_button(
-            "rail-ai-activity",
-            tr(lang, "ai.rail"),
-            self.ui.overlay == Overlay::AiActivity,
-            cx,
-            |this, cx| this.open_ai_activity(cx),
-        );
         div()
             .id("left-rail")
+            .debug_selector(|| "left-rail".into())
             .role(gpui::Role::Navigation)
             .aria_label(tr(lang, "a11y.region.left_rail"))
             .w(px(self.metrics().left_rail_width()))
@@ -289,15 +343,10 @@ impl DesktopRuntime {
             .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(LINE))
-            .child(Self::rail_button("W", true, self.metrics()))
-            .child(genome_button)
-            .child(checkpoints_button)
-            .child(timeline_button)
-            .child(world_browser_button)
-            .child(interventions_button)
-            .child(ai_activity_button)
-            .child(Self::rail_button("L", false, self.metrics()))
-            .child(Self::rail_button("S", false, self.metrics()))
+            .children(RailAction::ALL.into_iter().map(|action| {
+                let active = self.ui.overlay == action.overlay();
+                self.rail_action_button(action, active, window, cx)
+            }))
     }
 
     pub(crate) fn viewport_area(&self, hud: &Hud, cx: &mut Context<Self>) -> impl IntoElement {

@@ -765,6 +765,28 @@ Palette/overlays, CVD/контраст. Ограничения: это не се
 альтернативой во вьюпорте; отсоединённое окно Genome Editor использует
 авто-focusable кнопки, но не модальную ловушку (отдельное окно ОС).
 
+## Левый рельс: иконки и тултипы справа (VIT-194)
+
+- В `src/shell/chrome_top.rs` `RailAction::ALL` перечисляет шесть реальных
+  кнопок rail в прежнем порядке (`rail-genome-lab`, `rail-checkpoints`,
+  `rail-timeline`, `rail-world-browser`, `rail-interventions`,
+  `rail-ai-activity`). Внутри квадратной кнопки (`metrics.rail_button_size()`,
+  ≥24 px) рендерится только компактный глиф `vitagene_ui_kit::Glyph`; полное
+  локализованное имя (`rail.*` в EN/RU) находится в `aria_label` и tooltip,
+  поэтому длинный «Genome Lab» больше не обрезается в кнопке.
+- Декоративные заглушки `W`/`L`/`S` удалены; каждая кнопка открывает свой
+  overlay, сохраняет `aria_toggled`, focus-ring 2 px cyan, `Click`/`Focus`
+  действия и прежний tab-порядок.
+- Rail-tooltip — не pointer-anchored tooltip GPUI, а временный `anchored`
+  слой справа от панели (`anchored().position_mode(Local)`,
+  `Anchor::LeftCenter`, `snap_to_window_with_margin`), который показывается
+  на hover или keyboard focus и скрывается при уходе/открытии overlay. Слой
+  не участвует в раскладке и проверен на 1024×576 при масштабе UI 100/125/150%
+  (bounds справа от `left-rail` и внутри окна).
+- Тесты: `accessibility_tests` (имена, `aria_toggled`, hit-area, hover/focus
+  bounds), `tooltips_tests` (EN/RU полные имена и уникальные компактные
+  глифы), `game_ux_tests` (каталог `RailAction`, отсутствие мёртвых `W`/`L`/`S`).
+
 ## Leaderboard / Hall of Fame overlay (VIT-142)
 
 Read-only рейтинг клеток, геномов и линий из `vitagene-ui-leaderboard` встроен

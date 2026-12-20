@@ -1096,6 +1096,9 @@ struct DesktopRuntime {
     viewport_controls_dismissed_pointer: bool,
     /// Focus handle of the popover's Open GUIDE button (UI-local).
     viewport_controls_guide_focus: Option<FocusHandle>,
+    /// Currently hovered left-rail action for the right-side tooltip (VIT-194).
+    /// UI-local and never persisted to the session or world.
+    rail_tooltip_hovered: Option<&'static str>,
     /// Detached Genome Editor window slot and lifecycle state (VIT-134).
     detached: DetachedPanels,
     /// Main window handle (if open); the runtime outlives it via the global.

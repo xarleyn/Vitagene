@@ -32,6 +32,32 @@ pub(crate) fn attach_tooltip(
     element.tooltip(move |_window, cx| cx.new(|_| TooltipView { text: text.clone() }).into())
 }
 
+/// Positioned tooltip bubble for the left rail (VIT-194).
+///
+/// Unlike GPUI's pointer-anchored tooltip, this element is placed by the host
+/// through a local `anchored()` layer to the right of the rail, with full
+/// localized text exposed as `Role::Tooltip` + `aria_label`.
+pub(crate) fn rail_tooltip_bubble(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text: SharedString = text.into();
+    let label = text.clone();
+    div()
+        .id("rail-tooltip")
+        .debug_selector(|| "rail-tooltip".into())
+        .role(gpui::Role::Tooltip)
+        .aria_label(label)
+        .px_2()
+        .py_1()
+        .max_w(px(420.0))
+        .rounded_sm()
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(PANEL_ALT))
+        .text_xs()
+        .line_height(scaled_rem(BASE_LINE_HEIGHT_XS_PX))
+        .text_color(rgb(TEXT))
+        .child(text)
+}
+
 impl DesktopRuntime {
     // ----------------------------------------------------------------------
     // Reusable UI pieces

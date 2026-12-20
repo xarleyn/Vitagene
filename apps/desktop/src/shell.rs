@@ -29,6 +29,8 @@ use cell_queries::*;
 #[allow(unused_imports)]
 use chrome_center::*;
 #[allow(unused_imports)]
+pub(crate) use chrome_top::RailAction;
+#[allow(unused_imports)]
 use chrome_top::*;
 #[allow(unused_imports)]
 use construct::*;
@@ -81,6 +83,6 @@ use selection::*;
 #[allow(unused_imports)]
 use session_actions::*;
 #[allow(unused_imports)]
-pub(crate) use widgets::attach_tooltip;
-#[allow(unused_imports)]
 use widgets::*;
+#[allow(unused_imports)]
+pub(crate) use widgets::{attach_tooltip, rail_tooltip_bubble};

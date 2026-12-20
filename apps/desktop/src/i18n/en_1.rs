@@ -45,6 +45,12 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("rail.lab", "Evolution lab"),
     ("rail.analytics", "Analytics"),
     ("rail.settings", "Settings"),
+    ("rail.genome_lab", "Genome Lab"),
+    ("rail.checkpoints", "Checkpoints"),
+    ("rail.timeline", "Timeline"),
+    ("rail.world_browser", "World Browser"),
+    ("rail.interventions", "Interventions"),
+    ("rail.ai_activity", "AI Activity"),
     // Panels
     ("panel.inspector", "INSPECTOR"),
     ("panel.timeline", "Population"),
