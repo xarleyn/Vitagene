@@ -194,6 +194,10 @@ impl Simulation {
         }
         let live_ids: Vec<CellId> = live_cells.iter().map(|cell| cell.id).collect();
 
+        // Profiles depend on active genes. Read the masks before moving
+        // VM states out to the worker lanes.
+        let profile_table = self.kin_profile_table();
+
         // Extract VM states for live cells while preserving any extra entries
         // for non-live cells untouched, matching the sequential path.
         let old_states = std::mem::take(&mut self.vm_states);
@@ -243,7 +247,6 @@ impl Simulation {
         let ruleset = self.config.ruleset;
         let sensor_radius = self.config.mechanics.surface_sensor_radius;
         let kin_relatedness_threshold_q16 = self.config.mechanics.kin_relatedness_threshold_q16;
-        let profile_table = self.kin_profile_table();
         let profile_table_ref = &profile_table;
         let transmission_potentials = self.transmission_potentials();
         let transmission_potentials_ref = &transmission_potentials;

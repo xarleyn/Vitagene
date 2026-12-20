@@ -398,6 +398,87 @@ fn journal_is_identical_on_native_and_rayon_workers_and_two_spatial_partitions()
 }
 
 #[test]
+fn kin_reads_the_same_silenced_neighbor_with_trace_native_workers_and_rayon() {
+    let observers = assemble("GENE Alpha\n    SENSE KIN -> R0\n    SCAN KIN -> R1\nEND\n").unwrap();
+    // The neighbor never reads a sensor itself. After the first VM phase
+    // its only active gene matches the observer's marker.
+    let neighbors =
+        assemble("GENE Alpha\n    HALT\nEND\nGENE Second\n    SILENCE Second\n    HALT\nEND\n")
+            .unwrap();
+    let positions: Vec<_> = (0..4)
+        .flat_map(|j| [Vec2::from_ints(3, 3 + 6 * j), Vec2::from_ints(6, 3 + 6 * j)])
+        .collect();
+    let config = SimConfig {
+        initial_cells: 8,
+        world: WorldConfig::new(32, 32, Fx::ONE).with_chunk_size(8),
+        ..SimConfig::default()
+    };
+    let founders = [observers, neighbors];
+    let create =
+        || Simulation::new_with_founders_at(config.clone(), &founders, Some(&positions)).unwrap();
+    let mut reference = create();
+    reference.capture_plan.instruction_cells.insert(CellId(1));
+    let expected: Vec<_> = (1..=6)
+        .map(|tick| {
+            reference.step().unwrap();
+            if tick % 2 == 0 {
+                let relatedness = if tick == 2 {
+                    Fx::ONE_RAW / 2
+                } else {
+                    Fx::ONE_RAW
+                };
+                for id in [1, 3, 5, 7] {
+                    assert_eq!(
+                        &reference.vm_states[&CellId(id)].registers[..2],
+                        &[relatedness; 2]
+                    );
+                }
+            }
+            (
+                reference.state_hash(),
+                reference
+                    .to_snapshot_v2_complete(crate::HOST_WORLD_ID)
+                    .unwrap(),
+            )
+        })
+        .collect();
+    for workers in [1, 2, 4, 8] {
+        let run = |rayon| {
+            let runtime = ExecutionRuntime::new(workers, 1).unwrap();
+            let mut sim = create();
+            sim.set_execution_runtime(runtime).unwrap();
+            PROBE.set(Some(Probe {
+                rayon,
+                ..Probe::default()
+            }));
+            for (index, (hash, snapshot)) in expected.iter().enumerate() {
+                sim.step().unwrap();
+                assert_eq!(
+                    sim.state_hash(),
+                    *hash,
+                    "tick={} workers={workers} rayon={rayon} kin={:?}",
+                    index + 1,
+                    &sim.vm_states[&CellId(1)].registers[..2]
+                );
+                assert!(sim.audit().balanced);
+                assert!(sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap() == *snapshot);
+                if index == 3 {
+                    sim = Simulation::from_snapshot_v2(snapshot).unwrap();
+                    sim.set_execution_runtime(runtime).unwrap();
+                }
+            }
+            assert_eq!(PROBE.take().unwrap().batches, if rayon { 3 } else { 0 });
+        };
+        run(false);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers as usize)
+            .build()
+            .unwrap()
+            .install(|| run(true));
+    }
+}
+
+#[test]
 fn snapshot_dtos_are_owned_and_canonical_without_execution_handles() {
     fn owned<T: Send + Sync + 'static>() {}
     owned::<(
