@@ -5,6 +5,38 @@ fn args(values: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn list_shows_the_actual_dimensions_and_windows() {
+    for (kind, expected) in [
+        (
+            BenchmarkKind::P1k,
+            "1000 cells auto world 80x80 default ticks=300 warmup=60",
+        ),
+        (
+            BenchmarkKind::P10k,
+            "10000 cells auto world 224x224 default ticks=300 warmup=60",
+        ),
+        (
+            BenchmarkKind::E10k,
+            "10000 cells explicit 448x448 default ticks=60 warmup=60",
+        ),
+    ] {
+        let line = profile_line(kind).unwrap();
+        assert!(
+            line.starts_with(kind.id()) && line.ends_with(expected),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn any_invalid_report_sets_a_distinct_process_exit() {
+    assert_eq!(reports_exit(["ok"]), ExitCode::SUCCESS);
+    assert_eq!(reports_exit(["ok", "ok"]), ExitCode::SUCCESS);
+    assert_eq!(reports_exit(["invalid"]), ExitCode::from(1));
+    assert_eq!(reports_exit(["ok", "invalid", "ok"]), ExitCode::from(1));
+}
+
+#[test]
 fn parses_run_flags() {
     let command = parse_args(args(&[
         "run",

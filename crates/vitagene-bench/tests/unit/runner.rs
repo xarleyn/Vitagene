@@ -2,6 +2,23 @@ use super::*;
 use crate::config::DEFAULT_SEED;
 
 #[test]
+fn evolving_window_note_uses_measured_ticks_only() {
+    for ticks in [60, 299] {
+        let note = evolving_window_note(ticks);
+        assert!(note.contains(&format!(
+            "{ticks} measured ticks, short of the 300-tick window"
+        )));
+    }
+    for ticks in [300, 301] {
+        let note = evolving_window_note(ticks);
+        assert!(note.contains(&format!(
+            "{ticks} measured ticks meet the 300-tick window length only"
+        )));
+        assert!(!note.contains("short of"));
+    }
+}
+
+#[test]
 fn runner_selects_expected_world_and_deterministic_hashes() {
     let mut options = RunOptions::for_kind(BenchmarkKind::P1k);
     options.ticks = 6;

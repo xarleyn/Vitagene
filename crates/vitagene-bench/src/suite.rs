@@ -13,6 +13,17 @@ use crate::env::{ENV_JSON_ENV_VAR, probe_environment};
 use crate::report::BenchReport;
 use crate::runner::{CI_NOTE, aggregate_statistics, write_report_file};
 
+/// The child completed the measurement and wrote a report that failed checks.
+pub const INVALID_REPORT_EXIT: u8 = 1;
+
+fn child_status_matches(code: Option<i32>, status: &str) -> bool {
+    match status {
+        "ok" => code == Some(0),
+        "invalid" => code == Some(i32::from(INVALID_REPORT_EXIT)),
+        _ => false,
+    }
+}
+
 /// Options for the suite driver.
 #[derive(Debug, Clone)]
 pub struct SuiteOptions {
@@ -111,18 +122,24 @@ pub fn run_suite(options: &SuiteOptions) -> Result<Vec<SuitePointSummary>, Strin
                 let output = command
                     .output()
                     .map_err(|error| format!("failed to launch child run `{raw_name}`: {error}"))?;
-                if !output.status.success() {
+                // Keep invalid reports so the suite can still write its aggregate.
+                // A failed or interrupted process may have left an older file.
+                let code = output.status.code();
+                if !output.status.success() && code != Some(i32::from(INVALID_REPORT_EXIT)) {
                     return Err(format!(
                         "child run `{raw_name}` failed (status {}): {}",
                         output.status,
                         String::from_utf8_lossy(&output.stderr).trim()
                     ));
                 }
-                let report_text = std::fs::read_to_string(&raw_path)
-                    .map_err(|error| format!("failed to read `{}`: {error}", raw_path.display()))?;
-                let report: BenchReport = serde_json::from_str(&report_text).map_err(|error| {
-                    format!("failed to parse `{}`: {error}", raw_path.display())
-                })?;
+                let report = load_report(&raw_path)?;
+                validate_schema(&report)?;
+                if !child_status_matches(code, &report.status) {
+                    return Err(format!(
+                        "child run `{raw_name}` exited with {} but reported `{}`",
+                        output.status, report.status
+                    ));
+                }
                 if report.benchmark_id != kind.id()
                     || report.config.seed != *seed
                     || report.config.workers != workers

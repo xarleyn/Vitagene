@@ -3,10 +3,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use vitagene_bench::config::{BenchmarkKind, DEFAULT_REPEATS, DEFAULT_SEED};
+use vitagene_bench::config::{
+    BenchmarkKind, DEFAULT_CHUNK_SIZE, DEFAULT_REPEATS, DEFAULT_SEED, build_sim_config,
+};
 use vitagene_bench::env::{load_environment_from_env, load_environment_json};
 use vitagene_bench::runner::{RunOptions, run_single, write_report_file};
-use vitagene_bench::suite::{SuiteOptions, run_suite};
+use vitagene_bench::suite::{INVALID_REPORT_EXIT, SuiteOptions, run_suite};
 
 const HELP: &str = "\
 vitagene-bench — Criterion + end-to-end benchmark harness (vitagene.bench-report v1)
@@ -39,7 +41,7 @@ SUITE OPTIONS:
   --workers <u32>            execution workers: 1, 2, 4 or 8 (default 1)
   --notes <text>             background load notes stored in environment
 
-EXIT CODES: 0 success, 2 argument/IO/run error.
+EXIT CODES: 0 success, 1 invalid report or suite, 2 argument/IO/run error.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,7 +274,15 @@ where
     }
 }
 
-fn execute_run(args: RunArgs) -> Result<(), String> {
+fn reports_exit<'a>(statuses: impl IntoIterator<Item = &'a str>) -> ExitCode {
+    if statuses.into_iter().all(|status| status == "ok") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(INVALID_REPORT_EXIT)
+    }
+}
+
+fn execute_run(args: RunArgs) -> Result<ExitCode, String> {
     let kind = BenchmarkKind::parse(&args.benchmark_id)
         .ok_or_else(|| format!("unknown benchmark id `{}`", args.benchmark_id))?;
     let mut options = RunOptions::for_kind(kind);
@@ -319,10 +329,10 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
             print!("{json}");
         }
     }
-    Ok(())
+    Ok(reports_exit([report.status.as_str()]))
 }
 
-fn execute_suite(args: SuiteArgs) -> Result<(), String> {
+fn execute_suite(args: SuiteArgs) -> Result<ExitCode, String> {
     let mut kinds = Vec::with_capacity(args.benchmarks.len());
     for id in &args.benchmarks {
         kinds.push(BenchmarkKind::parse(id).ok_or_else(|| format!("unknown benchmark id `{id}`"))?);
@@ -355,25 +365,32 @@ fn execute_suite(args: SuiteArgs) -> Result<(), String> {
             summary.aggregate_path.display()
         );
     }
-    Ok(())
+    Ok(reports_exit(summaries.iter().map(|s| s.status.as_str())))
 }
 
-fn print_list() {
-    println!(
-        "P1K   passive   1000 cells  auto world 80x80   default ticks={} warmup={}",
-        BenchmarkKind::P1k.default_ticks(),
-        BenchmarkKind::P1k.default_warmup_ticks()
-    );
-    println!(
-        "P10K  passive   10000 cells auto world 224x224 default ticks={} warmup={}",
-        BenchmarkKind::P10k.default_ticks(),
-        BenchmarkKind::P10k.default_warmup_ticks()
-    );
-    println!(
-        "E10K  evolving  10000 cells explicit 224x224  default ticks={} warmup={}",
-        BenchmarkKind::E10k.default_ticks(),
-        BenchmarkKind::E10k.default_warmup_ticks()
-    );
+fn profile_line(kind: BenchmarkKind) -> Result<String, String> {
+    let config = build_sim_config(kind, DEFAULT_SEED, kind.default_ticks(), DEFAULT_CHUNK_SIZE)?;
+    let layout = match kind {
+        BenchmarkKind::P1k | BenchmarkKind::P10k => "auto world",
+        BenchmarkKind::E10k => "explicit",
+    };
+    Ok(format!(
+        "{:<5} {:<9} {} cells {layout} {}x{} default ticks={} warmup={}",
+        kind.id(),
+        kind.profile(),
+        config.initial_cells,
+        config.world.width_cells,
+        config.world.height_cells,
+        kind.default_ticks(),
+        kind.default_warmup_ticks()
+    ))
+}
+
+fn print_list() -> Result<ExitCode, String> {
+    for kind in BenchmarkKind::ALL {
+        println!("{}", profile_line(kind)?);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
@@ -387,17 +404,14 @@ fn main() -> ExitCode {
     let result = match command {
         Command::Help => {
             print!("{HELP}");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
-        Command::List => {
-            print_list();
-            Ok(())
-        }
+        Command::List => print_list(),
         Command::Run(args) => execute_run(args),
         Command::Suite(args) => execute_suite(args),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(message) => {
             eprintln!("error: {message}");
             ExitCode::from(2)

@@ -21,6 +21,19 @@ pub const HASH_CALLS: u32 = 5;
 
 /// Default canonical VM chunk size used by benchmark runs.
 pub const DEFAULT_EXECUTION_CHUNK_SIZE: u32 = 64;
+/// VIT-64 section 4.2. Warmup does not count towards this window.
+const E10K_WINDOW_TICKS: u64 = 300;
+
+fn evolving_window_note(ticks: u64) -> String {
+    if ticks < E10K_WINDOW_TICKS {
+        format!("E10K: {ticks} measured ticks, short of the {E10K_WINDOW_TICKS}-tick window")
+    } else {
+        format!(
+            "E10K: {ticks} measured ticks meet the {E10K_WINDOW_TICKS}-tick window length only. Throughput, population, repeats and determinism require separate checks."
+        )
+    }
+}
+
 /// Base note recorded in every report's `artifacts.notes`.
 pub const BASELINE_STATE_NOTE: &str = "execution: deterministic reference backend; workers>1 runs chunked GeneVM batches on scoped OS threads with canonical CellId merge; ephemeral workers/chunk size are excluded from state_hash";
 /// Method note for comparison and aggregation.
@@ -387,10 +400,7 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
         options.workers > 1
     ));
     if kind == BenchmarkKind::E10k {
-        notes.push(
-            "E10K is a short throughput slice across the first division (population doubles 10000 -> 20000; mutations enabled at 250000 ppm); it is not a long biological run and does not satisfy the full 300-tick E10K gate window"
-                .to_owned(),
-        );
+        notes.push(evolving_window_note(options.ticks));
     }
 
     Ok(BenchReport {

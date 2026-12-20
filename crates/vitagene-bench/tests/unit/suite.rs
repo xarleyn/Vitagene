@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn invalid_child_reports_are_aggregated_only_for_matching_exit_codes() {
+    assert!(child_status_matches(Some(0), "ok"));
+    assert!(child_status_matches(Some(1), "invalid"));
+    assert!(!child_status_matches(Some(0), "invalid"));
+    assert!(!child_status_matches(Some(1), "ok"));
+    assert!(!child_status_matches(Some(2), "invalid"));
+    assert!(!child_status_matches(None, "invalid"));
+    assert!(!child_status_matches(Some(0), "unknown"));
+}
+
+#[test]
 fn default_suite_options_cover_builtin_profiles() {
     let options = SuiteOptions::default();
     assert_eq!(options.kinds, BenchmarkKind::ALL.to_vec());
