@@ -641,20 +641,13 @@ fn axis_in_toroidal_span(pos: i64, min: i64, max: i64, extent_raw: i64) -> bool 
 }
 
 fn toroidal_axis_indices(lo: i64, hi: i64, cell_raw: i64, cells: u32, extent_raw: i64) -> Vec<u32> {
-    if hi - lo >= extent_raw {
-        return (0..cells).collect();
-    }
-    let i0 = lo.div_euclid(cell_raw);
-    let i1 = hi.div_euclid(cell_raw);
-    let count = i1 - i0 + 1;
-    if count >= cells as i64 {
-        return (0..cells).collect();
-    }
-    let mut indices = Vec::with_capacity(count as usize);
-    for k in 0..count {
-        indices.push((i0 + k).rem_euclid(cells as i64) as u32);
-    }
-    indices
+    // Wrap coordinates before mapping them to fine buckets. The last bucket
+    // can be shorter than cell_raw, so wrapping bucket indices shifts the seam.
+    let axis = coarse_radius_axis_runs(lo, hi, cell_raw, cells, extent_raw, Boundary::Toroidal);
+    axis.runs[..axis.len]
+        .iter()
+        .flat_map(|&(first, last)| first..=last)
+        .collect()
 }
 
 /// At most two inclusive bucket ranges along one axis (toroidal wrap splits

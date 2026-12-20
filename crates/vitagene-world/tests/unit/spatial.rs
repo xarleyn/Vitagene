@@ -295,6 +295,54 @@ fn reference_aabb(
     out
 }
 
+#[test]
+fn aabb_partial_buckets_match_brute_force() {
+    let extent = pos(10, 7);
+    let raw = |p: Vec2| (i64::from(p.x.raw()), i64::from(p.y.raw()));
+    let (ex, ey) = raw(extent);
+    let low = Vec2::new(Fx::MIN, Fx::MIN);
+    let high = Vec2::new(Fx::MAX, Fx::MAX);
+    let queries = [
+        (pos(9, 5), pos(10, 5)),
+        (pos(-2, 5), pos(0, 5)),
+        (pos(3, 6), pos(3, 7)),
+        (pos(3, -2), pos(3, 0)),
+        (pos(9, 6), pos(11, 8)),
+        (pos(-1, -1), pos(1, 1)),
+        (pos(2, 2), pos(11, 8)),
+        (pos(10, 7), pos(10, 7)),
+        (pos(30, -21), pos(40, -14)),
+        (low, low),
+        (high, high),
+        (low, high),
+        (high, low),
+    ];
+    for boundary in [Boundary::Walled, Boundary::Toroidal] {
+        for size in [Fx::from_int(3), Fx::from_ratio(5, 2), Fx::from_int(12)] {
+            let mut index = SpatialIndex::new(extent, size, boundary).unwrap();
+            let mut entries = Vec::new();
+            let points = (0..=10).flat_map(|x| (0..=7).map(move |y| pos(x, y)));
+            for (i, point) in points.chain([low, high]).enumerate() {
+                // Descending IDs make accidental bucket-order results visible.
+                let cell = id(100 - i as u64);
+                index.insert(cell, point).unwrap();
+                let (x, y) = raw(point);
+                entries.push((
+                    cell,
+                    reference_normalize(x, ex, boundary),
+                    reference_normalize(y, ey, boundary),
+                ));
+            }
+            for (min, max) in queries {
+                let expected = reference_aabb(&entries, (ex, ey), boundary, raw(min), raw(max));
+                let actual = index.query_aabb(min, max);
+                assert_eq!(actual, expected, "{boundary:?} {size:?} {min:?}..{max:?}");
+                assert!(actual.windows(2).all(|w| w[0] < w[1]));
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
