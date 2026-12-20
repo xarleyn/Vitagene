@@ -331,7 +331,10 @@ async fn sandbox_controls_inspector_and_source_fit_wide_and_narrow(cx: &mut Test
     });
     draw_visual(window_cx);
     let small_source = debug_rect(window_cx, "lab-sbx-source");
-    assert!(height(&small_source) >= 54., "source collapsed with open inspector: {small_source:?}");
+    assert!(
+        height(&small_source) >= 54.,
+        "source collapsed with open inspector: {small_source:?}"
+    );
     assert_drawer_within_root(window_cx, "lab-workspace-inspector-drawer");
     view.update(window_cx, |runtime, cx| {
         runtime.ui.visual.set_scale_percent(100);

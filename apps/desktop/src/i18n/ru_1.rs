@@ -580,10 +580,7 @@ pub(super) const RU_1: &[(&str, &str)] = &[
         "⚠ НЕТ СВЯЗИ · симуляция перестала отвечать · последний валидный кадр остаётся видимым",
     ),
     ("statusbar.source_game", "{} {}"),
-    (
-        "statusbar.right_game",
-        "ТИК {} · КЛЕТКИ {} · СВЯЗИ {} · {}",
-    ),
+    ("statusbar.right_game", "ТИК {} · КЛЕТКИ {} · СВЯЗИ {} · {}"),
     (
         "timeline.summary_game",
         "История · Ctrl+Shift+T открывает Таймлайн",
