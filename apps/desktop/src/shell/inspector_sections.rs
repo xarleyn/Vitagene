@@ -287,6 +287,8 @@ impl DesktopRuntime {
         let active = overlay.legends.len();
         let status = if selected == 0 {
             tr(lang, "inspector.layers_off")
+        } else if let Some(grid) = self.field_layers.oversized_grid {
+            localize::field_size_limit(lang, grid.width, grid.height)
         } else if self.field_layers.loading {
             tr(lang, "inspector.layers_loading")
         } else if !overlay.available {

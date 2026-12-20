@@ -1244,6 +1244,66 @@ fn field_overlay_hud_reports_unavailable_and_limits_metadata_layers() {
 }
 
 #[test]
+fn field_layer_history_drops_edits_before_carrying_pixels_to_another_revision() {
+    with_desktop(2, |window| {
+        let world = DemoWorld::new(2);
+        window.update(|view, _, _| {
+            let seed_layer = |view: &mut VitageneDesktop, frame: &SimFrameV1| {
+                let key = FieldRequestKey {
+                    world_epoch: frame.world_epoch,
+                    branch_id: frame.branch_id,
+                    tick: frame.tick,
+                    revision: frame.revision,
+                    field_id: 0,
+                };
+                let mut layer = test_field_snapshot(frame.tick, false)
+                    .field_layers
+                    .remove(0);
+                layer.id = u32::from(key.field_id);
+                layer.field_id = key.field_id;
+                assert!(view.field_layers.apply_layer(key, layer));
+                view.frames
+                    .set_field_layers(view.field_layers.selected_layers());
+                view.field_layers.mark_pending(123, 1);
+            };
+
+            let first = inject_frame(view, &world, 1, 7, 10, SimState::Running);
+            seed_layer(view, &first);
+            inject_frame(view, &world, 2, 9, 12, SimState::Running);
+            assert_eq!(view.frames.current_snapshot.field_layers[0].tick, 7);
+            assert!(view.field_layers.has_pending(123));
+
+            let edit = inject_frame(view, &world, 3, 9, 13, SimState::Paused);
+            assert!(view.frames.current_snapshot.field_layers.is_empty());
+            assert!(view.frames.previous_snapshot.field_layers.is_empty());
+            assert!(view.field_layers.selected_layers().is_empty());
+            assert!(!view.field_layers.has_pending(123));
+            assert_eq!(view.field_layers.selected, [0, 1]);
+
+            seed_layer(view, &edit);
+            inject_frame(view, &world, 4, 12, 17, SimState::Running);
+            assert!(view.frames.current_snapshot.field_layers.is_empty());
+            assert!(view.field_layers.layers.is_empty());
+        });
+    });
+}
+
+#[test]
+fn field_overlay_hud_names_the_rectangular_grid_and_pixel_limit() {
+    let mut snapshot = test_field_snapshot(5, false);
+    snapshot.field_layers.truncate(1);
+    snapshot.field_layers[0].width = 513;
+    snapshot.field_layers[0].height = 128;
+    for language in [Language::Ru, Language::En] {
+        let hud = VitageneDesktop::field_overlay_hud_for(language, None, Some(&snapshot));
+        assert!(!hud.available);
+        assert!(hud.status.contains("513×128"), "{}", hud.status);
+        assert!(hud.status.contains("65536"), "{}", hud.status);
+        assert!(hud.legends.is_empty());
+    }
+}
+
+#[test]
 fn cell_color_modes_are_headless_deterministic_and_non_color() {
     let (mut app, mut window) = open_desktop(4);
     let world = DemoWorld::new(4);
@@ -1375,11 +1435,12 @@ fn cpu_field_renderimage_path_prepaints_valid_layers_and_honors_limit() {
         assert!(shared.field_unavailable[0].contains("99/0"));
         assert_eq!(shared.field_legends[0].field_id, 10);
         assert_eq!(shared.field_legends[1].field_id, 20);
-        // Each active layer is either decoded or waiting for GPUI's image decode.
-        assert_eq!(
-            shared.field_images.len() + shared.field_pending_images.len(),
-            2
-        );
+        // Both images must already match their legends in this frame.
+        assert_eq!(shared.field_images.len(), 2);
+        for legend in &shared.field_legends {
+            let image = &shared.field_images[&(legend.field_id, legend.layer)];
+            assert_eq!(image.tick, legend.tick);
+        }
     });
     close_desktop(&mut app, window);
 }

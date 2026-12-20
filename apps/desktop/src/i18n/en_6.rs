@@ -1007,7 +1007,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ),
     (
         "field.unavailable.too_large",
-        "heatmap {}x{} exceeds {}x{} CPU limit",
+        "The {}×{} grid exceeds the limit of {} pixels per layer.",
     ),
     (
         "field.unavailable.value_count_mismatch",

@@ -295,7 +295,7 @@ impl DesktopRuntime {
         if let Some(snapshot) = snapshot
             && !snapshot.field_layers.is_empty()
         {
-            let plan = build_field_overlays_from_render_layers(
+            let plan = vitagene_render::field_overlay::plan_render_field_overlays(
                 &snapshot.field_layers,
                 snapshot.tick,
                 MAX_FIELD_OVERLAY_LAYERS,
@@ -303,11 +303,7 @@ impl DesktopRuntime {
             return FieldOverlayHud {
                 available: plan.has_active(),
                 status: localize::field_plan_summary(lang, &plan),
-                legends: plan
-                    .active
-                    .iter()
-                    .map(|heatmap| heatmap.legend.clone())
-                    .collect(),
+                legends: plan.active.into_iter().map(|field| field.legend).collect(),
                 unavailable: plan
                     .unavailable
                     .iter()

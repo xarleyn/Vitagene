@@ -165,13 +165,14 @@ use vitagene_protocol::sim::{
     SimFrameV1, SimReplyResultV1, SimState, SnapshotRefV1, TraceDroppedEventV1, TraceEntryV1,
     TraceFilterV1, TracePageV1, TraceSubscriptionV1,
 };
+#[cfg(test)]
+use vitagene_render::build_field_overlays_from_render_layers;
 use vitagene_render::{
     BondOverlayAvailability, CELL_PALETTE_VERSION, CellColorMode, CellVisualInput, CellVisualStyle,
     CellWallShape, FIELD_PALETTE_VERSION, FieldLegend, GLOW_PALETTE, GlowAtlasSpec, LodConfig,
     LodTier, MAX_FIELD_OVERLAY_LAYERS, PHENOTYPE_PALETTE_VERSION, RenderBond, RenderCell,
     RenderFieldLayer, Vec2, WorldRect, WorldSnapshot, bond_overlay_availability,
-    build_field_overlays_from_render_layers, compute_cell_visual, fixed_from_f32, fixed_to_f32,
-    genome_palette_slot, glow_atlas_png,
+    compute_cell_visual, fixed_from_f32, fixed_to_f32, genome_palette_slot, glow_atlas_png,
 };
 #[cfg(test)]
 use vitagene_scheduler::DESKTOP_LIVING_WORLD_CELLS;

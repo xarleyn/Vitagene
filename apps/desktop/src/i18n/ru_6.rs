@@ -1080,7 +1080,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     (
         "field.unavailable.too_large",
-        "heatmap {}x{} превышает CPU-лимит {}x{}",
+        "Сетка {}×{} слишком велика. Слой может содержать до {} пикселей.",
     ),
     (
         "field.unavailable.value_count_mismatch",

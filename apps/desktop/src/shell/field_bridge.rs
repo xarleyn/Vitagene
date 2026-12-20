@@ -144,6 +144,12 @@ impl DesktopRuntime {
             return;
         };
         let grid = FieldGrid::from_geometry(&config.geometry);
+        if grid.exceeds_pixel_limit() {
+            self.field_layers.oversized_grid = Some(grid);
+            self.field_layers.last_error = None;
+            return;
+        }
+        self.field_layers.oversized_grid = None;
         let snapshot = SnapshotRefV1 {
             world_epoch: frame.world_epoch,
             branch_id: frame.branch_id,
@@ -373,14 +379,27 @@ impl DesktopRuntime {
             self.navigation.follow_target = None;
             self.sync_ui_session_file();
         }
+        // At a fixed tick the legend cannot distinguish two revisions. Drop
+        // old layers before FramePipeline carries them into the new snapshot,
+        // including when a skipped frame contained the edit.
+        let field_revision_changed = self.frames.current_frame.as_ref().is_some_and(|previous| {
+            frame
+                .tick
+                .checked_sub(previous.tick)
+                .and_then(|ticks| previous.revision.checked_add(ticks))
+                != Some(frame.revision)
+        });
+        if selection_context_changed || first_or_context_changed || field_revision_changed {
+            self.field_layers.reset_context();
+            self.live_reads.refresh_fields();
+            self.frames.set_field_layers(Vec::new());
+        }
         if selection_context_changed || first_or_context_changed {
             self.reset_cell_query_state();
             self.reset_genome_view();
             self.debugger_v2.reset_context();
             self.sync_trace_for_selection_change(None);
-            self.field_layers.reset_context();
             self.live_reads = Default::default();
-            self.frames.set_field_layers(Vec::new());
             self.phenotype_ui.reset_table();
             self.reset_vfx_context();
         }

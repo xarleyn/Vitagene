@@ -266,3 +266,27 @@ fn validates_rectangular_protocol_and_world_limits_before_allocating() {
         assert!(invalid.render_layer(&result).is_none(), "{invalid:?}");
     }
 }
+
+#[test]
+fn field_pixel_limit_counts_area_and_resets_with_world_context() {
+    let grid = FieldGrid {
+        width: 512,
+        height: 128,
+        cell_size_raw: V2_Q16_ONE_RAW,
+    };
+    assert!(!grid.exceeds_pixel_limit());
+    let oversized = FieldGrid { width: 513, ..grid };
+    assert!(oversized.tile_range(0, 0).is_ok());
+    assert!(oversized.exceeds_pixel_limit());
+    let mut state = FieldLayerState {
+        oversized_grid: Some(oversized),
+        ..Default::default()
+    };
+    assert!(
+        state
+            .fields_to_request(0, TEST_BRANCH, 8, 8, true)
+            .is_empty()
+    );
+    state.reset_context();
+    assert_eq!(state.fields_to_request(1, TEST_BRANCH, 0, 0, false), [0, 1]);
+}

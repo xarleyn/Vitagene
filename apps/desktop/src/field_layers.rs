@@ -90,6 +90,8 @@ pub struct FieldLayerState {
     pub last_requested: HashMap<u16, FieldRequestKey>,
     /// Honest last query error (unsupported/stale/other).
     pub last_error: Option<String>,
+    /// Grid that exceeds the renderer's pixel budget in the current context.
+    pub oversized_grid: Option<FieldGrid>,
     /// True after a toggle was rejected by the 2-layer limit.
     pub limit_notice: bool,
     /// True while at least one field query is in flight.
@@ -104,6 +106,7 @@ impl Default for FieldLayerState {
             pending: HashMap::new(),
             last_requested: HashMap::new(),
             last_error: None,
+            oversized_grid: None,
             limit_notice: false,
             loading: false,
         }
@@ -197,6 +200,7 @@ impl FieldLayerState {
         self.pending.clear();
         self.last_requested.clear();
         self.last_error = None;
+        self.oversized_grid = None;
         self.loading = false;
         self.limit_notice = false;
     }
@@ -211,7 +215,7 @@ impl FieldLayerState {
         revision: u64,
         running: bool,
     ) -> Vec<u16> {
-        if !self.pending.is_empty() {
+        if self.oversized_grid.is_some() || !self.pending.is_empty() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -258,6 +262,12 @@ pub struct FieldGrid {
 }
 
 impl FieldGrid {
+    /// The CPU overlay has a tighter pixel budget than the wire protocol.
+    pub fn exceeds_pixel_limit(self) -> bool {
+        u64::from(self.width) * u64::from(self.height)
+            > vitagene_render::MAX_FIELD_HEATMAP_PIXELS as u64
+    }
+
     pub fn from_geometry(geometry: &WorldGeometryV2) -> Self {
         Self {
             width: geometry.width_cells,
@@ -307,6 +317,9 @@ impl FieldGrid {
     /// Accept exactly one complete grid in protocol order (chunk_x, chunk_y).
     /// Never display missing cells as measured zeroes.
     pub fn render_layer(self, result: &FieldTilesResultV1) -> Option<RenderFieldLayer> {
+        if self.exceeds_pixel_limit() {
+            return None;
+        }
         let requested = self.tile_range(result.field_id, result.layer).ok()?;
         result.validate().ok()?;
         let expected = (0..=requested.max_chunk_x)

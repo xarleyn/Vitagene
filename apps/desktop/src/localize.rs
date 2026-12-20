@@ -354,6 +354,18 @@ pub fn field_legend_metadata(lang: Language, legend: &FieldLegend) -> String {
     )
 }
 
+pub fn field_size_limit(lang: Language, width: u32, height: u32) -> String {
+    tr_fmt(
+        lang,
+        "field.unavailable.too_large",
+        &[
+            &width.to_string(),
+            &height.to_string(),
+            &MAX_FIELD_HEATMAP_PIXELS.to_string(),
+        ],
+    )
+}
+
 pub fn field_unavailable_reason_label(lang: Language, reason: &FieldUnavailableReason) -> String {
     match reason {
         FieldUnavailableReason::InvalidBounds => tr(lang, "field.unavailable.invalid_bounds"),
@@ -361,17 +373,7 @@ pub fn field_unavailable_reason_label(lang: Language, reason: &FieldUnavailableR
             tr(lang, "field.unavailable.invalid_dimensions")
         }
         FieldUnavailableReason::TooLarge { width, height } => {
-            let limit = MAX_FIELD_HEATMAP_PIXELS.isqrt();
-            tr_fmt(
-                lang,
-                "field.unavailable.too_large",
-                &[
-                    &width.to_string(),
-                    &height.to_string(),
-                    &limit.to_string(),
-                    &limit.to_string(),
-                ],
-            )
+            field_size_limit(lang, u32::from(*width), u32::from(*height))
         }
         FieldUnavailableReason::ValueCountMismatch { expected, actual } => tr_fmt(
             lang,
@@ -404,7 +406,7 @@ pub fn field_unavailable_message(lang: Language, unavailable: &FieldUnavailable)
     )
 }
 
-pub fn field_plan_summary(lang: Language, plan: &FieldOverlayPlan) -> String {
+pub fn field_plan_summary<T>(lang: Language, plan: &FieldOverlayPlan<T>) -> String {
     if plan.active.is_empty() {
         if let Some(first) = plan.unavailable.first() {
             return field_unavailable_message(lang, first);

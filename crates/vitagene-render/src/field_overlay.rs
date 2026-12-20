@@ -27,7 +27,7 @@ pub const FIELD_PALETTE_VERSION: u16 = 1;
 pub const MIN_FIELD_OVERLAY_LAYERS: usize = 1;
 /// Maximum number of field layers the desktop may show at once.
 pub const MAX_FIELD_OVERLAY_LAYERS: usize = 2;
-/// Upper bound for one CPU heatmap (256 x 256, docs/06 §6.7).
+/// Maximum pixel count per CPU heatmap, including rectangular layers.
 pub const MAX_FIELD_HEATMAP_PIXELS: usize = 256 * 256;
 
 /// Sequential (single-family, brightness-increasing) field ramp stops.
@@ -133,7 +133,7 @@ impl FieldUnavailableReason {
             FieldUnavailableReason::InvalidBounds => "invalid world bounds".to_string(),
             FieldUnavailableReason::InvalidDimensions => "width/height is zero".to_string(),
             FieldUnavailableReason::TooLarge { width, height } => {
-                format!("heatmap {width}x{height} exceeds {}x{} CPU limit", 256, 256)
+                format!("heatmap {width}x{height} exceeds {MAX_FIELD_HEATMAP_PIXELS} pixels")
             }
             FieldUnavailableReason::ValueCountMismatch { expected, actual } => {
                 format!("value count {actual} does not match width*height {expected}")
@@ -188,8 +188,8 @@ impl FieldHeatmap {
 
 /// Result of planning up to `max_layers` field overlays.
 #[derive(Debug, Clone, PartialEq)]
-pub struct FieldOverlayPlan {
-    pub active: Vec<FieldHeatmap>,
+pub struct FieldOverlayPlan<T = FieldHeatmap> {
+    pub active: Vec<T>,
     pub unavailable: Vec<FieldUnavailable>,
     /// Valid layers skipped only because of the 1-2 layer limit.
     pub skipped_due_to_limit: Vec<(u16, u16)>,
@@ -197,7 +197,7 @@ pub struct FieldOverlayPlan {
     pub requested_layers: usize,
 }
 
-impl FieldOverlayPlan {
+impl<T> FieldOverlayPlan<T> {
     /// `true` when at least one field heatmap can be drawn.
     pub fn has_active(&self) -> bool {
         !self.active.is_empty()
@@ -423,7 +423,12 @@ pub fn build_raw_field_heatmap(
     let (expected, opacity) = validate_field_geometry(&spec, layer.values_q16_16.len())?;
     let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
     let mut rgba = Vec::with_capacity(expected * 4);
-    for &raw in &layer.values_q16_16 {
+    // Field rows start at world y=0. Image rows start at the top (max y).
+    for &raw in layer
+        .values_q16_16
+        .rchunks_exact(usize::from(layer.width))
+        .flatten()
+    {
         let Some(u) = normalize_absolute(raw, layer.range) else {
             return Err(FieldUnavailable {
                 field_id: layer.field_id,
@@ -446,6 +451,67 @@ pub fn build_raw_field_heatmap(
     })
 }
 
+/// A validated field borrowing its source. Planning never allocates pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedRenderField<'a> {
+    source: &'a RenderFieldLayer,
+    pub legend: FieldLegend,
+}
+
+impl<'a> PlannedRenderField<'a> {
+    fn new(source: &'a RenderFieldLayer, frame_tick: u64) -> Result<Self, FieldUnavailable> {
+        let spec = render_field_spec(source);
+        validate_field_geometry(&spec, source.values.len())?;
+        Ok(Self {
+            source,
+            legend: make_legend(&spec, frame_tick),
+        })
+    }
+
+    pub fn source(&self) -> &'a RenderFieldLayer {
+        self.source
+    }
+
+    /// Top row first, with straight alpha, for a BGRA8 texture upload.
+    pub fn bgra8(&self) -> Vec<u8> {
+        self.pixels::<true>()
+    }
+
+    fn pixels<const BGRA: bool>(&self) -> Vec<u8> {
+        static RAMP: std::sync::LazyLock<[Rgb8; 256]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|value| field_ramp_color(value as f32 / 255.0))
+        });
+        let ramp = &*RAMP;
+        let alpha = (self.legend.opacity * 255.0).round() as u8;
+        let mut pixels = Vec::with_capacity(self.source.values.len() * 4);
+        // Reverse whole rows, preserving the left-to-right order within each.
+        for &value in self
+            .source
+            .values
+            .rchunks_exact(usize::from(self.source.width))
+            .flatten()
+        {
+            let color = ramp[usize::from(value)];
+            let pixel = if BGRA {
+                [color.b, color.g, color.r, alpha]
+            } else {
+                [color.r, color.g, color.b, alpha]
+            };
+            pixels.extend_from_slice(&pixel);
+        }
+        pixels
+    }
+
+    fn into_heatmap(self) -> FieldHeatmap {
+        FieldHeatmap {
+            rgba: self.pixels::<false>(),
+            width: self.source.width,
+            height: self.source.height,
+            legend: self.legend,
+        }
+    }
+}
+
 /// Builds a CPU heatmap from an already-normalized [`RenderFieldLayer`].
 ///
 /// The source snapshot contract stores `values` as normalized `0..=255`
@@ -455,21 +521,7 @@ pub fn build_render_field_heatmap(
     layer: &RenderFieldLayer,
     frame_tick: u64,
 ) -> Result<FieldHeatmap, FieldUnavailable> {
-    let spec = render_field_spec(layer);
-    let (expected, opacity) = validate_field_geometry(&spec, layer.values.len())?;
-    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
-    let mut rgba = Vec::with_capacity(expected * 4);
-    for &value in &layer.values {
-        let color = field_ramp_color(f32::from(value) / 255.0);
-        rgba.extend_from_slice(&[color.r, color.g, color.b, alpha]);
-    }
-    let legend = make_legend(&spec, frame_tick);
-    Ok(FieldHeatmap {
-        legend,
-        width: layer.width,
-        height: layer.height,
-        rgba,
-    })
+    Ok(PlannedRenderField::new(layer, frame_tick)?.into_heatmap())
 }
 
 /// Plans up to `max_layers` (clamped to 1..=2) raw field overlays.
@@ -510,29 +562,23 @@ pub fn build_field_overlays_raw(
     }
 }
 
-/// Plans up to `max_layers` (clamped to 1..=2) normalized render-layer
-/// overlays, deterministically ordered by `(field_id, layer, id)`.
-pub fn build_field_overlays_from_render_layers(
-    layers: &[RenderFieldLayer],
+/// Validates and selects normalized overlays without cloning the layer data or
+/// generating a heatmap. Both the HUD and viewport use the same ordering.
+pub fn plan_render_field_overlays<'a>(
+    layers: impl IntoIterator<Item = &'a RenderFieldLayer>,
     frame_tick: u64,
     max_layers: usize,
-) -> FieldOverlayPlan {
+) -> FieldOverlayPlan<PlannedRenderField<'a>> {
     let max_layers = max_layers.clamp(MIN_FIELD_OVERLAY_LAYERS, MAX_FIELD_OVERLAY_LAYERS);
-    let mut order: Vec<usize> = (0..layers.len()).collect();
-    order.sort_by_key(|&index| {
-        (
-            layers[index].field_id,
-            layers[index].layer,
-            layers[index].id,
-        )
-    });
+    let mut order: Vec<_> = layers.into_iter().collect();
+    order.sort_by_key(|layer| (layer.field_id, layer.layer, layer.id));
+    let requested_layers = order.len();
     let mut active = Vec::new();
     let mut unavailable = Vec::new();
     let mut skipped_due_to_limit = Vec::new();
-    for index in order {
-        let layer = &layers[index];
-        match build_render_field_heatmap(layer, frame_tick) {
-            Ok(heatmap) if active.len() < max_layers => active.push(heatmap),
+    for layer in order {
+        match PlannedRenderField::new(layer, frame_tick) {
+            Ok(field) if active.len() < max_layers => active.push(field),
             Ok(_) => skipped_due_to_limit.push((layer.field_id, layer.layer)),
             Err(reason) => unavailable.push(reason),
         }
@@ -542,6 +588,26 @@ pub fn build_field_overlays_from_render_layers(
         unavailable,
         skipped_due_to_limit,
         max_layers,
-        requested_layers: layers.len(),
+        requested_layers,
+    }
+}
+
+/// Builds top-row-first RGBA images for the selected normalized overlays.
+pub fn build_field_overlays_from_render_layers(
+    layers: &[RenderFieldLayer],
+    frame_tick: u64,
+    max_layers: usize,
+) -> FieldOverlayPlan {
+    let plan = plan_render_field_overlays(layers, frame_tick, max_layers);
+    FieldOverlayPlan {
+        active: plan
+            .active
+            .into_iter()
+            .map(PlannedRenderField::into_heatmap)
+            .collect(),
+        unavailable: plan.unavailable,
+        skipped_due_to_limit: plan.skipped_due_to_limit,
+        max_layers: plan.max_layers,
+        requested_layers: plan.requested_layers,
     }
 }

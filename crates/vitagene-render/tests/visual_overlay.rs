@@ -291,6 +291,69 @@ fn normalized_render_field_layers_build_heatmaps_through_the_same_contract() {
 }
 
 #[test]
+fn field_pixels_project_world_rows_top_first_and_preserve_x_alpha_and_channels() {
+    let source = RenderFieldLayer {
+        width: 2,
+        height: 3,
+        bounds: WorldRect::new(0.0, 0.0, 2.0, 3.0),
+        values: vec![0, 32, 64, 96, 128, 255],
+        range: FieldRange::new(0, 255),
+        opacity: 0.5,
+        tick: 7,
+        ..Default::default()
+    };
+    let plan = vitagene_render::field_overlay::plan_render_field_overlays([&source], 8, 2);
+    assert_eq!(plan.active.len(), 1);
+    let planned = &plan.active[0];
+    assert!(std::ptr::eq(planned.source(), &source));
+    assert!(planned.legend.stale);
+    let bgra = planned.bgra8();
+    let heatmap = build_render_field_heatmap(&source, 8).unwrap();
+    assert_eq!(heatmap.legend, planned.legend);
+    let mut raw = raw_layer(
+        0,
+        0,
+        0,
+        source.values.iter().copied().map(i32::from).collect(),
+        source.range,
+    );
+    raw.width = source.width;
+    raw.height = source.height;
+    assert_eq!(build_raw_field_heatmap(&raw, 8).unwrap().rgba, heatmap.rgba);
+    assert_eq!(bgra.len(), 2 * 3 * 4);
+    for (index, sample) in [128u8, 255, 64, 96, 0, 32].into_iter().enumerate() {
+        let rgb = field_ramp_color(f32::from(sample) / 255.0);
+        let pixel = index * 4..index * 4 + 4;
+        assert_eq!(&bgra[pixel.clone()], &[rgb.b, rgb.g, rgb.r, 128]);
+        assert_eq!(&heatmap.rgba[pixel], &[rgb.r, rgb.g, rgb.b, 128]);
+    }
+}
+
+#[test]
+fn field_metadata_plan_applies_rectangular_pixel_budget_before_generating_pixels() {
+    let mut source = RenderFieldLayer {
+        width: 512,
+        height: 128,
+        bounds: WorldRect::new(0.0, 0.0, 512.0, 128.0),
+        values: vec![0; vitagene_render::MAX_FIELD_HEATMAP_PIXELS],
+        opacity: 1.0,
+        ..Default::default()
+    };
+    let plan = vitagene_render::field_overlay::plan_render_field_overlays([&source], 0, 2);
+    assert!(plan.has_active());
+    source.width = 513;
+    let rejected = vitagene_render::field_overlay::plan_render_field_overlays([&source], 0, 2);
+    assert!(!rejected.has_active());
+    assert_eq!(
+        rejected.unavailable[0].reason,
+        FieldUnavailableReason::TooLarge {
+            width: 513,
+            height: 128,
+        }
+    );
+}
+
+#[test]
 fn genome_colour_is_deterministic_versioned_and_never_role_based() {
     let digest = [0x11_u8; 32];
     let slot = genome_palette_slot(&digest, 1);

@@ -35,12 +35,13 @@ use std::time::Instant;
 use gpui::Image;
 use gpui::{
     App, Bounds, ContentMask, Corners, Element, ElementId, Font, FontStyle, FontWeight,
-    GlobalElementId, ImageFormat, InspectorElementId, LayoutId, PathBuilder, Pixels, Point,
-    Refineable as _, RenderImage, Rgba, ShapedLine, SharedString, Style, StyleRefinement, Styled,
-    TextAlign, TextRun, Window, fill, point, px, rgb, size,
+    GlobalElementId, InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Refineable as _,
+    RenderImage, Rgba, ShapedLine, SharedString, Style, StyleRefinement, Styled, TextAlign,
+    TextRun, Window, fill, point, px, rgb, size,
 };
 use vitagene_protocol::sim::{FrameCellV1, SimFrameV1, SimState};
 use vitagene_protocol::{BranchId, WorldId};
+use vitagene_render::field_overlay::{PlannedRenderField, plan_render_field_overlays};
 use vitagene_render::fx::{
     FxArc, FxAttackDescriptor, FxCross, FxDamageDescriptor, FxDeathDescriptor, FxDescriptor,
     FxFireDescriptor, FxFrameOutput, FxImpulseDescriptor, FxInstance, FxLodTier, FxPacket,
@@ -48,10 +49,10 @@ use vitagene_render::fx::{
     FxSubstanceShape, FxTransferDescriptor, FxWedge,
 };
 use vitagene_render::{
-    Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, FieldRange,
-    GLOW_PALETTE, LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS,
-    PhenotypeShapeDetail, Rgb8, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
-    build_field_overlays_from_render_layers, build_view_frame_interpolated,
+    Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, GLOW_PALETTE,
+    LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS, PhenotypeShapeDetail,
+    RenderFieldLayer, Rgb8, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
+    build_view_frame_interpolated,
 };
 
 use crate::demo_world::INITIAL_VIEW_BOUNDS;
@@ -123,26 +124,49 @@ impl SelectionState {
     }
 }
 
-/// Cached CPU field heatmap decoded into a GPUI `RenderImage`.
+/// Cached image plus the exact inputs determining its pixels. The same
+/// field/layer and tick can describe different values after an edit or fork.
 #[derive(Clone)]
 pub struct CachedFieldImage {
     pub tick: u64,
-    pub width: u16,
-    pub height: u16,
-    pub range: FieldRange,
-    pub opacity_bits: u32,
+    width: u16,
+    height: u16,
+    opacity_bits: u32,
+    values: Rc<[u8]>,
     pub image: Arc<RenderImage>,
 }
 
 impl CachedFieldImage {
-    fn matches(&self, heatmap: &vitagene_render::FieldHeatmap) -> bool {
-        self.tick == heatmap.legend.tick
-            && self.width == heatmap.width
-            && self.height == heatmap.height
-            && self.range == heatmap.legend.range
-            && self.opacity_bits == heatmap.legend.opacity.to_bits()
+    fn matches_pixels(&self, field: &PlannedRenderField<'_>) -> bool {
+        self.width == field.legend.width
+            && self.height == field.legend.height
+            && self.opacity_bits == field.legend.opacity.to_bits()
+            && self.values.as_ref() == field.source().values.as_slice()
+    }
+
+    fn new(field: &PlannedRenderField<'_>) -> Option<Self> {
+        let layer = field.source();
+        // GPUI consumes straight BGRA8 in an image::Frame. Construct it here
+        // so no delayed PNG decode can be attached to a newer snapshot.
+        let buffer = image::RgbaImage::from_raw(
+            u32::from(layer.width),
+            u32::from(layer.height),
+            field.bgra8(),
+        )?;
+        Some(Self {
+            tick: layer.tick,
+            width: layer.width,
+            height: layer.height,
+            opacity_bits: field.legend.opacity.to_bits(),
+            values: Rc::from(layer.values.as_slice()),
+            image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
+        })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/field_image_tests.rs"]
+mod field_image_tests;
 
 /// UI state shared between the root view (event handlers, inspector, status
 /// bar) and the [`WorldViewport`] element.
@@ -170,10 +194,8 @@ pub struct SharedViewport {
     /// Selected cell's genome-hash palette slot once `GetCell` supplied a digest
     /// that matches the current frame.
     pub selected_genome_slot: Option<(u64, u8)>,
-    /// CPU field heatmaps decoded for the viewport (keyed by field/layer).
+    /// At most two visible CPU heatmaps, keyed by field/layer.
     pub field_images: HashMap<(u16, u16), CachedFieldImage>,
-    /// Field PNG assets waiting for GPUI's asynchronous image decode.
-    pub field_pending_images: HashMap<(u16, u16), Arc<Image>>,
     /// Legends for the field layers active in the last prepaint.
     pub field_legends: Vec<FieldLegend>,
     /// Unavailable reasons from the last field overlay plan.
@@ -212,7 +234,6 @@ impl SharedViewport {
             ecology: Rc::default(),
             selected_genome_slot: None,
             field_images: HashMap::new(),
-            field_pending_images: HashMap::new(),
             field_legends: Vec::new(),
             field_unavailable: Vec::new(),
             field_skipped_due_to_limit: 0,
@@ -224,6 +245,40 @@ impl SharedViewport {
             },
             has_minimap_bounds: false,
             vfx: VfxPlayer::default(),
+        }
+    }
+
+    fn update_field_images<'a>(
+        &mut self,
+        layers: impl IntoIterator<Item = &'a RenderFieldLayer>,
+        frame_tick: u64,
+    ) {
+        let plan = plan_render_field_overlays(layers, frame_tick, MAX_FIELD_OVERLAY_LAYERS);
+        self.field_images.retain(|key, _| {
+            plan.active
+                .iter()
+                .any(|field| *key == (field.legend.field_id, field.legend.layer))
+        });
+        self.field_skipped_due_to_limit = plan.skipped_due_to_limit.len();
+        self.field_unavailable = plan
+            .unavailable
+            .iter()
+            .map(vitagene_render::FieldUnavailable::message)
+            .collect();
+        self.field_legends.clear();
+        for field in plan.active {
+            let key = (field.legend.field_id, field.legend.layer);
+            if let Some(cached) = self.field_images.get_mut(&key)
+                && cached.matches_pixels(&field)
+            {
+                cached.tick = field.legend.tick;
+            } else if let Some(image) = CachedFieldImage::new(&field) {
+                self.field_images.insert(key, image);
+            } else {
+                self.field_images.remove(&key);
+                continue;
+            }
+            self.field_legends.push(field.legend);
         }
     }
 
@@ -422,81 +477,13 @@ impl Element for WorldViewport {
             view_size,
             &self.lod_config,
         ));
-        // Field overlays: plan at most 1-2 visible layers from the current
-        // snapshot (metadata validated by vitagene-render) and decode each CPU
-        // heatmap PNG into a GPUI RenderImage. Layers without valid metadata
-        // are never replaced with placeholder quads.
-        let visible_field_sources: Vec<vitagene_render::RenderFieldLayer> = frame
-            .field_layers
-            .iter()
-            .filter_map(|view| self.current.field_layers.get(view.layer_index).cloned())
-            .collect();
-        let field_plan = build_field_overlays_from_render_layers(
-            &visible_field_sources,
+        self.shared.borrow_mut().update_field_images(
+            frame
+                .field_layers
+                .iter()
+                .filter_map(|view| self.current.field_layers.get(view.layer_index)),
             self.current.tick,
-            MAX_FIELD_OVERLAY_LAYERS,
         );
-        let active_keys: HashSet<(u16, u16)> = field_plan
-            .active
-            .iter()
-            .map(|heatmap| (heatmap.legend.field_id, heatmap.legend.layer))
-            .collect();
-        {
-            let mut shared = self.shared.borrow_mut();
-            shared
-                .field_images
-                .retain(|key, _| active_keys.contains(key));
-            shared
-                .field_pending_images
-                .retain(|key, _| active_keys.contains(key));
-            shared.field_legends = field_plan
-                .active
-                .iter()
-                .map(|heatmap| heatmap.legend.clone())
-                .collect();
-            shared.field_unavailable = field_plan
-                .unavailable
-                .iter()
-                .map(vitagene_render::FieldUnavailable::message)
-                .collect();
-            shared.field_skipped_due_to_limit = field_plan.skipped_due_to_limit.len();
-        }
-        for heatmap in &field_plan.active {
-            let key = (heatmap.legend.field_id, heatmap.legend.layer);
-            let already_cached = self
-                .shared
-                .borrow()
-                .field_images
-                .get(&key)
-                .is_some_and(|cached| cached.matches(heatmap));
-            if already_cached {
-                continue;
-            }
-            let pending = self.shared.borrow().field_pending_images.get(&key).cloned();
-            let image = pending.unwrap_or_else(|| {
-                Arc::new(Image::from_bytes(ImageFormat::Png, heatmap.to_png_rgba()))
-            });
-            if let Some(render_image) = image.clone().use_render_image(window, cx) {
-                let mut shared = self.shared.borrow_mut();
-                shared.field_pending_images.remove(&key);
-                shared.field_images.insert(
-                    key,
-                    CachedFieldImage {
-                        tick: heatmap.legend.tick,
-                        width: heatmap.width,
-                        height: heatmap.height,
-                        range: heatmap.legend.range,
-                        opacity_bits: heatmap.legend.opacity.to_bits(),
-                        image: render_image,
-                    },
-                );
-            } else {
-                self.shared
-                    .borrow_mut()
-                    .field_pending_images
-                    .insert(key, image);
-            }
-        }
 
         let (atlas, fx_text) = {
             let mut shared = self.shared.borrow_mut();

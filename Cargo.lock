@@ -5585,6 +5585,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "image",
  "vitagene-genevm",
  "vitagene-genome",
  "vitagene-genome-editor",
