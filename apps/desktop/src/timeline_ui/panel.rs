@@ -162,14 +162,16 @@ impl DesktopRuntime {
                     "timeline.timeline.current_branch",
                     format!("{}…", short_hex(&view.current_branch_id.to_hex(), 16)),
                 ));
-            let branch_rows = view
-                .branches
+            let branch_rows = state
+                .earlier_branches
                 .iter()
+                .chain(&view.branches)
                 .map(|branch| {
-                    let selected = self.checkpoints.browse_branch == Some(branch.branch_id)
-                        || self.checkpoints.active_branch == Some(branch.branch_id);
+                    let selected = self.checkpoints.browse_branch == Some(branch.branch_id);
                     let id = branch.branch_id;
-                    let forked = if branch.parent_branch_id.is_some() {
+                    let forked = if branch.parent_branch_id.is_some()
+                        || branch.fork_checkpoint_id.is_some()
+                    {
                         format!(" · {}", tr(lang, "checkpoint.branch_forked"))
                     } else {
                         String::new()
@@ -247,7 +249,7 @@ impl DesktopRuntime {
                 world_box.child(div().text_xs().text_color(rgb(CYAN)).child(format!(
                     "{} ({})",
                     tr(lang, "timeline.timeline.branches_title"),
-                    view.branches.len()
+                    branch_rows.len()
                 )));
             if branch_rows.is_empty() {
                 branches_box = branches_box.child(
@@ -510,6 +512,11 @@ impl DesktopRuntime {
         body = body.child(replay_box);
 
         // Fork name input + restore/fork actions.
+        if let Some(hint) = self.checkpoint_action_hint(lang) {
+            body = body.child(hint);
+        }
+        let ready =
+            self.checkpoints.is_available() && self.checkpoints.command_pending_hint().is_none();
         let branch_text = if self.checkpoints.branch_name_input.is_empty() {
             tr(lang, "timeline.timeline.fork_placeholder")
         } else {
@@ -569,7 +576,7 @@ impl DesktopRuntime {
                 .child(Self::compact_button(
                     "timeline-restore-button",
                     tr(lang, "timeline.timeline.restore_button"),
-                    self.checkpoints.is_available(),
+                    ready && !self.checkpoints.browsing_other_branch(),
                     CYAN,
                     cx,
                     |this, _window, cx| this.timeline_restore_action(cx),
@@ -584,7 +591,7 @@ impl DesktopRuntime {
                 .child(Self::compact_button(
                     "timeline-fork-button",
                     tr(lang, "timeline.timeline.fork_button"),
-                    self.checkpoints.is_available(),
+                    ready,
                     AMBER,
                     cx,
                     |this, _window, cx| this.timeline_fork_action(cx),

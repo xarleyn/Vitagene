@@ -62,6 +62,20 @@ impl DesktopRuntime {
 
     pub(crate) fn timeline_drive(&mut self) {
         self.timeline_sync_context();
+        // Both overlays use the same catalog. Only request branch metadata
+        // when opening Checkpoints, without the Timeline analytics queries.
+        if let Some(page) = self.timeline.take_branch_page() {
+            self.checkpoints.observe_branch_page(page);
+            if let Some(cursor) = page.next_cursor.clone() {
+                let snapshot = page.snapshot.clone();
+                self.request_branch_page(snapshot, Some(cursor));
+            }
+        }
+        if self.ui.overlay == Overlay::Checkpoints
+            && self.timeline.branches_state == TimelineLoadState::Idle
+        {
+            self.refresh_checkpoint_branches();
+        }
         if self.ui.overlay != Overlay::Timeline {
             return;
         }
@@ -130,13 +144,32 @@ impl DesktopRuntime {
                 .timeline
                 .on_send_error(TimelineQueryKind::Lineage, error),
         }
+        self.request_branch_page(snapshot, None);
+    }
+
+    pub(crate) fn refresh_checkpoint_branches(&mut self) {
+        self.timeline_sync_context();
+        if self.checkpoints.is_available()
+            && self.timeline.branches_request.is_none()
+            && let Some(snapshot) = self.timeline_snapshot()
+        {
+            self.request_branch_page(snapshot, None);
+        }
+    }
+
+    fn request_branch_page(&mut self, snapshot: SnapshotRefV1, cursor: Option<Vec<u8>>) {
+        let append = cursor.is_some();
         match self
             .bridge
-            .v2_query_branches(snapshot, TIMELINE_BRANCH_PAGE_LIMIT, None)
+            .v2_query_branches(snapshot, TIMELINE_BRANCH_PAGE_LIMIT, cursor)
         {
             Ok(request_id) => {
-                self.timeline
-                    .mark_request(TimelineQueryKind::Branches, request_id);
+                if append {
+                    self.timeline.mark_next_branch_page(request_id);
+                } else {
+                    self.timeline
+                        .mark_request(TimelineQueryKind::Branches, request_id);
+                }
                 self.poll_requested = true;
             }
             Err(error) => self
@@ -265,10 +298,7 @@ impl DesktopRuntime {
         branch_id: vitagene_protocol::BranchId,
         cx: &mut Context<Self>,
     ) {
-        if self.checkpoints.select_browse_branch(branch_id) {
-            self.checkpoints_request_refresh(false);
-        }
-        cx.notify();
+        self.checkpoints_select_branch_action(branch_id, cx);
     }
 
     pub(crate) fn timeline_focus_action(&mut self, focus: TimelineFocus, cx: &mut Context<Self>) {

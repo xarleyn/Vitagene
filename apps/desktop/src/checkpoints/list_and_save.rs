@@ -95,6 +95,11 @@ impl CheckpointsState {
     }
 
     pub fn set_error(&mut self, error: CheckpointError) {
+        // Both views already show the pending operation. A blocked second
+        // click must not hide a poll failure or survive a successful commit.
+        if error.message_key.is_some() && error.message_key == self.command_pending_hint() {
+            return;
+        }
         // A late list, detail or poll reply must not replace the cause of
         // a rejected command. A new user action clears the old error.
         if !error.operation.is_command()
@@ -127,25 +132,41 @@ impl CheckpointsState {
     pub(super) fn ensure_known_branch(
         &mut self,
         branch_id: BranchId,
-        fork_name: Option<&str>,
+        name: Option<&str>,
         from: Option<BranchId>,
     ) {
-        if let Some(existing) = self.branches.iter_mut().find(|b| b.id == branch_id) {
-            if existing.name.is_none()
-                && let Some(name) = fork_name
-            {
-                existing.name = Some(name.to_owned());
+        match self.branches.binary_search_by_key(&branch_id, |b| b.id) {
+            Ok(index) => {
+                let existing = &mut self.branches[index];
+                if let Some(name) = name {
+                    existing.name = Some(name.to_owned());
+                }
+                existing.forked_from = from.or(existing.forked_from);
             }
-            if existing.forked_from.is_none() {
-                existing.forked_from = from;
-            }
+            Err(index) => self.branches.insert(
+                index,
+                KnownBranch {
+                    id: branch_id,
+                    name: name.map(str::to_owned),
+                    forked_from: from,
+                },
+            ),
+        }
+    }
+
+    pub fn observe_branch_page(
+        &mut self,
+        page: &vitagene_protocol::sim_v2_queries::BranchesViewV1,
+    ) {
+        if self.active_world != Some(page.world.world_id)
+            || self.active_branch != Some(page.current_branch_id)
+            || self.active_epoch != Some(page.snapshot.world_epoch)
+        {
             return;
         }
-        self.branches.push(KnownBranch {
-            id: branch_id,
-            name: fork_name.map(str::to_owned),
-            forked_from: from,
-        });
+        for row in &page.branches {
+            self.ensure_known_branch(row.branch_id, Some(&row.branch_name), row.parent_branch_id);
+        }
     }
 
     /// Observe authoritative world/branch/epoch identity from host frames or
@@ -159,6 +180,14 @@ impl CheckpointsState {
         revision: u64,
     ) -> bool {
         let old_world = self.active_world;
+        if old_world.is_some_and(|old| old != world_id) {
+            // Branch IDs and request numbers can be reused in another world.
+            // Drop repository state but keep the user's unsent text.
+            let mut fresh = Self::new(self.availability.clone());
+            fresh.save_draft = self.save_draft.clone();
+            fresh.branch_name_input = std::mem::take(&mut self.branch_name_input);
+            *self = fresh;
+        }
         let old_branch = self.active_branch;
         let old_epoch = self.active_epoch;
         let branch_changed = old_branch != Some(branch_id);
@@ -206,6 +235,7 @@ impl CheckpointsState {
         self.checkpoints.clear();
         self.selected_checkpoint = None;
         self.inspected_checkpoint = None;
+        self.detail_request = None;
         self.next_cursor = None;
         self.list_loaded = false;
         self.list_loading = false;
@@ -377,20 +407,24 @@ impl CheckpointsState {
                     ));
                     return true;
                 }
+                // Validate the entire page before showing any part of it.
+                if list.checkpoints.iter().any(|row| {
+                    row.branch_id != list.branch_id || self.active_world != Some(row.world_id)
+                }) {
+                    self.set_error(CheckpointError::unexpected(
+                        operation,
+                        "checkpoint summary belongs to a different world or branch",
+                    ));
+                    return true;
+                }
                 if pending.append {
+                    let mut known: std::collections::BTreeSet<_> = self
+                        .checkpoints
+                        .iter()
+                        .map(|row| row.checkpoint_id)
+                        .collect();
                     for summary in list.checkpoints {
-                        if summary.branch_id != list.branch_id {
-                            self.set_error(CheckpointError::unexpected(
-                                operation,
-                                "checkpoint summary belongs to a different branch than the list",
-                            ));
-                            return true;
-                        }
-                        if !self
-                            .checkpoints
-                            .iter()
-                            .any(|existing| existing.checkpoint_id == summary.checkpoint_id)
-                        {
+                        if known.insert(summary.checkpoint_id) {
                             self.checkpoints.push(summary);
                         }
                     }
@@ -464,7 +498,41 @@ impl CheckpointsState {
         self.branch_name_input.pop();
     }
 
+    pub fn command_pending_hint(&self) -> Option<&'static str> {
+        if self.save_request.is_some()
+            || self.job.as_ref().is_some_and(|job| {
+                matches!(job.status.state, JobStateV1::Queued | JobStateV1::Writing)
+            })
+        {
+            Some("checkpoint.err.save_pending")
+        } else if self.restore_request.is_some() || self.fork_request.is_some() {
+            Some("checkpoint.err.activation_pending")
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn require_idle(
+        &self,
+        operation: CheckpointOperation,
+    ) -> Result<(), CheckpointError> {
+        if let Some(hint) = self.command_pending_hint() {
+            return Err(CheckpointError::local(
+                operation,
+                SimErrorCode::Busy,
+                true,
+                hint,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn browsing_other_branch(&self) -> bool {
+        self.browse_branch.is_some() && self.browse_branch != self.active_branch
+    }
+
     pub fn build_save_command(&self) -> Result<SaveCommandV1, CheckpointError> {
+        self.require_idle(CheckpointOperation::Save)?;
         if !self.is_available() {
             let reason = self
                 .unavailable_reason()

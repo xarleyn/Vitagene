@@ -6,6 +6,7 @@ impl CheckpointsState {
         &self,
         current_state: SimState,
     ) -> Result<RestoreCommandV1, CheckpointError> {
+        self.require_idle(CheckpointOperation::Restore)?;
         if !self.is_available() {
             let reason = self
                 .unavailable_reason()
@@ -34,12 +35,20 @@ impl CheckpointsState {
                 "checkpoint.err.select_checkpoint",
             ));
         };
-        if self.selected_summary().is_none() {
+        let Some(summary) = self.selected_summary() else {
             return Err(CheckpointError::local(
                 CheckpointOperation::Restore,
                 SimErrorCode::CheckpointUnavailable,
                 false,
                 "checkpoint.err.unknown_checkpoint",
+            ));
+        };
+        if Some(summary.branch_id) != self.active_branch {
+            return Err(CheckpointError::local(
+                CheckpointOperation::Restore,
+                SimErrorCode::InvalidState,
+                false,
+                "checkpoint.err.fork_required",
             ));
         }
         Ok(RestoreCommandV1 { checkpoint_id })
@@ -111,6 +120,7 @@ impl CheckpointsState {
         &self,
         current_state: SimState,
     ) -> Result<ForkCommandV1, CheckpointError> {
+        self.require_idle(CheckpointOperation::Fork)?;
         if !self.is_available() {
             let reason = self
                 .unavailable_reason()
@@ -197,6 +207,7 @@ impl CheckpointsState {
         self.fork_request = Some(PendingFork {
             request_id,
             checkpoint_id,
+            source_branch: self.selected_summary().map(|summary| summary.branch_id),
             branch_name,
         });
         self.last_error = None;
@@ -221,8 +232,11 @@ impl CheckpointsState {
         self.fork_request = None;
         match result {
             Ok(fork) => {
-                let source_branch = self.active_branch;
-                self.ensure_known_branch(fork.branch_id, Some(&pending.branch_name), source_branch);
+                self.ensure_known_branch(
+                    fork.branch_id,
+                    Some(&pending.branch_name),
+                    pending.source_branch,
+                );
                 self.active_branch = Some(fork.branch_id);
                 self.active_epoch = Some(fork.world_epoch);
                 // Fork activates the new branch; the source branch list is
@@ -238,7 +252,9 @@ impl CheckpointsState {
                     revision: fork.revision,
                     branch_name: pending.branch_name.clone(),
                 };
-                self.branch_name_input.clear();
+                if self.branch_name_input.trim() == pending.branch_name {
+                    self.branch_name_input.clear();
+                }
                 self.job = None;
                 self.last_error = None;
             }
@@ -308,6 +324,15 @@ impl CheckpointsState {
         self.detail_request = None;
         match result {
             Ok(summary) => {
+                if self.active_world != Some(summary.world_id)
+                    || self.browse_branch != Some(summary.branch_id)
+                {
+                    self.set_error(CheckpointError::unexpected(
+                        CheckpointOperation::GetCheckpoint,
+                        "checkpoint detail belongs to a different world or branch",
+                    ));
+                    return true;
+                }
                 if summary.checkpoint_id != checkpoint_id {
                     self.set_error(CheckpointError::unexpected(
                         CheckpointOperation::GetCheckpoint,

@@ -220,7 +220,7 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ("checkpoint.title", "CHECKPOINTS / TIMELINE"),
     (
         "checkpoint.subtitle",
-        "Save, restore and fork durable checkpoints through the host repository (protocol v1).",
+        "Select a branch to browse its checkpoints. Browsing leaves the open world unchanged.",
     ),
     ("checkpoint.active_world", "WORLD"),
     ("checkpoint.active_branch", "ACTIVE BRANCH"),
@@ -254,7 +254,7 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ("checkpoint.job_polls", "POLLS"),
     ("checkpoint.job_retry", "RETRY JOB POLL"),
     ("checkpoint.job_none", "no save job in this session"),
-    ("checkpoint.list_title", "CHECKPOINTS · CURRENT BRANCH"),
+    ("checkpoint.list_title", "CHECKPOINTS · SELECTED BRANCH"),
     (
         "checkpoint.list_empty",
         "No checkpoints for this branch yet.",
@@ -355,6 +355,18 @@ pub(super) const EN_3: &[(&str, &str)] = &[
     ),
     ("checkpoint.err.label_too_long", "label exceeds 256 bytes"),
     ("checkpoint.err.invalid_label", "label is invalid"),
+    (
+        "checkpoint.err.fork_required",
+        "You are browsing another branch. To continue from it, select a checkpoint, name a new branch and click Fork. Save always writes to the active branch.",
+    ),
+    (
+        "checkpoint.err.save_pending",
+        "Waiting for the save to reach disk. Save, Restore and Fork are on hold until the result arrives.",
+    ),
+    (
+        "checkpoint.err.activation_pending",
+        "Loading the world. Wait for it to finish before starting another operation.",
+    ),
     (
         "checkpoint.err.pause_required",
         "Pause the simulation first (Restore/Fork allow Paused or Error only)",

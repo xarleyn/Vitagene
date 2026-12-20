@@ -11,6 +11,7 @@ impl DesktopRuntime {
         self.sync_checkpoint_ui_prefs();
         self.checkpoints_sync_context();
         self.ui.open_overlay(Overlay::Checkpoints);
+        self.refresh_checkpoint_branches();
         self.checkpoints_drive(Instant::now());
         cx.notify();
     }
@@ -95,6 +96,7 @@ impl DesktopRuntime {
     pub(crate) fn checkpoints_refresh_action(&mut self, cx: &mut Context<Self>) {
         self.checkpoints_sync_context();
         self.checkpoints.begin_user_query();
+        self.refresh_checkpoint_branches();
         self.checkpoints_request_refresh(false);
         cx.notify();
     }

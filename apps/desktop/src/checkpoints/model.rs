@@ -299,9 +299,7 @@ pub struct RefreshIntent {
     pub append: bool,
 }
 
-/// Branch known to this UI session (initial branch + forks created here).
-/// Protocol v1 has no `ListBranches` query, so this is session-local and
-/// explicitly not a persistence catalog enumeration.
+/// Branch discovered via GetBranches or observed during a local activation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownBranch {
     pub id: BranchId,
@@ -320,6 +318,7 @@ pub(super) struct PendingListRequest {
 pub(super) struct PendingFork {
     pub(super) request_id: u128,
     pub(super) checkpoint_id: CheckpointId,
+    pub(super) source_branch: Option<BranchId>,
     pub(super) branch_name: String,
 }
 

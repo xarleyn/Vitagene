@@ -128,7 +128,15 @@ impl DesktopRuntime {
         }
         body = body
             .child(self.checkpoint_identity_line(lang))
-            .child(div().flex().flex_wrap().gap_1().children(branch_buttons))
+            .child(div().flex().flex_wrap().gap_1().children(branch_buttons));
+        if self.checkpoints.is_available()
+            && let Some(error) = self.timeline.branches_error.as_ref()
+        {
+            body = body.child(div().text_xs().text_color(rgb(AMBER)).child(
+                crate::timeline::format_query_error(lang, "timeline.source.get_branches", error),
+            ));
+        }
+        body = body
             .child(self.checkpoint_save_section(lang, cx))
             .child(self.checkpoint_job_section(lang, cx))
             .child(self.checkpoint_list_section(lang, cx))
@@ -176,6 +184,9 @@ impl DesktopRuntime {
                         |this, _window, cx| this.close_overlay(cx),
                     )),
             );
+        if let Some(hint) = self.checkpoint_action_hint(lang) {
+            card = card.child(hint);
+        }
         if let Some(error) = &self.checkpoints.last_error {
             let message = error.display(lang);
             let diagnostic = error.diagnostic();

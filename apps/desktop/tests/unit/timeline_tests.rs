@@ -824,11 +824,40 @@ fn timeline_state_handles_context_loading_errors_empty_and_paging() {
             head_checkpoint_id: None,
             is_current: true,
         }],
-        next_cursor: None,
+        next_cursor: Some(vec![1]),
     };
-    assert!(state.on_query_reply(18, Ok(V2BridgeResult::Branches(Box::new(branches)))));
+    assert!(state.on_query_reply(18, Ok(V2BridgeResult::Branches(Box::new(branches.clone())))));
     assert_eq!(state.branches_state, TimelineLoadState::Loaded);
     assert_eq!(state.branches_view.as_ref().unwrap().branches.len(), 1);
+    let mut checkpoints =
+        crate::checkpoints::CheckpointsState::new(state.checkpoint_support.clone());
+    checkpoints.observe_context(world, branch, 0, 10, 10);
+    checkpoints.observe_branch_page(state.take_branch_page().unwrap());
+    assert!(state.take_branch_page().is_none());
+    let other = BranchId::from_bytes([0xfe; 16]);
+    let mut next = branches.clone();
+    next.branches[0].branch_id = other;
+    next.branches[0].branch_name = "saved fork".to_owned();
+    next.branches[0].is_current = false;
+    next.next_cursor = None;
+    state.mark_next_branch_page(19);
+    assert!(state.on_query_reply(19, Ok(V2BridgeResult::Branches(Box::new(next.clone())))));
+    checkpoints.observe_branch_page(state.take_branch_page().unwrap());
+    assert_eq!(state.earlier_branches, branches.branches);
+    assert!(checkpoints.select_browse_branch(other));
+    assert_eq!(checkpoints.active_branch, Some(branch));
+    assert_eq!(checkpoints.branches.len(), 2);
+    // A late page must not replace a newer list or cross the epoch boundary.
+    state.mark_request(TimelineQueryKind::Branches, 20);
+    state.mark_request(TimelineQueryKind::Branches, 21);
+    assert!(!state.on_query_reply(20, Ok(V2BridgeResult::Branches(Box::new(next)))));
+    assert!(state.on_query_reply(21, Ok(V2BridgeResult::Branches(Box::new(branches.clone())))));
+    assert!(state.take_branch_page().is_some());
+    state.mark_next_branch_page(22);
+    assert!(state.on_query_reply(22, Ok(V2BridgeResult::Branches(Box::new(branches.clone())))));
+    assert_eq!(state.branches_state, TimelineLoadState::Error);
+    assert!(state.take_branch_page().is_none());
+    state.mark_request(TimelineQueryKind::Branches, 23);
 
     // Context change clears cached data and flags refresh.
     let changed = state.observe_context(
@@ -849,6 +878,8 @@ fn timeline_state_handles_context_loading_errors_empty_and_paging() {
     assert!(state.lineage_events.is_empty());
     assert!(state.milestones_events.is_empty());
     assert!(state.branches_view.is_none());
+    assert!(state.earlier_branches.is_empty());
+    assert!(!state.on_query_reply(23, Ok(V2BridgeResult::Branches(Box::new(branches)))));
     assert_eq!(state.analytics_state, TimelineLoadState::Idle);
 
     // Send error is mapped honestly.

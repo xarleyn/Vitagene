@@ -495,6 +495,23 @@ fn quota_failed_save_job_is_surfaced_without_fake_checkpoint() {
     state.mark_job_request(2, job_id);
     assert!(state.on_job_reply(2, Ok(done.clone()), now));
     assert_eq!(state.last_action, LastCheckpointAction::None);
+    // The failed save leaves the original host usable and the error visible
+    // across the next authoritative frame.
+    bridge.step(1).unwrap();
+    wait_until(
+        || bridge.status().tick == 1 && !bridge.status().pending_any(),
+        "continue after a failed commit",
+    );
+    let status = bridge.status();
+    assert_eq!(status.branch_id, Some(HOST_BRANCH_ID));
+    assert_eq!(status.world_epoch, Some(0));
+    state.observe_context(
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        0,
+        status.tick,
+        status.revision,
+    );
     let error = state.last_error.as_ref().expect("failed job error");
     assert_eq!(error.operation, CheckpointOperation::Save);
     assert_eq!(error.code, Some(SimErrorCode::QuotaExceeded));
@@ -635,6 +652,57 @@ fn snapshot_budget_error(operation: CheckpointOperation) -> SimErrorV1 {
         SimErrorCode::QuotaExceeded,
         &format!("snapshot work budget exceeded for {operation:?}: estimated 11468805 > 10000000"),
     )
+}
+
+#[test]
+fn checkpoint_pages_and_details_stay_in_their_own_world_and_branch() {
+    let branch = HOST_BRANCH_ID;
+    let other_world = vitagene_protocol::WorldId::from_bytes(*b"other-test-world");
+    let mut state = available_state(branch);
+    let original = sample_summary(1, 1, branch, "A");
+    let id = original.checkpoint_id;
+    let page = |checkpoints| CheckpointListV1 {
+        branch_id: branch,
+        checkpoints,
+        next_cursor: Some(vec![1]),
+    };
+    state.mark_list_request(1, branch, false);
+    assert!(state.on_list_reply(1, Ok(page(vec![original.clone()]))));
+    assert!(state.select_checkpoint(id));
+    let mut foreign = original.clone();
+    foreign.world_id = other_world;
+    for append in [false, true] {
+        for wrong in [
+            foreign.clone(),
+            sample_summary(3, 0, BranchId::from_bytes(*b"other-branch-001"), "B"),
+        ] {
+            state.mark_list_request(2, branch, append);
+            assert!(state.on_list_reply(
+                2,
+                Ok(page(vec![sample_summary(2, 2, branch, "new"), wrong]))
+            ));
+            assert!(state.last_error.is_some());
+            assert_eq!(
+                state.checkpoints.as_slice(),
+                std::slice::from_ref(&original)
+            );
+            assert_eq!(state.selected_checkpoint, Some(id));
+        }
+    }
+    state.mark_detail_request(3, id);
+    assert!(state.on_checkpoint_reply(3, Ok(foreign)));
+    assert!(state.inspected_checkpoint.is_none());
+    state.mark_detail_request(4, id);
+    state.mark_list_request(5, branch, false);
+    state.branch_name_input = "unsubmitted".to_owned();
+    assert!(state.observe_context(other_world, branch, 0, 0, 0));
+    assert!(!state.on_checkpoint_reply(4, Ok(original.clone())));
+    assert!(!state.on_list_reply(5, Ok(page(vec![original]))));
+    assert!(state.checkpoints.is_empty());
+    assert!(state.selected_checkpoint.is_none());
+    assert!(state.next_cursor.is_none());
+    assert_eq!(state.branch_name_input, "unsubmitted");
+    assert!(state.take_refresh_needed());
 }
 
 #[test]
@@ -903,6 +971,84 @@ fn checkpoint_state_job_polling_is_bounded_and_truthful() {
         state.last_error.as_ref().and_then(|error| error.code),
         Some(SimErrorCode::Internal)
     );
+}
+
+#[test]
+fn checkpoint_commands_wait_for_save_outcome_without_losing_errors_or_input() {
+    let mut state = available_state(HOST_BRANCH_ID);
+    let summary = sample_summary(1, 2, HOST_BRANCH_ID, "old");
+    state.checkpoints.push(summary.clone());
+    assert!(state.select_checkpoint(summary.checkpoint_id));
+    state.branch_name_input = "next".to_owned();
+    state.save_draft.label = "now".to_owned();
+    let metadata = SaveMetadata {
+        reason: CheckpointReason::Manual,
+        label: Some("now".to_owned()),
+        pin: true,
+    };
+    let now = Instant::now();
+    let assert_locked = |state: &mut CheckpointsState| {
+        for error in [
+            state.build_restore_command(SimState::Paused).unwrap_err(),
+            state.build_fork_command(SimState::Paused).unwrap_err(),
+            state.build_save_command().unwrap_err(),
+        ] {
+            assert_eq!(error.code, Some(SimErrorCode::Busy));
+            assert_eq!(error.message_key, Some("checkpoint.err.save_pending"));
+            state.set_error(error);
+        }
+        assert_eq!(state.selected_checkpoint, Some(summary.checkpoint_id));
+        assert_eq!(state.active_branch, Some(HOST_BRANCH_ID));
+        assert_eq!(state.active_epoch, Some(0));
+        assert_eq!(state.save_draft.label, "now");
+        assert_eq!(state.branch_name_input, "next");
+    };
+    state.mark_save_sent(1, metadata.clone());
+    assert_locked(&mut state);
+    assert!(state.on_save_reply(1, Ok(job_status(7, JobStateV1::Queued, None)), now));
+    assert_locked(&mut state);
+    state.mark_job_request(2, JobId(7));
+    assert!(state.on_job_reply(2, Ok(job_status(7, JobStateV1::Writing, None)), now));
+    assert_locked(&mut state);
+    state.mark_job_request(3, JobId(7));
+    assert!(state.on_job_reply(3, Err(error_from_code(SimErrorCode::NotFound, "lost")), now));
+    assert_locked(&mut state);
+    assert_eq!(
+        state.last_error.as_ref().unwrap().operation,
+        CheckpointOperation::GetJob
+    );
+    assert!(state.retry_job_poll(now));
+    state.mark_job_request(4, JobId(7));
+    assert!(state.on_job_reply(4, Ok(job_status(7, JobStateV1::Failed, None)), now));
+    state.mark_list_request(5, HOST_BRANCH_ID, false);
+    assert!(state.on_list_reply(
+        5,
+        Ok(CheckpointListV1 {
+            branch_id: HOST_BRANCH_ID,
+            checkpoints: vec![summary.clone()],
+            next_cursor: None,
+        })
+    ));
+    let error = state.last_error.as_ref().unwrap();
+    assert_eq!(error.operation, CheckpointOperation::Save);
+    assert_eq!(error.code, Some(SimErrorCode::QuotaExceeded));
+    assert_eq!(state.last_action, LastCheckpointAction::None);
+    assert_eq!(state.active_epoch, Some(0));
+    assert_eq!(state.selected_checkpoint, Some(summary.checkpoint_id));
+    assert_eq!(state.build_save_command().unwrap().label, metadata.label);
+    state.mark_save_sent(6, metadata);
+    assert!(state.on_save_reply(
+        6,
+        Ok(job_status(
+            8,
+            JobStateV1::Committed,
+            Some(summary.checkpoint_id)
+        )),
+        now
+    ));
+    assert!(state.last_error.is_none());
+    assert!(state.build_restore_command(SimState::Paused).is_ok());
+    assert!(state.build_fork_command(SimState::Paused).is_ok());
 }
 
 #[test]
@@ -1378,6 +1524,146 @@ fn checkpoint_overlay_renders_unavailable_demo_with_keyboard_and_focus() {
         assert_eq!(view.ui.overlay, Overlay::None);
     });
     window.draw();
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn checkpoint_overlay_reopens_saved_branch_and_continues_by_fork() {
+    let dir = TestDir::new("reopen-fork");
+    let open = || {
+        SimBridge::spawn_scheduler_with_config(BridgeConfig {
+            repository_path: Some(dir.path.clone()),
+            ..BridgeConfig::default()
+        })
+        .unwrap()
+    };
+    let initial = open();
+    wait_until(
+        || initial.status().branch_id == Some(HOST_BRANCH_ID),
+        "main branch",
+    );
+    let base = save_and_commit(&initial, "A", true);
+    let request = initial
+        .fork_checkpoint(ForkCommandV1 {
+            checkpoint_id: base,
+            branch_name: "B".to_owned(),
+        })
+        .unwrap();
+    let Some(SimReplyResultV1::Fork(fork)) = wait_checkpoint_reply(&initial, request).unwrap()
+    else {
+        panic!("expected fork result");
+    };
+    let source = fork.branch_id;
+    initial.step(3).unwrap();
+    wait_until(
+        || initial.status().tick == 3 && !initial.status().pending_any(),
+        "fork step",
+    );
+    let saved = save_and_commit(&initial, "B1", true);
+    drop(initial);
+
+    // A fresh desktop starts with just the active branch in its UI state.
+    let (mut app, mut window) = open_checkpoint_desktop(open());
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                view.checkpoints.active_branch == Some(HOST_BRANCH_ID)
+            })
+        },
+        "fresh host",
+    );
+    window.update(|view, _, cx| view.open_checkpoints(cx));
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                view.checkpoints.list_loaded
+                    && view
+                        .checkpoints
+                        .branches
+                        .iter()
+                        .any(|row| row.id == source && row.name.as_deref() == Some("B"))
+            })
+        },
+        "saved branch from GetBranches without opening Timeline",
+    );
+    window.update(|view, _, cx| {
+        assert!(view.checkpoints.select_checkpoint(base));
+        view.checkpoints.mark_detail_request(u128::MAX, base);
+        view.checkpoints_select_branch_action(source, cx);
+        assert_eq!(view.checkpoints.selected_checkpoint, None);
+        assert!(!view.checkpoints.detail_request_matches(u128::MAX));
+    });
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                view.checkpoints.list_loaded && view.checkpoints.select_checkpoint(saved)
+            })
+        },
+        "checkpoint B1",
+    );
+    window.update(|view, _, cx| {
+        assert_eq!(view.checkpoints.selected_summary().unwrap().tick, 3);
+        view.checkpoints_restore_action(cx);
+        let error = view.checkpoints.last_error.as_ref().unwrap();
+        assert_eq!(error.message_key, Some("checkpoint.err.fork_required"));
+        assert!(error.display(Language::Ru).contains("Форк"));
+        assert!(error.display(Language::En).contains("Fork"));
+        assert_eq!(view.bridge.status().world_epoch, Some(0));
+        assert_eq!(view.bridge.status().tick, 0);
+        view.open_timeline(cx);
+        view.timeline_select_branch_action(HOST_BRANCH_ID, cx);
+        view.timeline_select_branch_action(source, cx);
+        assert_eq!(view.checkpoints.browse_branch, Some(source));
+    });
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                view.checkpoints.list_loaded && view.checkpoints.select_checkpoint(saved)
+            })
+        },
+        "timeline selection B1",
+    );
+    window.update(|view, _, cx| {
+        view.checkpoints.branch_name_input = "C".to_owned();
+        view.timeline_fork_action(cx);
+        view.checkpoints.branch_name_input = "next draft".to_owned();
+    });
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                matches!(
+                    view.checkpoints.last_action,
+                    LastCheckpointAction::Forked { checkpoint_id, .. } if checkpoint_id == saved
+                )
+            })
+        },
+        "fork from reopened B1",
+    );
+    window.update(|view, _, _| {
+        let status = view.bridge.status();
+        assert_eq!(status.tick, 3);
+        assert_eq!(status.world_epoch, Some(1));
+        assert_eq!(status.state, SimState::Paused);
+        let branch = status.branch_id.unwrap();
+        assert_ne!(branch, HOST_BRANCH_ID);
+        assert_ne!(branch, source);
+        assert_eq!(view.checkpoints.browse_branch, Some(branch));
+        let created = view
+            .checkpoints
+            .branches
+            .iter()
+            .find(|b| b.id == branch)
+            .unwrap();
+        assert_eq!(created.forked_from, Some(source));
+        assert_eq!(created.name.as_deref(), Some("C"));
+        assert_eq!(view.checkpoints.branch_name_input, "next draft");
+    });
     drop(window);
     app.update(|cx| cx.shutdown());
 }

@@ -2,6 +2,30 @@
 use super::*;
 
 impl DesktopRuntime {
+    pub(crate) fn checkpoint_action_hint(&self, lang: Language) -> Option<Div> {
+        let key = self.checkpoints.command_pending_hint().or_else(|| {
+            self.checkpoints
+                .browsing_other_branch()
+                .then_some("checkpoint.err.fork_required")
+        })?;
+        if self
+            .checkpoints
+            .last_error
+            .as_ref()
+            .and_then(|error| error.message_key)
+            == Some(key)
+        {
+            return None;
+        }
+        Some(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(AMBER))
+                .child(tr(lang, key)),
+        )
+    }
+
     // ------------------------------------------------------------------
     // Rendering
     // ------------------------------------------------------------------
@@ -189,7 +213,8 @@ impl DesktopRuntime {
                     .child(Self::compact_button(
                         "checkpoint-save-button",
                         tr(lang, "checkpoint.save_button"),
-                        self.checkpoints.is_available(),
+                        self.checkpoints.is_available()
+                            && self.checkpoints.command_pending_hint().is_none(),
                         CYAN,
                         cx,
                         |this, _window, cx| this.checkpoints_save_action(cx),
@@ -356,7 +381,7 @@ impl DesktopRuntime {
                 tr(lang, "checkpoint.created_unavailable")
             )))
             .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                "{} {} · {}: {}",
+                "{} {} · {}",
                 tr(lang, "checkpoint.reasons"),
                 if reasons.is_empty() {
                     "—".to_string()
@@ -364,11 +389,6 @@ impl DesktopRuntime {
                     reasons
                 },
                 tr(lang, "checkpoint.epoch_unavailable"),
-                if selected {
-                    tr(lang, "checkpoint.branch_active_tag")
-                } else {
-                    "—".to_string()
-                }
             )));
         a11y_ui::a11y_style_control(
             row,
@@ -475,7 +495,9 @@ impl DesktopRuntime {
                     .child(Self::compact_button(
                         "checkpoint-restore",
                         tr(lang, "checkpoint.restore"),
-                        self.checkpoints.is_available(),
+                        self.checkpoints.is_available()
+                            && self.checkpoints.command_pending_hint().is_none()
+                            && !self.checkpoints.browsing_other_branch(),
                         CYAN,
                         cx,
                         |this, _window, cx| this.checkpoints_restore_action(cx),
@@ -570,7 +592,8 @@ impl DesktopRuntime {
                     .child(Self::compact_button(
                         "checkpoint-fork",
                         tr(lang, "checkpoint.fork"),
-                        self.checkpoints.is_available(),
+                        self.checkpoints.is_available()
+                            && self.checkpoints.command_pending_hint().is_none(),
                         AMBER,
                         cx,
                         |this, _window, cx| this.checkpoints_fork_action(cx),

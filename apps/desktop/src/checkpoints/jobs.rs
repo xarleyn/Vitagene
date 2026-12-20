@@ -192,9 +192,9 @@ impl CheckpointsState {
             return;
         }
         job.polls = job.polls.saturating_add(1);
-        let exhausted = job.polls >= MAX_JOB_POLL_ATTEMPTS;
+        let exhausted = !error.retryable || job.polls >= MAX_JOB_POLL_ATTEMPTS;
         job.exhausted = exhausted;
-        job.next_poll_at = if exhausted || !error.retryable {
+        job.next_poll_at = if exhausted {
             None
         } else {
             Some(Instant::now() + JOB_POLL_INTERVAL)

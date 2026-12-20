@@ -53,6 +53,9 @@ pub struct TimelineState {
 
     // World metadata / branches
     pub branches_view: Option<BranchesViewV1>,
+    // Keep each wire view within its page limit. Only the UI spans pages.
+    pub earlier_branches: Vec<vitagene_protocol::sim_v2_queries::BranchSummaryV1>,
+    branch_page_ready: bool,
     pub branches_state: TimelineLoadState,
     pub branches_error: Option<V2BridgeError>,
     pub branches_request: Option<u128>,
@@ -110,6 +113,8 @@ impl TimelineState {
             lineage_error: None,
             lineage_request: None,
             branches_view: None,
+            earlier_branches: Vec::new(),
+            branch_page_ready: false,
             branches_state: TimelineLoadState::Idle,
             branches_error: None,
             branches_request: None,
@@ -144,6 +149,8 @@ impl TimelineState {
         self.lineage_error = None;
         self.lineage_request = None;
         self.branches_view = None;
+        self.earlier_branches.clear();
+        self.branch_page_ready = false;
         self.branches_state = TimelineLoadState::Idle;
         self.branches_error = None;
         self.branches_request = None;
@@ -231,6 +238,12 @@ impl TimelineState {
 
     pub fn mark_request(&mut self, kind: TimelineQueryKind, request_id: u128) {
         self.waiting_for_snapshot = false;
+        if kind == TimelineQueryKind::Branches {
+            self.pending
+                .retain(|(_, pending)| *pending != TimelineQueryKind::Branches);
+            self.earlier_branches.clear();
+            self.branch_page_ready = false;
+        }
         self.pending.push((request_id, kind));
         match kind {
             TimelineQueryKind::Analytics => {
@@ -278,6 +291,42 @@ impl TimelineState {
                 self.branches_view = None;
             }
         }
+    }
+
+    pub fn mark_next_branch_page(&mut self, request_id: u128) {
+        self.pending.push((request_id, TimelineQueryKind::Branches));
+        self.branches_request = Some(request_id);
+        self.branches_state = TimelineLoadState::Loading;
+    }
+
+    pub fn take_branch_page(&mut self) -> Option<&BranchesViewV1> {
+        if !std::mem::take(&mut self.branch_page_ready) {
+            return None;
+        }
+        self.branches_view.as_ref()
+    }
+
+    fn branch_page_matches(&self, page: &BranchesViewV1) -> bool {
+        self.active_world.is_none_or(|id| id == page.world.world_id)
+            && self
+                .active_epoch
+                .is_none_or(|epoch| epoch == page.snapshot.world_epoch)
+            && self
+                .active_branch
+                .is_none_or(|id| id == page.current_branch_id)
+            && page.current_branch_id == page.snapshot.branch_id
+            && (page.next_cursor.is_none() || !page.branches.is_empty())
+            && self.branches_view.as_ref().is_none_or(|previous| {
+                previous.snapshot == page.snapshot
+                    && previous.world == page.world
+                    && previous.next_cursor.is_some()
+                    && previous.next_cursor != page.next_cursor
+                    && previous
+                        .branches
+                        .last()
+                        .zip(page.branches.first())
+                        .is_some_and(|(last, first)| last.branch_id < first.branch_id)
+            })
     }
 
     pub(super) fn apply_send_error(&mut self, kind: TimelineQueryKind, error: V2BridgeError) {
@@ -521,15 +570,25 @@ impl TimelineState {
                 self.branches_request = None;
                 match result {
                     Ok(V2BridgeResult::Branches(view)) => match view.validate() {
-                        Ok(()) => {
+                        Ok(()) if self.branch_page_matches(&view) => {
                             let empty = view.branches.is_empty();
+                            if let Some(previous) = self.branches_view.take() {
+                                self.earlier_branches.extend(previous.branches);
+                            }
                             self.branches_view = Some(*view);
+                            self.branch_page_ready = true;
                             self.branches_error = None;
                             self.branches_state = if empty {
                                 TimelineLoadState::Empty
                             } else {
                                 TimelineLoadState::Loaded
                             };
+                        }
+                        Ok(()) => {
+                            self.branches_error = Some(unexpected_query(
+                                "GetBranches returned a mismatched snapshot or non-advancing page",
+                            ));
+                            self.branches_state = TimelineLoadState::Error;
                         }
                         Err(error) => {
                             self.branches_view = None;

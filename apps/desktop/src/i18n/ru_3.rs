@@ -244,7 +244,7 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ("checkpoint.title", "CHECKPOINTS / TIMELINE"),
     (
         "checkpoint.subtitle",
-        "Сохранение, восстановление и форк durable checkpoint через репозиторий хоста (protocol v1).",
+        "Выберите ветку, чтобы посмотреть её сохранения. Выбор ветки оставляет открытый мир без изменений.",
     ),
     ("checkpoint.active_world", "МИР"),
     ("checkpoint.active_branch", "АКТИВНАЯ ВЕТКА"),
@@ -278,7 +278,7 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ("checkpoint.job_polls", "ОПРОСЫ"),
     ("checkpoint.job_retry", "ПОВТОРИТЬ ОПРОС"),
     ("checkpoint.job_none", "в этой сессии задач сохранения нет"),
-    ("checkpoint.list_title", "CHECKPOINTS · ТЕКУЩАЯ ВЕТКА"),
+    ("checkpoint.list_title", "СОХРАНЕНИЯ ВЫБРАННОЙ ВЕТКИ"),
     (
         "checkpoint.list_empty",
         "Для этой ветки ещё нет checkpoint.",
@@ -382,6 +382,18 @@ pub(super) const RU_3: &[(&str, &str)] = &[
     ),
     ("checkpoint.err.label_too_long", "метка длиннее 256 байт"),
     ("checkpoint.err.invalid_label", "некорректная метка"),
+    (
+        "checkpoint.err.fork_required",
+        "Вы смотрите другую ветку. Выберите сохранение, введите имя новой ветки и нажмите «Форк». «Сохранить» запишет активную ветку.",
+    ),
+    (
+        "checkpoint.err.save_pending",
+        "Ждём подтверждения записи на диск. До ответа сохранение, восстановление и создание ветки приостановлены.",
+    ),
+    (
+        "checkpoint.err.activation_pending",
+        "Загружаем мир. Дождитесь окончания загрузки перед следующей операцией.",
+    ),
     (
         "checkpoint.err.pause_required",
         "Сначала поставьте симуляцию на паузу (Restore/Fork допустимы только в Paused/Error)",
