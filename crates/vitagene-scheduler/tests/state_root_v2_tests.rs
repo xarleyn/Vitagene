@@ -3,10 +3,13 @@
 //! scoped instruction counters), legacy snapshot compatibility and placement
 //! independence.
 
-use vitagene_core::Fx;
-use vitagene_protocol::WorldId;
-use vitagene_protocol::snapshot_v2::HeadingV2;
-use vitagene_scheduler::{G0_PHOTOTROPH_ASM, HOST_WORLD_ID, SimConfig, Simulation};
+use vitagene_cell::DeathCause;
+use vitagene_core::{CellId, Fx};
+use vitagene_protocol::snapshot_v2::{
+    CellInstructionCounterV2, HeadingV2, SchedulerLongStateV2, SchedulerStateV2, V2_MAX_CELLS,
+};
+use vitagene_protocol::{ProtocolError, StateRootV2Error, WorldId};
+use vitagene_scheduler::{G0_PHOTOTROPH_ASM, HOST_WORLD_ID, SimConfig, SimError, Simulation};
 use vitagene_world::WorldConfig;
 
 const DIFFERENT_WORLD_ID: WorldId = WorldId::from_bytes([0x77; 16]);
@@ -194,4 +197,136 @@ fn state_root_v2_scheduler_capture_is_placement_independent_and_world_id_sensiti
         heading_raw: 1,
     });
     assert_ne!(timer.state_root_v2().unwrap().root(), base_root.root());
+}
+
+#[test]
+fn instruction_history_survives_death_and_career_eviction() {
+    let mut sim = Simulation::from_asm(small_config(), "GENE Live\n    HALT\nEND\n").unwrap();
+    sim.set_career_retention(0).unwrap();
+    sim.run_ticks(2).unwrap();
+    for id in 2..=4 {
+        sim.kill_cell(CellId(id), DeathCause::UserCommand)
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(sim.cells().len(), 1);
+    assert_eq!(sim.careers_evicted(), 3);
+    let mut snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let root = snapshot.state_root_v2().unwrap().root();
+    let sections = snapshot.state_hash().unwrap();
+    let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    assert_eq!(restored.state_root_v2(HOST_WORLD_ID).unwrap().root(), root);
+
+    let long = snapshot.scheduler.long_state.as_mut().unwrap();
+    assert_eq!(long.cell_instructions.len(), 4);
+    assert_eq!(
+        long.cell_instructions
+            .iter()
+            .map(|r| r.instructions)
+            .sum::<u128>(),
+        long.vm_instructions_u128
+    );
+    // Dropping one dead cell's history changes both full hashes. It is
+    // invisible to the legacy simulation hash and ordinary world counters.
+    let removed = long.cell_instructions.remove(1);
+    assert_eq!(removed.cell_id, 2);
+    assert!(removed.instructions > 0);
+    assert_ne!(snapshot.state_root_v2().unwrap().root(), root);
+    assert_ne!(snapshot.state_hash().unwrap(), sections);
+    let mut reduced = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    sim.run_ticks(8).unwrap();
+    reduced.run_ticks(8).unwrap();
+    assert_eq!(sim.state_hash(), reduced.state_hash());
+    assert_eq!(sim.counters(), reduced.counters());
+    assert_ne!(
+        sim.state_root_v2(HOST_WORLD_ID).unwrap().root(),
+        reduced.state_root_v2(HOST_WORLD_ID).unwrap().root()
+    );
+}
+
+#[test]
+fn direct_restore_rejects_duplicate_or_unsorted_instruction_counters() {
+    let mut sim = Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap();
+    sim.run_ticks(2).unwrap();
+    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    for duplicate in [true, false] {
+        let mut invalid = snapshot.clone();
+        let rows = &mut invalid
+            .scheduler
+            .long_state
+            .as_mut()
+            .unwrap()
+            .cell_instructions;
+        if duplicate {
+            rows[1].cell_id = rows[0].cell_id;
+            rows[1].instructions = 42;
+        } else {
+            rows.swap(0, 1);
+        }
+        let codec_error = invalid.scheduler.encode_payload().unwrap_err();
+        assert!(matches!(
+            Simulation::from_snapshot_v2(&invalid),
+            Err(SimError::Protocol(error)) if error == codec_error
+        ));
+    }
+}
+
+#[test]
+#[ignore = "allocates the complete v12 history at its wire limit"]
+fn instruction_history_at_limit_then_one_real_vm_tick() {
+    let config = SimConfig {
+        initial_cells: 1,
+        ..small_config()
+    };
+    let sim =
+        Simulation::from_asm(config, "GENE Rest WHEN ENERGY > 5000\n    HALT\nEND\n").unwrap();
+    let mut snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    // Synthetic history at the wire limit. Only cell 1 is alive and its
+    // first VM turn will create a new entry even with no gene activated.
+    let limit = V2_MAX_CELLS as u64;
+    snapshot.cells.next_cell_id = limit + 2;
+    snapshot.scheduler.long_state = Some(SchedulerLongStateV2 {
+        external_matter_input_raw: 0,
+        vm_instructions_u128: 0,
+        cell_instructions: (2..=limit + 1)
+            .map(|cell_id| CellInstructionCounterV2 {
+                cell_id,
+                instructions: 0,
+            })
+            .collect(),
+    });
+    let bytes = snapshot.scheduler.encode_payload().unwrap();
+    assert_eq!(
+        SchedulerStateV2::decode_payload(&bytes).unwrap(),
+        snapshot.scheduler
+    );
+    drop(bytes);
+    let mut sim = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    drop(snapshot);
+    sim.run_ticks(2).unwrap();
+    let over = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let long = over.scheduler.long_state.as_ref().unwrap();
+    assert_eq!(long.cell_instructions.len(), V2_MAX_CELLS + 1);
+    assert_eq!(
+        long.cell_instructions[0],
+        CellInstructionCounterV2 {
+            cell_id: 1,
+            instructions: 0
+        }
+    );
+    let error = ProtocolError::LengthLimitExceeded {
+        field: "long_state.cell_instructions",
+        actual: limit + 1,
+        limit,
+    };
+    assert_eq!(over.scheduler.encode_payload().unwrap_err(), error);
+    assert_eq!(over.state_hash().unwrap_err(), error);
+    assert_eq!(
+        over.state_root_v2().unwrap_err(),
+        StateRootV2Error::Protocol(error.clone())
+    );
+    assert!(matches!(
+        Simulation::from_snapshot_v2(&over),
+        Err(SimError::Protocol(err)) if err == error
+    ));
 }

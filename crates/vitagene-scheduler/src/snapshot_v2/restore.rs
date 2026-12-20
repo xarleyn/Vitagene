@@ -7,6 +7,12 @@ impl Simulation {
     /// it in after this returns `Ok`). It verifies that the recomputed
     /// authoritative `state_hash()` matches the hash recorded in the snapshot.
     pub fn from_snapshot_v2(snapshot: &WorldSnapshotV2) -> Result<Self, SimError> {
+        // Direct DTO callers can bypass the wire decoder. The legacy hash
+        // cannot detect a duplicate counter overwritten during collection.
+        let long_state = snapshot.scheduler.long_state.as_ref();
+        if let Some(state) = long_state {
+            state.validate()?;
+        }
         let config = sim_config_from_v2(&snapshot.world_config)?;
         config.validate()?;
         let catalog = ReactionCatalog::default_v1();
@@ -351,7 +357,6 @@ impl Simulation {
             active_records,
             cursor: snapshot.replay.cursor,
         })?;
-        let long_state = snapshot.scheduler.long_state.as_ref();
         let external_matter_input_raw = match long_state {
             Some(state) => state.external_matter_input_raw,
             None => crate::intervention::external_matter_input_from_replay(&replay)?,
@@ -426,11 +431,9 @@ impl Simulation {
                 counters
             },
             vm_instructions_u128: long_state
-                .as_ref()
                 .map(|state| state.vm_instructions_u128)
                 .unwrap_or(u128::from(snapshot.scheduler.counters.vm_instructions)),
             instruction_counts: long_state
-                .as_ref()
                 .map(|state| {
                     state
                         .cell_instructions

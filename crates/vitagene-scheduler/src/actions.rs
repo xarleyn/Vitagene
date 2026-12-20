@@ -32,7 +32,7 @@
 //! matter pools, bond slots or division slots and leave rejected operations
 //! without partial mutation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use vitagene_core::{CellId, Tick};
 use vitagene_genevm::ActionIntent;
 use vitagene_metabolism::{MetabolicError, ReactionCatalog, ResourceKind};
@@ -657,6 +657,8 @@ pub enum ReservationError {
 pub struct ReservationLedger {
     next_id: u64,
     entries: BTreeMap<u64, Reservation>,
+    // Only positive sums. A zero-amount reservation still owns an entry and
+    // an ID; completed contacts must not retain every historical pair.
     totals: BTreeMap<ReservationKey, i64>,
     settled: u64,
     released: u64,
@@ -723,7 +725,9 @@ impl ReservationLedger {
                 .unwrap_or(0)
                 .checked_add(reservation.amount_raw)
                 .ok_or(ReservationError::CounterOverflow)?;
-            ledger.totals.insert(reservation.key, total);
+            if total > 0 {
+                ledger.totals.insert(reservation.key, total);
+            }
             ledger.entries.insert(reservation.id, reservation);
         }
         Ok(ledger)
@@ -843,7 +847,9 @@ impl ReservationLedger {
                 key: request.key,
                 amount_raw: request.amount_raw,
             };
-            *self.totals.entry(request.key).or_insert(0) += request.amount_raw;
+            if request.amount_raw > 0 {
+                *self.totals.entry(request.key).or_insert(0) += request.amount_raw;
+            }
             self.entries.insert(id, reservation);
             ids.push(id);
         }
@@ -913,8 +919,11 @@ impl ReservationLedger {
     }
 
     fn remove_total(&mut self, reservation: &Reservation) {
-        if let Some(total) = self.totals.get_mut(&reservation.key) {
-            *total -= reservation.amount_raw;
+        if let Entry::Occupied(mut total) = self.totals.entry(reservation.key) {
+            *total.get_mut() -= reservation.amount_raw;
+            if *total.get() == 0 {
+                total.remove();
+            }
         }
     }
 }

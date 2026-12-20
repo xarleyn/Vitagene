@@ -1205,7 +1205,9 @@ pub struct SchedulerLongStateV2 {
 }
 
 impl SchedulerLongStateV2 {
-    fn validate(&self) -> Result<(), ProtocolError> {
+    /// Check the v12 counter limit and canonical, unique cell IDs before
+    /// encoding or restoring an in-memory snapshot. Dead IDs remain valid.
+    pub fn validate(&self) -> Result<(), ProtocolError> {
         ensure_strictly_sorted_by(
             &self.cell_instructions,
             |entry| entry.cell_id,

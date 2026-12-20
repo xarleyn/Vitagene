@@ -383,6 +383,7 @@ fn reservation_ledger_is_atomic_ordered_and_accounts_settle_release() {
 
     // Restored parts rebuild identical totals and ordering.
     let reconstructed = ReservationLedger::from_parts(6, 2, 3, Vec::new()).unwrap();
+    assert_eq!(ledger, reconstructed);
     assert_eq!(reconstructed.next_id(), 6);
     assert_eq!(reconstructed.settled_count(), 2);
     assert_eq!(reconstructed.released_count(), 3);
@@ -391,4 +392,62 @@ fn reservation_ledger_is_atomic_ordered_and_accounts_settle_release() {
         ReservationLedger::from_parts(0, 0, 0, Vec::new()),
         Err(ReservationError::InvalidLedger("next_id must be positive"))
     );
+}
+
+#[test]
+fn reservation_totals_keep_only_positive_sums_and_preserve_zero_entries() {
+    let mut ledger = ReservationLedger::new();
+    let source = CellId(1);
+    let target = CellId(2);
+    let key = ReservationKey::ContactAttack { source, target };
+    let requests = [0, 7, 3].map(|amount| ReservationRequest::new(key, amount));
+    let ids = ledger
+        .reserve_batch(&requests, Tick(1), Phase::TICK, source, 0)
+        .unwrap();
+    ledger.settle(ids[1]).unwrap();
+    assert_eq!(ledger.reserved(&key), 3);
+    ledger.release(ids[2]).unwrap();
+    assert!(ledger.totals.is_empty());
+    assert_eq!(ledger.len(), 1);
+    assert!(ledger.contains_key(&key));
+    assert_eq!(ledger.reserved(&key), 0);
+    assert_eq!(ledger.get(ids[0]).unwrap().amount_raw, 0);
+    let restored = ReservationLedger::from_parts(
+        ledger.next_id(),
+        ledger.settled_count(),
+        ledger.released_count(),
+        ledger.entries().copied().collect(),
+    )
+    .unwrap();
+    assert_eq!(ledger, restored);
+    assert_eq!(ledger.release_involving_cell(target), 1);
+    assert!(ledger.is_empty());
+
+    // A zero-only batch reserves its ID, but no amount.
+    ledger
+        .reserve_batch(&requests[..1], Tick(2), Phase::TICK, source, 0)
+        .unwrap();
+    assert!(ledger.totals.is_empty());
+    assert_eq!(ledger.release_involving_cell(source), 1);
+}
+
+#[test]
+fn reservation_totals_do_not_retain_old_contact_pairs() {
+    let mut ledger = ReservationLedger::new();
+    let source = CellId(1);
+    for target in (2..=1025).map(CellId) {
+        let request = ReservationRequest::new(ReservationKey::ContactAttack { source, target }, 1);
+        let ids = ledger
+            .reserve_batch(&[request], Tick(1), Phase::TICK, source, 0)
+            .unwrap();
+        if target.raw().is_multiple_of(2) {
+            ledger.settle(ids[0]).unwrap();
+        } else {
+            assert_eq!(ledger.release_involving_cell(target), 1);
+        }
+    }
+    assert!(ledger.is_empty());
+    assert_eq!(ledger.totals.len(), 0);
+    assert_eq!(ledger.settled_count(), 512);
+    assert_eq!(ledger.released_count(), 512);
 }
