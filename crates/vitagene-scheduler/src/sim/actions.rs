@@ -25,10 +25,19 @@ struct ContactDeaths {
 }
 
 impl ContactDeaths {
-    fn index_before_first_death(&mut self, sim: &Simulation) {
+    // Either integration or a death can remove the last carrier. Count
+    // before the first change and keep zero entries until the phase ends.
+    fn ensure_genome_counts(&mut self, sim: &Simulation) {
+        if !self.living.is_empty() {
+            return;
+        }
         for cell in sim.cells.iter() {
             *self.living.entry(cell.genome).or_default() += 1;
         }
+    }
+
+    fn index_before_first_death(&mut self, sim: &Simulation) {
+        self.ensure_genome_counts(sim);
         for (&source, request) in &sim.pending_attach {
             self.dependents
                 .entry(request.partner)
@@ -78,23 +87,27 @@ impl ContactDeaths {
     }
 
     fn retire_genome(&mut self, sim: &mut Simulation, genome: GenomeId) {
-        let extinct = if self.batch.ids.is_empty() {
-            // Integration before any death uses the ordinary single-change path.
-            !sim.cells.iter().any(|cell| cell.genome == genome)
-        } else {
-            let count = self.living.get_mut(&genome).expect("indexed live genome");
-            *count -= 1;
-            *count == 0
-        };
-        if extinct {
+        let count = self.living.get_mut(&genome).expect("indexed live genome");
+        *count -= 1;
+        if *count == 0 {
             let _ = sim.lineage.mark_extinct(genome);
         }
     }
 
-    fn integrated(&mut self, sim: &mut Simulation, from: GenomeId, to: GenomeId) {
-        if !self.batch.ids.is_empty() {
-            *self.living.entry(to).or_default() += 1;
+    fn replace_genome(&mut self, sim: &mut Simulation, id: CellId, to: GenomeId) {
+        #[cfg(test)]
+        if self.immediate {
+            let cell = sim.cells.get_mut(id).expect("live recipient");
+            let from = std::mem::replace(&mut cell.genome, to);
+            if !sim.cells.iter().any(|cell| cell.genome == from) {
+                let _ = sim.lineage.mark_extinct(from);
+            }
+            return;
         }
+        self.ensure_genome_counts(sim);
+        let cell = sim.cells.get_mut(id).expect("live recipient");
+        let from = std::mem::replace(&mut cell.genome, to);
+        *self.living.entry(to).or_default() += 1;
         self.retire_genome(sim, from);
     }
 
@@ -1874,10 +1887,7 @@ impl Simulation {
                 lineage,
                 digest,
             )?;
-            if let Some(cell) = self.cells.get_mut(cell_id) {
-                cell.genome = new_genome_id;
-            }
-            deaths.integrated(self, recipient_id, new_genome_id);
+            deaths.replace_genome(self, cell_id, new_genome_id);
             self.pending_hgt.remove(&cell_id);
             self.observe_genome(cell_id, new_genome_id);
             self.careers.record(cell_id, |c| {
@@ -1945,10 +1955,7 @@ impl Simulation {
             lineage,
             digest,
         )?;
-        if let Some(cell) = self.cells.get_mut(cell_id) {
-            cell.genome = new_genome_id;
-        }
-        deaths.integrated(self, recipient_id, new_genome_id);
+        deaths.replace_genome(self, cell_id, new_genome_id);
         self.pending_hgt.remove(&cell_id);
         self.observe_genome(cell_id, new_genome_id);
         self.careers.record(cell_id, |c| {

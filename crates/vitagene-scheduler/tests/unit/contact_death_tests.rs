@@ -198,6 +198,39 @@ fn contact_deaths_retarget_and_cancel_only_current_requests() {
 }
 
 #[test]
+fn integrations_before_and_after_first_death_retire_only_the_last_carrier() {
+    let original = arena().cells.get(CellId(1)).unwrap().genome;
+    for with_deaths in [false, true] {
+        let mut requests = Vec::new();
+        // The three recipients use the same genome. Each takes the same
+        // gene from cell 2 or its surviving clone 5.
+        for (source, rank) in [(1, 0), (4, 1), (7, if with_deaths { 2 } else { 1 })] {
+            requests.push(action(
+                source,
+                0,
+                ActionIntent::Exchange {
+                    partner: rank * Fx::ONE.raw(),
+                },
+            ));
+            requests.push(action(source, 1, ActionIntent::Integrate { locus: 0 }));
+            if source == 1 && with_deaths {
+                requests.extend([action(1, 2, STRIKE), action(1, 3, STRIKE)]);
+            }
+        }
+        let sim = compare_prefixes(arena, &requests);
+        assert_eq!(sim.counters.deaths, if with_deaths { 2 } else { 0 });
+        assert_eq!(sim.counters.hgt_integrations, 3);
+        let transferred = sim.cells.get(CellId(1)).unwrap().genome;
+        assert_ne!(original, transferred);
+        assert_eq!(sim.lineage.records_for_genome(transferred).len(), 3);
+        assert_eq!(
+            sim.lineage.fate_of(original),
+            Some(vitagene_lineage::LineageFate::Extinct)
+        );
+    }
+}
+
+#[test]
 fn contact_deaths_preserve_component_ids_across_detach_and_hgt() {
     fn setup() -> Simulation {
         let mut sim = arena();
