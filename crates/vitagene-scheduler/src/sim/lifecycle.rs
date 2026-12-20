@@ -1,6 +1,10 @@
 use super::*;
 
 #[cfg(test)]
+#[path = "../../tests/unit/metabolic_queue_tests.rs"]
+mod metabolic_queue_tests;
+
+#[cfg(test)]
 #[path = "../../tests/unit/ordered_death_tests.rs"]
 mod ordered_death_tests;
 
@@ -72,6 +76,13 @@ impl Simulation {
     }
 
     pub(super) fn metabolism_phase(&mut self) -> Result<(), SimError> {
+        // Temperature is read-only throughout metabolism and survival. Toxins
+        // must be checked later, after exchanges and maintenance deaths.
+        let temperature = if self.config.ruleset.uses_ecology() {
+            self.uniform_field_raw(FieldChannel::Temperature)
+        } else {
+            None
+        };
         let metabolic_due = self
             .config
             .cadence
@@ -79,27 +90,23 @@ impl Simulation {
         if metabolic_due {
             self.counters.metabolism_steps += 1;
             self.phenotype_maintenance_phase()?;
-            self.accumulate_light_for_cells();
-            self.apply_pending_metabolic()?;
+            self.accumulate_light_and_apply_pending(temperature)?;
             self.envelope_build_phase()?;
             self.photodamage_phase()?;
         }
         let mut deaths = DeathBatch::default();
-        let result = self.survival_phase(&mut deaths);
+        let result = self.survival_phase(&mut deaths, temperature);
         // Even when a later return overflows, commit the successful prefix.
         self.finish_death_indexes(deaths)?;
         result
     }
 
-    fn survival_phase(&mut self, deaths: &mut DeathBatch) -> Result<(), SimError> {
+    fn survival_phase(
+        &mut self,
+        deaths: &mut DeathBatch,
+        temperature: Option<i32>,
+    ) -> Result<(), SimError> {
         let cell_cfg = self.config.cell.clone();
-        // Death returns may change toxins before and during dose processing.
-        // Temperature is read-only throughout survival.
-        let temperature = if self.config.ruleset.uses_ecology() {
-            self.uniform_field_raw(FieldChannel::Temperature)
-        } else {
-            None
-        };
         self.maintenance_paid_part(&cell_cfg, deaths, temperature)?;
         self.expire_reinforcements();
         if self.config.ruleset.uses_ecology() {
@@ -110,11 +117,11 @@ impl Simulation {
     }
 
     // A bilinear sample of a constant field is exact even at the seam.
-    // Cap the sequential scan at one 64-byte cache line per live cell so
-    // sparse worlds never have to traverse a whole large field. Recheck
-    // the current buffer each time, including after restore or field edits.
+    // Two 64-byte cache lines per live cell cover E10K's initial 448x448
+    // fields. Sparse worlds keep sampling locally. Recheck the current
+    // buffer each phase, including after restore or field edits.
     fn uniform_field_raw(&self, channel: FieldChannel) -> Option<i32> {
-        const SAMPLES_PER_CELL: usize = 64 / size_of::<Fx>();
+        const SAMPLES_PER_CELL: usize = 2 * 64 / size_of::<Fx>();
         let field = self.world.fields().current(channel);
         if field.len() > self.cells.len().saturating_mul(SAMPLES_PER_CELL) {
             return None;
@@ -224,6 +231,10 @@ impl Simulation {
     ) -> Result<(), SimError> {
         let mut paid_total: i64 = 0;
         let mut deaths = Vec::new();
+        let scale_cost = self.config.ruleset.uses_ecology()
+            && temperature.is_none_or(|raw| {
+                self.config.abiotic.temperature.maintenance_factor_q16(raw) != Fx::ONE_RAW
+            });
         for cell in self.cells.iter_mut() {
             cell.advance_age(1);
             if !cell.is_alive() {
@@ -233,7 +244,7 @@ impl Simulation {
                 .config
                 .ruleset
                 .maintenance_at(cell_cfg.maintenance_cost_raw, cell.age_ticks);
-            let cost = if self.config.ruleset.uses_ecology() {
+            let cost = if scale_cost {
                 let temperature_raw = temperature.unwrap_or_else(|| {
                     self.world
                         .sample_field(FieldChannel::Temperature, cell.position)
@@ -273,7 +284,14 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn accumulate_light_for_cells(&mut self) {
+    fn accumulate_light_and_apply_pending(
+        &mut self,
+        temperature: Option<i32>,
+    ) -> Result<(), SimError> {
+        let mut pending = std::mem::take(&mut self.pending_metabolic)
+            .into_iter()
+            .peekable();
+        let mut cells_pending = Vec::with_capacity(pending.len().min(self.cells.len()));
         let phenotype = self.config.phenotype;
         let light = self
             .uniform_field_raw(FieldChannel::Light)
@@ -299,31 +317,29 @@ impl Simulation {
             });
             let env = TestEnvironment::new().with_light_raw(adjusted);
             let _ = accumulate_light(cell, &env);
-        }
-    }
 
-    pub(super) fn apply_pending_metabolic(&mut self) -> Result<(), SimError> {
-        let pending = std::mem::take(&mut self.pending_metabolic);
-        if pending.is_empty() {
+            // Both streams are ordered by CellId. Skip stale requests and
+            // retain the actual cell, not a second lookup into the store.
+            // Light is read-only; shared matter pools are read at execution.
+            while pending.next_if(|(id, _)| *id < cell.id).is_some() {}
+            if let Some((_, list)) = pending.next_if(|(id, _)| *id == cell.id) {
+                let priority = list.iter().map(ActionEnvelope::priority).max().unwrap_or(0);
+                cells_pending.push((std::cmp::Reverse(priority), cell, light_raw, list));
+            }
+        }
+        if cells_pending.is_empty() {
             return Ok(());
         }
-        // Cell order: highest pending intent priority descending, then CellId
-        // ascending. Within one cell, intents execute as Absorb (channel asc)
+        // Stable priority sort preserves ascending CellId for ties. All light
+        // accumulation is complete before any queued action is applied.
+        // Within one cell, intents execute as Absorb (channel asc)
         // followed by reactions in the catalog's canonical execution order
         // (0, 2, 1, 3, 4, 5, 6, 8), at most one quantum per reaction kind and
         // one absorption per resource channel. The first (earliest tick /
         // lowest ordinal) pending intent for each key wins.
-        let mut cells_pending: Vec<(CellId, u8, Vec<ActionEnvelope>)> = pending
-            .into_iter()
-            .map(|(cell_id, list)| {
-                let priority = list.iter().map(ActionEnvelope::priority).max().unwrap_or(0);
-                (cell_id, priority, list)
-            })
-            .collect();
-        cells_pending.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let execution_positions: Vec<u8> = self.catalog.execution_order().to_vec();
+        cells_pending.sort_by_key(|entry| entry.0);
         let mut rank = [u8::MAX; 256];
-        for (index, &reaction_id) in execution_positions.iter().enumerate() {
+        for (index, &reaction_id) in self.catalog.execution_order().iter().enumerate() {
             let slot = reaction_id as usize;
             if slot < rank.len() && rank[slot] == u8::MAX {
                 rank[slot] = u8::try_from(index).unwrap_or(u8::MAX);
@@ -331,16 +347,16 @@ impl Simulation {
         }
         let mut first_by_key: Vec<(MetabolicKey, &ActionEnvelope)> = Vec::new();
 
-        for (cell_id, _priority, envelopes) in &cells_pending {
-            let Some(cell_ref) = self.cells.get(*cell_id) else {
-                continue;
-            };
-            if !cell_ref.is_alive() {
-                continue;
-            }
-            let pos = cell_ref.position;
+        let temperature_config = self.config.abiotic.temperature;
+        let check_temperature = self.config.ruleset.uses_ecology()
+            && temperature
+                .is_none_or(|raw| temperature_config.reaction_factor_q16(raw) < Fx::ONE_RAW);
+        let metabolic_ordinal = self.counters.metabolism_steps;
+        for (_, cell, light_raw, envelopes) in &mut cells_pending {
+            let cell_id = cell.id;
+            let pos = cell.position;
             first_by_key.clear();
-            for envelope in envelopes {
+            for envelope in envelopes.iter() {
                 match metabolic_key(&self.catalog, &envelope.intent) {
                     Ok(key) => {
                         if first_by_key.iter().any(|(existing, _)| *existing == key) {
@@ -367,20 +383,14 @@ impl Simulation {
                 }
             });
             let (fx, fy, _index) = field_cell_coords(&self.world, pos);
-            let light_raw = sample_local_light_raw(&self.world, pos);
-            let temperature_raw = self
-                .world
-                .sample_field(FieldChannel::Temperature, pos)
-                .raw();
-            let ecology = self.config.ruleset.uses_ecology();
-            let temperature_config = self.config.abiotic.temperature;
-            let phenotype_config = self.config.phenotype;
-            let metabolic_ordinal = self.counters.metabolism_steps;
+            let temperature_raw = check_temperature.then(|| {
+                temperature.unwrap_or_else(|| {
+                    self.world
+                        .sample_field(FieldChannel::Temperature, pos)
+                        .raw()
+                })
+            });
             let mut deferred_here = 0u64;
-            let cell = self
-                .cells
-                .get_mut(*cell_id)
-                .ok_or(SimError::MissingCell(*cell_id))?;
             // Built wall mass is held implicitly outside `m_raw`, so free
             // membrane storage must retain the legacy whole-quantum capacity.
             // A fractional wall mass would otherwise leave a sub-quantum gap
@@ -388,7 +398,7 @@ impl Simulation {
             // forever (for example 0.0625 wall = 0.25q stuck at 7.75q < 8q).
             // Rounding the wall's membrane allowance up to the next quantum
             // keeps cells without a wall (bonus 0) byte-identical.
-            let wall_mass_raw = phenotype_config.envelope_mass_raw(cell.envelope_q16);
+            let wall_mass_raw = phenotype.envelope_mass_raw(cell.envelope_q16);
             let membrane_quantum_raw = vitagene_cell::units::Q_RAW;
             let membrane_bonus_raw = (membrane_quantum_raw - wall_mass_raw % membrane_quantum_raw)
                 % membrane_quantum_raw;
@@ -396,15 +406,24 @@ impl Simulation {
             cell_metabolism.max_membrane_raw = cell_metabolism
                 .max_membrane_raw
                 .saturating_add(membrane_bonus_raw);
+            let mut env = WorldEnv::new(
+                &mut self.world,
+                &mut self.organic_fuel,
+                &mut self.organic_detritus,
+                fx,
+                fy,
+                *light_raw,
+            );
             for &(key, envelope) in &first_by_key {
                 // Re-check liveness: nothing in v1 metabolism kills the cell,
                 // but keep the invariant explicit.
                 if !cell.is_alive() {
                     break;
                 }
-                if ecology && let MetabolicKey::Reaction(reaction_id) = key {
-                    let offset =
-                        crate::sim::abiotic::temperature_gate_offset(*cell_id, reaction_id);
+                if let Some(temperature_raw) = temperature_raw
+                    && let MetabolicKey::Reaction(reaction_id) = key
+                {
+                    let offset = crate::sim::abiotic::temperature_gate_offset(cell_id, reaction_id);
                     if !temperature_config.reaction_gate_open(
                         temperature_raw,
                         metabolic_ordinal,
@@ -417,7 +436,7 @@ impl Simulation {
                 let intent = match envelope.intent {
                     ActionIntent::Absorb { channel, amount } => {
                         let effective = cell.effective_envelope_q16();
-                        let scaled = phenotype_config.scale_absorb_amount_raw(amount, effective);
+                        let scaled = phenotype.scale_absorb_amount_raw(amount, effective);
                         ActionIntent::Absorb {
                             channel,
                             amount: scaled,
@@ -425,21 +444,11 @@ impl Simulation {
                     }
                     other => other,
                 };
-                let result = {
-                    let mut env = WorldEnv::new(
-                        &mut self.world,
-                        &mut self.organic_fuel,
-                        &mut self.organic_detritus,
-                        fx,
-                        fy,
-                        light_raw,
-                    );
-                    apply_intent_compact(cell, &intent, &mut env, &self.catalog, &cell_metabolism)
-                };
-                let _ = key;
+                let result =
+                    apply_intent_compact(cell, &intent, &mut env, &self.catalog, &cell_metabolism);
                 match result {
                     Ok(summary) => {
-                        self.careers.record(*cell_id, |c| {
+                        self.careers.record(cell_id, |c| {
                             credit(&mut c.absorbed_raw, summary.absorbed_raw);
                             credit(&mut c.converted_raw, summary.converted_raw);
                             credit(&mut c.built_raw, summary.built_raw);
@@ -460,10 +469,10 @@ impl Simulation {
                         self.counters.metabolic_applied += 1;
                         match summary.reaction_id {
                             Some(vitagene_metabolism::REACTION_PHOTOSYNTHESIS) => {
-                                self.activity.entry(*cell_id).or_default().light = self.tick.get();
+                                self.activity.entry(cell_id).or_default().light = self.tick.get();
                             }
                             Some(vitagene_metabolism::REACTION_DIGESTION) => {
-                                self.activity.entry(*cell_id).or_default().recycling =
+                                self.activity.entry(cell_id).or_default().recycling =
                                     self.tick.get();
                             }
                             _ => {}
