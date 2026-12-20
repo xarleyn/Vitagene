@@ -1,5 +1,33 @@
 use super::*;
 
+// GPUI 0.3 stores debug selectors only with debug assertions. In optimized
+// tests activate the same rendered buttons via the focus chain and Enter.
+#[cfg(not(debug_assertions))]
+fn activate_button(view: &Entity<DesktopRuntime>, cx: &mut gpui::VisualTestContext, control: &str) {
+    cx.update(|window, app| {
+        let registry = Rc::clone(&view.read(app).a11y_focus);
+        let count = registry.borrow().registered_len();
+        for _ in 0..=count {
+            window.focus_next(app);
+            if registry
+                .borrow()
+                .lookup_focused(window, app)
+                .is_some_and(|(key, _, _)| key == control)
+            {
+                return;
+            }
+        }
+        panic!("no focusable gas panel control {control}");
+    });
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+}
+
 #[test]
 fn gas_off_is_only_announced_after_an_older_world_publishes_its_frame() {
     let backend = crate::sim_bridge::SchedulerBackend::connect().unwrap();
@@ -13,6 +41,12 @@ fn gas_off_is_only_announced_after_an_older_world_publishes_its_frame() {
         });
         cx.simulate_resize(size(px(1280.0), px(1024.0)));
         cx.update(|window, app| window.draw(app).clear(app));
+        cx.update(|_, app| {
+            let frames = &view.read(app).frames;
+            assert!(frames.current_frame.is_none());
+            assert!(frames.gas_report.is_none());
+        });
+        #[cfg(debug_assertions)]
         assert!(cx.debug_bounds("gas-off").is_none());
         let deadline = Instant::now() + Duration::from_secs(8);
         while !cx.update(|_, app| {
@@ -27,8 +61,18 @@ fn gas_off_is_only_announced_after_an_older_world_publishes_its_frame() {
         }
         cx.update(|window, app| window.draw(app).clear(app));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("gas-off").is_some());
-        assert!(cx.debug_bounds("gas-inspector").is_none());
+        cx.update(|_, app| {
+            let runtime = view.read(app);
+            let frame = runtime.frames.current_frame.as_deref().unwrap();
+            let config = runtime.bridge.world_configuration(frame).unwrap();
+            assert!(matches!(config.ruleset_version, 1..=3));
+            assert!(runtime.frames.gas_report.is_none());
+        });
+        #[cfg(debug_assertions)]
+        {
+            assert!(cx.debug_bounds("gas-off").is_some());
+            assert!(cx.debug_bounds("gas-inspector").is_none());
+        }
         assert_eq!(tr(Language::Ru, "gas.off"), "Круговорот газов выключен");
         assert_eq!(tr(Language::En, "gas.off"), "Gas cycle is off");
     }
@@ -39,7 +83,7 @@ fn gas_off_is_only_announced_after_an_older_world_publishes_its_frame() {
 #[test]
 fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_time() {
     use crate::sim_bridge::SchedulerBackend;
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::TestAppContext;
     use vitagene_scheduler::{Ruleset, SimConfig, SimHost, Simulation};
 
     let mut config = SimConfig {
@@ -94,16 +138,21 @@ fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_t
         for control in ["gas-layers", "gas.producer"] {
             cx.update(|window, app| window.draw(app).clear(app));
             cx.run_until_parked();
-            let bounds = cx.debug_bounds(control).expect("gas panel action");
-            let panel = cx.debug_bounds("gas-inspector").unwrap();
-            assert!(cx.debug_bounds("gas-off").is_none());
-            assert!(panel.contains(&bounds.center()));
-            let body = cx.debug_bounds("inspector-body").unwrap();
-            assert!(
-                body.contains(&bounds.center()),
-                "{control} {bounds:?} outside {body:?}"
-            );
-            cx.simulate_click(bounds.center(), Modifiers::none());
+            #[cfg(debug_assertions)]
+            {
+                let bounds = cx.debug_bounds(control).expect("gas panel action");
+                let panel = cx.debug_bounds("gas-inspector").unwrap();
+                assert!(cx.debug_bounds("gas-off").is_none());
+                assert!(panel.contains(&bounds.center()));
+                let body = cx.debug_bounds("inspector-body").unwrap();
+                assert!(
+                    body.contains(&bounds.center()),
+                    "{control} {bounds:?} outside {body:?}"
+                );
+                cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            }
+            #[cfg(not(debug_assertions))]
+            activate_button(&view, cx, control);
             cx.run_until_parked();
         }
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -145,6 +194,18 @@ fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_t
             assert_eq!(frame.summary.state, SimState::Paused);
             let cell = frame.cells[0];
             assert_eq!(
+                runtime
+                    .bridge
+                    .world_configuration(frame)
+                    .unwrap()
+                    .ruleset_version,
+                4
+            );
+            let (area, _) =
+                local_region(report, cell.x_q16_16, cell.y_q16_16, Language::Ru).unwrap();
+            assert_eq!(area.producer.unwrap().raw(), cell.cell_id);
+            assert_eq!(area.produced_raw, 1 << 16);
+            assert_eq!(
                 runtime.shared.borrow().camera.center(),
                 Vec2::new(fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16))
             );
@@ -152,9 +213,12 @@ fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_t
         cx.simulate_resize(size(px(1024.0), px(576.0)));
         cx.update(|window, app| window.draw(app).clear(app));
         cx.run_until_parked();
-        let gas = cx.debug_bounds("gas-inspector").unwrap();
-        assert!(gas.top() >= cx.debug_bounds("inspector-passport").unwrap().bottom());
-        assert!(gas.size.width <= cx.debug_bounds("inspector-body").unwrap().size.width);
+        #[cfg(debug_assertions)]
+        {
+            let gas = cx.debug_bounds("gas-inspector").unwrap();
+            assert!(gas.top() >= cx.debug_bounds("inspector-passport").unwrap().bottom());
+            assert!(gas.size.width <= cx.debug_bounds("inspector-body").unwrap().size.width);
+        }
     }
     app.update(|cx| cx.shutdown());
 }
