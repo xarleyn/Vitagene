@@ -153,3 +153,49 @@ fn gateway_timeout_cancels_reaps_and_next_request_is_served() {
     assert_eq!(observed.snapshot.tick, 0);
     assert_eq!(gateway.gateway_in_flight(), 0);
 }
+
+#[test]
+fn hash_rejects_changed_tick_revision_epoch_branch_and_host() {
+    let gateway = crate::build_gateway(42, 0)
+        .unwrap()
+        .with_limits(Duration::from_secs(5), 1);
+    let initial = gateway.observe_snapshot().unwrap();
+    let first = gateway.state_hash_at(&initial).unwrap();
+    gateway.step(&initial, 1).unwrap();
+    let current = gateway.observe_snapshot().unwrap();
+    let second = gateway.state_hash_at(&current).unwrap();
+    assert_ne!(first, second);
+    let mut revision = current.clone();
+    revision.snapshot.revision += 1;
+    let mut epoch = current.clone();
+    epoch.snapshot.world_epoch += 1;
+    let mut branch = current.clone();
+    branch.snapshot.branch_id = BranchId::from_bytes([0x55; 16]);
+    let mut tick = current.clone();
+    tick.snapshot.tick += 1;
+    for previous in [initial, tick, revision, epoch, branch] {
+        let error = gateway
+            .state_hash_at(&previous)
+            .expect_err("stale snapshot");
+        assert_eq!(error.code, crate::error::ErrorCode::StaleSnapshot);
+        assert_eq!(error.snapshot.as_deref(), Some(&current.snapshot));
+    }
+    assert_eq!(gateway.gateway_in_flight(), 0);
+    assert_eq!(gateway.state_hash_at(&current).unwrap(), second);
+
+    let adapter = crate::Adapter::new(crate::build_gateway(42, 0).unwrap());
+    let other = crate::build_gateway(43, 0).unwrap();
+    assert_eq!(
+        adapter.gateway().observe_snapshot().unwrap().snapshot,
+        other.observe_snapshot().unwrap().snapshot
+    );
+    assert_eq!(
+        adapter.meta_for(&other).unwrap_err().code,
+        crate::error::ErrorCode::StaleSnapshot
+    );
+    let unavailable = crate::Adapter::state_hash_field(Err(AdapterError::timeout("deadline")));
+    assert_eq!(unavailable["schema_version"], 1);
+    assert_eq!(unavailable["available"], false);
+    assert!(unavailable["reason"].is_string());
+    assert!(unavailable.get("state_hash").is_none());
+}

@@ -76,20 +76,32 @@ pub(super) fn object_value(properties: Value, required: &[&str]) -> Value {
     Value::Object(strict_object(properties, required))
 }
 
+fn state_hash_schema() -> Value {
+    // New replies always include the field version. Accept unversioned
+    // available/reason and available/state_hash replies from older servers.
+    json!({
+        "type": "object",
+        "properties": {
+            "schema_version": {"type": "integer", "const": crate::adapter::STATE_HASH_SCHEMA_VERSION},
+            "available": {"type": "boolean"},
+            "state_hash": digest_schema(),
+            "reason": {"type": "string"}
+        },
+        "required": ["available"],
+        "oneOf": [
+            {"properties": {"available": {"const": true}}, "required": ["state_hash"], "not": {"required": ["reason"]}},
+            {"properties": {"available": {"const": false}}, "required": ["reason"], "not": {"required": ["state_hash"]}}
+        ],
+        "additionalProperties": false
+    })
+}
+
 pub(super) fn capabilities_data_schema() -> Value {
     object_value(
         json!({
             "adapter": {"type": "object"},
             "gateway": {"type": "object"},
-            "state_hash": {
-                "type": "object",
-                "properties": {
-                    "available": {"type": "boolean", "const": false},
-                    "reason": {"type": "string"}
-                },
-                "required": ["available", "reason"],
-                "additionalProperties": false
-            },
+            "state_hash": state_hash_schema(),
             "config_source": {"type": "string"}
         }),
         &["adapter", "gateway", "state_hash", "config_source"],
@@ -109,7 +121,8 @@ pub(super) fn world_summary_data_schema() -> Value {
             "median_birth_depth_q16_16": nullable(json!({"type": "integer"})),
             "max_birth_depth": {"type": "integer", "minimum": 0},
             "launch": {"type": "object"},
-            "state_hash": {"type": "object"},
+            "world_meta": {"type": "object"},
+            "state_hash": state_hash_schema(),
             "config_source": {"type": "string"}
         }),
         &[

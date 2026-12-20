@@ -20,7 +20,7 @@ use vitagene_protocol::sim_v2::{
 };
 use vitagene_protocol::{CheckpointId, CheckpointReason};
 
-use crate::adapter::{Adapter, STATE_HASH_UNAVAILABLE_REASON};
+use crate::adapter::Adapter;
 use crate::args::{
     expect_arguments, optional_bool, optional_u64, page_request, reject_unknown, required_i32,
     required_u16, required_u64,
@@ -362,26 +362,6 @@ impl Adapter {
         })
     }
 
-    fn state_hash_field(gateway: &WorldGateway, control: bool) -> Value {
-        if control {
-            match gateway.state_hash() {
-                Ok(hash) => json!({
-                    "available": true,
-                    "state_hash": hash.to_hex(),
-                }),
-                Err(error) => json!({
-                    "available": false,
-                    "reason": error.message,
-                }),
-            }
-        } else {
-            json!({
-                "available": false,
-                "reason": STATE_HASH_UNAVAILABLE_REASON,
-            })
-        }
-    }
-
     fn next_idempotency_key(
         &self,
         args: &Map<String, Value>,
@@ -570,7 +550,11 @@ impl Adapter {
             .map_err(AdapterError::invalid_argument)?;
         let observed = built.gateway.observe_snapshot()?;
         let summary = built.gateway.get_world_summary(&observed)?;
-        let state_hash = built.gateway.state_hash().ok().map(|hash| hash.to_hex());
+        let state_hash = built
+            .gateway
+            .state_hash_at(&observed)
+            .ok()
+            .map(|hash| hash.to_hex());
         let meta = built.meta.clone();
         let data = json!({
             "world": {
@@ -584,6 +568,7 @@ impl Adapter {
             },
             "summary": world_summary_json(&summary),
         });
+        let response = Self::success_envelope_for(&built.gateway, &observed.snapshot, data);
         // Capture any pending events from the old world before replacing it;
         // then let the next sync emit a synthetic world_change to subscribers.
         let _ = self.sync_events();
@@ -597,7 +582,7 @@ impl Adapter {
             guard.meta = meta;
         }
         self.sync_events_best_effort();
-        Ok(self.success_envelope(&observed.snapshot, data))
+        Ok(response)
     }
 
     pub(crate) fn tool_step_world(
@@ -633,10 +618,10 @@ impl Adapter {
         let after = gateway.observe_snapshot().unwrap_or(observed);
         let data = json!({
             "control": control_state_json(&result),
-            "state_hash": Self::state_hash_field(&gateway, self.control.is_some()),
+            "state_hash": Self::state_hash_field(gateway.state_hash_at(&after)),
         });
         self.sync_events_best_effort();
-        Ok(self.success_envelope(&after.snapshot, data))
+        Ok(Self::success_envelope_for(&gateway, &after.snapshot, data))
     }
 
     pub(crate) fn tool_pause_world(
@@ -651,10 +636,10 @@ impl Adapter {
         let after = gateway.observe_snapshot()?;
         let data = json!({
             "control": control_state_json(&result),
-            "state_hash": Self::state_hash_field(&gateway, self.control.is_some()),
+            "state_hash": Self::state_hash_field(gateway.state_hash_at(&after)),
         });
         self.sync_events_best_effort();
-        Ok(self.success_envelope(&after.snapshot, data))
+        Ok(Self::success_envelope_for(&gateway, &after.snapshot, data))
     }
 
     pub(crate) fn tool_set_speed(
@@ -678,20 +663,25 @@ impl Adapter {
 
     pub(crate) fn tool_get_state_hash(
         &self,
+        gateway: &WorldGateway,
         arguments: Option<&Map<String, Value>>,
     ) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
         reject_unknown(&args, &["snapshot_tick", "snapshot_revision"])?;
-        let gateway = self.gw();
         let observed = gateway.observe_snapshot()?;
         self.check_expected_snapshot(&args, &observed.snapshot)?;
-        let hash = gateway.state_hash()?;
+        let hash = gateway.state_hash_at(&observed)?;
+        self.meta_for(gateway)?;
         let data = json!({
             "state_hash": hash.to_hex(),
             "tick": observed.snapshot.tick,
             "revision": observed.snapshot.revision,
         });
-        Ok(self.success_envelope(&observed.snapshot, data))
+        Ok(Self::success_envelope_for(
+            gateway,
+            &observed.snapshot,
+            data,
+        ))
     }
 
     pub(crate) fn tool_assemble_genome(

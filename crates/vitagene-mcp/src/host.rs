@@ -111,7 +111,6 @@ impl BoundedExecutor {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn run<F, T>(&self, job: F) -> Result<T, AdapterError>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -138,16 +137,17 @@ impl BoundedExecutor {
                 let result = job();
                 let _ = reply_tx.send(result);
             });
-        if let Err(error) = spawned {
-            // `cleanup` was moved into the closure and is dropped by the
-            // failed spawn, releasing both counters exactly once.
-            return Err(AdapterError::internal(format!(
-                "failed to spawn query worker: {error}"
-            )));
-        }
+        let handle = spawned.map_err(|error| {
+            AdapterError::internal(format!("failed to spawn query worker: {error}"))
+        })?;
 
         match reply_rx.recv_timeout(self.timeout) {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                // Release the slot before a follow-up snapshot check, even
+                // when the caller configured a single worker.
+                let _ = handle.join();
+                Ok(result)
+            }
             Err(RecvTimeoutError::Timeout) => Err(AdapterError::timeout(format!(
                 "Simulation Gateway did not reply within {} ms; the bounded worker slot remains reserved until the host replies",
                 self.timeout.as_millis()
@@ -662,7 +662,30 @@ impl WorldGateway {
 
     /// Committed authoritative state hash (read-only v2 admin query).
     pub fn state_hash(&self) -> Result<Digest, AdapterError> {
-        self.host.state_hash().map_err(AdapterError::from_sim_error)
+        self.request_count.fetch_add(1, Ordering::AcqRel);
+        let host = Arc::clone(&self.host);
+        self.executor
+            .run(move || host.state_hash())?
+            .map_err(AdapterError::from_sim_error)
+    }
+
+    /// SimHost serializes reads and mutations on one thread, but the local
+    /// hash API returns only a digest. Bracket the call with observations on
+    /// this same gateway. Revisions advance on edits, epochs on restore/fork.
+    pub(crate) fn state_hash_at(
+        &self,
+        observed: &ObservedSnapshot,
+    ) -> Result<Digest, AdapterError> {
+        let hash = self.state_hash()?;
+        let current = self.observe_snapshot()?.snapshot;
+        if current != observed.snapshot {
+            return Err(AdapterError::stale_snapshot(
+                "the committed snapshot changed while reading state_hash",
+            )
+            .with_hint("Re-read the current snapshot or pause the world before comparing hashes.")
+            .with_snapshot(current));
+        }
+        Ok(hash)
     }
 
     /// Grants the local autonomy policy capabilities required by v2

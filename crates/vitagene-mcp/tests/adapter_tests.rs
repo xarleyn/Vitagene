@@ -162,7 +162,17 @@ fn capabilities_and_world_summary_are_bound_to_snapshot() {
         capabilities["data"]["gateway"]["capabilities"]["supports_delta_frames"],
         false
     );
-    assert_eq!(capabilities["data"]["state_hash"]["available"], false);
+    let expected_hash = vitagene_scheduler::default_genesis_simulation()
+        .unwrap()
+        .state_hash_hex();
+    assert_eq!(
+        capabilities["data"]["state_hash"],
+        json!({
+            "schema_version": 1,
+            "available": true,
+            "state_hash": expected_hash,
+        })
+    );
     assert_eq!(capabilities["data"]["adapter"]["launch"]["seed"], 42);
     assert_eq!(
         capabilities["data"]["adapter"]["launch"]["started_paused"],
@@ -188,7 +198,17 @@ fn capabilities_and_world_summary_are_bound_to_snapshot() {
     let initial = summary["data"]["launch"]["initial_cells"].as_u64().unwrap();
     assert_eq!(summary["data"]["cell_count"].as_u64().unwrap(), initial);
     assert_eq!(summary["data"]["launch"]["seed"], 42);
-    assert_eq!(summary["data"]["state_hash"]["available"], false);
+    assert_eq!(
+        summary["data"]["state_hash"],
+        capabilities["data"]["state_hash"]
+    );
+    let resource = resource_ok(&adapter, URI_WORLD_SUMMARY);
+    assert_eq!(resource["snapshot"], summary["snapshot"]);
+    assert_eq!(
+        resource["data"]["state_hash"],
+        summary["data"]["state_hash"]
+    );
+    assert!(adapter.call_tool("get_state_hash", None).is_err());
     // Birth depth is honest: either a number or explicit JSON null.
     assert!(
         summary["data"]["median_birth_depth_q16_16"].is_null()
@@ -209,6 +229,20 @@ fn pre_run_ticks_and_seed_define_a_deterministic_world() {
     assert_eq!(summary_a["snapshot"]["tick"], 5);
     assert_eq!(summary_a["data"]["launch"]["seed"], 7);
     assert_eq!(summary_a["data"]["launch"]["pre_run_ticks"], 5);
+    let config = vitagene_scheduler::SimConfig {
+        seed: 7,
+        ..Default::default()
+    };
+    let mut direct =
+        vitagene_scheduler::Simulation::from_asm(config, vitagene_scheduler::G0_PHOTOTROPH_ASM)
+            .unwrap();
+    let initial = direct.state_hash_hex();
+    direct.run_ticks(5).unwrap();
+    let digest = direct.state_hash_hex();
+    assert_ne!(initial, digest);
+    assert_eq!(summary_a["data"]["state_hash"]["state_hash"], digest);
+    let caps = call_ok(&adapter_a, "get_capabilities", json!({}));
+    assert_eq!(caps["data"]["state_hash"], summary_a["data"]["state_hash"]);
 
     let mut progress = Vec::new();
     let adapter_progress = Adapter::new(
@@ -378,6 +412,10 @@ fn stale_snapshot_is_explicit_and_retryable() {
         json!({"snapshot_revision": 5}),
     );
     assert_eq!(stale_revision["error"]["code"], "StaleSnapshot");
+    assert!(stale_revision.get("data").is_none());
+    let stale_hash = call_err(&adapter, "get_world_summary", json!({"snapshot_tick": 1}));
+    assert_eq!(stale_hash["error"]["code"], "StaleSnapshot");
+    assert!(stale_hash.get("data").is_none());
 
     // Matching expected snapshot succeeds.
     let fresh = call_ok(
@@ -386,6 +424,7 @@ fn stale_snapshot_is_explicit_and_retryable() {
         json!({"snapshot_tick": 0, "snapshot_revision": 0}),
     );
     assert_eq!(fresh["ok"], true);
+    assert_eq!(fresh["data"]["state_hash"]["available"], true);
 }
 
 #[test]
@@ -582,6 +621,13 @@ fn resources_list_read_and_reject_bad_uris() {
     let limits = resource_ok(&adapter, URI_SCHEMAS_LIMITATIONS);
     assert_eq!(limits["read_only"], true);
     assert_eq!(limits["network_listener"], false);
+    let state_hash = limits["gateway_limitations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["capability"] == "state_hash")
+        .unwrap();
+    assert_eq!(state_hash["status"], "Available");
     assert_eq!(limits["unavailable_views"].as_array().unwrap().len(), 3);
     assert_eq!(limits["governance"]["mode"], "in_memory_ingress_only");
     assert_eq!(limits["governance"]["policy_sidecar_enabled"], false);

@@ -32,18 +32,56 @@
             },
             "state_hash": {
               "additionalProperties": false,
+              "oneOf": [
+                {
+                  "not": {
+                    "required": [
+                      "reason"
+                    ]
+                  },
+                  "properties": {
+                    "available": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "state_hash"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "state_hash"
+                    ]
+                  },
+                  "properties": {
+                    "available": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ],
               "properties": {
                 "available": {
-                  "const": false,
                   "type": "boolean"
                 },
                 "reason": {
                   "type": "string"
+                },
+                "schema_version": {
+                  "const": 1,
+                  "type": "integer"
+                },
+                "state_hash": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
                 }
               },
               "required": [
-                "available",
-                "reason"
+                "available"
               ],
               "type": "object"
             }
@@ -179,6 +217,58 @@
               "type": "string"
             },
             "state_hash": {
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "not": {
+                    "required": [
+                      "reason"
+                    ]
+                  },
+                  "properties": {
+                    "available": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "state_hash"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "state_hash"
+                    ]
+                  },
+                  "properties": {
+                    "available": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ],
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "schema_version": {
+                  "const": 1,
+                  "type": "integer"
+                },
+                "state_hash": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "available"
+              ],
               "type": "object"
             },
             "state_id": {
@@ -191,6 +281,9 @@
             "world_id": {
               "pattern": "^[0-9a-f]{32}$",
               "type": "string"
+            },
+            "world_meta": {
+              "type": "object"
             }
           },
           "required": [

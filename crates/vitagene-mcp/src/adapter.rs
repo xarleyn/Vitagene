@@ -42,8 +42,8 @@ use crate::v2_formats::{
 };
 
 const RMCP_SDK_VERSION: &str = "3.16.0";
-pub(crate) const STATE_HASH_UNAVAILABLE_REASON: &str =
-    "Simulation Gateway v1 GetCapabilities/GetWorldSummary DTOs do not expose state_hash.";
+/// Version of the MCP JSON field, independent of the simulation hash domain.
+pub(crate) const STATE_HASH_SCHEMA_VERSION: u32 = 1;
 const V2_QUERY_DOCS: &str = "docs/protocol/sim-protocol-v2-queries.md#10";
 const TRACE_V2_DEPENDENCY: &str = "an existing read-only trace subscription bound to the committed snapshot (SubscribeTrace is a mutating session command and is excluded)";
 const CONFIG_SOURCE_NOTE: &str = "Launch metadata describes the initial configuration before offline ticks. Read-only startup supports --scenario, --genome, --assets-dir, --seed and --ticks. Use GetBranches for current host world metadata.";
@@ -172,6 +172,22 @@ impl Adapter {
             .clone()
     }
 
+    /// A reset replaces the host. Never combine a previous host's hash
+    /// with the replacement's metadata, even if ticks and revisions match.
+    pub(crate) fn meta_for(&self, gateway: &WorldGateway) -> Result<WorldMeta, AdapterError> {
+        let world = self
+            .world
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !std::ptr::eq(world.gateway.as_ref(), gateway) {
+            return Err(AdapterError::stale_snapshot(
+                "the active world was replaced while reading state_hash",
+            )
+            .with_hint("Re-read get_capabilities after reset_world."));
+        }
+        Ok(world.meta.clone())
+    }
+
     pub fn gateway(&self) -> Arc<WorldGateway> {
         self.gw()
     }
@@ -251,18 +267,20 @@ impl Adapter {
         arguments: Option<&JsonObject>,
     ) -> Result<Value, AdapterError> {
         let gateway = self.gw();
-        self.governance
-            .run(&gateway, name, || self.dispatch_tool(name, arguments))
+        self.governance.run(&gateway, name, || {
+            self.dispatch_tool(&gateway, name, arguments)
+        })
     }
 
     fn dispatch_tool(
         &self,
+        gateway: &WorldGateway,
         name: &str,
         arguments: Option<&JsonObject>,
     ) -> Result<Value, AdapterError> {
         match name {
-            "get_capabilities" => self.tool_get_capabilities(arguments),
-            "get_world_summary" => self.tool_get_world_summary(arguments),
+            "get_capabilities" => self.tool_get_capabilities(gateway, arguments),
+            "get_world_summary" => self.tool_get_world_summary(gateway, arguments),
             "get_cell" => self.tool_get_cell(arguments),
             "get_cells" => self.tool_get_cells(arguments),
             "get_genome" => self.tool_get_genome(arguments),
@@ -280,7 +298,9 @@ impl Adapter {
             "play_world" if self.control.is_some() => self.tool_play_world(arguments),
             "pause_world" if self.control.is_some() => self.tool_pause_world(arguments),
             "set_speed" if self.control.is_some() => self.tool_set_speed(arguments),
-            "get_state_hash" if self.control.is_some() => self.tool_get_state_hash(arguments),
+            "get_state_hash" if self.control.is_some() => {
+                self.tool_get_state_hash(gateway, arguments)
+            }
             "assemble_genome" if self.control.is_some() => self.tool_assemble_genome(arguments),
             "inject_genome" if self.control.is_some() => self.tool_inject_genome(arguments),
             "replace_genome_reset_vm" if self.control.is_some() => {
@@ -311,11 +331,19 @@ impl Adapter {
     }
 
     pub(crate) fn success_envelope(&self, snapshot: &SnapshotRefV1, data: Value) -> Value {
+        Self::success_envelope_for(&self.gw(), snapshot, data)
+    }
+
+    pub(crate) fn success_envelope_for(
+        gateway: &WorldGateway,
+        snapshot: &SnapshotRefV1,
+        data: Value,
+    ) -> Value {
         json!({
             "ok": true,
             "data_classification": CLASS_UNTRUSTED_WORLD,
             "notice": UNTRUSTED_NOTICE,
-            "world_id": self.gw().world_id_hex(),
+            "world_id": gateway.world_id_hex(),
             "snapshot": snapshot_json(snapshot),
             "data": data,
         })
@@ -353,41 +381,55 @@ impl Adapter {
         Ok(())
     }
 
-    fn tool_get_capabilities(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {
+    /// A moving world can invalidate a read. Do not silently mix snapshot
+    /// metadata and a digest from another tick or branch.
+    pub(crate) fn state_hash_field(result: Result<Digest, AdapterError>) -> Value {
+        match result {
+            Ok(hash) => json!({
+                "schema_version": STATE_HASH_SCHEMA_VERSION,
+                "available": true,
+                "state_hash": hash.to_hex(),
+            }),
+            Err(error) => json!({
+                "schema_version": STATE_HASH_SCHEMA_VERSION,
+                "available": false,
+                "reason": error.message,
+            }),
+        }
+    }
+
+    fn observed_hash(
+        gateway: &WorldGateway,
+        observed: &crate::host::ObservedSnapshot,
+    ) -> Result<Value, AdapterError> {
+        match gateway.state_hash_at(observed) {
+            Err(error) if error.code == ErrorCode::StaleSnapshot => Err(error),
+            result => Ok(Self::state_hash_field(result)),
+        }
+    }
+
+    fn tool_get_capabilities(
+        &self,
+        gateway: &WorldGateway,
+        arguments: Option<&JsonObject>,
+    ) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
         reject_unknown(&args, &[])?;
-        let gateway = self.gw();
         let observed = gateway.observe_snapshot()?;
         let control_enabled = self.control.is_some();
         let auto_approve = self
             .control
             .as_ref()
             .is_some_and(|control| control.auto_approve);
-        let state_hash = if control_enabled {
-            match gateway.state_hash() {
-                Ok(hash) => json!({
-                    "available": true,
-                    "state_hash": hash.to_hex(),
-                }),
-                Err(error) => json!({
-                    "available": false,
-                    "reason": error.message,
-                }),
-            }
-        } else {
-            json!({
-                "available": false,
-                "reason": STATE_HASH_UNAVAILABLE_REASON,
-            })
-        };
-        let meta = self.meta();
+        let state_hash = Self::observed_hash(gateway, &observed)?;
+        let meta = self.meta_for(gateway)?;
         let control = json!({
             "enabled": control_enabled,
             "read_only": !control_enabled,
             "auto_approve": auto_approve,
             "world_label": meta.label,
             "world_source": meta.source,
-            "world_epoch": meta.world_epoch,
+            "world_epoch": observed.snapshot.world_epoch,
             "ticks_advance_via_mcp": control_enabled,
         });
         let mut adapter_json = json!({
@@ -409,7 +451,7 @@ impl Adapter {
             "unsupported_queries": tools::unsupported_queries_json(),
             "resources": resources::resource_uris(),
             "unavailable_views": tools::unavailable_views_json(),
-            "governance": self.governance_status_json(),
+            "governance": self.governance.status_json(gateway),
             "control": control,
         });
         if control_enabled && let Value::Object(map) = &mut adapter_json {
@@ -423,45 +465,33 @@ impl Adapter {
             "gateway": {
                 "protocol": "Simulation Gateway v1 + v2.1 read-only queries",
                 "world_id": gateway.world_id_hex(),
-                "branch_id": gateway.branch_id().to_hex(),
-                "world_epoch": gateway.world_epoch(),
+                "branch_id": observed.snapshot.branch_id.to_hex(),
+                "world_epoch": observed.snapshot.world_epoch,
                 "capabilities": capabilities_json(&observed.capabilities),
             },
             "state_hash": state_hash,
             "config_source": CONFIG_SOURCE_NOTE,
         });
-        Ok(self.success_envelope(&observed.snapshot, data))
+        Ok(Self::success_envelope_for(
+            gateway,
+            &observed.snapshot,
+            data,
+        ))
     }
 
     fn tool_get_world_summary(
         &self,
+        gateway: &WorldGateway,
         arguments: Option<&JsonObject>,
     ) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
         reject_unknown(&args, &["snapshot_tick", "snapshot_revision"])?;
-        let gateway = self.gw();
         let observed = gateway.observe_snapshot()?;
         self.check_expected_snapshot(&args, &observed.snapshot)?;
         let summary = gateway.get_world_summary(&observed)?;
         let mut data = world_summary_json(&summary);
-        let state_hash = if self.control.is_some() {
-            match gateway.state_hash() {
-                Ok(hash) => json!({
-                    "available": true,
-                    "state_hash": hash.to_hex(),
-                }),
-                Err(error) => json!({
-                    "available": false,
-                    "reason": error.message,
-                }),
-            }
-        } else {
-            json!({
-                "available": false,
-                "reason": STATE_HASH_UNAVAILABLE_REASON,
-            })
-        };
-        let meta = self.meta();
+        let state_hash = Self::observed_hash(gateway, &observed)?;
+        let meta = self.meta_for(gateway)?;
         if let Value::Object(map) = &mut data {
             map.insert("launch".to_owned(), gateway.launch().to_json());
             map.insert("state_hash".to_owned(), state_hash);
@@ -472,7 +502,7 @@ impl Adapter {
                     "source": meta.source,
                     "seed": meta.seed,
                     "pre_run_ticks": meta.pre_run_ticks,
-                    "world_epoch": meta.world_epoch,
+                    "world_epoch": summary.snapshot.world_epoch,
                     "control_enabled": meta.control_enabled,
                 }),
             );
@@ -481,7 +511,7 @@ impl Adapter {
                 Value::String(CONFIG_SOURCE_NOTE.to_owned()),
             );
         }
-        Ok(self.success_envelope(&summary.snapshot, data))
+        Ok(Self::success_envelope_for(gateway, &summary.snapshot, data))
     }
 
     fn tool_get_cell(&self, arguments: Option<&JsonObject>) -> Result<Value, AdapterError> {

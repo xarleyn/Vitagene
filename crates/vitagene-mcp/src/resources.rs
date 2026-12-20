@@ -15,7 +15,7 @@ use vitagene_genome::{
 };
 use vitagene_protocol::Digest;
 
-use crate::adapter::{Adapter, STATE_HASH_UNAVAILABLE_REASON};
+use crate::adapter::Adapter;
 use crate::error::AdapterError;
 use crate::limits::{
     CLASS_STATIC_METADATA, CLASS_UNTRUSTED_WORLD, DEFAULT_DISASM_LIMIT, MAX_DISASM_LIMIT,
@@ -263,14 +263,6 @@ fn limitations_json(adapter: &Adapter) -> Value {
     } else {
         "A deterministic world (default seed 42; optional CLI --seed and offline --ticks) is created at startup, spawned as an in-process SimHost in Paused state, and never advanced through MCP because no mutating or control tools exist."
     };
-    let (state_hash_status, state_hash_reason) = if control_enabled {
-        (
-            "Available",
-            "Control mode exposes committed state_hash via get_state_hash and capabilities/world_summary.",
-        )
-    } else {
-        ("Unavailable", STATE_HASH_UNAVAILABLE_REASON)
-    };
     let (checkpoint_status, checkpoint_reason) = if control_enabled {
         (
             "Available",
@@ -299,8 +291,8 @@ fn limitations_json(adapter: &Adapter) -> Value {
         "gateway_limitations": [
             {
                 "capability": "state_hash",
-                "status": state_hash_status,
-                "reason": state_hash_reason,
+                "status": "Available",
+                "reason": "get_capabilities and get_world_summary expose the authoritative simulation state_hash for the returned snapshot in both modes. Standalone get_state_hash requires --control.",
             },
             {
                 "capability": "v2_1_queries_cell_vm_field_organism_lineage_analytics_milestones_branches",

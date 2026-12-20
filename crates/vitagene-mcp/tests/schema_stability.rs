@@ -80,6 +80,25 @@ fn tool_definitions_match_golden_schema_fixture() {
 }
 
 #[test]
+fn state_hash_schema_is_shared_versioned_and_matches_summary_fields() {
+    let tools = serde_json::to_value(tool_definitions()).unwrap();
+    let capabilities = &tools[0]["outputSchema"]["properties"]["data"]["properties"];
+    let summary = &tools[1]["outputSchema"]["properties"]["data"]["properties"];
+    let hash = &capabilities["state_hash"];
+    assert_eq!(hash, &summary["state_hash"]);
+    assert_eq!(hash["properties"]["schema_version"]["const"], 1);
+    assert_eq!(
+        hash["properties"]["state_hash"]["pattern"],
+        "^[0-9a-f]{64}$"
+    );
+    assert_eq!(hash["required"], json!(["available"]));
+    assert_eq!(hash["oneOf"][0]["required"], json!(["state_hash"]));
+    assert_eq!(hash["oneOf"][1]["required"], json!(["reason"]));
+    assert_eq!(hash["additionalProperties"], false);
+    assert_eq!(summary["world_meta"]["type"], "object");
+}
+
+#[test]
 fn output_and_input_schemas_are_strict_and_pinned_per_tool() {
     let tools = tool_definitions();
     for tool in &tools {

@@ -205,8 +205,8 @@ lowercase hex (`world_id`/`branch_id` 32 hex, digest/checkpoint 64 hex, cursor
 
 | Tool | Аргументы | Источник данных |
 | --- | --- | --- |
-| `get_capabilities` | — | `GetCapabilities` + launch config + лимиты + `v2_queries`/`tool_availability`/`unsupported_queries` + `governance`; `state_hash` честно `available: false` |
-| `get_world_summary` | `snapshot_tick?`, `snapshot_revision?` | v1 `GetWorldSummary` + launch config |
+| `get_capabilities` | — | `GetCapabilities`, параметры запуска, лимиты, доступность запросов, права и хеш состояния |
+| `get_world_summary` | `snapshot_tick?`, `snapshot_revision?` | v1 `GetWorldSummary`, параметры запуска и хеш состояния |
 | `get_cell` | `cell_id`, `snapshot_*?` | v1 `GetCell` (Q16.16 raw поля, genome ref, bonds) |
 | `get_cells` | `limit?` (1..=256, default 64), `cursor?`, `bounds?`, `snapshot_*?` | v1 `GetCells` с курсором |
 | `get_genome` | `genome_digest` (64 hex), `isa_version?`, `snapshot_*?` | v1 `GetGenome` + `vitagene-genome-lab::validate_bytes`; asm до 64 KiB |
@@ -219,6 +219,30 @@ lowercase hex (`world_id`/`branch_id` 32 hex, digest/checkpoint 64 hex, cursor
 | `get_milestones` | `include_detector_state?`, `limit?`, `cursor?`, `snapshot_*?` | v2.1 `GetMilestones`: события + canonical `DetectorStateV1` при запросе |
 | `get_branches` | `limit?`, `cursor?`, `snapshot_*?` | v2.1 `GetBranches`: world metadata (seed/cadence/geometry/ruleset/topology) + branch summaries |
 | `get_trace_v2` | `subscription_id`, `limit?`, `cursor?`, `snapshot_*?` | **честно `Unavailable`**: `GetTraceV2` требует существующую trace-подписку (`SubscribeTrace` исключён), аргументы валидируются через DTO, мутаций подписок нет |
+
+### Сверка мира с vitagene-headless
+
+В обоих режимах `get_capabilities`, `get_world_summary` и ресурс
+`vitagene://world/summary` возвращают `data.state_hash`. При
+`schema_version: 1` и `available: true` значение `data.state_hash.state_hash`
+совпадает со строкой `state_hash` в отчёте `vitagene-headless` для того же
+мира на том же тике. Отдельный инструмент `get_state_hash` по-прежнему
+доступен только с `--control`.
+
+Для проверки смешанного состава на тике 30 запустите обе команды в отдельных
+процессах и вызовите `get_world_summary` у MCP с `{"snapshot_tick":30}`.
+Для сверки начального состояния передайте обеим программам `--ticks 0`.
+
+```sh
+cargo run -p vitagene-headless -- --scenario scenarios/s4_predation_detritus.json --ticks 30
+cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --ticks 30
+```
+
+Для сравнения ответов внутри сеанса сверяйте `world_id` и весь объект
+`snapshot`. После смены ветки тик и ревизия могут совпасть. Если мир успел
+измениться во время чтения, повторите запрос после `StaleSnapshot`.
+При `available: false` сервер сообщает `reason` и опускает значение хеша.
+Подробнее в [описании привязки снимка](../../docs/protocol/sim-protocol-v1.md#vit-147).
 
 ### Capability filtering и честная доступность
 
@@ -241,8 +265,7 @@ lowercase hex (`world_id`/`branch_id` 32 hex, digest/checkpoint 64 hex, cursor
 Включается только флагами `--control` / `--control --auto-approve`; в
 `get_capabilities` появляется `adapter.events`, в `tools/list` — 21
 дополнительный tool (всего 35), а `tool_availability` помечает их `mode:
-"control"`. Read-only `TOOL_NAMES` и golden `tool_definitions.golden.json`
-остаются байт-в-байт прежними.
+"control"`. Набор инструментов чтения и их схемы одинаковы в обоих режимах.
 
 | Tool | Аргументы | Назначение |
 | --- | --- | --- |
@@ -530,8 +553,9 @@ MCP capabilities (`events.notification_method`) в control-режиме.
   ожидание клиента, но слот и поток удерживаются до ответа хоста, поэтому
   новые вызовы при исчерпании пула получают `Busy`, а число потоков не растёт
   неограниченно.
-- `state_hash` через Gateway v1/v2.1 DTO недоступен — возвращается честный
-  `{ "available": false, "reason": "…" }`, не подделка.
+- Локальный запрос хеша через `SimHost` использует тот же предел времени
+  и числа параллельных вызовов. При таймауте вычисление завершается в
+  выделенном потоке, его место остаётся занятым до ответа хоста.
 
 ## Opt-in sidecar v2 policy/quota
 

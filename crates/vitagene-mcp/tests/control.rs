@@ -77,6 +77,42 @@ fn call_err(adapter: &Adapter, name: &str, args: Value) -> Value {
     result.structured_content.expect("structuredContent")
 }
 
+fn assert_committed_hash(adapter: &Adapter, expected_snapshot: &Value) -> Value {
+    let caps = call_ok(adapter, "get_capabilities", json!({}));
+    let expected = json!({
+        "snapshot_tick": expected_snapshot["tick"],
+        "snapshot_revision": expected_snapshot["revision"],
+    });
+    let summary = call_ok(adapter, "get_world_summary", expected.clone());
+    let direct = call_ok(adapter, "get_state_hash", expected);
+    for reply in [&caps, &summary, &direct] {
+        assert_eq!(reply["snapshot"], *expected_snapshot);
+    }
+    assert_eq!(
+        caps["data"]["gateway"]["branch_id"],
+        expected_snapshot["branch_id"]
+    );
+    assert_eq!(
+        caps["data"]["gateway"]["world_epoch"],
+        expected_snapshot["world_epoch"]
+    );
+    assert_eq!(
+        summary["data"]["world_meta"]["world_epoch"],
+        expected_snapshot["world_epoch"]
+    );
+    let digest = &direct["data"]["state_hash"];
+    assert!(digest.is_string());
+    for reply in [&caps, &summary] {
+        assert_eq!(
+            reply["data"]["state_hash"],
+            json!({
+                "available": true, "schema_version": 1, "state_hash": digest,
+            })
+        );
+    }
+    digest.clone()
+}
+
 #[test]
 fn control_mode_capabilities_and_reset_step_state_hash() {
     let adapter = control_adapter();
@@ -124,6 +160,8 @@ fn control_mode_capabilities_and_reset_step_state_hash() {
         .as_str()
         .unwrap()
         .to_owned();
+    assert_eq!(reset["data"]["world"]["state_hash"], h0);
+    assert_eq!(assert_committed_hash(&adapter, &reset["snapshot"]), h0);
     let step = call_ok(&adapter, "step_world", json!({"ticks": 5}));
     assert_eq!(step["data"]["step"]["completed_count"], 5);
     assert_eq!(step["data"]["summary"]["tick"], 5);
@@ -132,6 +170,12 @@ fn control_mode_capabilities_and_reset_step_state_hash() {
         .unwrap()
         .to_owned();
     assert_ne!(h0, h1);
+    assert_eq!(assert_committed_hash(&adapter, &step["snapshot"]), h1);
+    for name in ["get_state_hash", "get_world_summary"] {
+        let stale = call_err(&adapter, name, json!({"snapshot_tick": 0}));
+        assert_eq!(stale["error"]["code"], "StaleSnapshot");
+        assert!(stale.get("data").is_none());
+    }
 }
 
 #[test]
@@ -266,6 +310,7 @@ fn control_mode_edits_environment_and_saves_restores_forks() {
     );
     assert_eq!(restored["data"]["restore"]["tick"], 3);
     assert_eq!(restored["snapshot"]["tick"], 3);
+    let restored_hash = assert_committed_hash(&adapter, &restored["snapshot"]);
 
     let forked = call_ok(
         &adapter,
@@ -280,6 +325,14 @@ fn control_mode_edits_environment_and_saves_restores_forks() {
     assert_eq!(
         forked["snapshot"]["branch_id"],
         forked["data"]["fork"]["branch_id"]
+    );
+    assert_ne!(
+        forked["snapshot"]["branch_id"],
+        restored["snapshot"]["branch_id"]
+    );
+    assert_eq!(
+        assert_committed_hash(&adapter, &forked["snapshot"]),
+        restored_hash
     );
 }
 
@@ -303,6 +356,10 @@ fn control_mode_play_pause_and_speed_roundtrip() {
     std::thread::sleep(std::time::Duration::from_millis(25));
     let paused = call_ok(&adapter, "pause_world", json!({}));
     assert_eq!(paused["data"]["control"]["state"], "Paused");
+    assert_eq!(
+        paused["data"]["state_hash"]["state_hash"],
+        assert_committed_hash(&adapter, &paused["snapshot"])
+    );
 }
 
 #[test]
