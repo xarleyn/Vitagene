@@ -220,6 +220,33 @@ fn puncture_and_digest_require_contact_and_charge_exact_costs() {
 }
 
 #[test]
+fn digest_heat_rounds_up_without_overflow_for_every_positive_divisor() {
+    for divisor in [i32::MAX, 49_153, 49_152, 49_151, 5, 4, 1] {
+        let mut config = base_config();
+        config.combat.digest_heat_divisor = divisor;
+        let extracted = i64::from(config.combat.digest_energy_raw);
+        let (mut sim, _, _) = spawn_two(
+            config,
+            BITE_ASM,
+            PASSIVE_ASM,
+            Vec2::from_ints(2, 2),
+            Vec2::from_ints(3, 2),
+        );
+        step_checked(&mut sim);
+        step_checked(&mut sim);
+        let contact = sim.tick_capture().contacts[0];
+        assert!(contact.digest);
+        let lost = (extracted + i64::from(divisor) - 1) / i64::from(divisor);
+        assert_eq!(
+            i64::from(contact.energy_received_raw),
+            extracted - lost,
+            "divisor={divisor}"
+        );
+        assert!(sim.audit().balanced);
+    }
+}
+
+#[test]
 fn puncture_kill_thresholds_and_reinforce_mitigation_bounds_and_duration() {
     // Two hits rupture the membrane and kill with MembraneRuptured.
     let (mut sim, _attacker, target) = spawn_two(

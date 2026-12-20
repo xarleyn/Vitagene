@@ -1639,7 +1639,8 @@ impl Simulation {
             return Ok(());
         }
         let lost = if energy > 0 {
-            (energy + combat.digest_heat_divisor - 1) / combat.digest_heat_divisor
+            // Positive operands: ceil without adding two i32 inputs.
+            1 + (energy - 1) / combat.digest_heat_divisor
         } else {
             0
         };
