@@ -5587,6 +5587,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "tiny-skia",
  "vitagene-genevm",
  "vitagene-genome",
  "vitagene-genome-editor",

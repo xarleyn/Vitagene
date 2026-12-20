@@ -5,6 +5,8 @@
 //! GPUI's low-level primitives:
 //!
 //! - world grid: one stroke [`PathBuilder`] path;
+//! - natural phenotype: analytic discs, cached membrane sprites and a
+//!   vector fallback at extreme zoom or while fading in;
 //! - bonds: at most eight stroke paths, grouped by signal and LOD width;
 //! - `Far` cells: one flat `paint_quad` per cell (no glow, no bonds);
 //! - `Mid`/`Near` cells: soft glow sprites sampled from a single palette atlas
@@ -202,6 +204,8 @@ pub struct SharedViewport {
     pub field_unavailable: Vec<String>,
     /// Valid layers skipped because of the 1-2 layer limit.
     pub field_skipped_due_to_limit: usize,
+    /// Reused within one viewport. GPUI retires atlas tiles on last Arc drop.
+    pub(crate) phenotype_sprites: RefCell<crate::phenotype_batch::PhenotypeSprites>,
     /// CPU time of the last viewport prepaint + paint, in milliseconds.
     pub last_cpu_ms: f32,
     /// Diagnostics: `[frame_build, grid, bonds, cells]` milliseconds.
@@ -237,6 +241,7 @@ impl SharedViewport {
             field_legends: Vec::new(),
             field_unavailable: Vec::new(),
             field_skipped_due_to_limit: 0,
+            phenotype_sprites: RefCell::default(),
             last_cpu_ms: 0.0,
             last_breakdown_ms: [0.0; 4],
             minimap_bounds: Bounds {
@@ -548,7 +553,7 @@ impl Element for WorldViewport {
                 shared.color_mode,
                 shared.selection.as_ref().map(SelectionState::cell_id),
                 shared.hover,
-                shared.field_images.clone(),
+                &shared.field_images,
                 overrides,
                 (shared.color_mode == CellColorMode::ObservedBehavior)
                     .then(|| Rc::clone(&shared.ecology)),
@@ -570,7 +575,8 @@ impl Element for WorldViewport {
                 color_mode,
                 selection,
                 hover,
-                &field_images,
+                field_images,
+                &mut shared.phenotype_sprites.borrow_mut(),
                 ecology
                     .as_ref()
                     .map_or(&palette_overrides, |overlay| &overlay.colors),
@@ -608,6 +614,7 @@ fn paint_scene(
     selection: Option<u64>,
     hover: Option<u64>,
     field_images: &HashMap<(u16, u16), CachedFieldImage>,
+    sprites: &mut crate::phenotype_batch::PhenotypeSprites,
     palette_overrides: &HashMap<u64, u8>,
     marks: &[(u64, u16)],
     fx_output: Option<&FxFrameOutput>,
@@ -638,6 +645,7 @@ fn paint_scene(
         atlas,
         palette_overrides,
         color_mode,
+        sprites,
     );
     for &(id, flags) in marks {
         let Some(cell) = frame.cell(id) else { continue };
@@ -831,10 +839,7 @@ fn glow_sprite_mask(frame: &ViewFrame) -> Vec<bool> {
             candidates.push(index);
         }
     }
-    if candidates.len() <= MAX_GLOW_SPRITES {
-        return vec![true; frame.cells.len()];
-    }
-    candidates.sort_by(|&a, &b| {
+    let priority = |&a: &usize, &b: &usize| {
         let cell_a = &frame.cells[a];
         let cell_b = &frame.cells[b];
         cell_b
@@ -842,7 +847,10 @@ fn glow_sprite_mask(frame: &ViewFrame) -> Vec<bool> {
             .cmp(&cell_a.tier)
             .then_with(|| cell_b.glow.total_cmp(&cell_a.glow))
             .then_with(|| cell_a.id.cmp(&cell_b.id))
-    });
+    };
+    if candidates.len() > MAX_GLOW_SPRITES {
+        candidates.select_nth_unstable_by(MAX_GLOW_SPRITES, priority);
+    }
     let mut mask = vec![false; frame.cells.len()];
     for &index in candidates.iter().take(MAX_GLOW_SPRITES) {
         mask[index] = true;
@@ -860,14 +868,17 @@ fn paint_cells(
     atlas: Option<&Arc<RenderImage>>,
     palette_overrides: &HashMap<u64, u8>,
     color_mode: CellColorMode,
+    sprites: &mut crate::phenotype_batch::PhenotypeSprites,
 ) {
+    sprites.begin_frame();
     if frame.cells.is_empty() {
         return;
     }
     let origin_x = px_f32(bounds.origin.x);
     let origin_y = px_f32(bounds.origin.y);
     let slots = f32::from(PALETTE_SLOTS);
-    let sprite_mask = glow_sprite_mask(frame);
+    let sprite_mask = (color_mode != CellColorMode::PhenotypeNatural && atlas.is_some())
+        .then(|| glow_sprite_mask(frame));
 
     // Atlas source rect for a palette tile. `paint_image` treats `image_bounds`
     // as the screen-space rect of the *whole* scaled atlas and clips it against
@@ -889,6 +900,13 @@ fn paint_cells(
             if cell.tier != tier {
                 continue;
             }
+            let center_x = origin_x + cell.screen_x;
+            let center_y = origin_y + cell.screen_y;
+            if color_mode == CellColorMode::PhenotypeNatural
+                && sprites.paint(window, center_x, center_y, cell)
+            {
+                continue;
+            }
             let palette_index = palette_overrides
                 .get(&cell.id)
                 .copied()
@@ -901,9 +919,6 @@ fn paint_cells(
             } else {
                 palette[(palette_index as usize) % palette.len()]
             };
-            let center_x = origin_x + cell.screen_x;
-            let center_y = origin_y + cell.screen_y;
-
             if tier == LodTier::Far {
                 // Flat point quad: no glow, no membranes.
                 let half = cell.screen_radius.max(0.7);
@@ -920,9 +935,7 @@ fn paint_cells(
             // The fixed glow atlas carries palette-slot colours; natural
             // phenotype mode uses per-genome pigment colours and shape fills,
             // so an unrelated palette halo is never drawn there.
-            let use_sprite = atlas.is_some()
-                && sprite_mask[index]
-                && color_mode != CellColorMode::PhenotypeNatural;
+            let use_sprite = sprite_mask.as_ref().is_some_and(|mask| mask[index]);
             let mut sprite_drawn = false;
             if use_sprite && let Some(atlas) = atlas {
                 // `glow` modulates the sprite footprint (GPUI 0.3 has no
@@ -1011,7 +1024,7 @@ fn trace_boundary(builder: &mut PathBuilder, points: &[Vec2], center_x: f32, cen
     builder.close();
 }
 
-fn lighten_rgb8(color: Rgb8, amount: f32) -> u32 {
+pub(crate) fn lighten_rgb8(color: Rgb8, amount: f32) -> u32 {
     let amount = amount.clamp(0.0, 1.0);
     let mix = |channel: u8| -> u32 {
         (f32::from(channel) + (255.0 - f32::from(channel)) * amount)

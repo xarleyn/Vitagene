@@ -644,8 +644,9 @@ impl DesktopRuntime {
             .as_ref()
             .map(|frame| frame.tick)
             .unwrap_or(current_tick);
+        let paint = shared.phenotype_sprites.borrow().stats;
         eprintln!(
-            "[vitagene-desktop] simbridge source=\"{}\" state={} speed={}/{} tick={} frame_id={} cells={} bonds={} visible={} lod_near/mid/far={}/{}/{} rendered_bonds={} alpha={:.2} interp_tick={}→{} zoom={:.2} fps={:.1} frame_ms={:.2} viewport_cpu_ms={:.2} minimap_ms={:.3} [build={:.2} grid={:.2} bonds={:.2} cells={:.2}] gaps={} coalesced={} stale={} delivered={} notices_errors={}",
+            "[vitagene-desktop] simbridge source=\"{}\" state={} speed={}/{} tick={} frame_id={} cells={} bonds={} visible={} lod_near/mid/far={}/{}/{} rendered_bonds={} alpha={:.2} interp_tick={}→{} zoom={:.2} fps={:.1} frame_ms={:.2} viewport_cpu_ms={:.2} minimap_ms={:.3} [build={:.2} grid={:.2} bonds={:.2} cells={:.2}] gaps={} coalesced={} stale={} delivered={} notices_errors={} phenotype_quads/images/rasters/paths={}/{}/{}/{}",
             status.source_label,
             status.state_label(),
             status.speed_numerator,
@@ -679,6 +680,10 @@ impl DesktopRuntime {
             status.stale_frames,
             status.frames_delivered,
             status.command_errors,
+            paint.quads,
+            paint.images,
+            paint.rasters,
+            paint.paths,
         );
     }
 }

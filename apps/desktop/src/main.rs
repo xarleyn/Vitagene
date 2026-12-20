@@ -107,6 +107,7 @@ mod localize;
 mod navigation_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
+mod phenotype_batch;
 mod phenotype_ui;
 mod phenotype_view;
 #[cfg(test)]
