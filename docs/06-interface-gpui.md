@@ -764,7 +764,7 @@ protocol readiness) и фактических возможностей исто�
 
 **Сейчас (после VIT-44, VIT-72, VIT-74, VIT-118):** headless-вертикаль
 (`vitagene-scheduler` + `vitagene-headless`) работает: 60 Гц-цикл,
-детерминированный state hash, G0-фототроф делится на тике 100, аудит
+детерминированный хеш состояния, G0 в Genesis делится на тике 104, аудит
 массы/энергии сходится, есть CLI и JSON-сценарии. `apps/desktop` подключён к
 реальному `vitagene-scheduler::host::SimHost` через `SimBridge`
 (`SchedulerBackend`). Доступны стартовая «Лагуна» с 64 основателями,

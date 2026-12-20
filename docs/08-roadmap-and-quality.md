@@ -16,7 +16,7 @@
 core, базовый `.vgs`), `render`, `scheduler` (headless-вертикаль + `SimHost`)
 и `apps/desktop` (реальный `SchedulerBackend` через `SimBridge`, живой
 G0-мир, `GetCell`-инспектор; demo-бэкенд только fallback). Headless CLI
-запускает мир: G0-фототроф делится на тике 100, аудит массы/энергии
+запускает Genesis. G0 делится на тике 104, баланс массы и энергии
 сходится, state hash детерминирован. Baseline release: 1k пассивных
 клеток — 662 тика/с, 10k пассивных — 62.3 тика/с (16.06 мс/тик); полный
 эволюционный gate на 10k ещё не пройден. Smoke live GPUI Lab: ~120 FPS,

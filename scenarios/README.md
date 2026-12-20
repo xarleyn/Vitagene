@@ -145,8 +145,8 @@ done
 
 Базовый световой мир: 32×32 поле-ячеек (1 wu), 8 основателей G0 на шаге
 4 wu, свет 1.0, нутриенты 24q на поле-ячейку, 120 тиков (2 с), seed 42,
-мутации выключены. Каждая клетка делится на тике 100 → 16 живых клеток,
-8 рождений, 0 смертей; аудит массы/энергии закрыт на каждом тике.
+мутации выключены. Все восемь клеток делятся на тике 104. К концу живы
+16 клеток, 8 рождений, 0 смертей. Баланс массы и энергии сходится на каждом тике.
 
 ```sh
 cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
@@ -251,8 +251,8 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/s3_periodic_stress.jso
 ### Прямые CLI-запуски (без сценария)
 
 ```sh
-# 8 клеток G0, 100 тиков: 8 делений, 16 клеток
-cargo run -q -p vitagene-headless -- --seed 42 --ticks 100 --cells 8
+# Восемь клеток G0 дают восемь потомков к тику 104
+cargo run -q -p vitagene-headless -- --seed 42 --ticks 104 --cells 8
 
 # Другой seed и мир
 cargo run -q -p vitagene-headless -- --seed 7 --ticks 60 --cells 4 --width 24 --height 24

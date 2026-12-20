@@ -55,16 +55,16 @@
 ;   charging 64u and splitting remaining energy/free pools. Each daughter keeps
 ;   B=8q/M=4q and repeats the cycle (fresh R0=0, Init active, Reproduce gated).
 ;
-;   Basal maintenance is 1u per base tick (60u/s). With full light and local
-;   nutrients the cell reaches 1536u at about tick 98-100 and first divides at
-;   tick 100 in the default world. In darkness or after nutrient depletion
+;   Basal maintenance is 1u per base tick (60u/s). With the PHN1 cassette
+;   below, the first division in Genesis occurs at tick 104. With all PHN1
+;   traits set to zero it occurs at tick 100. When photosynthesis stops
 ;   energy falls below maintenance and the cell dies (MaintenanceUnpaid),
 ;   returning B/M/F/D to local detritus, N to the Nutrients field, X to the
 ;   Toxins field, and remaining energy to heat per ADR-0009.
 
-; PHN1 phenotype cassette (VIT-85): green-cyan round. Visual demonstration
-; only: noncoding bytes are never executed by GeneVM and do not change
-; behaviour in the cosmetic-only phenotype contract (VIT-82/85).
+; GeneVM never executes these PHN1 bytes. The wall and pigments have
+; metabolic costs and affect protection and light capture (ADR-0013).
+; Shape and saturation control the visual appearance.
 NONCODING PHN1 WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0
 
 GENE Init PRIORITY 20

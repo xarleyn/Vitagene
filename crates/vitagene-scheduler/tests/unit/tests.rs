@@ -278,11 +278,7 @@ fn first_division_of_g0_phototroph_within_120_ticks_and_audit_closes() {
         }
     }
     let first_birth = first_birth.expect("G0 must divide within 120 ticks");
-    assert!(
-        first_birth <= Tick(110),
-        "expected first division near tick 100, got {}",
-        first_birth
-    );
+    assert_eq!(first_birth, Tick(104));
     assert!(sim.counters().replication_starts >= 1);
     assert!(sim.counters().division_attempts >= 1);
     assert!(sim.counters().replication_rejections >= 1);
@@ -358,11 +354,10 @@ fn division_at_capacity_preserves_mutation_stream_and_releases_only_rejected_req
 
 #[test]
 fn g0_eight_cells_default_world_divides_by_tick_120_and_stays_balanced() {
-    // VIT-87: reference G0 carries a PHN1 wall (0.25), so division shifted
-    // from tick 100 to the familiar horizon around tick 116-120.
     let mut sim = g0_sim(SimConfig::default());
-    for _ in 0..120 {
+    for tick in 1..=120 {
         step_checked(&mut sim);
+        assert_eq!(sim.counters().births, if tick < 104 { 0 } else { 8 });
     }
     assert_eq!(sim.tick(), Tick(120));
     assert_eq!(

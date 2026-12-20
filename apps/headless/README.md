@@ -138,11 +138,11 @@ MAJOR для несовместимых форматов/протокола/ISA/
 
 ```sh
 
-# Быстрый прогон G0-фототрофа: 8 клеток, к тику 100 каждая делится -> 16 клеток
-cargo run -p vitagene-headless -- --seed 42 --ticks 100 --cells 8
+# Восемь основателей G0 делятся на тике 104. На тике 120 живы 16 клеток.
+cargo run -p vitagene-headless -- --seed 42 --ticks 120 --cells 8
 
 # Детерминизм: одинаковые аргументы -> одинаковый state_hash
-cargo run -q -p vitagene-headless -- --seed 42 --ticks 100 --cells 8
+cargo run -q -p vitagene-headless -- --seed 42 --ticks 120 --cells 8
 
 # Сценарий Genesis (JSON) и сценарий голодания в темноте (8 смертей, аудит закрыт)
 cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
@@ -522,7 +522,7 @@ best-by-category и эволюцией по тикам/поколениям. Т�
 JSON (включая `light_gradient`/`light_cycle`/`nutrient_patches`), авто-размера
 bench-мира, малого прогона и равенства суммарной массы S2 patchy/uniform
 контроля, плюс интеграционные `tests/cli.rs` (запуск собранного бинарника):
-побайтовый детерминизм вывода для `--seed 42 --ticks 100 --cells 8` (16 живых
+побайтовый детерминизм вывода для `--seed 42 --ticks 120 --cells 8` (16 живых
 клеток, 8 рождений, баланс 0/0), ненулевые коды ошибок, сценарии
 `genesis_phototroph`/`dark_starvation`, короткие прогоны S1–S3, `kin`-поля
 schema v2 и смешанные kin-фикстуры S9–S11 (`g16`/`g17`/`g18`), побайтовый

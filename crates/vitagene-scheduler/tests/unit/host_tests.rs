@@ -799,8 +799,7 @@ fn host_queries_match_simulation_state_and_validate_snapshots() {
     assert_eq!(trace.status, SimStatus::Rejected);
     assert_eq!(error_of(trace).code, SimErrorCode::NotFound);
 
-    // Real G0 division: with the VIT-87 PHN1 wall the population grows by
-    // the familiar horizon around tick 116-120; check after 140 ticks.
+    // Inspect the host frame after the first G0 division.
     let host2 = new_host(small_config(), G0_PHOTOTROPH_ASM);
     subscribe(&host2, world, branch, epoch, 0, 1, 30);
     let _ = host2.take_latest_frame();

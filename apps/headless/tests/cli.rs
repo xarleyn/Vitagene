@@ -20,8 +20,7 @@ fn run_ok(args: &[&str]) -> String {
 
 #[test]
 fn cli_g0_sample_120_ticks_8_cells_divides_and_is_deterministic() {
-    // VIT-87: reference G0 carries a PHN1 wall, so the founding population
-    // divides around tick 116-120 (previously tick 100).
+    // All eight G0 founders divide at tick 104 in the default world.
     let args = [
         "--seed",
         "42",
@@ -35,6 +34,24 @@ fn cli_g0_sample_120_ticks_8_cells_divides_and_is_deterministic() {
     let first = run_ok(&args);
     let second = run_ok(&args);
     assert_eq!(first, second, "same args produce byte-identical output");
+    for (tick, live, births) in [("103", 8, 0), ("104", 16, 8)] {
+        let text = run_ok(&[
+            "--seed",
+            "42",
+            "--ticks",
+            tick,
+            "--cells",
+            "8",
+            "--summary-every",
+            "0",
+        ]);
+        assert!(
+            text.contains(&format!(
+                "final: tick={tick} live_cells={live} births={births} deaths=0"
+            )),
+            "{text}"
+        );
+    }
     assert!(first.contains("genome_instructions=7"), "output: {first}");
     assert!(
         first.contains("final: tick=120 live_cells=16 births=8 deaths=0"),
