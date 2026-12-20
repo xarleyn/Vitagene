@@ -433,8 +433,23 @@ fn validate_replay_log(ctx: &ReproContext, tick: u64, log: &ReplayLog) -> Result
         &log.summary(),
         &restored.summary(),
     )?;
-    if restored != *log {
-        return Err(ctx.failure(Some(tick), "restored replay log differs from the live log"));
+    // Binary segments contain the journal and cursor, never the JSONL header.
+    // Compare all derived indexes here; a full world restore below must also
+    // reconstruct the original binding from the config and genome store.
+    if restored.metadata() != log.metadata() {
+        return Err(ctx.failure(
+            Some(tick),
+            "restored replay indexes differ from the live log",
+        ));
+    }
+    if restored.genesis_binding_v1().is_some() || restored.compatibility().is_some() {
+        return Err(ctx.failure(
+            Some(tick),
+            "binary replay segments invented header metadata",
+        ));
+    }
+    if log.genesis_binding_v1().is_none() {
+        return Err(ctx.failure(Some(tick), "simulation journal lost its genesis binding"));
     }
     let total = log.total_records();
     if log.cursor() > total {
@@ -878,10 +893,10 @@ fn roundtrip_snapshot(
     if restored.audit() != sim.audit() {
         return Err(ctx.failure(Some(tick), "restored audit differs from original audit"));
     }
-    if restored.replay_log().snapshot() != sim.replay_log().snapshot() {
+    if restored.replay_log() != sim.replay_log() {
         return Err(ctx.failure(
             Some(tick),
-            "restored replay journal differs from original journal",
+            "restored replay journal or genesis binding differs from original",
         ));
     }
     if restored.pending_metabolic_count() != sim.pending_metabolic_count() {
@@ -994,7 +1009,7 @@ fn run_stateful_case(input: &CaseInput) -> Result<(), String> {
         if sim_a.audit() != sim_b.audit() || sim_a.counters() != sim_b.counters() {
             return Err(ctx.failure(Some(tick), "deterministic twin audit/counters diverged"));
         }
-        if sim_a.replay_log().snapshot() != sim_b.replay_log().snapshot() {
+        if sim_a.replay_log() != sim_b.replay_log() {
             return Err(ctx.failure(Some(tick), "deterministic twin replay journal diverged"));
         }
     }
@@ -1003,7 +1018,7 @@ fn run_stateful_case(input: &CaseInput) -> Result<(), String> {
     let mut restored = roundtrip_snapshot(ctx, &sim_a, snapshot_tick)?;
     let mut prev_restored = CounterSnapshot::from_sim(&restored);
     validate_observation(ctx, snapshot_tick, &restored, &mut prev_restored)?;
-    if restored.replay_log().snapshot() != sim_a.replay_log().snapshot() {
+    if restored.replay_log() != sim_a.replay_log() {
         return Err(ctx.failure(
             Some(snapshot_tick),
             "restored replay snapshot lost after validation",
@@ -1041,7 +1056,7 @@ fn run_stateful_case(input: &CaseInput) -> Result<(), String> {
                 "restored continuation audit/counters differ from uninterrupted run",
             ));
         }
-        if sim_b.replay_log().snapshot() != restored.replay_log().snapshot() {
+        if sim_b.replay_log() != restored.replay_log() {
             return Err(ctx.failure(
                 Some(tick),
                 "restored continuation replay journal differs from uninterrupted run",

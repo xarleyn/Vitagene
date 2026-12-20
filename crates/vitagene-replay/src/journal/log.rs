@@ -56,7 +56,9 @@ impl ReplayLog {
         Self::new(SegmentLimits::default())
     }
 
-    /// Restores a complete log from a snapshot, validating every invariant.
+    /// Restores journal segments and cursor, validating their invariants.
+    /// A bare snapshot cannot supply JSONL header metadata. The scheduler
+    /// recomputes the genesis binding when restoring a complete world.
     pub fn restore(snapshot: &ReplayLogSnapshot) -> Result<Self, ReplayError> {
         let limits = snapshot.limits;
         let mut log = Self::from_sealed_segments(limits, snapshot.sealed_segments.clone())?;
@@ -366,7 +368,8 @@ impl ReplayLog {
         self.records().cloned().collect()
     }
 
-    /// Captures a complete snapshot (sealed segments, active records, cursor).
+    /// Captures the binary journal (sealed segments, active records, cursor).
+    /// Compatibility and genesis identity belong to the external header.
     pub fn snapshot(&self) -> ReplayLogSnapshot {
         ReplayLogSnapshot {
             limits: self.limits,

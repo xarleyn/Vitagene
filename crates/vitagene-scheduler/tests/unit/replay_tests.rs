@@ -410,6 +410,79 @@ fn genesis_binding_detects_config_mismatch_before_the_legacy_hash_changes() {
 }
 
 #[test]
+fn disk_checkpoint_rebinds_an_extinct_founder_before_replay() {
+    let mut config = small_config();
+    config.ruleset = crate::Ruleset::Legacy;
+    config.initial_cells = 1;
+    config.cell.initial_energy_raw = 1;
+    let mut source = Simulation::from_asm(config.clone(), G0_PHOTOTROPH_ASM).unwrap();
+    let foreign = Simulation::from_asm(config, "GENE Idle\n    HALT\nEND\n").unwrap();
+    // Both founders occupied slot 1. The legacy binary prefix alone cannot
+    // distinguish the programs and no living cell remains at checkpoint time.
+    assert_eq!(
+        source.replay_log().snapshot(),
+        foreign.replay_log().snapshot()
+    );
+    assert_ne!(
+        source.replay_log().genesis_binding_v1(),
+        foreign.replay_log().genesis_binding_v1()
+    );
+    source.run_ticks(3).unwrap();
+    assert!(source.cells().is_empty());
+    let dir = TempDir::new().unwrap();
+    let id = {
+        let repo = WorldRepository::open(dir.path()).unwrap();
+        let snapshot = source.to_snapshot_v2_complete(WORLD).unwrap();
+        repo.commit_snapshot_v2(
+            &snapshot,
+            CommitRequest::manual(BRANCH, None, "vitagene-scheduler-v2-snapshot")
+                .with_branch_name("extinct-founder"),
+        )
+        .unwrap()
+    };
+    // Reopen the repository. No external journal or genesis replay is needed.
+    let mut restored = {
+        let repo = WorldRepository::open(dir.path()).unwrap();
+        let loaded = repo.load_checkpoint_v2_detailed(id).unwrap();
+        Simulation::from_snapshot_v2(&loaded.snapshot).unwrap()
+    };
+    let before = source.state_root_v2(WORLD).unwrap();
+    assert_eq!(restored.state_root_v2(WORLD).unwrap().root(), before.root());
+    assert_eq!(restored.replay_log(), source.replay_log());
+
+    let binary = ReplayLog::restore(&source.replay_log().snapshot()).unwrap();
+    assert!(binary.genesis_binding_v1().is_none());
+    source.run_ticks(1).unwrap();
+    let verified = ReplayRunOptions {
+        end_tick: Some(source.tick()),
+        hash_interval_ticks: 4,
+        expected_checks: vec![StateHashCheck::new(source.tick(), source.state_hash())],
+        ..ReplayRunOptions::default()
+    };
+    // Even a valid reference hash cannot excuse an explicit wrong binding.
+    assert!(matches!(
+        run_replay(&mut restored, foreign.replay_log(), verified.clone()),
+        Err(ReplayEngineError::GenesisMismatch)
+    ));
+    assert_eq!(restored.state_root_v2(WORLD).unwrap().root(), before.root());
+    // Older unbound logs require a check actually covered by this run.
+    let mut uncovered = verified.clone();
+    uncovered.expected_checks[0].tick = vitagene_core::Tick(8);
+    assert!(matches!(
+        run_replay(&mut restored, &binary, uncovered),
+        Err(ReplayEngineError::UnverifiedGenesis)
+    ));
+    assert_eq!(restored.state_root_v2(WORLD).unwrap().root(), before.root());
+    let outcome = run_replay(&mut restored, &binary, verified).unwrap();
+    assert!(outcome.report.compatible);
+    assert_eq!(restored.replay_log(), source.replay_log());
+    assert_eq!(
+        restored.state_root_v2(WORLD).unwrap().root(),
+        source.state_root_v2(WORLD).unwrap().root()
+    );
+}
+
+#[test]
 fn semantic_apply_error_rolls_back_world_to_pre_replay_state() {
     let mut sim = new_sim();
     sim.run_ticks(20).unwrap();
