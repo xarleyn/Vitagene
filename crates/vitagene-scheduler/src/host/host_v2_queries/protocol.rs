@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::CachedQueryReply;
 
 impl HostCore {
     pub(super) fn base_v2_query_reply(
@@ -47,7 +48,7 @@ impl HostCore {
     pub(super) fn cache_v2_query(
         &mut self,
         request: &SimV2QueryRequest,
-        reply: &vitagene_protocol::sim_v2_queries::SimV2QueryReply,
+        reply: &mut vitagene_protocol::sim_v2_queries::SimV2QueryReply,
     ) {
         let key = (request.session_id, request.request_id);
         if self.v2_query_cache.contains_key(&key) {
@@ -62,7 +63,7 @@ impl HostCore {
         }
         self.v2_query_cache_order.push_back(key);
         self.v2_query_cache
-            .insert(key, (request.clone(), reply.clone()));
+            .insert(key, (request.clone(), CachedQueryReply::capture(reply)));
     }
 
     pub(super) fn check_v2_query_snapshot(
@@ -224,9 +225,9 @@ impl HostCore {
             // A retry is correlated with the original request. A strict read
             // must never reuse a newer visual reply under the same ID.
             if cached_request == &request
-                && (follow_visual || cached_reply.revision == request.revision)
+                && (follow_visual || cached_reply.revision() == request.revision)
             {
-                let _ = reply_tx.try_send(cached_reply.clone());
+                let _ = reply_tx.try_send(cached_reply.replay());
             } else {
                 let reply = self.v2_query_error_reply(
                     &request,
@@ -322,8 +323,9 @@ impl HostCore {
         match self.execute_v2_query(&request) {
             Ok(result) => match result.validate() {
                 Ok(()) => {
-                    let reply = self.v2_query_result_reply(&request, SimStatus::Completed, result);
-                    self.cache_v2_query(&request, &reply);
+                    let mut reply =
+                        self.v2_query_result_reply(&request, SimStatus::Completed, result);
+                    self.cache_v2_query(&request, &mut reply);
                     debug_assert!(reply.validate().is_ok());
                     let _ = reply_tx.try_send(reply);
                 }

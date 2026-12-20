@@ -73,6 +73,7 @@ use crate::config::SimConfig;
 use crate::error::SimError;
 use crate::sim::Simulation;
 pub use limits::{CancelToken, HostLimits};
+use query_cache::CachedQueryReply;
 
 /// Stable world ID used by the desktop/default Genesis host.
 pub const HOST_WORLD_ID: WorldId = WorldId::from_bytes(*b"vitagene-genesis");
@@ -794,7 +795,7 @@ struct HostCore {
     cache_order: VecDeque<(u128, u128)>,
     v2_cache: BTreeMap<(u128, u128), (SimV2Request, SimV2Reply)>,
     v2_cache_order: VecDeque<(u128, u128)>,
-    v2_query_cache: BTreeMap<(u128, u128), (SimV2QueryRequest, SimV2QueryReply)>,
+    v2_query_cache: BTreeMap<(u128, u128), (SimV2QueryRequest, CachedQueryReply)>,
     v2_query_cache_order: VecDeque<(u128, u128)>,
     observed_lineage_events: Vec<host_v2_queries::ObservedLineageEvent>,
     mutation_event_cursor: u64,
@@ -938,6 +939,7 @@ fn is_subscribe_frames_command(request: &SimRequestV1) -> bool {
 
 mod host_v2;
 mod host_v2_queries;
+mod query_cache;
 pub use host_v2::{
     CAP_ALL, CAP_INTERVENTION, CAP_INTERVENTION_EXECUTE, CAP_INTERVENTION_EXECUTE_EDIT_ENVIRONMENT,
     CAP_INTERVENTION_EXECUTE_INJECT_GENOME, CAP_INTERVENTION_EXECUTE_REPLACE_GENOME,

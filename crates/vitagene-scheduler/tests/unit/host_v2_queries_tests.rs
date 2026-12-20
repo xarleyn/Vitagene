@@ -1031,6 +1031,60 @@ fn field_test_host() -> Harness {
 }
 
 #[test]
+fn field_cache_replays_original_page_bytes_through_the_full_fifo_window() {
+    let mut h = field_test_host();
+    let page = |snapshot, field_id| {
+        SimV2QueryPayloadV1::GetField(Box::new(GetFieldQueryV1 {
+            snapshot,
+            range: FieldTileRangeV1 {
+                field_id,
+                layer: 0,
+                min_chunk_x: 0,
+                min_chunk_y: 0,
+                max_chunk_x: 1,
+                max_chunk_y: 1,
+            },
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: None,
+            },
+        }))
+    };
+    let original = h.build_request(page(h.snapshot(), 0));
+    let bytes = SimV2QueryMessage::Request(Box::new(original.clone()))
+        .encode()
+        .unwrap();
+    let first = h.host.request_v2_query_bytes(&bytes).unwrap();
+    let SimV2QueryMessage::Reply(reply) = SimV2QueryMessage::decode(&first).unwrap() else {
+        panic!("expected field reply");
+    };
+    let SimV2QueryResultV1::FieldTiles(fields) = expect_completed(*reply) else {
+        panic!("expected field page");
+    };
+    assert_eq!(fields.tiles.len(), 3);
+    assert!(fields.next_cursor.is_some());
+    h.step(1);
+    for _ in 1..MAX_REQUEST_CACHE {
+        let reply = h.send(page(h.snapshot(), 1));
+        assert_eq!(reply.status, SimStatus::Completed);
+    }
+    // Rejections do not evict successes. A retry is still bound to the old
+    // page, including its cursor, revision, accepted tick and layer catalog.
+    let error = expect_rejected(h.send(page(h.snapshot(), 99)), SimErrorCode::NotFound);
+    assert!(!error.retryable);
+    let mut conflicting = original.clone();
+    conflicting.payload = page(fields.snapshot, 1);
+    let error = expect_rejected(h.send_request(conflicting), SimErrorCode::RequestIdConflict);
+    assert!(!error.retryable);
+    assert!(h.host.request_v2_query_bytes(&bytes).unwrap() == first);
+
+    // Replaying the first request must not move it to the back of the FIFO.
+    assert_eq!(h.send(page(h.snapshot(), 0)).status, SimStatus::Completed);
+    let error = expect_rejected(h.send_request(original), SimErrorCode::StaleSnapshot);
+    assert!(error.retryable);
+}
+
+#[test]
 fn latest_field_only_advances_complete_ranges_and_replays_the_same_snapshot() {
     let mut h = field_test_host();
     h.step(1);
