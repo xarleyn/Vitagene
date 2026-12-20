@@ -7,20 +7,18 @@ use crate::phenotype_view::{PHENOTYPE_TABLE_REFRESH_TICKS, PhenotypeTableIndex};
 use vitagene_protocol::sim_v2_queries::PhenotypeTableV1;
 
 impl DesktopRuntime {
-    /// Applies the cached phenotype table to the previous/current render
-    /// snapshots when it belongs to the same world/branch/epoch.
+    /// Interpolation uses only the previous pose and energy. Keep that
+    /// snapshot immutable, even when a late table updates the current one.
     pub(crate) fn apply_phenotype_table_to_frames(&mut self) {
         let Some(frame) = self.frames.current_frame.as_ref() else {
             return;
         };
-        let Some(table) = self.phenotype_ui.table.as_ref() else {
+        let Some(table) = self.phenotype_ui.table.as_mut() else {
             return;
         };
         if !table.matches_context(frame) {
             return;
         }
-        let table = table.clone();
-        table.apply_to_snapshot(Arc::make_mut(&mut self.frames.previous_snapshot));
         table.apply_to_snapshot(Arc::make_mut(&mut self.frames.current_snapshot));
     }
 

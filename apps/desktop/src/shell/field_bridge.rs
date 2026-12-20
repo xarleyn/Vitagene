@@ -382,25 +382,31 @@ impl DesktopRuntime {
         // At a fixed tick the legend cannot distinguish two revisions. Drop
         // old layers before FramePipeline carries them into the new snapshot,
         // including when a skipped frame contained the edit.
-        let field_revision_changed = self.frames.current_frame.as_ref().is_some_and(|previous| {
+        let revision_changed = self.frames.current_frame.as_ref().is_some_and(|previous| {
             frame
                 .tick
                 .checked_sub(previous.tick)
                 .and_then(|ticks| previous.revision.checked_add(ticks))
                 != Some(frame.revision)
         });
-        if selection_context_changed || first_or_context_changed || field_revision_changed {
+        if selection_context_changed || first_or_context_changed || revision_changed {
             self.field_layers.reset_context();
             self.live_reads.refresh_fields();
+            self.live_reads.refresh_phenotype();
+            self.phenotype_ui.reset_table();
             self.frames.set_field_layers(Vec::new());
+            self.reset_cell_query_state();
+            // Invalidate old cell bytes without cancelling a lab approval
+            // or discarding a draft in the same world.
+            if revision_changed {
+                self.genome_view = GenomeViewerState::default();
+            }
         }
         if selection_context_changed || first_or_context_changed {
-            self.reset_cell_query_state();
             self.reset_genome_view();
             self.debugger_v2.reset_context();
             self.sync_trace_for_selection_change(None);
             self.live_reads = Default::default();
-            self.phenotype_ui.reset_table();
             self.reset_vfx_context();
         }
         let has_gap = gap.is_some();

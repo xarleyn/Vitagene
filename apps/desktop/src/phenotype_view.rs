@@ -95,7 +95,10 @@ pub(crate) struct PhenotypeTableIndex {
     pub branch_id: Option<BranchId>,
     pub tick: u64,
     pub revision: u64,
+    /// Once attached, only rows present in the displayed frame belong here.
     pub cells: HashMap<u64, PhenotypeVisual>,
+    /// LatestVisual can report births before the viewport reaches that tick.
+    upcoming: Vec<(u64, PhenotypeVisual)>,
 }
 
 impl PhenotypeTableIndex {
@@ -122,6 +125,7 @@ impl PhenotypeTableIndex {
             tick: table.snapshot.tick,
             revision: table.snapshot.revision,
             cells,
+            upcoming: Vec::new(),
         }
     }
 
@@ -131,18 +135,45 @@ impl PhenotypeTableIndex {
     }
 
     pub(crate) fn matches_context(&self, frame: &SimFrameV1) -> bool {
-        self.world_epoch == Some(frame.world_epoch) && self.branch_id == Some(frame.branch_id)
+        // A normal tick advances the revision once. Either snapshot may
+        // lead, but no intervening edit is allowed, even at the same tick.
+        self.world_epoch == Some(frame.world_epoch)
+            && self.branch_id == Some(frame.branch_id)
+            && i128::from(self.revision) - i128::from(self.tick)
+                == i128::from(frame.revision) - i128::from(frame.tick)
     }
 
     pub(crate) fn matches_snapshot(&self, frame: &SimFrameV1) -> bool {
         self.matches_context(frame) && self.tick == frame.tick && self.revision == frame.revision
     }
 
-    /// Attaches phenotypes to every cell in `snapshot` (clearing stale entries
-    /// for cells absent from the table).
-    pub(crate) fn apply_to_snapshot(&self, snapshot: &mut WorldSnapshot) {
+    /// The render snapshot preserves the validated, strictly increasing
+    /// SimFrame cell ids. Keep both the count and per-digest legend exact.
+    pub(crate) fn apply_to_snapshot(&mut self, snapshot: &mut WorldSnapshot) {
+        let ahead = self.tick > snapshot.tick;
+        self.upcoming.retain(|&(id, visual)| {
+            if snapshot.cells.binary_search_by_key(&id, |c| c.id).is_ok() {
+                self.cells.insert(id, visual);
+                false
+            } else {
+                ahead
+            }
+        });
+        let mut mapped = 0;
         for cell in &mut snapshot.cells {
             cell.phenotype = self.cells.get(&cell.id).copied();
+            mapped += usize::from(cell.phenotype.is_some());
+        }
+        // Most frames have no departures. Only scan the table when at least
+        // one row was unused, and keep a future birth until its source tick.
+        if mapped != self.cells.len() {
+            self.cells.retain(|id, visual| {
+                let live = snapshot.cells.binary_search_by_key(id, |c| c.id).is_ok();
+                if !live && ahead {
+                    self.upcoming.push((*id, *visual));
+                }
+                live
+            });
         }
     }
 }

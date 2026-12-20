@@ -263,6 +263,101 @@ fn natural_mode_queries_apply_to_viewframe_and_inspector_block() {
     close_desktop(&mut app, window);
 }
 
+fn deliver_phenotypes(view: &mut VitageneDesktop, frame: &SimFrameV1, request_id: u128) {
+    let table = phenotype_table(frame, &phenotype_dto());
+    table.validate().unwrap();
+    view.phenotype_ui.table_request = Some(request_id);
+    view.handle_phenotype_table_reply(V2Reply {
+        request_id,
+        result: Ok(V2BridgeResult::PhenotypeTable(Box::new(table))),
+    });
+}
+
+#[test]
+fn phenotype_legend_only_counts_mapped_cells_in_the_current_frame() {
+    let (mut app, mut window) = open_desktop();
+    window.update(|view, _, _| {
+        let world = demo_world();
+        inject_frame(view, &world, 1, 7, 10);
+        let previous = Arc::clone(&view.frames.previous_snapshot);
+        // LatestVisual can see a birth one tick before the viewport.
+        let future = DemoWorld::new(5).build_frame(2, 8, 11, SimState::Running, 1, 1);
+        deliver_phenotypes(view, &future, 11);
+        assert_eq!(view.hud().phenotype_table_mapped, 4);
+        assert!(view.phenotype_legend_line(Language::Ru).contains('4'));
+        assert!(Arc::ptr_eq(&previous, &view.frames.previous_snapshot));
+        assert!(previous.cells.iter().all(|cell| cell.phenotype.is_none()));
+
+        inject_frame(view, &DemoWorld::new(5), 2, 8, 11);
+        assert_eq!(view.hud().phenotype_table_mapped, 5);
+        assert!(
+            view.frames
+                .current_snapshot
+                .cells
+                .iter()
+                .all(|cell| cell.phenotype.is_some())
+        );
+        // The same lookup must stop counting a death before the next query.
+        inject_frame(view, &world, 3, 9, 12);
+        assert_eq!(view.hud().phenotype_table_mapped, 4);
+        assert_eq!(view.phenotype_ui.table.as_ref().unwrap().cells.len(), 4);
+        assert_eq!(view.frames.previous_snapshot.cells.len(), 5);
+        assert!(
+            view.frames
+                .previous_snapshot
+                .cells
+                .iter()
+                .all(|cell| cell.phenotype.is_some())
+        );
+    });
+    close_desktop(&mut app, window);
+}
+
+#[test]
+fn phenotype_table_cannot_cross_an_edit_late_reply_or_epoch_change() {
+    let (mut app, mut window) = open_desktop();
+    window.update(|view, _, _| {
+        let world = demo_world();
+        let original = inject_frame(view, &world, 1, 7, 10);
+        deliver_phenotypes(view, &original, 21);
+        view.phenotype_ui.table_request = Some(22);
+        view.phenotype_ui.selected_cell = Some(original.cells[0].cell_id);
+        view.phenotype_ui.selected_request = Some(23);
+        let edited = inject_frame(view, &world, 2, 7, 11);
+        assert_eq!(view.hud().phenotype_table_mapped, 0);
+        assert!(view.phenotype_ui.table_request.is_none());
+        assert!(view.phenotype_ui.selected_request.is_none());
+        assert!(
+            view.frames
+                .current_snapshot
+                .cells
+                .iter()
+                .all(|cell| cell.phenotype.is_none())
+        );
+        // Reject stale data even when paired with the current request id.
+        deliver_phenotypes(view, &original, 24);
+        assert_eq!(view.hud().phenotype_table_mapped, 0);
+        deliver_phenotypes(view, &edited, 25);
+        assert_eq!(view.hud().phenotype_table_mapped, 4);
+        let jumped = inject_frame(view, &world, 3, 10, 15);
+        assert_eq!(view.hud().phenotype_table_mapped, 0);
+        deliver_phenotypes(view, &jumped, 26);
+        let mut restored = world.build_frame(4, 10, 15, SimState::Paused, 1, 1);
+        restored.world_epoch += 1;
+        view.accept_delivery(
+            FrameDelivery {
+                frame: Arc::new(restored),
+                gap: None,
+            },
+            false,
+            Instant::now(),
+        );
+        deliver_phenotypes(view, &jumped, 27);
+        assert_eq!(view.hud().phenotype_table_mapped, 0);
+    });
+    close_desktop(&mut app, window);
+}
+
 #[test]
 fn genome_lab_editor_renders_phenotype_block_and_default_notice() {
     let (mut app, mut window) = open_desktop();
