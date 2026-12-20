@@ -86,7 +86,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vitagene_analytics::{CellObservation, MetricsTimeSeries, PopulationMetrics};
 use vitagene_cell::envelope::Q16_ONE_RAW;
-use vitagene_cell::units::{Q_RAW, U_RAW};
+use vitagene_cell::units::Q_RAW;
+pub(crate) use vitagene_cell::units::potential_from_weighted_matter;
 use vitagene_cell::{
     Cell, CellConfig, CellStore, DeathCause, DeathOutcome, PhenotypeMechanicsConfig,
     ReplicationAdvance,
@@ -639,21 +640,6 @@ struct Totals {
     weighted_matter: i128,
     potential: i64,
     total_matter: i64,
-}
-
-/// Converts the global weighted matter sum `sum(matter_raw * potential_u_per_q)`
-/// into raw Q16.16 chemical potential energy.
-///
-/// This is the single global potential function used by the conservation
-/// audit and by phase transitions. Rounding once over the aggregate stock
-/// (instead of once per resource kind) makes the per-transition potential
-/// deltas consistent with the audited pool: transferring matter between
-/// resources with equal potential (`B`/`M`/`D` all 48u/q) no longer drifts by
-/// one raw unit per event.
-pub(crate) fn potential_from_weighted_matter(weighted_matter: i128) -> i64 {
-    let scale = i128::from(Q_RAW / U_RAW);
-    let potential = weighted_matter / scale;
-    potential.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
 fn weighted_matter_of(matter: &[i64; MATTER_RESOURCE_COUNT]) -> i128 {

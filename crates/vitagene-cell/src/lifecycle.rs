@@ -203,7 +203,9 @@ pub struct RepairOutcome {
 /// Result of [crate::Cell::preview_death] / [crate::CellStore::kill_cell].
 ///
 /// All matter fields are raw Q16.16 `q` units; energy fields are raw Q16.16
-/// energy units (`1u = 256 raw`).
+/// energy units (`1u = 256 raw`). The cell and store report the isolated
+/// cell's potential. The scheduler reports its contribution to the world
+/// relative to the same background stock before and after the return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeathOutcome {
     /// Id of the dead cell.

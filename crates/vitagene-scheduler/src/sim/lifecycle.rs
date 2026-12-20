@@ -546,13 +546,13 @@ impl Simulation {
         added_matter[ResourceKind::Detritus.index()] = outcome.to_detritus_q;
         added_matter[ResourceKind::Toxin.index()] = outcome.to_field_toxin_q;
         let weighted_before = self.weighted_matter_sum;
-        let weighted_after = weighted_before - weighted_matter_of(&matter_snapshot)
-            + weighted_matter_of(&added_matter);
+        let weighted_background = weighted_before - weighted_matter_of(&matter_snapshot);
+        let weighted_after = weighted_background + weighted_matter_of(&added_matter);
         let potential_before = potential_from_weighted_matter(weighted_before);
         let potential_after = potential_from_weighted_matter(weighted_after);
+        let potential_background = potential_from_weighted_matter(weighted_background);
         let heat = energy_snapshot
-            .checked_add(potential_before)
-            .and_then(|value| value.checked_sub(potential_after))
+            .checked_add(potential_before - potential_after)
             .ok_or(SimError::Overflow("heat"))?;
         debug_assert!(
             heat >= 0,
@@ -563,6 +563,15 @@ impl Simulation {
             .heat_raw
             .checked_add(heat)
             .ok_or(SimError::Overflow("heat"))?;
+        // Attribute both sides against the same background. Fractional
+        // potential can round differently here than in an isolated cell.
+        outcome.energy_in_raw = energy_snapshot
+            .checked_add(potential_before - potential_background)
+            .ok_or(SimError::Overflow("death energy"))?;
+        outcome.energy_out_raw = heat
+            .checked_add(potential_after - potential_background)
+            .ok_or(SimError::Overflow("death energy"))?;
+        outcome.heat_raw = heat;
 
         // All fallible arithmetic is complete. The cell's own death preview
         // is the exact return plan for this removal, including wall mass.
@@ -579,13 +588,6 @@ impl Simulation {
         self.organic_detritus[index] = detritus;
         self.weighted_matter_sum = weighted_after;
         self.heat_raw = heat_after;
-        // The ledger rounds global potential once. Fractional fuel may
-        // change the cell-local heat estimate by one raw unit.
-        outcome.energy_out_raw = outcome
-            .energy_out_raw
-            .saturating_sub(outcome.heat_raw)
-            .saturating_add(heat);
-        outcome.heat_raw = heat;
         self.record_death(&removed, &outcome);
         deaths.ids.push(id);
         deaths.genomes.insert(removed.genome);

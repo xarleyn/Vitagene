@@ -64,7 +64,14 @@ pub const fn raw_to_u_floor(raw: i64) -> i64 {
 /// The result is integer-truncated toward zero. For whole `q` amounts the
 /// result equals `q * potential_u_per_q * U_RAW`.
 pub const fn potential_raw(amount_raw: i64, potential_u_per_q: i64) -> i64 {
-    let value = (amount_raw as i128 * potential_u_per_q as i128) / ((Q_RAW / U_RAW) as i128);
+    potential_from_weighted_matter(amount_raw as i128 * potential_u_per_q as i128)
+}
+
+/// Converts `sum(amount_raw * potential_u_per_q)` to raw chemical energy.
+/// Round the aggregate once so moving fractional amounts between pools of
+/// equal potential (B, M and D) never creates or removes energy.
+pub const fn potential_from_weighted_matter(weighted_matter: i128) -> i64 {
+    let value = weighted_matter / ((Q_RAW / U_RAW) as i128);
     if value > i64::MAX as i128 {
         i64::MAX
     } else if value < i64::MIN as i128 {

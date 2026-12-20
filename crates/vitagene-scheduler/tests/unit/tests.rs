@@ -1201,41 +1201,52 @@ fn fractional_fuel_death_uses_global_potential_delta_and_closes_audit() {
     config.toxins_uniform_raw = 0;
     config.initial_fuel_raw_per_cell = 0;
     config.initial_detritus_raw_per_cell = 0;
-    let mut sim = idle_sim(config);
-    let id = vitagene_core::CellId(1);
-    let position = sim.cells().get(id).unwrap().position;
+    // Fuel and background detritus in raw units, then the marginal potential
+    // of that fuel before/after conversion. E.g. (5, 1) gives 368/256 -> 288/256,
+    // whereas (1, 4) gives 256/256 -> 240/256. The background is never credited
+    // to the cell, even when its own potential is nonzero (17 raw of D).
+    for (fuel, background, before_fuel, after_fuel) in
+        [(5, 1, 1, 1), (1, 4, 1, 0), (5, 5, 2, 1), (5, 17, 1, 1)]
+    {
+        let mut sim = idle_sim(config.clone());
+        let id = CellId(1);
+        let cell = sim.cells.get_mut(id).unwrap();
+        cell.f_raw = fuel;
+        let energy = i64::from(cell.energy_raw);
+        let biomass_and_membrane = i64::from(u_raw(12 * 48));
+        let position = cell.position;
+        let (_, _, index) = field_cell_coords(sim.world(), position);
+        sim.organic_detritus[index] = background;
+        sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
+        let baseline = sim.audit();
+        sim.initial_matter_raw = baseline.matter_total_raw;
+        sim.initial_energy_pool_raw = baseline.energy_pool_raw;
+        let before = sim.audit();
+        assert!(before.balanced);
 
-    // Inject 5 raw of F into the cell and 5 raw of D into its field cell. The
-    // fractional remainders are what exposed the rounding drift on death.
-    const INJECT_RAW: i64 = 5;
-    sim.cells.get_mut(id).unwrap().f_raw += INJECT_RAW as i32;
-    let (fx, fy, index) = field_cell_coords(sim.world(), position);
-    let _ = (fx, fy);
-    sim.organic_detritus[index] += INJECT_RAW;
-    sim.weighted_matter_sum += i128::from(INJECT_RAW)
-        * i128::from(vitagene_metabolism::ResourceKind::Fuel.potential_u_per_q());
-    sim.weighted_matter_sum += i128::from(INJECT_RAW)
-        * i128::from(vitagene_metabolism::ResourceKind::Detritus.potential_u_per_q());
-
-    // Re-baseline the tick-0 ledger for the injected test matter.
-    let baseline = sim.audit();
-    sim.initial_matter_raw = baseline.matter_total_raw;
-    sim.initial_energy_pool_raw = baseline.energy_pool_raw;
-    let before = sim.audit();
-    assert!(before.balanced);
-
-    let outcome = sim
-        .kill_cell(id, DeathCause::Environmental)
-        .unwrap()
-        .expect("live cell dies");
-    let after = sim.audit();
-    assert_eq!(after.matter_residual_raw, 0);
-    assert_eq!(
-        after.energy_residual_raw, 0,
-        "fractional F->D death must conserve energy"
-    );
-    assert!(after.balanced);
-    assert_eq!(after.heat_raw - before.heat_raw, outcome.heat_raw);
+        let outcome = sim
+            .kill_cell(id, DeathCause::Environmental)
+            .unwrap()
+            .expect("live cell dies");
+        let after = sim.audit();
+        assert_eq!(after.matter_residual_raw, 0);
+        assert_eq!(after.energy_residual_raw, 0);
+        assert!(after.balanced);
+        assert_eq!(after.heat_raw - before.heat_raw, outcome.heat_raw);
+        assert_eq!(outcome.heat_raw, energy + before_fuel - after_fuel);
+        assert!(
+            outcome.is_conserved(),
+            "F={fuel} D={background}: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.energy_in_raw,
+            energy + biomass_and_membrane + before_fuel
+        );
+        assert_eq!(
+            outcome.energy_out_raw,
+            outcome.heat_raw + biomass_and_membrane + after_fuel
+        );
+    }
 }
 
 fn prom512_config() -> SimConfig {

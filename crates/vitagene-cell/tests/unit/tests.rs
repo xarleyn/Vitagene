@@ -514,6 +514,45 @@ fn replication_validates_thresholds_lengths_and_long_genome_cost() {
 }
 
 #[test]
+fn fractional_death_preview_rounds_the_whole_cell_once() {
+    let mut store = CellStore::new();
+    let id = founder(&mut store, 5);
+    let cell = store.get_mut(id).unwrap();
+    cell.energy_raw = 0;
+    cell.b_raw += 3;
+    cell.m_raw += 3;
+    // Two pools of 3 raw at 48u/q carry one raw of energy together.
+    // Conversion into detritus has exactly the same potential.
+    let expected = units::u_to_raw(12 * 48) + 1;
+    let preview = cell.preview_death(DeathCause::MaintenanceUnpaid).unwrap();
+    assert_eq!(preview.heat_raw, 0);
+    assert_eq!(preview.energy_in_raw, expected);
+    assert_eq!(preview.energy_out_raw, expected);
+    assert!(preview.is_conserved());
+    assert_eq!(
+        store.kill_cell(id, DeathCause::MaintenanceUnpaid).unwrap(),
+        preview
+    );
+}
+
+#[test]
+fn death_rejects_unrepresentable_wall_return_before_removal() {
+    let mut store = CellStore::new();
+    let id = founder(&mut store, 5);
+    store.get_mut(id).unwrap().envelope_q16 = crate::Q16_ONE_RAW;
+    let before = store.get(id).unwrap().clone();
+    let config = crate::PhenotypeMechanicsConfig {
+        envelope_full_mass_q_raw: i64::MAX,
+        ..crate::PhenotypeMechanicsConfig::default()
+    };
+    assert!(matches!(
+        store.kill_cell_with_config(id, DeathCause::Environmental, &config),
+        Err(CellError::InvalidLifecycle(_))
+    ));
+    assert_eq!(store.get(id), Some(&before));
+}
+
+#[test]
 fn death_return_is_exactly_conserved_and_reserves_counted_once() {
     let config = CellConfig::default();
     let mut store = CellStore::new();

@@ -11,7 +11,7 @@ use crate::lifecycle::{
 };
 use crate::units::{
     POTENTIAL_B_U_PER_Q, POTENTIAL_D_U_PER_Q, POTENTIAL_F_U_PER_Q, POTENTIAL_M_U_PER_Q,
-    POTENTIAL_N_U_PER_Q, POTENTIAL_X_U_PER_Q, potential_raw,
+    POTENTIAL_N_U_PER_Q, POTENTIAL_X_U_PER_Q, potential_from_weighted_matter,
 };
 
 /// Deterministic cell state.
@@ -566,6 +566,8 @@ impl Cell {
 
     /// Computes the death outcome with an explicit phenotype mechanics config
     /// so implicit wall mass uses the configured `envelope_full_mass_q_raw`.
+    /// Energy is for the isolated cell. The scheduler accounts for the
+    /// fractional potential of the surrounding world when committing a death.
     pub fn preview_death_with_config(
         &self,
         cause: DeathCause,
@@ -583,20 +585,23 @@ impl Cell {
         let x = i64::from(self.x_raw.max(0));
         let energy = i64::from(self.energy_raw.max(0));
 
+        let matter_in_raw = wall
+            .checked_add(n + f + b + m + d + x)
+            .ok_or(CellError::InvalidLifecycle("death matter exceeds i64"))?;
         let to_detritus_q = b + m + wall + f + d;
-        let matter_in_raw = n + f + b + m + wall + d + x;
         let matter_out_raw = to_detritus_q + n + x;
 
-        let pot_n = potential_raw(n, POTENTIAL_N_U_PER_Q);
-        let pot_f = potential_raw(f, POTENTIAL_F_U_PER_Q);
-        let pot_b = potential_raw(b, POTENTIAL_B_U_PER_Q);
-        let pot_m = potential_raw(m, POTENTIAL_M_U_PER_Q);
-        let pot_wall = potential_raw(wall, POTENTIAL_M_U_PER_Q);
-        let pot_d = potential_raw(d, POTENTIAL_D_U_PER_Q);
-        let pot_x = potential_raw(x, POTENTIAL_X_U_PER_Q);
-        let potential_in = pot_n + pot_f + pot_b + pot_m + pot_wall + pot_d + pot_x;
-        let potential_out = potential_raw(to_detritus_q, POTENTIAL_D_U_PER_Q)
-            + potential_raw(x, POTENTIAL_X_U_PER_Q);
+        let weight = |raw: i64, rate: i64| i128::from(raw) * i128::from(rate);
+        let unchanged = weight(n, POTENTIAL_N_U_PER_Q) + weight(x, POTENTIAL_X_U_PER_Q);
+        let potential_in = potential_from_weighted_matter(
+            unchanged
+                + weight(f, POTENTIAL_F_U_PER_Q)
+                + weight(b, POTENTIAL_B_U_PER_Q)
+                + weight(m + wall, POTENTIAL_M_U_PER_Q)
+                + weight(d, POTENTIAL_D_U_PER_Q),
+        );
+        let potential_out =
+            potential_from_weighted_matter(unchanged + weight(to_detritus_q, POTENTIAL_D_U_PER_Q));
         let energy_in_raw = energy + potential_in;
         let heat_raw = energy_in_raw - potential_out;
         let energy_out_raw = potential_out + heat_raw;
