@@ -5,6 +5,7 @@ use crate::*;
 // Protocol field IDs, shared with the layer picker.
 const GAS_FIELDS: [(&str, usize); 2] = [("O₂", 4), ("CO₂", 5)];
 const SEASON_FIELDS: [u16; 2] = [FIELD_LAYER_CHANNELS[0].0, field_layers::TOXIN_LAYER_ID];
+const FEEDING_FIELDS: [u16; 2] = [FIELD_LAYER_CHANNELS[1].0, FIELD_LAYER_CHANNELS[6].0];
 
 fn season_label(lang: Language, phase: vitagene_scheduler::SeasonalPhase) -> String {
     let key = match phase.index {
@@ -162,6 +163,46 @@ impl DesktopRuntime {
                     tr(lang, "season.plume"),
                     quantity(self.frames.seasonal_toxin_raw, false),
                 ));
+            }
+            if self.shared.borrow().straits.is_some() {
+                let direction = match vitagene_scheduler::straits_nutrient_direction(phase.index) {
+                    Some((1, 0)) => "→",
+                    Some((0, -1)) => "↓",
+                    Some((-1, 0)) => "←",
+                    Some((0, 1)) => "↑",
+                    _ => "—",
+                };
+                body = body
+                    .child(div().text_color(rgb(TEAL)).child(tr(lang, "straits.map")))
+                    .child(Self::metric_row(
+                        tr(lang, "straits.drift"),
+                        direction.to_string(),
+                    ))
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "straits.reefs")),
+                    )
+                    .child(
+                        Self::compact_button(
+                            "straits-feeding",
+                            tr(lang, "straits.feeding"),
+                            self.field_layers.selected == FEEDING_FIELDS,
+                            TEAL,
+                            cx,
+                            |this, _, cx| {
+                                let enabled = this.field_layers.selected != FEEDING_FIELDS;
+                                this.clear_field_layers(cx);
+                                if enabled {
+                                    for id in FEEDING_FIELDS {
+                                        this.toggle_field_layer(id, cx);
+                                    }
+                                }
+                            },
+                        )
+                        .debug_selector(|| "straits-feeding".into())
+                        .min_h(hit),
+                    );
             }
             body = body.child(
                 Self::compact_button(

@@ -128,6 +128,9 @@ impl Simulation {
                 .iter()
                 .map(|&position| sim.world.normalize_position(position))
                 .collect(),
+            None if sim.config.ruleset.uses_straits() => {
+                sim.straits_lattice(initial_cells, spacing)?
+            }
             None => founder_positions(initial_cells, &sim.world, spacing),
         };
         for (position, &id) in resolved_positions.iter().copied().zip(ids.iter().cycle()) {
@@ -306,6 +309,9 @@ impl Simulation {
         }
         self.components.ensure_organism_capacity(1)?;
         let normalized = self.world.normalize_position(position);
+        if self.is_reef(normalized) {
+            return Err(SimError::Invariant("founder center lies on a reef"));
+        }
         let cell_id = self
             .cells
             .spawn(genome, normalized, self.tick, &self.config.cell)?;
@@ -353,6 +359,9 @@ impl Simulation {
         let light_gradient = self.config.light_gradient;
         let light_cycle = self.config.light_cycle;
         let nutrient_patches = self.config.nutrient_patches;
+        if self.config.ruleset.uses_straits() {
+            self.apply_straits_currents(Tick::ZERO);
+        }
         if self.config.ruleset.uses_seasonal_ecology() {
             self.apply_seasonal_light(Tick::ZERO);
         } else if let Some(cycle) = light_cycle {

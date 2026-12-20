@@ -793,12 +793,18 @@ use career::credit;
 mod actions;
 mod audit;
 mod construction;
+mod currents;
+pub use currents::straits_current_at;
+mod straits;
+pub use straits::straits_reef;
 mod envelope;
 mod evolution;
 #[cfg(test)]
 #[path = "../tests/unit/execution_plan_tests.rs"]
 mod execution_plan_tests;
 mod lifecycle;
+mod migrating_resources;
+pub use migrating_resources::straits_nutrient_direction;
 mod seasons;
 pub use seasons::SeasonalPhase;
 #[cfg(test)]
@@ -819,10 +825,18 @@ pub(crate) fn plan_division_spawn_indexed(
     search: DivisionSearch,
     config: &MorphogenesisConfig,
     max_body_radius: Fx,
+    reefs: bool,
 ) -> Result<DivisionPlacement, MorphogenesisError> {
     let parent = body_index.get(bodies, search.parent_id);
     let query_radius = search.daughter_radius.saturating_add(max_body_radius);
     search.plan_with(world, parent, config, |candidate| {
+        if reefs
+            && parent.is_some_and(|p| {
+                !straits::clear(world, p.pos, world.min_image_delta(p.pos, candidate))
+            })
+        {
+            return true;
+        }
         world.any_cell_within_radius(
             candidate,
             query_radius,

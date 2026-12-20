@@ -172,6 +172,7 @@ impl DesktopRuntime {
                             ScenarioId::TidalArchipelago => {
                                 tr(lang, "scenario.tidal_archipelago.title")
                             }
+                            ScenarioId::LivingStraits => tr(lang, "scenario.living_straits.title"),
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
@@ -202,6 +203,7 @@ impl DesktopRuntime {
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
                             ScenarioId::TidalArchipelago => "wizard-scenario-tidal-archipelago",
+                            ScenarioId::LivingStraits => "wizard-scenario-living-straits",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
                             ScenarioId::FilterBay => "wizard-scenario-filter-bay",
                             ScenarioId::FilterGarden => "wizard-scenario-filter-garden",

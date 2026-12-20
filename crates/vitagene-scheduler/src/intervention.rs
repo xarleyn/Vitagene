@@ -193,6 +193,12 @@ fn plan_inject(
     if sim.cells().len() >= sim.config().max_cells as usize {
         return Err(InterventionError::MaxCellsReached);
     }
+    if sim.is_reef(Vec2::new(
+        Fx::from_raw(params.placement.x_q16_16),
+        Fx::from_raw(params.placement.y_q16_16),
+    )) {
+        return Err(InterventionError::ValueOutOfRange("inject.placement.reef"));
+    }
     sim.components
         .ensure_organism_capacity(1)
         .map_err(|_| InterventionError::Overflow("organism id"))?;

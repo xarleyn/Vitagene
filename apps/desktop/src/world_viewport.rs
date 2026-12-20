@@ -60,6 +60,9 @@ use vitagene_render::{
 use crate::demo_world::INITIAL_VIEW_BOUNDS;
 use crate::vfx_ui::{GhostPose, VfxPlayer};
 
+mod straits;
+pub(crate) use straits::StraitsOverlay;
+
 /// Pixels of the viewport element converted to `f32`.
 #[inline]
 fn px_f32(value: Pixels) -> f32 {
@@ -225,6 +228,7 @@ pub struct SharedViewport {
     /// Event-driven cell VFX player/timeline (ADR-0025, VIT-164). Ghost
     /// markers live only here and never enter picking/follow or `ViewFrame`.
     pub vfx: VfxPlayer,
+    pub(crate) straits: Option<StraitsOverlay>,
 }
 
 impl SharedViewport {
@@ -245,6 +249,7 @@ impl SharedViewport {
             hover: None,
             color_mode: CellColorMode::GenomeHash,
             ecology: Rc::default(),
+            straits: None,
             selected_genome_slot: None,
             field_images: HashMap::new(),
             field_legends: Vec::new(),
@@ -668,6 +673,7 @@ impl Element for WorldViewport {
                 window,
                 bounds,
                 &frame,
+                shared.straits,
                 atlas.as_ref(),
                 &palette,
                 color_mode,
@@ -706,6 +712,7 @@ fn paint_scene(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     frame: &ViewFrame,
+    straits: Option<StraitsOverlay>,
     atlas: Option<&Arc<RenderImage>>,
     palette: &[Rgba; PALETTE_SLOTS as usize],
     color_mode: CellColorMode,
@@ -728,6 +735,9 @@ fn paint_scene(
     let grid_started = Instant::now();
     paint_grid(window, bounds, frame);
     paint_field_layers(window, bounds, frame, field_images);
+    if let Some(map) = straits {
+        map.paint(window, bounds, frame);
+    }
     let grid_ms = grid_started.elapsed().as_secs_f32() * 1000.0;
 
     let bonds_started = Instant::now();

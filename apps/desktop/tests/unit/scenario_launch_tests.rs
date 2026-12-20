@@ -370,15 +370,15 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
 }
 
 #[test]
-fn default_archipelago_matches_wizard_and_explicit_startup() {
+fn living_straits_match_wizard_and_explicit_startup_and_keep_the_archipelago() {
     use crate::scenario_launch::StartupOptions;
     let standard = PreparedScenarioLaunch::from_startup_options(StartupOptions::default()).unwrap();
-    let flags = StartupOptions::from_args(["--tidal-archipelago", "--start-paused"]);
+    let flags = StartupOptions::from_args(["--living-straits", "--start-paused"]);
     assert!(flags.start_paused);
     let explicit = PreparedScenarioLaunch::from_startup_options(flags).unwrap();
     let catalog = ScenarioCatalog::load_from_env();
     let recommended = GameMode::Ecosystem.recommended_scenario();
-    assert_eq!(recommended, ScenarioId::TidalArchipelago);
+    assert_eq!(recommended, ScenarioId::LivingStraits);
     let entry = catalog.entry(recommended).unwrap();
     let wizard = PreparedScenarioLaunch::from_catalog_entry(
         catalog.resolver(),
@@ -388,10 +388,17 @@ fn default_archipelago_matches_wizard_and_explicit_startup() {
     )
     .unwrap();
     let sim = standard.build_simulation().unwrap();
-    assert!(sim.config().ruleset.uses_seasonal_ecology());
+    assert!(sim.config().ruleset.uses_straits());
+    let old = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
+        "--tidal-archipelago",
+    ]))
+    .unwrap();
+    assert_eq!(old.scenario_id, ScenarioId::TidalArchipelago);
+    assert_eq!(old.config.ruleset as u32, 6);
+    assert_eq!(old.build_simulation().unwrap().genomes().len(), 7);
     assert_eq!(sim.config().seed, 43);
     assert_eq!(sim.cells().len(), 128);
-    assert_eq!(sim.genomes().len(), 7);
+    assert_eq!(sim.genomes().len(), 9);
     assert_eq!(sim.config().max_cells, 16_384);
     for launch in [explicit, wizard] {
         assert_eq!(launch.scenario_id, recommended);
@@ -409,7 +416,7 @@ fn breathing_lagoon_wizard_and_explicit_startup_share_a_genesis() {
     let ordinary = StartupOptions::from_args(["--unknown"]);
     assert_eq!(ordinary, StartupOptions::default());
     let standard = PreparedScenarioLaunch::from_startup_options(ordinary).unwrap();
-    assert_eq!(standard.scenario_id, ScenarioId::TidalArchipelago);
+    assert_eq!(standard.scenario_id, ScenarioId::LivingStraits);
     assert!(standard.config.ruleset.uses_seasonal_ecology());
     let legacy =
         PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args(["--open-lagoon"]))

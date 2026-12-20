@@ -67,6 +67,18 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("scenario.desktop_living.title", "Лагуна"),
     ("scenario.open_lagoon.title", "Большая Лагуна"),
     ("scenario.tidal_archipelago.title", "Приливный архипелаг"),
+    ("scenario.living_straits.title", "Живые проливы"),
+    (
+        "scenario.living_straits.desc",
+        "Рифы преграждают путь, вода меняет направление, а кормовые зоны смещаются по сезонам. Следопыт запоминает путь к добыче и подаёт сигнал Попутчику.",
+    ),
+    ("straits.map", "Рифы и течения"),
+    ("straits.feeding", "Питание и сигналы"),
+    ("straits.drift", "Перенос питания"),
+    (
+        "straits.reefs",
+        "Светлая кромка обозначает риф. Бирюзовые стрелки показывают течение. Включите слой питания, чтобы найти кормовые зоны.",
+    ),
     ("season.growth", "Рост"),
     ("season.abundance", "Изобилие"),
     ("season.turbidity", "Помутнение"),

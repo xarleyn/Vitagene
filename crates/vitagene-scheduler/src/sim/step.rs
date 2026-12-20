@@ -99,6 +99,9 @@ impl Simulation {
         observer: &mut impl FnMut(StepStage),
     ) -> Result<(), SimError> {
         self.tick = next;
+        if self.config.ruleset.uses_straits() {
+            self.apply_straits_currents(next);
+        }
         if self.config.ruleset.uses_seasonal_ecology() {
             self.apply_seasonal_light(next);
         } else if let Some(cycle) = self.config.light_cycle {
@@ -160,6 +163,7 @@ impl Simulation {
                 imbalance_raw: report.max_abs_imbalance_raw(),
             });
         }
+        self.migrate_nutrients();
         for channel in [FieldChannel::Nutrients, FieldChannel::Toxins] {
             let sink = report.audit(channel).sink_raw;
             if sink != 0 {

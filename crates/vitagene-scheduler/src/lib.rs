@@ -202,7 +202,8 @@ pub use runtime::ExecutionRuntime;
 pub use sim::StepStage;
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, SeasonalPhase, Simulation, build_field_inputs,
-    cell_mass, cell_radius, founder_positions,
+    cell_mass, cell_radius, founder_positions, straits_current_at, straits_nutrient_direction,
+    straits_reef,
 };
 
 /// Compatibility wrapper for bare-world sampling, without kin or bond inputs.

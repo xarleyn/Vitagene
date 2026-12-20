@@ -625,7 +625,9 @@ impl Simulation {
             direction.x.saturating_mul(distance_fx),
             direction.y.saturating_mul(distance_fx),
         );
-        let target = if self.config.ruleset.uses_v3_mechanics() {
+        let target = if self.config.ruleset.uses_straits() {
+            straits::travel(&self.world, from, offset)
+        } else if self.config.ruleset.uses_v3_mechanics() {
             self.world.offset_position(from, offset)
         } else {
             self.world.normalize_position(from.saturating_add(offset))

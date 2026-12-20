@@ -118,6 +118,12 @@ impl Simulation {
         })?;
         apply_phenotype_to_cells(&mut cell_store, snapshot.scheduler.phenotype.as_ref())?;
         for cell in cell_store.iter() {
+            if config.ruleset.uses_straits() {
+                let (x, y, _) = crate::env::field_cell_coords(&world, cell.position);
+                if crate::straits_reef(world.width_cells(), world.height_cells(), x, y) {
+                    return Err(snap_err("cell center lies on a reef"));
+                }
+            }
             world
                 .insert_cell(cell.id, cell.position)
                 .map_err(|error| SimError::World(vitagene_world::WorldError::Spatial(error)))?;

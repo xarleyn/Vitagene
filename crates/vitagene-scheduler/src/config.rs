@@ -960,6 +960,8 @@ pub enum Ruleset {
     EcologyV5 = vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET,
     /// Seasonal light, local contamination and division arbitration (ADR-0038).
     EcologyV6 = vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET,
+    /// Reefs, moving water and seasonal nutrient transport (ADR-0046).
+    EcologyV8 = vitagene_protocol::snapshot_v2::STRAITS_RULESET,
 }
 
 /// At full light a water site can oxidize this fraction (1 / divisor)
@@ -1115,6 +1117,7 @@ impl Ruleset {
             vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET => Some(Self::EcologyV4),
             vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET => Some(Self::EcologyV5),
             vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET => Some(Self::EcologyV6),
+            vitagene_protocol::snapshot_v2::STRAITS_RULESET => Some(Self::EcologyV8),
             _ => None,
         }
     }
@@ -1136,7 +1139,11 @@ impl Ruleset {
     }
 
     pub const fn uses_seasonal_ecology(self) -> bool {
-        matches!(self, Self::EcologyV6)
+        matches!(self, Self::EcologyV6) || self.uses_straits()
+    }
+
+    pub const fn uses_straits(self) -> bool {
+        matches!(self, Self::EcologyV8)
     }
 
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
@@ -1146,7 +1153,8 @@ impl Ruleset {
             | Self::EcologyV3
             | Self::EcologyV4
             | Self::EcologyV5
-            | Self::EcologyV6 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
+            | Self::EcologyV6
+            | Self::EcologyV8 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
     }
@@ -1450,6 +1458,11 @@ impl SimConfig {
         }
         self.signaling.validate()?;
         self.transmission.validate(&self.signaling)?;
+        if self.ruleset.uses_straits() && self.chemistry.advection_strength != Fx::ZERO {
+            return Err(SimConfigError::InvalidMechanics(
+                "straits use dedicated nutrient transport and require zero bulk advection",
+            ));
+        }
         self.chemistry
             .validate_with_flow_and_signaling(Fx::ZERO, &self.signaling)?;
         if self.chemistry.decay_rate(FieldChannel::Nutrients) > Fx::ZERO
@@ -1495,7 +1508,7 @@ impl SimConfig {
             || self.abiotic.carbon_dioxide_patches.is_some()
         {
             return Err(SimConfigError::InvalidAbioticConfig(
-                "gas patches require ruleset 4, 5 or 6",
+                "gas patches require the gas cycle",
             ));
         }
         self.differentiation.validate()?;

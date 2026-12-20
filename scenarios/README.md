@@ -157,9 +157,24 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.jso
 Ожидаемые строки: `scenario=genesis_phototroph`, `final: tick=120 live_cells=16
 births=8 deaths=0 ... genomes=1 lineage_nodes=1`, `audit: ... balanced=true`.
 
+### `living_straits.json`
+
+**«Живые проливы»** открываются при запуске настольного приложения
+и по флагу `--living-straits`. Правила 8, зерно 43, 128 клеток, девять
+программ на четырёх отмелях с шагом 4. Сторона поля 768 единиц.
+Стрелки над водой показывают [течения](../docs/research/local-currents.md).
+За сезон сдвигаются [кормовые участки](../docs/research/migrating-resources.md).
+Кнопка «Питание и сигналы» в инспекторе помогает найти их и наблюдать
+за [Следопытом и Попутчиком](../genomes/navigation/README.md).
+
+```sh
+cargo run --locked --release -p vitagene-desktop -- --living-straits --start-paused
+cargo run --locked --release -p vitagene-headless -- --scenario scenarios/living_straits.json --ticks 14400 --no-timing
+```
+
 ### `tidal_archipelago.json`
 
-**«Приливный архипелаг»** открывается при запуске настольного приложения.
+**«Приливный архипелаг»** открывается через `--tidal-archipelago` и из мастера.
 Правила 6, зерно 43, семь программ в четырёх группах по 32 клетки.
 Карта 768 × 768, сетка среды 96 × 96. За 4 800 тактов проходят четыре
 сезона. Два пятна света перемещаются по карте, в Помутнение местный

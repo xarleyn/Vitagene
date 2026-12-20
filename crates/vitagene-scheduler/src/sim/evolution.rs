@@ -122,6 +122,7 @@ impl Simulation {
             },
             &morpho,
             max_body_radius,
+            self.config.ruleset.uses_straits(),
         )?;
         let (position, direction_index) = match placement {
             DivisionPlacement::Ready {

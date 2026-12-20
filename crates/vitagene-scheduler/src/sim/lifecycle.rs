@@ -929,6 +929,13 @@ impl Simulation {
             self.tick,
         )?;
         self.counters.physics_steps += 1;
+        if self.config.ruleset.uses_straits() {
+            for body in &mut self.bodies {
+                if let Some(cell) = self.cells.get(body.id) {
+                    straits::constrain_body(&self.world, cell.position, body);
+                }
+            }
+        }
         self.counters.physics_heat_raw = self
             .counters
             .physics_heat_raw

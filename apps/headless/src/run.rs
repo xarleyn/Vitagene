@@ -357,7 +357,7 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let mut gas = vitagene_scheduler::GasMonitor::new(&sim);
     if let Some((x, y)) = args.gas_region {
         if gas.is_none() {
-            return Err("--gas-region requires ruleset 4, 5 or 6".into());
+            return Err("--gas-region requires the gas cycle".into());
         }
         if x >= sim.world().width_cells() || y >= sim.world().height_cells() {
             return Err("--gas-region outside field grid".into());

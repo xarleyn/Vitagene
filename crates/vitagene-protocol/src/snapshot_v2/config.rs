@@ -38,7 +38,7 @@ pub struct FieldPatchPatternV2 {
     pub outside_raw: i32,
 }
 
-/// ADR-0034/0037/0038. Mandatory gas configuration for rulesets 4 through 6.
+/// ADR-0034/0037/0038/0046. Mandatory gas configuration for gas-cycle rulesets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GasCycleConfigV2 {
     pub oxygen_patches: Option<FieldPatchPatternV2>,
@@ -49,6 +49,8 @@ pub const GAS_CYCLE_RULESET: u32 = 4;
 pub const PHOTOOXIDATION_RULESET: u32 = 5;
 /// ADR-0038. Local seasons and deterministic division arbitration.
 pub const SEASONAL_ECOLOGY_RULESET: u32 = 6;
+/// ADR-0046. Permeable reefs, currents and seasonal nutrient transport.
+pub const STRAITS_RULESET: u32 = 8;
 pub const MAX_GAS_PATCHES: u32 = 64;
 
 /// Periodic temperature cycle DTO (VIT-113).
@@ -1131,7 +1133,10 @@ impl WorldConfigV2 {
         if self.gas_cycle.is_some()
             != matches!(
                 self.ruleset_version,
-                GAS_CYCLE_RULESET | PHOTOOXIDATION_RULESET | SEASONAL_ECOLOGY_RULESET
+                GAS_CYCLE_RULESET
+                    | PHOTOOXIDATION_RULESET
+                    | SEASONAL_ECOLOGY_RULESET
+                    | STRAITS_RULESET
             )
         {
             return Err(ProtocolError::InvalidPayload(

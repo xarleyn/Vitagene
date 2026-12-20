@@ -810,7 +810,7 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
     ] {
         if !gas_cycle && (patches.is_some() || rate.is_some()) {
             return Err(format!(
-                "{name} patches and diffusion require ruleset_version 4, 5 or 6"
+                "{name} patches and diffusion require the gas cycle"
             ));
         }
         if let Some(rate) = rate

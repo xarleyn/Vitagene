@@ -475,6 +475,9 @@ impl DesktopRuntime {
                 .vfx
                 .set_playback(frame.summary.state != SimState::Running, frame.tick);
             shared.update_overview_bounds(occupied);
+            shared.straits = configuration.as_deref().and_then(|cfg| {
+                crate::world_viewport::StraitsOverlay::from_config(cfg, frame.tick)
+            });
             shared
                 .vfx
                 .set_world_geometry(configuration.as_ref().map(|config| &config.geometry));

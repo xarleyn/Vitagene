@@ -919,12 +919,17 @@ fn bridge_worker_drives_demo_backend_and_stops_repaint_when_paused() {
             stepped = Some(delivery);
             return true;
         }
+        // The worker can publish between poll_frame and a status read.
+        // Wait for the delivery this test consumes, even if already paused.
+        false
+    }));
+    let delivery = stepped.expect("step frame");
+    assert!(wait_until(|| {
         let status = bridge.status();
         status.state == SimState::Paused
             && status.tick == 3
             && status.pending == PendingFlags::default()
     }));
-    let delivery = stepped.expect("step frame");
     assert_eq!(delivery.frame.tick, 3);
     assert_eq!(delivery.frame.revision, 3);
     assert_eq!(delivery.frame.summary.state, SimState::Paused);

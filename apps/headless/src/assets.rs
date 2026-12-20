@@ -41,6 +41,14 @@ pub struct EmbeddedAsset {
 /// including the mandatory G0/G1/G2 trio).
 pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
     EmbeddedAsset {
+        relative_path: "genomes/navigation/pathfinder.asm",
+        source: include_str!("../../../genomes/navigation/pathfinder.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/navigation/wake_follower.asm",
+        source: include_str!("../../../genomes/navigation/wake_follower.asm"),
+    },
+    EmbeddedAsset {
         relative_path: "genomes/reference/g0_phototroph.asm",
         source: include_str!("../../../genomes/reference/g0_phototroph.asm"),
     },
@@ -184,6 +192,10 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
 pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
+    EmbeddedAsset {
+        relative_path: "scenarios/living_straits.json",
+        source: include_str!("../../../scenarios/living_straits.json"),
+    },
     EmbeddedAsset {
         relative_path: "scenarios/dark_starvation.json",
         source: include_str!("../../../scenarios/dark_starvation.json"),

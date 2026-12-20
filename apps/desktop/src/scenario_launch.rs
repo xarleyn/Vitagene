@@ -33,7 +33,9 @@ impl StartupOptions {
         let mut options = Self::default();
         for arg in args {
             let arg = arg.as_ref();
-            if arg == "--tidal-archipelago" {
+            if arg == "--living-straits" {
+                options.preset = Some(ScenarioId::LivingStraits);
+            } else if arg == "--tidal-archipelago" {
                 options.preset = Some(ScenarioId::TidalArchipelago);
             } else if arg == "--open-lagoon" {
                 options.preset = Some(ScenarioId::OpenLagoon);

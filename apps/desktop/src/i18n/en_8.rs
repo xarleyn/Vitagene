@@ -67,6 +67,18 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("scenario.desktop_living.title", "Lagoon"),
     ("scenario.open_lagoon.title", "Open Lagoon"),
     ("scenario.tidal_archipelago.title", "Tidal Archipelago"),
+    ("scenario.living_straits.title", "Living Straits"),
+    (
+        "scenario.living_straits.desc",
+        "Reefs block direct paths, currents shift and nutrients migrate with the seasons. A Pathfinder remembers the route to a meal and signals a Wake Follower.",
+    ),
+    ("straits.map", "Reefs and currents"),
+    ("straits.feeding", "Nutrients and signals"),
+    ("straits.drift", "Nutrient transport"),
+    (
+        "straits.reefs",
+        "Pale edges mark reefs. Teal arrows show the current. Enable the nutrient layer to find feeding grounds.",
+    ),
     ("season.growth", "Growth"),
     ("season.abundance", "Abundance"),
     ("season.turbidity", "Murky water"),
