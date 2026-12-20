@@ -15,6 +15,8 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 use vitagene_world::WorldConfig;
 
+#[path = "scheduler/division.rs"]
+mod division;
 #[path = "../examples/baseline_10k/workloads.rs"]
 mod workloads;
 
@@ -251,6 +253,7 @@ criterion_group!(
     bench_full_run_ticks,
     bench_mass_death,
     bench_contact_death,
-    bench_isolated_10k
+    bench_isolated_10k,
+    division::bench_mass_division
 );
 criterion_main!(scheduler_benches);
