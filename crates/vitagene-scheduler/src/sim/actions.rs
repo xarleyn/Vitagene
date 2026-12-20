@@ -297,7 +297,10 @@ impl Simulation {
         let radius = self.config.mechanics.partner_search_radius;
         let radius_sq = i128::from(radius.raw()) * i128::from(radius.raw());
         let mut candidates: Vec<(i128, CellId)> = Vec::new();
-        for other_id in self.world.query_radius(cell.position, radius) {
+        let neighbors = self.world.query_radius(cell.position, radius);
+        #[cfg(test)]
+        let neighbors = execution_plan_tests::pair_order(self, cell_id, neighbors);
+        for other_id in neighbors {
             if other_id == cell_id {
                 continue;
             }
@@ -1826,6 +1829,10 @@ impl Simulation {
                     ),
                 );
             }
+        }
+        #[cfg(test)]
+        if execution_plan_tests::rayon_active() {
+            requests.reverse();
         }
         let report = resolve_attach_requests(
             &self.world,

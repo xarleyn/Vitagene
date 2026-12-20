@@ -71,7 +71,16 @@ pub fn step_physics(
     config: &PhysicsConfig,
     tick: Tick,
 ) -> Result<PhysicsStepReport, PhysicsError> {
-    step_physics_impl(world, bodies, bonds, config, tick, false)
+    step_physics_impl(
+        world,
+        bodies,
+        bonds,
+        config,
+        tick,
+        false,
+        #[cfg(test)]
+        false,
+    )
 }
 
 /// Same as [`step_physics`], but uses the world flow field at each body's
@@ -83,7 +92,16 @@ pub fn step_physics_with_flow(
     config: &PhysicsConfig,
     tick: Tick,
 ) -> Result<PhysicsStepReport, PhysicsError> {
-    step_physics_impl(world, bodies, bonds, config, tick, true)
+    step_physics_impl(
+        world,
+        bodies,
+        bonds,
+        config,
+        tick,
+        true,
+        #[cfg(test)]
+        false,
+    )
 }
 
 fn step_physics_impl(
@@ -93,6 +111,7 @@ fn step_physics_impl(
     config: &PhysicsConfig,
     tick: Tick,
     apply_flow: bool,
+    #[cfg(test)] reverse_contacts: bool,
 ) -> Result<PhysicsStepReport, PhysicsError> {
     config.validate()?;
 
@@ -336,6 +355,12 @@ fn step_physics_impl(
                 (offsets, entries)
             });
 
+            #[cfg(test)]
+            let order = if reverse_contacts {
+                order.iter().rev().copied().collect()
+            } else {
+                order.clone()
+            };
             let mut candidates: Vec<usize> = Vec::new();
             for &i in &order {
                 if !bodies[i].alive {
@@ -367,6 +392,10 @@ fn step_physics_impl(
                 }
                 candidates.sort_unstable_by_key(|&j| bodies[j].id);
                 candidates.dedup_by_key(|&mut j| bodies[j].id);
+                #[cfg(test)]
+                if reverse_contacts {
+                    candidates.reverse();
+                }
 
                 for j in candidates.iter().copied() {
                     let id_j = bodies[j].id;
@@ -605,4 +634,55 @@ fn drag_heat_raw(mass: Fx, drag: Fx, speed_sq_raw: i128, tick_hz: u32) -> i128 {
         .saturating_mul(drag_raw)
         .saturating_mul(speed_sq_raw)
         / denominator
+}
+
+#[test]
+fn execution_plan_reversed_contacts_cross_four_chunk_corners() {
+    // Four overlapping discs straddle both seams. Reverse the actual pair
+    // loop after broadphase and deduplication, not just the input body array.
+    let world =
+        World::new(vitagene_world::WorldConfig::new(16, 16, Fx::ONE).with_chunk_size(8)).unwrap();
+    let config = PhysicsConfig::default();
+    let mut forward = [(15, 15), (17, 15), (15, 17), (17, 17)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y))| {
+            PhysicsBody::new(
+                CellId(i as u64 + 1),
+                Vec2::new(Fx::from_ratio(x, 2), Fx::from_ratio(y, 2)),
+                Fx::ONE,
+                Fx::from_int(12),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut backward = forward.clone();
+    let mut bonds = BondStore::new();
+    let mut reversed_bonds = BondStore::new();
+    for tick in 1..=12 {
+        let expected = step_physics(&world, &mut forward, &mut bonds, &config, Tick(tick)).unwrap();
+        let actual = step_physics_impl(
+            &world,
+            &mut backward,
+            &mut reversed_bonds,
+            &config,
+            Tick(tick),
+            false,
+            true,
+        )
+        .unwrap();
+        if tick == 1 {
+            assert_eq!(expected.contact_pairs, 6);
+        }
+        assert_eq!(
+            actual, expected,
+            "tick={tick} phase=physics chunk=0..3 entity=world field=report"
+        );
+        for (lhs, rhs) in forward.iter().zip(&backward) {
+            assert_eq!(
+                lhs, rhs,
+                "tick={tick} phase=physics chunk=0..3 entity={:?} field=body",
+                lhs.id
+            );
+        }
+    }
 }

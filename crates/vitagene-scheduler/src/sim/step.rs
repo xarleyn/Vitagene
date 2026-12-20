@@ -29,23 +29,31 @@ impl Simulation {
             );
         }
         let cadence = self.config.cadence;
+        // A test-only phase probe pinpoints the first differing computation.
+        macro_rules! phase {
+            ($name:ident) => {{
+                self.$name()?;
+                #[cfg(test)]
+                execution_plan_tests::observe(self, stringify!($name));
+            }};
+        }
         if cadence.is_due(next, cadence.environment_hz) {
-            self.environment_phase()?;
+            phase!(environment_phase);
         }
         if cadence.is_due(next, cadence.genevm_hz) {
-            self.vm_and_actions_phase()?;
+            phase!(vm_and_actions_phase);
         }
-        self.transmission_phase()?;
-        self.metabolism_phase()?;
-        self.bond_upkeep_phase()?;
+        phase!(transmission_phase);
+        phase!(metabolism_phase);
+        phase!(bond_upkeep_phase);
         if cadence.is_due(next, cadence.physics_hz) {
-            self.physics_phase()?;
+            phase!(physics_phase);
         }
         if cadence.is_due(next, cadence.evolution_hz) {
-            self.evolution_phase()?;
+            phase!(evolution_phase);
         }
         if cadence.is_due(next, cadence.statistics_hz) {
-            self.statistics_phase()?;
+            phase!(statistics_phase);
         }
         self.counters.ticks_stepped = self.counters.ticks_stepped.saturating_add(1);
         Ok(())

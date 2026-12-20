@@ -3,6 +3,10 @@ use super::*;
 impl Simulation {
     pub(super) fn vm_and_actions_phase(&mut self) -> Result<(), SimError> {
         if self.capture_plan.instruction_cells.is_empty() {
+            #[cfg(test)]
+            if execution_plan_tests::rayon_active() {
+                return self.vm_and_actions_phase_parallel();
+            }
             if self.runtime.is_parallel() {
                 return self.vm_and_actions_phase_parallel();
             }
@@ -249,25 +253,30 @@ impl Simulation {
             .enabled
             .then_some(self.config.transmission.receive_slot);
         let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
+            let execute = move |bucket| {
+                run_vm_chunk_tasks(
+                    bucket,
+                    world,
+                    genomes,
+                    vm_config,
+                    ruleset,
+                    tick,
+                    SurfaceSenseContext {
+                        sensor_radius,
+                        kin_relatedness_threshold_q16,
+                        profiles: profile_table_ref,
+                        transmission_receive_slot,
+                        transmission_potentials: transmission_potentials_ref,
+                    },
+                )
+            };
+            #[cfg(test)]
+            if execution_plan_tests::rayon_active() {
+                return Ok(execution_plan_tests::dispatch(buckets, execute));
+            }
             let mut handles = Vec::with_capacity(effective_workers);
             for bucket in buckets {
-                handles.push(scope.spawn(move || {
-                    run_vm_chunk_tasks(
-                        bucket,
-                        world,
-                        genomes,
-                        vm_config,
-                        ruleset,
-                        tick,
-                        SurfaceSenseContext {
-                            sensor_radius,
-                            kin_relatedness_threshold_q16,
-                            profiles: profile_table_ref,
-                            transmission_receive_slot,
-                            transmission_potentials: transmission_potentials_ref,
-                        },
-                    )
-                }));
+                handles.push(scope.spawn(move || execute(bucket)));
             }
             let mut all = Vec::new();
             for handle in handles {

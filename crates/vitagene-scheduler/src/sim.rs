@@ -769,6 +769,9 @@ mod audit;
 mod construction;
 mod envelope;
 mod evolution;
+#[cfg(test)]
+#[path = "../tests/unit/execution_plan_tests.rs"]
+mod execution_plan_tests;
 mod lifecycle;
 mod step;
 mod surface;
