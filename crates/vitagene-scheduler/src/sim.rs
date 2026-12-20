@@ -69,7 +69,8 @@
 //!    time-series row. State hash is computed on demand from canonical state.
 //!
 //! # Death and matter return
-//! Any death uses [`CellStore::kill_cell`] / `charge_maintenance` outcome:
+//! Every death uses [`Cell::preview_death_with_config`] and checks the
+//! entire return against the destination capacities before removing the cell:
 //! `B+M+F+D -> detritus grid at the cell's field cell`, `N -> local Nutrients
 //! field cell`, `X -> local Toxins field cell`, remaining free energy and the
 //! `F -> D` potential loss go to `heat_raw`.

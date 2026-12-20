@@ -426,6 +426,58 @@ fn death_returns_resources_to_detritus_and_fields_and_audit_closes() {
 }
 
 #[test]
+fn mass_death_field_overflow_preserves_the_last_cell_and_both_ledgers() {
+    for (channel, amount) in [(FieldChannel::Nutrients, 11), (FieldChannel::Toxins, 13)] {
+        let mut sim = idle_sim(SimConfig::default());
+        let ids: Vec<_> = sim.cells.ids().collect();
+        let last = *ids.last().unwrap();
+        let position = sim.cells.get(last).unwrap().position;
+        let (x, y, _) = field_cell_coords(sim.world(), position);
+        let accepted = i32::try_from(ids.len() - 1).unwrap();
+        // All but one death fit. X overflow must not return N either.
+        sim.world
+            .set_field(channel, x, y, Fx::from_raw(i32::MAX - accepted * amount));
+        for id in ids {
+            let cell = sim.cells.get_mut(id).unwrap();
+            cell.energy_raw = 0;
+            cell.n_raw = 11;
+            cell.x_raw = 13;
+            cell.f_raw = 17;
+            cell.position = position;
+            sim.bodies.iter_mut().find(|b| b.id == id).unwrap().pos = position;
+            sim.world.move_cell(id, position).unwrap();
+        }
+        sim.weighted_matter_sum = sim.recompute_weighted_matter_sum();
+        let baseline = sim.audit();
+        sim.initial_matter_raw = baseline.matter_total_raw;
+        sim.initial_energy_pool_raw = baseline.energy_pool_raw;
+        assert!(sim.audit().balanced);
+
+        assert!(matches!(sim.step(), Err(SimError::Overflow("field"))));
+        assert_eq!(sim.counters().deaths, accepted as u64);
+        assert_eq!(sim.world.get_field(channel, x, y).raw(), i32::MAX);
+        assert!(
+            sim.cells.contains(last),
+            "lost cell on {channel:?} overflow"
+        );
+        assert_eq!(sim.cells.len(), 1);
+        assert_eq!(sim.bodies.len(), 1);
+        assert_eq!(sim.bodies[0].id, last);
+        assert_eq!(sim.world.cell_position(last), Some(position));
+        assert!(sim.vm_states.contains_key(&last));
+        let before_retry = sim.audit();
+        assert!(before_retry.balanced);
+        let hash = sim.state_hash();
+        assert!(matches!(
+            sim.kill_cell(last, DeathCause::Environmental),
+            Err(SimError::Overflow("field"))
+        ));
+        assert_eq!(sim.state_hash(), hash);
+        assert_eq!(sim.audit(), before_retry);
+    }
+}
+
+#[test]
 fn explicit_kill_cell_with_fuel_returns_detritus_and_heat() {
     // Run G0 until B and M capacities are full and F accumulates (> 0), then
     // kill it explicitly: F -> D loses 16u/q potential as recorded heat.

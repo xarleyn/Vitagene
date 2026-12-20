@@ -170,16 +170,8 @@ impl Simulation {
     }
 
     pub(super) fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
-        let phenotype = self.config.phenotype;
         let mut paid_total: i64 = 0;
-        let mut deaths: Vec<(
-            CellId,
-            Vec2,
-            GenomeId,
-            Fx,
-            [i64; MATTER_RESOURCE_COUNT],
-            i64,
-        )> = Vec::new();
+        let mut deaths = Vec::new();
         for cell in self.cells.iter_mut() {
             cell.advance_age(1);
             if !cell.is_alive() {
@@ -209,15 +201,7 @@ impl Simulation {
                     .ok_or(SimError::Overflow("heat"))?;
             } else {
                 self.careers.age(cell.id, cell.age_ticks, 0);
-                let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell, &phenotype);
-                deaths.push((
-                    cell.id,
-                    cell.position,
-                    cell.genome,
-                    cell.radius,
-                    matter_snapshot,
-                    energy_snapshot,
-                ));
+                deaths.push(cell.id);
             }
         }
         if paid_total > 0 {
@@ -230,19 +214,8 @@ impl Simulation {
                 .maintenance_paid_raw
                 .saturating_add(paid_total);
         }
-        for (id, pos, genome, radius, matter_snapshot, energy_snapshot) in deaths {
-            let outcome =
-                self.cells
-                    .kill_cell_with_config(id, DeathCause::MaintenanceUnpaid, &phenotype)?;
-            self.finish_death(
-                id,
-                pos,
-                genome,
-                radius,
-                &outcome,
-                &matter_snapshot,
-                energy_snapshot,
-            )?;
+        for id in deaths {
+            self.kill_cell(id, DeathCause::MaintenanceUnpaid)?;
         }
         Ok(())
     }
@@ -494,6 +467,8 @@ impl Simulation {
     }
 
     /// Kills a live cell, returns resources to local pools, and records death.
+    /// If the local fields or ledgers cannot hold the entire return, this
+    /// cell and all of its resources remain intact. Earlier deaths stand.
     pub fn kill_cell(
         &mut self,
         id: CellId,
@@ -505,51 +480,30 @@ impl Simulation {
         if !cell.is_alive() {
             return Ok(None);
         }
-        let pos = cell.position;
-        let genome = cell.genome;
-        let radius = cell.radius;
         let phenotype = self.config.phenotype;
         let (matter_snapshot, energy_snapshot) = cell_matter_snapshot(cell, &phenotype);
-        let mut outcome = self.cells.kill_cell_with_config(id, cause, &phenotype)?;
-        let local_heat = outcome.heat_raw;
-        let exact_heat = self.finish_death(
-            id,
-            pos,
-            genome,
-            radius,
-            &outcome,
-            &matter_snapshot,
-            energy_snapshot,
+        let mut outcome = cell.preview_death_with_config(cause, &phenotype)?;
+        let (fx, fy, index) = field_cell_coords(&self.world, cell.position);
+        let nutrients = self.field_after_delta(
+            FieldChannel::Nutrients,
+            fx,
+            fy,
+            outcome.to_field_nutrients_q,
         )?;
-        // Keep the returned diagnosis aligned with the exact ledger heat.
-        // The cell crate's local conversion potential is rounded per cell;
-        // the scheduler ledger rounds the global weighted matter stock, so
-        // fractional-F deaths may differ by one raw unit.
-        outcome.heat_raw = exact_heat;
-        outcome.energy_out_raw = outcome
-            .energy_out_raw
-            .saturating_sub(local_heat)
-            .saturating_add(exact_heat);
-        Ok(Some(outcome))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_death(
-        &mut self,
-        id: CellId,
-        pos: Vec2,
-        genome: GenomeId,
-        radius: Fx,
-        outcome: &DeathOutcome,
-        matter_snapshot: &[i64; MATTER_RESOURCE_COUNT],
-        energy_snapshot: i64,
-    ) -> Result<i64, SimError> {
+        let toxins =
+            self.field_after_delta(FieldChannel::Toxins, fx, fy, outcome.to_field_toxin_q)?;
+        let detritus = self
+            .organic_detritus
+            .get(index)
+            .ok_or(SimError::Invariant("detritus grid index"))?
+            .checked_add(outcome.to_detritus_q)
+            .ok_or(SimError::Overflow("organic detritus"))?;
         let mut added_matter = [0i64; MATTER_RESOURCE_COUNT];
         added_matter[ResourceKind::Nutrients.index()] = outcome.to_field_nutrients_q;
         added_matter[ResourceKind::Detritus.index()] = outcome.to_detritus_q;
         added_matter[ResourceKind::Toxin.index()] = outcome.to_field_toxin_q;
         let weighted_before = self.weighted_matter_sum;
-        let weighted_after = weighted_before - weighted_matter_of(matter_snapshot)
+        let weighted_after = weighted_before - weighted_matter_of(&matter_snapshot)
             + weighted_matter_of(&added_matter);
         let potential_before = potential_from_weighted_matter(weighted_before);
         let potential_after = potential_from_weighted_matter(weighted_after);
@@ -562,28 +516,42 @@ impl Simulation {
             "death heat must be non-negative: energy={energy_snapshot} \
              potential_before={potential_before} potential_after={potential_after}"
         );
-        self.weighted_matter_sum = weighted_after;
-        let (fx, fy, index) = field_cell_coords(&self.world, pos);
-        self.add_field_raw(
-            FieldChannel::Nutrients,
-            fx,
-            fy,
-            outcome.to_field_nutrients_q,
-        )?;
-        self.add_field_raw(FieldChannel::Toxins, fx, fy, outcome.to_field_toxin_q)?;
-        {
-            let slot = self
-                .organic_detritus
-                .get_mut(index)
-                .ok_or(SimError::Invariant("detritus grid index"))?;
-            *slot = slot
-                .checked_add(outcome.to_detritus_q)
-                .ok_or(SimError::Overflow("organic detritus"))?;
-        }
-        self.heat_raw = self
+        let heat_after = self
             .heat_raw
             .checked_add(heat)
             .ok_or(SimError::Overflow("heat"))?;
+
+        // All fallible arithmetic is complete. The cell's own death preview
+        // is the exact return plan for this removal, including wall mass.
+        let removed = self
+            .cells
+            .remove(id)
+            .ok_or(SimError::Invariant("death cell missing"))?;
+        if let Some(value) = nutrients {
+            self.world.set_field(FieldChannel::Nutrients, fx, fy, value);
+        }
+        if let Some(value) = toxins {
+            self.world.set_field(FieldChannel::Toxins, fx, fy, value);
+        }
+        self.organic_detritus[index] = detritus;
+        self.weighted_matter_sum = weighted_after;
+        self.heat_raw = heat_after;
+        // The ledger rounds global potential once. Fractional fuel may
+        // change the cell-local heat estimate by one raw unit.
+        outcome.energy_out_raw = outcome
+            .energy_out_raw
+            .saturating_sub(outcome.heat_raw)
+            .saturating_add(heat);
+        outcome.heat_raw = heat;
+        self.record_death(&removed, &outcome);
+        Ok(Some(outcome))
+    }
+
+    fn record_death(&mut self, removed: &Cell, outcome: &DeathOutcome) {
+        let id = removed.id;
+        let pos = removed.position;
+        let radius = removed.radius;
+        let genome = removed.genome;
         self.activity.remove(&id);
         self.world.remove_cell(id);
         if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
@@ -627,15 +595,32 @@ impl Simulation {
             id,
             self.tick,
             outcome.cause,
-            matter_snapshot.iter().sum(),
-            energy_snapshot,
+            outcome.matter_in_raw,
+            i64::from(removed.energy_raw.max(0)),
         );
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
         if !self.cells.iter().any(|cell| cell.genome == genome) {
             let _ = self.lineage.mark_extinct(genome);
         }
-        Ok(heat)
+    }
+
+    fn field_after_delta(
+        &self,
+        channel: FieldChannel,
+        x: u32,
+        y: u32,
+        delta_raw: i64,
+    ) -> Result<Option<Fx>, SimError> {
+        if delta_raw == 0 {
+            return Ok(None);
+        }
+        let current = i64::from(self.world.get_field(channel, x, y).raw());
+        let updated = current
+            .checked_add(delta_raw)
+            .ok_or(SimError::Overflow("field"))?;
+        let raw = i32::try_from(updated).map_err(|_| SimError::Overflow("field"))?;
+        Ok(Some(Fx::from_raw(raw)))
     }
 
     pub(super) fn add_field_raw(
@@ -645,15 +630,9 @@ impl Simulation {
         y: u32,
         delta_raw: i64,
     ) -> Result<(), SimError> {
-        if delta_raw == 0 {
-            return Ok(());
+        if let Some(value) = self.field_after_delta(channel, x, y, delta_raw)? {
+            self.world.set_field(channel, x, y, value);
         }
-        let current = i64::from(self.world.get_field(channel, x, y).raw());
-        let updated = current
-            .checked_add(delta_raw)
-            .ok_or(SimError::Overflow("field"))?;
-        let raw = i32::try_from(updated).map_err(|_| SimError::Overflow("field"))?;
-        self.world.set_field(channel, x, y, Fx::from_raw(raw));
         Ok(())
     }
 
