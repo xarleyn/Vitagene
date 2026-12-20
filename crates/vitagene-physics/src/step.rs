@@ -6,11 +6,19 @@ use vitagene_world::World;
 use crate::body::PhysicsBody;
 use crate::bond::{BondBreakCause, BondRuptureEvent, BondStore};
 use crate::config::{PHYSICS_SOLVER_VERSION_V2, PhysicsConfig, PhysicsConfigError};
-use crate::contact_grid::ContactGrid;
+use crate::contact_grid::{Contact, ContactGrid, inside};
 use crate::math::{
     ONE_RAW, ONE_RAW_CUBED, ONE_RAW_SQ, clamp_i128_to_i32, clamp_vector_magnitude,
-    deterministic_normal, fx_from_i128_raw, isqrt_u128, round_div_i128, unit_normal_from_raw,
+    deterministic_normal, fx_from_i128_raw, round_div_i128, unit_normal_from_raw,
 };
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Execution {
+    Canonical,
+    Reverse,
+    Reference,
+}
 
 /// Errors from running a physics step.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -80,7 +88,7 @@ pub fn step_physics(
         tick,
         false,
         #[cfg(test)]
-        false,
+        Execution::Canonical,
     )
 }
 
@@ -101,7 +109,7 @@ pub fn step_physics_with_flow(
         tick,
         true,
         #[cfg(test)]
-        false,
+        Execution::Canonical,
     )
 }
 
@@ -112,9 +120,14 @@ fn step_physics_impl(
     config: &PhysicsConfig,
     tick: Tick,
     apply_flow: bool,
-    #[cfg(test)] reverse_contacts: bool,
+    #[cfg(test)] execution: Execution,
 ) -> Result<PhysicsStepReport, PhysicsError> {
     config.validate()?;
+
+    #[cfg(test)]
+    let reference = execution == Execution::Reference;
+    #[cfg(not(test))]
+    let reference = false;
 
     let body_count = bodies.len();
     let mut order: Vec<usize> = (0..body_count).collect();
@@ -156,7 +169,7 @@ fn step_physics_impl(
     // Sampling an all-zero flow field always yields zero; skip per-body
     // coordinate interpolation in that common case.
     let has_flow = apply_flow && world.flow().data().iter().any(|value| *value != Vec2::ZERO);
-    let flows: Vec<Vec2> = if has_flow {
+    let flows = has_flow.then(|| {
         bodies
             .iter()
             .map(|body| {
@@ -166,10 +179,9 @@ fn step_physics_impl(
                     Vec2::ZERO
                 }
             })
-            .collect()
-    } else {
-        vec![Vec2::ZERO; body_count]
-    };
+            .collect::<Vec<_>>()
+    });
+    let flow_at = |i: usize| flows.as_ref().map_or(Vec2::ZERO, |samples| samples[i]);
 
     let hz = config.tick_hz as i64;
     let mut forces = vec![Vec2::ZERO; body_count];
@@ -270,13 +282,13 @@ fn step_physics_impl(
 
         active_bonds = active_bonds.saturating_add(1);
 
-        let d_raw = isqrt_u128(d_sq);
+        let d_raw = d_sq.isqrt();
         let fallback = deterministic_normal(bond.cell_a, bond.cell_b);
         let normal = unit_normal_from_raw(delta, d_raw, fallback);
         let d_fx = Fx::from_raw(d_raw.min(i32::MAX as u128) as i32);
         let extension = d_fx.saturating_sub(bond.rest_length);
-        let rel_vel = (bodies[ib].vel.saturating_sub(flows[ib]))
-            .saturating_sub(bodies[ia].vel.saturating_sub(flows[ia]));
+        let rel_vel = (bodies[ib].vel.saturating_sub(flow_at(ib)))
+            .saturating_sub(bodies[ia].vel.saturating_sub(flow_at(ia)));
         let v_rel = rel_vel
             .x
             .saturating_mul(normal.x)
@@ -315,61 +327,52 @@ fn step_physics_impl(
             config.solver_version == PHYSICS_SOLVER_VERSION_V2,
         ) {
             #[cfg(test)]
-            let order = if reverse_contacts {
+            let order = if execution == Execution::Reverse {
                 order.iter().rev().copied().collect()
             } else {
                 order.clone()
             };
-            let mut candidates: Vec<usize> = Vec::new();
+            let mut contacts = Vec::new();
             for &i in &order {
                 if !bodies[i].alive {
                     continue;
                 }
                 let id_i = bodies[i].id;
-                let pos_i = bodies[i].pos;
-                candidates.clear();
-                grid.candidates(i, bodies, &mut candidates);
-                candidates.sort_unstable_by_key(|&j| bodies[j].id);
-                candidates.dedup_by_key(|&mut j| bodies[j].id);
+                contacts.clear();
+                if !reference {
+                    grid.contacts(i, bodies, &mut contacts);
+                }
                 #[cfg(test)]
-                if reverse_contacts {
-                    candidates.reverse();
+                if reference {
+                    contacts = solver_equivalence::reference_contacts(&grid, world, i, bodies);
+                } else if execution == Execution::Reverse {
+                    contacts.reverse();
                 }
 
-                for j in candidates.iter().copied() {
+                for &Contact {
+                    index: j,
+                    delta,
+                    distance_sq,
+                } in &contacts
+                {
                     let id_j = bodies[j].id;
                     if !bonds.is_empty() && bonds.has_bond(id_i, id_j) {
                         // Bonded pairs use bond mechanics only.
                         continue;
                     }
-                    let delta = world.min_image_delta(pos_i, bodies[j].pos);
-                    let dx = delta.x.raw() as i128;
-                    let dy = delta.y.raw() as i128;
-                    let d_sq = (dx * dx + dy * dy) as u128;
                     let sum_r = bodies[i].radius.saturating_add(bodies[j].radius);
                     let sum_raw = sum_r.raw() as i128;
-                    if sum_raw <= 0 {
-                        continue;
-                    }
-                    let sum_sq = (sum_raw as u128) * (sum_raw as u128);
-                    if d_sq >= sum_sq {
-                        continue;
-                    }
                     contact_pairs = contact_pairs.saturating_add(1);
-                    let d_raw = isqrt_u128(d_sq);
+                    let d_raw = u128::from(distance_sq.isqrt());
                     let delta_raw = sum_raw - d_raw as i128;
                     if delta_raw <= 0 {
                         continue;
                     }
                     let delta_fx = Fx::from_raw(clamp_i128_to_i32(delta_raw));
-                    let fallback = deterministic_normal(id_i, id_j);
-                    let normal = if d_sq == 0 {
-                        fallback
-                    } else {
-                        unit_normal_from_raw(delta, d_raw, fallback)
-                    };
-                    let rel_vel = (bodies[j].vel.saturating_sub(flows[j]))
-                        .saturating_sub(bodies[i].vel.saturating_sub(flows[i]));
+                    let normal =
+                        unit_normal_from_raw(delta, d_raw, deterministic_normal(id_i, id_j));
+                    let rel_vel = (bodies[j].vel.saturating_sub(flow_at(j)))
+                        .saturating_sub(bodies[i].vel.saturating_sub(flow_at(i)));
                     let v_n = rel_vel
                         .x
                         .saturating_mul(normal.x)
@@ -396,13 +399,25 @@ fn step_physics_impl(
     let one = ONE_RAW as i64;
     let factor_num = (hz * one) as i128;
     let drag_denom = factor_num + i128::from(config.drag.raw());
+    let extent = world.spatial().extent();
 
     for &index in &order {
         if !bodies[index].alive {
             continue;
         }
         let old_vel = bodies[index].vel;
-        let flow = flows[index];
+        let flow = flow_at(index);
+        let force = forces[index];
+        // A body at rest can keep a fractional carry indefinitely. Invalid
+        // carries and non-normalized inputs still need the full update.
+        if !reference && old_vel == Vec2::ZERO && flow == Vec2::ZERO && force == Vec2::ZERO {
+            let r = bodies[index].remainders;
+            if r.vel_x.max(r.vel_y).max(r.pos_x).max(r.pos_y) < config.tick_hz
+                && inside(bodies[index].pos, extent)
+            {
+                continue;
+            }
+        }
         let rel_old = old_vel.saturating_sub(flow);
         let speed_sq = (rel_old.x.raw() as i128) * (rel_old.x.raw() as i128)
             + (rel_old.y.raw() as i128) * (rel_old.y.raw() as i128);
@@ -413,7 +428,6 @@ fn step_physics_impl(
             config.tick_hz,
         ));
 
-        let force = forces[index];
         let mass = bodies[index].mass;
         let accel = Vec2::new(force.x.saturating_div(mass), force.y.saturating_div(mass));
         let accel = clamp_vector_magnitude(accel, config.max_acceleration);
@@ -534,10 +548,14 @@ fn drag_heat_raw(mass: Fx, drag: Fx, speed_sq_raw: i128, tick_hz: u32) -> i128 {
         / denominator
 }
 
+#[cfg(test)]
+#[path = "../tests/unit/solver_equivalence.rs"]
+mod solver_equivalence;
+
 #[test]
 fn execution_plan_reversed_contacts_cross_four_chunk_corners() {
     // Four overlapping discs straddle both seams. Reverse the actual pair
-    // loop after broadphase and deduplication, not just the input body array.
+    // loop after contact discovery, not just the input body array.
     let world =
         World::new(vitagene_world::WorldConfig::new(16, 16, Fx::ONE).with_chunk_size(8)).unwrap();
     let config = PhysicsConfig::default();
@@ -565,7 +583,7 @@ fn execution_plan_reversed_contacts_cross_four_chunk_corners() {
             &config,
             Tick(tick),
             false,
-            true,
+            Execution::Reverse,
         )
         .unwrap();
         if tick == 1 {

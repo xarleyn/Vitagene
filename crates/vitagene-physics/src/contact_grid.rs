@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use vitagene_core::Fx;
+use vitagene_core::{Fx, Vec2};
 use vitagene_world::{Boundary, World};
 
 use crate::PhysicsBody;
@@ -12,6 +12,14 @@ use crate::PhysicsBody;
 const MAX_DENSE_BUCKETS: u64 = 4_194_304;
 
 type Bucket = (u32, u32);
+
+/// Geometry of an overlapping candidate, before checking for a bond.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Contact {
+    pub index: usize,
+    pub delta: Vec2,
+    pub distance_sq: u64,
+}
 
 enum Storage {
     Dense {
@@ -25,6 +33,7 @@ pub(crate) struct ContactGrid {
     width: u32,
     height: u32,
     periodic: bool,
+    extent: Vec2,
     coordinates: Vec<Bucket>,
     storage: Storage,
 }
@@ -50,19 +59,25 @@ impl ContactGrid {
                 raw.div_ceil(size)
             }
         };
-        let width = count(world.world_width());
-        let height = count(world.world_height());
+        let extent = world.world_size();
+        let width = count(extent.x);
+        let height = count(extent.y);
         let total = u64::from(width) * u64::from(height);
         if total > MAX_DENSE_BUCKETS && !v2 {
             return None;
         }
+        let bounds = world.spatial().extent();
         let coordinates: Vec<Bucket> = bodies
             .iter()
             .map(|body| {
                 if !body.alive {
                     return (0, 0);
                 }
-                let p = world.normalize_position(body.pos);
+                let p = if inside(body.pos, bounds) {
+                    body.pos
+                } else {
+                    world.normalize_position(body.pos)
+                };
                 (
                     (p.x.raw() as u32 / size).min(width - 1),
                     (p.y.raw() as u32 / size).min(height - 1),
@@ -105,6 +120,7 @@ impl ContactGrid {
             width,
             height,
             periodic,
+            extent,
             coordinates,
             storage,
         })
@@ -120,8 +136,14 @@ impl ContactGrid {
         }
     }
 
-    /// The caller orders candidates by cell ID and removes duplicates.
-    pub(crate) fn candidates(&self, i: usize, bodies: &[PhysicsBody], out: &mut Vec<usize>) {
+    /// Each body occurs once, and neighbors yields distinct buckets on each
+    /// axis even for one- and two-bucket grids. Visit each higher ID once.
+    pub(crate) fn candidates(
+        &self,
+        i: usize,
+        bodies: &[PhysicsBody],
+        mut visit: impl FnMut(usize),
+    ) {
         let (x, y) = self.coordinates[i];
         let xs = neighbors(x, self.width, self.periodic);
         let ys = neighbors(y, self.height, self.periodic);
@@ -130,12 +152,66 @@ impl ContactGrid {
             for column in xs.into_iter().flatten() {
                 for &j in self.entries(column, row) {
                     if bodies[j].id > first {
-                        out.push(j);
+                        visit(j);
                     }
                 }
             }
         }
     }
+
+    /// Reject separated pairs before sorting. Only the order of overlapping
+    /// pairs affects the solver's saturating force sums.
+    pub(crate) fn contacts(&self, i: usize, bodies: &[PhysicsBody], out: &mut Vec<Contact>) {
+        let a = &bodies[i];
+        self.candidates(i, bodies, |j| {
+            let b = &bodies[j];
+            let limit = a.radius.saturating_add(b.radius).raw() as u32;
+            let dx = self.delta(a.pos.x, b.pos.x, self.extent.x);
+            if dx.unsigned_abs() >= limit {
+                return;
+            }
+            let dy = self.delta(a.pos.y, b.pos.y, self.extent.y);
+            if dy.unsigned_abs() >= limit {
+                return;
+            }
+            // Each component fits in 31 magnitude bits after the axis checks.
+            let distance_sq =
+                (i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64;
+            if distance_sq < u64::from(limit) * u64::from(limit) {
+                out.push(Contact {
+                    index: j,
+                    delta: Vec2::new(Fx::from_raw(dx), Fx::from_raw(dy)),
+                    distance_sq,
+                });
+            }
+        });
+        out.sort_unstable_by_key(|c| bodies[c.index].id);
+    }
+
+    fn delta(&self, from: Fx, to: Fx, extent: Fx) -> i32 {
+        if !self.periodic {
+            return to.saturating_sub(from).raw();
+        }
+        let period = i64::from(extent.raw());
+        let mut d = i64::from(to.raw()) - i64::from(from.raw());
+        // Normalized positions need at most one wrap. External callers may
+        // supply positions multiple periods apart. Exact half ties stay positive.
+        if d < -period || d >= period {
+            d = d.rem_euclid(period);
+        } else if d < 0 {
+            d += period;
+        }
+        if d > period / 2 {
+            d -= period;
+        }
+        d as i32
+    }
+}
+
+/// Strict upper bounds work for both topologies. A point on a wall takes
+/// the regular normalization path.
+pub(crate) fn inside(pos: Vec2, extent: Vec2) -> bool {
+    (pos.x.raw() as u32) < extent.x.raw() as u32 && (pos.y.raw() as u32) < extent.y.raw() as u32
 }
 
 // One or two buckets on a toroidal axis would otherwise repeat the same

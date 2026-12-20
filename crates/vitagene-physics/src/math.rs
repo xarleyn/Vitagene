@@ -13,25 +13,9 @@ pub(crate) const ONE_RAW_SQ: i128 = ONE_RAW * ONE_RAW;
 /// `ONE_RAW^3`, used by drag heat formulas.
 pub(crate) const ONE_RAW_CUBED: i128 = ONE_RAW_SQ * ONE_RAW;
 
-/// Floor of the integer square root of a `u128` (deterministic Newton method).
-pub(crate) fn isqrt_u128(n: u128) -> u128 {
-    if n < 2 {
-        return n;
-    }
-    let bits = 128 - n.leading_zeros();
-    let mut x = 1u128 << bits.div_ceil(2);
-    loop {
-        let y = (x + n / x) >> 1;
-        if y >= x {
-            return x;
-        }
-        x = y;
-    }
-}
-
 /// Ceiling of the integer square root of a `u128`.
 pub(crate) fn isqrt_ceil_u128(n: u128) -> u128 {
-    let root = isqrt_u128(n);
+    let root = n.isqrt();
     if root * root < n { root + 1 } else { root }
 }
 
@@ -40,8 +24,9 @@ pub(crate) fn fx_sqrt(value: Fx) -> Fx {
     if value.raw() <= 0 {
         return Fx::ZERO;
     }
-    let scaled = value.raw() as u128 * ONE_RAW as u128;
-    Fx::from_raw(isqrt_u128(scaled).min(i32::MAX as u128) as i32)
+    // The positive raw input has at most 31 bits, the scaled value at most 47.
+    let scaled = value.raw() as u64 * ONE_RAW as u64;
+    Fx::from_raw(scaled.isqrt() as i32)
 }
 
 /// Rounds `numer / denom` to nearest, ties away from zero. `denom` must be
