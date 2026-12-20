@@ -305,13 +305,31 @@ fn plan_replace(
 }
 
 struct EnvironmentPlan {
-    matter_delta_raw: i64,
-    weighted_delta: i128,
+    external_delta: ExternalConservationDeltaV1,
+    weighted_after: i128,
+    external_matter_after: i64,
+    external_energy_after: i64,
     /// Projected per-cell current-buffer writes `(channel, x, y) -> new raw`.
     writes: BTreeMap<(FieldChannel, u32, u32), i32>,
 }
 
 fn plan_edit_environment(
+    sim: &Simulation,
+    params: &EditEnvironmentProposalV1,
+) -> Result<EnvironmentPlan, InterventionError> {
+    let plan = plan_environment_operations(sim, params)?;
+    if params.declared_external_delta.energy_raw != plan.external_delta.energy_raw {
+        return Err(InterventionError::InvalidEnvironment(format!(
+            "declared external energy delta {} does not match operations delta {}",
+            params.declared_external_delta.energy_raw, plan.external_delta.energy_raw
+        )));
+    }
+    Ok(plan)
+}
+
+/// Shared physical plan. VGV2INT1 has always checked declared matter, but
+/// historical records may declare energy different from the actual change.
+fn plan_environment_operations(
     sim: &Simulation,
     params: &EditEnvironmentProposalV1,
 ) -> Result<EnvironmentPlan, InterventionError> {
@@ -405,9 +423,28 @@ fn plan_edit_environment(
             params.declared_external_delta.matter_raw
         )));
     }
+    // Keep the fractional contribution of all existing matter when an edit
+    // crosses a potential boundary, including for negative toxin pulses.
+    let weighted_before = sim.weighted_matter_sum;
+    let weighted_after = weighted_before
+        .checked_add(weighted_delta)
+        .ok_or(InterventionError::Overflow("environment.weighted_matter"))?;
+    let energy_delta_raw = potential_from_weighted_matter(weighted_after)
+        .checked_sub(potential_from_weighted_matter(weighted_before))
+        .ok_or(InterventionError::Overflow("environment.potential"))?;
+    let external_matter_after = sim
+        .external_matter_input_raw
+        .checked_add(matter_delta_raw)
+        .ok_or(InterventionError::Overflow("external matter input"))?;
+    let external_energy_after = sim
+        .external_energy_input_raw
+        .checked_add(energy_delta_raw)
+        .ok_or(InterventionError::Overflow("external energy input"))?;
     Ok(EnvironmentPlan {
-        matter_delta_raw,
-        weighted_delta,
+        external_delta: ExternalConservationDeltaV1::new(matter_delta_raw, energy_delta_raw),
+        weighted_after,
+        external_matter_after,
+        external_energy_after,
         writes,
     })
 }
@@ -551,8 +588,8 @@ impl Simulation {
     }
 
     /// Replays an already-journaled intervention without appending a duplicate
-    /// journal record. The stored external delta must match the canonical plan;
-    /// validation happens before any world mutation.
+    /// journal record. Historical VGV2INT1 environment edits retain the
+    /// original declaration while the simulation uses the physical delta.
     pub(crate) fn apply_intervention_for_replay(
         &mut self,
         kind: &InterventionKindV1,
@@ -767,35 +804,29 @@ impl Simulation {
         kind: &InterventionKindV1,
         replay_delta: Option<ExternalConservationDeltaV1>,
     ) -> Result<AppliedIntervention, InterventionError> {
-        let plan = plan_edit_environment(self, params)?;
-        let external_delta = params.declared_external_delta;
-        if Self::check_replay_delta(replay_delta, external_delta, "edit_environment")? {
-            append_journal(self, external_delta, kind)?;
-        }
-        let weighted_before = self.weighted_matter_sum;
-        let weighted_after = weighted_before
-            .checked_add(plan.weighted_delta)
-            .ok_or(InterventionError::Overflow("environment.weighted_matter"))?;
-        let potential_before = potential_from_weighted_matter(weighted_before);
-        let potential_after = potential_from_weighted_matter(weighted_after);
-        let energy_delta = potential_after
-            .checked_sub(potential_before)
-            .ok_or(InterventionError::Overflow("environment.potential"))?;
+        let plan = if replay_delta.is_some() {
+            // The replay runner appends the original bytes. Validate the header
+            // against the old declaration without trusting it as an energy input.
+            Self::check_replay_delta(
+                replay_delta,
+                params.declared_external_delta,
+                "edit_environment",
+            )?;
+            plan_environment_operations(self, params)?
+        } else {
+            let plan = plan_edit_environment(self, params)?;
+            append_journal(self, plan.external_delta, kind)?;
+            plan
+        };
         for ((channel, x, y), value) in plan.writes {
             self.world.set_field(channel, x, y, Fx::from_raw(value));
         }
-        self.weighted_matter_sum = weighted_after;
-        self.external_matter_input_raw = self
-            .external_matter_input_raw
-            .checked_add(plan.matter_delta_raw)
-            .ok_or(InterventionError::Overflow("external matter input"))?;
-        self.external_energy_input_raw =
-            self.external_energy_input_raw
-                .checked_add(energy_delta)
-                .ok_or(InterventionError::Overflow("external energy input"))?;
+        self.weighted_matter_sum = plan.weighted_after;
+        self.external_matter_input_raw = plan.external_matter_after;
+        self.external_energy_input_raw = plan.external_energy_after;
         self.verify_intervention_audit()?;
         Ok(AppliedIntervention {
-            external_delta,
+            external_delta: plan.external_delta,
             outcome: AppliedInterventionOutcome::EditedEnvironment {
                 operation_count: params.operations.len() as u32,
                 audit_label: params.audit_label.clone(),
@@ -822,3 +853,7 @@ pub(crate) fn genome_ref_for_id(sim: &Simulation, genome_id: GenomeId) -> Option
     let digest = ProtocolGenomeV1::compute_genome_hash(isa_version, bytes);
     Some(GenomeRefV1::new(isa_version, digest))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/environment_intervention_tests.rs"]
+mod environment_intervention_tests;
