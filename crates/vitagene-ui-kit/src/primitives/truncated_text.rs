@@ -36,7 +36,8 @@ impl TruncatedText {
         }
     }
 
-    /// Override the tooltip/aria text (defaults to the full visible text).
+    /// Keep the visible name and expose extra detail in both the tooltip and
+    /// the accessible description. The default tooltip is the full label.
     pub fn tooltip_text(mut self, tooltip: impl Into<SharedString>) -> Self {
         self.tooltip = Some(tooltip.into());
         self
@@ -61,7 +62,8 @@ impl RenderOnce for TruncatedText {
         let full_text = self.text;
         let tooltip_text = self.tooltip.clone().unwrap_or_else(|| full_text.clone());
         let mut element = div()
-            .id(self.id)
+            .id(self.id.clone())
+            .debug_selector(move || self.id.to_string())
             .role(Role::Label)
             .aria_label(full_text.clone())
             .min_w(px(0.0))
@@ -71,6 +73,9 @@ impl RenderOnce for TruncatedText {
             .text_size(theme.typography.ui_sm)
             .line_height(theme.typography.ui_sm * theme.typography.line_height_ratio)
             .text_color(theme.colors.text);
+        if tooltip_text != full_text {
+            element = element.aria_description(tooltip_text.clone());
+        }
         if self.mono {
             element = element.font_family(theme.typography.mono_family);
         }

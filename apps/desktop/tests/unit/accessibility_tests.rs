@@ -1606,6 +1606,21 @@ fn accessibility_shell_keeps_actions_telemetry_and_speed_controls_inside_panels(
                     }
                     let corner = cx.debug_bounds("viewport-corner").unwrap();
                     let hint = cx.debug_bounds("viewport-hover-hint").unwrap();
+                    let layout = cx
+                        .debug_bounds("statusbar-layout")
+                        .expect("scale indicator");
+                    let telemetry = cx.debug_bounds("statusbar-telemetry").unwrap();
+                    let factor = f32::from(scale) / 100.;
+                    assert!(
+                        layout.size.width >= px(42. * factor) && layout.right() <= telemetry.left(),
+                        "scale collapsed: {language:?} {scale}% dev {dev_mode}: {layout:?}"
+                    );
+                    let indicator = find_by_element_id(&tree, "statusbar-layout").unwrap();
+                    let full = indicator["aria"]["description"]
+                        .as_str()
+                        .unwrap_or_else(|| node_label(indicator));
+                    assert!(full.contains(&tr(language, "layout.mode.label")));
+                    assert!(full.contains(&format!("{scale}%")));
                     if dev_mode {
                         let source = cx.debug_bounds("viewport-source").unwrap();
                         assert!(
@@ -1667,6 +1682,14 @@ fn accessibility_compact_modals_keep_headers_and_keyboard_selection_in_view() {
                 let _ = draw_tree(&view, cx);
                 let card = cx.debug_bounds("settings-overlay").unwrap();
                 let body = cx.debug_bounds("settings-content").unwrap();
+                let reset = cx
+                    .debug_bounds("settings-layout-reset")
+                    .expect("reset action");
+                assert!(
+                    reset.size.width >= px(75. * f32::from(scale) / 100.)
+                        && reset.right() <= body.right(),
+                    "action collapsed beside the layout summary: {language:?} {scale}% {reset:?}"
+                );
                 assert!(
                     card.top() >= px(0.) && card.bottom() <= px(576.),
                     "{card:?}"

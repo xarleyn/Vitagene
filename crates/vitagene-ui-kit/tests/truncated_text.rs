@@ -121,6 +121,7 @@ fn truncated_text_supports_mono_and_custom_tooltip_text() {
         let node = find_by_element_id(&tree, "short").expect("custom truncated text node");
         assert_eq!(node_role(node), "Label");
         assert_eq!(node_label(node), "truncated value");
+        assert_eq!(node["aria"]["description"], "full value in tooltip");
     }
     app.update(|cx| cx.shutdown());
 }

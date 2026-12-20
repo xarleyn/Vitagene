@@ -228,23 +228,34 @@ impl DesktopRuntime {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(Self::compact_button(
-                                "settings-layout-reset",
-                                tr(lang, "settings.layout_reset"),
-                                false,
-                                CYAN,
-                                cx,
-                                |this, _w, cx| this.reset_layout(cx),
-                            ))
-                            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                                "{}: {} · {} {} · {} {}",
-                                tr(lang, "layout.mode.label"),
-                                layout_mode,
-                                tr(lang, "settings.effective_inspector"),
-                                inspector_text,
-                                tr(lang, "settings.effective_timeline"),
-                                timeline_text,
-                            ))),
+                            .child(
+                                Self::compact_button(
+                                    "settings-layout-reset",
+                                    tr(lang, "settings.layout_reset"),
+                                    false,
+                                    CYAN,
+                                    cx,
+                                    |this, _w, cx| this.reset_layout(cx),
+                                )
+                                .debug_selector(|| "settings-layout-reset".into())
+                                .flex_none(),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED))
+                                    .child(format!(
+                                        "{}: {} · {} {} · {} {}",
+                                        tr(lang, "layout.mode.label"),
+                                        layout_mode,
+                                        tr(lang, "settings.effective_inspector"),
+                                        inspector_text,
+                                        tr(lang, "settings.effective_timeline"),
+                                        timeline_text,
+                                    )),
+                            ),
                     )
                     .child(
                         div()

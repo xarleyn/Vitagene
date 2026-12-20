@@ -475,7 +475,9 @@ impl DesktopRuntime {
                             ),
                     )
                     .child(
-                        vitagene_ui_kit::TruncatedText::new("statusbar-source", if dev_mode {
+                        vitagene_ui_kit::TruncatedText::new(
+                            "statusbar-source",
+                            if dev_mode {
                                 tr_fmt(
                                     lang,
                                     "statusbar.source",
@@ -495,7 +497,10 @@ impl DesktopRuntime {
                                     "statusbar.source_game",
                                     &[source_visual.glyph, &source_visual.text],
                                 )
-                            }).text_xs().text_color(rgb(source_visual.color)),
+                            },
+                        )
+                        .text_xs()
+                        .text_color(rgb(source_visual.color)),
                     )
                     .child(
                         div()
@@ -514,15 +519,20 @@ impl DesktopRuntime {
                     .child(
                         vitagene_ui_kit::TruncatedText::new(
                             "statusbar-layout",
-                            if compact { format!("{}%", metrics.percent()) } else { layout_label.clone() },
+                            if compact {
+                                format!("{}%", metrics.percent())
+                            } else {
+                                layout_label.clone()
+                            },
                         )
-                            .tooltip_text(layout_label)
-                            .text_xs()
-                            .px_2()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(rgb(LINE))
-                            .text_color(rgb(TEXT)),
+                        .tooltip_text(layout_label)
+                        .when(compact, |indicator| indicator.flex_none())
+                        .text_xs()
+                        .px_2()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .text_color(rgb(TEXT)),
                     ),
             )
             .child(telemetry)
