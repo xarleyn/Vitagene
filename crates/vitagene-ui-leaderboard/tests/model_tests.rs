@@ -1286,6 +1286,52 @@ fn filter_editing_parses_numeric_lineage_and_genome_values() {
 }
 
 #[test]
+fn every_career_field_has_a_distinct_localized_name_and_an_explicit_unit() {
+    use vitagene_protocol::career::CareerCounters;
+    use vitagene_ui_leaderboard::localization::counter_labels;
+    let counters = CareerCounters::default();
+    for language in LeaderboardLanguage::ALL {
+        let mut names = std::collections::HashSet::new();
+        for (field, _) in counters.fields() {
+            let (label, unit) = counter_labels(language, field);
+            assert!(
+                names.insert(label),
+                "duplicate {language:?} label for {field}"
+            );
+            assert_ne!(label, field);
+            assert_ne!(
+                label,
+                text(language, LeaderboardTextKey::Unavailable),
+                "{field}"
+            );
+            assert!(!label.contains('_') && !label.is_empty(), "{field}");
+            if language == LeaderboardLanguage::Ru {
+                assert!(label.chars().any(|c| ('А'..='я').contains(&c)), "{field}");
+            }
+            let expected = match field {
+                "damage_taken_raw" | "damage_dealt_raw" | "healed_raw" | "mitigated_raw" => {
+                    text(language, LeaderboardTextKey::UnitDamage)
+                }
+                "built_raw" | "absorbed_raw" | "converted_raw" | "received_raw"
+                | "transferred_raw" | "lost_raw" => "q/65536",
+                _ if field.ends_with("_raw") => "E/65536",
+                _ => UnitKind::Count.label(language),
+            };
+            assert_eq!(unit, expected, "{field}");
+        }
+        assert_eq!(names.len(), 41);
+        for &key in LeaderboardTextKey::ALL {
+            let label = text(language, key).to_lowercase();
+            assert!(
+                !label.contains("сыр") && !label.split_whitespace().any(|word| word == "raw"),
+                "{} still exposes a storage label: {label}",
+                key.name()
+            );
+        }
+    }
+}
+
+#[test]
 fn localization_parity_and_command_metadata_are_complete() {
     assert!(!LeaderboardTextKey::ALL.is_empty());
     for key in LeaderboardTextKey::ALL {

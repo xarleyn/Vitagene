@@ -26,8 +26,9 @@ use vitagene_ui_phenotype::PhenotypePreviewModel;
 
 use crate::command::LeaderboardAction;
 use crate::localization::{
-    LeaderboardLanguage, LeaderboardTextKey, describe_preview_localized, life_label, metric_label,
-    ranking_metric_label, tab_label, text,
+    ENERGY_INCREMENT, LeaderboardLanguage, LeaderboardTextKey, MATTER_INCREMENT, counter_labels,
+    describe_preview_localized, life_label, metric_label, metric_unit_label, ranking_metric_label,
+    tab_label, text,
 };
 use crate::model::{
     CompareToggle, FilterControl, LEADERBOARD_PODIUM_ROWS, LeaderboardColumn,
@@ -56,7 +57,6 @@ pub const LEADERBOARD_TABLE_HEIGHT_PX: f32 = 300.0;
 /// Compact single-row header height (logical px, VIT-168).
 pub const LEADERBOARD_HEADER_HEIGHT_PX: f32 = 40.0;
 const TABLE_HEADER_HEIGHT_PX: f32 = 26.0;
-const TABLE_ROW_HEIGHT_PX: f32 = 30.0;
 /// Primary readable UI text size (design token `FONT_UI_SM_PX` = 12 px).
 const TEXT_BODY_PX: f32 = vitagene_ui_kit::theme::FONT_UI_SM_PX;
 /// Smallest allowed meta/caption text size (design token `FONT_MONO_SM_PX` = 11 px).
@@ -64,28 +64,65 @@ const TEXT_META_PX: f32 = vitagene_ui_kit::theme::FONT_MONO_SM_PX;
 /// Panel/table heading text size (design token `FONT_UI_BASE_PX` = 13 px).
 const TEXT_TITLE_PX: f32 = vitagene_ui_kit::theme::FONT_UI_BASE_PX;
 const ROW_HOVER_OPACITY: f32 = 0.45;
-const CANDIDATE_COLUMN_MIN_WIDTH_PX: f32 = 200.0;
-const STATUS_COLUMN_WIDTH_PX: f32 = 80.0;
-const LIFESPAN_COLUMN_WIDTH_PX: f32 = 140.0;
+const LIFESPAN_COLUMN_WIDTH_PX: f32 = 176.0;
 const EFFICIENCY_COLUMN_WIDTH_PX: f32 = 112.0;
 const OFFSPRING_COLUMN_WIDTH_PX: f32 = 84.0;
 const ACTIONS_COLUMN_WIDTH_PX: f32 = 76.0;
 const COMPARE_COLUMN_WIDTH_PX: f32 = 60.0;
 const HEADER_SUBTITLE_MIN_VIEWPORT_WIDTH_PX: f32 = 1360.0;
-const TABLE_MIN_WIDTH_PX: f32 = 820.0;
+// Widths below are the 100%-scale design grid. Keep all seven columns
+// visible down to 1024x576 at 150%, including the comparison checkbox.
+const TABLE_MIN_WIDTH_PX: f32 = 638.0;
+const TABLE_FULL_WIDTH_PX: f32 = 860.0;
+const BASE_REM_PX: f32 = 16.0;
 const SIDE_PANE_WIDTH_PX: f32 = 574.0;
 const OVERLAY_FRAME_PX: f32 = 6.0;
 const OVERLAY_MARGIN_PX: f32 = 16.0;
-const METRIC_WIDTHS: [f32; 5] = [168.0, 70.0, 88.0, 94.0, 90.0];
+const METRIC_WIDTHS: [f32; 5] = [159.0, 58.0, 91.0, 91.0, 111.0];
+const COUNTER_WIDTHS: [f32; 3] = [238.0, 158.0, 114.0];
 const STATUS_SPINNER_FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
 const STATUS_SPINNER_FRAME_MS: u64 = 180;
+
+fn ui(base_px: f32) -> gpui::Rems {
+    gpui::rems(base_px / BASE_REM_PX)
+}
+
+#[derive(Clone, Copy)]
+struct TableLayout {
+    compact: bool,
+}
+
+impl TableLayout {
+    fn candidate_width(self) -> gpui::Rems {
+        ui(if self.compact { 140.0 } else { 200.0 })
+    }
+
+    fn status_width(self) -> gpui::Rems {
+        ui(if self.compact { 68.0 } else { 80.0 })
+    }
+
+    fn metric_width(self, column: LeaderboardColumn) -> gpui::Rems {
+        ui(match column {
+            LeaderboardColumn::Lifespan if self.compact => 90.0,
+            LeaderboardColumn::Efficiency if self.compact => 102.0,
+            LeaderboardColumn::Offspring if self.compact => 78.0,
+            LeaderboardColumn::Actions if self.compact => 72.0,
+            LeaderboardColumn::Lifespan => LIFESPAN_COLUMN_WIDTH_PX,
+            LeaderboardColumn::Efficiency => EFFICIENCY_COLUMN_WIDTH_PX,
+            LeaderboardColumn::Offspring => OFFSPRING_COLUMN_WIDTH_PX,
+            _ => ACTIONS_COLUMN_WIDTH_PX,
+        })
+    }
+}
 
 /// The host's modal shield sizes itself to its content, so relative lengths
 /// inside it would let the detail drawer grow the dialog beyond the window.
 pub fn leaderboard_overlay_size(window: &Window) -> gpui::Size<gpui::Pixels> {
     let viewport = window.viewport_size();
-    let bounded =
-        |axis: gpui::Pixels, max| px((axis.as_f32() - OVERLAY_MARGIN_PX * 2.0).clamp(1.0, max));
+    let scale = (window.rem_size().as_f32() / BASE_REM_PX).max(1.0);
+    let bounded = |axis: gpui::Pixels, max| {
+        px((axis.as_f32() - OVERLAY_MARGIN_PX * 2.0).clamp(1.0, max * scale))
+    };
     gpui::size(
         bounded(viewport.width, 1480.0),
         bounded(viewport.height, 920.0),
@@ -577,13 +614,14 @@ impl LeaderboardPanel {
 
         let tabs = self.render_tabs(language, theme, tabs_focused, cx);
 
-        let compact = available_width < 1050.0;
+        let compact = available_width < 1100.0;
+        let narrow = available_width < TABLE_FULL_WIDTH_PX;
         let mut title_block = div().flex().flex_row().items_center().gap_2().flex_none();
         title_block = title_block.child(
             div()
                 .id("leaderboard-title")
                 .debug_selector(|| "leaderboard-title".to_string())
-                .text_size(px(TEXT_TITLE_PX))
+                .text_size(ui(TEXT_TITLE_PX))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.cyan)
                 .whitespace_nowrap()
@@ -592,7 +630,7 @@ impl LeaderboardPanel {
         if available_width >= HEADER_SUBTITLE_MIN_VIEWPORT_WIDTH_PX {
             title_block = title_block.child(
                 div()
-                    .text_size(px(TEXT_META_PX))
+                    .text_size(ui(TEXT_META_PX))
                     .text_color(theme.muted)
                     .max_w(px(280.0))
                     .truncate()
@@ -609,9 +647,9 @@ impl LeaderboardPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(12.0))
-                .h(px(12.0))
-                .text_size(px(TEXT_BODY_PX))
+                .w(ui(12.0))
+                .h(ui(12.0))
+                .text_size(ui(TEXT_BODY_PX))
                 .text_color(status_tone)
                 .with_animation(
                     "leaderboard-status-spinner-anim",
@@ -630,8 +668,8 @@ impl LeaderboardPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(12.0))
-                .text_size(px(TEXT_BODY_PX))
+                .w(ui(12.0))
+                .text_size(ui(TEXT_BODY_PX))
                 .text_color(status_tone)
                 .child(status_glyph(status))
                 .into_any_element()
@@ -653,10 +691,10 @@ impl LeaderboardPanel {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(24.0))
+            .h(ui(24.0))
             .px_1()
             .rounded_sm()
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.text)
             .tooltip(move |_window, cx| {
                 cx.new(|_| LeaderboardStatusTooltip {
@@ -669,10 +707,13 @@ impl LeaderboardPanel {
                 .into()
             })
             .child(status_indicator)
-            .child(div().whitespace_nowrap().child(status_compact));
+            .when(!narrow, |node| {
+                node.child(div().whitespace_nowrap().child(status_compact))
+            });
 
         let mode_button = div()
             .id("leaderboard-snapshot-mode")
+            .debug_selector(|| "leaderboard-snapshot-mode".to_string())
             .accessibility_id("leaderboard-snapshot-mode")
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(format!(
@@ -684,12 +725,12 @@ impl LeaderboardPanel {
             .flex_none()
             .whitespace_nowrap()
             .items_center()
-            .h(px(24.0))
+            .h(ui(24.0))
             .px_2()
             .rounded_sm()
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.cyan)
             .child(format!("{} {mode_label}", mode_glyph(mode)))
             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -706,12 +747,12 @@ impl LeaderboardPanel {
             .flex_none()
             .whitespace_nowrap()
             .items_center()
-            .h(px(24.0))
+            .h(ui(24.0))
             .px_2()
             .rounded_sm()
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.teal)
             .child(if compact {
                 "↻".to_owned()
@@ -732,12 +773,12 @@ impl LeaderboardPanel {
             .flex_none()
             .whitespace_nowrap()
             .items_center()
-            .h(px(24.0))
+            .h(ui(24.0))
             .px_2()
             .rounded_sm()
             .bg(theme.panel)
             .cursor_pointer()
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.amber)
             .child(if compact {
                 "✕".to_owned()
@@ -752,7 +793,7 @@ impl LeaderboardPanel {
             .id("leaderboard-header")
             .debug_selector(|| "leaderboard-header".to_string())
             .w_full()
-            .h(px(LEADERBOARD_HEADER_HEIGHT_PX))
+            .h(ui(LEADERBOARD_HEADER_HEIGHT_PX))
             .flex_none()
             .px_3()
             .flex()
@@ -776,7 +817,10 @@ impl LeaderboardPanel {
                     .child(tabs)
                     .child(div().flex_1().min_w(px(0.0)))
                     .child(status_node)
-                    .child(mode_button),
+                    .child(attach_tooltip(
+                        mode_button,
+                        format!("{mode_action}. {mode_hint}"),
+                    )),
             )
             .child(attach_tooltip(
                 refresh_button,
@@ -836,7 +880,7 @@ impl LeaderboardPanel {
                 .aria_description(text(language, LeaderboardTextKey::TabsAria))
                 .flex()
                 .items_center()
-                .h(px(24.0))
+                .h(ui(24.0))
                 .px_2()
                 .rounded_sm()
                 .border_1()
@@ -847,7 +891,7 @@ impl LeaderboardPanel {
                 })
                 .bg(if active { theme.selection } else { theme.panel })
                 .cursor_pointer()
-                .text_size(px(TEXT_BODY_PX))
+                .text_size(ui(TEXT_BODY_PX))
                 .text_color(if active { theme.cyan } else { theme.text })
                 .child(format!("{} {label}", if active { "●" } else { "○" }))
                 .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -891,9 +935,9 @@ impl LeaderboardPanel {
             .flex()
             .items_center()
             .flex_1()
-            .min_w(px(160.0))
-            .max_w(px(320.0))
-            .h(px(24.0))
+            .min_w(ui(110.0))
+            .max_w(ui(320.0))
+            .h(ui(24.0))
             .px_2()
             .rounded_sm()
             .border_1()
@@ -907,7 +951,7 @@ impl LeaderboardPanel {
             .cursor_pointer()
             .overflow_hidden()
             .whitespace_nowrap()
-            .child(display)
+            .child(div().flex_1().min_w(px(0.0)).truncate().child(display))
             .on_click(cx.listener(|this, _event, _window, cx| {
                 this.model.set_focus_area(LeaderboardFocusArea::Search);
                 cx.notify();
@@ -996,7 +1040,7 @@ impl LeaderboardPanel {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(24.0))
+            .h(ui(24.0))
             .px_1()
             .rounded_sm()
             .border_1()
@@ -1018,7 +1062,7 @@ impl LeaderboardPanel {
                     .aria_selected(active)
                     .flex()
                     .items_center()
-                    .h(px(20.0))
+                    .h(ui(24.0))
                     .px_1()
                     .rounded_sm()
                     .border_1()
@@ -1032,7 +1076,7 @@ impl LeaderboardPanel {
                     } else {
                         theme.panel_alt
                     })
-                    .text_size(px(TEXT_BODY_PX))
+                    .text_size(ui(TEXT_BODY_PX))
                     .text_color(if active { theme.teal } else { theme.text })
                     .cursor_pointer()
                     .child(format!("{} {label}", if active { "●" } else { "○" }))
@@ -1052,7 +1096,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .w(px(300.0));
+            .w(ui(300.0));
 
         for (index, control) in FilterControl::ALL.iter().copied().enumerate() {
             if control == FilterControl::Life || control == FilterControl::Reset {
@@ -1070,7 +1114,7 @@ impl LeaderboardPanel {
                 .aria_description(hint)
                 .flex()
                 .items_center()
-                .h(px(24.0))
+                .h(ui(24.0))
                 .px_2()
                 .rounded_sm()
                 .border_1()
@@ -1080,7 +1124,7 @@ impl LeaderboardPanel {
                     theme.line.opacity(0.0)
                 })
                 .bg(theme.panel_alt)
-                .text_size(px(TEXT_BODY_PX))
+                .text_size(ui(TEXT_BODY_PX))
                 .text_color(if focused { theme.cyan } else { theme.text })
                 .cursor_pointer()
                 .child(text)
@@ -1109,7 +1153,7 @@ impl LeaderboardPanel {
                 div()
                     .id("leaderboard-filter-hint")
                     .debug_selector(|| "leaderboard-filter-hint".to_string())
-                    .text_size(px(TEXT_META_PX))
+                    .text_size(ui(TEXT_META_PX))
                     .text_color(theme.muted)
                     .child(hint_text),
             );
@@ -1155,7 +1199,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .w(px(220.0));
+            .w(ui(250.0));
         for (index, column) in LeaderboardColumn::ALL.iter().copied().enumerate() {
             let active = sort.metric == column.metric();
             let label = column.label(language);
@@ -1189,7 +1233,7 @@ impl LeaderboardPanel {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .h(px(24.0))
+                .h(ui(24.0))
                 .px_2()
                 .rounded_sm()
                 .border_1()
@@ -1199,7 +1243,7 @@ impl LeaderboardPanel {
                     theme.line.opacity(0.0)
                 })
                 .bg(if active { theme.selection } else { theme.panel })
-                .text_size(px(TEXT_BODY_PX))
+                .text_size(ui(TEXT_BODY_PX))
                 .text_color(if active { theme.cyan } else { theme.text })
                 .cursor_pointer()
                 .child(format!("{} {label}", if active { "●" } else { "○" }))
@@ -1262,6 +1306,7 @@ impl LeaderboardPanel {
         &mut self,
         language: LeaderboardLanguage,
         theme: &LeaderboardTheme,
+        layout: TableLayout,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rows: Vec<LeaderboardRow> = self.model.podium_rows().into_iter().cloned().collect();
@@ -1278,13 +1323,17 @@ impl LeaderboardPanel {
             .role(gpui::Role::Group)
             .aria_label(text(language, LeaderboardTextKey::PodiumAria))
             .w_full()
-            .h(px(LEADERBOARD_PODIUM_STRIP_HEIGHT_PX))
+            .h(ui(if layout.compact {
+                46.0
+            } else {
+                LEADERBOARD_PODIUM_STRIP_HEIGHT_PX
+            }))
             .flex_none()
             .px_2()
             .flex()
             .flex_row()
             .items_center()
-            .gap_2();
+            .gap_1();
 
         for (index, row) in rows.iter().enumerate() {
             let aria = candidate_aria_label(language, group, &row.score);
@@ -1308,6 +1357,18 @@ impl LeaderboardPanel {
             } else {
                 format!("{active_label}: {active_value} · {offspring_label}: {offspring_value}")
             };
+            let short_label = if sort.metric == RankingMetric::Longevity {
+                text(language, LeaderboardTextKey::PodiumLifespan)
+            } else {
+                active_label
+            };
+            let short_metrics = if sort.metric == RankingMetric::Offspring {
+                metrics_summary.clone()
+            } else {
+                let offspring = text(language, LeaderboardTextKey::PodiumOffspring);
+                format!("{short_label} {active_value} · {offspring} {offspring_value}")
+            };
+            let tooltip = format!("{label} · {metrics_summary}");
             let rank_glyph = match index {
                 0 => "★",
                 1 => "◆",
@@ -1331,11 +1392,11 @@ impl LeaderboardPanel {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .flex_1()
                 .min_w(px(0.0))
-                .h(px(44.0))
-                .px_2()
+                .h(ui(42.0))
+                .px_1()
                 .rounded_sm()
                 .border_1()
                 .border_color(if selected {
@@ -1356,7 +1417,7 @@ impl LeaderboardPanel {
                         .items_center()
                         .gap_1()
                         .flex_none()
-                        .text_size(px(TEXT_BODY_PX))
+                        .text_size(ui(TEXT_BODY_PX))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.cyan)
                         .child(format!("{rank_glyph} #{}", row.score.rank)),
@@ -1371,22 +1432,24 @@ impl LeaderboardPanel {
                         .gap(px(1.0))
                         .child(
                             div()
-                                .text_size(px(TEXT_BODY_PX))
+                                .text_size(ui(TEXT_BODY_PX))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text)
                                 .truncate()
                                 .child(label),
                         )
                         .child(
-                            TruncatedText::new("podium-metrics", metrics_summary)
-                                .text_size(px(TEXT_META_PX))
+                            TruncatedText::new(format!("podium-metrics-{index}"), short_metrics)
+                                .tooltip_text(tooltip.clone())
+                                .text_size(ui(TEXT_META_PX))
+                                .line_height(ui(14.0))
                                 .text_color(secondary_text_color(theme, selected)),
                         ),
                 )
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.open_detail_for_visible(index, cx);
                 }));
-            strip = strip.child(card);
+            strip = strip.child(attach_tooltip(card, tooltip));
         }
         Some(strip.into_any_element())
     }
@@ -1396,23 +1459,24 @@ impl LeaderboardPanel {
         language: LeaderboardLanguage,
         theme: &LeaderboardTheme,
         focused_headers: bool,
+        layout: TableLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut header = div()
             .id("leaderboard-table-header")
             .debug_selector(|| "leaderboard-table-header".to_string())
             .w_full()
-            .h(px(TABLE_HEADER_HEIGHT_PX))
+            .h(ui(TABLE_HEADER_HEIGHT_PX))
             .flex_none()
-            .px_2()
+            .px(ui(6.0))
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
+            .gap(ui(2.0))
             .border_b_1()
             .border_color(theme.line)
             .bg(theme.panel_alt)
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .text_color(theme.muted)
             .child(
                 div()
@@ -1422,7 +1486,7 @@ impl LeaderboardPanel {
                     .role(gpui::Role::ColumnHeader)
                     .aria_label(text(language, LeaderboardTextKey::ColumnCandidate))
                     .flex_1()
-                    .min_w(px(CANDIDATE_COLUMN_MIN_WIDTH_PX))
+                    .min_w(layout.candidate_width())
                     .whitespace_nowrap()
                     .child(text(language, LeaderboardTextKey::ColumnCandidate)),
             )
@@ -1433,7 +1497,7 @@ impl LeaderboardPanel {
                     .accessibility_id("leaderboard-header-status")
                     .role(gpui::Role::ColumnHeader)
                     .aria_label(text(language, LeaderboardTextKey::ColumnStatus))
-                    .w(px(STATUS_COLUMN_WIDTH_PX))
+                    .w(layout.status_width())
                     .flex_none()
                     .whitespace_nowrap()
                     .child(text(language, LeaderboardTextKey::ColumnStatus)),
@@ -1454,19 +1518,11 @@ impl LeaderboardPanel {
             } else {
                 ""
             };
-            let label = format!(
-                "{}{}",
-                column.label(language),
-                if active {
-                    if self.model.sort().descending {
-                        " ▼"
-                    } else {
-                        " ▲"
-                    }
-                } else {
-                    ""
-                }
-            );
+            let label = if layout.compact && column == LeaderboardColumn::Lifespan {
+                text(language, LeaderboardTextKey::LifespanShort)
+            } else {
+                column.label(language)
+            };
             let aria = if active {
                 format!(
                     "{}: {} ({direction})",
@@ -1490,14 +1546,14 @@ impl LeaderboardPanel {
                     .aria_label(SharedString::from(aria))
                     .aria_description(text(language, LeaderboardTextKey::SortHint))
                     .aria_selected(active)
-                    .w(px(metric_column_width(column)))
+                    .w(layout.metric_width(column))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_end()
                     .text_right()
-                    .px_1()
-                    .py_1()
+                    .px(ui(2.0))
+                    .h(ui(24.0))
                     .rounded_sm()
                     .border_1()
                     .border_color(if focused {
@@ -1510,7 +1566,20 @@ impl LeaderboardPanel {
                     .text_color(if active { theme.cyan } else { theme.text })
                     .cursor_pointer()
                     .whitespace_nowrap()
-                    .child(label)
+                    .child(
+                        TruncatedText::new(format!("leaderboard-header-label-{index}"), label)
+                            .tooltip_text(column.label(language))
+                            .text_size(ui(TEXT_META_PX))
+                            .line_height(ui(15.0))
+                            .text_color(if active { theme.cyan } else { theme.text }),
+                    )
+                    .when(active, |header| {
+                        header.child(div().flex_none().child(if self.model.sort().descending {
+                            " ▼"
+                        } else {
+                            " ▲"
+                        }))
+                    })
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.sort_by_column(column, cx);
                     })),
@@ -1524,7 +1593,7 @@ impl LeaderboardPanel {
                     .accessibility_id("leaderboard-header-compare")
                     .role(gpui::Role::ColumnHeader)
                     .aria_label(text(language, LeaderboardTextKey::ColumnCompare))
-                    .w(px(COMPARE_COLUMN_WIDTH_PX))
+                    .w(ui(COMPARE_COLUMN_WIDTH_PX))
                     .flex_none()
                     .flex()
                     .justify_center()
@@ -1541,6 +1610,7 @@ impl LeaderboardPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let RowRenderArgs {
+            layout,
             group,
             language,
             theme,
@@ -1626,15 +1696,16 @@ impl LeaderboardPanel {
             .aria_selected(selected)
             .aria_row_index(visible_index)
             .w_full()
-            .h(px(TABLE_ROW_HEIGHT_PX))
-            .px_2()
+            .h(ui(LEADERBOARD_ROW_HEIGHT_PX))
+            .line_height(ui(14.0))
+            .px(ui(6.0))
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
+            .gap(ui(2.0))
             .bg(row_bg)
             .when(!selected, |row| row.hover(move |style| style.bg(hover_bg)))
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.text)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -1643,19 +1714,23 @@ impl LeaderboardPanel {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(CANDIDATE_COLUMN_MIN_WIDTH_PX))
+                    .min_w(layout.candidate_width())
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
                     .child(
-                        div()
-                            .w(px(34.0))
-                            .flex_none()
-                            .font_family(mono_family)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.cyan)
-                            .child(format!("#{}", row.score.rank)),
+                        TruncatedText::new(
+                            format!("leaderboard-rank-{visible_index}"),
+                            format!("#{}", row.score.rank),
+                        )
+                        .w(ui(40.0))
+                        .flex_none()
+                        .text_size(ui(TEXT_BODY_PX))
+                        .line_height(ui(16.0))
+                        .font_family(mono_family)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.cyan),
                     )
                     .child(preview)
                     .child(
@@ -1665,45 +1740,51 @@ impl LeaderboardPanel {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(label),
+                                TruncatedText::new(
+                                    format!("leaderboard-candidate-{visible_index}"),
+                                    label,
+                                )
+                                .text_size(ui(TEXT_BODY_PX))
+                                .line_height(ui(14.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text),
                             )
                             .child(
-                                div()
-                                    .text_size(px(TEXT_META_PX))
-                                    .text_color(secondary_color)
-                                    .font_family(mono_family)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(format!(
+                                TruncatedText::new(
+                                    format!("leaderboard-genome-{visible_index}"),
+                                    format!(
                                         "{} · L#{}",
                                         crate::presentation::genome_short_id(
                                             &row.score.sample.genome
                                         ),
                                         row.score.sample.lineage_id
-                                    )),
+                                    ),
+                                )
+                                .text_size(ui(TEXT_META_PX))
+                                .line_height(ui(14.0))
+                                .text_color(secondary_color)
+                                .font_family(mono_family),
                             ),
                     ),
             )
             .child(
-                div()
-                    .w(px(STATUS_COLUMN_WIDTH_PX))
-                    .flex_none()
-                    .text_color(if selected {
-                        theme.text
-                    } else if life.state == CandidateLifeState::Dead {
-                        theme.amber
-                    } else if life.state == CandidateLifeState::Alive {
-                        theme.teal
-                    } else {
-                        theme.magenta
-                    })
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(format!("{life_glyph} {life_label_text}")),
+                TruncatedText::new(
+                    format!("leaderboard-life-state-{visible_index}"),
+                    format!("{life_glyph} {life_label_text}"),
+                )
+                .w(layout.status_width())
+                .text_size(ui(TEXT_BODY_PX))
+                .line_height(ui(16.0))
+                .flex_none()
+                .text_color(if selected {
+                    theme.text
+                } else if life.state == CandidateLifeState::Dead {
+                    theme.amber
+                } else if life.state == CandidateLifeState::Alive {
+                    theme.teal
+                } else {
+                    theme.magenta
+                }),
             );
 
         for (index, column) in VISIBLE_METRIC_COLUMNS.into_iter().enumerate() {
@@ -1712,7 +1793,9 @@ impl LeaderboardPanel {
                     format!("leaderboard-metric-{visible_index}-{index}"),
                     column_value_text(language, row, column),
                 )
-                .w(px(metric_column_width(column)))
+                .w(layout.metric_width(column))
+                .text_size(ui(TEXT_BODY_PX))
+                .line_height(ui(16.0))
                 .flex_none()
                 .text_right()
                 .font_family(mono_family)
@@ -1749,7 +1832,8 @@ impl LeaderboardPanel {
             } else {
                 Toggled::False
             })
-            .w(px(COMPARE_COLUMN_WIDTH_PX))
+            .w(ui(COMPARE_COLUMN_WIDTH_PX))
+            .h(ui(24.0))
             .flex_none()
             .flex()
             .items_center()
@@ -1786,11 +1870,12 @@ impl LeaderboardPanel {
         theme: &LeaderboardTheme,
         focused_table: bool,
         focused_headers: bool,
+        layout: TableLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible_len = self.model.visible_len();
         let table_len = self.model.table_len();
-        let header = self.render_table_header(language, theme, focused_headers, cx);
+        let header = self.render_table_header(language, theme, focused_headers, layout, cx);
         let table_aria = format!(
             "{} — {} {} {}",
             text(language, LeaderboardTextKey::TableAria),
@@ -1871,6 +1956,7 @@ impl LeaderboardPanel {
                         let compared = this.model.is_compared(&key);
                         let element = Self::render_row(
                             RowRenderArgs {
+                                layout,
                                 group,
                                 language,
                                 theme: &theme,
@@ -1907,25 +1993,29 @@ impl LeaderboardPanel {
             .w_full()
             .flex_none()
             .px_3()
-            .py_1()
+            .py(ui(2.0))
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
             .gap_2()
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .text_color(theme.muted)
-            .child(format!(
-                "{} {loaded} {} {total} {} {} {}",
-                text(language, LeaderboardTextKey::LoadedLabel),
-                text(language, LeaderboardTextKey::OfLabel),
-                text(language, LeaderboardTextKey::RowsLabel),
-                pages,
-                text(language, LeaderboardTextKey::PagesLabel),
-            ));
+            .child({
+                let summary = format!(
+                    "{} {loaded} {} {total} · {}: {pages}",
+                    text(language, LeaderboardTextKey::LoadedLabel),
+                    text(language, LeaderboardTextKey::OfLabel),
+                    text(language, LeaderboardTextKey::PagesLabel),
+                );
+                div()
+                    .id("leaderboard-page-count")
+                    .flex_none()
+                    .role(gpui::Role::Label)
+                    .aria_label(summary.clone())
+                    .child(summary)
+            });
 
-        if let Some(cursor) = self.model.next_cursor() {
-            let _ = cursor;
+        if self.model.next_cursor().is_some() {
             let enabled = self.model.can_load_more();
             let label = if self.model.is_loading_more() {
                 text(language, LeaderboardTextKey::LoadingMore)
@@ -1938,8 +2028,11 @@ impl LeaderboardPanel {
                 .accessibility_id("leaderboard-load-more")
                 .role(gpui::Role::Button)
                 .aria_label(label)
+                .flex_none()
+                .flex()
+                .items_center()
                 .px_2()
-                .py_1()
+                .h(ui(24.0))
                 .rounded_sm()
                 .bg(theme.panel_alt)
                 .text_color(if enabled { theme.cyan } else { theme.muted })
@@ -1955,67 +2048,72 @@ impl LeaderboardPanel {
                 .child(label);
             footer = footer.child(button);
         } else if self.model.status() == LeaderboardStatus::Ready && loaded >= total as usize {
-            footer = footer.child(text(language, LeaderboardTextKey::NoMorePages));
+            footer = footer.child(
+                div()
+                    .flex_none()
+                    .child(text(language, LeaderboardTextKey::NoMorePages)),
+            );
         }
 
-        if self.model.evicted() > 0 {
-            footer = footer.child(
+        let note = |id: &'static str, message: String, explanation: Option<&str>, tone| {
+            let full = explanation
+                .map(|extra| format!("{message} — {extra}"))
+                .unwrap_or_else(|| message.clone());
+            attach_tooltip(
                 div()
-                    .id("leaderboard-evicted-note")
-                    .accessibility_id("leaderboard-evicted-note")
+                    .id(id)
+                    .accessibility_id(id)
                     .role(gpui::Role::Status)
-                    .aria_label(SharedString::from(format!(
-                        "{}{} — {}",
-                        text(language, LeaderboardTextKey::EvictedPrefix),
-                        self.model.evicted(),
-                        text(language, LeaderboardTextKey::EvictedNotice)
-                    )))
-                    .text_color(theme.amber)
-                    .child(format!(
-                        "⚠ {}{} — {}",
-                        text(language, LeaderboardTextKey::EvictedPrefix),
-                        self.model.evicted(),
-                        text(language, LeaderboardTextKey::EvictedNotice)
-                    )),
-            );
+                    .aria_label(full.clone())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_color(tone)
+                    .child(message),
+                full,
+            )
+        };
+        if self.model.evicted() > 0 {
+            footer = footer.child(note(
+                "leaderboard-evicted-note",
+                format!(
+                    "⚠ {}{}",
+                    text(language, LeaderboardTextKey::EvictedPrefix),
+                    self.model.evicted(),
+                ),
+                Some(text(language, LeaderboardTextKey::EvictedNotice)),
+                theme.amber,
+            ));
         }
         if self.model.stale_responses() > 0 {
-            footer = footer.child(
-                div()
-                    .id("leaderboard-stale-note")
-                    .accessibility_id("leaderboard-stale-note")
-                    .role(gpui::Role::Status)
-                    .aria_label(SharedString::from(format!(
-                        "{}{}",
-                        text(language, LeaderboardTextKey::StaleIgnoredPrefix),
-                        self.model.stale_responses()
-                    )))
-                    .text_color(theme.muted)
-                    .child(format!(
-                        "↺ {}{}",
-                        text(language, LeaderboardTextKey::StaleIgnoredPrefix),
-                        self.model.stale_responses()
-                    )),
-            );
+            footer = footer.child(note(
+                "leaderboard-stale-note",
+                format!(
+                    "↺ {}{}",
+                    text(language, LeaderboardTextKey::StaleIgnoredPrefix),
+                    self.model.stale_responses()
+                ),
+                None,
+                theme.muted,
+            ));
         }
         if !self.model.filters().search.is_empty() {
-            footer = footer.child(
-                div()
-                    .id("leaderboard-search-hint")
-                    .accessibility_id("leaderboard-search-hint")
-                    .role(gpui::Role::Status)
-                    .aria_label(text(language, LeaderboardTextKey::SearchHint))
-                    .text_color(theme.muted)
-                    .child(text(language, LeaderboardTextKey::SearchHint)),
-            );
+            footer = footer.child(note(
+                "leaderboard-search-hint",
+                text(language, LeaderboardTextKey::SearchHint).to_owned(),
+                None,
+                theme.muted,
+            ));
         }
         footer.child(
-            div()
-                .flex_1()
-                .min_w(px(160.0))
-                .text_size(px(TEXT_META_PX))
-                .text_color(theme.muted)
-                .child(text(language, LeaderboardTextKey::KeyHint)),
+            TruncatedText::new(
+                "leaderboard-key-hint",
+                text(language, LeaderboardTextKey::KeyHint),
+            )
+            .flex_1()
+            .text_size(ui(TEXT_META_PX))
+            .line_height(ui(16.0))
+            .text_color(theme.muted),
         )
     }
 
@@ -2087,7 +2185,7 @@ impl LeaderboardPanel {
             )))
             .aria_description(SharedString::from(detail_description))
             .flex_none()
-            .min_w(px(SIDE_PANE_WIDTH_PX - 24.0))
+            .min_w(ui(SIDE_PANE_WIDTH_PX - 24.0))
             .flex()
             .flex_col()
             .gap_2()
@@ -2108,7 +2206,7 @@ impl LeaderboardPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(TEXT_BODY_PX))
+                            .text_size(ui(TEXT_BODY_PX))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.cyan)
                             .child(text(language, LeaderboardTextKey::DetailTitle)),
@@ -2151,7 +2249,7 @@ impl LeaderboardPanel {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(TEXT_TITLE_PX))
+                                    .text_size(ui(TEXT_TITLE_PX))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text)
                                     .child(candidate_label(
@@ -2161,7 +2259,7 @@ impl LeaderboardPanel {
                             )
                             .child(
                                 div()
-                                    .text_size(px(TEXT_META_PX))
+                                    .text_size(ui(TEXT_META_PX))
                                     .text_color(theme.muted)
                                     .child(format!(
                                         "{}: {}",
@@ -2171,7 +2269,7 @@ impl LeaderboardPanel {
                             )
                             .child(
                                 div()
-                                    .text_size(px(TEXT_META_PX))
+                                    .text_size(ui(TEXT_META_PX))
                                     .text_color(theme.muted)
                                     .child(format!(
                                         "{} #{} · {} #{}",
@@ -2183,7 +2281,7 @@ impl LeaderboardPanel {
                             )
                             .child(
                                 div()
-                                    .text_size(px(TEXT_META_PX))
+                                    .text_size(ui(TEXT_META_PX))
                                     .text_color(theme.cyan)
                                     .child(format!(
                                         "{} #{} · {}: {}",
@@ -2202,7 +2300,7 @@ impl LeaderboardPanel {
             .flex_row()
             .flex_wrap()
             .gap_1()
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .child(
                 div()
                     .px_1()
@@ -2238,7 +2336,7 @@ impl LeaderboardPanel {
         if detail.life.any_censored {
             drawer = drawer.child(
                 div()
-                    .text_size(px(TEXT_META_PX))
+                    .text_size(ui(TEXT_META_PX))
                     .text_color(theme.amber)
                     .child(text(language, LeaderboardTextKey::CensoredCaveat)),
             );
@@ -2246,7 +2344,7 @@ impl LeaderboardPanel {
         if detail.life.any_partial {
             drawer = drawer.child(
                 div()
-                    .text_size(px(TEXT_META_PX))
+                    .text_size(ui(TEXT_META_PX))
                     .text_color(theme.amber)
                     .child(text(language, LeaderboardTextKey::PartialCaveat)),
             );
@@ -2276,7 +2374,7 @@ impl LeaderboardPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_size(px(TEXT_META_PX))
+                .text_size(ui(TEXT_META_PX))
                 .child(section_label(
                     language,
                     LeaderboardTextKey::SampleInfo,
@@ -2318,7 +2416,7 @@ impl LeaderboardPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_size(px(TEXT_META_PX))
+                .text_size(ui(TEXT_META_PX))
                 .child(section_label(
                     language,
                     LeaderboardTextKey::GroupSummary,
@@ -2437,7 +2535,7 @@ impl LeaderboardPanel {
         }
         drawer = drawer.child(actions);
 
-        // Full fitness metrics table with raw/fixed/value/units columns.
+        // Keep the stored integer and the decimal projection in separate columns.
         let mut metrics = div()
             .id("leaderboard-detail-metrics")
             .accessibility_id("leaderboard-detail-metrics")
@@ -2446,17 +2544,22 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::FitnessMetrics,
                 theme,
             ))
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(text(language, LeaderboardTextKey::FixedPointHint)),
+            )
             .child(table_header_row(
                 &[
                     text(language, LeaderboardTextKey::MetricLabel),
-                    text(language, LeaderboardTextKey::RawColumn),
                     text(language, LeaderboardTextKey::Q16Column),
+                    text(language, LeaderboardTextKey::RawColumn),
                     text(language, LeaderboardTextKey::ValueColumn),
                     text(language, LeaderboardTextKey::UnitsColumn),
                 ],
@@ -2464,12 +2567,9 @@ impl LeaderboardPanel {
                 theme,
             ));
         for (index, row) in detail.metrics.iter().enumerate() {
-            let raw = row
+            let stored = row
                 .raw
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "—".to_string());
-            let q16 = row
-                .q16
+                .or(row.q16)
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| "—".to_string());
             let tone = if row.available() {
@@ -2478,7 +2578,8 @@ impl LeaderboardPanel {
                 theme.muted
             };
             let value = row.value_text(language);
-            let tooltip = fixed_value_tooltip(&value, row.q16);
+            let unit = metric_unit_label(language, row.key, row.unit);
+            let tooltip = fixed_value_tooltip(row.key, &value, row.q16);
             metrics = metrics.child(
                 div()
                     .id(("leaderboard-detail-metric", index))
@@ -2486,14 +2587,25 @@ impl LeaderboardPanel {
                     .flex_row()
                     .gap(px(4.0))
                     .text_color(tone)
-                    .child(cell_box(row.label(language), METRIC_WIDTHS[0]))
-                    .child(number_box("metric-raw", raw, METRIC_WIDTHS[1], tone))
-                    .child(number_box("metric-fixed", q16, METRIC_WIDTHS[2], tone))
+                    .child(field_box(
+                        "metric-label",
+                        row.label(language),
+                        row.key,
+                        METRIC_WIDTHS[0],
+                        tone,
+                    ))
+                    .child(number_box(
+                        "metric-format",
+                        metric_format(row.key),
+                        METRIC_WIDTHS[1],
+                        tone,
+                    ))
+                    .child(number_box("metric-integer", stored, METRIC_WIDTHS[2], tone))
                     .child(
                         number_box("metric-value", value, METRIC_WIDTHS[3], tone)
                             .tooltip_text(tooltip),
                     )
-                    .child(cell_box(row.unit.label(language), METRIC_WIDTHS[4])),
+                    .child(number_box("metric-unit", unit, METRIC_WIDTHS[4], tone)),
             );
         }
         drawer = drawer.child(metrics);
@@ -2502,7 +2614,7 @@ impl LeaderboardPanel {
         let eff = &detail.efficiency;
         let eff_text = |value: Option<u64>| {
             value
-                .map(|raw| format!("Q16.16 {raw} = {}", crate::presentation::format_q16(raw)))
+                .map(|raw| format!("{} (Q16.16 · {raw})", crate::presentation::format_q16(raw)))
                 .unwrap_or_else(|| format!("◇ {}", text(language, LeaderboardTextKey::Unavailable)))
         };
         let mut efficiency = div()
@@ -2513,7 +2625,7 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::EfficiencyBreakdown,
@@ -2530,22 +2642,22 @@ impl LeaderboardPanel {
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::UsefulRaw),
-                eff.useful_raw.to_string(),
+                format!("{} {ENERGY_INCREMENT}", eff.useful_raw),
                 theme,
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::ExternalRaw),
-                eff.external_raw.to_string(),
+                format!("{} {ENERGY_INCREMENT}", eff.external_raw),
                 theme,
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::ChemicalRaw),
-                eff.chemical_raw.to_string(),
+                format!("{} {ENERGY_INCREMENT}", eff.chemical_raw),
                 theme,
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::ConsumedRaw),
-                eff.consumed_raw.to_string(),
+                format!("{} {ENERGY_INCREMENT}", eff.consumed_raw),
                 theme,
             ))
             .child(info_row(
@@ -2559,37 +2671,64 @@ impl LeaderboardPanel {
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::BuiltRaw),
-                eff.built_raw.to_string(),
+                format!("{} {MATTER_INCREMENT}", eff.built_raw),
                 theme,
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::ConvertedRaw),
-                eff.converted_raw.to_string(),
+                format!("{} {MATTER_INCREMENT}", eff.converted_raw),
                 theme,
             ))
             .child(info_row(
                 text(language, LeaderboardTextKey::SpentRaw),
-                eff.spent_raw.to_string(),
+                format!("{} {ENERGY_INCREMENT}", eff.spent_raw),
                 theme,
             ))
             .child(section_label(
                 language,
                 LeaderboardTextKey::SpentBreakdown,
                 theme,
+            ))
+            .child(table_header_row(
+                &[
+                    text(language, LeaderboardTextKey::SpendingCategory),
+                    text(language, LeaderboardTextKey::SpendingAmount),
+                    text(language, LeaderboardTextKey::Share),
+                ],
+                &COUNTER_WIDTHS,
+                theme,
             ));
-        for part in &eff.spent_parts {
+        for (index, part) in eff.spent_parts.iter().enumerate() {
+            let (label, _) = counter_labels(language, part.field);
             let share = part
                 .share_q16
                 .map(crate::presentation::format_q16_percent)
                 .unwrap_or_else(|| "—".to_string());
             efficiency = efficiency.child(
                 div()
+                    .id(("leaderboard-expense", index))
                     .flex()
                     .flex_row()
-                    .gap_1()
-                    .child(cell_box(part.field, 180.0))
-                    .child(cell_box(part.raw.to_string(), 160.0))
-                    .child(cell_box(share, 96.0)),
+                    .gap(px(4.0))
+                    .child(field_box(
+                        format!("expense-label-{index}"),
+                        label,
+                        part.field,
+                        COUNTER_WIDTHS[0],
+                        theme.text,
+                    ))
+                    .child(number_box(
+                        "expense-value",
+                        part.raw.to_string(),
+                        COUNTER_WIDTHS[1],
+                        theme.text,
+                    ))
+                    .child(number_box(
+                        "expense-share",
+                        share,
+                        COUNTER_WIDTHS[2],
+                        theme.text,
+                    )),
             );
         }
         drawer = drawer.child(efficiency);
@@ -2603,31 +2742,54 @@ impl LeaderboardPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .child(section_label(
                 language,
                 LeaderboardTextKey::CareerCounters,
                 theme,
             ))
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(text(language, LeaderboardTextKey::CounterUnitsHint)),
+            )
             .child(table_header_row(
                 &[
                     text(language, LeaderboardTextKey::Counter),
-                    text(language, LeaderboardTextKey::RawColumn),
+                    text(language, LeaderboardTextKey::ValueColumn),
                     text(language, LeaderboardTextKey::UnitsColumn),
                 ],
-                &[200.0, 160.0, 120.0],
+                &COUNTER_WIDTHS,
                 theme,
             ));
-        for row in &detail.counters {
+        for (index, row) in detail.counters.iter().enumerate() {
+            let (label, unit) = counter_labels(language, row.field);
             counters = counters.child(
                 div()
+                    .id(("leaderboard-career-counter", index))
                     .flex()
                     .flex_row()
-                    .gap_1()
+                    .gap(px(4.0))
                     .text_color(theme.text)
-                    .child(cell_box(row.field, 200.0))
-                    .child(cell_box(row.value.to_string(), 160.0))
-                    .child(cell_box(row.unit.label(language), 120.0)),
+                    .child(field_box(
+                        format!("counter-label-{index}"),
+                        label,
+                        row.field,
+                        COUNTER_WIDTHS[0],
+                        theme.text,
+                    ))
+                    .child(number_box(
+                        format!("counter-value-{index}"),
+                        row.value.to_string(),
+                        COUNTER_WIDTHS[1],
+                        theme.text,
+                    ))
+                    .child(number_box(
+                        format!("counter-unit-{index}"),
+                        unit,
+                        COUNTER_WIDTHS[2],
+                        theme.text,
+                    )),
             );
         }
         drawer = drawer.child(counters);
@@ -2651,14 +2813,14 @@ impl LeaderboardPanel {
             .role(gpui::Role::Region)
             .aria_label(text(language, LeaderboardTextKey::CompareAria))
             .flex_none()
-            .min_w(px(SIDE_PANE_WIDTH_PX - 24.0))
+            .min_w(ui(SIDE_PANE_WIDTH_PX - 24.0))
             .flex()
             .flex_col()
             .gap_2()
             .p_2()
             .rounded_sm()
             .bg(theme.panel)
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .child(
                 div()
                     .flex()
@@ -2667,7 +2829,7 @@ impl LeaderboardPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(TEXT_BODY_PX))
+                            .text_size(ui(TEXT_BODY_PX))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.magenta)
                             .child(text(language, LeaderboardTextKey::CompareTitle)),
@@ -2734,7 +2896,7 @@ impl LeaderboardPanel {
 
         let mut header = div().flex().flex_row().gap_1().items_start().child(
             div()
-                .w(px(112.0))
+                .w(ui(112.0))
                 .flex_none()
                 .child(text(language, LeaderboardTextKey::MetricLabel)),
         );
@@ -2763,12 +2925,14 @@ impl LeaderboardPanel {
                         .gap_1()
                         .child(preview)
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(candidate.display_name.clone()),
+                            TruncatedText::new(
+                                format!("compare-name-{}", candidate.display_name),
+                                candidate.display_name.clone(),
+                            )
+                            .text_size(ui(TEXT_META_PX))
+                            .line_height(ui(16.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text),
                         ),
                 );
             for caveat in &candidate.caveats {
@@ -2825,19 +2989,21 @@ impl LeaderboardPanel {
         for row in &compare.metrics {
             let mut metric_line = div().flex().flex_row().gap_1().items_start().child(
                 div()
-                    .w(px(112.0))
+                    .w(ui(112.0))
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .text_color(theme.text)
-                            .child(metric_label(language, row.key)),
-                    )
+                    .child(field_box(
+                        format!("compare-label-{}", row.key),
+                        metric_label(language, row.key),
+                        row.key,
+                        112.0,
+                        theme.text,
+                    ))
                     .child(
                         div()
                             .text_color(theme.muted)
-                            .child(row.unit.label(language)),
+                            .child(metric_unit_label(language, row.key, row.unit)),
                     )
                     .when(!row.comparable, |label| {
                         let caveat = row.caveat.unwrap_or(CompareCaveat::Incomparable);
@@ -2854,8 +3020,9 @@ impl LeaderboardPanel {
                         format!("compare-{}-{index}", row.key),
                         cell.display.clone(),
                     )
-                    .tooltip_text(fixed_value_tooltip(&cell.display, cell.q16))
-                    .text_size(px(TEXT_META_PX))
+                    .tooltip_text(fixed_value_tooltip(row.key, &cell.display, cell.q16))
+                    .text_size(ui(TEXT_META_PX))
+                    .line_height(ui(16.0))
                     .flex_1()
                     .text_color(if cell.available {
                         theme.text
@@ -3003,6 +3170,15 @@ impl LeaderboardPanel {
         let status = self.model.status();
         let focus_area = self.model.focus_area();
         let side_by_side = available_width >= TABLE_MIN_WIDTH_PX + SIDE_PANE_WIDTH_PX;
+        let with_side = self.model.detail_open() || !self.model.compare_keys().is_empty();
+        let table_width = if side_by_side && with_side {
+            available_width - SIDE_PANE_WIDTH_PX
+        } else {
+            available_width
+        };
+        let layout = TableLayout {
+            compact: table_width < TABLE_FULL_WIDTH_PX,
+        };
         let mut body = div()
             .flex()
             .when(!side_by_side, |body| body.flex_col())
@@ -3023,12 +3199,12 @@ impl LeaderboardPanel {
         let mut left = div()
             .w_full()
             .h_full()
-            .min_w(px(TABLE_MIN_WIDTH_PX))
+            .min_w(ui(TABLE_MIN_WIDTH_PX))
             .flex()
             .flex_col()
-            .gap_1()
+            .when(!layout.compact, |table| table.gap_1())
             .overflow_hidden();
-        if let Some(podium) = self.render_podium(language, theme, cx) {
+        if let Some(podium) = self.render_podium(language, theme, layout, cx) {
             left = left.child(podium);
         }
         left = left.child(self.render_table(
@@ -3036,6 +3212,7 @@ impl LeaderboardPanel {
             theme,
             focused && focus_area == LeaderboardFocusArea::Table,
             focused && focus_area == LeaderboardFocusArea::Headers,
+            layout,
             cx,
         ));
         left = left.child(self.render_footer(language, theme, cx));
@@ -3065,7 +3242,7 @@ impl LeaderboardPanel {
                 .id("leaderboard-right-column")
                 .debug_selector(|| "leaderboard-right-column".to_string())
                 .when(side_by_side, |pane| {
-                    pane.w(px(SIDE_PANE_WIDTH_PX)).flex_none().border_l_1()
+                    pane.w(ui(SIDE_PANE_WIDTH_PX)).flex_none().border_l_1()
                 })
                 .when(!side_by_side, |pane| pane.w_full().flex_1().border_t_1())
                 .min_h(px(0.0))
@@ -3115,7 +3292,9 @@ impl Render for LeaderboardPanel {
         let focused = self.focus_handle.contains_focused(window, cx);
         let focus_area = self.model.focus_area();
 
-        let available_width = leaderboard_overlay_size(window).width.as_f32() - OVERLAY_FRAME_PX;
+        let scale = window.rem_size().as_f32() / BASE_REM_PX;
+        let available_width =
+            (leaderboard_overlay_size(window).width.as_f32() - OVERLAY_FRAME_PX) / scale;
         let header = self.render_header(
             language,
             &theme,
@@ -3146,7 +3325,7 @@ impl Render for LeaderboardPanel {
             .flex_col()
             .overflow_hidden()
             .bg(theme.panel)
-            .text_size(px(TEXT_BODY_PX))
+            .text_size(ui(TEXT_BODY_PX))
             .text_color(theme.text)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -3174,6 +3353,7 @@ impl Render for LeaderboardPanel {
 // ----------------------------------------------------------------------
 
 struct RowRenderArgs<'a> {
+    layout: TableLayout,
     group: RankingGroup,
     language: LeaderboardLanguage,
     theme: &'a LeaderboardTheme,
@@ -3210,7 +3390,7 @@ impl Render for LeaderboardStatusTooltip {
             .py_1()
             .rounded_sm()
             .bg(self.theme.panel_alt)
-            .text_size(px(TEXT_META_PX))
+            .text_size(ui(TEXT_META_PX))
             .text_color(self.theme.text)
             .child(
                 div()
@@ -3221,7 +3401,7 @@ impl Render for LeaderboardStatusTooltip {
             .child(div().child(self.status.clone()))
             .child(
                 div()
-                    .text_size(px(TEXT_META_PX))
+                    .text_size(ui(TEXT_META_PX))
                     .text_color(self.theme.muted)
                     .child(self.snapshot.clone()),
             )
@@ -3266,16 +3446,6 @@ fn map_key_event(event: &KeyDownEvent) -> Option<LeaderboardKey> {
                 None
             }
         }
-    }
-}
-
-fn metric_column_width(column: LeaderboardColumn) -> f32 {
-    match column {
-        LeaderboardColumn::Lifespan => LIFESPAN_COLUMN_WIDTH_PX,
-        LeaderboardColumn::Efficiency => EFFICIENCY_COLUMN_WIDTH_PX,
-        LeaderboardColumn::Offspring => OFFSPRING_COLUMN_WIDTH_PX,
-        LeaderboardColumn::Actions => ACTIONS_COLUMN_WIDTH_PX,
-        _ => 76.0,
     }
 }
 
@@ -3439,17 +3609,21 @@ fn preview_any(
     let image = previews.image_for_optional(visual, size_px, preview_theme);
     let size = f32::from(size_px);
     div()
+        .debug_selector({
+            let selector = element_id.clone();
+            move || selector
+        })
         .id(SharedString::from(element_id))
         .accessibility_id(format!("leaderboard-preview-{accessibility_suffix}"))
         .role(gpui::Role::Image)
         .aria_label(SharedString::from(description.aria_label))
         .aria_description(SharedString::from(description.alt_text))
-        .w(px(size))
-        .h(px(size))
+        .w(ui(size))
+        .h(ui(size))
         .flex_none()
         .rounded_sm()
         .overflow_hidden()
-        .child(img(image).w(px(size)).h(px(size)))
+        .child(img(image).w(ui(size)).h(ui(size)))
         .into_any_element()
 }
 
@@ -3459,7 +3633,7 @@ fn section_label(
     theme: &LeaderboardTheme,
 ) -> Div {
     div()
-        .text_size(px(TEXT_META_PX))
+        .text_size(ui(TEXT_META_PX))
         .font_weight(FontWeight::BOLD)
         .text_color(theme.cyan)
         .child(text(language, key))
@@ -3470,17 +3644,17 @@ fn info_row(
     value: impl Into<SharedString>,
     theme: &LeaderboardTheme,
 ) -> Div {
+    let label = label.into();
     div()
         .flex()
         .flex_row()
         .gap_1()
-        .child(
-            div()
-                .w(px(150.0))
-                .flex_none()
-                .text_color(theme.muted)
-                .child(label.into()),
-        )
+        .child(number_box(
+            format!("leaderboard-detail-info-{label}"),
+            label,
+            150.0,
+            theme.muted,
+        ))
         .child(
             div()
                 .flex_1()
@@ -3504,20 +3678,54 @@ fn table_header_row(headers: &[&str], widths: &[f32], theme: &LeaderboardTheme) 
 }
 
 fn cell_box(value: impl Into<SharedString>, width: f32) -> Div {
-    div().w(px(width)).flex_none().child(value.into())
+    div().w(ui(width)).flex_none().child(value.into())
 }
 
-fn number_box(id: &'static str, value: String, width: f32, tone: Hsla) -> TruncatedText {
+fn number_box(
+    id: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    width: f32,
+    tone: Hsla,
+) -> TruncatedText {
     TruncatedText::new(id, value)
-        .w(px(width))
+        .w(ui(width))
         .flex_none()
-        .text_size(px(TEXT_META_PX))
+        .text_size(ui(TEXT_META_PX))
+        .line_height(ui(16.0))
         .text_color(tone)
 }
 
-fn fixed_value_tooltip(value: &str, fixed: Option<u64>) -> String {
+fn field_box(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    key: &str,
+    width: f32,
+    tone: Hsla,
+) -> TruncatedText {
+    number_box(id, label, width, tone).tooltip_text(format!("{label} · {key}"))
+}
+
+fn metric_format(key: &str) -> &'static str {
+    match key {
+        "energy_rate_q16" | "matter_rate_q16" => "Q48.16",
+        _ if key.ends_with("_q16") => "Q16.16",
+        _ => "u64",
+    }
+}
+
+fn fixed_value_tooltip(key: &str, value: &str, fixed: Option<u64>) -> String {
     match fixed {
-        Some(raw) => format!("{value} · ×65536: {raw}"),
+        Some(raw) => {
+            // The fractional numerator is at most 65535. Multiplication by
+            // 5^16 converts /2^16 to /10^16 without losing any low bits.
+            let whole = raw >> 16;
+            let fraction = (raw & 0xffff) * 5_u64.pow(16);
+            let bound = if raw == u64::MAX { "≥" } else { "" };
+            format!(
+                "{bound}{whole}.{fraction:016} · {} · {raw}/65536",
+                metric_format(key)
+            )
+        }
         None => value.to_owned(),
     }
 }
@@ -3588,6 +3796,19 @@ mod tests {
             (f * alpha + b * (1.0 - alpha)).round().clamp(0.0, 255.0) as u32
         };
         (mix(16) << 16) | (mix(8) << 8) | mix(0)
+    }
+
+    #[test]
+    fn fixed_tooltips_preserve_the_least_significant_bit_and_full_flow_range() {
+        assert_eq!(
+            fixed_value_tooltip("efficiency_q16", "0.0000", Some(1)),
+            "0.0000152587890625 · Q16.16 · 1/65536"
+        );
+        assert_eq!(
+            fixed_value_tooltip("matter_rate_q16", "≥281474976710655.9999", Some(u64::MAX)),
+            "≥281474976710655.9999847412109375 · Q48.16 · 18446744073709551615/65536"
+        );
+        assert_eq!(fixed_value_tooltip("lifespan_ticks", "55", None), "55");
     }
 
     #[test]

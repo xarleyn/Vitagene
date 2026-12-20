@@ -1660,6 +1660,201 @@ fn gpui_table_seven_columns_fit_883px_without_header_overflow() {
 }
 
 #[test]
+fn gpui_scale_keeps_visible_columns_controls_and_the_first_row_inside_the_panel() {
+    for language in LeaderboardLanguage::ALL {
+        let mut model = LeaderboardModel::with_language(language);
+        model.set_throttle(LeaderboardThrottle::disabled());
+        model.update_live_snapshot(snapshot(100), 0);
+        let request = model.take_request().unwrap();
+        let page = page_for_request(&request, 4962, 0, |rank| {
+            dead_row(
+                100,
+                rank,
+                100 + u64::from(rank),
+                (rank % 8) as u8,
+                1,
+                0,
+                100,
+                rich_counters(),
+            )
+        });
+        assert!(matches!(
+            model.accept_page(request.request_id, page),
+            LeaderboardResponseOutcome::Applied { .. }
+        ));
+        with_panel(model, |view, cx| {
+            for (width, height) in [(1024.0, 576.0), (1680.0, 1000.0)] {
+                for scale in [1.0, 1.25, 1.5] {
+                    // The desktop reserves 16px around each edge, then draws
+                    // 2px modal and 1px panel borders.
+                    let inner_w = (width - 38.0_f32).min(1480.0 * scale - 6.0);
+                    let inner_h = (height - 38.0_f32).min(920.0 * scale - 6.0);
+                    cx.simulate_resize(size(px(inner_w), px(inner_h)));
+                    cx.update(|window, app| {
+                        window.set_rem_size(px(16.0 * scale));
+                        window.bounds_changed(app);
+                    });
+                    let tree = draw_tree(&view, cx);
+                    let mode = find_by_id(&tree, "leaderboard-snapshot-mode").unwrap();
+                    let summary = find_by_id(&tree, "leaderboard-page-count").unwrap();
+                    let (auto, pages) = match language {
+                        LeaderboardLanguage::En => ("Auto-refresh on", "Pages: 1"),
+                        LeaderboardLanguage::Ru => ("Автообновление вкл.", "Страниц: 1"),
+                    };
+                    assert!(node_label(mode).contains(auto));
+                    assert!(node_label(summary).contains(pages));
+                    assert!(find_by_id(&tree, "leaderboard-load-more").is_some());
+                    for selectors in [
+                        &[
+                            "leaderboard-title",
+                            "leaderboard-tabs",
+                            "leaderboard-status",
+                            "leaderboard-snapshot-mode",
+                            "leaderboard-refresh",
+                            "leaderboard-close",
+                        ][..],
+                        &[
+                            "leaderboard-search",
+                            "leaderboard-life-filters",
+                            "leaderboard-filters-popover-trigger",
+                            "leaderboard-metrics-trigger",
+                        ],
+                        &[
+                            "leaderboard-podium-card-0",
+                            "leaderboard-podium-card-1",
+                            "leaderboard-podium-card-2",
+                        ],
+                        &[
+                            "leaderboard-header-candidate",
+                            "leaderboard-header-status",
+                            "leaderboard-header-0",
+                            "leaderboard-header-1",
+                            "leaderboard-header-2",
+                            "leaderboard-header-5",
+                            "leaderboard-header-compare",
+                        ],
+                    ] {
+                        let mut edge = px(0.0);
+                        for &selector in selectors {
+                            let bounds = cx.debug_bounds(selector).unwrap();
+                            assert!(
+                                bounds.origin.x >= edge - px(1.0),
+                                "{selector} overlaps {edge:?} at {width} {scale} {language:?}: {bounds:?}"
+                            );
+                            edge = bounds.origin.x + bounds.size.width;
+                            assert!(
+                                edge <= px(inner_w + 1.0),
+                                "{selector} exceeds {inner_w} at {width} {scale} {language:?}: {bounds:?}"
+                            );
+                        }
+                    }
+                    for (id, base) in [
+                        ("leaderboard-row-3", LEADERBOARD_ROW_HEIGHT_PX),
+                        ("leaderboard-row-preview-3", 24.0),
+                        ("leaderboard-podium-preview-0", 24.0),
+                        ("leaderboard-compare-toggle-3", 24.0),
+                    ] {
+                        let bounds = cx.debug_bounds(id).unwrap();
+                        assert_eq!(bounds.size.height, px(base * scale), "{id} {width} {scale}");
+                    }
+                    if scale == 1.5 && width == 1024.0 {
+                        let card = cx.debug_bounds("leaderboard-podium-card-0").unwrap();
+                        cx.simulate_mouse_move(card.center(), None, Modifiers::none());
+                        let _ = draw_tree(&view, cx);
+                        cx.dispatcher.advance_clock(Duration::from_millis(700));
+                        cx.run_until_parked();
+                        let hover = draw_tree(&view, cx);
+                        let (life, offspring) = match language {
+                            LeaderboardLanguage::En => ("Lifespan", "Offspring"),
+                            LeaderboardLanguage::Ru => ("Продолжительность жизни", "Потомство"),
+                        };
+                        assert!(nodes_with_role(&hover, "Tooltip").iter().any(|node| {
+                            let full = node_label(node);
+                            full.contains(life) && full.contains(offspring) && full.contains("#101")
+                        }));
+                    }
+                    click_selector(cx, "leaderboard-podium-card-0");
+                    let _ = draw_tree(&view, cx);
+                    let table = cx.debug_bounds("leaderboard-table").unwrap();
+                    let compare = cx.debug_bounds("leaderboard-compare-toggle-3").unwrap();
+                    assert!(
+                        compare.origin.y + compare.size.height
+                            <= table.origin.y + table.size.height,
+                        "compare {compare:?} clipped by {table:?} at {width} {scale} {language:?}"
+                    );
+                    click_selector(cx, "leaderboard-detail-close");
+                    let _ = draw_tree(&view, cx);
+                    click_selector(cx, "leaderboard-snapshot-mode");
+                    let frozen = draw_tree(&view, cx);
+                    assert!(
+                        !node_label(find_by_id(&frozen, "leaderboard-snapshot-mode").unwrap())
+                            .contains(auto)
+                    );
+                    click_selector(cx, "leaderboard-snapshot-mode");
+                    let _ = draw_tree(&view, cx);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn gpui_detail_localizes_every_counter_and_expense_without_changing_values() {
+    use vitagene_ui_leaderboard::localization::counter_labels;
+    let model = model_with_page(LeaderboardLanguage::En, podium_table_page);
+    with_panel(model, |view, cx| {
+        cx.simulate_resize(size(px(986.0), px(538.0)));
+        let (counters, expenses) = cx.update(|window, app| {
+            window.set_rem_size(px(24.0));
+            window.bounds_changed(app);
+            view.update(app, |panel, cx| {
+                assert!(panel.open_detail_for_visible(0, cx));
+                let score = &panel.model().selected_row().unwrap().score;
+                (
+                    score.totals.clone(),
+                    efficiency_breakdown(score).spent_parts,
+                )
+            })
+        });
+        for language in LeaderboardLanguage::ALL {
+            cx.update(|_, app| view.update(app, |panel, cx| panel.set_language(language, cx)));
+            let tree = draw_tree(&view, cx);
+            for (index, (key, value)) in counters.fields().enumerate() {
+                let (name, unit) = counter_labels(language, key);
+                let label = |kind: &str| {
+                    let id = format!("counter-{kind}-{index}");
+                    node_label(find_by_id(&tree, &id).unwrap_or_else(|| panic!("missing {id}")))
+                };
+                assert_eq!(label("label"), name);
+                assert_eq!(label("value"), value.to_string());
+                assert_eq!(label("unit"), unit);
+                assert!(
+                    !nodes(&tree).values().any(|node| node_label(node) == key),
+                    "visible field name {key} in {language:?}"
+                );
+            }
+            for (index, expense) in expenses.iter().enumerate() {
+                let id = format!("expense-label-{index}");
+                assert_eq!(
+                    node_label(find_by_id(&tree, &id).unwrap()),
+                    counter_labels(language, expense.field).0
+                );
+            }
+            for format in ["u64", "Q16.16", "Q48.16"] {
+                assert!(nodes(&tree).values().any(|node| node_label(node) == format));
+                assert!(
+                    !nodes(&tree).values().any(|node| {
+                        let label = node_label(node);
+                        label.ends_with(&format!(" ({format})"))
+                    }),
+                    "the detail table has a separate format column"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn gpui_detail_and_compare_keep_table_actions_and_header_reachable() {
     let model = model_with_page(LeaderboardLanguage::En, |snapshot| {
         let mut page = podium_table_page(snapshot);
