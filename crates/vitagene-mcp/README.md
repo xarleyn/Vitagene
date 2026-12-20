@@ -43,14 +43,14 @@ SimHost (in-process worker thread, мир Paused)
 vitagene-scheduler::Simulation (детерминированный headless-мир)
 ```
 
-- **Топология A (Local Headless):** процесс `vitagene-mcp` сам создаёт
-  детерминированный мир на старте (`SimConfig::default`, seed 42; опционально
-  `--seed` и оффлайн `--ticks`), поднимает `SimHost` и живёт, пока открыт
-  `stdin`; на EOF завершается.
-- Мир стартует в состоянии `Paused` и **никогда не продвигается через MCP**:
-  tools `Play`/`Pause`/`Step`/`SetSpeed`/`CancelStep`/`Save`/`Restore`/`Fork`/
+- **Топология A (Local Headless)**. Процесс `vitagene-mcp` создаёт
+  детерминированный мир по параметрам запуска и поднимает `SimHost`.
+  Без параметров используется встроенный G0 с начальным числом 42.
+  Закрытие `stdin` завершает процесс.
+- В режиме чтения мир остаётся в состоянии `Paused`. Через MCP недоступны
+  команды `Play`/`Pause`/`Step`/`SetSpeed`/`CancelStep`/`Save`/`Restore`/`Fork`/
   `SubscribeFrames`/`RequestKeyframe`/`SubscribeTrace`/`UnsubscribeTrace`/
-  `SetBreakpoint`/`RemoveBreakpoint` не экспонируются.
+  `SetBreakpoint`/`RemoveBreakpoint`.
 - Каждый запрос инструмента сначала читает `GetCapabilities`, извлекает
   привязку к снапшоту (`world_epoch`, `branch_id`, `tick` из
   `accepted_at_tick`, `revision`) и передаёт её в `SnapshotRefV1` запросов v1 и
@@ -66,25 +66,29 @@ vitagene-scheduler::Simulation (детерминированный headless-ми
 - `rmcp = "=3.16.0"` (`default-features = false`, features `server`,
   `transport-io`) — официальный Rust SDK MCP; feature `chrono` отключён.
 - `tokio = "=1.54.2"` (`macros`, `rt`, `io-std`, `io-util`).
-- `serde_json` (workspace); внутренние крейты: `vitagene-protocol`,
-  `vitagene-scheduler`, `vitagene-genome`, `vitagene-genevm`,
-  `vitagene-genome-lab`, `vitagene-persistence` (opt-in sidecar v2
-  policy/quota; path-зависимости нет в workspace? `vitagene-persistence` есть
-  в `[workspace.dependencies]`).
+- `serde_json`, `vitagene-core`, `vitagene-protocol`, `vitagene-scheduler`,
+  `vitagene-genome`, `vitagene-genevm`, `vitagene-genome-lab`,
+  `vitagene-persistence`.
 
 ## Сборка и запуск
 
 ```sh
 cargo build -p vitagene-mcp
 cargo run -p vitagene-mcp -- --seed 42 --ticks 0
+cargo run -p vitagene-mcp -- --genome genomes/reference/g10_stalker.asm
+cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --ticks 30
+cargo run -p vitagene-mcp -- --assets-dir . --scenario desktop_living.json
 ```
 
 Флаги CLI:
 
 | Флаг | Значение |
 | --- | --- |
-| `--seed <u64>` | seed детерминированного мира (по умолчанию `42`) |
-| `--ticks <u64>` | оффлайн-тики до старта сервера (по умолчанию `0`, максимум `100000`) |
+| `--scenario <path>` | Сценарий JSON, включая правила мира, состав и расположение основателей. Доступен в режиме чтения |
+| `--genome <path>` | Программа ASM для всех основателей в режиме чтения. При совместном запуске со сценарием заменяет весь состав и возвращает размещение по решётке |
+| `--assets-dir <dir>` | Существующий каталог ресурсов для режима чтения, включая `scenarios/` и `genomes/reference/` |
+| `--seed <u64>` | Начальное число генератора. Приоритет имеет значение CLI, затем `seed` из сценария, затем `42` |
+| `--ticks <u64>` | Число тиков до запуска сервера. По умолчанию `0`, максимум `100000`. Поле `ticks` в JSON игнорируется |
 | `--sidecar <path>` | opt-in путь к sidecar v2 SQLite-каталогу; включает проверку capability-грантов и квот до вызова gateway |
 | `--principal <actor>` | principal/actor для привязки сессии (обязателен с `--sidecar`; по умолчанию `anonymous`) |
 | `--session <u64>` | id сессии для policy/quota scope (по умолчанию `1`) |
@@ -97,10 +101,34 @@ cargo run -p vitagene-mcp -- --seed 42 --ticks 0
 | `--help`, `-h` | справка и пример подключения MCP-клиента |
 | `--version`, `-V` | версия |
 
-`--ticks` — часть конфигурации запуска (мир создаётся и продвигается до
-обслуживания MCP), а не MCP-инструмент. Sidecar-интеграция **opt-in**:
-без `--sidecar` адаптер работает только с in-memory ingress-лимитами и не
-открывает SQLite.
+Пути задаёт оператор при старте процесса. Загрузчик общий с `vitagene-headless`.
+Геномы из JSON сначала ищутся рядом со сценарием, затем среди ресурсов и
+встроенных программ. Без `--sidecar` сервер применяет ограничения в памяти
+и не открывает SQLite. В режиме чтения клиент не может менять сценарий,
+передавать локальные пути или продвигать время. Для лабораторного режима
+`--control` сохраняется прежний запуск с `reset_world`. Сочетание `--control`
+с любым из трёх параметров загрузки или пропуск значения параметра даёт код
+выхода `2`. Ошибка чтения, проверки сценария, сборки генома или превышение
+предела тиков даёт код `1`.
+
+В режиме чтения `get_capabilities` возвращает параметры запуска в
+`data.adapter.launch`, а `get_world_summary` — в `data.launch`. Они описывают
+мир **до** выполнения `--ticks`. Текущий тик берётся из `snapshot.tick`.
+
+- `scenario` содержит имя совпавшего встроенного сценария, `custom` для
+  своего варианта или `null` при запуске без сценария. `seed_source`
+  показывает источник начального числа (`explicit`, `scenario`, `default`).
+  `ruleset_version` и `genesis_binding_v1` позволяют сверить версию правил
+  и контрольную сумму начальных условий.
+- `founders` показывает источник (`source`) и размещение (`layout`).
+  У «Лагуны» 32 позиции в повторяемом списке (`roster_slots`), 64 клетки
+  (`cell_count`) и 15 разных программ (`unique_genomes`).
+- `founders.order` перечисляет индексы в `founders.genomes` в порядке
+  идентификаторов клеток. Для каждой программы указаны число носителей
+  (`count`), версия ISA и хеш (`genome`), а также имя по совпадению
+  собранного кода с эталоном или `custom`. Пути и произвольные имена из
+  файлов в эти сведения не попадают. Оба списка ограничены 256 записями.
+  При `truncated: true` итоговые числа всё равно относятся ко всем основателям.
 
 ### Подключение MCP-клиента (stdio)
 

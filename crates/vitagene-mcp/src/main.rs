@@ -5,17 +5,18 @@ use std::time::Duration;
 
 use rmcp::ServiceExt;
 use vitagene_mcp::governance::GovernanceConfig;
+use vitagene_mcp::launch::build_read_only_gateway;
 use vitagene_mcp::limits::{DEFAULT_PRE_RUN_TICKS, DEFAULT_SEED};
-use vitagene_mcp::{
-    Adapter, ControlOptions, VitageneMcpServer, WorldSpec, build_gateway_with_progress,
-    spawn_built_world,
-};
+use vitagene_mcp::{Adapter, ControlOptions, VitageneMcpServer, WorldSpec, spawn_built_world};
 use vitagene_persistence::catalog::Catalog;
 use vitagene_protocol::sim_v2::ActorId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cli {
-    seed: u64,
+    seed: Option<u64>,
+    scenario: Option<String>,
+    genome: Option<String>,
+    assets_dir: Option<String>,
     pre_run_ticks: u64,
     sidecar: Option<String>,
     principal: Option<String>,
@@ -33,7 +34,10 @@ struct Cli {
 impl Default for Cli {
     fn default() -> Self {
         Self {
-            seed: DEFAULT_SEED,
+            seed: None,
+            scenario: None,
+            genome: None,
+            assets_dir: None,
             pre_run_ticks: DEFAULT_PRE_RUN_TICKS,
             sidecar: None,
             principal: None,
@@ -53,11 +57,15 @@ impl Default for Cli {
 const USAGE: &str = "vitagene-mcp — local headless stdio MCP server over Simulation Gateway v1 + v2.1 (read-only by default; optional --control lab mode)
 USAGE:
     vitagene-mcp [--seed <u64>] [--ticks <u64>] [--sidecar <path> --principal <actor>]
+                 [--scenario <path>] [--genome <path>] [--assets-dir <dir>]
                  [--session <u64>] [--rate-limit <u32>] [--rate-window-ms <u64>]
                  [--max-in-flight <usize>] [--control [--auto-approve] [--data-dir <path>]]
                  [--help] [--version]
 OPTIONS:
-    --seed <u64>            Deterministic world seed (default: 42)
+    --scenario <path>       Read-only: load a scenario JSON before serving
+    --genome <path>         Read-only: use a founder ASM instead of the scenario roster
+    --assets-dir <dir>      Read-only: asset root for local scenarios and genomes
+    --seed <u64>            Override the scenario seed (fallback: 42)
     --ticks <u64>           Offline deterministic ticks simulated before serving (default: 0, max: 100000)
     --control               Enable control-mode tools: reset_world, step/play/pause/set_speed, get_state_hash,
                             assemble_genome, inject_genome, replace_genome_reset_vm, edit_environment,
@@ -120,7 +128,21 @@ where
                 let value = iter
                     .next()
                     .ok_or_else(|| "missing value for --seed".to_owned())?;
-                cli.seed = parse_u64(&value, "--seed")?;
+                cli.seed = Some(parse_u64(&value, "--seed")?);
+            }
+            "--scenario" | "--genome" | "--assets-dir" => {
+                let path = iter
+                    .next()
+                    .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+                    .ok_or_else(|| format!("missing value for {arg}"))?;
+                let slot = match arg.as_str() {
+                    "--scenario" => &mut cli.scenario,
+                    "--genome" => &mut cli.genome,
+                    _ => &mut cli.assets_dir,
+                };
+                if slot.replace(path).is_some() {
+                    return Err(format!("duplicate {arg}"));
+                }
             }
             "--ticks" => {
                 let value = iter
@@ -193,6 +215,11 @@ where
     if cli.data_dir.is_some() && !cli.control {
         return Err("--data-dir requires --control".to_owned());
     }
+    if cli.control && (cli.scenario.is_some() || cli.genome.is_some() || cli.assets_dir.is_some()) {
+        return Err(
+            "--scenario, --genome and --assets-dir are for read-only startup only".to_owned(),
+        );
+    }
     Ok(cli)
 }
 
@@ -229,7 +256,7 @@ async fn serve(cli: Cli) -> Result<(), String> {
             enabled: true,
             auto_approve: cli.auto_approve,
             data_dir: cli.data_dir.as_ref().map(std::path::PathBuf::from),
-            seed: cli.seed,
+            seed: cli.seed.unwrap_or(DEFAULT_SEED),
             pre_run_ticks: cli.pre_run_ticks,
         };
         let data_root = options.data_dir.clone().unwrap_or_else(|| {
@@ -242,11 +269,16 @@ async fn serve(cli: Cli) -> Result<(), String> {
             pre_run_ticks: Some(cli.pre_run_ticks),
             ..WorldSpec::default()
         };
-        let built = spawn_built_world(&spec, cli.seed, 0, initial_repo, true)?;
+        let built = spawn_built_world(&spec, options.seed, 0, initial_repo, true)?;
         Adapter::with_control_config(built.gateway, built.meta, governance, options)?
     } else {
-        let gateway =
-            build_gateway_with_progress(cli.seed, cli.pre_run_ticks, |completed, total| {
+        let gateway = build_read_only_gateway(
+            cli.seed,
+            cli.pre_run_ticks,
+            cli.scenario.as_deref(),
+            cli.genome.as_deref(),
+            cli.assets_dir.as_deref(),
+            |completed, total| {
                 if total > 0
                     && (completed == 0
                         || completed == total
@@ -254,7 +286,8 @@ async fn serve(cli: Cli) -> Result<(), String> {
                 {
                     eprintln!("vitagene-mcp: pre-run {completed}/{total} ticks");
                 }
-            })?;
+            },
+        )?;
         Adapter::with_config(gateway, governance)?
     };
     let server = VitageneMcpServer::new(adapter);

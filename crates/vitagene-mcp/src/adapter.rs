@@ -46,7 +46,7 @@ pub(crate) const STATE_HASH_UNAVAILABLE_REASON: &str =
     "Simulation Gateway v1 GetCapabilities/GetWorldSummary DTOs do not expose state_hash.";
 const V2_QUERY_DOCS: &str = "docs/protocol/sim-protocol-v2-queries.md#10";
 const TRACE_V2_DEPENDENCY: &str = "an existing read-only trace subscription bound to the committed snapshot (SubscribeTrace is a mutating session command and is excluded)";
-const CONFIG_SOURCE_NOTE: &str = "Adapter launch configuration captured at startup (deterministic default with optional --seed/--ticks); Simulation Gateway v1 GetWorldSummary has no ruleset/seed DTO fields and v2.1 GetBranches provides host world metadata.";
+const CONFIG_SOURCE_NOTE: &str = "Launch metadata describes the initial configuration before offline ticks. Read-only startup supports --scenario, --genome, --assets-dir, --seed and --ticks. Use GetBranches for current host world metadata.";
 
 pub(crate) struct ActiveWorld {
     pub(crate) gateway: Arc<WorldGateway>,

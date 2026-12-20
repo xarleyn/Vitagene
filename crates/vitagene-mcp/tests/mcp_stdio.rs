@@ -773,3 +773,257 @@ fn help_and_version_exit_without_mcp_traffic() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("vitagene-mcp"));
 }
+
+fn open_read_only(args: &[&str]) -> StdioClient {
+    let mut client = StdioClient::spawn(args);
+    let init = client.request(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "vitagene-mcp-launch-test", "version": "0.1.0"}
+        }
+    }));
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    client.send_value(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    client
+}
+
+fn read_tool(client: &mut StdioClient, id: u64, name: &str, args: Value) -> Value {
+    let response = client.request(json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": name, "arguments": args}
+    }));
+    assert!(!response.to_string().contains("private-marker"));
+    tool_result_payload(&response).clone()
+}
+
+fn launch_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "vitagene-mcp-private-marker-{}-{}",
+        std::process::id(),
+        CLI_TEMP_COUNTER.fetch_add(1, Ordering::AcqRel)
+    ));
+    fs::create_dir(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn read_only_launch_mixed_founders_match_paused_cells_without_disclosing_paths() {
+    let dir = launch_dir();
+    let scenarios = dir.join("scenarios");
+    fs::create_dir(&scenarios).unwrap();
+    fs::write(
+        scenarios.join("private-marker-g0.asm"),
+        vitagene_scheduler::G0_PHOTOTROPH_ASM,
+    )
+    .unwrap();
+    let scenario = json!({
+        "schema_version": 2, "name": "private-marker", "description": "private-marker",
+        "ruleset_version": 2, "seed": 17, "ticks": 1234,
+        "founders": [
+            {"genome": "private-marker-g0.asm", "count": 2},
+            {"genome": "genomes/reference/g10_stalker.asm", "count": 1}
+        ],
+        "founder_layout": "explicit",
+        "founder_positions_q16": [
+            {"x_q16": 262144, "y_q16": 262144},
+            {"x_q16": 524288, "y_q16": 262144},
+            {"x_q16": 786432, "y_q16": 262144}
+        ]
+    });
+    fs::write(scenarios.join("private-marker.json"), scenario.to_string()).unwrap();
+    let mut client = open_read_only(&[
+        "--assets-dir",
+        dir.to_str().unwrap(),
+        "--scenario",
+        "private-marker.json",
+    ]);
+    let caps = read_tool(&mut client, 2, "get_capabilities", json!({}));
+    assert_eq!(caps["data"]["adapter"]["read_only"], true);
+    let launch = &caps["data"]["adapter"]["launch"];
+    assert_eq!(launch["scenario"], "custom");
+    assert_eq!(launch["seed"], 17);
+    assert_eq!(launch["seed_source"], "scenario");
+    assert_eq!(launch["ruleset_version"], 2);
+    assert_eq!(launch["initial_cells"], 3);
+    assert_eq!(launch["pre_run_ticks"], 0);
+    assert_eq!(launch["control_enabled"], false);
+    assert_eq!(launch["ticks_advance_via_mcp"], false);
+    assert!(launch["genesis_binding_v1"].is_string());
+    let founders = &launch["founders"];
+    assert_eq!(founders["source"], "scenario");
+    assert_eq!(founders["layout"], "explicit");
+    assert_eq!(founders["cell_count"], 3);
+    assert_eq!(founders["roster_slots"], 3);
+    assert_eq!(founders["unique_genomes"], 2);
+    assert_eq!(founders["order"], json!([0, 0, 1]));
+    assert_eq!(founders["truncated"], false);
+    let genomes = &founders["genomes"];
+    assert_eq!(genomes[0]["name"], "g0_phototroph");
+    assert_eq!(genomes[0]["count"], 2);
+    assert_eq!(genomes[1]["name"], "g10_stalker");
+    assert_eq!(genomes[1]["count"], 1);
+    let summary = read_tool(&mut client, 3, "get_world_summary", json!({}));
+    assert_eq!(summary["snapshot"]["tick"], 0);
+    assert_eq!(summary["data"]["state"], "Paused");
+    assert_eq!(summary["data"]["launch"], *launch);
+    let page = read_tool(&mut client, 4, "get_cells", json!({"limit": 3}));
+    let cells = page["data"]["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 3);
+    for (i, index) in [0, 0, 1].into_iter().enumerate() {
+        assert_eq!(cells[i]["genome"], genomes[index]["genome"]);
+        let position = &scenario["founder_positions_q16"][i];
+        assert_eq!(cells[i]["x_q16_16"], position["x_q16"]);
+        assert_eq!(cells[i]["y_q16_16"], position["y_q16"]);
+    }
+    let stalker = read_tool(
+        &mut client,
+        5,
+        "get_cell",
+        json!({"cell_id": cells[2]["cell_id"]}),
+    );
+    assert_eq!(stalker["data"]["genome"], genomes[1]["genome"]);
+    let tools = client.request(json!({"jsonrpc": "2.0", "id": 6, "method": "tools/list"}));
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        assert!(!matches!(
+            tool["name"].as_str(),
+            Some("play_world" | "step_world" | "reset_world")
+        ));
+    }
+    let denied = client.request(json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "step_world", "arguments": {"ticks": 1}}
+    }));
+    assert!(denied.get("error").is_some() || denied["result"]["isError"] == true);
+    let after = read_tool(&mut client, 8, "get_world_summary", json!({}));
+    assert_eq!(after["snapshot"], summary["snapshot"]);
+    assert_eq!(after["data"]["state"], "Paused");
+    assert!(!client.stderr_snapshot().contains("private-marker"));
+    assert!(client.close_and_wait().success());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn read_only_launch_lagoon_counts_materialized_founders_and_roster_separately() {
+    let mut client = open_read_only(&["--scenario", "scenarios/desktop_living.json"]);
+    let summary = read_tool(&mut client, 2, "get_world_summary", json!({}));
+    let launch = &summary["data"]["launch"];
+    assert_eq!(launch["scenario"], "desktop_living");
+    assert_eq!(launch["seed_source"], "scenario");
+    assert_eq!(summary["snapshot"]["tick"], 0);
+    let founders = &launch["founders"];
+    assert_eq!(founders["source"], "lagoon");
+    assert_eq!(founders["roster_slots"], 32);
+    assert_eq!(founders["cell_count"], 64);
+    assert_eq!(founders["unique_genomes"], 15);
+    let order = founders["order"].as_array().unwrap();
+    assert_eq!(order.len(), 64);
+    assert_eq!(order[..32], order[32..]);
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
+fn read_only_launch_cli_overrides_roster_seed_and_ticks_without_trusting_file_name() {
+    let dir = launch_dir();
+    let genome = dir.join("g0_phototroph.asm");
+    fs::write(&genome, "GENE Pause\n    HALT\nEND\n").unwrap();
+    let mut client = open_read_only(&[
+        "--scenario",
+        "scenarios/s4_predation_detritus.json",
+        "--genome",
+        genome.to_str().unwrap(),
+        "--seed",
+        "42",
+        "--ticks",
+        "3",
+    ]);
+    let summary = read_tool(&mut client, 2, "get_world_summary", json!({}));
+    assert_eq!(summary["snapshot"]["tick"], 3);
+    assert_eq!(summary["data"]["state"], "Paused");
+    let launch = &summary["data"]["launch"];
+    assert_eq!(launch["scenario"], "s4_predation_detritus");
+    assert_eq!(launch["seed"], 42);
+    assert_eq!(launch["seed_source"], "explicit");
+    assert_eq!(launch["pre_run_ticks"], 3);
+    assert_eq!(launch["control_enabled"], false);
+    let founders = &launch["founders"];
+    assert_eq!(founders["source"], "genome");
+    assert_eq!(founders["layout"], "lattice");
+    assert_eq!(founders["roster_slots"], 1);
+    assert_eq!(founders["cell_count"], 12);
+    assert_eq!(founders["unique_genomes"], 1);
+    assert_eq!(founders["genomes"][0]["name"], "custom");
+    assert_eq!(
+        founders["genomes"][0]["genome"]["digest"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
+    assert!(client.close_and_wait().success());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn read_only_launch_defaults_to_embedded_g0_and_bounds_large_rosters() {
+    let mut client = open_read_only(&[]);
+    let caps = read_tool(&mut client, 2, "get_capabilities", json!({}));
+    let launch = &caps["data"]["adapter"]["launch"];
+    assert!(launch["scenario"].is_null());
+    assert_eq!(launch["seed"], 42);
+    assert_eq!(launch["seed_source"], "default");
+    assert_eq!(launch["founders"]["source"], "embedded_g0");
+    assert_eq!(launch["founders"]["genomes"][0]["name"], "g0_phototroph");
+    assert!(client.close_and_wait().success());
+
+    let dir = launch_dir();
+    let path = dir.join("large.json");
+    fs::write(
+        &path,
+        json!({"initial_cells": 300, "max_cells": 1024}).to_string(),
+    )
+    .unwrap();
+    let mut client = open_read_only(&["--scenario", path.to_str().unwrap()]);
+    let caps = read_tool(&mut client, 2, "get_capabilities", json!({}));
+    let founders = &caps["data"]["adapter"]["launch"]["founders"];
+    assert_eq!(founders["cell_count"], 300);
+    assert_eq!(founders["genomes"][0]["count"], 300);
+    assert_eq!(founders["order"].as_array().unwrap().len(), 256);
+    assert_eq!(founders["truncated"], true);
+    assert!(client.close_and_wait().success());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn read_only_launch_rejects_bad_inputs_before_serving() {
+    let dir = launch_dir();
+    let invalid = dir.join("private-marker.json");
+    fs::write(&invalid, json!({"ruleset_version": 999}).to_string()).unwrap();
+    let malformed = dir.join("malformed.json");
+    fs::write(&malformed, "{private-marker").unwrap();
+    for (code, args) in [
+        (2, vec!["--scenario"]),
+        (2, vec!["--genome", ""]),
+        (2, vec!["--assets-dir", "--ticks", "1"]),
+        (2, vec!["--scenario", "x", "--scenario", "y"]),
+        (2, vec!["--control", "--scenario", "private-marker.json"]),
+        (2, vec!["--control", "--genome", "private-marker.asm"]),
+        (2, vec!["--control", "--assets-dir", dir.to_str().unwrap()]),
+        (1, vec!["--genome", "missing-private-marker.asm"]),
+        (1, vec!["--scenario", invalid.to_str().unwrap()]),
+        (1, vec!["--scenario", malformed.to_str().unwrap()]),
+        (1, vec!["--assets-dir", invalid.to_str().unwrap()]),
+        (1, vec!["--ticks", "100001"]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("private-marker"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

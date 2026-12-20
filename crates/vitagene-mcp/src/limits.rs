@@ -94,6 +94,8 @@ pub const CLASS_STATIC_METADATA: &str = "static_code_metadata";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchInfo {
     pub seed: u64,
+    pub ruleset_version: u32,
+    pub(crate) read_only_sources: Option<LaunchSources>,
     pub pre_run_ticks: u64,
     pub initial_cells: u32,
     pub max_cells: u32,
@@ -107,11 +109,22 @@ pub struct LaunchInfo {
     pub control_enabled: bool,
 }
 
+/// Safe startup metadata for read-only worlds. Never store input paths or raw labels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchSources {
+    pub scenario: Option<&'static str>,
+    pub seed_source: &'static str,
+    pub founders: Value,
+    pub genesis_binding_v1: Option<String>,
+}
+
 impl LaunchInfo {
     /// Captures the launch summary from the effective simulation configuration.
     pub fn from_config(config: &SimConfig, pre_run_ticks: u64) -> Self {
         Self {
             seed: config.seed,
+            ruleset_version: config.ruleset as u32,
+            read_only_sources: None,
             pre_run_ticks,
             initial_cells: config.initial_cells,
             max_cells: config.max_cells,
@@ -144,8 +157,9 @@ impl LaunchInfo {
 
     /// JSON summary of the launch configuration.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut launch = json!({
             "seed": self.seed,
+            "ruleset_version": self.ruleset_version,
             "pre_run_ticks": self.pre_run_ticks,
             "initial_cells": self.initial_cells,
             "max_cells": self.max_cells,
@@ -159,7 +173,14 @@ impl LaunchInfo {
             "started_paused": true,
             "ticks_advance_via_mcp": self.control_enabled,
             "control_enabled": self.control_enabled,
-        })
+        });
+        if let Some(sources) = &self.read_only_sources {
+            launch["scenario"] = json!(sources.scenario);
+            launch["seed_source"] = json!(sources.seed_source);
+            launch["founders"] = sources.founders.clone();
+            launch["genesis_binding_v1"] = json!(sources.genesis_binding_v1);
+        }
+        launch
     }
 }
 

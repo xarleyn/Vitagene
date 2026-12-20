@@ -5689,6 +5689,7 @@ dependencies = [
  "rmcp",
  "serde_json",
  "tokio",
+ "vitagene-core",
  "vitagene-genevm",
  "vitagene-genome",
  "vitagene-genome-lab",
