@@ -414,7 +414,18 @@ impl Adapter {
         arguments: Option<&JsonObject>,
     ) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
-        reject_unknown(&args, &[])?;
+        reject_unknown(&args, &["expected_schema_hash"])?;
+        let expected = args
+            .get("expected_schema_hash")
+            .map(|value| {
+                value.as_str().filter(|hex| {
+                    hex.len() == Digest::LEN * 2
+                        && hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                }).ok_or_else(|| AdapterError::invalid_argument(
+                    "expected_schema_hash must contain exactly 64 lowercase hexadecimal characters",
+                ))
+            })
+            .transpose()?;
         let observed = gateway.observe_snapshot()?;
         let control_enabled = self.control.is_some();
         let auto_approve = self
@@ -435,6 +446,7 @@ impl Adapter {
         let mut adapter_json = json!({
             "name": "vitagene-mcp",
             "version": env!("CARGO_PKG_VERSION"),
+            "build": crate::build_info::build_info(control_enabled, expected),
             "transport": "stdio",
             "topology": "local_headless_in_process_simhost",
             "read_only": !control_enabled,

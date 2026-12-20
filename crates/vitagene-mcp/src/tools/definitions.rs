@@ -26,8 +26,8 @@ pub fn tool_definitions() -> Vec<Tool> {
 
     tools.push(tool(
         "get_capabilities",
-        "Read adapter/gateway capabilities, MCP versions, limits, launch configuration summary, v2.1 query availability (honest Unavailable views), governance/sidecar status and the current snapshot binding. Read-only.",
-        tool_schema(Value::Object(Map::new()), &[]),
+        "Read adapter/gateway capabilities, launch, limits, query availability, governance and snapshot. Compare data.adapter.build.schema_hash to --build-info or pass expected_schema_hash for a mismatch warning. Read-only.",
+        tool_schema(json!({"expected_schema_hash": digest_schema()}), &[]),
         capabilities_data_schema(),
     ));
 

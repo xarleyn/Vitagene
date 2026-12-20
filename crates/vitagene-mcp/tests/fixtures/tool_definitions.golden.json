@@ -6,11 +6,16 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Read adapter/gateway capabilities, MCP versions, limits, launch configuration summary, v2.1 query availability (honest Unavailable views), governance/sidecar status and the current snapshot binding. Read-only.",
+    "description": "Read adapter/gateway capabilities, launch, limits, query availability, governance and snapshot. Compare data.adapter.build.schema_hash to --build-info or pass expected_schema_hash for a mismatch warning. Read-only.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "expected_schema_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "name": "get_capabilities",

@@ -29,6 +29,7 @@ struct Cli {
     data_dir: Option<String>,
     help: bool,
     version: bool,
+    build_info: bool,
 }
 
 impl Default for Cli {
@@ -50,6 +51,7 @@ impl Default for Cli {
             data_dir: None,
             help: false,
             version: false,
+            build_info: false,
         }
     }
 }
@@ -60,7 +62,7 @@ USAGE:
                  [--scenario <path>] [--genome <path>] [--assets-dir <dir>]
                  [--session <u64>] [--rate-limit <u32>] [--rate-window-ms <u64>]
                  [--max-in-flight <usize>] [--control [--auto-approve] [--data-dir <path>]]
-                 [--help] [--version]
+                 [--help] [--version] [--build-info]
 OPTIONS:
     --scenario <path>       Read-only: load a scenario JSON before serving
     --genome <path>         Read-only: use a founder ASM instead of the scenario roster
@@ -81,6 +83,7 @@ OPTIONS:
     --max-in-flight <usize> Maximum concurrent tool calls (default: 4)
     --help                  Print this help and exit
     --version               Print version and exit
+    --build-info            Print JSON build identity and tool schema hash for this mode without starting a world
 MCP CLIENT (stdio) EXAMPLE:
     command: vitagene-mcp
     args: []
@@ -124,6 +127,7 @@ where
         match arg.as_str() {
             "--help" | "-h" => cli.help = true,
             "--version" | "-V" => cli.version = true,
+            "--build-info" => cli.build_info = true,
             "--seed" => {
                 let value = iter
                     .next()
@@ -318,6 +322,13 @@ async fn main() -> ExitCode {
     }
     if cli.version {
         println!("vitagene-mcp {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if cli.build_info {
+        println!(
+            "{}",
+            vitagene_mcp::build_info::build_info(cli.control, None)
+        );
         return ExitCode::SUCCESS;
     }
     if let Err(message) = serve(cli).await {

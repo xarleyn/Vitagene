@@ -5686,6 +5686,7 @@ dependencies = [
 name = "vitagene-mcp"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "rmcp",
  "serde_json",
  "tokio",

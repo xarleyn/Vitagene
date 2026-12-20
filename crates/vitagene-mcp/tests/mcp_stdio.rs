@@ -798,6 +798,100 @@ fn read_tool(client: &mut StdioClient, id: u64, name: &str, args: Value) -> Valu
     tool_result_payload(&response).clone()
 }
 
+#[test]
+fn running_schema_matches_the_offline_binary_and_warns_on_stale_clients() {
+    let offline = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_vitagene-mcp"))
+            .arg("--build-info")
+            .args(args)
+            .output()
+            .expect("read build identity");
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let local = offline(&[]);
+    let control = offline(&["--control"]);
+    assert_ne!(local["schema_hash"], control["schema_hash"]);
+    assert_eq!(local["git_commit"], control["git_commit"]);
+    let expected_commit = env!("VITAGENE_MCP_COMMIT");
+    assert_eq!(
+        local["git_commit"].as_str(),
+        (!expected_commit.is_empty()).then_some(expected_commit)
+    );
+    assert!(local["build_timestamp_unix"].is_u64());
+    assert_eq!(local["read_only"], true);
+    assert_eq!(control["read_only"], false);
+    assert_eq!(local["tool_count"], vitagene_mcp::tools::TOOL_NAMES.len());
+    assert_eq!(
+        control["tool_count"],
+        vitagene_mcp::tools::tool_names_for(true).len()
+    );
+
+    let mut client = open_read_only(&["--ticks", "3", "--seed", "73"]);
+    let list = client.request(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}
+    }));
+    let caps = read_tool(&mut client, 3, "get_capabilities", json!({}));
+    let adapter = &caps["data"]["adapter"];
+    assert_eq!(adapter["build"], local);
+    assert_eq!(adapter["tools"], json!(vitagene_mcp::tools::TOOL_NAMES));
+    let availability = adapter["tool_availability"].as_array().unwrap();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), vitagene_mcp::tools::TOOL_NAMES.len());
+    assert_eq!(tools.len(), availability.len());
+    for ((name, tool), state) in vitagene_mcp::tools::TOOL_NAMES
+        .iter()
+        .zip(tools)
+        .zip(availability)
+    {
+        assert_eq!(&tool["name"], name);
+        assert_eq!(&state["tool"], name);
+        let status = if *name == "get_trace_v2" {
+            "Unavailable"
+        } else {
+            "Available"
+        };
+        assert_eq!(state["status"], status, "{name}");
+    }
+    // Recompute from what actually travelled over stdio; rotating worlds,
+    // executable paths, timestamps and session policies must not affect it.
+    let mut surface = json!({
+        "version": 1, "tools": tools, "tool_availability": availability,
+        "v2_queries": adapter["v2_queries"],
+    });
+    surface.sort_all_objects();
+    let expected = blake3::hash(surface.to_string().as_bytes())
+        .to_hex()
+        .to_string();
+    assert_eq!(local["schema_hash"], expected);
+    for (id, hash, matches) in [
+        (4, json!(expected), true),
+        (5, control["schema_hash"].clone(), false),
+    ] {
+        let response = read_tool(
+            &mut client,
+            id,
+            "get_capabilities",
+            json!({"expected_schema_hash": hash}),
+        );
+        assert_eq!(response["snapshot"], caps["snapshot"]);
+        assert_eq!(response["data"]["state_hash"], caps["data"]["state_hash"]);
+        let build = &response["data"]["adapter"]["build"];
+        assert_eq!(build["schema_hash_matches"], matches);
+        assert_eq!(build["warning"].is_null(), matches);
+        if !matches {
+            assert!(
+                build["warning"]
+                    .as_str()
+                    .unwrap()
+                    .contains("SchemaMismatch")
+            );
+        }
+    }
+    assert!(client.close_and_wait().success());
+}
+
 fn launch_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "vitagene-mcp-private-marker-{}-{}",

@@ -20,6 +20,7 @@ pub(crate) mod scenario_shared;
 
 pub mod adapter;
 pub mod args;
+pub mod build_info;
 pub mod control_tools;
 pub mod error;
 pub mod events;

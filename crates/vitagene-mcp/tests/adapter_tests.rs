@@ -55,6 +55,26 @@ fn resource_ok(adapter: &Adapter, uri: &str) -> Value {
 }
 
 #[test]
+fn schema_expectation_rejects_empty_or_noncanonical_values() {
+    let adapter = adapter();
+    for value in [
+        Value::Null,
+        json!(0),
+        json!(""),
+        json!("a".repeat(63)),
+        json!("F".repeat(64)),
+        json!("x".repeat(64)),
+    ] {
+        let error = call_err(
+            &adapter,
+            "get_capabilities",
+            json!({"expected_schema_hash": value}),
+        );
+        assert_eq!(error["error"]["code"], "InvalidArgument");
+    }
+}
+
+#[test]
 fn tools_list_is_deterministic_and_strictly_read_only() {
     let first = tool_definitions();
     let second = tool_definitions();
