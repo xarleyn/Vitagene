@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use vitagene_core::GenomeId;
 
-use crate::genome::{Genome, GenomeError};
+use crate::genome::{ConditionSource, Genome, GenomeError};
+use crate::isa::{Channel, Opcode, ScanChannel};
 
 /// 256-bit BLAKE3 digest of canonical genome bytes.
 pub type Digest = [u8; 32];
@@ -26,6 +27,72 @@ struct Entry {
     digest: Digest,
     bytes: Vec<u8>,
     genome: Genome,
+    reads: SensorReads,
+}
+
+/// Conservative ISA v1 read set over all promoters and instructions.
+/// Includes inactive and unreachable genes. Derived on intern and restore,
+/// never serialized. Bit positions are the four-bit operand indices.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SensorReads {
+    channels: u16,
+    scans: u16,
+    gradients: u16,
+    signals: u16,
+}
+
+impl SensorReads {
+    /// Full input set for diagnostics or unrecognized instructions.
+    pub const ALL: Self = Self {
+        channels: u16::MAX,
+        scans: u16::MAX,
+        gradients: u16::MAX,
+        signals: u16::MAX,
+    };
+
+    fn for_genome(genome: &Genome) -> Self {
+        let mut reads = Self::default();
+        for gene in &genome.genes {
+            for condition in &gene.promoter.conditions {
+                if let ConditionSource::Channel(index) = condition.source {
+                    // Interning validates all channel indices first.
+                    reads.channels |= 1 << index;
+                }
+            }
+            for instruction in &gene.instructions {
+                let slot = 1 << instruction.ra();
+                match instruction.opcode() {
+                    Some(Opcode::Sense) => reads.channels |= slot,
+                    Some(Opcode::Scan) => reads.scans |= slot,
+                    Some(Opcode::Gradient) => reads.gradients |= slot,
+                    Some(Opcode::Receive) => reads.signals |= slot,
+                    Some(_) => {}
+                    None => return Self::ALL,
+                }
+            }
+        }
+        reads
+    }
+
+    /// A condition or SENSE may read the given channel.
+    pub const fn channel(self, channel: Channel) -> bool {
+        self.channels & (1 << channel.as_u8()) != 0
+    }
+
+    /// SCAN may read the given slot.
+    pub const fn scan(self, channel: ScanChannel) -> bool {
+        self.scans & (1 << channel.as_u8()) != 0
+    }
+
+    /// At least one instruction may read a gradient.
+    pub const fn gradients(self) -> bool {
+        self.gradients != 0
+    }
+
+    /// At least one instruction may read a routed signal.
+    pub const fn signals(self) -> bool {
+        self.signals != 0
+    }
 }
 
 /// One serialized store entry used by snapshots.
@@ -136,6 +203,7 @@ impl GenomeStore {
             Entry {
                 digest,
                 bytes: bytes.to_vec(),
+                reads: SensorReads::for_genome(&genome),
                 genome,
             },
         );
@@ -160,6 +228,7 @@ impl GenomeStore {
             Entry {
                 digest,
                 bytes,
+                reads: SensorReads::for_genome(genome),
                 genome: genome.clone(),
             },
         );
@@ -169,6 +238,13 @@ impl GenomeStore {
     /// Get the decoded genome for an id.
     pub fn get(&self, id: GenomeId) -> Option<&Genome> {
         self.entries.get(&id.0).map(|entry| &entry.genome)
+    }
+
+    /// Borrow the immutable program and its sensor requirements in one lookup.
+    pub fn get_with_reads(&self, id: GenomeId) -> Option<(&Genome, SensorReads)> {
+        self.entries
+            .get(&id.0)
+            .map(|entry| (&entry.genome, entry.reads))
     }
 
     /// Get the canonical bytes for an id.
@@ -256,6 +332,7 @@ impl GenomeStore {
                 Entry {
                     digest: actual,
                     bytes: entry.bytes,
+                    reads: SensorReads::for_genome(&genome),
                     genome,
                 },
             );

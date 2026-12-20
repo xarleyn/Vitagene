@@ -98,7 +98,9 @@ use vitagene_core::{
 };
 use vitagene_evolution::{recombine_genomes_with_crossover, reproduce_genome};
 use vitagene_genevm::{ActionIntent, CellActions, GeneVm, SenseInputs, VmState};
-use vitagene_genome::{Channel, Genome, GenomeStore, ScanChannel, assemble, integrate_donor_gene};
+use vitagene_genome::{
+    Channel, Genome, GenomeStore, ScanChannel, SensorReads, assemble, integrate_donor_gene,
+};
 use vitagene_lineage::{LineageGraph, LineageId, MutationKind as LineageMutationKind};
 use vitagene_metabolism::{
     ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent_compact,
@@ -236,20 +238,23 @@ fn run_vm_chunk_tasks(
         let mut lanes = Vec::with_capacity(cells.len());
         let mut chunk_actions = Vec::new();
         for (lane, cell) in cells.iter().enumerate() {
-            let genome = genomes
-                .get(cell.genome)
+            let (genome, reads) = genomes
+                .get_with_reads(cell.genome)
                 .expect("genome presence prechecked before parallel VM phase");
             let energy_before = cell.energy_raw.max(0);
-            let transmission_receive = surface.transmission_receive_slot.map(|slot| {
-                (
-                    slot,
-                    surface
-                        .transmission_potentials
-                        .get(&cell.id)
-                        .copied()
-                        .unwrap_or(0),
-                )
-            });
+            let transmission_receive = surface
+                .transmission_receive_slot
+                .filter(|_| reads.signals())
+                .map(|slot| {
+                    (
+                        slot,
+                        surface
+                            .transmission_potentials
+                            .get(&cell.id)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                });
             let inputs = sense_inputs_for_context(
                 world,
                 cell,
@@ -257,8 +262,9 @@ fn run_vm_chunk_tasks(
                 ruleset,
                 surface.sensor_radius,
                 surface.kin_relatedness_threshold_q16,
-                Some(batch_relatedness(surface.profiles, cell.id)),
+                reads_kin(reads).then(|| batch_relatedness(surface.profiles, cell.id)),
                 transmission_receive,
+                reads,
             );
             let state_slot = &mut states[lane];
             std::mem::swap(&mut vm.state, state_slot);
@@ -408,7 +414,35 @@ pub(crate) fn sense_inputs_for(
         crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
         None::<fn(CellId) -> Option<i32>>,
         None,
+        SensorReads::ALL,
     )
+}
+
+fn reads_kin(reads: SensorReads) -> bool {
+    reads.channel(Channel::Kin)
+        || reads.scan(ScanChannel::Kin)
+        || reads.scan(ScanChannel::KinMax)
+        || reads.scan(ScanChannel::KinCount)
+        || reads.scan(ScanChannel::KinNearestDist)
+        || reads.scan(ScanChannel::KinNearestDir)
+        || reads.scan(ScanChannel::NonKinNearestDist)
+        || reads.scan(ScanChannel::NonKinNearestDir)
+        || reads.scan(ScanChannel::KinAvg)
+        || reads.scan(ScanChannel::KinStrangerMin)
+}
+
+fn reads_local_fields(reads: SensorReads) -> bool {
+    reads.channel(Channel::Nutrients)
+        || reads.channel(Channel::Light)
+        || reads.channel(Channel::Temperature)
+        || reads.channel(Channel::Oxygen)
+        || reads.channel(Channel::Toxins)
+        || reads.channel(Channel::Signal)
+        || reads.channel(Channel::Pheromone)
+        || reads.scan(ScanChannel::Food)
+        || reads.scan(ScanChannel::Danger)
+        || reads.scan(ScanChannel::Signal)
+        || reads.signals()
 }
 
 fn scan_heading_toward(world: &World, from: Vec2, to: Vec2) -> i32 {
@@ -445,6 +479,7 @@ pub(crate) fn sense_inputs_for_context(
     kin_relatedness_threshold_q16: i32,
     relatedness: Option<impl Fn(CellId) -> Option<i32>>,
     transmission_receive: Option<(u8, i32)>,
+    reads: SensorReads,
 ) -> SenseInputs {
     let pos = cell.position;
     let mut inputs = SenseInputs::new();
@@ -459,7 +494,9 @@ pub(crate) fn sense_inputs_for_context(
         FieldChannel::Signal,
     ];
     let mut local = [0i32; 6];
-    world.sample_fields_selected_raw(pos, &SENSE_FIELDS, &mut local);
+    if reads_local_fields(reads) {
+        world.sample_fields_selected_raw(pos, &SENSE_FIELDS, &mut local);
+    }
     let local_n = Fx::from_raw(local[0]);
     let local_light = Fx::from_raw(local[1]);
     let local_temp = Fx::from_raw(local[2]);
@@ -482,91 +519,100 @@ pub(crate) fn sense_inputs_for_context(
         (cell.age_at(tick).min((i32::MAX as u64) / 65_536) as i64).saturating_mul(65_536) as i32;
     inputs.set_channel(Channel::Age, age_q16);
     let query_radius = cell.radius.max(Fx::ZERO).saturating_mul_int(3);
-    let neighbors = if ruleset == crate::Ruleset::Legacy {
-        world.count_cells_within_radius_excluding(pos, query_radius, cell.id)
-    } else {
-        let search = sensor_radius;
-        let nearby_sq = i128::from(query_radius.raw()).pow(2);
-        let search_sq = i128::from(search.raw()).pow(2);
-        let mut nearest: Option<(i128, CellId, i32)> = None;
-        let mut nearest_kin: Option<(i128, CellId)> = None;
-        let mut nearest_nonkin: Option<(i128, CellId)> = None;
-        let mut kin_count = 0usize;
-        let mut kin_max = 0i32;
-        let mut kin_min: Option<i32> = None;
-        let mut kin_sum = 0i64;
-        let mut kin_neighbors = 0usize;
-        let mut count = 0usize;
-        world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
-            count += usize::from(sq <= nearby_sq);
-            if sq <= search_sq {
-                let related = relatedness.as_ref().and_then(|lookup| lookup(id));
-                if nearest.is_none_or(|(nsq, nid, _)| (sq, id) < (nsq, nid)) {
-                    nearest = Some((sq, id, related.unwrap_or(0)));
-                }
-                // Geometry alone is insufficient to classify a stranger.
-                let Some(related_q16) = related else {
-                    return false;
-                };
-                kin_neighbors += 1;
-                kin_sum += i64::from(related_q16);
-                kin_max = kin_max.max(related_q16);
-                kin_min = Some(kin_min.map_or(related_q16, |min| min.min(related_q16)));
-                if related_q16 >= kin_relatedness_threshold_q16 {
-                    kin_count += 1;
-                    if nearest_kin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
-                        nearest_kin = Some((sq, id));
-                    }
-                } else if nearest_nonkin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
-                    nearest_nonkin = Some((sq, id));
-                }
-            }
-            false
-        });
-        if let Some((sq, id, related_q16)) = nearest
-            && let Some(other) = world.cell_position(id)
-        {
-            inputs.set_scan(ScanChannel::NearestDist, sq.isqrt() as i32);
-            inputs.set_scan(
-                ScanChannel::NearestDir,
-                scan_heading_toward(world, pos, other),
-            );
-            kin_q16 = related_q16;
-            inputs.set_scan(ScanChannel::Kin, kin_q16);
-        }
-        if let Some((sq, id)) = nearest_kin
-            && let Some(other) = world.cell_position(id)
-        {
-            inputs.set_scan(ScanChannel::KinNearestDist, sq.isqrt() as i32);
-            inputs.set_scan(
-                ScanChannel::KinNearestDir,
-                scan_heading_toward(world, pos, other),
-            );
-        }
-        if let Some((sq, id)) = nearest_nonkin
-            && let Some(other) = world.cell_position(id)
-        {
-            inputs.set_scan(ScanChannel::NonKinNearestDist, sq.isqrt() as i32);
-            inputs.set_scan(
-                ScanChannel::NonKinNearestDir,
-                scan_heading_toward(world, pos, other),
-            );
-        }
-        inputs.set_scan(ScanChannel::KinMax, kin_max);
-        let kin_count_q16 = (kin_count.min(32_767) as i64 * 65_536) as i32;
-        inputs.set_scan(ScanChannel::KinCount, kin_count_q16);
-        let kin_avg = if kin_neighbors == 0 {
+    let search = ruleset.uses_ecology()
+        && (reads_kin(reads)
+            || reads.scan(ScanChannel::NearestDist)
+            || reads.scan(ScanChannel::NearestDir)
+            || reads.channel(Channel::Neighbors)
+            || reads.scan(ScanChannel::Neighbors));
+    let neighbors =
+        if !search && !reads.channel(Channel::Neighbors) && !reads.scan(ScanChannel::Neighbors) {
             0
+        } else if !search {
+            world.count_cells_within_radius_excluding(pos, query_radius, cell.id)
         } else {
-            (kin_sum / kin_neighbors as i64) as i32
-        };
-        inputs.set_scan(ScanChannel::KinAvg, kin_avg);
-        if relatedness.is_some() {
-            inputs.set_scan(ScanChannel::KinStrangerMin, kin_min.unwrap_or(Fx::ONE_RAW));
+            let search = sensor_radius;
+            let nearby_sq = i128::from(query_radius.raw()).pow(2);
+            let search_sq = i128::from(search.raw()).pow(2);
+            let mut nearest: Option<(i128, CellId, i32)> = None;
+            let mut nearest_kin: Option<(i128, CellId)> = None;
+            let mut nearest_nonkin: Option<(i128, CellId)> = None;
+            let mut kin_count = 0usize;
+            let mut kin_max = 0i32;
+            let mut kin_min: Option<i32> = None;
+            let mut kin_sum = 0i64;
+            let mut kin_neighbors = 0usize;
+            let mut count = 0usize;
+            world.any_cell_within_radius(pos, search.max(query_radius), Some(cell.id), |id, sq| {
+                count += usize::from(sq <= nearby_sq);
+                if sq <= search_sq {
+                    let related = relatedness.as_ref().and_then(|lookup| lookup(id));
+                    if nearest.is_none_or(|(nsq, nid, _)| (sq, id) < (nsq, nid)) {
+                        nearest = Some((sq, id, related.unwrap_or(0)));
+                    }
+                    // Geometry alone is insufficient to classify a stranger.
+                    let Some(related_q16) = related else {
+                        return false;
+                    };
+                    kin_neighbors += 1;
+                    kin_sum += i64::from(related_q16);
+                    kin_max = kin_max.max(related_q16);
+                    kin_min = Some(kin_min.map_or(related_q16, |min| min.min(related_q16)));
+                    if related_q16 >= kin_relatedness_threshold_q16 {
+                        kin_count += 1;
+                        if nearest_kin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
+                            nearest_kin = Some((sq, id));
+                        }
+                    } else if nearest_nonkin.is_none_or(|(nsq, nid)| (sq, id) < (nsq, nid)) {
+                        nearest_nonkin = Some((sq, id));
+                    }
+                }
+                false
+            });
+            if let Some((sq, id, related_q16)) = nearest
+                && let Some(other) = world.cell_position(id)
+            {
+                inputs.set_scan(ScanChannel::NearestDist, sq.isqrt() as i32);
+                inputs.set_scan(
+                    ScanChannel::NearestDir,
+                    scan_heading_toward(world, pos, other),
+                );
+                kin_q16 = related_q16;
+                inputs.set_scan(ScanChannel::Kin, kin_q16);
+            }
+            if let Some((sq, id)) = nearest_kin
+                && let Some(other) = world.cell_position(id)
+            {
+                inputs.set_scan(ScanChannel::KinNearestDist, sq.isqrt() as i32);
+                inputs.set_scan(
+                    ScanChannel::KinNearestDir,
+                    scan_heading_toward(world, pos, other),
+                );
+            }
+            if let Some((sq, id)) = nearest_nonkin
+                && let Some(other) = world.cell_position(id)
+            {
+                inputs.set_scan(ScanChannel::NonKinNearestDist, sq.isqrt() as i32);
+                inputs.set_scan(
+                    ScanChannel::NonKinNearestDir,
+                    scan_heading_toward(world, pos, other),
+                );
+            }
+            inputs.set_scan(ScanChannel::KinMax, kin_max);
+            let kin_count_q16 = (kin_count.min(32_767) as i64 * 65_536) as i32;
+            inputs.set_scan(ScanChannel::KinCount, kin_count_q16);
+            let kin_avg = if kin_neighbors == 0 {
+                0
+            } else {
+                (kin_sum / kin_neighbors as i64) as i32
+            };
+            inputs.set_scan(ScanChannel::KinAvg, kin_avg);
+            if relatedness.is_some() {
+                inputs.set_scan(ScanChannel::KinStrangerMin, kin_min.unwrap_or(Fx::ONE_RAW));
+            }
+            count
         }
-        count
-    }
-    .min(32_767);
+        .min(32_767);
     let neighbors_q16 = (neighbors as i64 * 65_536) as i32;
     inputs.set_channel(Channel::Neighbors, neighbors_q16);
     inputs.set_channel(Channel::Signal, local_signal.raw());
@@ -577,27 +623,32 @@ pub(crate) fn sense_inputs_for_context(
 
     // Gradients share the plus/minus coordinate computation across channels;
     // per-channel differences are identical to calling `sample_field` twice.
-    let step = world.cell_size();
-    let plus_pos = Vec2::new(pos.x.saturating_add(step), pos.y);
-    let minus_pos = Vec2::new(pos.x.saturating_sub(step), pos.y);
-    let mut plus = [0i32; 6];
-    let mut minus = [0i32; 6];
-    world.sample_fields_selected_raw(plus_pos, &SENSE_FIELDS, &mut plus);
-    world.sample_fields_selected_raw(minus_pos, &SENSE_FIELDS, &mut minus);
-    let gradient = |slot: usize| -> i32 { plus[slot].saturating_sub(minus[slot]) };
-    inputs.set_gradient(Channel::Nutrients, gradient(0));
-    inputs.set_gradient(Channel::Light, gradient(1));
-    inputs.set_gradient(Channel::Temperature, gradient(2));
-    inputs.set_gradient(Channel::Oxygen, gradient(3));
-    inputs.set_gradient(Channel::Toxins, gradient(4));
-    let signal_gradient = gradient(5);
-    inputs.set_gradient(Channel::Signal, signal_gradient);
-    inputs.set_gradient(Channel::Pheromone, signal_gradient);
+    if reads.gradients() {
+        let step = world.cell_size();
+        let plus_pos = Vec2::new(pos.x.saturating_add(step), pos.y);
+        let minus_pos = Vec2::new(pos.x.saturating_sub(step), pos.y);
+        let mut plus = [0i32; 6];
+        let mut minus = [0i32; 6];
+        world.sample_fields_selected_raw(plus_pos, &SENSE_FIELDS, &mut plus);
+        world.sample_fields_selected_raw(minus_pos, &SENSE_FIELDS, &mut minus);
+        let gradient = |slot: usize| -> i32 { plus[slot].saturating_sub(minus[slot]) };
+        inputs.set_gradient(Channel::Nutrients, gradient(0));
+        inputs.set_gradient(Channel::Light, gradient(1));
+        inputs.set_gradient(Channel::Temperature, gradient(2));
+        inputs.set_gradient(Channel::Oxygen, gradient(3));
+        inputs.set_gradient(Channel::Toxins, gradient(4));
+        let signal_gradient = gradient(5);
+        inputs.set_gradient(Channel::Signal, signal_gradient);
+        inputs.set_gradient(Channel::Pheromone, signal_gradient);
+    }
 
     inputs.set_scan(ScanChannel::Neighbors, neighbors_q16);
     inputs.set_scan(ScanChannel::Food, local_n.raw());
     inputs.set_scan(ScanChannel::Danger, local_tox.raw());
     inputs.set_scan(ScanChannel::Signal, local_signal.raw());
+    if !reads.signals() {
+        return inputs;
+    }
     // Each RECEIVE slot is routed through configured receptors. Species `0`
     // reuses the already sampled legacy Signal value; extra species are
     // sampled lazily once per input build.
@@ -759,6 +810,9 @@ mod evolution;
 #[path = "../tests/unit/execution_plan_tests.rs"]
 mod execution_plan_tests;
 mod lifecycle;
+#[cfg(test)]
+#[path = "../tests/unit/sensor_read_tests.rs"]
+mod sensor_read_tests;
 mod step;
 mod surface;
 mod transmission;

@@ -1,6 +1,25 @@
 use super::*;
 
 impl Simulation {
+    // A single observer may read a neighbor that does not read anything
+    // itself. If any live program can use kin, index all live cells before
+    // a lane changes its mask. Do not walk the extinct genome archive.
+    fn vm_kin_profiles(&self) -> BTreeMap<CellId, KinProfile> {
+        if self.config.ruleset.uses_ecology()
+            && self.cells.iter().any(|cell| {
+                cell.is_alive()
+                    && self
+                        .genomes
+                        .get_with_reads(cell.genome)
+                        .is_some_and(|(_, reads)| reads_kin(reads))
+            })
+        {
+            self.kin_profile_table()
+        } else {
+            BTreeMap::new()
+        }
+    }
+
     pub(super) fn vm_and_actions_phase(&mut self) -> Result<(), SimError> {
         if self.capture_plan.instruction_cells.is_empty() {
             #[cfg(test)]
@@ -49,6 +68,7 @@ impl Simulation {
                 self.config.mechanics.kin_relatedness_threshold_q16,
                 Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
+                SensorReads::ALL,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
             let mut vm = self
@@ -196,7 +216,7 @@ impl Simulation {
 
         // Profiles depend on active genes. Read the masks before moving
         // VM states out to the worker lanes.
-        let profile_table = self.kin_profile_table();
+        let profile_table = self.vm_kin_profiles();
 
         // Extract VM states for live cells while preserving any extra entries
         // for non-live cells untouched, matching the sequential path.
@@ -395,7 +415,7 @@ impl Simulation {
     /// lookups for cell fields and energy write-back.
     pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
         let tick = self.tick;
-        let profile_table = self.kin_profile_table();
+        let profile_table = self.vm_kin_profiles();
         let transmission_potentials = self.transmission_potentials();
         let transmission_receive_slot = self
             .config
@@ -412,12 +432,19 @@ impl Simulation {
             let id = cell.id;
             let genome_id = cell.genome;
             let energy_before = cell.energy_raw.max(0);
-            let transmission_receive = transmission_receive_slot.map(|slot| {
-                (
-                    slot,
-                    transmission_potentials.get(&cell.id).copied().unwrap_or(0),
-                )
-            });
+            let (genome, reads) = self
+                .genomes
+                .get_with_reads(genome_id)
+                .ok_or(SimError::MissingGenome(genome_id))?;
+            let transmission_receive =
+                transmission_receive_slot
+                    .filter(|_| reads.signals())
+                    .map(|slot| {
+                        (
+                            slot,
+                            transmission_potentials.get(&cell.id).copied().unwrap_or(0),
+                        )
+                    });
             let inputs = sense_inputs_for_context(
                 &self.world,
                 cell,
@@ -425,8 +452,9 @@ impl Simulation {
                 self.config.ruleset,
                 sensor_radius,
                 self.config.mechanics.kin_relatedness_threshold_q16,
-                Some(batch_relatedness(&profile_table, cell.id)),
+                reads_kin(reads).then(|| batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
+                reads,
             );
             let mut vm = self
                 .vm_slot
@@ -437,11 +465,6 @@ impl Simulation {
                 let state_slot = self.vm_states.entry(id).or_insert_with(|| VmState::new(0));
                 std::mem::swap(&mut vm.state, state_slot);
                 vm.state.fuel = energy_before;
-                let Some(genome) = self.genomes.get(genome_id) else {
-                    std::mem::swap(&mut vm.state, state_slot);
-                    self.vm_slot = Some(vm);
-                    return Err(SimError::MissingGenome(genome_id));
-                };
                 let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
                 let fuel_after = vm.state.fuel.max(0);
                 std::mem::swap(&mut vm.state, state_slot);

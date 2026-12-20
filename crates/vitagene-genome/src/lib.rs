@@ -79,5 +79,6 @@ pub use phenotype::{
     SHAPE_CLASS_NAMES, phenotype_digest, q0_16_to_q16,
 };
 pub use store::{
-    Digest, GenomeStore, GenomeStoreEntry, GenomeStoreSnapshot, StoreError, digest_bytes,
+    Digest, GenomeStore, GenomeStoreEntry, GenomeStoreSnapshot, SensorReads, StoreError,
+    digest_bytes,
 };
