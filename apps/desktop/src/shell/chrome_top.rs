@@ -479,13 +479,22 @@ impl DesktopRuntime {
             {
                 chip = chip.child(self.ecology_panel(cx));
             }
-            Some(chip.children(critical_items))
+            Some(
+                chip.children(critical_items)
+                    .id("source-details")
+                    .max_h(relative(0.72))
+                    .overflow_y_scroll(),
+            )
         } else if critical_items.is_empty() {
             None
         } else {
             Some(
                 Self::overlay_chip()
+                    .id("source-notices")
                     .absolute()
+                    .max_w(relative(0.48))
+                    .max_h(relative(0.72))
+                    .overflow_y_scroll()
                     .top(px(inset))
                     .left(px(inset))
                     .flex()
@@ -519,12 +528,13 @@ impl DesktopRuntime {
                 .text_color(rgb(AMBER)),
             );
         }
-        let mut top_right = Self::overlay_chip()
+        let mut corner = Self::overlay_chip()
             .debug_selector(|| "viewport-corner".into())
             .absolute()
             .top(px(inset))
             .right(px(inset))
             .max_w(relative(0.46))
+            .max_h(relative(0.76))
             .flex()
             .flex_col()
             .items_end()
@@ -532,6 +542,7 @@ impl DesktopRuntime {
             .when(compact, |corner| corner.p_1().flex_row().items_center())
             .child(view_info);
         if dev_mode && !compact {
+            let mut top_right = div().min_w_0().flex().flex_col().items_end().gap_1();
             let field_status_short = if hud.field_overlay.available {
                 format!("✓ {}", hud.field_overlay.status)
             } else {
@@ -597,9 +608,20 @@ impl DesktopRuntime {
                 }
                 }
             }
+            // Scroll extra diagnostic rows inside the chip. The map below
+            // stays visible, even with a long phenotype legend.
+            corner = corner.child(
+                div()
+                    .id("viewport-diagnostics")
+                    .debug_selector(|| "viewport-diagnostics".into())
+                    .min_h_0()
+                    .max_h(px(metrics.scaled(160.0)))
+                    .overflow_y_scroll()
+                    .child(top_right),
+            );
         }
         if self.ui.minimap_visible {
-            top_right = top_right.child(self.minimap_panel(cx));
+            corner = corner.child(div().flex_none().child(self.minimap_panel(cx)));
         }
 
         let controls_label = tr(lang, "controls.button");
@@ -720,6 +742,10 @@ impl DesktopRuntime {
                     "viewport.empty_frame_game"
                 },
             )
+        } else if let Some(id) = self.selected_cell_id()
+            && hud.hover.is_none_or(|hover| hover == id)
+        {
+            tr_fmt(lang, "inspector.selected_heading_game", &[&id.to_string()])
         } else if let Some(id) = hud.hover {
             format!(
                 "{} #{id} · {}",
@@ -767,6 +793,7 @@ impl DesktopRuntime {
         let banner = hud.gap_banner.as_ref().map(|gap_text| {
             div()
                 .id("viewport-gap-banner")
+                .occlude()
                 .debug_selector(|| "viewport-gap-banner".into())
                 .min_w_0()
                 .flex()
@@ -872,7 +899,7 @@ impl DesktopRuntime {
             .child(controls_corner)
             .when(banner.is_none(), |area| area.child(bottom_right))
             .children(banner);
-        let viewport = viewport.child(top_right).child(bottom_row);
+        let viewport = viewport.child(corner).child(bottom_row);
         a11y_ui::a11y_style_control(
             viewport,
             &viewport_handle,

@@ -868,11 +868,11 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     (
         "field.hud.cpu_note",
-        "CPU RenderImage heatmap · макс. слоёв {}-{} · шкала ABSOLUTE · палитра v{}",
+        "Тепловая карта на CPU · слоёв {}–{} · абсолютная шкала · палитра v{}",
     ),
     (
         "field.hud.unavailable.no_frame",
-        "FIELD OVERLAY UNAVAILABLE · ожидание первого кадра SimFrameV1",
+        "СЛОИ ПОЛЕЙ · ожидание первого кадра SimFrameV1",
     ),
     (
         "field.hud.no_fabricated",
@@ -880,15 +880,15 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ),
     (
         "field.hud.unavailable.waiting_getfield",
-        "FIELD OVERLAY UNAVAILABLE · ожидание живого ответа GetField v2 (SimFrameV1.field_tiles пуст, {} тайлов)",
+        "СЛОИ ПОЛЕЙ · ожидание ответа GetField v2 (в кадре v1 тайлов {})",
     ),
     (
         "field.hud.source_note.live",
-        "Живые слои приходят из SimHost GetField v2.1 (Light/Nutrients/...); полевые данные не выдумываются — значения никогда не заменяются нулём",
+        "Слои поступают через GetField v2.1. Пропущенные значения сохраняют признак отсутствия данных",
     ),
     (
         "field.hud.unavailable.tiles_no_metadata",
-        "FIELD OVERLAY UNAVAILABLE · присутствует {} полевых тайл(ов), но SimFrameV1 wire v1 не содержит units/range/scale/derived; используйте GetField v2",
+        "СЛОИ ПОЛЕЙ НЕДОСТУПНЫ · в кадре v1 тайлов {}. Единицы, диапазон и шкала приходят через GetField v2",
     ),
     (
         "field.hud.source_note.no_metadata",
@@ -1099,13 +1099,10 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "opacity не конечна или <= 0",
     ),
     ("field.unavailable.message", "ПОЛЕ {}/{} НЕДОСТУПНО · {}"),
-    (
-        "field.plan.no_layers",
-        "FIELD OVERLAY UNAVAILABLE · полевые слои не переданы",
-    ),
+    ("field.plan.no_layers", "СЛОИ ПОЛЕЙ НЕДОСТУПНЫ · нет данных"),
     (
         "field.plan.active",
-        "FIELD OVERLAY ACTIVE · показано {}/{} слой(ев) · лимит {}/{} · {} unavailable · {} сверх лимита",
+        "Слои {}/{} · лимит {}/{} · недоступно {} · сверх лимита {}",
     ),
     (
         "bond.strain_note",
@@ -1178,7 +1175,10 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ("viewport.visible_lod", "{} {} · LOD N {} / M {} / F {}"),
     ("viewport.visual_palette", "{} {} {} · палитра v{}"),
     ("timeline.waiting_summary", "ОЖИДАНИЕ СВОДКИ SimFrameV1…"),
-    ("timeline.summary", "ПОЛЕВЫХ ТАЙЛОВ {} · α {} · СКОРОСТЬ {}"),
+    (
+        "timeline.summary",
+        "ТАЙЛОВ В КАДРЕ v1 {} · α {} · СКОРОСТЬ {}",
+    ),
     ("timeline.summary_no_frame", "КАДРА ЕЩЁ НЕТ"),
     (
         "inspector.omitted.value",

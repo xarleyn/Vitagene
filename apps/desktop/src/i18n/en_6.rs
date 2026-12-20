@@ -1108,7 +1108,10 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "timeline.waiting_summary",
         "WAITING FOR SimFrameV1 SUMMARY…",
     ),
-    ("timeline.summary", "FIELD TILES {} · α {} · SPEED {}"),
+    (
+        "timeline.summary",
+        "v1 FRAME FIELD TILES {} · α {} · SPEED {}",
+    ),
     ("timeline.summary_no_frame", "NO FRAME YET"),
     (
         "inspector.omitted.value",

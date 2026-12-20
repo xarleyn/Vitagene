@@ -234,6 +234,9 @@ impl DesktopRuntime {
 
     pub(crate) fn overlay_chip() -> Div {
         div()
+            // A readout can cover a cell. Never pick or zoom through it.
+            .occlude()
+            .cursor(CursorStyle::Arrow)
             .px_3()
             .py_2()
             .rounded_md()

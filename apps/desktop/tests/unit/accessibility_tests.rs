@@ -1666,6 +1666,51 @@ fn accessibility_shell_keeps_actions_telemetry_and_speed_controls_inside_panels(
 }
 
 #[test]
+fn viewport_readouts_block_pointer_picks_without_disabling_the_world() {
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1680.), px(1000.)));
+        for scale in [100, 125, 150] {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.visual.set_scale_percent(scale);
+                    runtime.ui.visual.dev_mode = true;
+                    runtime.ui.onboarding.reopen();
+                    cx.notify();
+                });
+            });
+            let _ = draw_tree(&view, cx);
+            let _ = draw_tree(&view, cx);
+            let panel = cx.debug_bounds("world-viewport").unwrap();
+            let corner = cx.debug_bounds("viewport-corner").unwrap();
+            let map = cx.debug_bounds("minimap-map").unwrap();
+            let hint = cx.debug_bounds("viewport-hover-hint").unwrap();
+            assert!(
+                map.bottom() <= corner.bottom() && corner.bottom() < hint.top(),
+                "{scale}% map {map:?} or corner {corner:?} collides with {hint:?}"
+            );
+            for name in [
+                "viewport-source",
+                "viewport-corner",
+                "viewport-hover-hint",
+                "world-viewport",
+            ] {
+                let area = cx.debug_bounds(name).unwrap();
+                let pos = if name == "viewport-corner" {
+                    area.origin + point(px(4.), px(4.))
+                } else {
+                    area.center()
+                };
+                assert!(panel.contains(&pos));
+                cx.simulate_mouse_down(pos, MouseButton::Left, Modifiers::none());
+                let picking = cx.update(|_, app| view.read(app).drag.is_some());
+                cx.simulate_mouse_up(pos, MouseButton::Left, Modifiers::none());
+                assert_eq!(picking, name == "world-viewport", "{name} at {scale}%");
+            }
+        }
+    });
+}
+
+#[test]
 fn dismissing_the_guide_restores_viewport_shortcuts() {
     with_a11y_desktop(|view, cx| {
         cx.simulate_resize(size(px(1024.), px(576.)));
