@@ -1,9 +1,64 @@
 use super::*;
+use vitagene_protocol::snapshot_v2::V2_MAX_CELLS;
+
+#[cfg(test)]
+#[path = "../../tests/unit/host_snapshot_size_tests.rs"]
+mod snapshot_size_tests;
+
+// The same ancestor can occur in multiple components. Each occurrence is
+// stored separately, even when the histories are identical.
+fn predecessor_count(lengths: impl Iterator<Item = usize>) -> u64 {
+    lengths.fold(0u64, |sum, len| sum.saturating_add(len as u64))
+}
+
+// Mirrors OrganismStateV2::encode_payload (one uncompressed EvolutionState
+// object). The codec test checks both connected and split graphs.
+fn evolution_state_v2_bytes(sim: &Simulation, predecessors: u64) -> u64 {
+    const VERSION: u64 = size_of::<u16>() as u64;
+    const COUNT: u64 = size_of::<u32>() as u64;
+    const ID: u64 = size_of::<u64>() as u64;
+    const HEADER: u64 = VERSION + ID + 2 * COUNT; // allocator, components, edges
+    const COMPONENT: u64 = 2 * ID + 2 * COUNT; // id, creation tick, two lists
+    let graph = sim.components();
+    HEADER
+        .saturating_add(COMPONENT.saturating_mul(graph.component_count() as u64))
+        .saturating_add(ID.saturating_mul(graph.cell_count() as u64))
+        .saturating_add(ID.saturating_mul(predecessors))
+        .saturating_add((2 * ID).saturating_mul(graph.edge_count() as u64))
+}
+
+fn check_instruction_count(count: usize) -> Result<(), SimErrorV1> {
+    if count > V2_MAX_CELLS {
+        let error = vitagene_protocol::ProtocolError::LengthLimitExceeded {
+            field: "long_state.cell_instructions",
+            actual: count as u64,
+            limit: V2_MAX_CELLS as u64,
+        };
+        return Err(protocol_error(
+            SimErrorCode::PersistenceFailure,
+            false,
+            error.to_string(),
+        ));
+    }
+    Ok(())
+}
 
 fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
     let cells = snapshot.cells.cells.len() as u64;
     let vm = snapshot.vm.states.len() as u64;
     let bonds = snapshot.bonds.bonds.len() as u64;
+    let predecessors = predecessor_count(
+        snapshot
+            .organisms
+            .components
+            .iter()
+            .map(|c| c.predecessors.len()),
+    );
+    let counters = snapshot
+        .scheduler
+        .long_state
+        .as_ref()
+        .map_or(0, |state| state.cell_instructions.len() as u64);
     let fields: u64 = snapshot
         .fields
         .channels
@@ -23,19 +78,41 @@ fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
         .saturating_add(bonds.saturating_mul(2))
         .saturating_add(fields.saturating_mul(2))
         .saturating_add(genome_bytes)
+        .saturating_add(predecessors)
+        .saturating_add(counters)
 }
 
 impl HostCore {
-    pub(super) fn current_snapshot_work_estimate(&self) -> u64 {
+    fn current_snapshot_work_estimate(&self, max_raw_bytes: u64) -> Result<u64, SimErrorV1> {
+        let counters = self.sim.instruction_counts.len();
+        check_instruction_count(counters)?;
+        let predecessors = predecessor_count(
+            self.sim
+                .components()
+                .components()
+                .map(|c| c.predecessors.len()),
+        );
+        let bytes = evolution_state_v2_bytes(&self.sim, predecessors);
+        if bytes > max_raw_bytes {
+            return Err(protocol_error(
+                SimErrorCode::NoSpace,
+                false,
+                format!(
+                    "uncompressed EvolutionState v2 requires {bytes} bytes, CAS limit is {max_raw_bytes}"
+                ),
+            ));
+        }
         let cells = self.sim.cells().len() as u64;
         let genomes = self.sim.genomes().len() as u64;
         let bonds = self.sim.bonds().len() as u64;
         let field_cells = u64::from(self.sim.world().width_cells())
             .saturating_mul(u64::from(self.sim.world().height_cells()));
-        cells
+        Ok(cells
             .saturating_add(genomes.saturating_mul(8))
             .saturating_add(bonds.saturating_mul(2))
             .saturating_add(field_cells.saturating_mul(4))
+            .saturating_add(predecessors)
+            .saturating_add(counters as u64))
     }
 
     pub(super) fn generation_metrics_v1(&self) -> GenerationMetricsV1 {
@@ -124,7 +201,7 @@ impl HostCore {
             }
             _ => {}
         }
-        if self.persistence.is_none() {
+        let Some(persistence) = self.persistence.as_ref() else {
             let reply = self.error_reply(
                 &request,
                 SimStatus::Rejected,
@@ -134,7 +211,7 @@ impl HostCore {
             );
             self.respond_now(&request, reply_tx, reply);
             return;
-        }
+        };
         if let Err(error) = self.check_cancelled() {
             let reply = self.error_reply(
                 &request,
@@ -146,9 +223,7 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
-        if let Some(persistence) = self.persistence.as_ref()
-            && persistence.pending_saves.len() >= self.limits.max_pending_jobs
-        {
+        if persistence.pending_saves.len() >= self.limits.max_pending_jobs {
             let reply = self.error_reply(
                 &request,
                 SimStatus::Rejected,
@@ -162,7 +237,22 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
-        let work = self.current_snapshot_work_estimate();
+        let work = match self
+            .current_snapshot_work_estimate(persistence.repo.cas().limits().max_raw_bytes)
+        {
+            Ok(work) => work,
+            Err(error) => {
+                let reply = self.error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    error.code,
+                    error.retryable,
+                    error.detail,
+                );
+                self.respond_now(&request, reply_tx, reply);
+                return;
+            }
+        };
         if work > self.limits.save_restore_work_budget {
             let reply = self.error_reply(
                 &request,
