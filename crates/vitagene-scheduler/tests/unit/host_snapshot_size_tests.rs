@@ -4,8 +4,11 @@ use tempfile::TempDir;
 use vitagene_core::{Fx, Vec2};
 use vitagene_genevm::ActionIntent;
 use vitagene_morphogenesis::ComponentTracker;
-use vitagene_persistence::{CasLimits, DEFAULT_MANUAL_COMPRESSION_LEVEL};
-use vitagene_protocol::{ObjectKind, V2_SCHEMA_VERSION};
+use vitagene_persistence::{CasLimits, VgsImportOptions};
+use vitagene_protocol::snapshot_v2::{
+    CellInstructionCounterV2, MAX_INSTRUCTION_HISTORY, SchedulerLongStateV2,
+};
+use vitagene_protocol::{DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind, PAGED_SECTION_SCHEMA};
 use vitagene_signaling::SignalingConfig;
 use vitagene_world::WorldConfig;
 
@@ -425,56 +428,179 @@ fn both_budgets_charge_each_predecessor_and_each_retained_counter_once() {
 }
 
 #[test]
-fn preflight_accepts_the_v12_counter_limit_and_rejects_the_next_record() {
-    let field = "long_state.cell_instructions";
-    check_cell_limit(field, V2_MAX_CELLS as u64).unwrap();
-    let error = check_cell_limit(field, V2_MAX_CELLS as u64 + 1).unwrap_err();
-    assert_eq!(error.code, SimErrorCode::PersistenceFailure);
-    assert!(!error.retryable);
-    assert!(error.detail.contains("long_state.cell_instructions"));
+fn history_and_page_limits_are_independent_of_live_cells_and_host_work() {
+    for count in [V2_MAX_CELLS, V2_MAX_CELLS + 1, MAX_INSTRUCTION_HISTORY] {
+        check_instruction_history_count(count).unwrap();
+    }
+    assert!(check_instruction_history_count(MAX_INSTRUCTION_HISTORY + 1).is_err());
+    for kind in ["FieldTile", "EvolutionState"] {
+        check_raw_size(
+            kind,
+            DEFAULT_MAX_RAW_OBJECT_BYTES,
+            DEFAULT_MAX_RAW_OBJECT_BYTES,
+        )
+        .unwrap();
+        check_raw_size(kind, DEFAULT_MAX_RAW_OBJECT_BYTES + 1, MAX_PAGE_RAW_BYTES).unwrap();
+        assert_eq!(
+            check_raw_size(
+                kind,
+                DEFAULT_MAX_RAW_OBJECT_BYTES + 1,
+                MAX_PAGE_RAW_BYTES - 1
+            )
+            .unwrap_err()
+            .code,
+            SimErrorCode::NoSpace
+        );
+    }
+}
+
+fn exercise_paged_world(sim: Simulation, kind: ObjectKind, page_count: usize) {
+    use std::time::Instant;
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    assert_eq!(
+        repo.cas().limits().max_raw_bytes,
+        DEFAULT_MAX_RAW_OBJECT_BYTES
+    );
+    let mut core = host(sim, repo);
+    let work = core
+        .sim
+        .current_snapshot_work_estimate(MAX_PAGE_RAW_BYTES)
+        .unwrap();
+    assert_eq!(
+        core.sim
+            .current_snapshot_work_estimate(MAX_PAGE_RAW_BYTES - 1)
+            .unwrap_err()
+            .code,
+        SimErrorCode::NoSpace
+    );
+    let snapshot = core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    assert_eq!(work, snapshot_work_estimate(&snapshot));
+    if kind == ObjectKind::FieldTile {
+        assert!(work > core.limits.save_restore_work_budget);
+    } else {
+        assert!(work <= core.limits.save_restore_work_budget);
+        core.limits.save_restore_work_budget = work - 1;
+    }
+    let denied = save(&mut core);
+    assert_eq!(denied.status, SimStatus::Rejected);
+    assert!(
+        matches!(denied.body, SimReplyBodyV1::Error(e) if e.code == SimErrorCode::QuotaExceeded)
+    );
+    assert_no_save_started(&core);
+    core.limits.save_restore_work_budget = work;
+    let start = Instant::now();
+    let reply = save(&mut core);
+    assert_eq!(reply.status, SimStatus::Accepted, "{reply:?}");
+    core.pump_pending_saves();
+    let save_time = start.elapsed();
+    let persistence = core.persistence.as_ref().unwrap();
+    let job = &persistence.jobs[&1];
+    assert_eq!(job.state, JobStateV1::Committed, "{job:?}");
+    let id = job.checkpoint_id.unwrap();
+    let repo = &persistence.repo;
+    let manifest = repo.load_manifest(id).unwrap();
+    assert_eq!(
+        manifest
+            .sections
+            .iter()
+            .filter(|s| s.kind == kind.as_u16()
+                && s.required
+                && s.schema_version == PAGED_SECTION_SCHEMA)
+            .count(),
+        page_count
+    );
+    let start = Instant::now();
+    let saved = repo.load_checkpoint_v2(id).unwrap();
+    let load_time = start.elapsed();
+    assert!(saved == snapshot);
+    drop(saved);
+    let transfer = TempDir::new().unwrap();
+    let file = transfer.path().join("transfer.vgs");
+    let dest = WorldRepository::open(transfer.path().join("import")).unwrap();
+    let start = Instant::now();
+    repo.export_vgs_v2(&[id], &file).unwrap();
+    let export_time = start.elapsed();
+    let start = Instant::now();
+    dest.import_vgs(&file, &VgsImportOptions::default())
+        .unwrap();
+    let import_time = start.elapsed();
+    assert!(dest.load_checkpoint_v2(id).unwrap() == snapshot);
+    println!(
+        "{kind}: work={work}, pages={page_count}, save={save_time:?}, load={load_time:?}, export={export_time:?}, import={import_time:?}, vgs={} B",
+        file.metadata().unwrap().len()
+    );
+    core.sim.run_ticks(6).unwrap();
+    let continued = core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    assert!(core.sim.audit().balanced);
+    for fork in [false, true] {
+        let start = Instant::now();
+        let result = restore_or_fork(&mut core, id, fork);
+        println!("fork={fork} elapsed={:?}", start.elapsed());
+        assert_eq!(result.status, SimStatus::Completed, "{result:?}");
+        assert!(core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap() == snapshot);
+        core.sim.run_ticks(6).unwrap();
+        assert!(core.sim.audit().balanced);
+        let actual = core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+        assert_eq!(actual.replay, continued.replay);
+        assert!(actual == continued);
+    }
+    assert_ne!(core.branch_id, HOST_BRANCH_ID);
 }
 
 #[test]
-#[ignore = "large: materializes the default 64 MiB CAS boundary in memory"]
-fn split_chain_exceeds_default_cas_limit_before_compression() {
+#[ignore = "large: exact continuation with 8 million predecessor IDs"]
+fn paged_split_chain() {
     let mut sim = chain(4096);
     split_chain(&mut sim);
-    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
-    let sections = snapshot.encode_sections().unwrap();
-    let section = sections
-        .iter()
-        .find(|s| s.kind == ObjectKind::EvolutionState)
-        .unwrap();
-    assert_eq!(section.schema_version, V2_SCHEMA_VERSION);
-    assert_eq!(section.canonical_payload.len(), 67_174_410);
-    let dir = TempDir::new().unwrap();
-    let repo = WorldRepository::open(dir.path()).unwrap();
-    let limit = repo.cas().limits().max_raw_bytes;
-    assert_eq!(limit, 67_108_864);
-    let expected = section.canonical_payload.len() as u64;
-    assert!(matches!(
-        repo.cas().put_raw_v2(
-            section.kind,
-            section.schema_version,
-            &section.canonical_payload,
-            DEFAULT_MANUAL_COMPRESSION_LEVEL,
-        ),
-        Err(PersistenceError::SizeLimitExceeded {
-            context: "uncompressed object payload",
-            actual,
-            limit: max,
-        }) if actual == expected && max == limit
-    ));
-    drop(sections);
-    drop(snapshot);
-    let mut core = host(sim, repo);
-    let reply = save(&mut core);
-    assert_eq!(reply.status, SimStatus::Rejected);
-    let SimReplyBodyV1::Error(error) = reply.body else {
-        panic!("expected save error")
+    assert_eq!(encoded_bytes(&sim), 67_174_410);
+    exercise_paged_world(sim, ObjectKind::EvolutionState, 17);
+}
+
+#[test]
+#[ignore = "large: both buffers of seven 1024 x 1024 fields"]
+fn paged_maximum_field() {
+    let config = SimConfig {
+        initial_cells: 1,
+        world: WorldConfig::new(1024, 1024, Fx::ONE),
+        ..SimConfig::default()
     };
-    assert_eq!(error.code, SimErrorCode::NoSpace);
-    assert!(error.detail.contains(&expected.to_string()));
-    assert!(error.detail.contains(&limit.to_string()));
-    assert!(core.persistence.unwrap().jobs.is_empty());
+    let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    assert_eq!(
+        sim.to_snapshot_v2_complete(HOST_WORLD_ID)
+            .unwrap()
+            .fields
+            .encode_payload()
+            .unwrap()
+            .len(),
+        83_886_226
+    );
+    exercise_paged_world(sim, ObjectKind::FieldTile, 21);
+}
+
+#[test]
+#[ignore = "large: one live cell, more than a million historical counters"]
+fn paged_instruction_history() {
+    let config = SimConfig {
+        initial_cells: 1,
+        ..SimConfig::default()
+    };
+    let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    let mut snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    snapshot.cells.next_cell_id = V2_MAX_CELLS as u64 + 2;
+    snapshot.scheduler.long_state = Some(SchedulerLongStateV2 {
+        external_matter_input_raw: 0,
+        vm_instructions_u128: 0,
+        cell_instructions: (2..snapshot.cells.next_cell_id)
+            .map(|cell_id| CellInstructionCounterV2 {
+                cell_id,
+                instructions: 0,
+            })
+            .collect(),
+    });
+    let mut sim = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    drop(snapshot);
+    sim.run_ticks(2).unwrap();
+    assert_eq!(sim.instruction_counts.len(), V2_MAX_CELLS + 1);
+    exercise_paged_world(sim, ObjectKind::SchedulerState, 7);
 }

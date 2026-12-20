@@ -335,8 +335,7 @@ impl WorldRepository {
             let registry_ok = match manifest.snapshot_schema_version {
                 V1_SCHEMA_VERSION => VersionRegistry::V1.check(kind, desc.schema_version).is_ok(),
                 V2_SCHEMA_VERSION => {
-                    VersionRegistry::V2.check(kind, desc.schema_version).is_ok()
-                        && desc.schema_version == V2_SCHEMA_VERSION
+                    vitagene_protocol::supports_v2_section(kind, desc.schema_version)
                 }
                 _ => false,
             };
@@ -455,7 +454,7 @@ impl WorldRepository {
                         snapshot.scheduler.tick, manifest.tick
                     ));
                 }
-                match snapshot.encode_sections() {
+                match snapshot.encode_sections_like(manifest) {
                     Ok(encoded) => {
                         self.compare_reencoded_sections(
                             id,
@@ -469,7 +468,7 @@ impl WorldRepository {
                         "checkpoint {id}: re-encoding decoded v2 snapshot failed: {err}"
                     )),
                 }
-                match snapshot.state_hash() {
+                match snapshot.state_hash_like(manifest) {
                     Ok(actual) => {
                         if actual != manifest.state_hash || actual != expected_state_hash {
                             result.issue(format!(

@@ -83,7 +83,7 @@ impl WorldRepository {
                 skipped.push(desc.clone());
                 continue;
             }
-            if desc.schema_version != V2_SCHEMA_VERSION {
+            if !vitagene_protocol::supports_v2_section(kind, desc.schema_version) {
                 if desc.required {
                     return Err(ProtocolError::UnsupportedSchemaVersion {
                         kind,

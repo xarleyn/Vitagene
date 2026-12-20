@@ -1,4 +1,5 @@
 use super::*;
+use crate::{DEFAULT_MAX_RAW_OBJECT_BYTES, PAGED_SECTION_SCHEMA, supports_v2_section};
 
 // ---------------------------------------------------------------------------
 // Aggregate v2 snapshot
@@ -55,19 +56,47 @@ impl WorldSnapshotV2 {
 
     /// Encode all v2 sections canonically, sorted by `(kind, logical_key)`.
     pub fn encode_sections(&self) -> Result<Vec<EncodedSection>, ProtocolError> {
+        self.encode_layout(true)
+    }
+
+    /// Old repositories could have an explicitly increased single-object
+    /// limit. Verify them in their original layout without changing the model.
+    pub fn encode_sections_like(
+        &self,
+        manifest: &ManifestV1,
+    ) -> Result<Vec<EncodedSection>, ProtocolError> {
+        self.encode_layout(
+            manifest
+                .sections
+                .iter()
+                .any(|d| d.schema_version == PAGED_SECTION_SCHEMA),
+        )
+    }
+
+    fn encode_layout(&self, paging: bool) -> Result<Vec<EncodedSection>, ProtocolError> {
         let mut out = Vec::with_capacity(12);
+        let push_large = |out: &mut Vec<EncodedSection>, kind: ObjectKind, payload: Vec<u8>| {
+            if paging
+                && (payload.len() as u64 > DEFAULT_MAX_RAW_OBJECT_BYTES
+                    || (kind == ObjectKind::SchedulerState && self.scheduler.needs_paged_history()))
+            {
+                pages::split(out, kind, &payload)
+            } else {
+                Self::push_section(out, kind, Vec::new(), payload);
+                Ok(())
+            }
+        };
         Self::push_section(
             &mut out,
             ObjectKind::WorldConfig,
             self.world_config.logical_key(),
             self.world_config.encode_payload()?,
         );
-        Self::push_section(
+        push_large(
             &mut out,
             ObjectKind::SchedulerState,
-            self.scheduler.logical_key(),
-            self.scheduler.encode_payload()?,
-        );
+            self.scheduler.encode_for_storage(paging)?,
+        )?;
         Self::push_section(
             &mut out,
             ObjectKind::CellPage,
@@ -86,12 +115,11 @@ impl WorldSnapshotV2 {
             self.bonds.logical_key(),
             self.bonds.encode_payload()?,
         );
-        Self::push_section(
+        push_large(
             &mut out,
             ObjectKind::FieldTile,
-            self.fields.logical_key(),
             self.fields.encode_payload()?,
-        );
+        )?;
         Self::push_section(
             &mut out,
             ObjectKind::Genome,
@@ -116,12 +144,11 @@ impl WorldSnapshotV2 {
             self.physics.logical_key(),
             self.physics.encode_payload()?,
         );
-        Self::push_section(
+        push_large(
             &mut out,
             ObjectKind::EvolutionState,
-            self.organisms.logical_key(),
             self.organisms.encode_payload()?,
-        );
+        )?;
         Self::push_section(
             &mut out,
             ObjectKind::JournalSegment,
@@ -140,7 +167,15 @@ impl WorldSnapshotV2 {
     /// Canonical descriptor state hash of this snapshot (same `VGSTATE1`
     /// formula as v1, over v2 descriptor schema versions/digests).
     pub fn state_hash(&self) -> Result<Digest, ProtocolError> {
-        let sections = self.encode_sections()?;
+        Self::hash_sections(&self.encode_sections()?)
+    }
+
+    /// Verify the physical placement of a specific checkpoint (ADR-0033).
+    pub fn state_hash_like(&self, manifest: &ManifestV1) -> Result<Digest, ProtocolError> {
+        Self::hash_sections(&self.encode_sections_like(manifest)?)
+    }
+
+    pub fn hash_sections(sections: &[EncodedSection]) -> Result<Digest, ProtocolError> {
         let descriptors: Vec<SectionDescriptorV1> =
             sections.iter().map(EncodedSection::descriptor).collect();
         compute_state_hash(&descriptors)
@@ -212,7 +247,15 @@ impl WorldSnapshotV2 {
         let mut organisms: Option<OrganismStateV2> = None;
         let mut replay: Option<ReplayStateV2> = None;
 
-        for desc in &manifest.sections {
+        validate_page_descriptors(&manifest.sections)?;
+        for group in manifest.sections.chunk_by(|a, b| {
+            a.kind == b.kind
+                && a.required
+                && b.required
+                && a.schema_version == PAGED_SECTION_SCHEMA
+                && b.schema_version == PAGED_SECTION_SCHEMA
+        }) {
+            let desc = &group[0];
             let kind = match desc.object_kind() {
                 Ok(kind) => kind,
                 Err(_) => {
@@ -233,7 +276,7 @@ impl WorldSnapshotV2 {
                 }
                 continue;
             }
-            if desc.schema_version != V2_SCHEMA_VERSION {
+            if !supports_v2_section(kind, desc.schema_version) {
                 if desc.required {
                     return Err(ProtocolError::UnsupportedSchemaVersion {
                         kind,
@@ -242,16 +285,31 @@ impl WorldSnapshotV2 {
                 }
                 continue;
             }
-            let payload = payloads.get(&(desc.kind, desc.logical_key.clone())).ok_or(
-                ProtocolError::MissingSectionPayload {
-                    kind: desc.kind,
-                    key_len: desc.logical_key.len(),
-                },
-            )?;
+            let paged = desc.schema_version == PAGED_SECTION_SCHEMA;
+            let joined;
+            let payload = if paged {
+                joined = pages::join(kind, group, payloads)?;
+                &joined
+            } else {
+                payloads.get(&(desc.kind, desc.logical_key.clone())).ok_or(
+                    ProtocolError::MissingSectionPayload {
+                        kind: desc.kind,
+                        key_len: desc.logical_key.len(),
+                    },
+                )?
+            };
+            if paged
+                && kind != ObjectKind::SchedulerState
+                && payload.len() as u64 <= DEFAULT_MAX_RAW_OBJECT_BYTES
+            {
+                return Err(ProtocolError::InvalidPayload("short paged section".into()));
+            }
             macro_rules! decode_singleton {
                 ($slot:expr, $ty:ident, $kind:expr, $label:expr) => {{
                     let decoded = $ty::decode_payload(payload)?;
-                    check_v2_key(desc, &decoded.logical_key(), $kind)?;
+                    if !paged {
+                        check_v2_key(desc, &decoded.logical_key(), $kind)?;
+                    }
                     if $slot.replace(decoded).is_some() {
                         return Err(ProtocolError::DuplicateEntry($label));
                     }
@@ -260,6 +318,19 @@ impl WorldSnapshotV2 {
             match kind {
                 ObjectKind::WorldConfig => {
                     decode_singleton!(world_config, WorldConfigV2, kind, "world config")
+                }
+                ObjectKind::SchedulerState if paged => {
+                    let decoded = SchedulerStateV2::decode_from_storage(payload, true)?;
+                    if payload.len() as u64 <= DEFAULT_MAX_RAW_OBJECT_BYTES
+                        && !decoded.needs_paged_history()
+                    {
+                        return Err(ProtocolError::InvalidPayload(
+                            "short paged scheduler".into(),
+                        ));
+                    }
+                    if scheduler.replace(decoded).is_some() {
+                        return Err(ProtocolError::DuplicateEntry("scheduler state"));
+                    }
                 }
                 ObjectKind::SchedulerState => {
                     decode_singleton!(scheduler, SchedulerStateV2, kind, "scheduler state")

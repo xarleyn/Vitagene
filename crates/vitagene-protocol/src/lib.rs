@@ -52,8 +52,9 @@ pub use migration_v2::{
 };
 pub use registry::{
     DEFAULT_MAX_COMPRESSED_OBJECT_BYTES, DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind,
-    V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VGO_CODEC_ZSTD, VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN,
-    VGO_MAGIC, VersionRegistry, supports_v2_schema,
+    PAGED_SECTION_SCHEMA, V1_SCHEMA_VERSION, V2_SCHEMA_VERSION, VGO_CODEC_ZSTD,
+    VGO_ENVELOPE_VERSION_V1, VGO_HEADER_LEN, VGO_MAGIC, VersionRegistry, supports_v2_schema,
+    supports_v2_section,
 };
 pub use sim::{
     BreakpointSpecV1, CommandId, EventType, FrameKindV1, JobId, JobStateV1, JobStatusV1,

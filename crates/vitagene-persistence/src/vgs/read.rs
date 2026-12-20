@@ -466,7 +466,7 @@ fn validate_vgs_source<S: VgsSource>(
                 )?;
                 let payloads = payloads_for(&manifest);
                 let snapshot = WorldSnapshotV2::from_manifest_sections(&manifest, &payloads)?;
-                if snapshot.state_hash()? != manifest.state_hash {
+                if snapshot.state_hash_like(&manifest)? != manifest.state_hash {
                     return Err(ProtocolError::InvalidVgs(format!(
                         "root manifest {root} state hash mismatch after decoding"
                     ))
@@ -575,6 +575,8 @@ fn validate_one_dependency(
     }
     if let Some(expected) = required_schema_version
         && desc.schema_version != expected
+        && !(expected == V2_SCHEMA_VERSION
+            && vitagene_protocol::supports_v2_section(kind, desc.schema_version))
     {
         if desc.required {
             return Err(ProtocolError::UnsupportedSchemaVersion {

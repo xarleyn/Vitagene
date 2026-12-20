@@ -119,11 +119,18 @@ impl VgoHeader {
                 }
                 other => other,
             })?;
-        if self.uncompressed_length > limits.max_uncompressed_bytes {
+        let max_raw = if self.schema_version == crate::PAGED_SECTION_SCHEMA {
+            limits
+                .max_uncompressed_bytes
+                .min(crate::snapshot_v2::MAX_PAGE_RAW_BYTES)
+        } else {
+            limits.max_uncompressed_bytes
+        };
+        if self.uncompressed_length > max_raw {
             return Err(ProtocolError::LengthLimitExceeded {
                 field: "uncompressed_length",
                 actual: self.uncompressed_length,
-                limit: limits.max_uncompressed_bytes,
+                limit: max_raw,
             });
         }
         if self.compressed_length > limits.max_compressed_bytes {

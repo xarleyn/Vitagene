@@ -8,7 +8,7 @@ use vitagene_core::{CellId, Fx};
 use vitagene_protocol::snapshot_v2::{
     CellInstructionCounterV2, HeadingV2, SchedulerLongStateV2, SchedulerStateV2, V2_MAX_CELLS,
 };
-use vitagene_protocol::{ProtocolError, StateRootV2Error, WorldId};
+use vitagene_protocol::{ObjectKind, PAGED_SECTION_SCHEMA, ProtocolError, WorldId};
 use vitagene_scheduler::{G0_PHOTOTROPH_ASM, HOST_WORLD_ID, SimConfig, SimError, Simulation};
 use vitagene_world::WorldConfig;
 
@@ -320,13 +320,21 @@ fn instruction_history_at_limit_then_one_real_vm_tick() {
         limit,
     };
     assert_eq!(over.scheduler.encode_payload().unwrap_err(), error);
-    assert_eq!(over.state_hash().unwrap_err(), error);
+    let pages = over.encode_sections().unwrap();
     assert_eq!(
-        over.state_root_v2().unwrap_err(),
-        StateRootV2Error::Protocol(error.clone())
+        pages
+            .iter()
+            .filter(|s| s.kind == ObjectKind::SchedulerState
+                && s.schema_version == PAGED_SECTION_SCHEMA)
+            .count(),
+        7
     );
-    assert!(matches!(
-        Simulation::from_snapshot_v2(&over),
-        Err(SimError::Protocol(err)) if err == error
-    ));
+    drop(pages);
+    let hash = over.state_hash().unwrap();
+    let root = over.state_root_v2().unwrap().root();
+    let restored = Simulation::from_snapshot_v2(&over).unwrap();
+    let copy = restored.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    assert!(copy == over);
+    assert_eq!(copy.state_hash().unwrap(), hash);
+    assert_eq!(copy.state_root_v2().unwrap().root(), root);
 }

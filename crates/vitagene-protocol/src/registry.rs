@@ -24,6 +24,8 @@ pub const V1_SCHEMA_VERSION: u16 = 1;
 /// Additive v2 snapshot section schema version (kind IDs stay `1..=14`;
 /// `Manifest` remains v1 and `.vgo` envelopes remain `VGO1` v1).
 pub const V2_SCHEMA_VERSION: u16 = 2;
+/// ADR-0033. Physical page envelope, never a whole snapshot version.
+pub const PAGED_SECTION_SCHEMA: u16 = 3;
 /// Default maximum canonical payload size (64 MiB).
 pub const DEFAULT_MAX_RAW_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
 /// Default maximum compressed payload size (64 MiB + 1 MiB framing slack).
@@ -176,6 +178,19 @@ pub const fn supports_v2_schema(kind: ObjectKind) -> bool {
     )
 }
 
+/// A v2 manifest may refer to a complete v2 payload or to mandatory
+/// schema-3 pages of these three kinds. It may never mix in a v1 payload.
+pub const fn supports_v2_section(kind: ObjectKind, version: u16) -> bool {
+    match version {
+        V2_SCHEMA_VERSION => supports_v2_schema(kind),
+        PAGED_SECTION_SCHEMA => matches!(
+            kind,
+            ObjectKind::FieldTile | ObjectKind::EvolutionState | ObjectKind::SchedulerState
+        ),
+        _ => false,
+    }
+}
+
 /// Registry of supported `(kind, schema_version)` pairs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionRegistry {
@@ -197,7 +212,7 @@ impl VersionRegistry {
         if schema_version == self.supported_version(kind) {
             return true;
         }
-        self.allow_v2 && schema_version == V2_SCHEMA_VERSION && supports_v2_schema(kind)
+        self.allow_v2 && supports_v2_section(kind, schema_version)
     }
 
     /// Validate `(kind, schema_version)`; zero and mismatching versions are

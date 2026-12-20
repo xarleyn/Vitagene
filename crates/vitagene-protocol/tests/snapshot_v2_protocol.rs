@@ -68,6 +68,55 @@ fn v2_snapshot_manifest_roundtrip_and_version_registry() {
 }
 
 #[test]
+#[ignore = "large: legacy single-object repository with an increased CAS limit"]
+fn legacy_oversize_field_retains_its_original_checkpoint_hash() {
+    let mut snapshot = WorldSnapshotV2::fixture_v2();
+    let params = || vitagene_protocol::fixture_manifest_params_v2(BranchId::from_u128(209), None);
+    snapshot.world_config.geometry.width_cells = 1024;
+    snapshot.world_config.geometry.height_cells = 1024;
+    let mut sections = snapshot.encode_sections().unwrap();
+    let field = &mut snapshot.fields;
+    field.width = snapshot.world_config.geometry.width_cells;
+    field.height = snapshot.world_config.geometry.height_cells;
+    let n = (field.width * field.height) as usize;
+    for channel in &mut field.channels {
+        channel.current_raw.resize(n, 7);
+        channel.next_raw.resize(n, 11);
+    }
+    field.flow.resize(n, field.flow[0]);
+    field.organic_fuel.resize(n, 0);
+    field.organic_detritus.resize(n, 0);
+    // Simulate the old writer independently of the placement policy.
+    let old = sections
+        .iter_mut()
+        .find(|s| s.kind == ObjectKind::FieldTile)
+        .unwrap();
+    old.canonical_payload = field.encode_payload().unwrap();
+    old.object_digest = vitagene_protocol::compute_content_digest(
+        old.kind,
+        old.schema_version,
+        &old.canonical_payload,
+    );
+    let old_manifest = snapshot.build_manifest(&sections, params()).unwrap();
+    let payloads = sections
+        .into_iter()
+        .map(|s| ((s.kind.as_u16(), s.logical_key), s.canonical_payload))
+        .collect();
+    let copy = WorldSnapshotV2::from_manifest_sections(&old_manifest, &payloads).unwrap();
+    assert!(copy == snapshot);
+    drop(payloads);
+    assert_eq!(
+        copy.state_hash_like(&old_manifest).unwrap(),
+        old_manifest.state_hash
+    );
+    assert_ne!(copy.state_hash().unwrap(), old_manifest.state_hash);
+    let paged = copy
+        .build_manifest(&copy.encode_sections().unwrap(), params())
+        .unwrap();
+    assert_eq!(copy.state_hash_like(&paged).unwrap(), paged.state_hash);
+}
+
+#[test]
 fn v2_manifest_rejects_duplicate_or_missing_required_sections() {
     let snapshot = WorldSnapshotV2::fixture_v2();
     let sections = snapshot.encode_sections().unwrap();

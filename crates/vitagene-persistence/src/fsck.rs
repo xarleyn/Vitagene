@@ -390,8 +390,7 @@ fn validate_manifests(cas: &CasStore, scan: &mut CasScan) -> Result<(), Persiste
             let supported = match manifest.snapshot_schema_version {
                 V1_SCHEMA_VERSION => VersionRegistry::V1.check(kind, desc.schema_version).is_ok(),
                 V2_SCHEMA_VERSION => {
-                    VersionRegistry::V2.check(kind, desc.schema_version).is_ok()
-                        && desc.schema_version == V2_SCHEMA_VERSION
+                    vitagene_protocol::supports_v2_section(kind, desc.schema_version)
                 }
                 _ => false,
             };
@@ -608,7 +607,7 @@ fn validate_snapshot_decode(
                     false,
                 ));
             }
-            if let Ok(actual) = snapshot.state_hash()
+            if let Ok(actual) = snapshot.state_hash_like(manifest)
                 && actual != manifest.state_hash
             {
                 return Some(issue(
@@ -622,7 +621,7 @@ fn validate_snapshot_decode(
                 ));
             }
             if skipped_optional == 0
-                && let Ok(encoded) = snapshot.encode_sections()
+                && let Ok(encoded) = snapshot.encode_sections_like(manifest)
             {
                 let mut expected: BTreeSet<_> = manifest
                     .sections
@@ -1327,8 +1326,7 @@ fn analyze(
                     VersionRegistry::V1.check(kind, desc.schema_version).is_ok()
                 }),
                 V2_SCHEMA_VERSION => desc.object_kind().ok().is_some_and(|kind| {
-                    VersionRegistry::V2.check(kind, desc.schema_version).is_ok()
-                        && desc.schema_version == V2_SCHEMA_VERSION
+                    vitagene_protocol::supports_v2_section(kind, desc.schema_version)
                 }),
                 _ => false,
             };

@@ -794,6 +794,7 @@ enum BudgetCase {
     BelowBefore,
     BelowAfter,
     ExactAfter,
+    PagedAfter,
 }
 
 #[test]
@@ -811,6 +812,12 @@ fn intervention_snapshot_budget_allows_exact_cost_and_restore() {
     intervention_snapshot_budget(BudgetCase::ExactAfter);
 }
 
+#[test]
+#[ignore = "large: both sides of a paged intervention and GC"]
+fn paged_intervention_keeps_both_pinned_snapshots_after_gc() {
+    intervention_snapshot_budget(BudgetCase::PagedAfter);
+}
+
 fn intervention_snapshot_budget(case: BudgetCase) {
     use crate::host::HostLimits;
     use vitagene_core::Fx;
@@ -820,9 +827,14 @@ fn intervention_snapshot_budget(case: BudgetCase) {
 
     let dir = TempDir::new().unwrap();
     let repo = WorldRepository::open(dir.path()).unwrap();
+    let side = if case == BudgetCase::PagedAfter {
+        1024
+    } else {
+        8
+    };
     let config = SimConfig {
         initial_cells: 1,
-        world: WorldConfig::new(8, 8, Fx::ONE),
+        world: WorldConfig::new(side, side, Fx::ONE),
         ..small_config()
     };
     let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
@@ -836,12 +848,14 @@ fn intervention_snapshot_budget(case: BudgetCase) {
         .unwrap();
     // One founder and one VM, no bonds, ancestors or instruction counters.
     // Injecting the same genome adds one cell and one VM, no new genome.
-    let before = 4 * 8 * 8 * 7 + 2 + (snapshot.genomes.entries[0].bytes.len() as u64).div_ceil(64);
+    let before = 4 * u64::from(side).pow(2) * 7
+        + 2
+        + (snapshot.genomes.entries[0].bytes.len() as u64).div_ceil(64);
     let after = before + 2;
     let budget = match case {
         BudgetCase::BelowBefore => before - 1,
         BudgetCase::BelowAfter => after - 1,
-        BudgetCase::ExactAfter => after,
+        BudgetCase::ExactAfter | BudgetCase::PagedAfter => after,
     };
     let host = SimHost::spawn_with_repository_and_limits(
         sim,
@@ -920,7 +934,7 @@ fn intervention_snapshot_budget(case: BudgetCase) {
             rows.checkpoints.iter().filter(|row| row.pinned).count()
         );
         assert!(
-            case == BudgetCase::ExactAfter,
+            matches!(case, BudgetCase::ExactAfter | BudgetCase::PagedAfter),
             "unexpected success at budget {budget}"
         );
         assert_eq!(rows.checkpoints.len(), 3);
@@ -941,12 +955,56 @@ fn intervention_snapshot_budget(case: BudgetCase) {
             .unwrap();
         assert_eq!(original.status, SimStatus::Completed, "{original:?}");
         assert_eq!(host.state_hash().unwrap(), hash);
+        if case == BudgetCase::PagedAfter {
+            use vitagene_persistence::GcOptions;
+            use vitagene_protocol::PAGED_SECTION_SCHEMA;
+            drop(host);
+            let repo = WorldRepository::open(dir.path()).unwrap();
+            repo.gc(
+                &GcOptions {
+                    grace_period_secs: 0,
+                    ..GcOptions::default()
+                },
+                false,
+            )
+            .unwrap();
+            for (id, count) in [
+                (applied.checkpoint_before, 1),
+                (applied.checkpoint_after, 2),
+            ] {
+                assert!(
+                    rows.checkpoints
+                        .iter()
+                        .any(|row| row.checkpoint_id == id && row.pinned)
+                );
+                let manifest = repo.load_manifest(id).unwrap();
+                assert_eq!(
+                    manifest
+                        .sections
+                        .iter()
+                        .filter(|s| s.schema_version == PAGED_SECTION_SCHEMA)
+                        .count(),
+                    21
+                );
+                let saved = repo.load_checkpoint_v2(id).unwrap();
+                assert_eq!(saved.cells.cells.len(), count);
+                assert_eq!(saved.fields, snapshot.fields);
+                assert!(
+                    Simulation::from_snapshot_v2(&saved)
+                        .unwrap()
+                        .audit()
+                        .balanced
+                );
+            }
+        }
         return;
     }
     let (expected_work, phase) = match case {
         BudgetCase::BelowBefore => (before, "checkpoint-before"),
         BudgetCase::BelowAfter => (after, "checkpoint-after"),
-        BudgetCase::ExactAfter => panic!("exact cost must succeed: {reply:?}"),
+        BudgetCase::ExactAfter | BudgetCase::PagedAfter => {
+            panic!("exact cost must succeed: {reply:?}")
+        }
     };
     assert_eq!(reply.status, SimStatus::Rejected, "{reply:?}");
     assert_eq!(reply.revision, 0);

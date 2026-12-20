@@ -1,5 +1,8 @@
 use super::*;
-use vitagene_protocol::snapshot_v2::{V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS};
+use vitagene_protocol::snapshot_v2::{
+    MAX_PAGE_RAW_BYTES, V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS, check_instruction_history_count,
+    largest_section_object,
+};
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_snapshot_size_tests.rs"]
@@ -11,8 +14,7 @@ fn predecessor_count(lengths: impl Iterator<Item = usize>) -> u64 {
     lengths.fold(0u64, |sum, len| sum.saturating_add(len as u64))
 }
 
-// Mirrors OrganismStateV2::encode_payload (one uncompressed EvolutionState
-// object). The codec test checks both connected and split graphs.
+// Mirrors OrganismStateV2::encode_payload before physical paging.
 fn evolution_state_v2_bytes(sim: &Simulation, predecessors: u64) -> u64 {
     const VERSION: u64 = size_of::<u16>() as u64;
     const COUNT: u64 = size_of::<u32>() as u64;
@@ -44,6 +46,8 @@ fn check_cell_limit(field: &'static str, count: u64) -> Result<(), SimErrorV1> {
 }
 
 fn check_raw_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), SimErrorV1> {
+    let bytes = largest_section_object(bytes)
+        .map_err(|e| protocol_error(SimErrorCode::PersistenceFailure, false, e.to_string()))?;
     if bytes > max_raw_bytes {
         return Err(protocol_error(
             SimErrorCode::NoSpace,
@@ -55,7 +59,7 @@ fn check_raw_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), SimE
 }
 
 // FieldStateV2::encode_payload writes all scalar buffers, flow, both organic
-// grids and per-channel sinks as a single uncompressed FieldTile object.
+// grids and per-channel sinks before paging.
 fn field_tile_v2_bytes(area: u64, channels: u64) -> u64 {
     const COUNT: u64 = size_of::<u32>() as u64;
     const SCALAR: u64 = size_of::<i32>() as u64;
@@ -141,7 +145,11 @@ fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
 impl Simulation {
     fn current_snapshot_work_estimate(&self, max_raw_bytes: u64) -> Result<u64, SimErrorV1> {
         let counters = self.instruction_counts.len();
-        check_cell_limit("long_state.cell_instructions", counters as u64)?;
+        check_instruction_history_count(counters)
+            .map_err(|e| protocol_error(SimErrorCode::PersistenceFailure, false, e.to_string()))?;
+        if counters > V2_MAX_CELLS {
+            check_raw_size("SchedulerState", MAX_PAGE_RAW_BYTES, max_raw_bytes)?;
+        }
         let predecessors =
             predecessor_count(self.components().components().map(|c| c.predecessors.len()));
         check_raw_size(

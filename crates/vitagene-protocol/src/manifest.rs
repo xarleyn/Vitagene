@@ -457,6 +457,9 @@ impl ManifestV1 {
             sections.push(decode_descriptor(&mut dec)?);
         }
         validate_descriptor_order(&sections)?;
+        if snapshot_schema_version == crate::V2_SCHEMA_VERSION {
+            crate::snapshot_v2::validate_page_descriptors(&sections)?;
+        }
         dec.finish()?;
 
         Ok(Self {

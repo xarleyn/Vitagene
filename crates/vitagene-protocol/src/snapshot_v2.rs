@@ -7,7 +7,7 @@
 //!   `schema_version = 2` for its logical sections. `Manifest` stays
 //!   `Manifest` v1; its existing `snapshot_schema_version` field is `2` for a
 //!   v2 snapshot. `.vgo` envelopes remain `VGO1` v1 (only the inner section
-//!   `schema_version` is 2).
+//!   `schema_version` is 2, or 3 for mandatory pages per ADR-0033).
 //! * v1 readers reject a v2 manifest with `UnsupportedSnapshotSchemaVersion(2)`
 //!   and/or `UnsupportedSchemaVersion { kind, version: 2 }`; v2 readers accept
 //!   both v1 and v2 sections but load each snapshot schema through its own
@@ -323,6 +323,7 @@ pub fn fixture_manifest_params_v2(
 mod cells;
 mod config;
 mod fields;
+mod pages;
 mod scheduler;
 mod snapshot;
 mod state;
@@ -331,6 +332,7 @@ mod transmission;
 pub use cells::*;
 pub use config::*;
 pub use fields::*;
+pub use pages::*;
 pub use scheduler::*;
 pub use snapshot::*;
 pub use state::*;

@@ -1205,31 +1205,23 @@ pub struct SchedulerLongStateV2 {
 }
 
 impl SchedulerLongStateV2 {
-    /// Check the v12 counter limit and canonical, unique cell IDs before
-    /// encoding or restoring an in-memory snapshot. Dead IDs remain valid.
+    /// Validate logical history, including dead IDs. Extension 12 keeps its
+    /// narrower wire bound, even when called by a page-capable reader.
     pub fn validate(&self) -> Result<(), ProtocolError> {
         ensure_strictly_sorted_by(
             &self.cell_instructions,
             |entry| entry.cell_id,
             "long_state.cell_instructions",
         )?;
-        if self.cell_instructions.len() > V2_MAX_CELLS {
-            return Err(ProtocolError::LengthLimitExceeded {
-                field: "long_state.cell_instructions",
-                actual: self.cell_instructions.len() as u64,
-                limit: V2_MAX_CELLS as u64,
-            });
-        }
-        Ok(())
+        check_instruction_history_count(self.cell_instructions.len())
     }
 
-    pub(crate) fn encode_into(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
-        self.validate()?;
+    fn encode_into(&self, enc: &mut Encoder, limit: usize) -> Result<(), ProtocolError> {
         enc.write_i64(self.external_matter_input_raw);
         enc.write_u128(self.vm_instructions_u128);
         enc.write_count_u32(
             self.cell_instructions.len(),
-            V2_MAX_CELLS,
+            limit,
             "long_state.cell_instructions",
         )?;
         for entry in &self.cell_instructions {
@@ -1239,10 +1231,10 @@ impl SchedulerLongStateV2 {
         Ok(())
     }
 
-    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+    fn decode_from(dec: &mut Decoder<'_>, limit: usize) -> Result<Self, ProtocolError> {
         let external_matter_input_raw = dec.read_i64()?;
         let vm_instructions_u128 = dec.read_u128()?;
-        let count = dec.read_count_u32(V2_MAX_CELLS, "long_state.cell_instructions")?;
+        let count = dec.read_count_u32(limit, "long_state.cell_instructions")?;
         dec.ensure_remaining(count.saturating_mul(24))?;
         let mut cell_instructions = Vec::with_capacity(count);
         for _ in 0..count {
@@ -1367,6 +1359,16 @@ impl SchedulerStateV2 {
     }
 
     pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.encode_for_storage(false)
+    }
+
+    pub(super) fn needs_paged_history(&self) -> bool {
+        self.long_state
+            .as_ref()
+            .is_some_and(|s| s.cell_instructions.len() > V2_MAX_CELLS)
+    }
+
+    pub(super) fn encode_for_storage(&self, paging: bool) -> Result<Vec<u8>, ProtocolError> {
         self.validate()?;
         let mut enc = Encoder::with_capacity(512);
         write_version(&mut enc);
@@ -1426,7 +1428,8 @@ impl SchedulerStateV2 {
             // Additive extension v12 (VIT-34): all existing optional sections
             // plus long-state ledger/counters. Flags are interleaved with
             // payloads like v11; phenotype carries an explicit extended flag.
-            enc.write_u8(12);
+            let extended = paging && self.needs_paged_history();
+            enc.write_u8(if extended { 13 } else { 12 });
             enc.write_bool(self.combat.is_some());
             if let Some(combat) = &self.combat {
                 combat.encode_into(&mut enc)?;
@@ -1473,7 +1476,14 @@ impl SchedulerStateV2 {
             if let Some(careers) = &self.careers {
                 careers.encode_into(&mut enc)?;
             }
-            long_state.encode_into(&mut enc)?;
+            long_state.encode_into(
+                &mut enc,
+                if extended {
+                    MAX_INSTRUCTION_HISTORY
+                } else {
+                    V2_MAX_CELLS
+                },
+            )?;
         } else if self
             .phenotype
             .as_ref()
@@ -1799,6 +1809,10 @@ impl SchedulerStateV2 {
     }
 
     pub fn decode_payload(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        Self::decode_from_storage(bytes, false)
+    }
+
+    pub(super) fn decode_from_storage(bytes: &[u8], paged: bool) -> Result<Self, ProtocolError> {
         let mut dec = Decoder::new(bytes);
         read_version(&mut dec)?;
         let tick = dec.read_u64()?;
@@ -2089,14 +2103,14 @@ impl SchedulerStateV2 {
                         careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
                     }
                 }
-                12 => {
+                12 | 13 if version == 12 || paged => {
                     let read_flag =
                         |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
                             match dec.read_u8()? {
                                 0 => Ok(false),
                                 1 => Ok(true),
                                 _ => Err(ProtocolError::InvalidPayload(format!(
-                                    "v2 scheduler extension 12 {label} flag must be 0 or 1"
+                                    "v2 scheduler extension {version} {label} flag must be 0 or 1"
                                 ))),
                             }
                         };
@@ -2135,7 +2149,18 @@ impl SchedulerStateV2 {
                     if dec.read_bool()? {
                         careers = Some(crate::career::CareerSnapshotV1::decode_from(&mut dec)?);
                     }
-                    long_state = Some(SchedulerLongStateV2::decode_from(&mut dec)?);
+                    let limit = if version == 13 {
+                        MAX_INSTRUCTION_HISTORY
+                    } else {
+                        V2_MAX_CELLS
+                    };
+                    let state = SchedulerLongStateV2::decode_from(&mut dec, limit)?;
+                    if version == 13 && state.cell_instructions.len() <= V2_MAX_CELLS {
+                        return Err(ProtocolError::InvalidPayload(
+                            "short history in scheduler extension 13".into(),
+                        ));
+                    }
+                    long_state = Some(state);
                 }
                 version @ (9 | 10) => {
                     let read_flag =
