@@ -64,11 +64,12 @@ fn check_v2_both_orders(world: &World, bodies: &[PhysicsBody]) {
     let report = run(&mut forward);
     assert_eq!(report.contact_pairs, expected, "world={:?}", world.config());
     assert_eq!(run(&mut backward), report);
-    // A single bucket makes every live pair a candidate under solver 1.
+    // A single bucket makes every live pair a candidate. Use v2 throughout
+    // so the reference also supports sums beyond the Q16.16 limit.
     // Compare forces via the full integrated body states, not just counts.
     let one_bucket = PhysicsConfig {
         neighbor_search_radius: world.world_width().max(world.world_height()),
-        ..config(1)
+        ..config(2)
     };
     let mut reference = bodies.to_vec();
     let direct = step_physics_with_flow(
@@ -84,6 +85,77 @@ fn check_v2_both_orders(world: &World, bodies: &[PhysicsBody]) {
     forward.sort_unstable_by_key(|b| b.id);
     backward.sort_unstable_by_key(|b| b.id);
     assert_eq!(backward, forward);
+}
+
+#[test]
+fn wide_radii_overlap_across_a_walled_diagonal_and_at_external_min() {
+    let world =
+        World::new(WorldConfig::new(1, 1, Fx::from_int(30_000)).with_boundary(Boundary::Walled))
+            .unwrap();
+    let radius = Fx::from_int(22_000);
+    let a = PhysicsBody::new(CellId(1), Vec2::ZERO, radius, Fx::ONE);
+    let b = PhysicsBody::new(CellId(2), world.world_size(), radius, Fx::ONE);
+    assert_eq!(step(&world, &mut [a, b], 1).contact_pairs, 0);
+    let mut bodies = [a, b];
+    assert_eq!(step(&world, &mut bodies, 2).contact_pairs, 1);
+    assert!(bodies[0].vel.x < Fx::ZERO && bodies[0].vel.y < Fx::ZERO);
+    assert!(bodies[1].vel.x > Fx::ZERO && bodies[1].vel.y > Fx::ZERO);
+    check_v2_both_orders(&world, &[a, b]);
+
+    // (22_500, 30_000, 37_500) is an exact 3:4:5 triangle in raw units.
+    let mut tangent = a;
+    tangent.radius = Fx::from_int(18_750);
+    let mut other = b;
+    other.radius = tangent.radius;
+    other.pos.x = Fx::from_int(22_500);
+    assert_eq!(step(&world, &mut [tangent, other], 2).contact_pairs, 0);
+    other.radius = Fx::from_raw(other.radius.raw() + 1);
+    assert_eq!(step(&world, &mut [tangent, other], 2).contact_pairs, 1);
+
+    // The squared distance is exactly 2^63. The two largest radii also
+    // produce a squared sum greater than i64::MAX.
+    let mut outside = [
+        PhysicsBody::new(CellId(1), Vec2::ZERO, Fx::MAX, Fx::ONE),
+        PhysicsBody::new(CellId(2), Vec2::splat(Fx::MIN), Fx::MAX, Fx::ONE),
+    ];
+    check_v2_both_orders(&world, &outside);
+    assert_eq!(step(&world, &mut outside, 2).contact_pairs, 1);
+    assert!(outside[1].vel.x < Fx::ZERO && outside[1].vel.y < Fx::ZERO);
+}
+
+#[test]
+fn soft_contact_scales_the_full_depth_before_saturating_the_force() {
+    let world =
+        World::new(WorldConfig::new(1, 1, Fx::from_int(30_000)).with_boundary(Boundary::Walled))
+            .unwrap();
+    let radius = Fx::from_int(22_000);
+    let initial = [
+        PhysicsBody::new(CellId(1), Vec2::ZERO, radius, Fx::ONE),
+        PhysicsBody::new(CellId(2), Vec2::from_ints(10_000, 0), radius, Fx::ONE),
+    ];
+    // With unit mass, one tick per second and no drag the velocity kick
+    // exposes the actual spring force, including a half-raw-unit rounding tie.
+    for version in [1, 2] {
+        let settings = PhysicsConfig {
+            tick_hz: 1,
+            drag: Fx::ZERO,
+            contact_stiffness: Fx::HALF,
+            max_radius: radius,
+            neighbor_search_radius: Fx::MAX,
+            max_speed: Fx::MAX,
+            max_acceleration: Fx::MAX,
+            ..config(version)
+        };
+        let mut bodies = initial;
+        bodies[0].radius = Fx::from_raw(radius.raw() - 1);
+        let report = step_physics(&world, &mut bodies, &mut BondStore::new(), &settings, Tick(1))
+            .unwrap();
+        assert_eq!(report.contact_pairs, 1);
+        // V1 clips 44_000 to just under 32_768 before subtracting 10_000.
+        let force = Fx::from_int(if version == 1 { 11_384 } else { 17_000 });
+        assert_eq!(bodies[0].vel, Vec2::new(-force, Fx::ZERO));
+        assert_eq!(bodies[1].vel, Vec2::new(force, Fx::ZERO));
+    }
 }
 
 #[test]

@@ -6,16 +6,25 @@ use crate::{Bond, PhysicsRemainders};
 use proptest::prelude::*;
 use vitagene_world::{Boundary, WorldConfig};
 
-// Preserve the version-specific grid, but use the original candidate sort,
-// world displacement and full-width arithmetic. This includes radius saturation.
+// Check v2 against every live pair without reusing the grid or its arithmetic.
+// V1 keeps its historical candidate omissions and saturated radius sums.
 pub(super) fn reference_contacts(
     grid: &ContactGrid,
     world: &World,
     i: usize,
     bodies: &[PhysicsBody],
+    v2: bool,
 ) -> Vec<Contact> {
     let mut indices = Vec::new();
-    grid.candidates(i, bodies, |j| indices.push(j));
+    if v2 {
+        for (j, b) in bodies.iter().enumerate() {
+            if b.alive && b.id > bodies[i].id {
+                indices.push(j);
+            }
+        }
+    } else {
+        grid.candidates(i, bodies, |j| indices.push(j));
+    }
     indices.sort_unstable_by_key(|&j| bodies[j].id);
     indices.dedup_by_key(|j| bodies[*j].id);
     let expected: Vec<_> = indices
@@ -25,11 +34,16 @@ pub(super) fn reference_contacts(
             let dx = i128::from(delta.x.raw());
             let dy = i128::from(delta.y.raw());
             let sq = dx * dx + dy * dy;
-            let sum = i128::from(bodies[i].radius.saturating_add(bodies[j].radius).raw());
+            let sum = if v2 {
+                i128::from(bodies[i].radius.raw()) + i128::from(bodies[j].radius.raw())
+            } else {
+                i128::from(bodies[i].radius.saturating_add(bodies[j].radius).raw())
+            };
             (sum > 0 && sq < sum * sum).then(|| Contact {
                 index: j,
                 delta,
                 distance_sq: u64::try_from(sq).unwrap(),
+                radius_sum_raw: u32::try_from(sum).unwrap(),
             })
         })
         .collect();
@@ -172,6 +186,10 @@ fn ordered_contacts_match_with_bonds_ties_tangency_and_saturation() {
     a.radius = Fx::from_int(22_000);
     b.radius = a.radius;
     compare(&large, &[a, b], &BondStore::new(), config);
+    b.pos = Vec2::splat(Fx::MIN);
+    a.radius = Fx::MAX;
+    b.radius = Fx::MAX;
+    compare(&large, &[b, a], &BondStore::new(), config);
 }
 
 proptest! {
@@ -185,6 +203,21 @@ proptest! {
         let root = old_root(sq);
         prop_assert_eq!(u128::from(square.isqrt()), root);
         prop_assert_eq!(isqrt_ceil_u128(sq), root + u128::from(root * root < sq));
+    }
+
+    #[test]
+    fn full_range_discs_match_direct_search(
+        periodic in any::<bool>(),
+        raw in prop::collection::vec((any::<i32>(), any::<i32>(), 1..=i32::MAX), 2..=10),
+    ) {
+        let boundary = if periodic { Boundary::Toroidal } else { Boundary::Walled };
+        let world = World::new(WorldConfig::new(1, 1, Fx::MAX).with_boundary(boundary)).unwrap();
+        let bodies: Vec<_> = raw.into_iter().enumerate().map(|(i, (x, y, radius))| {
+            let mut body = disc(i as u64 + 1, Vec2::new(Fx::from_raw(x), Fx::from_raw(y)));
+            body.radius = Fx::from_raw(radius);
+            body
+        }).collect();
+        compare(&world, &bodies, &BondStore::new(), PhysicsConfig::default());
     }
 
     #[test]

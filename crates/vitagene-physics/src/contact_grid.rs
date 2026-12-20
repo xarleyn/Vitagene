@@ -13,12 +13,23 @@ const MAX_DENSE_BUCKETS: u64 = 4_194_304;
 
 type Bucket = (u32, u32);
 
+/// Two validated positive Q16.16 radii sum to at most 2^32 - 2 raw units.
+/// Solver 1 historically saturated the sum before testing for overlap.
+fn radius_sum_raw(a: Fx, b: Fx, v2: bool) -> u32 {
+    if v2 {
+        a.raw() as u32 + b.raw() as u32
+    } else {
+        a.saturating_add(b).raw() as u32
+    }
+}
+
 /// Geometry of an overlapping candidate, before checking for a bond.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Contact {
     pub index: usize,
     pub delta: Vec2,
     pub distance_sq: u64,
+    pub radius_sum_raw: u32,
 }
 
 enum Storage {
@@ -33,6 +44,7 @@ pub(crate) struct ContactGrid {
     width: u32,
     height: u32,
     periodic: bool,
+    v2: bool,
     extent: Vec2,
     coordinates: Vec<Bucket>,
     storage: Storage,
@@ -43,11 +55,13 @@ impl ContactGrid {
         world: &World,
         bodies: &[PhysicsBody],
         order: &[usize],
-        step: Fx,
+        search_radius: Fx,
+        max_radius: Fx,
         v2: bool,
     ) -> Option<Self> {
         let periodic = world.boundary() == Boundary::Toroidal;
-        let size = step.raw() as u32;
+        let diameter = radius_sum_raw(max_radius, max_radius, v2);
+        let size = diameter.max(search_radius.raw() as u32);
         // A short final strip can hide a seam contact one extra bucket away.
         // On a v2 torus join it to the last full strip. Every axis now has
         // either a single bucket or a minimum bucket width of one diameter.
@@ -120,6 +134,7 @@ impl ContactGrid {
             width,
             height,
             periodic,
+            v2,
             extent,
             coordinates,
             storage,
@@ -165,7 +180,7 @@ impl ContactGrid {
         let a = &bodies[i];
         self.candidates(i, bodies, |j| {
             let b = &bodies[j];
-            let limit = a.radius.saturating_add(b.radius).raw() as u32;
+            let limit = radius_sum_raw(a.radius, b.radius, self.v2);
             let dx = self.delta(a.pos.x, b.pos.x, self.extent.x);
             if dx.unsigned_abs() >= limit {
                 return;
@@ -174,14 +189,15 @@ impl ContactGrid {
             if dy.unsigned_abs() >= limit {
                 return;
             }
-            // Each component fits in 31 magnitude bits after the axis checks.
-            let distance_sq =
-                (i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64;
-            if distance_sq < u64::from(limit) * u64::from(limit) {
+            // Two i32::MIN components reach 2^63, one past i64::MAX.
+            let distance_sq = u64::from(dx.unsigned_abs()).pow(2)
+                + u64::from(dy.unsigned_abs()).pow(2);
+            if distance_sq < u64::from(limit).pow(2) {
                 out.push(Contact {
                     index: j,
                     delta: Vec2::new(Fx::from_raw(dx), Fx::from_raw(dy)),
                     distance_sq,
+                    radius_sum_raw: limit,
                 });
             }
         });

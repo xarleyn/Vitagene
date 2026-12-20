@@ -316,15 +316,14 @@ fn step_physics_impl(
         .max()
         .unwrap_or(Fx::ZERO);
     if max_alive_radius > Fx::ZERO {
-        let grid_cell = config
-            .neighbor_search_radius
-            .max(max_alive_radius.saturating_add(max_alive_radius));
+        let v2 = config.solver_version == PHYSICS_SOLVER_VERSION_V2;
         if let Some(grid) = ContactGrid::build(
             world,
             bodies,
             &order,
-            grid_cell,
-            config.solver_version == PHYSICS_SOLVER_VERSION_V2,
+            config.neighbor_search_radius,
+            max_alive_radius,
+            v2,
         ) {
             #[cfg(test)]
             let order = if execution == Execution::Reverse {
@@ -344,7 +343,7 @@ fn step_physics_impl(
                 }
                 #[cfg(test)]
                 if reference {
-                    contacts = solver_equivalence::reference_contacts(&grid, world, i, bodies);
+                    contacts = solver_equivalence::reference_contacts(&grid, world, i, bodies, v2);
                 } else if execution == Execution::Reverse {
                     contacts.reverse();
                 }
@@ -353,6 +352,7 @@ fn step_physics_impl(
                     index: j,
                     delta,
                     distance_sq,
+                    radius_sum_raw,
                 } in &contacts
                 {
                     let id_j = bodies[j].id;
@@ -360,24 +360,22 @@ fn step_physics_impl(
                         // Bonded pairs use bond mechanics only.
                         continue;
                     }
-                    let sum_r = bodies[i].radius.saturating_add(bodies[j].radius);
-                    let sum_raw = sum_r.raw() as i128;
                     contact_pairs = contact_pairs.saturating_add(1);
-                    let d_raw = u128::from(distance_sq.isqrt());
-                    let delta_raw = sum_raw - d_raw as i128;
-                    if delta_raw <= 0 {
-                        continue;
-                    }
-                    let delta_fx = Fx::from_raw(clamp_i128_to_i32(delta_raw));
-                    let normal =
-                        unit_normal_from_raw(delta, d_raw, deterministic_normal(id_i, id_j));
+                    // The strict overlap test guarantees d < radius_sum_raw.
+                    let d_raw = distance_sq.isqrt() as u32;
+                    let depth = radius_sum_raw - d_raw;
+                    let normal = unit_normal_from_raw(
+                        delta,
+                        u128::from(d_raw),
+                        deterministic_normal(id_i, id_j),
+                    );
                     let rel_vel = (bodies[j].vel.saturating_sub(flow_at(j)))
                         .saturating_sub(bodies[i].vel.saturating_sub(flow_at(i)));
                     let v_n = rel_vel
                         .x
                         .saturating_mul(normal.x)
                         .saturating_add(rel_vel.y.saturating_mul(normal.y));
-                    let spring = config.contact_stiffness.saturating_mul(delta_fx);
+                    let spring = contact_spring(config.contact_stiffness, depth);
                     let damping = config.contact_damping.saturating_mul(v_n);
                     let magnitude = spring.saturating_sub(damping).max(Fx::ZERO);
                     if magnitude > Fx::ZERO {
@@ -509,6 +507,15 @@ fn step_physics_impl(
         total_heat,
         flow_applied: apply_flow,
     })
+}
+
+fn contact_spring(stiffness: Fx, depth_raw: u32) -> Fx {
+    if let Ok(raw) = i32::try_from(depth_raw) {
+        return stiffness.saturating_mul(Fx::from_raw(raw));
+    }
+    // Only v2 can reach this depth. For a soft spring the force can still fit.
+    let product = i128::from(stiffness.raw()) * i128::from(depth_raw);
+    Fx::from_raw(round_div_i128(product, ONE_RAW))
 }
 
 fn length_sq_raw(length: Fx) -> u128 {
