@@ -2087,3 +2087,6 @@ fn sidecar_proposal_payload_roundtrips_and_policy_query_helpers_work() {
     assert_eq!(denied.status, SimStatus::Rejected, "{denied:?}");
     let _ = v2_error(denied);
 }
+
+#[path = "host_v2_publication_tests.rs"]
+mod publication;

@@ -303,9 +303,15 @@ pub struct WorldRepository {
 
 mod commit;
 mod helpers;
+mod intervention;
 mod load;
 mod manage;
 mod open;
 mod verify;
 
 pub(crate) use helpers::rollback_created_objects;
+pub use intervention::{InterventionCommit, InterventionCommitOutcome, InterventionSnapshot};
+
+#[cfg(test)]
+#[path = "../tests/unit/repository_publication.rs"]
+mod publication_tests;

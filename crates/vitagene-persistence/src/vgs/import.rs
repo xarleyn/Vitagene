@@ -306,7 +306,10 @@ impl WorldRepository {
             checkpoints: checkpoints_input,
             created_at: options.created_at,
         };
-        let catalog_summary = match self.catalog.import_checkpoints(&input) {
+        let catalog_summary = match self
+            .catalog
+            .import_checkpoints_checked(&input, |object| self.check_prepared_object(object))
+        {
             Ok(summary) => summary,
             Err(err) => {
                 rollback_created_objects(self, &created_objects);

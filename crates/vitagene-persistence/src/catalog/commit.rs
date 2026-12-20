@@ -14,6 +14,26 @@ impl Catalog {
     /// Atomically register world/branch/checkpoint/objects/tags and move the
     /// branch head with compare-and-swap against `expected_head`.
     pub fn commit(&self, input: &CommitInput) -> Result<(), PersistenceError> {
+        self.commit_checked(input, |_| Ok(()))
+    }
+
+    pub(crate) fn commit_checked(
+        &self,
+        input: &CommitInput,
+        check_new: impl Fn(&ObjectRecord) -> Result<(), PersistenceError>,
+    ) -> Result<(), PersistenceError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::commit_checkpoint_tx(&tx, input, check_new)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn commit_checkpoint_tx(
+        tx: &rusqlite::Transaction<'_>,
+        input: &CommitInput,
+        check_new: impl Fn(&ObjectRecord) -> Result<(), PersistenceError>,
+    ) -> Result<(), PersistenceError> {
         validate_branch_name(&input.branch_name)?;
         for tag in &input.tags {
             validate_tag(tag)?;
@@ -32,9 +52,6 @@ impl Catalog {
         let expected_blob = input.expected_head.map(|h| h.as_bytes().to_vec());
 
         {
-            let mut conn = self.conn()?;
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
             // 1. Ensure the world row (one world per repository directory).
             let existing_world: Option<Vec<u8>> = tx
                 .query_row("SELECT id FROM worlds LIMIT 1", [], |row| row.get(0))
@@ -149,6 +166,7 @@ impl Catalog {
                         });
                     }
                 } else {
+                    check_new(record)?;
                     tx.execute(
                         "INSERT INTO objects(hash, kind, schema_version, raw_bytes, stored_bytes)
                          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -257,7 +275,7 @@ impl Catalog {
             // as the checkpoint commit so failures cannot leave one without
             // the other.
             if let Some(provenance) = &input.provenance {
-                crate::sidecar::insert_provenance_tx(&tx, &provenance.context, &provenance.record)?;
+                crate::sidecar::insert_provenance_tx(tx, &provenance.context, &provenance.record)?;
             }
 
             // 7. Compare-and-swap branch head.
@@ -291,8 +309,6 @@ impl Catalog {
                     actual: actual_head,
                 });
             }
-
-            tx.commit()?;
         }
         Ok(())
     }

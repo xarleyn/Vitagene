@@ -20,6 +20,14 @@ impl Catalog {
         &self,
         input: &ImportCatalogInput,
     ) -> Result<ImportCatalogSummary, PersistenceError> {
+        self.import_checkpoints_checked(input, |_| Ok(()))
+    }
+
+    pub(crate) fn import_checkpoints_checked(
+        &self,
+        input: &ImportCatalogInput,
+        check_new: impl Fn(&ObjectRecord) -> Result<(), PersistenceError>,
+    ) -> Result<ImportCatalogSummary, PersistenceError> {
         for branch in &input.branches {
             validate_branch_name(&branch.name)?;
         }
@@ -247,6 +255,7 @@ impl Catalog {
                     });
                 }
             } else {
+                check_new(record)?;
                 tx.execute(
                     "INSERT INTO objects(hash, kind, schema_version, raw_bytes, stored_bytes)
                      VALUES (?1, ?2, ?3, ?4, ?5)",

@@ -24,6 +24,9 @@ use vitagene_protocol::sim_v2::{
 };
 use vitagene_protocol::{BranchId, Digest, ObjectKind, WorldId, WorldSnapshot};
 
+#[path = "unit/intervention_publication.rs"]
+mod publication;
+
 fn world() -> WorldId {
     WorldId::from_bytes([7u8; 16])
 }

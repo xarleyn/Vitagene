@@ -287,14 +287,27 @@ impl Catalog {
         proposal_id: ProposalId,
         content_hash: Digest,
     ) -> Result<StoredApproval, PersistenceError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::consume_approval_tx(&tx, context, approval_id, proposal_id, content_hash)?;
+        let stored = get_approval_with_conn(&tx, approval_id)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    pub(crate) fn consume_approval_tx(
+        tx: &rusqlite::Transaction<'_>,
+        context: &SidecarContext,
+        approval_id: ApprovalId,
+        proposal_id: ProposalId,
+        content_hash: Digest,
+    ) -> Result<(), PersistenceError> {
         context.validate()?;
         let (world_blob, branch_blob, tick, _phase, _command_seq) = context_columns(context)?;
         let approval_blob = approval_id.as_bytes().to_vec();
         let proposal_blob = proposal_id.as_bytes().to_vec();
         let content_blob = content_hash.as_bytes().to_vec();
 
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<ApprovalConsumeRow> = tx
             .query_row(
                 "SELECT proposal_id, content_hash, approval_state, expires_at_tick, \
@@ -393,17 +406,13 @@ impl Catalog {
             });
         }
         // Consume proposal atomically; a failure rolls back the transaction.
-        consume_proposal_tx(&tx, &proposal_blob, Some(&content_blob), tick)?;
+        consume_proposal_tx(tx, &proposal_blob, Some(&content_blob), tick)?;
         tx.execute(
             "UPDATE sidecar_approvals SET approval_state = 'consumed' \
              WHERE approval_id = ?1 AND approval_state = 'active'",
             params![&approval_blob],
         )?;
-        tx.commit()?;
-
-        let mut stored = get_approval_with_conn(&conn, approval_id)?;
-        stored.state = ApprovalState::Consumed;
-        Ok(stored)
+        Ok(())
     }
 }
 

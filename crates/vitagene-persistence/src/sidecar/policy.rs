@@ -471,6 +471,24 @@ impl Catalog {
         capability: &str,
         at_tick: u64,
     ) -> Result<StoredPolicyGrant, PersistenceError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let grant = Self::consume_policy_grant_at_tx(
+            &tx, grant_id, world_id, branch_id, actor_id, capability, at_tick,
+        )?;
+        tx.commit()?;
+        Ok(grant)
+    }
+
+    pub(crate) fn consume_policy_grant_at_tx(
+        tx: &rusqlite::Transaction<'_>,
+        grant_id: &str,
+        world_id: WorldId,
+        branch_id: BranchId,
+        actor_id: &ActorId,
+        capability: &str,
+        at_tick: u64,
+    ) -> Result<StoredPolicyGrant, PersistenceError> {
         validate_metadata_text(
             capability,
             "policy.capability",
@@ -480,8 +498,6 @@ impl Catalog {
         let at_tick_i64 = u64_to_i64(at_tick, "policy.at_tick")?;
         let world_blob = world_id.as_bytes().to_vec();
         let branch_blob = branch_id.as_bytes().to_vec();
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<PolicyConsumeRow> = tx
             .query_row(
                 "SELECT grant_id, actor_id, capability, world_id, branch_id, context_phase, \
@@ -573,12 +589,13 @@ impl Catalog {
                 reason: "grant use limit exhausted".to_owned(),
             });
         }
-        let new_uses = uses + 1;
+        let new_uses = uses
+            .checked_add(1)
+            .ok_or(PersistenceError::ValueOutOfRange("policy.uses"))?;
         tx.execute(
             "UPDATE sidecar_policy_grants SET uses = ?1 WHERE grant_id = ?2",
             params![new_uses, &stored_id],
         )?;
-        tx.commit()?;
         let stored_context = SidecarContext::new(
             world_id_from_blob(&stored_world)?,
             branch_id_from_blob(&stored_branch)?,

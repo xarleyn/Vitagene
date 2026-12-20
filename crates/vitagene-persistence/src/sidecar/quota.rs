@@ -387,6 +387,54 @@ impl Catalog {
         delta_consumed: i64,
         delta_reserved: i64,
     ) -> Result<QuotaAccount, PersistenceError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = Self::quota_mutation_tx(
+            &tx,
+            scope,
+            unit,
+            amount,
+            context,
+            idempotency_key,
+            operation,
+            delta_consumed,
+            delta_reserved,
+        )?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    pub(crate) fn consume_request_tx(
+        tx: &Transaction<'_>,
+        scope: &str,
+        unit: &str,
+        context: &SidecarContext,
+    ) -> Result<QuotaAccount, PersistenceError> {
+        Self::quota_mutation_tx(
+            tx,
+            scope,
+            unit,
+            1,
+            context,
+            None,
+            QuotaOperation::ConsumeDirect,
+            1,
+            0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn quota_mutation_tx(
+        tx: &Transaction<'_>,
+        scope: &str,
+        unit: &str,
+        amount: u64,
+        context: &SidecarContext,
+        idempotency_key: Option<&str>,
+        operation: QuotaOperation,
+        delta_consumed: i64,
+        delta_reserved: i64,
+    ) -> Result<QuotaAccount, PersistenceError> {
         validate_quota_labels(scope, unit)?;
         context.validate()?;
         if amount == 0 {
@@ -403,9 +451,6 @@ impl Catalog {
         let key_value = idempotency_key.map(str::to_owned);
         let now = crate::catalog::unix_now();
         let amount_i64 = u64_to_i64(amount, "quota.amount")?;
-
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(key) = &key_value {
             let existing: Option<QuotaIdemRow> = tx
                 .query_row(
@@ -458,7 +503,7 @@ impl Catalog {
                             .to_owned(),
                     });
                 }
-                let account = load_account(&tx, scope, unit)?.unwrap_or_else(|| QuotaAccount {
+                let account = load_account(tx, scope, unit)?.unwrap_or_else(|| QuotaAccount {
                     scope: scope.to_owned(),
                     unit: unit.to_owned(),
                     consumed: 0,
@@ -467,13 +512,12 @@ impl Catalog {
                     hard_limit: None,
                     updated_at: now,
                 });
-                tx.commit()?;
                 return Ok(account);
             }
         }
 
-        ensure_account(&tx, scope, unit, now)?;
-        let current = load_account(&tx, scope, unit)?.ok_or_else(|| {
+        ensure_account(tx, scope, unit, now)?;
+        let current = load_account(tx, scope, unit)?.ok_or_else(|| {
             PersistenceError::InvalidCatalogData("quota account missing after ensure".to_owned())
         })?;
 
@@ -564,7 +608,7 @@ impl Catalog {
             params![new_consumed_i64, new_reserved_i64, now, scope, unit],
         )?;
         insert_ledger(
-            &tx,
+            tx,
             &scope_value,
             &unit_value,
             operation,
@@ -581,10 +625,9 @@ impl Catalog {
             key_value.as_deref(),
             now,
         )?;
-        let updated = load_account(&tx, scope, unit)?.ok_or_else(|| {
+        let updated = load_account(tx, scope, unit)?.ok_or_else(|| {
             PersistenceError::InvalidCatalogData("quota account missing after update".to_owned())
         })?;
-        tx.commit()?;
         Ok(updated)
     }
 }

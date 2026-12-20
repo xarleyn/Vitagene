@@ -10,10 +10,9 @@
 use std::sync::mpsc::{self, SyncSender};
 
 use vitagene_persistence::{
-    ApprovalState, CheckpointStatus, IdempotencyInput, IdempotencyRecord, PersistenceError,
-    PolicyGrant, PolicyGrantQuery, PolicyGrantState, ProposalState, ProvenanceFilter,
-    ProvenanceRecordRow, QuotaAccount, SidecarContext, StoredApproval, StoredPolicyGrant,
-    StoredProposal,
+    ApprovalState, IdempotencyRecord, PersistenceError, PolicyGrant, PolicyGrantQuery,
+    PolicyGrantState, ProposalState, ProvenanceFilter, ProvenanceRecordRow, QuotaAccount,
+    SidecarContext, StoredApproval, StoredPolicyGrant, StoredProposal,
 };
 use vitagene_protocol::sim::{SIM_MAX_DETAIL_BYTES, SimErrorCode, SimErrorV1, SimState, SimStatus};
 use vitagene_protocol::sim_v2::{
@@ -24,9 +23,7 @@ use vitagene_protocol::sim_v2::{
     SimV2ExtensionCode, SimV2Reply, SimV2ReplyBodyV1, SimV2ReplyResultV1, SimV2Request,
     SimV2RequestPayloadV1,
 };
-use vitagene_protocol::{
-    BranchId, CheckpointId, CheckpointReason, Digest, WorldId, WorldSnapshotV2,
-};
+use vitagene_protocol::{BranchId, Digest, WorldId};
 
 use crate::host::{
     CancelToken, HOST_ENGINE_BUILD_ID, HostCore, HostMessage, SimHost, persistence_error_to_sim,

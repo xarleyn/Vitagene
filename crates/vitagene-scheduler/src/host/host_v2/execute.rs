@@ -1,21 +1,62 @@
 use super::*;
+use vitagene_persistence::CommitProvenance;
+use vitagene_persistence::repository::{
+    InterventionCommit, InterventionCommitOutcome, InterventionSnapshot,
+};
 
 impl HostCore {
-    pub(super) fn rollback_branch_to_pre(
-        &mut self,
-        pre_snapshot: &WorldSnapshotV2,
-        expected_head: Option<CheckpointId>,
-        capture_tick: u64,
-    ) {
-        let metrics = self.generation_metrics_v1();
-        let cursor = self.journal_cursor_v1();
-        let _ = self.commit_snapshot_checkpoint(
-            pre_snapshot,
-            expected_head,
-            capture_tick,
-            metrics,
-            cursor,
+    fn replay_intervention(
+        &self,
+        request: &SimV2Request,
+        payload: &vitagene_protocol::sim_v2::InterventionExecuteV1,
+        record: &IdempotencyRecord,
+    ) -> SimV2Reply {
+        if !record.matches_intervention(
+            &request.claimed_actor,
+            payload.content_hash,
+            payload.proposal_id,
+            payload.approval.approval_id,
+        ) {
+            return self.v2_error_reply(
+                request, SimStatus::Rejected,
+                v2_ext(SimV2ExtensionCode::IdempotencyConflict, false,
+                    "idempotency_key was already used with a different intervention content/binding"),
+            );
+        }
+        let Ok(applied) = InterventionAppliedV1::decode(&record.result_payload) else {
+            return self.v2_error_reply(
+                request,
+                SimStatus::Failed,
+                v2_core(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    "cached idempotency result is invalid",
+                ),
+            );
+        };
+        if applied.idempotency_key != payload.idempotency_key
+            || applied.proposal_id != payload.proposal_id
+            || applied.approval_id != payload.approval.approval_id
+        {
+            return self.v2_error_reply(
+                request,
+                SimStatus::Failed,
+                v2_core(
+                    SimErrorCode::PersistenceFailure,
+                    false,
+                    "cached result does not match the stored binding",
+                ),
+            );
+        }
+        let mut reply = self.v2_result_reply(
+            request,
+            SimStatus::Applied,
+            SimV2ReplyResultV1::InterventionApplied(Box::new(applied)),
         );
+        reply.accepted_at_tick = Some(record.context.tick);
+        reply.applied_at_tick = Some(record.context.tick);
+        reply.effective_from_tick = Some(record.context.tick);
+        reply
     }
 
     pub(super) fn handle_execute_v2(
@@ -51,56 +92,15 @@ impl HostCore {
             return self.v2_error_reply(request, SimStatus::Rejected, error);
         }
         let tick = self.tick_u64();
+        let repo = &self.persistence.as_ref().expect("checked").repo;
         // Durable idempotency replay happens before preconditions/approval/
-        // policy spend: same key+content returns the original result.
-        match self
-            .persistence
-            .as_ref()
-            .expect("checked")
-            .repo
-            .catalog()
-            .get_idempotency(self.world_id, self.branch_id, &payload.idempotency_key)
-        {
-            Ok(Some(record)) => {
-                let same_binding = record.content_hash == payload.content_hash
-                    && record.proposal_id == Some(payload.proposal_id)
-                    && record.approval_id == Some(payload.approval.approval_id);
-                if !same_binding {
-                    return self.v2_error_reply(
-                        request,
-                        SimStatus::Rejected,
-                        v2_ext(
-                            SimV2ExtensionCode::IdempotencyConflict,
-                            false,
-                            "idempotency_key was already used with a different intervention content/binding",
-                        ),
-                    );
-                }
-                match InterventionAppliedV1::decode(&record.result_payload) {
-                    Ok(applied) => {
-                        let mut reply = self.v2_result_reply(
-                            request,
-                            SimStatus::Applied,
-                            SimV2ReplyResultV1::InterventionApplied(Box::new(applied)),
-                        );
-                        reply.accepted_at_tick = Some(record.context.tick);
-                        reply.applied_at_tick = Some(record.context.tick);
-                        reply.effective_from_tick = Some(record.context.tick);
-                        return reply;
-                    }
-                    Err(error) => {
-                        return self.v2_error_reply(
-                            request,
-                            SimStatus::Failed,
-                            v2_core(
-                                SimErrorCode::PersistenceFailure,
-                                false,
-                                format!("cached idempotency result is invalid: {error}"),
-                            ),
-                        );
-                    }
-                }
-            }
+        // policy spend, with the original actor and approval binding.
+        match repo.catalog().get_idempotency(
+            self.world_id,
+            self.branch_id,
+            &payload.idempotency_key,
+        ) {
+            Ok(Some(record)) => return self.replay_intervention(request, payload, &record),
             Ok(None) => {}
             Err(error) => {
                 return self.v2_error_reply(
@@ -113,14 +113,7 @@ impl HostCore {
         if let Err(error) = self.check_preconditions(&payload.expected) {
             return self.v2_error_reply(request, SimStatus::Rejected, error);
         }
-        let stored_proposal = match self
-            .persistence
-            .as_ref()
-            .expect("checked")
-            .repo
-            .catalog()
-            .get_proposal(payload.proposal_id)
-        {
+        let stored_proposal = match repo.catalog().get_proposal(payload.proposal_id) {
             Ok(stored) => stored,
             Err(error) => {
                 return self.v2_error_reply(
@@ -176,14 +169,7 @@ impl HostCore {
                 ),
             );
         }
-        let proposal = match self
-            .persistence
-            .as_ref()
-            .expect("checked")
-            .repo
-            .catalog()
-            .get_proposal_payload(payload.proposal_id)
-        {
+        let proposal = match repo.catalog().get_proposal_payload(payload.proposal_id) {
             Ok(proposal) => proposal,
             Err(error) => {
                 return self.v2_error_reply(
@@ -224,58 +210,59 @@ impl HostCore {
             );
         }
 
-        // Also reject hard actor quota before any durable checkpoint/approval
-        // consumption.
+        // Fast quota rejection. The catalog enforces it again at commit.
+        let scope = format!("{QUOTA_SCOPE_ACTOR_PREFIX}{}", actor.as_str());
+        match repo
+            .catalog()
+            .get_quota_account(&scope, QUOTA_UNIT_REQUEST_COUNT)
         {
-            let scope = format!("{QUOTA_SCOPE_ACTOR_PREFIX}{}", actor.as_str());
-            let persistence = self.persistence.as_ref().expect("checked");
-            match persistence
-                .repo
-                .catalog()
-                .get_quota_account(&scope, QUOTA_UNIT_REQUEST_COUNT)
-            {
-                Ok(account) => {
-                    if let Some(limit) = account.hard_limit {
-                        let needed = account
-                            .consumed
-                            .checked_add(account.reserved)
-                            .and_then(|value| value.checked_add(1))
-                            .unwrap_or(u64::MAX);
-                        if needed > limit {
-                            return self.v2_error_reply(
-                                request,
-                                SimStatus::Rejected,
-                                v2_core(
-                                    SimErrorCode::QuotaExceeded,
-                                    false,
-                                    format!(
-                                        "actor quota exhausted for {scope}/{QUOTA_UNIT_REQUEST_COUNT}: required {needed}, limit {limit}"
-                                    ),
+            Ok(account) => {
+                if let Some(limit) = account.hard_limit {
+                    let needed = account
+                        .consumed
+                        .checked_add(account.reserved)
+                        .and_then(|value| value.checked_add(1))
+                        .unwrap_or(u64::MAX);
+                    if needed > limit {
+                        return self.v2_error_reply(
+                            request,
+                            SimStatus::Rejected,
+                            v2_core(
+                                SimErrorCode::QuotaExceeded,
+                                false,
+                                format!(
+                                    "actor quota exhausted for {scope}/{QUOTA_UNIT_REQUEST_COUNT}: required {needed}, limit {limit}"
                                 ),
-                            );
-                        }
+                            ),
+                        );
                     }
                 }
-                Err(error) => {
-                    return self.v2_error_reply(
-                        request,
-                        SimStatus::Rejected,
-                        map_persistence_to_v2(&error),
-                    );
-                }
+            }
+            Err(error) => {
+                return self.v2_error_reply(
+                    request,
+                    SimStatus::Rejected,
+                    map_persistence_to_v2(&error),
+                );
             }
         }
 
+        // Capture the branch precondition before preparing either snapshot.
+        // None is an explicit expectation of an empty head, never a wildcard.
+        let pre_head = match repo.branch_head(self.branch_id) {
+            Ok(head) => head,
+            Err(PersistenceError::BranchNotFound { .. }) => None,
+            Err(error) => {
+                return self.v2_error_reply(
+                    request,
+                    SimStatus::Failed,
+                    map_persistence_to_v2(&error),
+                );
+            }
+        };
         // Both pinned checkpoints must be restorable under this host's
         // limits. Reject a large source world before copying it.
-        let max_raw_bytes = self
-            .persistence
-            .as_ref()
-            .expect("checked")
-            .repo
-            .cas()
-            .limits()
-            .max_raw_bytes;
+        let max_raw_bytes = repo.cas().limits().max_raw_bytes;
         let budget = self.limits.save_restore_work_budget;
         if let Err(error) =
             self.sim
@@ -303,23 +290,6 @@ impl HostCore {
         };
         let metrics = self.generation_metrics_v1();
         let cursor = self.journal_cursor_v1();
-        let pre_head = match self
-            .persistence
-            .as_ref()
-            .expect("checked")
-            .repo
-            .branch_head(self.branch_id)
-        {
-            Ok(head) => head,
-            Err(PersistenceError::BranchNotFound { .. }) => None,
-            Err(error) => {
-                return self.v2_error_reply(
-                    request,
-                    SimStatus::Failed,
-                    map_persistence_to_v2(&error),
-                );
-            }
-        };
         // Dry-run on a private world with its own replay log. On rejection
         // discard both without advancing the branch or consuming approval.
         let mut staged = match Simulation::from_snapshot_v2(&pre_snapshot) {
@@ -464,80 +434,9 @@ impl HostCore {
                 sequence: metadata.last_seq.unwrap_or(0),
             }
         };
-        // ADR-0012: make the before checkpoint durable before publishing
-        // the after checkpoint or applying the staged world to the host.
-        let checkpoint_before =
-            match self.commit_snapshot_checkpoint(&pre_snapshot, pre_head, tick, metrics, cursor) {
-                Ok(id) => id,
-                Err(error) => {
-                    return self.v2_error_reply(
-                        request,
-                        SimStatus::Failed,
-                        map_persistence_to_v2(&error),
-                    );
-                }
-            };
-        if let Err(error) = self.verify_checkpoint_committed(checkpoint_before) {
-            return self.v2_error_reply(request, SimStatus::Failed, error);
-        }
-        let checkpoint_after = match self.commit_snapshot_checkpoint(
-            &post_snapshot,
-            Some(checkpoint_before),
-            tick,
-            post_metrics,
-            post_cursor,
-        ) {
-            Ok(id) => id,
-            Err(error) => {
-                return self.v2_error_reply(
-                    request,
-                    SimStatus::Failed,
-                    map_persistence_to_v2(&error),
-                );
-            }
-        };
         let new_revision = self.revision.saturating_add(1);
         let provenance_kind = proposal.intervention.provenance_kind();
         let selection_origin = proposal.intervention.selection_origin();
-        let applied = InterventionAppliedV1 {
-            proposal_id: payload.proposal_id,
-            approval_id: payload.approval.approval_id,
-            idempotency_key: payload.idempotency_key.clone(),
-            provenance_kind,
-            selection_origin,
-            external_delta: applied_sim.external_delta,
-            outcome,
-            checkpoint_before,
-            checkpoint_after,
-            counts_as_natural_mutation: false,
-        };
-        if let Err(error) = applied.validate() {
-            self.rollback_branch_to_pre(&pre_snapshot, Some(checkpoint_after), tick);
-            return self.v2_error_reply(
-                request,
-                SimStatus::Failed,
-                v2_core(
-                    SimErrorCode::Internal,
-                    false,
-                    format!("builder produced invalid InterventionAppliedV1: {error}"),
-                ),
-            );
-        }
-        let result_payload = match applied.encode() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.rollback_branch_to_pre(&pre_snapshot, Some(checkpoint_after), tick);
-                return self.v2_error_reply(
-                    request,
-                    SimStatus::Failed,
-                    v2_core(
-                        SimErrorCode::Internal,
-                        false,
-                        format!("failed to encode applied result: {error}"),
-                    ),
-                );
-            }
-        };
         let client_identity = if trusted_valid {
             ClientIdentityV1::Verified {
                 actor: actor.clone(),
@@ -578,66 +477,61 @@ impl HostCore {
             external_delta: applied_sim.external_delta,
             counts_as_natural_mutation: false,
         };
-        if let Err(error) = provenance.validate() {
-            self.rollback_branch_to_pre(&pre_snapshot, Some(checkpoint_after), tick);
-            return self.v2_error_reply(
-                request,
-                SimStatus::Failed,
-                v2_core(
-                    SimErrorCode::Internal,
-                    false,
-                    format!("invalid provenance record: {error}"),
-                ),
-            );
-        }
-
-        let execute_context = self.next_sidecar_context(SIDECAR_PHASE_EXECUTE);
-        let finalize: Result<(), SimV2ErrorV1> = (|| {
-            self.consume_policy(&actor, &policy, tick)?;
-            self.consume_request_quota(&actor, &execute_context, tick)?;
-            self.persistence
-                .as_ref()
-                .expect("checked")
-                .repo
-                .catalog()
-                .consume_approval(
-                    &execute_context,
-                    payload.approval.approval_id,
-                    payload.proposal_id,
-                    payload.content_hash,
-                )
-                .map_err(|error| map_persistence_to_v2(&error))?;
-            self.persistence
-                .as_ref()
-                .expect("checked")
-                .repo
-                .catalog()
-                .put_provenance(&execute_context, &provenance)
-                .map_err(|error| map_persistence_to_v2(&error))?;
-            let input = IdempotencyInput {
-                context: execute_context.clone(),
-                key: payload.idempotency_key.clone(),
-                request_id: None,
-                command_id: None,
-                content_hash: payload.content_hash,
-                proposal_id: Some(payload.proposal_id),
-                approval_id: Some(payload.approval.approval_id),
-                result_payload,
-            };
-            self.persistence
-                .as_ref()
-                .expect("checked")
-                .repo
-                .catalog()
-                .record_idempotency_for_actor(&input, &actor)
-                .map(|_| ())
-                .map_err(|error| map_persistence_to_v2(&error))
-        })();
-        if let Err(error) = finalize {
-            self.rollback_branch_to_pre(&pre_snapshot, Some(checkpoint_after), tick);
-            return self.v2_error_reply(request, SimStatus::Failed, error);
-        }
-
+        let context = match SidecarContext::new(
+            self.world_id,
+            self.branch_id,
+            tick,
+            SIDECAR_PHASE_EXECUTE,
+            self.sidecar_command_seq,
+        ) {
+            Ok(context) => context,
+            Err(error) => {
+                return self.v2_error_reply(
+                    request,
+                    SimStatus::Failed,
+                    map_persistence_to_v2(&error),
+                );
+            }
+        };
+        let commit = InterventionCommit {
+            before: InterventionSnapshot {
+                snapshot: &pre_snapshot,
+                metrics,
+                cursor,
+            },
+            after: InterventionSnapshot {
+                snapshot: &post_snapshot,
+                metrics: post_metrics,
+                cursor: post_cursor,
+            },
+            expected_head: pre_head,
+            engine_build_id: HOST_ENGINE_BUILD_ID,
+            grant_id: &policy.grant_id,
+            capability: &policy.matched_capability,
+            quota_scope: &scope,
+            quota_unit: QUOTA_UNIT_REQUEST_COUNT,
+            provenance: CommitProvenance {
+                context,
+                record: provenance,
+            },
+            outcome,
+        };
+        let applied = match repo.commit_intervention_v2(commit) {
+            Ok(InterventionCommitOutcome::Committed(applied)) => applied,
+            Ok(InterventionCommitOutcome::Replayed(record)) => {
+                return self.replay_intervention(request, payload, &record);
+            }
+            Err(error) => {
+                return self.v2_error_reply(
+                    request,
+                    SimStatus::Failed,
+                    map_persistence_to_v2(&error),
+                );
+            }
+        };
+        // ADR-0012: the entire pair, including the before checkpoint, is
+        // durable before installing a single change in the live world.
+        self.sidecar_command_seq = self.sidecar_command_seq.saturating_add(1);
         self.sim = staged;
         self.revision = new_revision;
         if self.subscription.is_some() {
