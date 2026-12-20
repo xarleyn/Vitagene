@@ -99,6 +99,10 @@ Data dir (для desktop `default_repository_dir` и офлайн-обслужи
 `vitagene-headless 0.1.0 (commit <12 hex>, release, x86_64-pc-windows-msvc)`:
 semver-версия из workspace, короткий commit (из `VITAGENE_BUILD_COMMIT` /
 `GITHUB_SHA` или `git rev-parse`), профиль сборки и target triple.
+При переходе на новый коммит той же ветки Cargo обновляет номер сборки.
+Для архива без собственного Git передай ревизию через переменную окружения.
+Если её нет, команда покажет `unknown`. Незакоммиченные правки в номере
+ревизии не отражаются.
 
 ## Релизная упаковка и контрольные суммы
 

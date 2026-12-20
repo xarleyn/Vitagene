@@ -1,6 +1,6 @@
 //! Environment and engine metadata capture for the JSON report.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::report::{EngineInfo, Environment};
@@ -84,50 +84,23 @@ pub fn probe_engine() -> EngineInfo {
     }
 }
 
-/// Best-effort current git commit (`git rev-parse HEAD`), or `None`.
+/// Base revision captured when the executable was built, if known.
 pub fn probe_git_commit() -> Option<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if text.is_empty() { None } else { Some(text) }
+    let commit = env!("VITAGENE_BENCH_COMMIT");
+    (!commit.is_empty()).then(|| commit.to_owned())
 }
 
-/// Reads the cargo lock digest from the workspace root (`Cargo.lock`).
+const LOCK: &str = include_str!("../../../Cargo.lock");
+
+/// Digest of the lockfile used at build time, even outside the repository.
 pub fn cargo_lock_digest() -> Option<String> {
-    let path = find_workspace_file("Cargo.lock")?;
-    let bytes = std::fs::read(path).ok()?;
-    let hash = blake3::hash(&bytes);
+    let hash = blake3::hash(LOCK.as_bytes());
     Some(format!("blake3:{}", hash.to_hex()))
-}
-
-/// Finds a workspace-level file by walking up from the crate manifest dir and
-/// the current directory.
-fn find_workspace_file(name: &str) -> Option<PathBuf> {
-    let manifest_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for base in [manifest_root, PathBuf::from(".")] {
-        let mut current = std::fs::canonicalize(&base).unwrap_or(base);
-        loop {
-            let candidate = current.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-            if !current.pop() {
-                break;
-            }
-        }
-    }
-    None
 }
 
 /// Parses `version = "..."` for a `[[package]]` entry in `Cargo.lock`.
 fn read_lock_package_version(package: &str) -> Option<String> {
-    let path = find_workspace_file("Cargo.lock")?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = LOCK;
     let mut current_name: Option<String> = None;
     for line in text.lines() {
         let trimmed = line.trim();
