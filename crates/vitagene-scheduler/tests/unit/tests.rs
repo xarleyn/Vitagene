@@ -317,6 +317,46 @@ fn first_division_of_g0_phototroph_within_120_ticks_and_audit_closes() {
 }
 
 #[test]
+fn division_at_capacity_preserves_mutation_stream_and_releases_only_rejected_requests() {
+    for cap in [8, 9] {
+        let mut sim = g0_sim(SimConfig {
+            initial_cells: 8,
+            max_cells: cap,
+            offspring: OffspringConfig::with_mutation(1_000_000),
+            ..SimConfig::default()
+        });
+        let initial_rng = sim.rng_mutation;
+        for _ in 0..120 {
+            step_checked(&mut sim);
+            if sim.counters().division_attempts > 0 {
+                break;
+            }
+        }
+        let births = u64::from(cap - 8);
+        assert_eq!(sim.counters().division_attempts, 8);
+        assert_eq!(sim.counters().births, births);
+        assert_eq!(sim.counters().division_rejections, 8 - births);
+        assert_eq!(sim.rng_mutation == initial_rng, births == 0);
+        assert_eq!(sim.reservation_ledger().settled_count(), births);
+        assert_eq!(sim.reservation_ledger().released_count(), 8 - births);
+        assert!(sim.reservation_ledger().is_empty());
+        assert!(sim.divide_requests.is_empty());
+        assert_eq!(sim.cells().len(), cap as usize);
+        let snapshot = sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap();
+        let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        let stream = sim.rng_mutation;
+        for _ in 0..6 {
+            step_checked(&mut sim);
+            step_checked(&mut restored);
+            assert_eq!(sim.state_hash(), restored.state_hash());
+            assert_eq!(sim.counters(), restored.counters());
+        }
+        assert!(sim.counters().division_rejections > 8 - births);
+        assert_eq!(sim.rng_mutation, stream);
+    }
+}
+
+#[test]
 fn g0_eight_cells_default_world_divides_by_tick_120_and_stays_balanced() {
     // VIT-87: reference G0 carries a PHN1 wall (0.25), so division shifted
     // from tick 100 to the familiar horizon around tick 116-120.

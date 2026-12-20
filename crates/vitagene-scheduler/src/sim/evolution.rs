@@ -25,6 +25,10 @@ impl Simulation {
                 Err(error) => return Err(SimError::Cell(error)),
             }
         }
+        if to_divide.is_empty() {
+            self.clear_division_requests();
+            return Ok(());
+        }
         // Radius upper bound for spatial broadphase queries during this phase;
         // daughters never exceed their parent's radius, so the start-of-phase
         // maximum remains valid while new children are appended.
@@ -47,10 +51,14 @@ impl Simulation {
             }
             outcome?;
         }
+        self.clear_division_requests();
+        Ok(())
+    }
+
+    fn clear_division_requests(&mut self) {
         self.divide_requests.clear();
         self.reservations
             .release_matching(|reservation| matches!(reservation.key, ReservationKey::Division(_)));
-        Ok(())
     }
 
     pub(super) fn try_divide_cell(
@@ -59,13 +67,20 @@ impl Simulation {
         max_body_radius: Fx,
         body_index: &BodyIndex,
     ) -> Result<(), SimError> {
-        let Some(parent) = self.cells.get(parent_id).cloned() else {
+        let Some(parent) = self.cells.get(parent_id) else {
             return Ok(());
         };
         if !parent.is_alive() || !parent.is_ready_to_divide() {
             return Ok(());
         }
         self.counters.division_attempts += 1;
+        // Check for a slot after each earlier birth. A rejected request
+        // still counts and releases its reservation without consuming RNG.
+        if self.cells.len() as u64 >= u64::from(self.config.max_cells) {
+            self.counters.division_rejections += 1;
+            return Ok(());
+        }
+        let parent = parent.clone();
         let physics = self.config.physics;
         let morpho = self.config.morphogenesis_config();
         let differentiation = self.config.differentiation;
@@ -143,10 +158,6 @@ impl Simulation {
         if child_energy_after < min_daughter
             || parent_energy_after.saturating_sub(extra_parent_cost) < min_daughter
         {
-            self.counters.division_rejections += 1;
-            return Ok(());
-        }
-        if self.cells.len() as u64 >= u64::from(self.config.max_cells) {
             self.counters.division_rejections += 1;
             return Ok(());
         }
