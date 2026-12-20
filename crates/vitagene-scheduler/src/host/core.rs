@@ -288,9 +288,20 @@ impl HostCore {
 
     pub(super) fn frame_period(&self) -> Option<Duration> {
         let subscription = self.subscription?;
-        let rate = u128::from(subscription.max_rate_hz.max(1));
-        let nanos = (1_000_000_000u128 / rate).max(1).min(u128::from(u64::MAX));
-        Some(Duration::from_nanos(nanos as u64))
+        let rate = u64::from(subscription.max_rate_hz.max(1));
+        Some(Duration::from_nanos(1_000_000_000_u64.div_ceil(rate)))
+    }
+
+    pub(super) fn publish_due_frame(&mut self, deadline: &mut Option<Instant>, now: Instant) {
+        if deadline.is_none_or(|due| now < due) {
+            return;
+        }
+        // A subscription caps capture starts. Never replay elapsed display
+        // deadlines after a slow tick. Snapshot work belongs to this period.
+        *deadline = self.frame_period().map(|period| now + period);
+        if deadline.is_some() {
+            self.publish_frame(SimState::Running);
+        }
     }
 
     pub(super) fn publish_frame(&mut self, state: SimState) {
@@ -303,6 +314,7 @@ impl HostCore {
             {
                 Ok(frame) => frame,
                 Err(error) => {
+                    self.shared.record_frame_failure();
                     let err = internal_error(format!("failed to build SimFrameV1: {error}"));
                     self.push_simulation_error(&err);
                     return;
@@ -314,6 +326,8 @@ impl HostCore {
         frame.summary.speed_denominator = self.speed_denominator;
         if frame.validate().is_ok() {
             self.shared.publish_frame(frame);
+        } else {
+            self.shared.record_frame_failure();
         }
     }
 

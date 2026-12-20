@@ -209,8 +209,24 @@ pub fn spawn_desktop_living_with_repository(
     )
 }
 
+/// Cumulative host-side losses since spawn. Independent of coalescing in
+/// the desktop bridge and excluded from protocol frames, saves and hashes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FramePublicationStats {
+    /// Valid frames replaced in the host slot before the reader took them.
+    pub overwritten: u64,
+    /// Frame IDs allocated but never published due to a build/validation error.
+    pub failed: u64,
+}
+
+#[derive(Default)]
+struct FrameSlot {
+    latest: Option<SimFrameV1>,
+    stats: FramePublicationStats,
+}
+
 struct HostShared {
-    latest_frame: Mutex<Option<SimFrameV1>>,
+    frames: Mutex<FrameSlot>,
     events: Mutex<VecDeque<SimEventV1>>,
     /// Deterministic count of observational events dropped because the
     /// bounded buffer was full or a capture record could not be mapped
@@ -221,18 +237,30 @@ struct HostShared {
 impl HostShared {
     fn new() -> Self {
         Self {
-            latest_frame: Mutex::new(None),
+            frames: Mutex::new(FrameSlot::default()),
             events: Mutex::new(VecDeque::new()),
             lost_events: AtomicU64::new(0),
         }
     }
 
     fn publish_frame(&self, frame: SimFrameV1) {
-        *lock(&self.latest_frame) = Some(frame);
+        let mut slot = lock(&self.frames);
+        let previous = slot.latest.replace(frame);
+        if previous.is_some() {
+            slot.stats.overwritten = slot.stats.overwritten.saturating_add(1);
+        }
+        // Release the slot before deallocating the replaced frame.
+        drop(slot);
     }
 
-    fn take_frame(&self) -> Option<SimFrameV1> {
-        lock(&self.latest_frame).take()
+    fn record_frame_failure(&self) {
+        let mut slot = lock(&self.frames);
+        slot.stats.failed = slot.stats.failed.saturating_add(1);
+    }
+
+    fn take_frame(&self) -> (Option<SimFrameV1>, FramePublicationStats) {
+        let mut slot = lock(&self.frames);
+        (slot.latest.take(), slot.stats)
     }
 
     fn push_event(&self, event: SimEventV1) {
@@ -608,6 +636,12 @@ impl SimHost {
     /// Takes the latest coalesced Full frame, if one was published since the
     /// previous call.
     pub fn take_latest_frame(&self) -> Option<SimFrameV1> {
+        self.take_latest_frame_with_stats().0
+    }
+
+    /// Takes the latest frame and reads the loss counters under the same
+    /// lock. Empty polls also report the counters and never reset them.
+    pub fn take_latest_frame_with_stats(&self) -> (Option<SimFrameV1>, FramePublicationStats) {
         self.shared.take_frame()
     }
 

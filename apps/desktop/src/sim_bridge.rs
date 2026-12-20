@@ -66,6 +66,7 @@ use vitagene_protocol::{
     BranchId, CheckpointId, CheckpointReason, Digest, V1_SCHEMA_VERSION, WorldId,
 };
 use vitagene_scheduler::SimHost;
+use vitagene_scheduler::host::FramePublicationStats;
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
 

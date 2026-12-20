@@ -248,24 +248,7 @@ pub(super) fn host_worker(mut core: HostCore, rx: Receiver<HostMessage>) {
                     );
                 }
                 if core.state == SimState::Running {
-                    let now = Instant::now();
-                    if let Some(frame_at) = next_frame_at
-                        && now >= frame_at
-                    {
-                        if core.subscription.is_some() {
-                            core.publish_frame(SimState::Running);
-                        }
-                        let period = core
-                            .frame_period()
-                            .unwrap_or_else(|| Duration::from_millis(33));
-                        next_frame_at = Some(
-                            if now.saturating_duration_since(frame_at) > period.saturating_mul(2) {
-                                now + period
-                            } else {
-                                frame_at + period
-                            },
-                        );
-                    }
+                    core.publish_due_frame(&mut next_frame_at, Instant::now());
                 }
             }
         }

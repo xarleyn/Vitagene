@@ -50,6 +50,7 @@ pub(super) fn default_repository_dir_from(
 /// [`vitagene_scheduler::Simulation`].
 pub struct SchedulerBackend {
     pub(super) host: SimHost,
+    last_publication: FramePublicationStats,
     pub(super) world_id: WorldId,
     pub(super) branch_id: BranchId,
     pub(super) world_epoch: u64,
@@ -154,6 +155,7 @@ impl SchedulerBackend {
         let world_epoch = host.world_epoch();
         Self {
             host,
+            last_publication: FramePublicationStats::default(),
             world_id,
             branch_id,
             world_epoch,
@@ -307,7 +309,12 @@ impl SchedulerBackend {
     }
 
     pub(super) fn drain_frame(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
-        if let Some(frame) = self.host.take_latest_frame() {
+        let (frame, stats) = self.host.take_latest_frame_with_stats();
+        if self.last_publication != stats {
+            self.last_publication = stats;
+            emit(SourceOutput::HostPublicationStats(stats));
+        }
+        if let Some(frame) = frame {
             self.observe_frame(&frame);
             emit(SourceOutput::Frame(frame));
         }

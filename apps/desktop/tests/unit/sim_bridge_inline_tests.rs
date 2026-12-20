@@ -240,6 +240,30 @@ fn demo_backend_handles_commands_and_is_deterministic() {
 }
 
 #[test]
+fn host_publication_losses_are_distinct_from_gaps_and_ui_coalescing() {
+    let world = DemoWorld::new(3);
+    let shared = Arc::new(Mutex::new(BridgeShared::new(
+        "test",
+        CheckpointSupport::Unavailable("test".to_owned()),
+    )));
+    let stats = FramePublicationStats {
+        overwritten: 2,
+        failed: 1,
+    };
+    let outputs = vec![
+        SourceOutput::HostPublicationStats(stats),
+        SourceOutput::Frame(world.build_frame(4, 4, 4, SimState::Running, 1, 1)),
+        SourceOutput::Frame(world.build_frame(5, 5, 5, SimState::Running, 1, 1)),
+        SourceOutput::HostPublicationStats(stats),
+    ];
+    assert!(worker::process_outputs(&shared, outputs).is_none());
+    let state = lock(&shared).status();
+    assert_eq!(state.host_publication, stats);
+    assert_eq!(state.frame_gap_count, 1);
+    assert_eq!(state.coalesced_frames, 1);
+}
+
+#[test]
 fn frame_validation_rejects_stale_and_invalid_frames() {
     let world = DemoWorld::new(16);
     let mut shared = BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));

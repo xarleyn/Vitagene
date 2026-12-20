@@ -126,6 +126,7 @@ pub struct BridgeStatus {
     pub frames_delivered: u64,
     pub coalesced_frames: u64,
     pub frame_gap_count: u64,
+    pub host_publication: FramePublicationStats,
     pub stale_frames: u64,
     pub invalid_frames: u64,
     pub resync_requests: u64,
@@ -226,6 +227,8 @@ pub struct CheckpointReply {
 #[allow(dead_code)] // Full protocol-complete seam; non-demo variants are for the future scheduler adapter.
 #[derive(Debug, Clone)]
 pub enum SourceOutput {
+    /// Cumulative losses in the scheduler, before the bridge sees a frame.
+    HostPublicationStats(FramePublicationStats),
     /// A derived full frame. Validation/sequencing happen in the bridge.
     Frame(SimFrameV1),
     /// Asynchronous control state change (e.g. breakpoint pause).

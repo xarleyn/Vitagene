@@ -194,6 +194,7 @@ fn base_status(source: &'static str, state: SimState) -> BridgeStatus {
         frames_delivered: 0,
         coalesced_frames: 0,
         frame_gap_count: 0,
+        host_publication: Default::default(),
         stale_frames: 0,
         invalid_frames: 0,
         resync_requests: 0,

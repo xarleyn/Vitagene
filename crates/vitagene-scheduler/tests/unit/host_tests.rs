@@ -938,6 +938,109 @@ fn host_step_is_exact_deterministic_and_cancellable() {
     drop(host);
 }
 
+fn frame_test_core() -> HostCore {
+    HostCore::new(
+        Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap(),
+        Arc::new(HostShared::new()),
+        Arc::new(Mutex::new(HostIdentity {
+            world_id: HOST_WORLD_ID,
+            branch_id: HOST_BRANCH_ID,
+            world_epoch: HOST_WORLD_EPOCH,
+            config: None,
+        })),
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        HOST_WORLD_EPOCH,
+        None,
+        1,
+        HostLimits::default(),
+    )
+}
+
+#[test]
+fn host_periodic_frames_never_catch_up_elapsed_deadlines() {
+    let mut core = frame_test_core();
+    core.state = SimState::Running;
+    let before = core.sim.state_hash();
+    let ns = Duration::from_nanos(1);
+    for rate in [1, 30, vitagene_protocol::sim::SIM_MAX_FRAME_RATE_HZ] {
+        core.subscription = Some(FrameSubscriptionV1 {
+            subscription_id: SubscriptionId(1),
+            frame_kind: FrameKindV1::Full,
+            max_rate_hz: rate,
+        });
+        let period = core.frame_period().unwrap();
+        assert!(period * u32::from(rate) >= Duration::from_secs(1));
+        assert!((period - ns) * u32::from(rate) < Duration::from_secs(1));
+        let mut deadline = Some(Instant::now());
+        for delay in [Duration::ZERO, period / 2, period, period * 2, period * 10] {
+            let now = deadline.unwrap() + delay;
+            let expected_id = core.next_frame_id;
+            core.publish_due_frame(&mut deadline, now);
+            assert_eq!(deadline, Some(now + period));
+            // A busy worker may re-enter immediately. It may not overwrite
+            // this frame or consume another ID before the next full period.
+            core.publish_due_frame(&mut deadline, now);
+            core.publish_due_frame(&mut deadline, now + period - ns);
+            let (frame, stats) = core.shared.take_frame();
+            assert_eq!(frame.unwrap().frame_id, expected_id);
+            assert_eq!(stats, FramePublicationStats::default());
+            assert_eq!(core.next_frame_id, expected_id + 1);
+        }
+    }
+    let now = Instant::now();
+    let mut deadline = Some(now);
+    core.subscription = None;
+    core.publish_due_frame(&mut deadline, now);
+    assert_eq!(deadline, None);
+    assert!(core.shared.take_frame().0.is_none());
+    assert_eq!(core.sim.state_hash(), before);
+}
+
+#[test]
+fn host_frame_stats_count_overwrites_before_the_bridge_takes_a_frame() {
+    let host = new_host(small_config(), G0_PHOTOTROPH_ASM);
+    let world = host.world_id();
+    let branch = host.branch_id();
+    let epoch = host.world_epoch();
+    subscribe(&host, world, branch, epoch, 0, 1, 30);
+    // Leave the initial frame unread while two explicit steps complete.
+    step(&host, world, branch, epoch, 0, 2, 1);
+    step(&host, world, branch, epoch, 1, 3, 1);
+    let (frame, stats) = host.take_latest_frame_with_stats();
+    let frame = frame.unwrap();
+    assert_eq!((frame.frame_id, frame.tick), (3, 2));
+    assert_eq!((stats.overwritten, stats.failed), (2, 0));
+    assert_eq!(host.take_latest_frame_with_stats(), (None, stats));
+    step(&host, world, branch, epoch, 2, 4, 1);
+    assert_eq!(host.take_latest_frame().unwrap().frame_id, 4);
+    assert_eq!(host.take_latest_frame_with_stats(), (None, stats));
+}
+
+#[test]
+fn host_frame_stats_count_build_and_header_failures_without_replacing_the_slot() {
+    let mut core = frame_test_core();
+    let before = core.sim.state_hash();
+    // Inject an invalid ID at the builder and a zero speed at final validation.
+    core.next_frame_id = 0;
+    core.publish_frame(SimState::Paused);
+    let (frame, stats) = core.shared.take_frame();
+    assert!(frame.is_none());
+    assert_eq!((stats.overwritten, stats.failed), (0, 1));
+    core.publish_frame(SimState::Paused);
+    core.speed_numerator = 0;
+    core.publish_frame(SimState::Paused);
+    let (frame, stats) = core.shared.take_frame();
+    assert_eq!(frame.unwrap().frame_id, 1);
+    assert_eq!((stats.overwritten, stats.failed), (0, 2));
+    core.speed_numerator = 1;
+    core.publish_frame(SimState::Paused);
+    let (frame, after) = core.shared.take_frame();
+    assert_eq!(frame.unwrap().frame_id, 3);
+    assert_eq!(after, stats);
+    assert_eq!(core.sim.state_hash(), before);
+}
+
 #[test]
 fn host_play_publishes_frames_pauses_cleanly_and_stops_fast() {
     let host = new_host(small_config(), G0_PHOTOTROPH_ASM);

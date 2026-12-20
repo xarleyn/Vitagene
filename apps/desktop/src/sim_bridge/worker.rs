@@ -12,6 +12,7 @@ pub(super) fn process_outputs(
     let mut resync_reason = None;
     for output in outputs {
         match output {
+            SourceOutput::HostPublicationStats(stats) => lock(shared).host_publication = stats,
             SourceOutput::Frame(frame) => {
                 let rejection = lock(shared).accept_frame(frame);
                 if let Err(rejection) = rejection
