@@ -3,29 +3,30 @@ use super::*;
 impl Simulation {
     pub(super) fn evolution_phase(&mut self) -> Result<(), SimError> {
         self.counters.evolution_steps += 1;
-        let cell_cfg = self.config.cell.clone();
-        let ids: Vec<CellId> = self.cells.ids().collect();
+        let cell_cfg = &self.config.cell;
+        let mut requests = self.divide_requests.iter().copied().peekable();
         let mut to_divide: Vec<CellId> = Vec::new();
-        for id in ids {
-            let Some(cell) = self.cells.get(id) else {
-                continue;
-            };
+        // Both stores are in CellId order. Timeouts still apply even with
+        // no pending request or no free place for a daughter.
+        for cell in self.cells.iter_mut() {
             if !cell.is_alive() {
                 continue;
             }
-            match self.cells.advance_replication(id, self.tick, &cell_cfg) {
-                Ok(ReplicationAdvance::Ready { .. }) => {
-                    if self.divide_requests.contains(&id) {
-                        to_divide.push(id);
-                    }
+            if let ReplicationAdvance::Ready { .. } = cell
+                .advance_replication(self.tick, cell_cfg)
+                .map_err(SimError::Cell)?
+            {
+                while requests.next_if(|&id| id < cell.id).is_some() {}
+                if requests.next_if_eq(&cell.id).is_some() {
+                    to_divide.push(cell.id);
                 }
-                Ok(_) => {}
-                Err(vitagene_cell::CellError::CellNotFound(_))
-                | Err(vitagene_cell::CellError::CellDead(_)) => {}
-                Err(error) => return Err(SimError::Cell(error)),
             }
         }
-        if to_divide.is_empty() {
+        // No intervening deaths in this phase can reopen a full world.
+        // The entire ordered suffix would reject before geometry and RNG.
+        if to_divide.is_empty() || self.cells.len() as u64 >= u64::from(self.config.max_cells) {
+            self.counters.division_attempts += to_divide.len() as u64;
+            self.counters.division_rejections += to_divide.len() as u64;
             self.clear_division_requests();
             return Ok(());
         }
@@ -57,8 +58,7 @@ impl Simulation {
 
     fn clear_division_requests(&mut self) {
         self.divide_requests.clear();
-        self.reservations
-            .release_matching(|reservation| matches!(reservation.key, ReservationKey::Division(_)));
+        self.reservations.release_divisions();
     }
 
     pub(super) fn try_divide_cell(

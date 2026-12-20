@@ -328,16 +328,14 @@ impl Simulation {
                     }
                 }
                 if ready && !self.divide_requests.contains(&cell_id) {
-                    let key = ReservationKey::Division(cell_id);
-                    let reserved = if self.reservations.contains_key(&key) {
-                        true
-                    } else {
-                        let request = [ReservationRequest::new(key, 1)];
-                        self.reserve_action(cell_id, action_ordinal, &request)
-                            .is_some()
-                    };
-                    if reserved {
+                    if self
+                        .reservations
+                        .ensure_division(cell_id, self.tick, action_ordinal)
+                        .is_ok()
+                    {
                         self.divide_requests.insert(cell_id);
+                    } else {
+                        self.reject_mechanical_action();
                     }
                 }
             }

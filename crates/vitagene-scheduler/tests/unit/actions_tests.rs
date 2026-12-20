@@ -494,6 +494,52 @@ fn indexed_key_batches_match_full_scan_across_restore_and_cleanup() {
 }
 
 #[test]
+fn single_division_reservations_match_full_ledger_through_release_and_exhaustion() {
+    for mixed in [false, true] {
+        let parent = CellId(7);
+        let mut reference =
+            ReservationLedger::from_parts(u64::MAX - 3, 9, u64::MAX - 1, vec![]).unwrap();
+        let mut requests = vec![ReservationRequest::new(ReservationKey::Division(parent), 0)];
+        if mixed {
+            requests.push(ReservationRequest::new(
+                ReservationKey::EnergyDebit(parent),
+                2,
+            ));
+        }
+        reference
+            .reserve_batch(&requests, Tick(1), Phase::TICK, parent, 12)
+            .unwrap();
+        let mut fast = reference.clone();
+        for i in 7..=10 {
+            let id = CellId(i);
+            let key = ReservationKey::Division(id);
+            let expected = if reference.contains_key(&key) {
+                Ok(())
+            } else {
+                reference
+                    .reserve_batch(
+                        &[ReservationRequest::new(key, 1)],
+                        Tick(2),
+                        Phase::TICK,
+                        id,
+                        3,
+                    )
+                    .map(|_| ())
+            };
+            assert_eq!(fast.ensure_division(id, Tick(2), 3), expected);
+            assert_eq!(fast, reference);
+        }
+        assert_eq!(fast.next_id(), u64::MAX);
+        fast.release_divisions();
+        fast.release_divisions();
+        reference.release_matching(|r| matches!(r.key, ReservationKey::Division(_)));
+        assert_eq!(fast, reference);
+        assert_eq!(fast.released_count(), u64::MAX);
+        assert_eq!(fast.len(), usize::from(mixed));
+    }
+}
+
+#[test]
 fn reservation_index_is_unchanged_on_overflow_and_tracks_sparse_ids() {
     let key = ReservationKey::Division(CellId(u64::MAX));
     let mut ledger = ReservationLedger::from_parts(u64::MAX - 2, 0, 0, vec![]).unwrap();

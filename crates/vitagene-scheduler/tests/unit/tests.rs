@@ -313,6 +313,53 @@ fn first_division_of_g0_phototroph_within_120_ticks_and_audit_closes() {
 }
 
 #[test]
+fn full_world_expires_copy_reserves_before_rejecting_ready_divisions() {
+    use vitagene_cell::LifecycleState;
+
+    let mut sim = idle_sim(SimConfig {
+        initial_cells: 5,
+        max_cells: 5,
+        ..SimConfig::default()
+    });
+    // Stale IDs, active cells and expired copies precede, separate and
+    // follow the two requests that are still ready on evolution tick 2.
+    let ids: Vec<_> = sim.cells.ids().collect();
+    for (index, &id) in ids.iter().enumerate() {
+        if index != 2 {
+            sim.cells.get_mut(id).unwrap().lifecycle = LifecycleState::ReadyToDivide {
+                started_tick: Tick(0),
+                ready_tick: Tick(1),
+                expires_tick: Tick(if index % 2 == 0 { 2 } else { 10 }),
+                genome_len_instructions: 1,
+                duration_ticks: 1,
+                reserved_b_raw: 8 * Fx::ONE_RAW,
+                reserved_m_raw: 4 * Fx::ONE_RAW,
+            };
+        }
+        sim.divide_requests.insert(id);
+        sim.reservations.ensure_division(id, Tick(0), 1).unwrap();
+    }
+    sim.divide_requests.insert(CellId(u64::MAX));
+    let rng = sim.rng_mutation;
+    step_checked(&mut sim);
+    step_checked(&mut sim);
+    assert_eq!(sim.counters().division_attempts, 2);
+    assert_eq!(sim.counters().division_rejections, 2);
+    assert_eq!(sim.reservations.released_count(), 5);
+    assert_eq!(sim.counters().births, 0);
+    assert_eq!(sim.rng_mutation, rng);
+    assert!(sim.reservations.is_empty() && sim.divide_requests.is_empty());
+    for (index, &id) in ids.iter().enumerate() {
+        let cell = sim.cells.get(id).unwrap();
+        assert_eq!(cell.is_ready_to_divide(), index % 2 != 0);
+        assert_eq!(
+            cell.reserved_m_raw(),
+            if index % 2 == 0 { 0 } else { 4 * Fx::ONE_RAW }
+        );
+    }
+}
+
+#[test]
 fn division_at_capacity_preserves_mutation_stream_and_releases_only_rejected_requests() {
     for cap in [8, 9] {
         let mut sim = g0_sim(SimConfig {

@@ -833,6 +833,45 @@ impl ReservationLedger {
         before - self.len()
     }
 
+    // Division needs one marker per parent. It has no resource amount to
+    // merge with an existing key and the caller never consumes the ID.
+    pub(crate) fn ensure_division(
+        &mut self,
+        source_cell: CellId,
+        tick: Tick,
+        action_ordinal: u16,
+    ) -> Result<(), ReservationError> {
+        let key = ReservationKey::Division(source_cell);
+        if self.contains_key(&key) {
+            return Ok(());
+        }
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or(ReservationError::CounterOverflow)?;
+        self.totals.insert(key, 1);
+        self.insert_active(Reservation {
+            id,
+            tick,
+            phase: Phase::TICK,
+            source_cell,
+            action_ordinal,
+            key,
+            amount_raw: 1,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn release_divisions(&mut self) {
+        let is_division = |r: &Reservation| matches!(r.key, ReservationKey::Division(_));
+        if self.entries.values().all(is_division) {
+            self.released = self.released.saturating_add(self.len() as u64);
+            self.entries.clear();
+            self.by_key.clear();
+            self.totals.clear();
+        } else {
+            self.release_matching(is_division);
+        }
+    }
+
     /// Atomically acquires a batch of reservations in request order.
     ///
     /// On any validation or overflow error the ledger is unchanged and no id

@@ -56,7 +56,7 @@
 //!    [`step_physics_with_flow`], sync back and update the world spatial
 //!    index. Physics rupture heat is diagnostic only (not part of `U`).
 //! 6. **Evolution** (`30 Hz`): advance every cell's replication state machine
-//!    via [`CellStore::advance_replication`]; for `ReadyToDivide` cells with a
+//!    via [`Cell::advance_replication`]; for `ReadyToDivide` cells with a
 //!    validated `DIVIDE` request, plan a daughter spawn with
 //!    [`plan_division_spawn`] (16 directions, non-overlap, walls/torus), reject
 //!    at `max_cells` or insufficient division energy, produce the child genome
