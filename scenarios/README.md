@@ -50,9 +50,22 @@
 | `initial_fuel_raw`, `initial_detritus_raw` | i64 | стартовые локальные `F`/`D` на поле-ячейку (raw Q16.16 `q`) |
 | `mutation_enabled` | bool | включить мутации при делении |
 | `mutation_rate_ppm` | u32 | вероятность мутации на деление, ppm (`0..=1_000_000`) |
+| `surface_compatibility_enabled` | bool? | Фильтр контактов после выбора партнёра. В Ecology и «Лагуне» по умолчанию выключен |
+| `attach_min_surface_similarity_q16` | i32? | Минимальное сходство для образования связи `ATTACH` |
+| `exchange_min_surface_similarity_q16` | i32? | Минимальное сходство для обмена `EXCHANGE` |
+| `puncture_min_surface_similarity_q16` | i32? | Минимальное сходство для прокола `PUNCTURE` |
+| `digest_min_surface_similarity_q16` | i32? | Минимальное сходство для питания `DIGEST` |
 | `kin_relatedness_threshold_q16` | i32? | **v2**: порог kin-распознавания `r >= threshold` (`0..=65536`, Q16.16; дефолт `32768` = 0.5); маппится в `SimConfig.mechanics.kin_relatedness_threshold_q16`; влияет на `KIN`/`SCAN`/kin-флаги селектора (`NonKinOnly`, `KinOnly`, `ClosestKin`, `MostDifferent`) |
 | `kin_mutation_probability_ppm` | u32? | **v2**: вероятность перенаправления вертикальной мутации на локусы `KIN1` при делении, ppm (`0..=1_000_000`; дефолт `5000` = 0.5%); маппится в `SimConfig.offspring.kin_mutation_probability_ppm`; действует только при включённых мутациях (`mutation_enabled`) |
 | `summary_every` | u64 | период печати summary в тиках (0 — только финал) |
+
+Каждый порог контакта задаётся целым числом от `0` до `65536` в Q16.16.
+По умолчанию каждый равен `32768` (0,5). Задание порога само по себе
+не включает фильтр. Чтобы ограничить связи и обмен, сохранив охоту g10 и g16
+на g0, добавь в объект сценария `"surface_compatibility_enabled": true`,
+`"puncture_min_surface_similarity_q16": 0` и `"digest_min_surface_similarity_q16": 0`.
+Порог выбора родственников задаётся отдельно.
+[Решение для «Лагуны», KIN1 и проверка на эталонных геномах](../docs/research/surface-compatibility-living.md).
 
 Химия полей в JSON не переопределяется (используются значения
 `SimConfig::default`: диффузия света 1/16, нутриентов 1/8, токсинов 1/16,

@@ -34,8 +34,8 @@ pub const KIN_RELATEDNESS_THRESHOLD_MAX_Q16: i32 = vitagene_scheduler::LIGHT_FUL
 /// v2 adds `schema_version: 2`, an ordered `founders` list with optional
 /// explicit `founder_positions_q16`, toxin/temperature patches, temperature
 /// cycle, static gas fields, abiotic decomposition rate, temperature response
-/// and optional kin-recognition overrides (`kin_relatedness_threshold_q16`,
-/// `kin_mutation_probability_ppm`). Unknown fields are rejected.
+/// and optional kin-recognition and surface-compatibility overrides.
+/// Unknown fields are rejected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScenarioFile {
     pub schema_version: Option<u32>,
@@ -86,6 +86,13 @@ pub struct ScenarioFile {
     /// Optional schema v2 `KIN1` mutation retarget probability in ppm
     /// (`[0, 1_000_000]`); default `5_000`.
     pub kin_mutation_probability_ppm: Option<u32>,
+    /// Optional contact gate applied after partner selection. An omitted
+    /// switch preserves the base config, including the living preset's off state.
+    pub surface_compatibility_enabled: Option<bool>,
+    pub attach_min_surface_similarity_q16: Option<i32>,
+    pub exchange_min_surface_similarity_q16: Option<i32>,
+    pub puncture_min_surface_similarity_q16: Option<i32>,
+    pub digest_min_surface_similarity_q16: Option<i32>,
     pub summary_every: Option<u64>,
 }
 
@@ -687,6 +694,36 @@ pub fn parse_scenario_str(source: &str) -> Result<ScenarioFile, String> {
                 "kin_mutation_probability_ppm",
                 JsonValue::into_u32,
             )?,
+            "surface_compatibility_enabled" => set_field(
+                &mut file.surface_compatibility_enabled,
+                value,
+                "surface_compatibility_enabled",
+                JsonValue::into_bool,
+            )?,
+            "attach_min_surface_similarity_q16" => set_field(
+                &mut file.attach_min_surface_similarity_q16,
+                value,
+                "attach_min_surface_similarity_q16",
+                JsonValue::into_i32,
+            )?,
+            "exchange_min_surface_similarity_q16" => set_field(
+                &mut file.exchange_min_surface_similarity_q16,
+                value,
+                "exchange_min_surface_similarity_q16",
+                JsonValue::into_i32,
+            )?,
+            "puncture_min_surface_similarity_q16" => set_field(
+                &mut file.puncture_min_surface_similarity_q16,
+                value,
+                "puncture_min_surface_similarity_q16",
+                JsonValue::into_i32,
+            )?,
+            "digest_min_surface_similarity_q16" => set_field(
+                &mut file.digest_min_surface_similarity_q16,
+                value,
+                "digest_min_surface_similarity_q16",
+                JsonValue::into_i32,
+            )?,
             "summary_every" => set_field(
                 &mut file.summary_every,
                 value,
@@ -734,6 +771,31 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
         return Err(format!(
             "kin_mutation_probability_ppm {ppm} must be within [0, {KIN_MUTATION_PROBABILITY_MAX_PPM}]"
         ));
+    }
+    for (name, threshold) in [
+        (
+            "attach_min_surface_similarity_q16",
+            scenario.attach_min_surface_similarity_q16,
+        ),
+        (
+            "exchange_min_surface_similarity_q16",
+            scenario.exchange_min_surface_similarity_q16,
+        ),
+        (
+            "puncture_min_surface_similarity_q16",
+            scenario.puncture_min_surface_similarity_q16,
+        ),
+        (
+            "digest_min_surface_similarity_q16",
+            scenario.digest_min_surface_similarity_q16,
+        ),
+    ] {
+        let max = vitagene_scheduler::SURFACE_SIMILARITY_ONE_RAW;
+        if let Some(value) = threshold
+            && !(0..=max).contains(&value)
+        {
+            return Err(format!("{name} {value} must be within Q16.16 [0, {max}]"));
+        }
     }
     let selected = usize::from(scenario.genome.is_some())
         + usize::from(scenario.founder_roster.is_some())
@@ -1130,5 +1192,20 @@ pub fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
     }
     if let Some(ppm) = scenario.kin_mutation_probability_ppm {
         config.offspring.kin_mutation_probability_ppm = ppm;
+    }
+    if let Some(enabled) = scenario.surface_compatibility_enabled {
+        config.mechanics.surface_compatibility_enabled = enabled;
+    }
+    if let Some(value) = scenario.attach_min_surface_similarity_q16 {
+        config.mechanics.attach_min_surface_similarity_raw = value;
+    }
+    if let Some(value) = scenario.exchange_min_surface_similarity_q16 {
+        config.mechanics.exchange_min_surface_similarity_raw = value;
+    }
+    if let Some(value) = scenario.puncture_min_surface_similarity_q16 {
+        config.combat.puncture_min_surface_similarity_raw = value;
+    }
+    if let Some(value) = scenario.digest_min_surface_similarity_q16 {
+        config.combat.digest_min_surface_similarity_raw = value;
     }
 }
