@@ -136,7 +136,7 @@ fn apply_file_overrides(file: &mut ScenarioFile, spec: &WorldSpec) -> Result<(),
 
 fn apply_config_overrides(config: &mut SimConfig, spec: &WorldSpec) -> Result<(), String> {
     if let Some(version) = spec.ruleset_version {
-        config.ruleset = ruleset_from_version(version)?;
+        config.set_ruleset_profile(ruleset_from_version(version)?);
     }
     if let Some(seed) = spec.seed {
         config.seed = seed;

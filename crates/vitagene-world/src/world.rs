@@ -318,6 +318,25 @@ impl World {
         self.spatial.normalize(pos)
     }
 
+    /// Applies a displacement before narrowing the result to Q16.16. The sum
+    /// wraps on each toroidal axis or clamps to the closed bounds of a wall.
+    pub fn offset_position(&self, position: Vec2, offset: Vec2) -> Vec2 {
+        let extent = self.spatial.extent();
+        let axis = |position: Fx, offset: Fx, extent: Fx| {
+            let sum = i64::from(position.raw()) + i64::from(offset.raw());
+            let limit = i64::from(extent.raw());
+            let normalized = match self.boundary() {
+                Boundary::Toroidal => sum.rem_euclid(limit),
+                Boundary::Walled => sum.clamp(0, limit),
+            };
+            Fx::from_raw(normalized as i32)
+        };
+        Vec2::new(
+            axis(position.x, offset.x, extent.x),
+            axis(position.y, offset.y, extent.y),
+        )
+    }
+
     /// Shortest vector from `from` to `to` under this world's boundary
     /// topology and extent.
     ///

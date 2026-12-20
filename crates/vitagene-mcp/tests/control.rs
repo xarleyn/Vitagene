@@ -192,6 +192,15 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
     let checked = reset(3);
     let checked_hash = &checked["data"]["world"]["state_hash"];
     assert!(checked_hash.is_string());
+    let mut expected = vitagene_scheduler::SimConfig {
+        initial_cells: 4,
+        seed: 42,
+        ..Default::default()
+    };
+    expected.set_ruleset_profile(vitagene_scheduler::Ruleset::EcologyV3);
+    assert_eq!(expected.physics.solver_version, 2);
+    let sim = vitagene_scheduler::Simulation::from_asm(expected, G0_ASM).unwrap();
+    assert_eq!(checked_hash, &json!(sim.state_hash_hex()));
     assert_ne!(&old["data"]["world"]["state_hash"], checked_hash);
     call_err(
         &adapter,

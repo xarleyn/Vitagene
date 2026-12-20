@@ -1041,10 +1041,12 @@ macro_rules! set_fx_raw {
 
 /// Applies a scenario after [`validate_scenario`] has checked its versions.
 pub fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
-    config.ruleset = scenario
-        .ruleset_version
-        .and_then(Ruleset::from_version)
-        .unwrap_or(Ruleset::Ecology);
+    config.set_ruleset_profile(
+        scenario
+            .ruleset_version
+            .and_then(Ruleset::from_version)
+            .unwrap_or(Ruleset::Ecology),
+    );
     if let Some(seed) = scenario.seed {
         config.seed = seed;
     }

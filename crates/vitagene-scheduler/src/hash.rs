@@ -370,6 +370,10 @@ impl Simulation {
             put_bytes(&mut h, b"vitagene-offspring-vgen-v2-v1");
             put_i32(&mut h, cfg.offspring.fidelity_cost_per_full_raw);
         }
+        if cfg.physics.solver_version != vitagene_physics::PHYSICS_SOLVER_VERSION {
+            put_bytes(&mut h, b"vitagene-contact-grid-v2");
+            put_u16(&mut h, cfg.physics.solver_version);
+        }
         put_fx(&mut h, cfg.physics.drag);
         put_fx(&mut h, cfg.physics.contact_stiffness);
         let morpho = cfg.morphogenesis_config();

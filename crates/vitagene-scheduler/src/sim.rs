@@ -625,8 +625,18 @@ pub(crate) fn sense_inputs_for_context(
     // per-channel differences are identical to calling `sample_field` twice.
     if reads.gradients() {
         let step = world.cell_size();
-        let plus_pos = Vec2::new(pos.x.saturating_add(step), pos.y);
-        let minus_pos = Vec2::new(pos.x.saturating_sub(step), pos.y);
+        let (plus_pos, minus_pos) = if ruleset == crate::Ruleset::EcologyV3 {
+            let offset = Vec2::new(step, Fx::ZERO);
+            (
+                world.offset_position(pos, offset),
+                world.offset_position(pos, -offset),
+            )
+        } else {
+            (
+                Vec2::new(pos.x.saturating_add(step), pos.y),
+                Vec2::new(pos.x.saturating_sub(step), pos.y),
+            )
+        };
         let mut plus = [0i32; 6];
         let mut minus = [0i32; 6];
         world.sample_fields_selected_raw(plus_pos, &SENSE_FIELDS, &mut plus);

@@ -19,7 +19,7 @@
 | `name` | string | имя сценария для вывода |
 | `description` | string | необязательное описание (метаданные, в `SimConfig` не входят) |
 | `seeds_planned` | array u64 | необязательный список планируемых seed серии (метаданные для Run Manifest) |
-| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — [экспериментальная геометрия деления и независимые заявки](../docs/adr/0029-division-geometry-and-attachment-pairs.md) поверх Ecology. Версия правил выбирается независимо от версии JSON |
+| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — экспериментальный профиль с [геометрией деления](../docs/adr/0029-division-geometry-and-attachment-pairs.md), [переносом генов и меток](../docs/adr/0030-transfer-gene-references-and-marks.md) и [физикой 2](../docs/adr/0031-periodic-coordinates-and-contact-grid.md). Версия правил выбирается независимо от версии JSON |
 | `founders` | array object? | **v2**: упорядоченный список `{genome, count?}`; `count` (>=1, по умолчанию 1) задаёт число слотов-основателей; сумма слотов = `initial_cells` (если `initial_cells` не задан — выводится из суммы); повторы меняют только численность, не поведение |
 | `founder_positions_q16` | array? | **v2**: явные детерминированные позиции в порядке слотов (`{x_q16, y_q16}` или `[x_q16, y_q16]`); длина = числу слотов; нормируются границей мира и входят в genesis digest/манифест |
 | `founder_layout` | string? | **v2**: `lattice` (по умолчанию без явных позиций) или `explicit` (требует `founders` + `founder_positions_q16`) |

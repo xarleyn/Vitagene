@@ -15,6 +15,7 @@ use vitagene_replay::{
     InputRecord, Phase, ReplayCompatibility, ReplayError, ReplayLog, StateHashCheck,
 };
 
+use crate::SimError;
 use crate::config::SimConfig;
 use crate::host::G0_PHOTOTROPH_ASM;
 use crate::replay::{
@@ -122,10 +123,8 @@ fn snapshot_log_with_record_edit(
 #[test]
 fn ecology_v3_journal_and_checkpoint_reproduce_the_division_tick() {
     use crate::Ruleset;
-    let config = SimConfig {
-        ruleset: Ruleset::EcologyV3,
-        ..small_config()
-    };
+    let mut config = small_config();
+    config.set_ruleset_profile(Ruleset::EcologyV3);
     let build = || Simulation::from_asm(config.clone(), G0_PHOTOTROPH_ASM).unwrap();
     assert_ne!(build().state_hash(), new_sim().state_hash());
     assert_eq!(Ruleset::EcologyV3.maintenance_at(256, 2520), 512);
@@ -150,6 +149,12 @@ fn ecology_v3_journal_and_checkpoint_reproduce_the_division_tick() {
     prior.run_ticks(103).unwrap();
     let mut snapshot = prior.to_snapshot_v2_complete(WORLD).unwrap();
     assert_eq!(snapshot.world_config.ruleset_version, 3);
+    assert_eq!(snapshot.physics.solver_version, 2);
+    assert_eq!(snapshot.world_config.physics.solver_version, 2);
+    assert_eq!(
+        snapshot.world_config.morphogenesis.physics.solver_version,
+        2
+    );
     let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
     assert_eq!(restored.config().ruleset, Ruleset::EcologyV3);
     restored.run_ticks(17).unwrap();
@@ -170,6 +175,48 @@ fn ecology_v3_journal_and_checkpoint_reproduce_the_division_tick() {
     }
     snapshot.world_config.ruleset_version = 4;
     assert!(Simulation::from_snapshot_v2(&snapshot).is_err());
+}
+
+#[test]
+fn solver_version_binds_genesis_and_state_and_must_match_each_snapshot_section() {
+    let mut config = small_config();
+    let mut legacy = Simulation::from_asm(config.clone(), G0_PHOTOTROPH_ASM).unwrap();
+    config.physics.solver_version = 2;
+    let mut current = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    assert_ne!(legacy.state_hash(), current.state_hash());
+    assert_ne!(
+        legacy.replay_log().genesis_binding_v1(),
+        current.replay_log().genesis_binding_v1()
+    );
+    for sim in [&mut current, &mut legacy] {
+        sim.run_ticks(3).unwrap();
+        let snapshot = sim.to_snapshot_v2_complete(WORLD).unwrap();
+        let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        let version = sim.config().physics.solver_version;
+        assert_eq!(version, restored.config().physics.solver_version);
+        for section in 0..3 {
+            let mut invalid = snapshot.clone();
+            match section {
+                0 => invalid.physics.solver_version = 3 - version,
+                1 => invalid.world_config.physics.solver_version = 3 - version,
+                _ => invalid.world_config.morphogenesis.physics.solver_version = 3 - version,
+            }
+            assert!(
+                matches!(Simulation::from_snapshot_v2(&invalid), Err(SimError::Snapshot(message)) if message.contains("solver"))
+            );
+        }
+        let mut unknown = snapshot.clone();
+        unknown.world_config.physics.solver_version = 3;
+        unknown.world_config.morphogenesis.physics.solver_version = 3;
+        unknown.physics.solver_version = 3;
+        assert!(Simulation::from_snapshot_v2(&unknown).is_err());
+        sim.run_ticks(4).unwrap();
+        restored.run_ticks(4).unwrap();
+        assert!(
+            sim.to_snapshot_v2_complete(WORLD).unwrap()
+                == restored.to_snapshot_v2_complete(WORLD).unwrap()
+        );
+    }
 }
 
 #[test]

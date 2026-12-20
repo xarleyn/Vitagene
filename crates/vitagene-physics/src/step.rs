@@ -1,11 +1,12 @@
 //! Deterministic 60 Hz rigid soft-disc + elastic bond physics step.
 
 use vitagene_core::{BondId, CellId, Fx, Tick, Vec2};
-use vitagene_world::{Boundary, World};
+use vitagene_world::World;
 
 use crate::body::PhysicsBody;
 use crate::bond::{BondBreakCause, BondRuptureEvent, BondStore};
-use crate::config::{PhysicsConfig, PhysicsConfigError};
+use crate::config::{PHYSICS_SOLVER_VERSION_V2, PhysicsConfig, PhysicsConfigError};
+use crate::contact_grid::ContactGrid;
 use crate::math::{
     ONE_RAW, ONE_RAW_CUBED, ONE_RAW_SQ, clamp_i128_to_i32, clamp_vector_magnitude,
     deterministic_normal, fx_from_i128_raw, isqrt_u128, round_div_i128, unit_normal_from_raw,
@@ -306,55 +307,13 @@ fn step_physics_impl(
         let grid_cell = config
             .neighbor_search_radius
             .max(max_alive_radius.saturating_add(max_alive_radius));
-        let grid_raw = grid_cell.raw() as i64;
-        let extent = world.world_size();
-        let extent_x = extent.x.raw() as i64;
-        let extent_y = extent.y.raw() as i64;
-        if grid_raw > 0 && extent_x > 0 && extent_y > 0 {
-            let cells_x = ceil_div_positive(extent_x, grid_raw).max(1);
-            let cells_y = ceil_div_positive(extent_y, grid_raw).max(1);
-            let boundary = world.boundary();
-            let dense_buckets = usize::try_from(cells_x)
-                .ok()
-                .and_then(|cx| {
-                    usize::try_from(cells_y)
-                        .ok()
-                        .and_then(|cy| cx.checked_mul(cy))
-                })
-                .filter(|&total| total <= 4_194_304);
-
-            // Dense counting-sort bucket storage avoids per-tick BTreeMap
-            // allocations while preserving the exact per-bucket id order.
-            let dense = dense_buckets.map(|total| {
-                let mut offsets = vec![0u32; total + 1];
-                for &index in &order {
-                    if !bodies[index].alive {
-                        continue;
-                    }
-                    let normalized = world.normalize_position(bodies[index].pos);
-                    let (bx, by) = bucket_of(normalized, grid_raw, cells_x, cells_y, boundary);
-                    let slot = by as usize * cells_x as usize + bx as usize;
-                    offsets[slot + 1] = offsets[slot + 1].saturating_add(1);
-                }
-                for slot in 0..total {
-                    offsets[slot + 1] = offsets[slot + 1].saturating_add(offsets[slot]);
-                }
-                let mut cursor: Vec<u32> = offsets[..total].to_vec();
-                let mut entries = vec![0usize; offsets[total] as usize];
-                for &index in &order {
-                    if !bodies[index].alive {
-                        continue;
-                    }
-                    let normalized = world.normalize_position(bodies[index].pos);
-                    let (bx, by) = bucket_of(normalized, grid_raw, cells_x, cells_y, boundary);
-                    let slot = by as usize * cells_x as usize + bx as usize;
-                    let at = cursor[slot] as usize;
-                    entries[at] = index;
-                    cursor[slot] += 1;
-                }
-                (offsets, entries)
-            });
-
+        if let Some(grid) = ContactGrid::build(
+            world,
+            bodies,
+            &order,
+            grid_cell,
+            config.solver_version == PHYSICS_SOLVER_VERSION_V2,
+        ) {
             #[cfg(test)]
             let order = if reverse_contacts {
                 order.iter().rev().copied().collect()
@@ -368,28 +327,8 @@ fn step_physics_impl(
                 }
                 let id_i = bodies[i].id;
                 let pos_i = bodies[i].pos;
-                let normalized_i = world.normalize_position(pos_i);
-                let (bx, by) = bucket_of(normalized_i, grid_raw, cells_x, cells_y, boundary);
                 candidates.clear();
-                if let Some((ref offsets, ref entries)) = dense {
-                    for dy in -1..=1 {
-                        for dx in -1..=1 {
-                            let Some((nx, ny)) =
-                                neighbor_bucket(bx, by, dx, dy, cells_x, cells_y, boundary)
-                            else {
-                                continue;
-                            };
-                            let slot = ny as usize * cells_x as usize + nx as usize;
-                            let start = offsets[slot] as usize;
-                            let end = offsets[slot + 1] as usize;
-                            for &j in &entries[start..end] {
-                                if bodies[j].id > id_i {
-                                    candidates.push(j);
-                                }
-                            }
-                        }
-                    }
-                }
+                grid.candidates(i, bodies, &mut candidates);
                 candidates.sort_unstable_by_key(|&j| bodies[j].id);
                 candidates.dedup_by_key(|&mut j| bodies[j].id);
                 #[cfg(test)]
@@ -516,12 +455,22 @@ fn step_physics_impl(
         let (dpy, rem_py) = div_mod_euclid(total_py, hz);
         bodies[index].remainders.pos_y = rem_py as u32;
 
-        let moved_raw_x =
-            clamp_i128_to_i32(i128::from(bodies[index].pos.x.raw()) + i128::from(dpx));
-        let moved_raw_y =
-            clamp_i128_to_i32(i128::from(bodies[index].pos.y.raw()) + i128::from(dpy));
-        let moved = Vec2::new(Fx::from_raw(moved_raw_x), Fx::from_raw(moved_raw_y));
-        bodies[index].pos = world.normalize_position(moved);
+        let pos = bodies[index].pos;
+        bodies[index].pos = if config.solver_version == PHYSICS_SOLVER_VERSION_V2 {
+            // A valid carry is less than tick_hz, so each displacement
+            // fits in the velocity's Q16.16 domain. The sum may not.
+            world.offset_position(
+                pos,
+                Vec2::new(
+                    Fx::from_raw(clamp_i128_to_i32(i128::from(dpx))),
+                    Fx::from_raw(clamp_i128_to_i32(i128::from(dpy))),
+                ),
+            )
+        } else {
+            let x = clamp_i128_to_i32(i128::from(pos.x.raw()) + i128::from(dpx));
+            let y = clamp_i128_to_i32(i128::from(pos.y.raw()) + i128::from(dpy));
+            world.normalize_position(Vec2::new(Fx::from_raw(x), Fx::from_raw(y)))
+        };
     }
 
     ruptured_bonds.sort_by_key(|event| (event.bond_id, event.cell_a, event.cell_b));
@@ -557,60 +506,9 @@ fn length_sq_raw(length: Fx) -> u128 {
     }
 }
 
-fn ceil_div_positive(numerator: i64, denominator: i64) -> i64 {
-    if numerator <= 0 || denominator <= 0 {
-        return 1;
-    }
-    (numerator + denominator - 1) / denominator
-}
-
 fn div_mod_euclid(total: i64, divisor: i64) -> (i64, i64) {
     debug_assert!(divisor > 0);
     (total.div_euclid(divisor), total.rem_euclid(divisor))
-}
-
-fn bucket_of(
-    normalized_pos: Vec2,
-    grid_raw: i64,
-    cells_x: i64,
-    cells_y: i64,
-    boundary: Boundary,
-) -> (i64, i64) {
-    let raw_x = normalized_pos.x.raw() as i64;
-    let raw_y = normalized_pos.y.raw() as i64;
-    match boundary {
-        Boundary::Toroidal => (
-            raw_x.div_euclid(grid_raw).rem_euclid(cells_x),
-            raw_y.div_euclid(grid_raw).rem_euclid(cells_y),
-        ),
-        Boundary::Walled => (
-            raw_x.div_euclid(grid_raw).clamp(0, cells_x - 1),
-            raw_y.div_euclid(grid_raw).clamp(0, cells_y - 1),
-        ),
-    }
-}
-
-fn neighbor_bucket(
-    bx: i64,
-    by: i64,
-    dx: i64,
-    dy: i64,
-    cells_x: i64,
-    cells_y: i64,
-    boundary: Boundary,
-) -> Option<(i64, i64)> {
-    match boundary {
-        Boundary::Toroidal => Some(((bx + dx).rem_euclid(cells_x), (by + dy).rem_euclid(cells_y))),
-        Boundary::Walled => {
-            let nx = bx + dx;
-            let ny = by + dy;
-            if nx < 0 || ny < 0 || nx >= cells_x || ny >= cells_y {
-                None
-            } else {
-                Some((nx, ny))
-            }
-        }
-    }
 }
 
 fn damping_heat_raw(coeff: Fx, relative_speed_raw: i64, tick_hz: u32) -> i128 {

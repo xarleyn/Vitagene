@@ -13,6 +13,7 @@
 mod body;
 mod bond;
 mod config;
+mod contact_grid;
 mod math;
 mod step;
 
@@ -21,8 +22,8 @@ pub use bond::{Bond, BondBreakCause, BondRuptureEvent, BondStore, BondStoreError
 pub use config::{
     BOND_CREATION_ENERGY_PER_SIDE, BOND_UPKEEP_ENERGY_PER_SIDE, BOND_UPKEEP_INTERVAL_TICKS,
     DEFAULT_MAX_BONDS_PER_CELL, ENERGY_U_RAW, MAX_BOND_SLOTS, PHYSICS_CONFIG_VERSION,
-    PHYSICS_SOLVER_VERSION, PhysicsConfig, PhysicsConfigError, mass_for_components,
-    radius_from_components, radius_from_mass, radius_from_structural_mass,
+    PHYSICS_SOLVER_VERSION, PHYSICS_SOLVER_VERSION_V2, PhysicsConfig, PhysicsConfigError,
+    mass_for_components, radius_from_components, radius_from_mass, radius_from_structural_mass,
 };
 pub use math::deterministic_normal;
 pub use step::{PhysicsError, PhysicsStepReport, step_physics, step_physics_with_flow};

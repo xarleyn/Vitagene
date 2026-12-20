@@ -639,7 +639,11 @@ impl Simulation {
             direction.x.saturating_mul(distance_fx),
             direction.y.saturating_mul(distance_fx),
         );
-        let target = self.world.normalize_position(from.saturating_add(offset));
+        let target = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+            self.world.offset_position(from, offset)
+        } else {
+            self.world.normalize_position(from.saturating_add(offset))
+        };
         if !self.spend_action_energy(cell_id, cost_raw)? {
             self.reject_mechanical_action();
             return Ok(());

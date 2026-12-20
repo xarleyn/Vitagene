@@ -6,8 +6,10 @@ use crate::math::fx_sqrt;
 
 /// Version of the physics configuration schema.
 pub const PHYSICS_CONFIG_VERSION: u16 = 1;
-/// Version of the deterministic solver model/state semantics.
+/// Default solver. Keep earlier scenario and checkpoint trajectories intact.
 pub const PHYSICS_SOLVER_VERSION: u16 = 1;
+/// Complete periodic contact grid, sparse fallback and widened position sum.
+pub const PHYSICS_SOLVER_VERSION_V2: u16 = 2;
 /// Hard upper bound on bond slots per cell (slots `0..=5`).
 pub const MAX_BOND_SLOTS: usize = 6;
 /// Default maximum number of active bonds per cell.
@@ -36,7 +38,7 @@ pub const BOND_UPKEEP_INTERVAL_TICKS: u64 = 6;
 pub struct PhysicsConfig {
     /// Configuration schema version (must equal [`PHYSICS_CONFIG_VERSION`]).
     pub version: u16,
-    /// Solver model version (must equal [`PHYSICS_SOLVER_VERSION`]).
+    /// Solver model version ([`PHYSICS_SOLVER_VERSION`] or [`PHYSICS_SOLVER_VERSION_V2`]).
     pub solver_version: u16,
     /// Base integration frequency in Hz (default 60).
     pub tick_hz: u32,
@@ -113,7 +115,10 @@ impl PhysicsConfig {
         if self.version != PHYSICS_CONFIG_VERSION {
             return Err(PhysicsConfigError::UnsupportedVersion(self.version));
         }
-        if self.solver_version != PHYSICS_SOLVER_VERSION {
+        if !matches!(
+            self.solver_version,
+            PHYSICS_SOLVER_VERSION | PHYSICS_SOLVER_VERSION_V2
+        ) {
             return Err(PhysicsConfigError::UnsupportedSolverVersion(
                 self.solver_version,
             ));

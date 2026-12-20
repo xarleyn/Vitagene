@@ -15,6 +15,11 @@ impl Simulation {
         }
         let config = sim_config_from_v2(&snapshot.world_config)?;
         config.validate()?;
+        if snapshot.physics.solver_version != config.physics.solver_version
+            || config.morphogenesis.physics.solver_version != config.physics.solver_version
+        {
+            return Err(snap_err("inconsistent physics solver versions in snapshot"));
+        }
         let catalog = ReactionCatalog::default_v1();
         catalog.validate(&config.metabolism)?;
 

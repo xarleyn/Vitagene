@@ -791,6 +791,48 @@ fn division_geometry_skips_wrapped_directions_that_overlap_the_parent() {
 }
 
 #[test]
+fn wide_offset_division_keeps_the_preferred_direction_across_either_seam() {
+    let config = MorphogenesisConfig::default();
+    let grid = WorldConfig::new(7, 7, Fx::from_int(4_681));
+    let torus = World::new(grid).unwrap();
+    let walls = World::new(grid.with_boundary(Boundary::Walled)).unwrap();
+    let edge = Fx::from_int(32_766);
+    let middle = Fx::from_int(10);
+    let wrapped = Fx::ONE + config.division_spawn_gap;
+    for (parent, direction, position) in [
+        (body(1, edge, middle), 0, Vec2::new(wrapped, middle)),
+        (body(1, middle, edge), 4, Vec2::new(middle, wrapped)),
+    ] {
+        let plan = |world: &World, check_parent_clearance| {
+            DivisionSearch {
+                parent_id: parent.id,
+                parent_radius_after: Fx::ONE,
+                daughter_radius: Fx::ONE,
+                preferred_direction: Some(direction),
+                check_parent_clearance,
+            }
+            .plan_linear(world, &[parent], &config)
+            .unwrap()
+        };
+        // Historical geometry rejected overflow before wrapping. Walls must
+        // still reject out-of-range candidates instead of clamping them.
+        assert!(
+            matches!(plan(&torus, false), DivisionPlacement::Ready { direction_index, .. } if direction_index == direction + 1)
+        );
+        assert!(
+            matches!(plan(&walls, true), DivisionPlacement::Ready { direction_index, .. } if direction_index == direction + 3)
+        );
+        assert_eq!(
+            plan(&torus, true),
+            DivisionPlacement::Ready {
+                position,
+                direction_index: direction
+            }
+        );
+    }
+}
+
+#[test]
 fn checked_zero_gap_allows_touching_but_not_fixed_point_overlap() {
     let world = World::new(
         WorldConfig::new(16, 16, Fx::ONE)

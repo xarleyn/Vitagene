@@ -146,6 +146,47 @@ fn every_readable_slot_matches_full_inputs_at_a_torus_seam_and_after_rounding() 
 }
 
 #[test]
+fn wide_offset_gradient_samples_the_same_column_in_both_directions() {
+    use crate::Ruleset::{Ecology, EcologyV3, Legacy};
+    use vitagene_world::{Boundary, WorldConfig};
+
+    // On a two-column torus, both one-step probes from the second center
+    // must reach the first center even if the positive sum exceeds Q16.16.
+    for boundary in [Boundary::Walled, Boundary::Toroidal] {
+        let cfg = SimConfig {
+            initial_cells: 1,
+            world: WorldConfig::new(2, 1, Fx::from_int(16_383)).with_boundary(boundary),
+            ..SimConfig::default()
+        };
+        let pos = Vec2::new(Fx::from_ratio(49_149, 2), Fx::ONE);
+        let mut sim =
+            Simulation::new_with_founders_at(cfg, &[program(Opcode::Gradient, 2)], Some(&[pos]))
+                .unwrap();
+        sim.world.set_field(FieldChannel::Light, 0, 0, Fx::ZERO);
+        sim.world.set_field(FieldChannel::Light, 1, 0, Fx::ONE);
+        let cell = sim.cells.get(CellId(1)).unwrap();
+        let gradient = |ruleset| {
+            sense_inputs_for(&sim.world, cell, Tick(0), ruleset).gradient_value(Channel::Light)
+        };
+        let old = sim
+            .world
+            .sample_field(FieldChannel::Light, Vec2::new(Fx::MAX, pos.y))
+            .raw();
+        assert_ne!(old, 0);
+        assert_eq!(gradient(Legacy), old);
+        assert_eq!(gradient(Ecology), old);
+        assert_eq!(
+            gradient(EcologyV3),
+            if boundary == Boundary::Toroidal {
+                0
+            } else {
+                Fx::ONE_RAW
+            }
+        );
+    }
+}
+
+#[test]
 fn mutating_population_matches_complete_perception_through_birth_and_reload() {
     let mut cfg = SimConfig {
         initial_cells: 8,

@@ -161,8 +161,9 @@ pub struct DivisionSearch {
     pub parent_radius_after: Fx,
     pub daughter_radius: Fx,
     pub preferred_direction: Option<u8>,
-    /// Check the final, normalized position against the post-split parent.
-    /// Rules 1 and 2 historically assumed the initial offset was enough.
+    /// Use rules 3 geometry: wrap the wide sum on a torus, then check the
+    /// final position against the post-split parent. Rules 1 and 2 rejected
+    /// overflowing coordinates and assumed the initial offset was enough.
     pub check_parent_clearance: bool,
 }
 
@@ -218,9 +219,7 @@ impl DivisionSearch {
         let spawn_distance = parent_radius_after
             .saturating_add(daughter_radius)
             .saturating_add(config.division_spawn_gap);
-        let extent = world.world_size();
-        let extent_x = i128::from(extent.x.raw());
-        let extent_y = i128::from(extent.y.raw());
+        let wide_wrap = check_parent_clearance && world.boundary() == Boundary::Toroidal;
 
         for step in 0..16u8 {
             let direction_index = (start + step) % 16;
@@ -229,22 +228,22 @@ impl DivisionSearch {
                 direction.x.saturating_mul(spawn_distance),
                 direction.y.saturating_mul(spawn_distance),
             );
-            let raw_x = i128::from(parent.pos.x.raw()) + i128::from(offset.x.raw());
-            let raw_y = i128::from(parent.pos.y.raw()) + i128::from(offset.y.raw());
-            if raw_x > i128::from(i32::MAX)
-                || raw_x < i128::from(i32::MIN)
-                || raw_y > i128::from(i32::MAX)
-                || raw_y < i128::from(i32::MIN)
-            {
-                continue;
-            }
-            let candidate_raw = Vec2::new(Fx::from_raw(raw_x as i32), Fx::from_raw(raw_y as i32));
-            if world.boundary() == Boundary::Walled
-                && (raw_x < 0 || raw_y < 0 || raw_x > extent_x || raw_y > extent_y)
-            {
-                continue;
-            }
-            let candidate = world.normalize_position(candidate_raw);
+            let candidate = if wide_wrap {
+                world.offset_position(parent.pos, offset)
+            } else {
+                let (Some(x), Some(y)) = (
+                    parent.pos.x.checked_add(offset.x),
+                    parent.pos.y.checked_add(offset.y),
+                ) else {
+                    continue;
+                };
+                let raw = Vec2::new(x, y);
+                let normalized = world.normalize_position(raw);
+                if world.boundary() == Boundary::Walled && normalized != raw {
+                    continue;
+                }
+                normalized
+            };
             if check_parent_clearance {
                 let delta = world.min_image_delta(parent.pos, candidate);
                 let dx = i128::from(delta.x.raw());

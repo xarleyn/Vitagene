@@ -80,6 +80,31 @@ fn coordinate_helpers() {
 }
 
 #[test]
+fn wide_offset_position_wraps_both_axes_and_clamps_at_walls() {
+    let grid = WorldConfig::new(7, 2, Fx::from_int(4_681));
+    let torus = World::new(grid).unwrap();
+    let walls = World::new(grid.with_boundary(Boundary::Walled)).unwrap();
+    let start = Vec2::new(torus.world_width() - Fx::HALF, Fx::HALF);
+    let step = Vec2::new(Fx::from_int(2), -Fx::from_ratio(3, 2));
+    let wrapped = Vec2::new(Fx::from_ratio(3, 2), torus.world_height() - Fx::ONE);
+    assert_eq!(torus.offset_position(start, step), wrapped);
+    assert_eq!(torus.offset_position(wrapped, -step), start);
+    assert_eq!(
+        walls.offset_position(start, step),
+        Vec2::new(walls.world_width(), Fx::ZERO)
+    );
+
+    // Both sums overflow i32. Modulo i32::MAX raw units they are
+    // congruent to zero and minus two.
+    let large = World::new(WorldConfig::new(1, 1, Fx::MAX)).unwrap();
+    let extreme = Vec2::new(Fx::MAX, Fx::MIN);
+    assert_eq!(
+        large.offset_position(extreme, extreme),
+        Vec2::new(Fx::ZERO, Fx::MAX - Fx::from_raw(2))
+    );
+}
+
+#[test]
 fn bilinear_sampling_constant_and_gradient() {
     let mut world =
         World::new(WorldConfig::new(4, 4, Fx::from_int(10)).with_boundary(Boundary::Walled))

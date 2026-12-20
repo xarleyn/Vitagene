@@ -175,6 +175,38 @@ fn move_translates_clamps_distance_and_charges_declared_cost() {
 }
 
 #[test]
+fn wide_offset_move_wraps_before_narrowing_and_preserves_cost() {
+    use vitagene_world::Boundary::{Toroidal, Walled};
+
+    let asm = "GENE Move\n LOAD R0, #2\n MOVE R1, R0\n SILENCE Move\nEND\n";
+    let start = Vec2::new(Fx::from_int(32_766) + Fx::HALF, Fx::from_int(2));
+    let width = Fx::from_int(32_767);
+    for (ruleset, boundary, x) in [
+        (Ruleset::Legacy, Toroidal, Fx::MAX - width),
+        (Ruleset::Ecology, Toroidal, Fx::MAX - width),
+        (Ruleset::EcologyV3, Walled, width),
+        (Ruleset::EcologyV3, Toroidal, Fx::from_ratio(3, 2)),
+    ] {
+        let mut cfg = base_config();
+        cfg.ruleset = ruleset;
+        cfg.world = WorldConfig::new(7, 1, Fx::from_int(4_681)).with_boundary(boundary);
+        let (mut sim, id) = spawn_one(cfg, asm, start);
+        step_checked(&mut sim);
+        step_checked(&mut sim);
+        let expected = Vec2::new(x, start.y);
+        assert_eq!(
+            sim.cells().get(id).unwrap().position,
+            expected,
+            "{ruleset:?} {boundary:?}"
+        );
+        assert_eq!(sim.bodies()[0].pos, expected);
+        assert_eq!(sim.world().cell_position(id), Some(expected));
+        assert_eq!(sim.counters().moves, 1);
+        assert_eq!(sim.counters().move_energy_spent_raw, 576);
+    }
+}
+
+#[test]
 fn rotate_updates_heading_and_thrust_adds_velocity_along_heading() {
     let asm = "GENE Act\n    LOAD R0, #1\n    LOAD R1, 0.25\n    ROTATE R1\n    THRUST R0\n    SILENCE Act\nEND\n";
     let (mut sim, id) = spawn_one(

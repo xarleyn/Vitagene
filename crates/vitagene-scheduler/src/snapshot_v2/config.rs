@@ -481,7 +481,10 @@ pub(crate) fn world_config_to_v2(
     let cell = &config.cell;
     let metabolism = &config.metabolism;
     let vm = &config.vm;
-    let morphogenesis = &config.morphogenesis;
+    // Keep historical tuning bytes. Synchronize only the active solver
+    // selector, which must agree with the physics state on restore.
+    let mut morphogenesis = config.morphogenesis;
+    morphogenesis.physics.solver_version = config.physics.solver_version;
     let mechanics = &config.mechanics;
     let offspring = &config.offspring;
     let mut dto = WorldConfigV2 {

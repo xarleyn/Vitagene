@@ -1309,6 +1309,17 @@ pub(crate) fn kin_config_is_default(config: &SimConfig) -> bool {
     kin_threshold_is_default(config) && kin_mutation_probability_is_default(config)
 }
 impl SimConfig {
+    /// Selects the scenario profile. Low-level callers may still compare
+    /// solver versions independently with the same biological rules.
+    pub fn set_ruleset_profile(&mut self, ruleset: Ruleset) {
+        self.ruleset = ruleset;
+        self.physics.solver_version = match ruleset {
+            Ruleset::Legacy | Ruleset::Ecology => vitagene_physics::PHYSICS_SOLVER_VERSION,
+            Ruleset::EcologyV3 => vitagene_physics::PHYSICS_SOLVER_VERSION_V2,
+        };
+        self.morphogenesis.physics.solver_version = self.physics.solver_version;
+    }
+
     /// Returns the effective morphogenesis configuration with its embedded
     /// physics copy synchronized from [`SimConfig::physics`].
     pub const fn morphogenesis_config(&self) -> MorphogenesisConfig {

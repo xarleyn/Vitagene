@@ -55,10 +55,12 @@ fn absent_or_explicit_defaults_preserve_old_worlds_and_hashes() {
         (2, Ruleset::Ecology),
         (3, Ruleset::EcologyV3),
     ] {
-        let expected = SimConfig {
-            ruleset,
-            ..SimConfig::default()
-        };
+        let mut expected = SimConfig::default();
+        expected.set_ruleset_profile(ruleset);
+        assert_eq!(
+            expected.physics.solver_version,
+            if version == 3 { 2 } else { 1 }
+        );
         let mut implicit = SimConfig::default();
         apply(&mut implicit, &json!({"ruleset_version": version}));
         let mut explicit = SimConfig::default();
@@ -83,6 +85,10 @@ fn absent_or_explicit_defaults_preserve_old_worlds_and_hashes() {
         from_json.run_ticks(4).unwrap();
         assert_eq!(original.state_hash(), from_json.state_hash());
         let snapshot = from_json.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+        assert_eq!(
+            snapshot.physics.solver_version,
+            implicit.physics.solver_version
+        );
         assert!(snapshot.world_config.surface.is_none());
         assert!(snapshot.scheduler.surface.is_none());
     }
