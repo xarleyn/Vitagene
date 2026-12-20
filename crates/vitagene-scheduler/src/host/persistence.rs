@@ -1,5 +1,5 @@
 use super::*;
-use vitagene_protocol::snapshot_v2::V2_MAX_CELLS;
+use vitagene_protocol::snapshot_v2::{V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS};
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_snapshot_size_tests.rs"]
@@ -27,11 +27,11 @@ fn evolution_state_v2_bytes(sim: &Simulation, predecessors: u64) -> u64 {
         .saturating_add((2 * ID).saturating_mul(graph.edge_count() as u64))
 }
 
-fn check_instruction_count(count: usize) -> Result<(), SimErrorV1> {
-    if count > V2_MAX_CELLS {
+fn check_cell_limit(field: &'static str, count: u64) -> Result<(), SimErrorV1> {
+    if count > V2_MAX_CELLS as u64 {
         let error = vitagene_protocol::ProtocolError::LengthLimitExceeded {
-            field: "long_state.cell_instructions",
-            actual: count as u64,
+            field,
+            actual: count,
             limit: V2_MAX_CELLS as u64,
         };
         return Err(protocol_error(
@@ -43,76 +43,142 @@ fn check_instruction_count(count: usize) -> Result<(), SimErrorV1> {
     Ok(())
 }
 
+fn check_raw_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), SimErrorV1> {
+    if bytes > max_raw_bytes {
+        return Err(protocol_error(
+            SimErrorCode::NoSpace,
+            false,
+            format!("uncompressed {kind} v2 requires {bytes} bytes, CAS limit is {max_raw_bytes}"),
+        ));
+    }
+    Ok(())
+}
+
+// FieldStateV2::encode_payload writes all scalar buffers, flow, both organic
+// grids and per-channel sinks as a single uncompressed FieldTile object.
+fn field_tile_v2_bytes(area: u64, channels: u64) -> u64 {
+    const COUNT: u64 = size_of::<u32>() as u64;
+    const SCALAR: u64 = size_of::<i32>() as u64;
+    const WIDE: u64 = size_of::<i64>() as u64;
+    // Version, dimensions, channel count and four trailing vector lengths.
+    const HEADER: u64 = size_of::<u16>() as u64 + 2 * COUNT + 1 + 4 * COUNT;
+    // Index, two scalar buffer lengths and one chemistry sink.
+    const PER_CHANNEL: u64 = 1 + 2 * COUNT + WIDE;
+    const FLOW_AND_ORGANICS: u64 = 2 * SCALAR + 2 * WIDE;
+    let per_cell = FLOW_AND_ORGANICS.saturating_add((2 * SCALAR).saturating_mul(channels));
+    HEADER
+        .saturating_add(PER_CHANNEL.saturating_mul(channels))
+        .saturating_add(per_cell.saturating_mul(area))
+}
+
+fn genome_work(lengths: impl Iterator<Item = usize>) -> u64 {
+    lengths.fold(0u64, |work, len| {
+        work.saturating_add((len as u64).div_ceil(64))
+    })
+}
+
+// Keep the deployed Restore/Fork costs. Save must be able to compute the
+// exact same charge from borrowed world data before copying the snapshot.
+struct SnapshotWork {
+    cells: usize,
+    vm_states: usize,
+    bonds: usize,
+    field_area: u64,
+    channels: u64,
+    genome_blocks: u64,
+    predecessors: u64,
+    counters: usize,
+}
+
+impl SnapshotWork {
+    fn estimate(self) -> u64 {
+        // Two work units per scalar in each channel's current and next buffers.
+        let field_work = self
+            .field_area
+            .saturating_mul(self.channels)
+            .saturating_mul(4);
+        (self.cells as u64)
+            .saturating_add(self.vm_states as u64)
+            .saturating_add((self.bonds as u64).saturating_mul(2))
+            .saturating_add(field_work)
+            .saturating_add(self.genome_blocks)
+            .saturating_add(self.predecessors)
+            .saturating_add(self.counters as u64)
+    }
+}
+
 fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
-    let cells = snapshot.cells.cells.len() as u64;
-    let vm = snapshot.vm.states.len() as u64;
-    let bonds = snapshot.bonds.bonds.len() as u64;
-    let predecessors = predecessor_count(
-        snapshot
-            .organisms
-            .components
-            .iter()
-            .map(|c| c.predecessors.len()),
-    );
-    let counters = snapshot
-        .scheduler
-        .long_state
-        .as_ref()
-        .map_or(0, |state| state.cell_instructions.len() as u64);
-    let fields: u64 = snapshot
-        .fields
-        .channels
-        .iter()
-        .map(|channel| {
-            (channel.current_raw.len() as u64).saturating_add(channel.next_raw.len() as u64)
-        })
-        .fold(0u64, u64::saturating_add);
-    let genome_bytes: u64 = snapshot
-        .genomes
-        .entries
-        .iter()
-        .map(|entry| (entry.bytes.len() as u64).div_ceil(64))
-        .fold(0u64, u64::saturating_add);
-    cells
-        .saturating_add(vm)
-        .saturating_add(bonds.saturating_mul(2))
-        .saturating_add(fields.saturating_mul(2))
-        .saturating_add(genome_bytes)
-        .saturating_add(predecessors)
-        .saturating_add(counters)
+    // The v2 decoder validates both buffers of every channel against this area.
+    SnapshotWork {
+        cells: snapshot.cells.cells.len(),
+        vm_states: snapshot.vm.states.len(),
+        bonds: snapshot.bonds.bonds.len(),
+        field_area: u64::from(snapshot.fields.width) * u64::from(snapshot.fields.height),
+        channels: snapshot.fields.channels.len() as u64,
+        genome_blocks: genome_work(
+            snapshot
+                .genomes
+                .entries
+                .iter()
+                .map(|entry| entry.bytes.len()),
+        ),
+        predecessors: predecessor_count(
+            snapshot
+                .organisms
+                .components
+                .iter()
+                .map(|c| c.predecessors.len()),
+        ),
+        counters: snapshot
+            .scheduler
+            .long_state
+            .as_ref()
+            .map_or(0, |state| state.cell_instructions.len()),
+    }
+    .estimate()
 }
 
 impl HostCore {
     fn current_snapshot_work_estimate(&self, max_raw_bytes: u64) -> Result<u64, SimErrorV1> {
         let counters = self.sim.instruction_counts.len();
-        check_instruction_count(counters)?;
+        check_cell_limit("long_state.cell_instructions", counters as u64)?;
         let predecessors = predecessor_count(
             self.sim
                 .components()
                 .components()
                 .map(|c| c.predecessors.len()),
         );
-        let bytes = evolution_state_v2_bytes(&self.sim, predecessors);
-        if bytes > max_raw_bytes {
-            return Err(protocol_error(
-                SimErrorCode::NoSpace,
-                false,
-                format!(
-                    "uncompressed EvolutionState v2 requires {bytes} bytes, CAS limit is {max_raw_bytes}"
-                ),
-            ));
+        check_raw_size(
+            "EvolutionState",
+            evolution_state_v2_bytes(&self.sim, predecessors),
+            max_raw_bytes,
+        )?;
+        let world = self.sim.world();
+        let field_area = u64::from(world.width_cells()) * u64::from(world.height_cells());
+        check_cell_limit("field_cells", field_area)?;
+        // The first signal species already has a base field channel.
+        let channels = (V2_FIELD_CHANNEL_COUNT - 1 + world.signal_channel_count()) as u64;
+        check_raw_size(
+            "FieldTile",
+            field_tile_v2_bytes(field_area, channels),
+            max_raw_bytes,
+        )?;
+        Ok(SnapshotWork {
+            cells: self.sim.cells().len(),
+            vm_states: self.sim.vm_states.len(),
+            bonds: self.sim.bonds().len(),
+            field_area,
+            channels,
+            genome_blocks: genome_work(
+                self.sim
+                    .genomes()
+                    .iter_bytes()
+                    .map(|(_, bytes)| bytes.len()),
+            ),
+            predecessors,
+            counters,
         }
-        let cells = self.sim.cells().len() as u64;
-        let genomes = self.sim.genomes().len() as u64;
-        let bonds = self.sim.bonds().len() as u64;
-        let field_cells = u64::from(self.sim.world().width_cells())
-            .saturating_mul(u64::from(self.sim.world().height_cells()));
-        Ok(cells
-            .saturating_add(genomes.saturating_mul(8))
-            .saturating_add(bonds.saturating_mul(2))
-            .saturating_add(field_cells.saturating_mul(4))
-            .saturating_add(predecessors)
-            .saturating_add(counters as u64))
+        .estimate())
     }
 
     pub(super) fn generation_metrics_v1(&self) -> GenerationMetricsV1 {
