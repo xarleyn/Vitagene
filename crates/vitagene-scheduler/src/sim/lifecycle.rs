@@ -95,7 +95,7 @@ impl Simulation {
         let cell_cfg = self.config.cell.clone();
         self.maintenance_paid_part(&cell_cfg, deaths)?;
         self.expire_reinforcements();
-        if self.config.ruleset == crate::Ruleset::Ecology {
+        if self.config.ruleset.uses_ecology() {
             self.toxin_dose_phase(&cell_cfg, deaths)?;
             self.temperature_stress_phase(&cell_cfg, deaths)?;
         }
@@ -208,7 +208,7 @@ impl Simulation {
                 .config
                 .ruleset
                 .maintenance_at(cell_cfg.maintenance_cost_raw, cell.age_ticks);
-            let cost = if self.config.ruleset == crate::Ruleset::Ecology {
+            let cost = if self.config.ruleset.uses_ecology() {
                 let temperature_raw = self
                     .world
                     .sample_field(FieldChannel::Temperature, cell.position)
@@ -343,7 +343,7 @@ impl Simulation {
                 .world
                 .sample_field(FieldChannel::Temperature, pos)
                 .raw();
-            let ecology = self.config.ruleset == crate::Ruleset::Ecology;
+            let ecology = self.config.ruleset.uses_ecology();
             let temperature_config = self.config.abiotic.temperature;
             let phenotype_config = self.config.phenotype;
             let metabolic_ordinal = self.counters.metabolism_steps;

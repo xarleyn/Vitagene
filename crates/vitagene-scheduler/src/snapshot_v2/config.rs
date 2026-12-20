@@ -685,11 +685,8 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         .map(|value| usize_from_u64(value, "metrics_max_rows"))
         .transpose()?;
     let mut config = SimConfig {
-        ruleset: match dto.ruleset_version {
-            1 => crate::Ruleset::Legacy,
-            2 => crate::Ruleset::Ecology,
-            _ => return Err(snap_err("unsupported simulation ruleset")),
-        },
+        ruleset: crate::Ruleset::from_version(dto.ruleset_version)
+            .ok_or_else(|| snap_err("unsupported simulation ruleset"))?,
         world: WorldConfig {
             width_cells: dto.geometry.width_cells,
             height_cells: dto.geometry.height_cells,

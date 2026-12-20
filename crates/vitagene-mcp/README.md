@@ -308,6 +308,12 @@ cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --t
 дополнительный tool (всего 35), а `tool_availability` помечает их `mode:
 "control"`. Набор инструментов чтения и их схемы одинаковы в обоих режимах.
 
+В `reset_world` можно задать `ruleset_version` равной 1, 2 или 3.
+При отсутствии параметра действуют настройки сценария, для нового мира
+без указания версии — правила 2. Правила 3 включают
+[проверку геометрии деления и независимость пар](../../docs/adr/0029-division-geometry-and-attachment-pairs.md).
+Неизвестная версия отклоняется до замены мира.
+
 | Tool | Аргументы | Назначение |
 | --- | --- | --- |
 | `reset_world` | `genome_asm`/`genome`/`scenario`/`scenario_json`, `seed?`, `pre_run_ticks?`, `initial_cells?`, `max_cells?`, `light_q16?`, `nutrients_q16?`, `mutation_enabled?`, `mutation_rate_ppm?`, `ruleset_version?`, `label?` | заменить активный lab world новым детерминированным миром; эпоха увеличивается |

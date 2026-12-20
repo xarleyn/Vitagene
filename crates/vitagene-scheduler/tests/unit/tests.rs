@@ -1624,7 +1624,7 @@ fn optimized_sense_inputs_match_reference_sampling_and_neighbor_count() {
 #[test]
 fn accelerated_division_placement_matches_linear_reference() {
     use crate::sim::{BodyIndex, plan_division_spawn_indexed};
-    use vitagene_morphogenesis::{MorphogenesisConfig, plan_division_spawn};
+    use vitagene_morphogenesis::{DivisionSearch, MorphogenesisConfig};
     use vitagene_physics::PhysicsBody;
     use vitagene_world::Boundary;
 
@@ -1659,33 +1659,32 @@ fn accelerated_division_placement_matches_linear_reference() {
                 (Fx::from_raw(35_000), Fx::from_raw(25_000)),
                 (Fx::from_raw(40_000), Fx::from_raw(55_000)),
             ] {
-                let linear = plan_division_spawn(
-                    &spatial_world,
-                    &bodies,
-                    parent.id,
-                    parent_after,
-                    daughter,
-                    None,
-                    &config,
-                )
-                .unwrap();
-                let indexed = plan_division_spawn_indexed(
-                    &spatial_world,
-                    &bodies,
-                    &body_index,
-                    parent.id,
-                    parent_after,
-                    daughter,
-                    None,
-                    &config,
-                    max_radius,
-                )
-                .unwrap();
-                assert_eq!(
-                    indexed, linear,
-                    "placement mismatch boundary={boundary:?} parent={:?}",
-                    parent.id
-                );
+                for check_parent_clearance in [false, true] {
+                    let search = DivisionSearch {
+                        parent_id: parent.id,
+                        parent_radius_after: parent_after,
+                        daughter_radius: daughter,
+                        preferred_direction: None,
+                        check_parent_clearance,
+                    };
+                    let linear = search
+                        .plan_linear(&spatial_world, &bodies, &config)
+                        .unwrap();
+                    let indexed = plan_division_spawn_indexed(
+                        &spatial_world,
+                        &bodies,
+                        &body_index,
+                        search,
+                        &config,
+                        max_radius,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        indexed, linear,
+                        "placement mismatch boundary={boundary:?} parent={:?}",
+                        parent.id
+                    );
+                }
             }
         }
     }

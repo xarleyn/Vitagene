@@ -128,7 +128,7 @@ impl Simulation {
                     .ok_or(SimError::Overflow("matter decay sink"))?;
             }
         }
-        if self.config.ruleset == crate::Ruleset::Ecology {
+        if self.config.ruleset.uses_ecology() {
             self.abiotic_decomposition_step()?;
         }
         self.counters.chemistry_steps += 1;

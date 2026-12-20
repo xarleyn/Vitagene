@@ -819,6 +819,42 @@ fn cli_s4_s8_short_fixtures_validate_and_run_without_hidden_inputs() {
 }
 
 #[test]
+fn cli_ecology_v3_is_opt_in_and_checked_independently_of_the_json_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = dir.path().join("division.json");
+    let report = dir.path().join("result.json");
+    let run = |rules: Option<u32>| {
+        let mut input =
+            serde_json::json!({"schema_version": 2, "initial_cells": 8, "seed": 42, "ticks": 104});
+        if let Some(version) = rules {
+            input["ruleset_version"] = version.into();
+        }
+        std::fs::write(&scenario, input.to_string()).unwrap();
+        run_ok(&[
+            "--scenario",
+            scenario.to_str().unwrap(),
+            "--report-json",
+            report.to_str().unwrap(),
+            "--no-timing",
+        ]);
+        let result: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(result["engine"]["ruleset_version"], rules.unwrap_or(2));
+        assert_eq!(result["audit"]["balanced"], true);
+        result["state_hash"].as_str().unwrap().to_owned()
+    };
+    let default = run(None);
+    assert_eq!(default, run(Some(2)));
+    let checked = run(Some(3));
+    assert_ne!(checked, default);
+    assert_eq!(checked, run(Some(3)));
+    std::fs::write(&scenario, r#"{"ruleset_version":4}"#).unwrap();
+    let invalid = binary().arg("--scenario").arg(&scenario).output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown ruleset_version 4"));
+}
+
+#[test]
 fn cli_mixed_g0_g2_scenario_uses_explicit_positions_and_manifest_digest() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let g0 = format!("{manifest_dir}/../../genomes/reference/g0_phototroph.asm");

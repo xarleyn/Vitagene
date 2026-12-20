@@ -251,6 +251,7 @@ impl Simulation {
         h.update(match self.config.ruleset {
             crate::Ruleset::Legacy => b"vitagene-sim-state-v1",
             crate::Ruleset::Ecology => b"vitagene-sim-state-v2",
+            crate::Ruleset::EcologyV3 => b"vitagene-sim-state-v3",
         });
 
         let cfg = &self.config;

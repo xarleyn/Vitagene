@@ -931,6 +931,8 @@ impl MechanicsConfig {
 pub enum Ruleset {
     Legacy = 1,
     Ecology = 2,
+    /// Opt-in checked division geometry and pair-scoped attachment (ADR-0029).
+    EcologyV3 = 3,
 }
 
 // Ruleset 2 contact constants (ADR-0014). One energy unit is 256 raw.
@@ -1070,10 +1072,26 @@ impl CombatConfig {
 }
 
 impl Ruleset {
+    /// Decode a persisted or requested rule version, independent of the ISA.
+    pub const fn from_version(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Self::Legacy),
+            2 => Some(Self::Ecology),
+            3 => Some(Self::EcologyV3),
+            _ => None,
+        }
+    }
+
+    pub const fn uses_ecology(self) -> bool {
+        matches!(self, Self::Ecology | Self::EcologyV3)
+    }
+
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
         let wear = match self {
             Self::Legacy => 0,
-            Self::Ecology => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
+            Self::Ecology | Self::EcologyV3 => {
+                age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS
+            }
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
     }

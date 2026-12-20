@@ -753,8 +753,7 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
         ));
     }
     if let Some(version) = scenario.ruleset_version
-        && version != 1
-        && version != 2
+        && Ruleset::from_version(version).is_none()
     {
         return Err(format!("unknown ruleset_version {version}"));
     }
@@ -1040,13 +1039,12 @@ macro_rules! set_fx_raw {
     }};
 }
 
-/// Applies scenario field overrides and ruleset selection to `config`.
+/// Applies a scenario after [`validate_scenario`] has checked its versions.
 pub fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
-    config.ruleset = match scenario.ruleset_version {
-        Some(1) => Ruleset::Legacy,
-        Some(2) | None => Ruleset::Ecology,
-        _ => Ruleset::Ecology,
-    };
+    config.ruleset = scenario
+        .ruleset_version
+        .and_then(Ruleset::from_version)
+        .unwrap_or(Ruleset::Ecology);
     if let Some(seed) = scenario.seed {
         config.seed = seed;
     }

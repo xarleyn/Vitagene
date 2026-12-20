@@ -50,7 +50,11 @@ fn absent_or_explicit_defaults_preserve_old_worlds_and_hashes() {
     assert_eq!(&lagoon, desktop_living_simulation().unwrap().config());
     assert!(!lagoon.mechanics.surface_compatibility_enabled);
     assert_eq!(lagoon.ruleset, Ruleset::Ecology);
-    for (version, ruleset) in [(1, Ruleset::Legacy), (2, Ruleset::Ecology)] {
+    for (version, ruleset) in [
+        (1, Ruleset::Legacy),
+        (2, Ruleset::Ecology),
+        (3, Ruleset::EcologyV3),
+    ] {
         let expected = SimConfig {
             ruleset,
             ..SimConfig::default()

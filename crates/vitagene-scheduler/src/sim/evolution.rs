@@ -103,10 +103,13 @@ impl Simulation {
             &self.world,
             &self.bodies,
             body_index,
-            parent_id,
-            parent_radius_after,
-            daughter_radius,
-            preferred_direction,
+            DivisionSearch {
+                parent_id,
+                parent_radius_after,
+                daughter_radius,
+                preferred_direction,
+                check_parent_clearance: self.config.ruleset == crate::Ruleset::EcologyV3,
+            },
             &morpho,
             max_body_radius,
         )?;
@@ -300,6 +303,18 @@ impl Simulation {
                 });
                 if let Some(cell) = self.cells.get_mut(parent_id) {
                     cell.radius = parent_radius_after;
+                    if self.config.ruleset == crate::Ruleset::EcologyV3 {
+                        // Positions are unchanged, so the spatial index is
+                        // still valid. Later candidates must see the new body.
+                        let index = self
+                            .bodies
+                            .binary_search_by_key(&parent_id, |body| body.id)
+                            .map_err(|_| MorphogenesisError::UnknownCell(parent_id))?;
+                        let body = &mut self.bodies[index];
+                        body.mass = cell_mass(cell, &physics);
+                        body.radius = cell_radius(cell, &physics);
+                        cell.radius = body.radius;
+                    }
                     if extra_parent_cost > 0 {
                         let cost = i32::try_from(extra_parent_cost)
                             .map_err(|_| SimError::Overflow("division extra cost"))?;
@@ -319,14 +334,7 @@ impl Simulation {
                     cell.radius = daughter_radius;
                     cell.position = position;
                 }
-                let child_mass = mass_for_components(
-                    Fx::from_raw(child.b_raw.max(0)),
-                    Fx::from_raw(child.m_raw.max(0)),
-                    Fx::from_raw(child.f_raw.max(0)),
-                    Fx::from_raw(child.n_raw.max(0)),
-                    Fx::from_raw(child.x_raw.max(0)),
-                    &physics,
-                );
+                let child_mass = cell_mass(&child, &physics);
                 let body = spawn_daughter_body(child.id, position, daughter_radius, child_mass);
                 self.insert_body_sorted(body);
                 self.world

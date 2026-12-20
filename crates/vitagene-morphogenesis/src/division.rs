@@ -122,7 +122,8 @@ pub fn default_replication_direction(parent: CellId) -> u8 {
     (z & 15) as u8
 }
 
-/// Plans a deterministic daughter spawn position for division.
+/// Plans a deterministic daughter spawn position with the historical
+/// geometry of rules 1 and 2. For checked placement use [`DivisionSearch`].
 ///
 /// The search starts at `preferred_direction` (or the deterministic
 /// replication direction derived from `parent_id`) and checks all 16 fixed
@@ -142,62 +143,128 @@ pub fn plan_division_spawn(
     preferred_direction: Option<u8>,
     config: &MorphogenesisConfig,
 ) -> Result<DivisionPlacement, MorphogenesisError> {
-    config.validate()?;
-    if parent_radius_after <= Fx::ZERO || daughter_radius <= Fx::ZERO {
-        return Err(MorphogenesisError::InvalidBody {
-            id: parent_id,
-            field: "division_radius",
-        });
+    DivisionSearch {
+        parent_id,
+        parent_radius_after,
+        daughter_radius,
+        preferred_direction,
+        check_parent_clearance: false,
     }
-    let parent = bodies
-        .iter()
-        .find(|body| body.id == parent_id)
-        .ok_or(MorphogenesisError::UnknownCell(parent_id))?;
-    if !parent.alive {
-        return Err(MorphogenesisError::UnknownCell(parent_id));
-    }
-    let start = preferred_direction
-        .map(|index| index % 16)
-        .unwrap_or_else(|| default_replication_direction(parent_id));
-    let spawn_distance = parent_radius_after
-        .saturating_add(daughter_radius)
-        .saturating_add(config.division_spawn_gap);
-    let extent = world.world_size();
-    let extent_x = i128::from(extent.x.raw());
-    let extent_y = i128::from(extent.y.raw());
+    .plan_linear(world, bodies, config)
+}
 
-    for step in 0..16u8 {
-        let direction_index = (start + step) % 16;
-        let direction = DIVISION_DIRECTIONS[direction_index as usize];
-        let offset = Vec2::new(
-            direction.x.saturating_mul(spawn_distance),
-            direction.y.saturating_mul(spawn_distance),
-        );
-        let raw_x = i128::from(parent.pos.x.raw()) + i128::from(offset.x.raw());
-        let raw_y = i128::from(parent.pos.y.raw()) + i128::from(offset.y.raw());
-        if raw_x > i128::from(i32::MAX)
-            || raw_x < i128::from(i32::MIN)
-            || raw_y > i128::from(i32::MAX)
-            || raw_y < i128::from(i32::MIN)
-        {
-            continue;
-        }
-        let candidate_raw = Vec2::new(Fx::from_raw(raw_x as i32), Fx::from_raw(raw_y as i32));
-        if world.boundary() == Boundary::Walled
-            && (raw_x < 0 || raw_y < 0 || raw_x > extent_x || raw_y > extent_y)
-        {
-            continue;
-        }
-        let candidate = world.normalize_position(candidate_raw);
-        if candidate_overlaps_other(world, bodies, parent_id, candidate, daughter_radius) {
-            continue;
-        }
-        return Ok(DivisionPlacement::Ready {
-            position: candidate,
-            direction_index,
-        });
+/// One search, with the same fixed-point geometry for the linear reference
+/// and the scheduler's spatial index. No mutation or random sampling.
+#[derive(Debug, Clone, Copy)]
+pub struct DivisionSearch {
+    pub parent_id: CellId,
+    pub parent_radius_after: Fx,
+    pub daughter_radius: Fx,
+    pub preferred_direction: Option<u8>,
+    /// Check the final, normalized position against the post-split parent.
+    /// Rules 1 and 2 historically assumed the initial offset was enough.
+    pub check_parent_clearance: bool,
+}
+
+impl DivisionSearch {
+    /// Linear reference, including all live bodies other than the parent.
+    pub fn plan_linear(
+        self,
+        world: &World,
+        bodies: &[PhysicsBody],
+        config: &MorphogenesisConfig,
+    ) -> Result<DivisionPlacement, MorphogenesisError> {
+        let parent = bodies.iter().find(|body| body.id == self.parent_id);
+        self.plan_with(world, parent, config, |candidate| {
+            candidate_overlaps_other(
+                world,
+                bodies,
+                self.parent_id,
+                candidate,
+                self.daughter_radius,
+            )
+        })
     }
-    Ok(DivisionPlacement::NoSpace)
+
+    /// The predicate checks other live bodies only. The parent has its new
+    /// radius for this calculation, even though the split has not yet run.
+    pub fn plan_with(
+        self,
+        world: &World,
+        parent: Option<&PhysicsBody>,
+        config: &MorphogenesisConfig,
+        mut overlaps_other: impl FnMut(Vec2) -> bool,
+    ) -> Result<DivisionPlacement, MorphogenesisError> {
+        let Self {
+            parent_id,
+            parent_radius_after,
+            daughter_radius,
+            preferred_direction,
+            check_parent_clearance,
+        } = self;
+        config.validate()?;
+        if parent_radius_after <= Fx::ZERO || daughter_radius <= Fx::ZERO {
+            return Err(MorphogenesisError::InvalidBody {
+                id: parent_id,
+                field: "division_radius",
+            });
+        }
+        let parent = parent
+            .filter(|body| body.id == parent_id && body.alive)
+            .ok_or(MorphogenesisError::UnknownCell(parent_id))?;
+        let start = preferred_direction
+            .map(|index| index % 16)
+            .unwrap_or_else(|| default_replication_direction(parent_id));
+        let spawn_distance = parent_radius_after
+            .saturating_add(daughter_radius)
+            .saturating_add(config.division_spawn_gap);
+        let extent = world.world_size();
+        let extent_x = i128::from(extent.x.raw());
+        let extent_y = i128::from(extent.y.raw());
+
+        for step in 0..16u8 {
+            let direction_index = (start + step) % 16;
+            let direction = DIVISION_DIRECTIONS[direction_index as usize];
+            let offset = Vec2::new(
+                direction.x.saturating_mul(spawn_distance),
+                direction.y.saturating_mul(spawn_distance),
+            );
+            let raw_x = i128::from(parent.pos.x.raw()) + i128::from(offset.x.raw());
+            let raw_y = i128::from(parent.pos.y.raw()) + i128::from(offset.y.raw());
+            if raw_x > i128::from(i32::MAX)
+                || raw_x < i128::from(i32::MIN)
+                || raw_y > i128::from(i32::MAX)
+                || raw_y < i128::from(i32::MIN)
+            {
+                continue;
+            }
+            let candidate_raw = Vec2::new(Fx::from_raw(raw_x as i32), Fx::from_raw(raw_y as i32));
+            if world.boundary() == Boundary::Walled
+                && (raw_x < 0 || raw_y < 0 || raw_x > extent_x || raw_y > extent_y)
+            {
+                continue;
+            }
+            let candidate = world.normalize_position(candidate_raw);
+            if check_parent_clearance {
+                let delta = world.min_image_delta(parent.pos, candidate);
+                let dx = i128::from(delta.x.raw());
+                let dy = i128::from(delta.y.raw());
+                let radii =
+                    i128::from(parent_radius_after.raw()) + i128::from(daughter_radius.raw());
+                if dx * dx + dy * dy < radii * radii {
+                    continue;
+                }
+            }
+            if overlaps_other(candidate) {
+                continue;
+            }
+            return Ok(DivisionPlacement::Ready {
+                position: candidate,
+                direction_index,
+            });
+        }
+        Ok(DivisionPlacement::NoSpace)
+    }
 }
 
 fn candidate_overlaps_other(

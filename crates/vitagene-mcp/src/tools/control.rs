@@ -150,7 +150,7 @@ pub(super) fn control_tool_definitions() -> Vec<Tool> {
                 "nutrients_q16": {"type": "integer", "minimum": 0, "maximum": 2147483647},
                 "mutation_enabled": {"type": "boolean"},
                 "mutation_rate_ppm": {"type": "integer", "minimum": 0, "maximum": 1000000},
-                "ruleset_version": {"type": "integer", "enum": [1, 2]}
+                "ruleset_version": {"type": "integer", "enum": [1, 2, 3]}
             }),
             &[],
         ),

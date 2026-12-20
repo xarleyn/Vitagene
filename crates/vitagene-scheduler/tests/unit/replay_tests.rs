@@ -120,6 +120,59 @@ fn snapshot_log_with_record_edit(
 }
 
 #[test]
+fn ecology_v3_journal_and_checkpoint_reproduce_the_division_tick() {
+    use crate::Ruleset;
+    let config = SimConfig {
+        ruleset: Ruleset::EcologyV3,
+        ..small_config()
+    };
+    let build = || Simulation::from_asm(config.clone(), G0_PHOTOTROPH_ASM).unwrap();
+    assert_ne!(build().state_hash(), new_sim().state_hash());
+    assert_eq!(Ruleset::EcologyV3.maintenance_at(256, 2520), 512);
+    let (mut continuous, checks) = run_continuous(build(), &[], 120, 4);
+    assert_eq!(continuous.counters().births, 4);
+    let mut replay = build();
+    let result = run_replay(
+        &mut replay,
+        continuous.replay_log(),
+        ReplayRunOptions {
+            end_tick: Some(vitagene_core::Tick(120)),
+            hash_interval_ticks: 4,
+            expected_checks: checks.clone(),
+            expected_interval_ticks: Some(4),
+            compatibility: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(result.actual_checks, checks);
+    assert_eq!(replay.state_hash(), continuous.state_hash());
+    let mut prior = build();
+    prior.run_ticks(103).unwrap();
+    let mut snapshot = prior.to_snapshot_v2_complete(WORLD).unwrap();
+    assert_eq!(snapshot.world_config.ruleset_version, 3);
+    let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    assert_eq!(restored.config().ruleset, Ruleset::EcologyV3);
+    restored.run_ticks(17).unwrap();
+    for _ in 0..8 {
+        assert_eq!(restored.state_hash(), continuous.state_hash());
+        assert_eq!(restored.counters(), continuous.counters());
+        assert_eq!(
+            restored.replay_log().snapshot(),
+            continuous.replay_log().snapshot()
+        );
+        assert!(restored.audit().balanced);
+        assert!(
+            restored.to_snapshot_v2_complete(WORLD).unwrap()
+                == continuous.to_snapshot_v2_complete(WORLD).unwrap()
+        );
+        restored.step().unwrap();
+        continuous.step().unwrap();
+    }
+    snapshot.world_config.ruleset_version = 4;
+    assert!(Simulation::from_snapshot_v2(&snapshot).is_err());
+}
+
+#[test]
 fn genesis_journal_replay_matches_original_hash_checks_and_state() {
     let actions = vec![(4, inject_kind()), (8, edit_kind(32_768))];
     let (continuous, checks) = run_continuous(new_sim(), &actions, 12, 4);

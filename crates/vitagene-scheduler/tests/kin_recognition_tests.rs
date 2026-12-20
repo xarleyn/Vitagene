@@ -381,6 +381,77 @@ fn kin_only_attach_builds_bonds_only_with_kin() {
 }
 
 #[test]
+fn incompatible_pending_attach_preserves_an_unrelated_mutual_pair_in_either_id_order() {
+    let applicant = "\
+GENE Alpha WHEN AGE < 3
+    ATTACH R0
+    HALT
+END
+GENE Switch WHEN AGE >= 3
+    SILENCE Alpha
+    HALT
+END
+";
+    let partner = "GENE Alpha WHEN AGE >= 3\n    ATTACH R0\n    HALT\nEND\n";
+    let left = Vec2::new(Fx::from_ratio(7, 4), Fx::from_int(2));
+    let middle = pos(4, 2);
+    let right = pos(6, 2);
+    // A is 2.25 from B. B and C are each other's nearest neighbors at 2.
+    // Vary only the IDs, so the stale request is checked first or last.
+    for (a, c, genomes, positions) in [
+        (
+            CellId(1),
+            CellId(3),
+            [applicant, partner, partner],
+            [left, middle, right],
+        ),
+        (
+            CellId(3),
+            CellId(1),
+            [partner, partner, applicant],
+            [right, middle, left],
+        ),
+    ] {
+        let b = CellId(2);
+        let mut config = base_config();
+        config.ruleset = Ruleset::EcologyV3;
+        config.mechanics.surface_compatibility_enabled = true;
+        let mut sim = build(config, &genomes, &positions);
+
+        // Tick 2: {Alpha, Switch} and {Alpha} meet the 0.5 threshold.
+        step(&mut sim);
+        step(&mut sim);
+        assert_eq!(sim.relatedness_q16(a, b), Some(32_768));
+        assert_eq!(sim.counters().attach_requests, 1);
+        assert!(sim.reservation_ledger().contains_key(
+            &vitagene_scheduler::ReservationKey::Attachment {
+                source: a,
+                target: b,
+            }
+        ));
+
+        // Tick 4: A silences Alpha while its original request is still in
+        // the two-tick window. Only A -> B should be rejected.
+        step(&mut sim);
+        step(&mut sim);
+        assert_eq!(sim.relatedness_q16(a, b), Some(0));
+        assert_eq!(sim.relatedness_q16(b, c), Some(65_536));
+        assert_eq!(sim.counters().attach_requests, 3);
+        let denied = &sim.tick_capture().compatibility_rejections;
+        assert_eq!(denied.len(), 1);
+        assert_eq!((denied[0].source, denied[0].target), (a, b));
+        assert!(
+            sim.bonds().has_bond(b, c),
+            "A={a} must not cancel {b} <-> {c}"
+        );
+        let ledger = sim.reservation_ledger();
+        assert!(ledger.is_empty());
+        assert_eq!(ledger.released_count(), 1);
+        assert_eq!(ledger.settled_count(), 2);
+    }
+}
+
+#[test]
 fn exchange_kin_and_nonkin_filters_stage_expected_donor() {
     let kin_exchange = format!(
         "GENE Alpha\n    EXCHANGE {}\n    HALT\nEND\n",

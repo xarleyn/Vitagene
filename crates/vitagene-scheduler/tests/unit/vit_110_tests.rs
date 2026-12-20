@@ -392,6 +392,196 @@ fn asymmetric_reserve_shares_are_configurable_and_audit_balanced() {
 }
 
 #[test]
+fn division_geometry_uses_the_smaller_parent_for_later_births_in_the_same_tick() {
+    let config = SimConfig {
+        ruleset: Ruleset::EcologyV3,
+        initial_cells: 2,
+        max_cells: 4,
+        cell: rich_cell_config(),
+        differentiation: DifferentiationConfig {
+            oriented_division: true,
+            ..DifferentiationConfig::default()
+        },
+        ..SimConfig::default()
+    };
+    // Along +X the second daughter would sit 2.2 units from the first
+    // parent. It fits after that parent's radius drops from sqrt(2) to 1.
+    let positions = [
+        Vec2::new(Fx::from_ratio(49, 4), Fx::from_int(8)),
+        Vec2::from_ints(8, 8),
+    ];
+    let mut sim =
+        Simulation::new_with_founders_at(config, &[assemble(IDLE_ASM).unwrap()], Some(&positions))
+            .unwrap();
+    let parents = [CellId(1), CellId(2)];
+    for parent in parents {
+        sim.headings.insert(parent, heading_for_direction_index(0));
+        force_ready(&mut sim, parent);
+        sim.divide_requests.insert(parent);
+    }
+    step_until_new_birth(&mut sim, &parents);
+    assert_eq!(sim.counters().births, 2);
+    let second = sim.cells().get(parents[1]).unwrap();
+    let birth = sim
+        .tick_capture()
+        .divisions
+        .iter()
+        .find(|birth| birth.parent_cell_id == second.id.raw())
+        .unwrap();
+    let daughter = sim.cells().get(CellId(birth.child_cell_id)).unwrap();
+    let physics = &sim.config().physics;
+    let distance = cell_radius(second, physics)
+        .saturating_add(cell_radius(daughter, physics))
+        .saturating_add(sim.config().morphogenesis_config().division_spawn_gap);
+    assert_eq!(
+        sim.world()
+            .min_image_delta(second.position, daughter.position),
+        Vec2::new(distance, Fx::ZERO)
+    );
+}
+
+#[test]
+fn division_geometry_checks_parent_clearance_after_wrapping_on_a_narrow_torus() {
+    let config = SimConfig {
+        ruleset: Ruleset::EcologyV3,
+        world: WorldConfig::new(3, 8, Fx::ONE)
+            .with_chunk_size(1)
+            .with_boundary(Boundary::Toroidal),
+        differentiation: DifferentiationConfig {
+            oriented_division: true,
+            ..DifferentiationConfig::default()
+        },
+        ..SimConfig::default()
+    };
+    let (sim, parent, child) = divide_once(config, IDLE_ASM, None, heading_for_direction_index(0));
+    let parent = sim.cells().get(parent).unwrap();
+    let child = sim.cells().get(child).unwrap();
+    let delta = sim.world().min_image_delta(parent.position, child.position);
+    let dx = i128::from(delta.x.raw());
+    let dy = i128::from(delta.y.raw());
+    let physics = &sim.config().physics;
+    let min_distance = cell_radius(parent, physics).saturating_add(cell_radius(child, physics));
+    assert!(
+        dx * dx + dy * dy >= i128::from(min_distance.raw()).pow(2),
+        "daughter overlaps its parent across the seam: {delta:?} < {min_distance:?}"
+    );
+}
+
+#[test]
+fn division_geometry_keeps_previous_rules_explicit_on_the_same_narrow_torus() {
+    for ruleset in [Ruleset::Legacy, Ruleset::Ecology] {
+        let config = SimConfig {
+            ruleset,
+            world: WorldConfig::new(3, 8, Fx::ONE)
+                .with_chunk_size(1)
+                .with_boundary(Boundary::Toroidal),
+            differentiation: DifferentiationConfig {
+                oriented_division: true,
+                ..DifferentiationConfig::default()
+            },
+            ..SimConfig::default()
+        };
+        let (sim, parent, child) =
+            divide_once(config, IDLE_ASM, None, heading_for_direction_index(0));
+        let parent = sim.cells().get(parent).unwrap();
+        let child = sim.cells().get(child).unwrap();
+        let offset = sim.world().min_image_delta(parent.position, child.position);
+        assert_eq!(offset.y, Fx::ZERO);
+        assert_eq!(
+            offset.x,
+            sim.config()
+                .morphogenesis_config()
+                .division_spawn_gap
+                .saturating_sub(Fx::ONE)
+        );
+        let body = sim
+            .bodies()
+            .iter()
+            .find(|body| body.id == parent.id)
+            .unwrap();
+        assert!(body.radius > parent.radius);
+        let snapshot = sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap();
+        assert_eq!(snapshot.world_config.ruleset_version, ruleset as u32);
+        let loaded = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        assert_eq!(loaded.state_hash(), sim.state_hash());
+        assert_eq!(loaded.bodies(), sim.bodies());
+    }
+}
+
+#[test]
+fn division_geometry_refuses_a_tiny_torus_before_mutation_and_preserves_reserves() {
+    let config = SimConfig {
+        ruleset: Ruleset::EcologyV3,
+        initial_cells: 1,
+        max_cells: 2,
+        cell: rich_cell_config(),
+        world: WorldConfig::new(2, 2, Fx::ONE)
+            .with_chunk_size(1)
+            .with_boundary(Boundary::Toroidal),
+        offspring: vitagene_evolution::OffspringConfig::with_mutation(1_000_000),
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::from_asm(config, IDLE_ASM).unwrap();
+    let parent = sim.cells().iter().next().unwrap().id;
+    force_ready(&mut sim, parent);
+    let lifecycle = sim.cells().get(parent).unwrap().lifecycle.clone();
+    let rng = sim.rng_mutation;
+    sim.divide_requests.insert(parent);
+    for _ in 0..6 {
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.counters().division_attempts, 1);
+    assert_eq!(sim.counters().division_rejections, 1);
+    assert_eq!(sim.counters().births, 0);
+    assert_eq!(sim.counters().division_energy_spent_raw, 0);
+    assert_eq!(sim.cells().get(parent).unwrap().lifecycle, lifecycle);
+    assert_eq!(sim.rng_mutation, rng);
+    assert_eq!(sim.genomes().len(), 1);
+    assert_eq!(sim.bodies().len(), 1);
+    assert!(sim.divide_requests.is_empty());
+}
+
+#[test]
+fn division_geometry_matches_cell_pools_on_the_tick_of_an_asymmetric_split() {
+    let config = SimConfig {
+        ruleset: Ruleset::EcologyV3,
+        initial_cells: 1,
+        max_cells: 2,
+        cell: rich_cell_config(),
+        differentiation: DifferentiationConfig {
+            division_energy_child_share_q16: 49_152,
+            division_matter_child_share_q16: 16_384,
+            ..DifferentiationConfig::default()
+        },
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::from_asm(config, IDLE_ASM).unwrap();
+    let parent = sim.cells().iter().next().unwrap().id;
+    // Transfer 4 q from the field so the free pools split 3:1 while
+    // structural biomass and membrane split evenly by reservation.
+    let amount = Fx::from_int(4);
+    let channel = FieldChannel::Nutrients;
+    let available = sim.world().get_field(channel, 0, 0);
+    sim.world
+        .set_field(channel, 0, 0, available.saturating_sub(amount));
+    sim.cells.get_mut(parent).unwrap().n_raw = amount.raw();
+    force_ready(&mut sim, parent);
+    sim.divide_requests.insert(parent);
+    let child = step_until_new_birth(&mut sim, &[parent]);
+    let physics = &sim.config().physics;
+    for (id, nutrients) in [(child, 1), (parent, 3)] {
+        let cell = sim.cells().get(id).unwrap();
+        let body = sim.bodies().iter().find(|body| body.id == id).unwrap();
+        assert_eq!(cell.n_raw, Fx::from_int(nutrients).raw());
+        assert_eq!(
+            (body.mass, body.radius),
+            (cell_mass(cell, physics), cell_radius(cell, physics)),
+            "body out of sync immediately after division for {id:?}"
+        );
+    }
+}
+
+#[test]
 fn oriented_division_builds_reproducible_chain_of_four_along_heading_on_torus_and_walled() {
     for boundary in [Boundary::Toroidal, Boundary::Walled] {
         let run = || {

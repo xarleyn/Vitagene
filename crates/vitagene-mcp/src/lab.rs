@@ -92,13 +92,11 @@ pub struct BuiltWorld {
 }
 
 fn ruleset_from_version(version: u32) -> Result<Ruleset, String> {
-    match version {
-        1 => Ok(Ruleset::Legacy),
-        2 => Ok(Ruleset::Ecology),
-        other => Err(format!(
-            "unknown ruleset_version {other}: expected 1 (Legacy) or 2 (Ecology)"
-        )),
-    }
+    Ruleset::from_version(version).ok_or_else(|| {
+        format!(
+            "unknown ruleset_version {version}: expected 1 (Legacy), 2 (Ecology) or 3 (EcologyV3)"
+        )
+    })
 }
 
 fn apply_file_overrides(file: &mut ScenarioFile, spec: &WorldSpec) -> Result<(), String> {

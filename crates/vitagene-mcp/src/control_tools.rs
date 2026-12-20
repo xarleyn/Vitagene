@@ -532,7 +532,7 @@ impl Adapter {
             nutrients_q16: optional_i32_arg(&args, "nutrients_q16")?,
             mutation_enabled: optional_bool(&args, "mutation_enabled")?,
             mutation_rate_ppm: optional_u32_arg(&args, "mutation_rate_ppm", 0, 1_000_000)?,
-            ruleset_version: optional_u32_arg(&args, "ruleset_version", 1, 2)?,
+            ruleset_version: optional_u32_arg(&args, "ruleset_version", 1, 3)?,
             label: optional_string(&args, "label", 120)?,
         };
         let pre_run_ticks = spec.pre_run_ticks.unwrap_or(0);

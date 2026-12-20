@@ -104,9 +104,9 @@ use vitagene_metabolism::{
     ReactionCatalog, ResourceKind, TestEnvironment, accumulate_light, apply_intent_compact,
 };
 use vitagene_morphogenesis::{
-    AttachRequest, CellBalance, ComponentTracker, DivisionPlacement, MorphogenesisConfig,
-    MorphogenesisError, bond_upkeep_due, charge_bond_upkeep, default_replication_direction,
-    detach_pair, division_direction, resolve_attach_requests, spawn_daughter_body,
+    AttachRequest, CellBalance, ComponentTracker, DivisionPlacement, DivisionSearch,
+    MorphogenesisConfig, MorphogenesisError, bond_upkeep_due, charge_bond_upkeep, detach_pair,
+    division_direction, resolve_attach_requests, spawn_daughter_body,
 };
 use vitagene_physics::{
     BondStore, PhysicsBody, PhysicsConfig, mass_for_components, radius_from_components,
@@ -763,103 +763,41 @@ mod step;
 mod surface;
 mod transmission;
 mod vm;
-impl Simulation {}
 
-/// Rounded-up proportional energy cost `base + ceil(per_unit * amount / 1.0)`
-/// in raw Q16.16 energy, saturating instead of overflowing.
-/// Spatial-index accelerated equivalent of
-/// [`vitagene_morphogenesis::plan_division_spawn`].
-///
-/// The candidate directions, spawn distance arithmetic, boundary handling
-/// and overlap predicate are identical to the linear reference; only the
-/// overlap broadphase uses the world spatial index with `max_body_radius` as
-/// the upper bound over all live bodies.
-#[allow(clippy::too_many_arguments)]
+/// Spatial-index accelerated placement with the same geometry as the
+/// linear reference. The maximum live radius bounds the broad phase.
 pub(crate) fn plan_division_spawn_indexed(
     world: &World,
     bodies: &[PhysicsBody],
     body_index: &BodyIndex,
-    parent_id: CellId,
-    parent_radius_after: Fx,
-    daughter_radius: Fx,
-    preferred_direction: Option<u8>,
+    search: DivisionSearch,
     config: &MorphogenesisConfig,
     max_body_radius: Fx,
 ) -> Result<DivisionPlacement, MorphogenesisError> {
-    config.validate()?;
-    if parent_radius_after <= Fx::ZERO || daughter_radius <= Fx::ZERO {
-        return Err(MorphogenesisError::InvalidBody {
-            id: parent_id,
-            field: "division_radius",
-        });
-    }
-    let parent = body_index
-        .get(bodies, parent_id)
-        .ok_or(MorphogenesisError::UnknownCell(parent_id))?;
-    if !parent.alive {
-        return Err(MorphogenesisError::UnknownCell(parent_id));
-    }
-    let start = preferred_direction
-        .map(|index| index % 16)
-        .unwrap_or_else(|| default_replication_direction(parent_id));
-    let spawn_distance = parent_radius_after
-        .saturating_add(daughter_radius)
-        .saturating_add(config.division_spawn_gap);
-    let extent = world.world_size();
-    let extent_x = i128::from(extent.x.raw());
-    let extent_y = i128::from(extent.y.raw());
-    let query_radius = daughter_radius.saturating_add(max_body_radius);
-
-    for step in 0..16u8 {
-        let direction_index = (start + step) % 16;
-        let direction = division_direction(direction_index);
-        let offset = Vec2::new(
-            direction.x.saturating_mul(spawn_distance),
-            direction.y.saturating_mul(spawn_distance),
-        );
-        let raw_x = i128::from(parent.pos.x.raw()) + i128::from(offset.x.raw());
-        let raw_y = i128::from(parent.pos.y.raw()) + i128::from(offset.y.raw());
-        if raw_x > i128::from(i32::MAX)
-            || raw_x < i128::from(i32::MIN)
-            || raw_y > i128::from(i32::MAX)
-            || raw_y < i128::from(i32::MIN)
-        {
-            continue;
-        }
-        let candidate_raw = Vec2::new(Fx::from_raw(raw_x as i32), Fx::from_raw(raw_y as i32));
-        if world.boundary() == vitagene_world::Boundary::Walled
-            && (raw_x < 0 || raw_y < 0 || raw_x > extent_x || raw_y > extent_y)
-        {
-            continue;
-        }
-        let candidate = world.normalize_position(candidate_raw);
-        let overlaps = world.any_cell_within_radius(
+    let parent = body_index.get(bodies, search.parent_id);
+    let query_radius = search.daughter_radius.saturating_add(max_body_radius);
+    search.plan_with(world, parent, config, |candidate| {
+        world.any_cell_within_radius(
             candidate,
             query_radius,
-            Some(parent_id),
+            Some(search.parent_id),
             |other_id, d_sq| {
                 let Some(other) = body_index.get(bodies, other_id) else {
                     return false;
                 };
-                if !other.alive || other.id == parent_id {
+                if !other.alive || other.id == search.parent_id {
                     return false;
                 }
-                let min_r = other.radius.saturating_add(daughter_radius);
-                let r_raw = min_r.raw() as i128;
+                let min_r = other.radius.saturating_add(search.daughter_radius);
+                let r_raw = i128::from(min_r.raw());
                 r_raw > 0 && d_sq < r_raw * r_raw
             },
-        );
-        if overlaps {
-            continue;
-        }
-        return Ok(DivisionPlacement::Ready {
-            position: candidate,
-            direction_index,
-        });
-    }
-    Ok(DivisionPlacement::NoSpace)
+        )
+    })
 }
 
+/// Rounded-up proportional energy cost `base + ceil(per_unit * amount / 1.0)`
+/// in raw Q16.16 energy, saturating instead of overflowing.
 fn proportional_energy_cost_raw(base_raw: i32, per_unit_raw: i32, amount_raw: i32) -> i64 {
     let base = i128::from(base_raw.max(0));
     let per = i128::from(per_unit_raw.max(0));

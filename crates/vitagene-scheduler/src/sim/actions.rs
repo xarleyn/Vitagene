@@ -370,7 +370,7 @@ impl Simulation {
                 self.handle_transmission_emit(cell_id, strength)?;
             }
             ActionIntent::Emit { channel, strength }
-                if self.config.ruleset == crate::Ruleset::Ecology
+                if self.config.ruleset.uses_ecology()
                     && channel == crate::config::TOXIN_EXCRETION_CHANNEL =>
             {
                 self.handle_excrete_toxin(cell_id, strength, action_ordinal)?;
@@ -393,18 +393,14 @@ impl Simulation {
                 // Metabolic intents never enter the non-metabolic resolver.
                 self.reject_mechanical_action();
             }
-            ActionIntent::Digest { target, amount }
-                if self.config.ruleset == crate::Ruleset::Ecology =>
-            {
+            ActionIntent::Digest { target, amount } if self.config.ruleset.uses_ecology() => {
                 self.handle_contact(cell_id, target, Some(amount), action_ordinal, deaths)?;
             }
-            ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
+            ActionIntent::Puncture { target } if self.config.ruleset.uses_ecology() => {
                 self.counters.puncture_attempts = self.counters.puncture_attempts.saturating_add(1);
                 self.handle_contact(cell_id, target, None, action_ordinal, deaths)?;
             }
-            ActionIntent::Reinforce { amount }
-                if self.config.ruleset == crate::Ruleset::Ecology =>
-            {
+            ActionIntent::Reinforce { amount } if self.config.ruleset.uses_ecology() => {
                 self.handle_reinforce(cell_id, amount, action_ordinal)?;
             }
             ActionIntent::Reinforce { .. }
@@ -777,7 +773,7 @@ impl Simulation {
             cell_id,
             target,
             false,
-            self.config.ruleset == crate::Ruleset::Ecology,
+            self.config.ruleset.uses_ecology(),
         );
         let Some(partner) = partner else {
             self.reject_mechanical_action();
@@ -893,7 +889,7 @@ impl Simulation {
             .get(partner)
             .map(|cell| cell_pool_raw(cell, resource))
             .unwrap_or(0);
-        let available = if self.config.ruleset == crate::Ruleset::Ecology {
+        let available = if self.config.ruleset.uses_ecology() {
             let donor = self
                 .cells
                 .get(cell_id)
@@ -1990,7 +1986,15 @@ impl Simulation {
                 if let Some(removed) = self.pending_attach.remove(&request.cell) {
                     self.release_attachment_reservation(removed.cell, removed.partner);
                 }
-                if let Some(removed) = self.pending_attach.remove(&request.partner) {
+                // Rules 1 and 2 also cancelled an unrelated pending edge
+                // from this partner. Preserve that history only for replay.
+                let reciprocal = self
+                    .pending_attach
+                    .get(&request.partner)
+                    .is_some_and(|back| back.partner == request.cell);
+                if (reciprocal || self.config.ruleset != crate::Ruleset::EcologyV3)
+                    && let Some(removed) = self.pending_attach.remove(&request.partner)
+                {
                     self.release_attachment_reservation(removed.cell, removed.partner);
                 }
                 continue;
@@ -2050,7 +2054,7 @@ impl Simulation {
                 .get(id)
                 .map(|cell| i64::from(cell.b_raw.max(0)))
                 .unwrap_or(0);
-            let reserved = if self.config.ruleset == crate::Ruleset::Ecology {
+            let reserved = if self.config.ruleset.uses_ecology() {
                 self.cells
                     .get(id)
                     .map_or(0, |cell| i64::from(cell.reserved_b_raw()))

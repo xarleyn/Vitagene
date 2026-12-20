@@ -30,7 +30,7 @@ pub use config::{
     MorphogenesisConfigError,
 };
 pub use division::{
-    CellPolarity, DIVISION_DIRECTION_COUNT, DIVISION_DIRECTIONS, DivisionPlacement,
+    CellPolarity, DIVISION_DIRECTION_COUNT, DIVISION_DIRECTIONS, DivisionPlacement, DivisionSearch,
     HEADING_FULL_TURN_RAW, default_replication_direction, direction_from_vector,
     division_direction, heading_direction_index, heading_for_direction_index, plan_division_spawn,
     spawn_daughter_body,

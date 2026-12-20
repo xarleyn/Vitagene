@@ -4,9 +4,10 @@ use vitagene_core::{BondId, CellId, Fx, OrganismId, Tick, Vec2};
 use vitagene_morphogenesis::{
     AttachRejectReason, AttachRequest, CellBalance, ComponentEvent, ComponentTracker,
     ComponentTrackerSnapshot, DEFAULT_ATTACH_INTENT_WINDOW_TICKS, DIVISION_DIRECTIONS,
-    DivisionPlacement, MORPHOGENESIS_CONFIG_VERSION, MorphogenesisConfig, MorphogenesisConfigError,
-    MorphogenesisError, break_bond, charge_bond_upkeep, detach_bond, detach_pair,
-    division_direction, plan_division_spawn, resolve_attach_requests, spawn_daughter_body,
+    DivisionPlacement, DivisionSearch, MORPHOGENESIS_CONFIG_VERSION, MorphogenesisConfig,
+    MorphogenesisConfigError, MorphogenesisError, break_bond, charge_bond_upkeep, detach_bond,
+    detach_pair, division_direction, plan_division_spawn, resolve_attach_requests,
+    spawn_daughter_body,
 };
 use vitagene_physics::{
     BOND_CREATION_ENERGY_PER_SIDE, BOND_UPKEEP_ENERGY_PER_SIDE, BondBreakCause, BondStore,
@@ -736,6 +737,92 @@ fn bond_upkeep_charges_periodically_and_ruptures_on_unpaid_energy() {
     assert_eq!(due.energy_spent, Fx::from_raw(4 * 256));
     assert_eq!(balances[&cell(5)].energy, Fx::from_raw(2 * 256));
     assert_eq!(balances[&cell(6)].energy, Fx::from_raw(2 * 256));
+}
+
+#[test]
+fn division_geometry_skips_wrapped_directions_that_overlap_the_parent() {
+    let torus = World::new(
+        WorldConfig::new(3, 8, Fx::ONE)
+            .with_chunk_size(1)
+            .with_boundary(Boundary::Toroidal),
+    )
+    .unwrap();
+    let parent = body(1, Fx::from_int(2), Fx::from_int(4));
+    let historical = plan_division_spawn(
+        &torus,
+        &[parent],
+        parent.id,
+        Fx::ONE,
+        Fx::ONE,
+        Some(0),
+        &MorphogenesisConfig::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        historical,
+        DivisionPlacement::Ready {
+            direction_index: 0,
+            ..
+        }
+    ));
+    let placement = DivisionSearch {
+        parent_id: parent.id,
+        parent_radius_after: Fx::ONE,
+        daughter_radius: Fx::ONE,
+        preferred_direction: Some(0),
+        check_parent_clearance: true,
+    }
+    .plan_linear(&torus, &[parent], &MorphogenesisConfig::default())
+    .unwrap();
+    // At distance 2.05, directions 0 and 1 fold back into the parent.
+    // The first legal axis on this torus is 45 degrees.
+    let DivisionPlacement::Ready {
+        position,
+        direction_index,
+    } = placement
+    else {
+        panic!("a diagonal placement fits on this torus");
+    };
+    assert_eq!(direction_index, 2);
+    let delta = torus.min_image_delta(parent.pos, position);
+    let dx = i128::from(delta.x.raw());
+    let dy = i128::from(delta.y.raw());
+    assert!(dx * dx + dy * dy >= i128::from(Fx::from_int(2).raw()).pow(2));
+}
+
+#[test]
+fn checked_zero_gap_allows_touching_but_not_fixed_point_overlap() {
+    let world = World::new(
+        WorldConfig::new(16, 16, Fx::ONE)
+            .with_chunk_size(4)
+            .with_boundary(Boundary::Walled),
+    )
+    .unwrap();
+    let parent = body(1, Fx::from_int(8), Fx::from_int(8));
+    let config = MorphogenesisConfig {
+        division_spawn_gap: Fx::ZERO,
+        ..MorphogenesisConfig::default()
+    };
+    for (start, expected) in [(0, 0), (1, 2), (3, 4), (15, 0)] {
+        let search = DivisionSearch {
+            parent_id: parent.id,
+            parent_radius_after: Fx::ONE,
+            daughter_radius: Fx::ONE,
+            preferred_direction: Some(start),
+            check_parent_clearance: true,
+        };
+        let DivisionPlacement::Ready {
+            position,
+            direction_index,
+        } = search.plan_linear(&world, &[parent], &config).unwrap()
+        else {
+            panic!("at least one axis must allow contact");
+        };
+        assert_eq!(direction_index, expected);
+        let delta = world.min_image_delta(parent.pos, position);
+        let squared = i128::from(delta.x.raw()).pow(2) + i128::from(delta.y.raw()).pow(2);
+        assert!(squared >= i128::from(Fx::from_int(2).raw()).pow(2));
+    }
 }
 
 #[test]

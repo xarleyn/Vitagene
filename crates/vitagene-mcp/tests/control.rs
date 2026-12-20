@@ -179,6 +179,33 @@ fn control_mode_capabilities_and_reset_step_state_hash() {
 }
 
 #[test]
+fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
+    let adapter = control_adapter();
+    let reset = |version| {
+        call_ok(
+            &adapter,
+            "reset_world",
+            json!({"genome_asm": G0_ASM, "initial_cells": 4, "seed": 42, "ruleset_version": version}),
+        )
+    };
+    let old = reset(2);
+    let checked = reset(3);
+    let checked_hash = &checked["data"]["world"]["state_hash"];
+    assert!(checked_hash.is_string());
+    assert_ne!(&old["data"]["world"]["state_hash"], checked_hash);
+    call_err(
+        &adapter,
+        "reset_world",
+        json!({"genome_asm": G0_ASM, "ruleset_version": 4}),
+    );
+    assert_eq!(
+        &call_ok(&adapter, "get_state_hash", json!({}))["data"]["state_hash"],
+        checked_hash
+    );
+    assert_eq!(&reset(3)["data"]["world"]["state_hash"], checked_hash);
+}
+
+#[test]
 fn control_mode_resets_from_scenario_path() {
     let adapter = control_adapter();
     let scenario = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
