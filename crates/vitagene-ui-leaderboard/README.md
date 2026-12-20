@@ -52,8 +52,10 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     `poll(now_ms)`, `set_snapshot_mode(Live|Frozen)`, `set_frozen`,
     `toggle_snapshot_mode`; `LeaderboardThrottle { min_interval_ms,
     min_tick_delta }` (по умолчанию 500 ms / 30 тиков, `disabled()` для
-    пауз/тестов); live-обновления ограничиваются throttling, frozen
-    игнорирует live и держит `frozen_snapshot`;
+    пауз/тестов). Заморозка сохраняет снимок внутри текущей ветки и эпохи.
+    При смене ветки или эпохи `reset_world_context()` снимает заморозку,
+    очищает строки, сравнение, фильтры и отложенные действия. Нумерация
+    запросов продолжается, поэтому старый ответ не заменит новые данные;
   - stale-ignore: ответ с чужим `request_id`, устаревшей `generation` или
     snapshot (включая ошибки) игнорируется, увеличивает `stale_responses()` и
     не перетирает актуальные данные/ошибки;
@@ -132,11 +134,14 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
     меню/карточек, остались только focus ring, активные таб/сегмент/метрика,
     выбранная плашка, compared-checkbox, разделители шапки/таблицы/правой
     колонки и статусные акценты;
-  - detail drawer: большой портрет, полная таблица метрик с колонками
-    `Metric | Raw | Q16.16 | Value | Units`, все raw-счётчики карьеры,
-    efficiency breakdown (`useful/consumed`, `built/converted`, разбор
-    `spent_raw` по категориям с Q16.16-долей), censoring/partial-оговорки,
-    причина и тик смерти, lineage link, typed-действия;
+  - в карточке кандидата видны портрет, полная таблица метрик с колонками
+    `Метрика | Сырое | Число ×65536 | Значение | Единицы`, счётчики карьеры,
+    потоки энергии и материи в Q48.16. Для предельного значения `u64`
+    панель показывает знак «≥». Всплывающая подсказка к значению
+    содержит исходное целое число с сохранением всех 16 дробных разрядов.
+    В карточке также есть разбор эффективности (`useful/consumed`,
+    `built/converted`, доли расходов `spent_raw` по категориям), отметки
+    о неполных наблюдениях, причина и тик смерти, переход к линии.
   - compare до 3 кандидатов side-by-side с честными caveat-чипами
     `Censored`/`Partial`/`DifferentGroup`/`MissingData`/`Incomparable` и
     явной строкой «No automatic verdict» — без вердикта «лучше/хуже»;
@@ -167,14 +172,16 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   `LEADERBOARD_OPEN_COMMAND` (`LeaderboardCommand` с EN/RU title/description
   и keywords), `matches_shortcut("h", ctrl, shift, alt, platform)`,
   `LeaderboardAction::{OpenGenomeLab, ShowOnTimeline, ShowInLineage,
-  FollowCell, Close}` с `GenomeRefV1`/`cell_id`/`lineage_id`.
+  FollowCell, Close}`. Каждое действие перехода передаёт исходный
+  `SnapshotRefV1` для проверки ветки и эпохи до выбора клетки.
 - **Тема/токены** (`LeaderboardTheme`): базовая палитра v0 приходит из
   `vitagene_ui_kit::theme::Theme::dark()` (`vitagene-ui-kit`, ADR-0027), а
   публичная структура `LeaderboardTheme` сохраняет прежний API и добавляет
   `PreviewTheme`; константы размеров `LEADERBOARD_ROW_HEIGHT_PX = 30`,
   `..._ROW_PREVIEW_PX = 24`, `..._PODIUM_PREVIEW_PX = 24`,
   `..._PODIUM_STRIP_HEIGHT_PX = 56`, `..._DETAIL_PREVIEW_PX = 64`,
-  `..._TABLE_HEIGHT_PX = 300`, `..._HEADER_HEIGHT_PX = 40`.
+  `..._HEADER_HEIGHT_PX = 40`. Таблица занимает всю свободную высоту.
+  `..._TABLE_HEIGHT_PX = 300` осталось ориентиром для тестов.
 
 ## Интеграция в desktop (VIT-142)
 
@@ -186,6 +193,10 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   `leaderboard-overlay` (`Role::Dialog`), desktop-ключи `leaderboard.*` дают
   заголовок/подзаголовок/notice-тексты; `set_language`/`Ctrl+Shift+L`
   синхронизируют локальный словарь панели.
+- Размер окна рейтинга ограничен видимой областью и пределом 1480 × 920
+  пикселей. При доступной ширине от 1394 пикселей подробности и сравнение
+  открываются справа, при меньшей ширине — под таблицей. У каждой секции
+  своя прокрутка. Открытие подробностей сохраняет размеры окна.
 - Транспорт: `handle_v2_reply` перехватывает ответы с известным `request_id`,
   `leaderboard_drive(cx)` (из `on_animation_frame` после `poll_bridge`, а также
   при открытии/закрытии/клавиатурном fallback) подаёт committed snapshot в
@@ -205,16 +216,17 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
 - Команда палитры `leaderboard.open` (`PaletteAction::OpenLeaderboard`,
   `LeaderboardCommand`/`command()`) и глобальный `Ctrl+Shift+H`
   (`matches_shortcut`, также в `HELP_SHORTCUTS`) открывают/закрывают overlay.
-- Действия `LeaderboardAction` роутятся в существующие поверхности:
-  `OpenGenomeLab` → Genome Lab (с выбором живой клетки и запросом генома),
-  `ShowOnTimeline` → Timeline (выбор/центрирование живой клетки или notice),
-  `ShowInLineage` → World Browser/Lineage (`world_browser_select_node_action`,
-  notice при отсутствии узла), `FollowCell` → follow selection только для
-  живой клетки (иначе notice), `Close` → закрыть overlay.
-- Тесты: `apps/desktop/tests/unit/leaderboard_tests.rs` (4 теста: палитра/
-  хоткей/help/i18n, overlay+a11y+focus trap, реальный
-  `SimBridge`/`SimHost` v2.2 с frozen/live, пагинацией, фильтрами, compare/
-  detail, PHN1-превью и действиями, demo-backend → `Unavailable`). Команды:
+- Действие `OpenGenomeLab` открывает геном образца в отдельной вкладке Genome Lab.
+  Редактор сверяет номер запроса и ссылку на геном. Фоновое чтение при
+  выборе клетки сохраняет содержимое и путь открытого файла.
+  `ShowOnTimeline` открывает шкалу времени, `ShowInLineage` — дерево линий,
+  `FollowCell` включает слежение за живой клеткой, `Close` закрывает окно.
+  Если узел линии или живая клетка недоступны, интерфейс показывает уведомление.
+- В `apps/desktop/tests/unit/leaderboard_tests.rs` проверяются сохранность
+  черновика, смена мира при замороженной таблице, размеры окна, палитра,
+  сочетания клавиш, локализация и фокус. С настоящим `SimHost` проверяются
+  переходы между страницами, фильтры, сравнение, портреты PHN1 и действия.
+  В демонстрационном режиме ожидается `Unavailable`. Для проверки запустите
   `cargo test -p vitagene-ui-leaderboard -p vitagene-desktop --no-fail-fast`,
   `cargo fmt -p vitagene-desktop -p vitagene-ui-leaderboard -- --check`,
   `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard --all-targets
@@ -261,9 +273,8 @@ cargo test -p vitagene-ui-leaderboard
 cargo clippy -p vitagene-ui-leaderboard --all-targets -- -D warnings
 ```
 
-Тесты (`tests/model_tests.rs` — 20 headless-тестов, `tests/gpui_tests.rs` — 12
-GPUI `test-support` тестов + 3 unit-теста в `panel.rs`: поверхности/zebra,
-WCAG-контраст токенов и typography floor):
+Тесты в `tests/model_tests.rs`, `tests/gpui_tests.rs` и `panel.rs` проверяют
+контраст по WCAG, размеры текста, чередование фона строк,
 состояния `Unavailable/Loading/Empty/Error/Ready`,
 фильтры/поиск/сортировки/пагинация с курсорами, throttle, frozen/live,
 stale-ignore по snapshot и generation, `accept_transient_stale` без `Error`,

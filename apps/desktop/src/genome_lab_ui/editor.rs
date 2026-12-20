@@ -33,8 +33,7 @@ impl DesktopRuntime {
                         CYAN,
                         cx,
                         |this, _w, cx| {
-                            this.try_load_selected_genome_into_lab();
-                            cx.notify();
+                            this.genome_lab_import_selected_cell_action(cx);
                         },
                     )),
             );
@@ -114,9 +113,7 @@ impl DesktopRuntime {
                 CYAN,
                 cx,
                 |this, _w, cx| {
-                    this.try_load_selected_genome_into_lab();
-                    this.sync_lab_editor(cx);
-                    cx.notify();
+                    this.genome_lab_import_selected_cell_action(cx);
                 },
             ));
         body = body.child(

@@ -395,12 +395,182 @@ fn leaderboard_overlay_hotkey_palette_keyboard_focus_and_i18n() {
                     .as_deref()
                     == Some("vitagene-leaderboard-panel")
         }));
+        // Test the actual modal shield too. Percentage sizing against its
+        // content used to place the header beyond the viewport at 125%.
+        cx.update(|_, app| view.update(app, |view, cx| view.adjust_ui_scale(25, cx)));
+        for (width, height) in [(883.0, 600.0), (1680.0, 1000.0)] {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.update(|window, app| window.bounds_changed(app));
+            let _ = draw_tree(&view, cx);
+            let card = cx.debug_bounds("leaderboard-overlay").expect("card");
+            let close = cx.debug_bounds("leaderboard-close").expect("close");
+            assert!(
+                card.origin.x >= px(0.0)
+                    && card.origin.y >= px(0.0)
+                    && card.origin.x + card.size.width <= px(width)
+                    && card.origin.y + card.size.height <= px(height),
+                "{card:?} outside {width}×{height}"
+            );
+            assert!(
+                close.origin.x >= card.origin.x
+                    && close.origin.y >= card.origin.y
+                    && close.origin.x + close.size.width <= card.origin.x + card.size.width
+                    && close.origin.y + close.size.height <= card.origin.y + card.size.height,
+                "{close:?} outside {card:?}"
+            );
+        }
         cx.update(|_, app| {
             view.update(app, |runtime, cx| runtime.close_overlay(cx));
         });
         assert_eq!(cx.update(|_, app| view.read(app).ui.overlay), Overlay::None);
     }
     app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn leaderboard_preserves_unsaved_file_across_selection_and_explicit_genome_import() {
+    let dir = TestDir::new("preserve-file");
+    let path = dir.path.join("local.asm");
+    let original = "GENE Local\n    HALT\nEND\n";
+    let edited = "GENE UnsavedLocal\n    HALT\nEND\n";
+    std::fs::write(&path, original).unwrap();
+    let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
+        repository_path: Some(dir.path.join("world")),
+        ..BridgeConfig::default()
+    })
+    .unwrap();
+    let (mut app, mut window) = open_desktop_with_bridge(bridge);
+    pump_leaderboard(&mut window, "initial", |v, _| {
+        v.frames.current_frame.is_some()
+    });
+    let (id, count) = window.update(|view, _, cx| {
+        view.ui.open_overlay(Overlay::GenomeLab);
+        view.genome_lab_open_file_path(&path, cx);
+        view.genome_lab.set_edit_buffer(edited.to_owned());
+        view.sync_lab_editor(cx);
+        assert!(view.genome_lab.active_tab().is_dirty());
+        view.close_overlay(cx);
+        view.select_cell(view.frames.current_frame.as_ref().unwrap().cells[0].cell_id);
+        (view.genome_lab.active_tab_id(), view.genome_lab.tab_count())
+    });
+    pump_leaderboard(&mut window, "background preview", |view, _| {
+        view.genome_view.raw_bytes.is_some()
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        assert_eq!(view.genome_lab.active_tab_id(), id);
+        assert_eq!(view.genome_lab.tab_count(), count);
+        assert_eq!(view.genome_lab.edit_buffer(), edited);
+        view.lab_editor
+            .viewport
+            .read_with(cx, |vp, _| assert_eq!(vp.model().source(), edited));
+        view.open_leaderboard(cx);
+    });
+    pump_leaderboard(&mut window, "ranking", |v, app| {
+        panel_status(v, app) == LeaderboardStatus::Ready
+    });
+    let sample = window.update(|view, _, cx| {
+        let panel = view.leaderboard.panel.clone();
+        panel.update(cx, |panel, cx| {
+            let sample = panel.model().rows()[0].score.sample.clone();
+            assert!(panel.open_detail_for_visible(0, cx));
+            assert!(panel.activate_detail_action(LeaderboardDetailAction::OpenGenomeLab, cx));
+            sample
+        })
+    });
+    pump_leaderboard(&mut window, "candidate draft", |view, _| {
+        view.genome_lab.tab_count() == count + 1
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        assert_ne!(view.genome_lab.active_tab_id(), id);
+        assert!(view.genome_lab.active_tab().path.is_none());
+        assert_eq!(
+            view.genome_lab.base().unwrap().genome_ref.as_ref(),
+            Some(&sample.genome)
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        view.genome_lab_switch_tab_id(id, cx);
+    });
+    window.draw();
+    window.update(|view, _, cx| {
+        assert_eq!(view.genome_lab.active_tab().path.as_ref(), Some(&path));
+        assert!(view.genome_lab.active_tab().is_dirty());
+        assert_eq!(view.genome_lab.edit_buffer(), edited);
+        view.lab_editor
+            .viewport
+            .read_with(cx, |vp, _| assert_eq!(vp.model().source(), edited));
+        view.genome_lab_file_save_action(cx);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    });
+    close_desktop(&mut app, window);
+}
+
+#[test]
+fn leaderboard_frozen_navigation_cannot_follow_reused_cell_after_world_launch() {
+    let dir = TestDir::new("frozen-world");
+    let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
+        repository_path: Some(dir.path.clone()),
+        ..BridgeConfig::default()
+    })
+    .unwrap();
+    let (mut app, mut window) = open_desktop_with_bridge(bridge);
+    pump_leaderboard(&mut window, "initial", |v, _| {
+        v.frames.current_frame.is_some()
+    });
+    window.update(|v, _, cx| v.open_leaderboard(cx));
+    pump_leaderboard(&mut window, "ranking", |v, app| {
+        panel_status(v, app) == LeaderboardStatus::Ready
+    });
+    let (sample, stale_action) = window.update(|v, _, cx| {
+        let panel = v.leaderboard.panel.clone();
+        let action = panel.update(cx, |p, cx| {
+            p.toggle_snapshot_mode(cx);
+            let m = p.model_mut();
+            assert!(m.open_detail_for_visible(0));
+            assert!(m.trigger_detail_action(LeaderboardDetailAction::FollowCell));
+            (
+                m.rows()[0].score.sample.clone(),
+                m.take_actions().pop().unwrap(),
+            )
+        });
+        v.close_overlay(cx);
+        v.open_world_wizard_with_catalog(cx);
+        v.ui.wizard.set_mode(GameMode::Genesis);
+        v.select_wizard_scenario(ScenarioId::S1LightGradientG1, cx);
+        assert!(v.ui.wizard.goto_step(WizardStep::Review));
+        v.launch_wizard_world(cx);
+        action
+    });
+    let next_epoch = stale_action.snapshot().unwrap().world_epoch + 1;
+    pump_leaderboard(&mut window, "S1 host", |v, _| {
+        assert!(v.world_launch_error.is_none(), "{:?}", v.world_launch_error);
+        v.frames
+            .current_frame
+            .as_ref()
+            .is_some_and(|f| f.world_epoch == next_epoch)
+    });
+    window.update(|v, _, cx| v.open_leaderboard(cx));
+    pump_leaderboard(&mut window, "fresh ranking", |v, app| {
+        panel_status(v, app) == LeaderboardStatus::Ready
+    });
+    window.update(|v, _, cx| {
+        let model = v.leaderboard.panel.read(cx).model();
+        assert_eq!(model.snapshot_mode(), LeaderboardSnapshotMode::Live);
+        assert_eq!(model.data_snapshot().unwrap().world_epoch, next_epoch);
+        assert!(!model.detail_open());
+        let reused = model
+            .rows()
+            .iter()
+            .find(|row| row.score.sample.cell_id == sample.cell_id)
+            .unwrap();
+        assert_ne!(reused.score.sample.genome, sample.genome);
+        v.handle_leaderboard_action(stale_action, cx);
+        assert!(!v.ui.follow_selection);
+        assert!(v.selected_cell_id().is_none());
+        assert_eq!(v.ui.overlay, Overlay::Leaderboard);
+    });
+    close_desktop(&mut app, window);
 }
 
 #[test]
@@ -752,9 +922,19 @@ fn leaderboard_real_host_queries_frozen_live_pagination_and_actions() {
     window.update(|view, _window, cx| view.toggle_follow_selection(cx));
 
     // Route the remaining typed actions directly into existing surfaces.
+    let origin = window.update(|view, _, cx| {
+        view.leaderboard
+            .panel
+            .read(cx)
+            .model()
+            .data_snapshot()
+            .unwrap()
+            .clone()
+    });
     window.update(|view, _window, cx| {
         view.handle_leaderboard_action(
             LeaderboardAction::ShowOnTimeline {
+                snapshot: origin.clone(),
                 cell_id: sample.cell_id,
                 lineage_id: sample.lineage_id,
                 genome: sample.genome.clone(),
@@ -768,6 +948,7 @@ fn leaderboard_real_host_queries_frozen_live_pagination_and_actions() {
         view.ui.close_overlay();
         view.handle_leaderboard_action(
             LeaderboardAction::ShowInLineage {
+                snapshot: origin.clone(),
                 cell_id: sample.cell_id,
                 lineage_id: sample.lineage_id,
                 genome: sample.genome.clone(),
@@ -782,6 +963,7 @@ fn leaderboard_real_host_queries_frozen_live_pagination_and_actions() {
         view.ui.close_overlay();
         view.handle_leaderboard_action(
             LeaderboardAction::OpenGenomeLab {
+                snapshot: origin.clone(),
                 genome: sample.genome.clone(),
                 cell_id: sample.cell_id,
                 lineage_id: sample.lineage_id,
@@ -801,6 +983,7 @@ fn leaderboard_real_host_queries_frozen_live_pagination_and_actions() {
         // Dead/missing representative cannot start follow: honest notice.
         view.handle_leaderboard_action(
             LeaderboardAction::FollowCell {
+                snapshot: origin,
                 cell_id: u64::MAX,
                 lineage_id: 0,
             },

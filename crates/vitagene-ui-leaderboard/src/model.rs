@@ -959,6 +959,23 @@ impl LeaderboardModel {
     // Snapshot binding, throttle, live/frozen
     // ------------------------------------------------------------------
 
+    /// Drop all references to a previous world while preserving UI preferences
+    /// and monotonic request IDs so late replies cannot match new requests.
+    pub fn reset_world_context(&mut self) {
+        self.reset_for_new_query();
+        self.clear_compare();
+        self.mode = LeaderboardSnapshotMode::Live;
+        self.frozen_snapshot = None;
+        self.latest_live_snapshot = None;
+        self.last_request_snapshot = None;
+        self.last_request_at_ms = None;
+        self.unavailable_reason = None;
+        self.filters = LeaderboardFilters::for_group(self.filters.group);
+        self.focus_area = LeaderboardFocusArea::Tabs;
+        self.outbox.clear();
+        self.pending_actions.clear();
+    }
+
     /// Feed the newest committed host snapshot and update the logical clock.
     ///
     /// In live mode this schedules a throttled page-1 refresh; in frozen mode
@@ -971,6 +988,9 @@ impl LeaderboardModel {
         let context_changed = self.latest_live_snapshot.as_ref().is_some_and(|old| {
             old.world_epoch != snapshot.world_epoch || old.branch_id != snapshot.branch_id
         });
+        if context_changed {
+            self.reset_world_context();
+        }
         let target = snapshot.clone();
         self.latest_live_snapshot = Some(target.clone());
         if self.mode == LeaderboardSnapshotMode::Frozen {
@@ -980,16 +1000,7 @@ impl LeaderboardModel {
             if in_flight.snapshot == target {
                 return;
             }
-            if context_changed {
-                // A different world epoch/branch invalidates the old request
-                // context immediately.
-                self.in_flight = None;
-                self.pending_refresh = false;
-                self.error = None;
-                self.emit_page_request(target, false, None, now_ms);
-            } else {
-                self.pending_refresh = true;
-            }
+            self.pending_refresh = true;
             return;
         }
         if self.data_snapshot.as_ref() == Some(&target)
@@ -1820,9 +1831,13 @@ impl LeaderboardModel {
         let Some(detail) = self.selected_detail() else {
             return false;
         };
+        let Some(snapshot) = self.data_snapshot.clone() else {
+            return false;
+        };
         match action {
             LeaderboardDetailAction::OpenGenomeLab => {
                 self.pending_actions.push(LeaderboardAction::OpenGenomeLab {
+                    snapshot,
                     genome: detail.identity.genome.clone(),
                     cell_id: detail.identity.cell_id,
                     lineage_id: detail.identity.lineage_id,
@@ -1832,6 +1847,7 @@ impl LeaderboardModel {
             LeaderboardDetailAction::ShowOnTimeline => {
                 self.pending_actions
                     .push(LeaderboardAction::ShowOnTimeline {
+                        snapshot,
                         cell_id: detail.identity.cell_id,
                         lineage_id: detail.identity.lineage_id,
                         genome: detail.identity.genome.clone(),
@@ -1840,6 +1856,7 @@ impl LeaderboardModel {
             }
             LeaderboardDetailAction::ShowInLineage => {
                 self.pending_actions.push(LeaderboardAction::ShowInLineage {
+                    snapshot,
                     cell_id: detail.identity.cell_id,
                     lineage_id: detail.identity.lineage_id,
                     genome: detail.identity.genome.clone(),
@@ -1851,6 +1868,7 @@ impl LeaderboardModel {
                     return false;
                 }
                 self.pending_actions.push(LeaderboardAction::FollowCell {
+                    snapshot,
                     cell_id: detail.identity.cell_id,
                     lineage_id: detail.identity.lineage_id,
                 });

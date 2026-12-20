@@ -719,12 +719,24 @@ fn runtime_open_save_import_export_cell_and_library_keep_world_untouched() {
         assert!(view.genome_lab.validation().unwrap().is_valid());
 
         // Pending GetGenome completion imports through the same path.
-        view.lab_pending_cell_import = Some(42);
         let (reference, bytes) = genome_ref(VALID_ASM);
-        view.apply_genome_result(GenomeResultV1 {
-            genome: reference,
-            genome_bytes: bytes,
+        view.lab_pending_cell_import = Some(PendingGenomeImport {
+            request_id: 7,
+            cell_id: 42,
+            genome: reference.clone(),
         });
+        let mut reply = QueryReply {
+            request_id: 6,
+            result: Ok(SimReplyResultV1::Genome(GenomeResultV1 {
+                genome: reference,
+                genome_bytes: bytes,
+            })),
+        };
+        view.genome_lab_finish_pending_cell_import(&reply);
+        assert!(view.lab_pending_cell_import.is_some());
+        assert_eq!(view.genome_lab.tab_count(), before_cell + 1);
+        reply.request_id = 7;
+        view.genome_lab_finish_pending_cell_import(&reply);
         assert!(view.lab_pending_cell_import.is_none());
         assert_eq!(view.genome_lab.active_tab().title, "cell-42.asm");
     });

@@ -4,6 +4,9 @@ use crate::*;
 impl DesktopRuntime {
     pub(crate) fn reset_genome_view(&mut self) {
         self.genome_view = GenomeViewerState::default();
+        if self.lab_pending_cell_import.take().is_some() {
+            self.lab_notice = None;
+        }
         // Context/selection changes invalidate any apply proposal/approval
         // review; the local draft itself stays in the lab until another
         // genome is loaded.
@@ -64,39 +67,7 @@ impl DesktopRuntime {
         self.genome_view.genome = Some(result.genome.clone());
         self.genome_view.last_error = None;
         self.record_onboarding_event(OnboardingEvent::GenomeLoaded);
-        // An explicit "Import selected cell" request opens a new draft tab
-        // instead of replacing the active draft.
-        if self.genome_lab_finish_pending_cell_import(&result) {
-            return;
-        }
-        // Keep a visible applied result in the safe-apply dialog while the
-        // post-apply GetCell/GetGenome refresh brings in the replacement
-        // genome; a fresh genome selection still reloads the local draft.
-        let preserve_applied =
-            self.genome_lab
-                .apply_state()
-                .applied
-                .as_ref()
-                .is_some_and(|applied| match &applied.outcome {
-                    vitagene_protocol::sim_v2::InterventionOutcomeV1::InjectedGenome {
-                        genome,
-                        ..
-                    } => *genome == result.genome,
-                    vitagene_protocol::sim_v2::InterventionOutcomeV1::ReplacedGenomeResetVm {
-                        new_genome,
-                        ..
-                    } => *new_genome == result.genome,
-                    _ => false,
-                });
-        if preserve_applied {
-            return;
-        }
-        // Load the selected cell's canonical VGEN bytes into a local draft.
-        // Draft loading never mutates the world or live VM registers.
-        let _ = self
-            .genome_lab
-            .load_genome(Some(result.genome), &result.genome_bytes);
-        self.genome_lab_sync_workspace_metadata();
+        // Selection, debugger and post-apply reads never edit a document.
     }
 
     pub(crate) fn apply_disassembly_result(
@@ -119,6 +90,9 @@ impl DesktopRuntime {
         if self.handle_world_browser_query_reply(reply) {
             return;
         }
+        // A preview request may also satisfy a user-initiated import, but
+        // only the latter is allowed to create a draft.
+        self.genome_lab_finish_pending_cell_import(reply);
         if self.genome_view.pending_genome_request == Some(reply.request_id) {
             self.genome_view.pending_genome_request = None;
             match &reply.result {
@@ -128,10 +102,6 @@ impl DesktopRuntime {
                 Ok(_) => {
                     self.genome_view.last_error =
                         Some(tr(self.ui.language, "genome.debugger.unexpected_reply"));
-                    self.genome_lab_fail_pending_cell_import(tr(
-                        self.ui.language,
-                        "genome.debugger.unexpected_reply",
-                    ));
                 }
                 Err(error) => {
                     let detail = tr_fmt(
@@ -139,8 +109,7 @@ impl DesktopRuntime {
                         "genome.debugger.genome_error",
                         &[error.code.name(), &error.detail],
                     );
-                    self.genome_view.last_error = Some(detail.clone());
-                    self.genome_lab_fail_pending_cell_import(detail);
+                    self.genome_view.last_error = Some(detail);
                 }
             }
             return;
@@ -561,7 +530,8 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn has_pending_debug_work(&self) -> bool {
-        self.genome_view.pending_genome_request.is_some()
+        self.lab_pending_cell_import.is_some()
+            || self.genome_view.pending_genome_request.is_some()
             || self.genome_view.pending_disassembly_request.is_some()
             || self.live_debugger.page_request.is_some()
             || !self.live_debugger.pending_debug.is_empty()

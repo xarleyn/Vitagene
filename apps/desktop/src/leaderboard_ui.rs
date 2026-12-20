@@ -148,10 +148,26 @@ impl DesktopRuntime {
         self.sync_leaderboard_language(cx);
         let overlay_open = self.ui.overlay == Overlay::Leaderboard;
 
-        // Feed the newest committed snapshot into the model (live/frozen
-        // semantics and throttling live in the standalone controller). In
-        // Frozen mode the panel ignores these updates and keeps its snapshot.
-        if overlay_open && let Some(snapshot) = self.leaderboard_snapshot() {
+        // A new bridge may reuse request IDs. Discard old correlations even
+        // while the overlay is closed, before processing any incoming replies.
+        let snapshot = self.leaderboard_snapshot();
+        let changed = panel.read_with(cx, |panel, _| {
+            panel
+                .model()
+                .latest_live_snapshot()
+                .is_some_and(|previous| {
+                    snapshot.as_ref().is_none_or(|current| {
+                        current.world_epoch != previous.world_epoch
+                            || current.branch_id != previous.branch_id
+                    })
+                })
+        });
+        if changed {
+            self.leaderboard.pending.clear();
+            self.leaderboard.incoming.clear();
+            panel.update(cx, |panel, cx| panel.reset_world_context(cx));
+        }
+        if overlay_open && let Some(snapshot) = snapshot {
             panel.update(cx, |panel, cx| {
                 panel.update_live_snapshot(snapshot, now_ms, cx);
             });
@@ -296,14 +312,27 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
+        if let Some(origin) = action.snapshot() {
+            let status = self.bridge.status();
+            if status.world_epoch != Some(origin.world_epoch)
+                || status.branch_id != Some(origin.branch_id)
+                || self.frames.current_frame.as_ref().is_none_or(|frame| {
+                    frame.world_epoch != origin.world_epoch
+                        || frame.branch_id != origin.branch_id
+                        || status.world_id != Some(frame.world_id)
+                })
+            {
+                self.leaderboard_drive(cx);
+                cx.notify();
+                return;
+            }
+        }
         match action {
             LeaderboardAction::Close => {
                 self.close_overlay(cx);
             }
             LeaderboardAction::OpenGenomeLab {
-                genome,
-                cell_id,
-                lineage_id: _,
+                genome, cell_id, ..
             } => {
                 self.ui.close_overlay();
                 if self
@@ -313,16 +342,13 @@ impl DesktopRuntime {
                     .is_some_and(|frame| find_cell(frame, cell_id).is_some())
                 {
                     self.select_cell(cell_id);
+                    self.request_genome_view(&genome);
                 }
-                self.request_genome_view(&genome);
-                self.open_genome_lab(cx);
+                self.genome_lab_ensure_surface(cx);
+                self.genome_lab_request_cell_import(cell_id, genome, cx);
                 cx.notify();
             }
-            LeaderboardAction::ShowOnTimeline {
-                cell_id,
-                lineage_id: _,
-                genome: _,
-            } => {
+            LeaderboardAction::ShowOnTimeline { cell_id, .. } => {
                 self.ui.close_overlay();
                 let cell_live = self
                     .frames
@@ -343,11 +369,7 @@ impl DesktopRuntime {
                 self.open_timeline(cx);
                 cx.notify();
             }
-            LeaderboardAction::ShowInLineage {
-                cell_id: _,
-                lineage_id,
-                genome: _,
-            } => {
+            LeaderboardAction::ShowInLineage { lineage_id, .. } => {
                 self.ui.close_overlay();
                 let found = self
                     .world_browser
@@ -371,10 +393,7 @@ impl DesktopRuntime {
                 }
                 cx.notify();
             }
-            LeaderboardAction::FollowCell {
-                cell_id,
-                lineage_id: _,
-            } => {
+            LeaderboardAction::FollowCell { cell_id, .. } => {
                 self.ui.close_overlay();
                 let cell_live = self
                     .frames
@@ -404,18 +423,23 @@ impl DesktopRuntime {
     }
 
     /// Leaderboard overlay shell rendered inside the shared modal backdrop.
-    pub(crate) fn leaderboard_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn leaderboard_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.ui.language;
+        let size = vitagene_ui_leaderboard::panel::leaderboard_overlay_size(window);
         let card = div()
             .id("leaderboard-overlay")
+            .debug_selector(|| "leaderboard-overlay".to_owned())
             .accessibility_id("leaderboard-overlay")
             .role(Role::Dialog)
             .aria_label(tr(lang, "leaderboard.title"))
             .aria_description(tr(lang, "leaderboard.subtitle"))
-            .w(relative(0.92))
-            .h(relative(0.92))
-            .max_w(scaled_rem(1480.0))
-            .max_h(scaled_rem(920.0))
+            .w(size.width)
+            .h(size.height)
+            .flex_none()
             .flex()
             .flex_col()
             .overflow_hidden()

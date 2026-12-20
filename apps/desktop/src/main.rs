@@ -593,6 +593,13 @@ impl TraceMode {
     }
 }
 
+/// Only an explicit import can turn a matching read reply into a new tab.
+struct PendingGenomeImport {
+    request_id: u128,
+    cell_id: u64,
+    genome: GenomeRefV1,
+}
+
 /// Read-only Genome Viewer state (GetGenome + DisassembleGenome).
 #[derive(Debug, Clone, Default)]
 struct GenomeViewerState {
@@ -1028,8 +1035,8 @@ struct DesktopRuntime {
     lab_guard: Option<LabGuardRequest>,
     /// Whether the New-from-template picker is expanded in Genome Lab.
     lab_template_picker_open: bool,
-    /// Selected cell id whose read-only GetGenome import is pending.
-    lab_pending_cell_import: Option<u64>,
+    /// Explicit import, separate from background selection/trace reads.
+    lab_pending_cell_import: Option<PendingGenomeImport>,
     /// Tab to close after a successful Save As invoked from the dirty guard.
     lab_pending_close_after_save: Option<DocumentTabId>,
     /// Editor viewport, live diagnostics, Problems, Find/Replace, outline and

@@ -113,7 +113,7 @@ pub fn candidate_aria_label(
     }
 }
 
-/// Format a Q16.16 raw value as a deterministic decimal with 4 fractional
+/// Format a value with 16 fractional bits as a deterministic decimal with 4 fractional
 /// digits (truncated, integer arithmetic only).
 pub fn format_q16(raw: u64) -> String {
     let whole = raw >> 16;
@@ -141,6 +141,16 @@ fn unavailable_display(language: LeaderboardLanguage) -> String {
     format!("◇ {}", text(language, LeaderboardTextKey::Unavailable))
 }
 
+/// Only Q48.16 flows can reach the u64 saturation limit.
+fn fixed_metric_text(raw: u64) -> String {
+    let value = format_q16(raw);
+    if raw == u64::MAX {
+        format!("≥{value}")
+    } else {
+        value
+    }
+}
+
 /// Value of one sortable main-table column (`ScorecardV1::key` policy).
 pub fn column_value(score: &ScorecardV1, column: LeaderboardColumn) -> Option<u64> {
     score.key(column.metric())
@@ -148,7 +158,7 @@ pub fn column_value(score: &ScorecardV1, column: LeaderboardColumn) -> Option<u6
 
 /// Format a Q16.16 metric row value for compact table display.
 fn format_q16_display(value: Option<u64>, language: LeaderboardLanguage) -> String {
-    value.map_or_else(|| unavailable_display(language), format_q16)
+    value.map_or_else(|| unavailable_display(language), fixed_metric_text)
 }
 
 /// Format one main-table column value with localized unavailable fallback.
@@ -249,7 +259,7 @@ fn q16_metric_row(key: &'static str, value: Option<u64>, unit: UnitKind) -> Metr
         key,
         raw: None,
         q16: value,
-        value: value.map(format_q16),
+        value: value.map(fixed_metric_text),
         unit,
     }
 }
@@ -862,7 +872,7 @@ pub fn build_compare_model(
                     None => (None, None, unavailable_display(language)),
                 },
                 (None, _) => match value {
-                    Some(value) => (None, Some(value), format_q16(value)),
+                    Some(value) => (None, Some(value), fixed_metric_text(value)),
                     None => (None, None, unavailable_display(language)),
                 },
             };

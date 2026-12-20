@@ -731,24 +731,6 @@ impl DesktopRuntime {
             cx.notify();
             return;
         };
-        // Prefer an already-fetched canonical genome for the selection.
-        if let (Some(genome_ref), Some(bytes)) = (
-            self.genome_view.genome.clone(),
-            self.genome_view.raw_bytes.clone(),
-        ) {
-            let _ = self.lab_import_genome_bytes_new_tab(
-                Some(genome_ref),
-                &bytes,
-                format!("cell-{cell_id}.asm"),
-                DocumentOrigin::SelectedCell {
-                    cell_id: Some(cell_id),
-                },
-                "lab.doc.imported_cell",
-                format!("cell #{cell_id}"),
-            );
-            cx.notify();
-            return;
-        }
         let genome_ref = self
             .cell_details
             .as_ref()
@@ -760,41 +742,50 @@ impl DesktopRuntime {
             cx.notify();
             return;
         };
-        let had_request = self.genome_view.pending_genome_request.is_some();
-        if !had_request {
-            self.request_genome_view(&genome_ref);
-        }
-        if self.genome_view.pending_genome_request.is_some() {
-            self.lab_pending_cell_import = Some(cell_id);
-            self.lab_notice = Some(LabNotice::message("lab.doc.cell_loading"));
-        } else {
-            self.lab_pending_cell_import = None;
-            let detail = self
-                .genome_view
-                .last_error
-                .clone()
-                .unwrap_or_else(|| tr(self.ui.language, "lab.doc.err.cell_loading_failed"));
-            self.lab_notice = Some(LabNotice::with_detail(
-                "lab.doc.err.cell_loading_failed",
-                sanitized_text(&detail),
-            ));
-        }
+        self.genome_lab_request_cell_import(cell_id, genome_ref, cx);
         cx.notify();
     }
 
-    /// Consumes a pending selected-cell import when a read-only `GetGenome`
-    /// reply arrives. Returns `true` when the result was imported into a new
-    /// tab (the caller skips the legacy active-tab load).
-    pub(crate) fn genome_lab_finish_pending_cell_import(
+    /// A leaderboard sample can be dead or have a different genome from
+    /// the current selection. Never borrow unrelated viewer bytes.
+    pub(crate) fn genome_lab_request_cell_import(
         &mut self,
-        result: &GenomeResultV1,
-    ) -> bool {
-        let Some(cell_id) = self.lab_pending_cell_import.take() else {
-            return false;
-        };
-        let _ = self.lab_import_genome_bytes_new_tab(
-            Some(result.genome.clone()),
-            &result.genome_bytes,
+        cell_id: u64,
+        genome: GenomeRefV1,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document_actions_blocked() {
+            return;
+        }
+        self.sync_lab_editor(cx);
+        self.lab_pending_cell_import = None;
+        let matches_view = self.genome_view.genome.as_ref() == Some(&genome);
+        if matches_view && let Some(bytes) = self.genome_view.raw_bytes.clone() {
+            self.genome_lab_import_cell_bytes(cell_id, genome, &bytes);
+            return;
+        }
+        let preview_request = self
+            .genome_view
+            .pending_genome_request
+            .filter(|_| matches_view);
+        match preview_request.map_or_else(|| self.bridge.get_genome(genome.clone()), Ok) {
+            Ok(request_id) => {
+                self.lab_pending_cell_import = Some(PendingGenomeImport {
+                    request_id,
+                    cell_id,
+                    genome,
+                });
+                self.lab_notice = Some(LabNotice::message("lab.doc.cell_loading"));
+                self.poll_requested = true;
+            }
+            Err(error) => self.genome_lab_import_error(&error.detail),
+        }
+    }
+
+    fn genome_lab_import_cell_bytes(&mut self, cell_id: u64, genome: GenomeRefV1, bytes: &[u8]) {
+        self.lab_import_genome_bytes_new_tab(
+            Some(genome),
+            bytes,
             format!("cell-{cell_id}.asm"),
             DocumentOrigin::SelectedCell {
                 cell_id: Some(cell_id),
@@ -802,15 +793,36 @@ impl DesktopRuntime {
             "lab.doc.imported_cell",
             format!("cell #{cell_id}"),
         );
-        true
     }
 
-    pub(crate) fn genome_lab_fail_pending_cell_import(&mut self, detail: String) {
-        if self.lab_pending_cell_import.take().is_some() {
-            self.lab_notice = Some(LabNotice::with_detail(
-                "lab.doc.err.cell_loading_failed",
-                sanitized_text(&detail),
-            ));
+    fn genome_lab_import_error(&mut self, detail: &str) {
+        self.lab_notice = Some(LabNotice::with_detail(
+            "lab.doc.err.cell_loading_failed",
+            sanitized_text(detail),
+        ));
+    }
+
+    pub(crate) fn genome_lab_finish_pending_cell_import(&mut self, reply: &QueryReply) {
+        let Some(pending) = self
+            .lab_pending_cell_import
+            .take_if(|pending| pending.request_id == reply.request_id)
+        else {
+            return;
+        };
+        if self.document_actions_blocked() {
+            return;
+        }
+        match &reply.result {
+            Ok(SimReplyResultV1::Genome(result)) if result.genome == pending.genome => {
+                self.genome_lab_import_cell_bytes(
+                    pending.cell_id,
+                    pending.genome,
+                    &result.genome_bytes,
+                );
+            }
+            Err(error) => self.genome_lab_import_error(&error.detail),
+            _ => self
+                .genome_lab_import_error(&tr(self.ui.language, "genome.debugger.unexpected_reply")),
         }
     }
 

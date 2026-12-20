@@ -667,6 +667,39 @@ fn live_refresh_is_throttled_by_time_and_tick_delta() {
 }
 
 #[test]
+fn frozen_ranking_drops_rows_comparisons_and_actions_across_branch_or_epoch() {
+    let mut branch = snapshot(0);
+    branch.branch_id = vitagene_protocol::BranchId::from_bytes([0x75; 16]);
+    for target in [snapshot_in_epoch(8, 0), branch] {
+        let mut model = LeaderboardModel::new();
+        let old = snapshot(100);
+        model.update_live_snapshot(old.clone(), 0);
+        let request = model.take_request().unwrap();
+        model.accept_page(request.request_id, sample_page(&old));
+        assert!(model.set_frozen(true));
+        assert!(model.open_detail_for_visible(0));
+        assert!(model.trigger_detail_action(LeaderboardDetailAction::ToggleCompare));
+        assert!(model.trigger_detail_action(LeaderboardDetailAction::OpenGenomeLab));
+        model.update_live_snapshot(target.clone(), 1);
+        assert_eq!(model.snapshot_mode(), LeaderboardSnapshotMode::Live);
+        assert!(model.data_snapshot().is_none());
+        assert!(model.rows().is_empty());
+        assert!(model.selected_key().is_none());
+        assert!(!model.detail_open());
+        assert!(model.compare_keys().is_empty());
+        assert!(model.take_actions().is_empty());
+        let fresh = model.take_request().unwrap();
+        assert!(fresh.request_id > request.request_id);
+        assert_eq!(fresh.snapshot, target);
+        assert_eq!(
+            model.accept_page(request.request_id, sample_page(&old)),
+            LeaderboardResponseOutcome::Stale
+        );
+        assert_eq!(model.in_flight_request_id(), Some(fresh.request_id));
+    }
+}
+
+#[test]
 fn frozen_mode_ignores_live_updates_and_live_mode_resumes() {
     let mut model = LeaderboardModel::new();
     model.set_throttle(LeaderboardThrottle::disabled());
@@ -847,6 +880,7 @@ fn detail_has_full_career_metrics_breakdown_and_typed_actions() {
     assert_eq!(
         model.take_actions(),
         vec![LeaderboardAction::OpenGenomeLab {
+            snapshot: snap.clone(),
             genome: genome(1),
             cell_id: 10,
             lineage_id: 7,
@@ -856,6 +890,7 @@ fn detail_has_full_career_metrics_breakdown_and_typed_actions() {
     assert_eq!(
         model.take_actions(),
         vec![LeaderboardAction::ShowOnTimeline {
+            snapshot: snap.clone(),
             cell_id: 10,
             lineage_id: 7,
             genome: genome(1),
@@ -865,6 +900,7 @@ fn detail_has_full_career_metrics_breakdown_and_typed_actions() {
     assert_eq!(
         model.take_actions(),
         vec![LeaderboardAction::ShowInLineage {
+            snapshot: snap.clone(),
             cell_id: 10,
             lineage_id: 7,
             genome: genome(1),
@@ -885,6 +921,7 @@ fn detail_has_full_career_metrics_breakdown_and_typed_actions() {
     assert_eq!(
         model.take_actions(),
         vec![LeaderboardAction::FollowCell {
+            snapshot: snap,
             cell_id: 12,
             lineage_id: 7,
         }]
@@ -1157,6 +1194,7 @@ fn keyboard_navigation_drives_tabs_search_filters_headers_table_and_detail() {
     assert_eq!(
         model.take_actions(),
         vec![LeaderboardAction::ShowOnTimeline {
+            snapshot: snap,
             cell_id: 10,
             lineage_id: 7,
             genome: genome(1),

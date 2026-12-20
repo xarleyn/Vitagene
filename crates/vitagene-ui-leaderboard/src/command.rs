@@ -4,7 +4,7 @@
 //! complete contract a desktop shell needs to open the overlay from the
 //! command palette/hotkey and to route candidate actions.
 
-use vitagene_protocol::sim::GenomeRefV1;
+use vitagene_protocol::sim::{GenomeRefV1, SnapshotRefV1};
 
 use crate::localization::{LeaderboardLanguage, LeaderboardTextKey, text};
 
@@ -110,6 +110,8 @@ pub fn matches_shortcut(key: &str, control: bool, shift: bool, alt: bool, platfo
 pub enum LeaderboardAction {
     /// Open the selected candidate's genome in Genome Lab.
     OpenGenomeLab {
+        /// Snapshot that supplied the representative.
+        snapshot: SnapshotRefV1,
         /// Content-addressed genome reference.
         genome: GenomeRefV1,
         /// Representative cell id (useful for selection context).
@@ -119,6 +121,8 @@ pub enum LeaderboardAction {
     },
     /// Navigate the host timeline to the selected candidate's cell/lineage.
     ShowOnTimeline {
+        /// Snapshot that supplied the representative.
+        snapshot: SnapshotRefV1,
         /// Representative cell id.
         cell_id: u64,
         /// Representative lineage id.
@@ -128,6 +132,8 @@ pub enum LeaderboardAction {
     },
     /// Navigate the host lineage explorer to the selected candidate.
     ShowInLineage {
+        /// Snapshot that supplied the representative.
+        snapshot: SnapshotRefV1,
         /// Representative cell id.
         cell_id: u64,
         /// Representative lineage id.
@@ -137,6 +143,8 @@ pub enum LeaderboardAction {
     },
     /// Ask the host to follow a living representative cell.
     FollowCell {
+        /// Snapshot that supplied the representative.
+        snapshot: SnapshotRefV1,
         /// Refers to the representative cell; only emitted when censored/alive.
         cell_id: u64,
         /// Representative lineage id.
@@ -144,4 +152,17 @@ pub enum LeaderboardAction {
     },
     /// Close the leaderboard overlay (Escape / close button).
     Close,
+}
+
+impl LeaderboardAction {
+    /// Origin of a navigation request. Closing the panel is context-free.
+    pub fn snapshot(&self) -> Option<&SnapshotRefV1> {
+        match self {
+            Self::OpenGenomeLab { snapshot, .. }
+            | Self::ShowOnTimeline { snapshot, .. }
+            | Self::ShowInLineage { snapshot, .. }
+            | Self::FollowCell { snapshot, .. } => Some(snapshot),
+            Self::Close => None,
+        }
+    }
 }

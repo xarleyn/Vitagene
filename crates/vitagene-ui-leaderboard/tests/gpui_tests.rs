@@ -492,6 +492,7 @@ fn gpui_keyboard_focus_navigation_detail_actions_and_escape() {
         assert_eq!(
             actions,
             vec![LeaderboardAction::OpenGenomeLab {
+                snapshot: snapshot(100),
                 genome: genome(1),
                 cell_id: 10,
                 lineage_id: 7,
@@ -761,13 +762,18 @@ fn gpui_header_is_compact_single_row_with_inline_tabs_and_status_tooltip() {
                     "leaderboard-title",
                     "leaderboard-tabs",
                     "leaderboard-status",
+                    "leaderboard-refresh",
+                    "leaderboard-close",
                 ] {
                     let bounds = cx
                         .debug_bounds(selector)
                         .unwrap_or_else(|| panic!("{selector} bounds at {width}x{height}"));
                     assert!(
                         bounds.origin.y >= header.origin.y
-                            && bounds.origin.y + bounds.size.height <= header_bottom,
+                            && bounds.origin.y + bounds.size.height <= header_bottom
+                            && bounds.origin.x >= header.origin.x
+                            && bounds.origin.x + bounds.size.width
+                                <= header.origin.x + header.size.width,
                         "{language:?} {width}x{height}: {selector} {bounds:?} outside header {header:?}"
                     );
                 }
@@ -1318,6 +1324,10 @@ fn gpui_top_three_strip_table_rank4_pagination_and_detail_without_duplication() 
                 LeaderboardResponseOutcome::Applied { rows_added: 8 }
             ));
         });
+        // The list now fills its pane. Deliberately constrain the viewport
+        // so all 13 rows cannot fit, even on a large test display.
+        cx.simulate_resize(size(px(883.0), px(480.0)));
+        cx.update(|window, app| window.bounds_changed(app));
         let tree = draw_tree(&view, cx);
         let rows = nodes_with_role(&tree, "Row");
         assert!(
@@ -1644,6 +1654,89 @@ fn gpui_table_seven_columns_fit_883px_without_header_overflow() {
                     cx.debug_bounds(hidden_selector).is_none(),
                     "{language:?}: hidden metric header must not render: {hidden_selector}"
                 );
+            }
+        }
+    });
+}
+
+#[test]
+fn gpui_detail_and_compare_keep_table_actions_and_header_reachable() {
+    let model = model_with_page(LeaderboardLanguage::En, |snapshot| {
+        let mut page = podium_table_page(snapshot);
+        page.rows[0].metrics.energy_rate_q16 = Some(1_228_800 << 16);
+        page.rows[0].metrics.matter_rate_q16 = Some(u64::MAX);
+        page
+    });
+    with_panel(model, |view, cx| {
+        cx.update(|_, app| {
+            view.update(app, |panel, cx| {
+                assert!(panel.open_detail_for_visible(0, cx));
+                assert_eq!(
+                    panel.toggle_compare_for_visible(0, cx),
+                    Some(CompareToggle::Added)
+                );
+            });
+        });
+        for language in LeaderboardLanguage::ALL {
+            cx.update(|_, app| view.update(app, |p, cx| p.set_language(language, cx)));
+            for (width, height) in [
+                (845.0, 562.0),
+                (883.0, 600.0),
+                (1402.0, 862.0),
+                (1680.0, 1000.0),
+            ] {
+                cx.simulate_resize(size(px(width), px(height)));
+                cx.update(|window, app| {
+                    window.set_rem_size(px(20.0));
+                    window.bounds_changed(app);
+                });
+                let tree = draw_tree(&view, cx);
+                let mut bounds = |name| {
+                    cx.debug_bounds(name)
+                        .unwrap_or_else(|| panic!("{name} missing at {width}"))
+                };
+                let table = bounds("leaderboard-table");
+                let side = bounds("leaderboard-right-column");
+                let right = table.origin.x + table.size.width;
+                let bottom = table.origin.y + table.size.height;
+                assert!(
+                    right <= side.origin.x || bottom <= side.origin.y,
+                    "{table:?} overlaps {side:?}"
+                );
+                let checkbox = bounds("leaderboard-compare-toggle-3");
+                assert!(
+                    checkbox.origin.x + checkbox.size.width <= right
+                        && checkbox.origin.y + checkbox.size.height <= bottom,
+                    "{language:?}: compare {checkbox:?} outside table {table:?}"
+                );
+                let close = bounds("leaderboard-close");
+                assert!(close.origin.x + close.size.width <= px(width));
+                for id in ["leaderboard-detail-close", "leaderboard-compare"] {
+                    let item = bounds(id);
+                    assert!(
+                        item.origin.x >= side.origin.x
+                            && item.origin.x + item.size.width <= side.origin.x + side.size.width
+                            && item.origin.y >= side.origin.y
+                            && item.origin.y < side.origin.y + side.size.height,
+                        "{language:?}: {id} {item:?} outside {side:?}"
+                    );
+                }
+                if width >= 1440.0 {
+                    assert!(
+                        right <= side.origin.x
+                            && table.size.height > px(LEADERBOARD_TABLE_HEIGHT_PX)
+                    );
+                }
+                for value in [
+                    "1228800.0000",
+                    "≥281474976710655.9999",
+                    "18446744073709551615",
+                ] {
+                    assert!(
+                        nodes(&tree).values().any(|node| node_label(node) == value),
+                        "missing {value}"
+                    );
+                }
             }
         }
     });

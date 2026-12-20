@@ -25,7 +25,12 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn try_load_selected_genome_into_lab(&mut self) {
-        if self.genome_lab.base().is_some() || self.genome_lab.draft().is_some() {
+        let tab = self.genome_lab.active_tab();
+        if tab.path.is_some()
+            || tab.is_dirty()
+            || self.genome_lab.base().is_some()
+            || self.genome_lab.draft().is_some()
+        {
             return;
         }
         if let (Some(genome), Some(bytes)) = (
