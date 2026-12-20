@@ -61,13 +61,14 @@ impl CellInstance {
     }
 }
 
-/// One visible bond, already projected to screen space.
+/// One visible bond segment, already projected to screen space. Segments
+/// split at a periodic seam retain the original bond and endpoint IDs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BondInstance {
     pub bond_id: u64,
     pub a_id: u64,
     pub b_id: u64,
-    /// Screen-space endpoints of the two cells.
+    /// Screen-space segment endpoints, possibly on a world edge.
     pub a: Vec2,
     pub b: Vec2,
     /// Opaque signal selector from [`RenderBond::signal`].
@@ -123,7 +124,8 @@ pub struct ViewFrame {
     pub view_rect: WorldRect,
     /// Visible cells, sorted by ascending `id`.
     pub cells: Vec<CellInstance>,
-    /// Visible bonds, sorted by ascending `bond_id`.
+    /// Visible bond segments sorted by `bond_id`, then in traversal order
+    /// from A to B. A bond crossing a periodic seam can have multiple segments.
     pub bonds: Vec<BondInstance>,
     /// Visible field layers, sorted by `(id, layer_index)`.
     pub field_layers: Vec<FieldLayerView>,

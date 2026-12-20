@@ -2,12 +2,14 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::camera::Camera;
+use crate::fx::FxWorldSize;
 use crate::math::{ScreenRect, Vec2, ViewSize, fixed_to_f32, lerp_f32};
 use crate::phenotype_visual::CellPhenotypeInstance;
 use crate::picking::PickingIndex;
 use crate::snapshot::{RenderBond, RenderCell, RenderFieldLayer, WorldSnapshotLike};
 
 use super::lod::*;
+use super::topology;
 use super::view::*;
 
 /// Builds a view frame for a single snapshot (no interpolation).
@@ -20,7 +22,7 @@ pub fn build_view_frame(
     viewport: ViewSize,
     config: &LodConfig,
 ) -> ViewFrame {
-    build_internal(None, snapshot, 1.0, camera, viewport, config, None)
+    build_internal(None, snapshot, 1.0, camera, viewport, config, None, None)
 }
 
 /// Builds a view frame for a single snapshot while keeping per-cell target LOD
@@ -40,6 +42,7 @@ pub fn build_view_frame_with_lod_state(
         viewport,
         config,
         Some(lod_state),
+        None,
     )
 }
 
@@ -57,15 +60,33 @@ pub fn build_view_frame_interpolated(
     viewport: ViewSize,
     config: &LodConfig,
 ) -> ViewFrame {
-    let alpha = clamp_alpha(alpha);
+    build_view_frame_interpolated_with_topology(
+        previous, current, alpha, camera, viewport, config, None,
+    )
+}
+
+/// Builds an interpolated frame using the shortest displacement on a torus.
+/// Supply the current world's physical dimensions in world units. Missing or
+/// invalid dimensions preserve the planar behavior of [`build_view_frame_interpolated`].
+/// A bond crossing a seam emits separate segments with the same stable IDs.
+pub fn build_view_frame_interpolated_with_topology(
+    previous: &dyn WorldSnapshotLike,
+    current: &dyn WorldSnapshotLike,
+    alpha: f32,
+    camera: &Camera,
+    viewport: ViewSize,
+    config: &LodConfig,
+    torus: Option<FxWorldSize>,
+) -> ViewFrame {
     build_internal(
         Some(previous),
         current,
-        alpha,
+        clamp_alpha(alpha),
         camera,
         viewport,
         config,
         None,
+        torus.filter(|size| size.is_valid()),
     )
 }
 
@@ -88,6 +109,7 @@ pub fn build_view_frame_interpolated_with_lod_state(
         viewport,
         config,
         Some(lod_state),
+        None,
     )
 }
 
@@ -130,7 +152,13 @@ impl<'a> PreviousCells<'a> {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[derive(Clone, Copy)]
+struct BondEndpoint {
+    world: Vec2,
+    tier: LodTier,
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn build_internal(
     previous: Option<&dyn WorldSnapshotLike>,
     current: &dyn WorldSnapshotLike,
@@ -139,6 +167,7 @@ fn build_internal(
     viewport: ViewSize,
     config: &LodConfig,
     mut lod_state: Option<&mut LodState>,
+    torus: Option<FxWorldSize>,
 ) -> ViewFrame {
     if !viewport.is_valid() {
         return ViewFrame::empty(
@@ -155,17 +184,33 @@ fn build_internal(
 
     let viewport_rect = ScreenRect::from_viewport(viewport);
     let mut cells: Vec<CellInstance> = Vec::with_capacity(current.cells().len());
+    // A seam can be visible even when the far endpoint was culled. Keep
+    // lightweight positions only for endpoints referenced by this snapshot.
+    let mut endpoints = HashMap::with_capacity(
+        current
+            .bonds()
+            .len()
+            .saturating_mul(2)
+            .min(current.cells().len()),
+    );
+    for bond in current.bonds() {
+        endpoints.insert(bond.a, None);
+        endpoints.insert(bond.b, None);
+    }
 
     for cell in current.cells() {
         let prev_cell = prev_by_id.as_mut().and_then(|cells| cells.lookup(cell.id));
-        let cur_pos = cell.world_position();
+        let world = topology::position(
+            prev_cell.map(RenderCell::world_position),
+            cell.world_position(),
+            alpha,
+            torus,
+        );
         let cur_radius = cell.world_radius();
         let cur_energy = cell.energy_norm();
 
-        let (world_x, world_y, radius_world, energy, alpha_cell) = match prev_cell {
+        let (radius_world, energy, alpha_cell) = match prev_cell {
             Some(prev) => (
-                lerp_f32(prev.world_position().x, cur_pos.x, alpha),
-                lerp_f32(prev.world_position().y, cur_pos.y, alpha),
                 lerp_f32(prev.world_radius(), cur_radius, alpha),
                 lerp_f32(prev.energy_norm(), cur_energy, alpha),
                 1.0,
@@ -178,7 +223,7 @@ fn build_internal(
                 } else {
                     1.0
                 };
-                (cur_pos.x, cur_pos.y, cur_radius, cur_energy, cell_alpha)
+                (cur_radius, cur_energy, cell_alpha)
             }
         };
 
@@ -188,14 +233,14 @@ fn build_internal(
             }
             continue;
         }
-        if !world_x.is_finite() || !world_y.is_finite() || !radius_world.is_finite() {
+        if !world.is_finite() || !radius_world.is_finite() {
             if let Some(state) = lod_state.as_mut() {
                 state.remove(cell.id);
             }
             continue;
         }
 
-        let screen = camera.world_to_screen(Vec2::new(world_x, world_y), viewport);
+        let screen = camera.world_to_screen(world, viewport);
         let raw_radius = radius_world * camera.zoom();
         let energy = energy.clamp(0.0, 1.0);
         let tier = if raw_radius >= config.near_radius_px {
@@ -225,11 +270,17 @@ fn build_internal(
         // Viewport culling: circle/glow AABB against the viewport plus margin.
         let reach =
             raw_radius.max(glow_radius).max(config.far_point_radius_px) + config.cull_margin_px;
-        if screen.x + reach < 0.0
+        let culled = screen.x + reach < 0.0
             || screen.x - reach > viewport.width
             || screen.y + reach < 0.0
-            || screen.y - reach > viewport.height
+            || screen.y - reach > viewport.height;
+        if (!culled || torus.is_some())
+            && !endpoints.is_empty()
+            && let Some(slot) = endpoints.get_mut(&cell.id)
         {
+            *slot = Some(BondEndpoint { world, tier });
+        }
+        if culled {
             continue;
         }
 
@@ -246,8 +297,8 @@ fn build_internal(
             id: cell.id,
             kind: cell.kind,
             palette: (cell.kind % u16::from(PALETTE_SLOTS)) as u8,
-            world_x,
-            world_y,
+            world_x: world.x,
+            world_y: world.y,
             screen_x: screen.x,
             screen_y: screen.y,
             screen_radius,
@@ -285,7 +336,7 @@ fn build_internal(
             .as_ref()
             .map(|phenotype| phenotype.palette_version)
     });
-    let bonds = build_bonds(current.bonds(), &cells, viewport_rect, config);
+    let bonds = build_bonds(current.bonds(), &endpoints, camera, viewport, config, torus);
     let field_layers = build_field_layers(current.field_layers(), camera, viewport, viewport_rect);
     let picking = PickingIndex::build(&cells, viewport, config.pick_grid_px, config.pick_slop_px);
 
@@ -308,18 +359,12 @@ fn build_internal(
 
 fn build_bonds(
     raw_bonds: &[RenderBond],
-    cells: &[CellInstance],
-    viewport: ScreenRect,
+    endpoints: &HashMap<u64, Option<BondEndpoint>>,
+    camera: &Camera,
+    viewport: ViewSize,
     config: &LodConfig,
+    torus: Option<FxWorldSize>,
 ) -> Vec<BondInstance> {
-    if raw_bonds.is_empty() || cells.is_empty() {
-        return Vec::new();
-    }
-    let mut index_by_id: HashMap<u64, usize> = HashMap::with_capacity(cells.len());
-    for (index, cell) in cells.iter().enumerate() {
-        index_by_id.insert(cell.id, index);
-    }
-
     let mut bonds = Vec::new();
     for bond in raw_bonds {
         if bond.a == bond.b {
@@ -329,12 +374,10 @@ fn build_bonds(
         if strength < config.bond_alpha_floor || strength <= 0.0 {
             continue;
         }
-        let (Some(&a_index), Some(&b_index)) = (index_by_id.get(&bond.a), index_by_id.get(&bond.b))
+        let (Some(Some(a)), Some(Some(b))) = (endpoints.get(&bond.a), endpoints.get(&bond.b))
         else {
             continue;
         };
-        let a = &cells[a_index];
-        let b = &cells[b_index];
 
         let tier = match a.tier.cmp(&b.tier) {
             Ordering::Less => b.tier,
@@ -345,36 +388,39 @@ fn build_bonds(
             continue;
         }
 
-        // Conservative screen-space AABB cull for the segment.
-        let seg_min_x = a.screen_x.min(b.screen_x);
-        let seg_max_x = a.screen_x.max(b.screen_x);
-        let seg_min_y = a.screen_y.min(b.screen_y);
-        let seg_max_y = a.screen_y.max(b.screen_y);
-        if seg_max_x < viewport.min_x
-            || seg_min_x > viewport.max_x
-            || seg_max_y < viewport.min_y
-            || seg_min_y > viewport.max_y
-        {
-            continue;
-        }
-
         let width_px = if tier == LodTier::Near {
             config.bond_width_near_px
         } else {
             config.bond_width_mid_px
         };
-        bonds.push(BondInstance {
-            bond_id: bond.id,
-            a_id: bond.a,
-            b_id: bond.b,
-            a: Vec2::new(a.screen_x, a.screen_y),
-            b: Vec2::new(b.screen_x, b.screen_y),
-            signal: bond.signal,
-            strength,
-            alpha: strength,
-            width_px,
-            tier,
-        });
+        let mut emit = |a, b| {
+            let a = camera.world_to_screen(a, viewport);
+            let b = camera.world_to_screen(b, viewport);
+            if a.x.max(b.x) < 0.0
+                || a.x.min(b.x) > viewport.width
+                || a.y.max(b.y) < 0.0
+                || a.y.min(b.y) > viewport.height
+            {
+                return;
+            }
+            bonds.push(BondInstance {
+                bond_id: bond.id,
+                a_id: bond.a,
+                b_id: bond.b,
+                a,
+                b,
+                signal: bond.signal,
+                strength,
+                alpha: strength,
+                width_px,
+                tier,
+            });
+        };
+        if let Some(size) = torus {
+            topology::bond_segments(a.world, b.world, size, emit);
+        } else {
+            emit(a.world, b.world);
+        }
     }
     if !bonds
         .windows(2)

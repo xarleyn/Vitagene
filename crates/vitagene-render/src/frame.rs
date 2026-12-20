@@ -9,11 +9,12 @@
 
 mod build;
 mod lod;
+mod topology;
 mod view;
 
 pub use build::{
     build_view_frame, build_view_frame_interpolated, build_view_frame_interpolated_with_lod_state,
-    build_view_frame_with_lod_state, raw_to_world,
+    build_view_frame_interpolated_with_topology, build_view_frame_with_lod_state, raw_to_world,
 };
 pub use lod::{
     LOD_HYSTERESIS_RATIO, LodConfig, LodCounts, LodLevel, LodState, LodTier, PALETTE_SLOTS,

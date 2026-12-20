@@ -54,7 +54,7 @@ use vitagene_render::{
     Camera, CellColorMode, CellInstance, CellPhenotypeInstance, FieldLegend, GLOW_PALETTE,
     LodConfig, LodTier, MAX_FIELD_OVERLAY_LAYERS, PALETTE_SLOTS, PhenotypeShapeDetail,
     RenderFieldLayer, Rgb8, Vec2, ViewFrame, ViewSize, WorldRect, WorldSnapshot,
-    build_view_frame_interpolated,
+    build_view_frame_interpolated_with_topology,
 };
 
 use crate::demo_world::INITIAL_VIEW_BOUNDS;
@@ -473,14 +473,18 @@ impl Element for WorldViewport {
             }
         }
 
-        let camera = self.shared.borrow().camera;
-        let frame = Rc::new(build_view_frame_interpolated(
+        let (camera, torus) = {
+            let shared = self.shared.borrow();
+            (shared.camera, shared.vfx.world_size())
+        };
+        let frame = Rc::new(build_view_frame_interpolated_with_topology(
             self.previous.as_ref(),
             self.current.as_ref(),
             self.alpha,
             &camera,
             view_size,
             &self.lod_config,
+            torus,
         ));
         self.shared.borrow_mut().update_field_images(
             frame
