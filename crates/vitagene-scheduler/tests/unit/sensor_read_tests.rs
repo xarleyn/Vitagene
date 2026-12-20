@@ -20,6 +20,107 @@ fn program(opcode: Opcode, slot: u8) -> Genome {
 }
 
 #[test]
+fn kin_profiles_match_direct_derivation_for_every_mask_of_a_shared_genome() {
+    let genome = assemble(
+        "GENE A\n HALT\nEND\nGENE B\n HALT\nEND\nGENE C\n HALT\nEND\n\
+         GENE D\n HALT\nEND\nGENE E\n HALT\nEND\nGENE F\n HALT\nEND\n",
+    )
+    .unwrap();
+    let masks = 1u32 << genome.genes.len();
+    let cfg = SimConfig {
+        initial_cells: masks + 3,
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::new(cfg, &genome).unwrap();
+    for (bits, state) in sim.vm_states.values_mut().take(masks as usize).enumerate() {
+        state.epigenome.active = (0..genome.genes.len())
+            .map(|i| bits & (1 << i) != 0)
+            .collect();
+    }
+    let long = CellId(u64::from(masks) + 1);
+    let short = CellId(long.raw() + 1);
+    let missing = CellId(short.raw() + 1);
+    let mut extra = vec![false; genome.genes.len()];
+    extra.push(true);
+    sim.vm_states.get_mut(&long).unwrap().epigenome.active = extra;
+    sim.vm_states.get_mut(&short).unwrap().epigenome.active = vec![false];
+    sim.vm_states.remove(&missing);
+
+    let profiles = sim.kin_profile_table();
+    assert_eq!(profiles.len(), sim.cells.len());
+    for (id, cached) in &profiles {
+        assert_eq!(cached.as_ref(), &sim.kin_profile(*id).unwrap(), "{id}");
+    }
+    assert!(std::sync::Arc::ptr_eq(
+        &profiles[&long],
+        &profiles[&CellId(1)]
+    ));
+    assert_eq!(profiles[&short].surface.len(), genome.genes.len() - 1);
+    assert_eq!(profiles[&missing].surface.len(), genome.genes.len());
+    assert_eq!(
+        batch_relatedness(&profiles, long)(CellId(1)),
+        Some(Fx::ONE_RAW)
+    );
+    assert_eq!(batch_relatedness(&profiles, long)(CellId(0)), None);
+}
+
+#[test]
+fn kin_scan_precedes_silencing_but_nonkin_selector_observes_it_across_a_seam() {
+    const FAMILY: &str = "NONCODING 4B494E31010001A102A103A104A105A106A107A108A1";
+    let programs = [
+        // Runs first. Its marker is visible to the scanner until the next VM phase.
+        assemble("GENE Echo\n SILENCE Echo\nEND\n").unwrap(),
+        assemble(&format!("{FAMILY}\nGENE Relative\n HALT\nEND\n")).unwrap(),
+        assemble(&format!(
+            "{FAMILY}\nGENE Echo\n SCAN KIN_COUNT -> R0\n SCAN NONKIN_NEAREST_DIR -> R1\n\
+             LOAD R2, 0.000030517578125\n LOAD R3, #1\n DIGEST R2, R3\n DIGEST R2, R3\nEND\n"
+        ))
+        .unwrap(),
+        // Same active name as the scanner but a completely different KIN1 cassette.
+        assemble("NONCODING 4B494E310100015A025A035A045A055A065A075A085A\nGENE Echo\n HALT\nEND\n")
+            .unwrap(),
+    ];
+    let positions = [
+        Vec2::from_ints(2, 4),
+        Vec2::from_ints(0, 6),
+        Vec2::from_ints(0, 4),
+        Vec2::from_ints(14, 4),
+    ];
+    let mut cfg = SimConfig {
+        initial_cells: positions.len() as u32,
+        ruleset: crate::Ruleset::Ecology,
+        world: vitagene_world::WorldConfig::new(16, 16, Fx::ONE).with_chunk_size(8),
+        ..SimConfig::default()
+    };
+    cfg.physics.contact_stiffness = Fx::ZERO;
+    cfg.physics.contact_damping = Fx::ZERO;
+    let source = CellId(3);
+    for workers in [1, 4] {
+        let mut sim =
+            Simulation::new_with_founders_at(cfg.clone(), &programs, Some(&positions)).unwrap();
+        sim.set_execution_runtime(ExecutionRuntime::new(workers, 1).unwrap())
+            .unwrap();
+        sim.run_ticks(2).unwrap();
+        let vm = sim.vm_state(source).unwrap();
+        assert_eq!(vm.register(0), 2 * Fx::ONE_RAW);
+        assert_eq!(vm.register(1), Fx::HALF.raw()); // west, across the seam
+        assert_eq!(sim.tick_capture().contacts.len(), 2);
+        for contact in &sim.tick_capture().contacts {
+            assert_eq!((contact.source, contact.target), (source, CellId(1)));
+            assert!(contact.digest && contact.energy_received_raw > 0);
+        }
+        assert!(sim.audit().balanced);
+        // All distances tie. The second stranger is west, the first is east.
+        for (selector, expected) in [(0, 1), (1, 2), (2, 1), (3, 2), (4, 1), (Fx::ONE_RAW | 2, 4)] {
+            assert_eq!(
+                sim.resolve_partner_selector(source, selector, false),
+                Some(CellId(expected))
+            );
+        }
+    }
+}
+
+#[test]
 fn all_promoters_and_opcodes_are_considered_even_for_silenced_genes() {
     let energy = derived(&assemble(crate::G0_PHOTOTROPH_ASM).unwrap());
     assert!(energy.channel(Channel::Energy));

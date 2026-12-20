@@ -39,7 +39,7 @@ impl Simulation {
     // A single observer may read a neighbor that does not read anything
     // itself. If any live program can use kin, index all live cells before
     // a lane changes its mask. Do not walk the extinct genome archive.
-    fn vm_kin_profiles(&self) -> BTreeMap<CellId, KinProfile> {
+    fn vm_kin_profiles(&self) -> KinProfileTable {
         if self.config.ruleset.uses_ecology()
             && self.cells.iter().any(|cell| {
                 cell.is_alive()

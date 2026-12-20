@@ -51,15 +51,14 @@ fn owner(cell: &Cell) -> usize {
     usize::from(cell.position.x >= Fx::from_int((SIDE / 2) as i32))
 }
 
-// Reverse the order of real spatial-index candidates before distance evaluation,
-// never the canonical (distance, CellId) conflict ordering.
-pub(super) fn pair_order(sim: &Simulation, id: CellId, mut neighbors: Vec<CellId>) -> Vec<CellId> {
+// Reverse the real spatial-index candidates before canonical (distance, CellId) ordering.
+pub(super) fn pair_order(sim: &Simulation, id: CellId, neighbors: &mut [(i128, CellId)]) {
     if rayon_active() {
         neighbors.reverse();
         let source = owner(sim.cells.get(id).unwrap());
         let crossed = neighbors
             .iter()
-            .filter(|&&other| {
+            .filter(|&&(_, other)| {
                 sim.cells
                     .get(other)
                     .is_some_and(|cell| cell.is_alive() && owner(cell) != source)
@@ -67,7 +66,6 @@ pub(super) fn pair_order(sim: &Simulation, id: CellId, mut neighbors: Vec<CellId
             .count();
         PROBE.with_borrow_mut(|p| p.as_mut().unwrap().crossed += crossed);
     }
-    neighbors
 }
 
 pub(super) fn dispatch<'a>(

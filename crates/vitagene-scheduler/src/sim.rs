@@ -118,6 +118,7 @@ use vitagene_replay::{ExternalInputKind, InputRecord, Phase, ReplayLog};
 use vitagene_signaling::JunctionState;
 use vitagene_world::{FieldChannel, World, WorldError};
 
+use self::surface::KinProfileTable;
 use crate::actions::{
     ActionEnvelope, MetabolicKey, ReservationKey, ReservationLedger, ReservationRequest,
     is_metabolic_intent, metabolic_key, order_action_envelopes,
@@ -213,7 +214,7 @@ struct VmChunkOutput {
 struct SurfaceSenseContext<'a> {
     sensor_radius: Fx,
     kin_relatedness_threshold_q16: i32,
-    profiles: &'a BTreeMap<CellId, KinProfile>,
+    profiles: &'a KinProfileTable,
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
 }
@@ -462,7 +463,7 @@ fn scan_heading_toward(world: &World, from: Vec2, to: Vec2) -> i32 {
 }
 
 fn batch_relatedness(
-    profiles: &BTreeMap<CellId, KinProfile>,
+    profiles: &KinProfileTable,
     id: CellId,
 ) -> impl Fn(CellId) -> Option<i32> + '_ {
     let own = profiles.get(&id);

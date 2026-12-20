@@ -473,41 +473,28 @@ impl Simulation {
     /// Deterministic neighbor list within `partner_search_radius`, sorted by
     /// `(distance_sq, CellId)`. With `only_bonded`, only bonded partners are
     /// included.
-    pub(super) fn selector_candidates_with_distance(
+    fn selector_candidates_with_distance(
         &self,
-        cell_id: CellId,
+        cell: &Cell,
         only_bonded: bool,
+        exclude_bonded: bool,
     ) -> Vec<(i128, CellId)> {
-        let Some(cell) = self.cells.get(cell_id) else {
-            return Vec::new();
-        };
         let radius = self.config.mechanics.partner_search_radius;
-        let radius_sq = i128::from(radius.raw()) * i128::from(radius.raw());
-        let mut candidates: Vec<(i128, CellId)> = Vec::new();
-        let neighbors = self.world.query_radius(cell.position, radius);
+        let mut candidates = Vec::new();
+        // The spatial index already computes exact minimum-image distances.
+        // Requery it for each action: MOVE and deaths can change the ranking.
+        self.world
+            .any_cell_within_radius(cell.position, radius, Some(cell.id), |id, sq| {
+                if self.cell_is_live(id)
+                    && (!only_bonded || self.bonds.has_bond(cell.id, id))
+                    && (!exclude_bonded || !self.bonds.has_bond(cell.id, id))
+                {
+                    candidates.push((sq, id));
+                }
+                false
+            });
         #[cfg(test)]
-        let neighbors = execution_plan_tests::pair_order(self, cell_id, neighbors);
-        for other_id in neighbors {
-            if other_id == cell_id {
-                continue;
-            }
-            let Some(other) = self.cells.get(other_id) else {
-                continue;
-            };
-            if !other.is_alive() {
-                continue;
-            }
-            if only_bonded && !self.bonds.has_bond(cell_id, other_id) {
-                continue;
-            }
-            let delta = self.world.min_image_delta(cell.position, other.position);
-            let dx = i128::from(delta.x.raw());
-            let dy = i128::from(delta.y.raw());
-            let dist_sq = dx * dx + dy * dy;
-            if dist_sq <= radius_sq {
-                candidates.push((dist_sq, other_id));
-            }
-        }
+        execution_plan_tests::pair_order(self, cell.id, &mut candidates);
         candidates.sort_unstable();
         candidates
     }
@@ -555,25 +542,14 @@ impl Simulation {
         exclude_bonded: bool,
     ) -> Option<CellId> {
         let (rank, mode) = Self::partner_selector_flags(selector)?;
-        self.cells.get(cell_id)?;
-        let mut candidates = self.selector_candidates_with_distance(cell_id, only_bonded);
-        if exclude_bonded {
-            candidates.retain(|(_, id)| !self.bonds.has_bond(cell_id, *id));
-        }
+        let source = self.cells.get(cell_id)?;
+        let candidates =
+            self.selector_candidates_with_distance(source, only_bonded, exclude_bonded);
         if mode == 0 {
             return candidates.get(rank).map(|(_, id)| *id);
         }
         let threshold = self.config.mechanics.kin_relatedness_threshold_q16;
-        let source_profile = self.kin_profile(cell_id);
-        let related_q16 = |other_id: CellId| -> i32 {
-            let Some(own) = source_profile.as_ref() else {
-                return 0;
-            };
-            let Some(other) = self.kin_profile(other_id) else {
-                return 0;
-            };
-            own.relatedness_q16(&other)
-        };
+        let mut related_q16 = self.selector_relatedness(source);
         match mode {
             1 | 3 => {
                 let kin = candidates

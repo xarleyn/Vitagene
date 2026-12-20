@@ -17,6 +17,8 @@ use vitagene_world::WorldConfig;
 
 #[path = "scheduler/division.rs"]
 mod division;
+#[path = "scheduler/kin.rs"]
+mod kin;
 #[path = "scheduler/population.rs"]
 mod population;
 #[path = "../examples/baseline_10k/workloads.rs"]
@@ -262,6 +264,7 @@ criterion_group!(
     bench_contact_death,
     bench_isolated_10k,
     division::bench_mass_division,
+    kin::bench_kin,
     population::bench_population
 );
 criterion_main!(scheduler_benches);

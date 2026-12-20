@@ -1,25 +1,91 @@
 use super::*;
+use std::sync::Arc;
+use vitagene_genome::Kin1Cassette;
+
+pub(crate) type KinProfileTable = BTreeMap<CellId, Arc<KinProfile>>;
+
 impl Simulation {
     /// Derived identity/kin profile for every live cell at the current state.
     ///
-    /// Built once per VM phase in O(1) per cell from its genome and effective
-    /// epigenome; shared by sensing and selectors of that phase.
-    pub(crate) fn kin_profile_table(&self) -> BTreeMap<CellId, KinProfile> {
+    /// Freeze the masks before any VM lane runs. Group only live cells so
+    /// temporary storage is independent of the extinct genome archive. The
+    /// per-gene scratch and borrowed mask keys live for just one genome.
+    /// Action selectors must use fresh masks after the VM has finished.
+    pub(crate) fn kin_profile_table(&self) -> KinProfileTable {
+        let mut groups = BTreeMap::<GenomeId, Vec<(CellId, &[bool])>>::new();
+        for cell in self.cells.iter().filter(|cell| cell.is_alive()) {
+            let mask = self
+                .vm_states
+                .get(&cell.id)
+                .map_or(&[][..], |vm| vm.epigenome.mask());
+            groups.entry(cell.genome).or_default().push((cell.id, mask));
+        }
         let mut table = BTreeMap::new();
-        for cell in self.cells.iter() {
-            if !cell.is_alive() {
+        for (id, cells) in groups {
+            let Some(genome) = self.genomes.get(id) else {
                 continue;
+            };
+            let kin1 = Kin1Cassette::decode(genome);
+            let mut names = vec![None; genome.genes.len()];
+            let mut by_mask = BTreeMap::new();
+            for (cell, mask) in cells {
+                let mask = &mask[..mask.len().min(genome.genes.len())];
+                let profile = by_mask.entry(mask).or_insert_with(|| {
+                    let mut markers = Vec::new();
+                    for (index, gene) in genome.genes.iter().enumerate() {
+                        if mask.get(index).copied().unwrap_or(true) {
+                            let name = names[index].get_or_insert_with(|| {
+                                crate::surface::marker_fingerprint(&gene.name)
+                            });
+                            markers.push(*name);
+                        }
+                    }
+                    Arc::new(KinProfile {
+                        kin1,
+                        surface: SurfaceMarkers::from_marker_ids(markers),
+                    })
+                });
+                table.insert(cell, Arc::clone(profile));
             }
-            let Some(genome) = self.genomes.get(cell.genome) else {
-                continue;
-            };
-            let profile = match self.vm_states.get(&cell.id) {
-                Some(vm) => KinProfile::from_genome(genome, &vm.epigenome),
-                None => KinProfile::from_genome(genome, &vitagene_genevm::Epigenome::default()),
-            };
-            table.insert(cell.id, profile);
         }
         table
+    }
+
+    /// Resolve against the live, post-VM genomes for this action only. HGT
+    /// can replace a genome and remap its mask between consecutive actions.
+    /// KIN1/KIN1 pairs require no active marker fingerprints at all.
+    pub(super) fn selector_relatedness(&self, source: &Cell) -> impl FnMut(CellId) -> i32 + '_ {
+        let id = source.id;
+        let own = self
+            .genomes
+            .get(source.genome)
+            .filter(|_| source.is_alive());
+        let cassette = own.and_then(Kin1Cassette::decode);
+        let mut surface = None;
+        move |other| {
+            let Some(own) = own else { return 0 };
+            let Some(target) = self
+                .cells
+                .get(other)
+                .filter(|cell| cell.is_alive())
+                .and_then(|cell| self.genomes.get(cell.genome))
+            else {
+                return 0;
+            };
+            if let Some(a) = cassette
+                && let Some(b) = Kin1Cassette::decode(target)
+            {
+                return a.similarity_q16(&b);
+            }
+            let markers = surface.get_or_insert_with(|| self.active_markers(id, own));
+            markers.similarity_q16(&self.active_markers(other, target))
+        }
+    }
+
+    fn active_markers(&self, id: CellId, genome: &Genome) -> SurfaceMarkers {
+        let default = vitagene_genevm::Epigenome::default();
+        let mask = self.vm_states.get(&id).map_or(&default, |vm| &vm.epigenome);
+        SurfaceMarkers::from_genome(genome, mask)
     }
     /// Surface marker set of one live cell, or `None` if it is absent/dead.
     pub fn surface_markers(&self, id: CellId) -> Option<SurfaceMarkers> {
