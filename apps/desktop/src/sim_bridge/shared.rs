@@ -38,10 +38,14 @@ pub(super) struct BridgeShared {
     pub(super) last_frame_id: Option<u64>,
     pub(super) subscription: Option<FrameSubscriptionV1>,
     pub(super) slot: Option<Arc<SimFrameV1>>,
-    /// True when `accept_frame` overwrote an undelivered frame in the UI
-    /// latest-wins slot (UI coalescing, not a source-level gap).
-    pub(super) slot_coalesced: bool,
-    pub(super) last_delivered: Option<DeliveredMark>,
+    /// Latest source discontinuity crossed by the unread frame. Ordinary
+    /// slot overwrites preserve this until the UI takes the frame.
+    slot_gap: Option<FrameGapEventV1>,
+    /// An explicit report may precede the next available frame.
+    announced_gap: Option<FrameGapEventV1>,
+    /// The initial stream starts at 1. Restore/fork instead establishes
+    /// its own baseline with the first frame of the new subscription.
+    delivery_cursor: Option<u64>,
     pub(super) frames_published: u64,
     pub(super) frames_delivered: u64,
     pub(super) coalesced_frames: u64,
@@ -82,8 +86,9 @@ impl BridgeShared {
             last_frame_id: None,
             subscription: None,
             slot: None,
-            slot_coalesced: false,
-            last_delivered: None,
+            slot_gap: None,
+            announced_gap: None,
+            delivery_cursor: Some(0),
             frames_published: 0,
             frames_delivered: 0,
             coalesced_frames: 0,
@@ -167,8 +172,11 @@ impl BridgeShared {
         self.context = None;
         self.world_config = None;
         self.slot = None;
-        self.slot_coalesced = false;
-        self.last_delivered = None;
+        self.slot_gap = None;
+        self.announced_gap = None;
+        self.delivery_cursor = None;
+        self.notices
+            .retain(|notice| !matches!(notice, BridgeNotice::FrameGap(_)));
         self.last_frame_id = None;
         self.tick = tick;
         self.revision = revision;
@@ -181,6 +189,15 @@ impl BridgeShared {
 
     pub(super) fn record_event(&mut self, event: SimEventV1) {
         const MAX_DEBUG_EVENTS: usize = 256;
+        if let SimEventPayloadV1::FrameGap(gap) = &event.payload
+            && self.context.is_none_or(|active| {
+                active.world_id == event.world_id
+                    && active.branch_id == event.branch_id
+                    && active.world_epoch == event.world_epoch
+            })
+        {
+            self.record_source_gap(*gap);
+        }
         if self.debug_events.len() >= MAX_DEBUG_EVENTS {
             self.debug_events.pop_front();
         }
@@ -617,7 +634,16 @@ impl BridgeShared {
         }
     }
 
+    fn frame_subscription_id(&self) -> SubscriptionId {
+        self.subscription
+            .map(|subscription| subscription.subscription_id)
+            .unwrap_or(SubscriptionId(0))
+    }
+
     pub(super) fn record_source_gap(&mut self, gap: FrameGapEventV1) {
+        if gap.subscription_id != self.frame_subscription_id() {
+            return;
+        }
         if gap.next_available_frame_id <= gap.last_frame_id {
             let err = sim_error(
                 SimErrorCode::InvalidPayload,
@@ -626,6 +652,24 @@ impl BridgeShared {
             );
             self.record_command_error(err);
             return;
+        }
+        // The source can report the same jump before or after its frame.
+        // Never reset effects twice, or attach a late report to a later poll.
+        let next = gap.next_available_frame_id;
+        if self.delivery_cursor.is_some_and(|id| id >= next)
+            || self
+                .slot_gap
+                .is_some_and(|seen| seen.next_available_frame_id >= next)
+            || self
+                .announced_gap
+                .is_some_and(|seen| seen.next_available_frame_id >= next)
+        {
+            return;
+        }
+        if self.last_frame_id.is_some_and(|id| id >= next) {
+            self.slot_gap = Some(gap);
+        } else {
+            self.announced_gap = Some(gap);
         }
         self.frame_gap_count += 1;
         self.reset_vfx_stream();
@@ -729,12 +773,22 @@ impl BridgeShared {
             }
         }
 
-        let context_changed = self.context.is_some_and(|active| {
-            active.world_id != frame.world_id
-                || active.branch_id != frame.branch_id
-                || active.world_epoch != frame.world_epoch
-        });
-        if context_changed {
+        // Compare accepted source IDs before replacing the UI slot. A jump
+        // 6 -> 8 followed by 9 must still snap on delivery of frame 9.
+        if let Some(gap) = self
+            .announced_gap
+            .take_if(|gap| gap.next_available_frame_id <= frame_id)
+        {
+            self.slot_gap = Some(gap);
+        } else if let Some(last_frame_id) = self.last_frame_id.or(self.delivery_cursor)
+            && frame_id > last_frame_id.saturating_add(1)
+        {
+            self.slot_gap = Some(FrameGapEventV1 {
+                subscription_id: self.frame_subscription_id(),
+                last_frame_id,
+                next_available_frame_id: frame_id,
+            });
+            self.frame_gap_count += 1;
             self.reset_vfx_stream();
         }
         self.context = Some(FrameContext::from_frame(&frame));
@@ -752,7 +806,6 @@ impl BridgeShared {
         let frame = Arc::new(frame);
         if self.slot.is_some() {
             self.coalesced_frames += 1;
-            self.slot_coalesced = true;
         }
         self.slot = Some(Arc::clone(&frame));
         self.frames_published += 1;
@@ -760,59 +813,10 @@ impl BridgeShared {
     }
 
     pub(super) fn take_latest(&mut self) -> Option<FrameDelivery> {
-        // UI latest-wins coalescing (slot overwrite) must not be reported as a
-        // FrameGap: it is normal when the UI render loop dips to/past the host
-        // publication rate. True source skips are still detected below when
-        // frame ids jump without a slot overwrite (or arrive via FrameGap).
-        let coalesced = self.slot_coalesced;
-        self.slot_coalesced = false;
         let frame = self.slot.take()?;
-        let subscription_id = self
-            .subscription
-            .map(|subscription| subscription.subscription_id)
-            .unwrap_or(SubscriptionId(0));
-        let mark = DeliveredMark {
-            world_id: frame.world_id,
-            branch_id: frame.branch_id,
-            world_epoch: frame.world_epoch,
-            frame_id: frame.frame_id,
-        };
-        let gap = match self.last_delivered {
-            Some(last)
-                if last.world_id == mark.world_id
-                    && last.branch_id == mark.branch_id
-                    && last.world_epoch == mark.world_epoch =>
-            {
-                if mark.frame_id > last.frame_id.saturating_add(1) {
-                    Some(FrameGapEventV1 {
-                        subscription_id,
-                        last_frame_id: last.frame_id,
-                        next_available_frame_id: mark.frame_id,
-                    })
-                } else {
-                    None
-                }
-            }
-            Some(_) => None,
-            None => {
-                if mark.frame_id > 1 {
-                    Some(FrameGapEventV1 {
-                        subscription_id,
-                        last_frame_id: 0,
-                        next_available_frame_id: mark.frame_id,
-                    })
-                } else {
-                    None
-                }
-            }
-        };
-        let gap = if coalesced { None } else { gap };
-        self.last_delivered = Some(mark);
+        let gap = self.slot_gap.take();
+        self.delivery_cursor = Some(frame.frame_id);
         self.frames_delivered += 1;
-        if gap.is_some() {
-            self.frame_gap_count += 1;
-            self.reset_vfx_stream();
-        }
         Some(FrameDelivery { frame, gap })
     }
 }

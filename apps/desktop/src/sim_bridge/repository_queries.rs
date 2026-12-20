@@ -643,15 +643,3 @@ pub(super) fn run_ai_activity(
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Bridge shared state / core state machine
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct DeliveredMark {
-    pub(super) world_id: WorldId,
-    pub(super) branch_id: BranchId,
-    pub(super) world_epoch: u64,
-    pub(super) frame_id: u64,
-}

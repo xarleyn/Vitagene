@@ -428,6 +428,171 @@ fn latest_slot_coalesces_without_frame_gap_noise() {
     assert_eq!(shared.frames_published, published);
 }
 
+fn gap_test_bridge() -> BridgeShared {
+    let mut shared = BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));
+    shared.subscription = Some(FrameSubscriptionV1 {
+        subscription_id: SubscriptionId(7),
+        frame_kind: FrameKindV1::Full,
+        max_rate_hz: 30,
+    });
+    shared
+}
+
+fn source_gap(last_frame_id: u64, next_available_frame_id: u64) -> FrameGapEventV1 {
+    FrameGapEventV1 {
+        subscription_id: SubscriptionId(7),
+        last_frame_id,
+        next_available_frame_id,
+    }
+}
+
+#[test]
+fn frame_gap_survives_slot_overwrites_and_rejected_duplicates() {
+    let world = DemoWorld::new(4);
+    let frame = |id| world.build_frame(id, id, id, SimState::Running, 1, 1);
+    let mut shared = gap_test_bridge();
+    for id in 1..=6 {
+        shared.accept_frame(frame(id)).unwrap();
+    }
+    let first = shared.take_latest().unwrap();
+    assert_eq!(first.frame.frame_id, 6);
+    assert_eq!(first.gap, None);
+
+    shared.accept_frame(frame(8)).unwrap();
+    assert!(shared.accept_frame(frame(8)).is_err());
+    let mut stale = frame(20);
+    stale.world_epoch += 1;
+    assert!(shared.accept_frame(stale).is_err());
+    shared.accept_frame(frame(9)).unwrap();
+    let latest = shared.take_latest().unwrap();
+    assert_eq!(latest.frame.frame_id, 9);
+    assert_eq!(latest.gap, Some(source_gap(6, 8)));
+    assert_eq!(shared.frames_published, 8);
+    assert_eq!(shared.frames_delivered, 2);
+    assert_eq!(shared.coalesced_frames, 6);
+    assert_eq!(shared.stale_frames, 2);
+    assert_eq!(shared.frame_gap_count, 1);
+    assert_eq!(shared.vfx_reset_generation, 1);
+
+    assert!(shared.accept_frame(frame(9)).is_err());
+    assert!(shared.take_latest().is_none());
+    shared.accept_frame(frame(10)).unwrap();
+    assert_eq!(shared.take_latest().unwrap().gap, None);
+    assert_eq!(shared.frame_gap_count, 1);
+    assert_eq!(shared.stale_frames, 3);
+    assert_eq!(shared.vfx_reset_generation, 1);
+}
+
+#[test]
+fn frame_gap_counts_each_source_jump_and_delivers_the_latest_one() {
+    let world = DemoWorld::new(4);
+    let frame = |id| world.build_frame(id, id, id, SimState::Running, 1, 1);
+    let mut shared = gap_test_bridge();
+    for id in [3, 4] {
+        shared.accept_frame(frame(id)).unwrap();
+    }
+    assert_eq!(shared.take_latest().unwrap().gap, Some(source_gap(0, 3)));
+    for id in [5, 7, 9, 10] {
+        shared.accept_frame(frame(id)).unwrap();
+    }
+    let latest = shared.take_latest().unwrap();
+    assert_eq!(latest.frame.frame_id, 10);
+    assert_eq!(latest.gap, Some(source_gap(7, 9)));
+    assert_eq!(shared.frames_published, 6);
+    assert_eq!(shared.frames_delivered, 2);
+    assert_eq!(shared.coalesced_frames, 4);
+    assert_eq!(shared.frame_gap_count, 3);
+    assert_eq!(shared.vfx_reset_generation, 3);
+}
+
+#[test]
+fn frame_gap_explicit_report_waits_for_its_frame_and_counts_once() {
+    let world = DemoWorld::new(4);
+    let frame = |id| world.build_frame(id, id, id, SimState::Running, 1, 1);
+    let mut shared = gap_test_bridge();
+    shared.accept_frame(frame(1)).unwrap();
+    let gap = source_gap(1, 3);
+    shared.record_source_gap(gap);
+    shared.record_source_gap(gap);
+    assert_eq!(
+        shared.notices.pop_front(),
+        Some(BridgeNotice::FrameGap(gap))
+    );
+    assert!(shared.notices.is_empty());
+    assert_eq!(shared.vfx_reset_generation, 1);
+    assert_eq!(shared.take_latest().unwrap().gap, None);
+    assert!(shared.take_latest().is_none());
+
+    shared.accept_frame(frame(3)).unwrap();
+    shared.accept_frame(frame(4)).unwrap();
+    shared.record_source_gap(gap);
+    assert_eq!(shared.take_latest().unwrap().gap, Some(gap));
+    shared.record_source_gap(gap);
+    assert!(shared.notices.is_empty());
+    assert_eq!(shared.frame_gap_count, 1);
+    assert_eq!(shared.vfx_reset_generation, 1);
+    assert_eq!(shared.coalesced_frames, 1);
+
+    // The full frame can also arrive before its explicit gap report.
+    shared.accept_frame(frame(6)).unwrap();
+    shared.record_source_gap(source_gap(4, 6));
+    assert_eq!(shared.take_latest().unwrap().gap, Some(source_gap(4, 6)));
+    assert_eq!(shared.frame_gap_count, 2);
+    assert_eq!(shared.vfx_reset_generation, 2);
+}
+
+#[test]
+fn frame_gap_event_can_force_a_snap_even_for_adjacent_ids() {
+    let world = DemoWorld::new(4);
+    let frame = |id| world.build_frame(id, id, id, SimState::Running, 1, 1);
+    let mut shared = gap_test_bridge();
+    let first = shared.accept_frame(frame(1)).unwrap();
+    assert_eq!(shared.take_latest().unwrap().gap, None);
+    shared.accept_frame(frame(2)).unwrap();
+    let gap = source_gap(1, 2);
+    shared.record_event(SimEventV1 {
+        world_id: first.world_id,
+        branch_id: first.branch_id,
+        world_epoch: first.world_epoch,
+        tick: first.tick,
+        sequence: 1,
+        payload: SimEventPayloadV1::FrameGap(gap),
+    });
+    shared.accept_frame(frame(3)).unwrap();
+    assert_eq!(shared.take_latest().unwrap().gap, Some(gap));
+    assert_eq!(shared.debug_events.len(), 1);
+    assert_eq!(shared.frame_gap_count, 1);
+    assert_eq!(shared.vfx_reset_generation, 1);
+}
+
+#[test]
+fn frame_gap_does_not_cross_world_activation_or_subscriptions() {
+    let world = DemoWorld::new(4);
+    let frame = |id| world.build_frame(id, id, id, SimState::Running, 1, 1);
+    let mut shared = gap_test_bridge();
+    shared.accept_frame(frame(1)).unwrap();
+    shared.accept_frame(frame(3)).unwrap();
+    shared.record_source_gap(source_gap(3, 5));
+    shared.reset_for_world_activation(0, 0, SimState::Paused);
+    assert!(shared.take_latest().is_none());
+    assert!(shared.notices.is_empty());
+    shared.subscription = Some(FrameSubscriptionV1 {
+        subscription_id: SubscriptionId(8),
+        frame_kind: FrameKindV1::Full,
+        max_rate_hz: 30,
+    });
+    shared.record_source_gap(source_gap(5, 7));
+    // The host keeps numbering frames across restore/fork.
+    let mut restored = frame(12);
+    restored.world_epoch += 1;
+    shared.accept_frame(restored).unwrap();
+    assert_eq!(shared.take_latest().unwrap().gap, None);
+    assert!(shared.notices.is_empty());
+    assert_eq!(shared.frame_gap_count, 2);
+    assert_eq!(shared.vfx_reset_generation, 3);
+    assert_eq!(shared.coalesced_frames, 1);
+}
+
 #[test]
 fn command_transitions_follow_protocol_matrix() {
     let mut shared = BridgeShared::new("test", CheckpointSupport::Unavailable("test".to_owned()));
