@@ -18,6 +18,8 @@
 //! * Cell `D` storage exists for uniformity (capacity 16q default) so
 //!   `ABSORB` + `CONVERT` can also digest previously absorbed detritus.
 
+use std::sync::{Arc, LazyLock};
+
 use vitagene_cell::units::{Q_RAW, U_RAW};
 
 use crate::config::MetabolismConfig;
@@ -443,12 +445,47 @@ pub enum CatalogError {
     MissingFromOrder(u8),
 }
 
-/// Validated reaction catalog.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReactionCatalog {
+// Every u8 is a legal reaction ID. Keep absence and ambiguity distinct
+// without reserving sentinel IDs or storing a full error in each slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReactionMatch {
+    Missing,
+    Unique(u8),
+    Ambiguous,
+}
+
+impl ReactionMatch {
+    fn add(&mut self, id: u8) {
+        *self = match *self {
+            Self::Missing => Self::Unique(id),
+            Self::Unique(_) | Self::Ambiguous => Self::Ambiguous,
+        };
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct CatalogData {
     /// Sorted by ascending reaction id.
     reactions: Vec<ReactionDef>,
     execution_order: Vec<u8>,
+    synthesis: [ReactionMatch; ResourceKind::COUNT],
+    conversions: [[ReactionMatch; ResourceKind::COUNT]; ResourceKind::COUNT],
+}
+
+/// Validated, immutable reaction catalog. Worlds using the same default
+/// catalog share its definitions and derived lookup tables.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReactionCatalog {
+    data: Arc<CatalogData>,
+}
+
+impl std::fmt::Debug for ReactionCatalog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReactionCatalog")
+            .field("reactions", &self.data.reactions)
+            .field("execution_order", &self.data.execution_order)
+            .finish()
+    }
 }
 
 impl ReactionCatalog {
@@ -460,9 +497,26 @@ impl ReactionCatalog {
     ) -> Result<Self, CatalogError> {
         reactions.sort_by_key(|reaction| reaction.id);
         validate_parts(&reactions, &execution_order, config)?;
+        // Validation guarantees distinct resources on each side. Register
+        // each product once per reaction, even for multi-input reactions.
+        let mut synthesis = [ReactionMatch::Missing; ResourceKind::COUNT];
+        let mut conversions = [[ReactionMatch::Missing; ResourceKind::COUNT]; ResourceKind::COUNT];
+        for reaction in reactions.iter().filter(|r| r.cell_executable) {
+            for output in &reaction.outputs {
+                let to = output.resource.index();
+                synthesis[to].add(reaction.id);
+                for input in &reaction.inputs {
+                    conversions[input.resource.index()][to].add(reaction.id);
+                }
+            }
+        }
         Ok(Self {
-            reactions,
-            execution_order,
+            data: Arc::new(CatalogData {
+                reactions,
+                execution_order,
+                synthesis,
+                conversions,
+            }),
         })
     }
 
@@ -471,68 +525,61 @@ impl ReactionCatalog {
     /// The v1 data is statically known valid; the internal constructor is
     /// checked by tests.
     pub fn default_v1() -> Self {
-        let config = MetabolismConfig::default();
-        Self::from_defs(
-            default_v1_defs(),
-            DEFAULT_V1_EXECUTION_ORDER.to_vec(),
-            &config,
-        )
-        .expect("default v1 reaction catalog must be valid")
+        static DEFAULT: LazyLock<ReactionCatalog> = LazyLock::new(|| {
+            ReactionCatalog::from_defs(
+                default_v1_defs(),
+                DEFAULT_V1_EXECUTION_ORDER.to_vec(),
+                &MetabolismConfig::default(),
+            )
+            .expect("default v1 reaction catalog must be valid")
+        });
+        DEFAULT.clone()
     }
 
     /// Re-validates the catalog against configuration capacities.
     pub fn validate(&self, config: &MetabolismConfig) -> Result<(), CatalogError> {
-        validate_parts(&self.reactions, &self.execution_order, config)
+        validate_parts(self.reactions(), self.execution_order(), config)
     }
 
     /// Reactions sorted by ascending id.
     pub fn reactions(&self) -> &[ReactionDef] {
-        &self.reactions
+        &self.data.reactions
     }
 
     /// Canonical execution order within a metabolic tick.
     pub fn execution_order(&self) -> &[u8] {
-        &self.execution_order
+        &self.data.execution_order
     }
 
     /// Looks up a reaction by id.
     pub fn get(&self, id: u8) -> Option<&ReactionDef> {
-        self.reactions
+        self.reactions()
             .binary_search_by_key(&id, |reaction| reaction.id)
             .ok()
-            .map(|index| &self.reactions[index])
+            .map(|index| &self.data.reactions[index])
     }
 
     /// Iterates reactions in ascending id order.
     pub fn iter(&self) -> impl Iterator<Item = &ReactionDef> {
-        self.reactions.iter()
+        self.reactions().iter()
     }
 
     /// Finds the unique cell-executable reaction converting `from` into `to`.
+    #[inline]
     pub fn find_conversion(
         &self,
         from: ResourceKind,
         to: ResourceKind,
     ) -> Result<u8, MetabolicError> {
-        let mut found: Option<u8> = None;
-        for reaction in &self.reactions {
-            if !reaction.cell_executable {
-                continue;
-            }
-            let has_from = reaction.inputs.iter().any(|term| term.resource == from);
-            let has_to = reaction.outputs.iter().any(|term| term.resource == to);
-            if has_from && has_to {
-                if found.is_some() {
-                    return Err(MetabolicError::AmbiguousReaction {
-                        from: Some(from),
-                        to: Some(to),
-                        product: None,
-                    });
-                }
-                found = Some(reaction.id);
-            }
+        match self.data.conversions[from.index()][to.index()] {
+            ReactionMatch::Unique(id) => Ok(id),
+            ReactionMatch::Missing => Err(MetabolicError::UnknownConversion { from, to }),
+            ReactionMatch::Ambiguous => Err(MetabolicError::AmbiguousReaction {
+                from: Some(from),
+                to: Some(to),
+                product: None,
+            }),
         }
-        found.ok_or(MetabolicError::UnknownConversion { from, to })
     }
 
     /// Finds the unique cell-executable reaction producing `product`.
@@ -540,25 +587,17 @@ impl ReactionCatalog {
     /// In v1 this maps `F -> 0` (photosynthesis, light-driven), `B -> 3`,
     /// `M -> 4`, `X -> 5`. `N` matches several catabolic reactions and is
     /// rejected as ambiguous; `D` is not produced and is rejected.
+    #[inline]
     pub fn find_synthesis(&self, product: ResourceKind) -> Result<u8, MetabolicError> {
-        let mut found: Option<u8> = None;
-        for reaction in &self.reactions {
-            if !reaction.cell_executable {
-                continue;
-            }
-            let produces = reaction.outputs.iter().any(|term| term.resource == product);
-            if produces {
-                if found.is_some() {
-                    return Err(MetabolicError::AmbiguousReaction {
-                        from: None,
-                        to: None,
-                        product: Some(product),
-                    });
-                }
-                found = Some(reaction.id);
-            }
+        match self.data.synthesis[product.index()] {
+            ReactionMatch::Unique(id) => Ok(id),
+            ReactionMatch::Missing => Err(MetabolicError::UnknownSynthesis { product }),
+            ReactionMatch::Ambiguous => Err(MetabolicError::AmbiguousReaction {
+                from: None,
+                to: None,
+                product: Some(product),
+            }),
         }
-        found.ok_or(MetabolicError::UnknownSynthesis { product })
     }
 }
 
