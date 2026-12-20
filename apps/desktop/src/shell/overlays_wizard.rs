@@ -169,6 +169,9 @@ impl DesktopRuntime {
                         };
                         let title = match scenario {
                             ScenarioId::OpenLagoon => tr(lang, "scenario.open_lagoon.title"),
+                            ScenarioId::BreathingLagoon => {
+                                tr(lang, "scenario.breathing_lagoon.title")
+                            }
                             ScenarioId::DesktopLiving => tr(lang, "scenario.desktop_living.title"),
                             _ => scenario.id().to_owned(),
                         };
@@ -191,6 +194,7 @@ impl DesktopRuntime {
                             ScenarioId::S11GreenBeard => "wizard-scenario-s11",
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
+                            ScenarioId::BreathingLagoon => "wizard-scenario-breathing-lagoon",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
                             this.select_wizard_scenario(scenario, cx);

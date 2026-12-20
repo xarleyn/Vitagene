@@ -38,6 +38,16 @@ pub struct FieldPatchPatternV2 {
     pub outside_raw: i32,
 }
 
+/// ADR-0034. Mandatory world configuration extension for ruleset 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GasCycleConfigV2 {
+    pub oxygen_patches: Option<FieldPatchPatternV2>,
+    pub carbon_dioxide_patches: Option<FieldPatchPatternV2>,
+}
+
+pub const GAS_CYCLE_RULESET: u32 = 4;
+pub const MAX_GAS_PATCHES: u32 = 64;
+
 /// Periodic temperature cycle DTO (VIT-113).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemperatureCycleV2 {
@@ -1094,6 +1104,7 @@ pub struct WorldConfigV2 {
     /// Optional additive kin-recognition configuration (ADR-0026, VIT-157);
     /// `None` means the legacy defaults (`32768` threshold, `5000` ppm).
     pub kin: Option<KinRecognitionConfigV2>,
+    pub gas_cycle: Option<GasCycleConfigV2>,
 }
 // VIT-113 abiotic extension note: older v2 payloads omit trailing bytes.
 
@@ -1113,6 +1124,25 @@ impl WorldConfigV2 {
                 actual: self.determinism_profile.len() as u64,
                 limit: V2_MAX_STRING_BYTES as u64,
             });
+        }
+        if self.gas_cycle.is_some() != (self.ruleset_version == GAS_CYCLE_RULESET) {
+            return Err(ProtocolError::InvalidPayload(
+                "gas cycle extension and ruleset must agree".into(),
+            ));
+        }
+        if let Some(gas) = self.gas_cycle {
+            for p in [gas.oxygen_patches, gas.carbon_dioxide_patches]
+                .into_iter()
+                .flatten()
+            {
+                if !(1..=MAX_GAS_PATCHES).contains(&p.count)
+                    || !(1..=i32::MAX as u32).contains(&p.radius)
+                    || p.inside_raw < 0
+                    || p.outside_raw < 0
+                {
+                    return Err(ProtocolError::InvalidPayload("invalid gas patch".into()));
+                }
+            }
         }
         if self.geometry.width_cells == 0
             || self.geometry.height_cells == 0
@@ -1346,12 +1376,9 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
-        if let Some(kin) = &self.kin {
-            // Additive extension v11 (ADR-0026, VIT-157): repeats the
-            // canonical v10 optional-section order (all existing optional
-            // payloads, trailing flags and phenotype layout) and appends the
-            // explicit phenotype layout flag plus the kin section.
-            encode_kin_extension_v11(self, kin, &mut enc)?;
+        if self.kin.is_some() || self.gas_cycle.is_some() {
+            // v12 reuses the v11 envelope, even without kin overrides.
+            encode_extended_config(self, &mut enc)?;
         } else if let Some(phenotype) = &self.phenotype {
             // Additive extension v9/v10: all existing optional sections +
             // VIT-111 offspring fidelity cost + VIT-112 conjugation + VIT-110
@@ -1807,6 +1834,7 @@ impl WorldConfigV2 {
         let mut differentiation = None;
         let mut phenotype = None;
         let mut kin = None;
+        let mut gas_cycle = None;
         let (signaling, combat, surface, transmission) = if dec.remaining() > 0 {
             let extension_version = dec.read_u8()?;
             if extension_version == 0 {
@@ -2061,17 +2089,18 @@ impl WorldConfigV2 {
                     differentiation = Some(DifferentiationConfigV2::decode_from(&mut dec)?);
                     (signaling, combat, surface, transmission)
                 }
-                11 => {
-                    let read_flag =
-                        |dec: &mut Decoder<'_>, label: &str| -> Result<bool, ProtocolError> {
-                            match dec.read_u8()? {
-                                0 => Ok(false),
-                                1 => Ok(true),
-                                _ => Err(ProtocolError::InvalidPayload(format!(
-                                    "v2 world config extension 11 {label} flag must be 0 or 1"
-                                ))),
-                            }
-                        };
+                version @ (11 | 12) => {
+                    let read_flag = |dec: &mut Decoder<'_>,
+                                     label: &str|
+                     -> Result<bool, ProtocolError> {
+                        match dec.read_u8()? {
+                            0 => Ok(false),
+                            1 => Ok(true),
+                            _ => Err(ProtocolError::InvalidPayload(format!(
+                                "v2 world config extension {version} {label} flag must be 0 or 1"
+                            ))),
+                        }
+                    };
                     let has_signaling = read_flag(&mut dec, "signaling")?;
                     let has_combat = read_flag(&mut dec, "combat")?;
                     let has_surface = read_flag(&mut dec, "surface")?;
@@ -2122,6 +2151,12 @@ impl WorldConfigV2 {
                     };
                     if read_flag(&mut dec, "kin")? {
                         kin = Some(KinRecognitionConfigV2::decode_from(&mut dec)?);
+                    }
+                    if version == 12 {
+                        gas_cycle = Some(GasCycleConfigV2 {
+                            oxygen_patches: AbioticConfigV2::read_patch(&mut dec)?,
+                            carbon_dioxide_patches: AbioticConfigV2::read_patch(&mut dec)?,
+                        });
                     }
                     (signaling, combat, surface, transmission)
                 }
@@ -2231,19 +2266,15 @@ impl WorldConfigV2 {
             differentiation,
             phenotype,
             kin,
+            gas_cycle,
         };
         value.validate()?;
         Ok(value)
     }
 }
 
-fn encode_kin_extension_v11(
-    config: &WorldConfigV2,
-    kin: &KinRecognitionConfigV2,
-    enc: &mut Encoder,
-) -> Result<(), ProtocolError> {
-    kin.validate()?;
-    enc.write_u8(11);
+fn encode_extended_config(config: &WorldConfigV2, enc: &mut Encoder) -> Result<(), ProtocolError> {
+    enc.write_u8(if config.gas_cycle.is_some() { 12 } else { 11 });
     for option in [
         config.signaling.is_some(),
         config.combat.is_some(),
@@ -2300,8 +2331,14 @@ fn encode_kin_extension_v11(
         }
         None => enc.write_u8(0),
     }
-    enc.write_u8(1);
-    kin.encode_into(enc)?;
+    enc.write_bool(config.kin.is_some());
+    if let Some(kin) = &config.kin {
+        kin.encode_into(enc)?;
+    }
+    if let Some(gas) = config.gas_cycle {
+        AbioticConfigV2::write_patch(enc, gas.oxygen_patches);
+        AbioticConfigV2::write_patch(enc, gas.carbon_dioxide_patches);
+    }
     Ok(())
 }
 

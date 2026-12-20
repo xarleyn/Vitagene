@@ -261,6 +261,8 @@ struct FramePipeline {
     current_snapshot: Arc<WorldSnapshot>,
     previous_frame: Option<Arc<SimFrameV1>>,
     current_frame: Option<Arc<SimFrameV1>>,
+    gas_report: Option<Arc<sim_bridge::GasReport>>,
+    gas_at_camera: bool,
     alpha: f32,
     interpolating: bool,
     alpha_started: Option<Instant>,
@@ -278,6 +280,8 @@ impl FramePipeline {
             current_snapshot: empty,
             previous_frame: None,
             current_frame: None,
+            gas_report: None,
+            gas_at_camera: false,
             alpha: 1.0,
             interpolating: false,
             alpha_started: None,
@@ -312,6 +316,7 @@ impl FramePipeline {
     }
 
     fn accept(&mut self, frame: Arc<SimFrameV1>, gap: bool, running: bool, now: Instant) {
+        self.gas_report = None;
         let mut snapshot = snapshot_from_sim_frame(&frame);
         let same_context = self.current_frame.as_ref().is_some_and(|previous| {
             previous.world_id == frame.world_id
@@ -339,6 +344,7 @@ impl FramePipeline {
 
         let first = self.current_frame.is_none();
         if first || !same_context {
+            self.gas_at_camera = false;
             // First frame or epoch/branch/world change: drop the old history.
             self.snap_next = false;
             self.previous_frame = None;

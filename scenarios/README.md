@@ -19,7 +19,7 @@
 | `name` | string | имя сценария для вывода |
 | `description` | string | необязательное описание (метаданные, в `SimConfig` не входят) |
 | `seeds_planned` | array u64 | необязательный список планируемых seed серии (метаданные для Run Manifest) |
-| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — экспериментальный профиль с [геометрией деления](../docs/adr/0029-division-geometry-and-attachment-pairs.md), [переносом генов и меток](../docs/adr/0030-transfer-gene-references-and-marks.md) и [физикой 2](../docs/adr/0031-periodic-coordinates-and-contact-grid.md). Версия правил выбирается независимо от версии JSON |
+| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — экспериментальный профиль с [геометрией деления](../docs/adr/0029-division-geometry-and-attachment-pairs.md), [переносом генов и меток](../docs/adr/0030-transfer-gene-references-and-marks.md) и [физикой 2](../docs/adr/0031-periodic-coordinates-and-contact-grid.md). `4` наследует профиль 3 и включает [круговорот газов](../docs/adr/0034-breathing-lagoon.md). Версия правил выбирается независимо от версии JSON |
 | `founders` | array object? | **v2**: упорядоченный список `{genome, count?}`; `count` (>=1, по умолчанию 1) задаёт число слотов-основателей; сумма слотов = `initial_cells` (если `initial_cells` не задан — выводится из суммы); повторы меняют только численность, не поведение |
 | `founder_positions_q16` | array? | **v2**: явные детерминированные позиции в порядке слотов (`{x_q16, y_q16}` или `[x_q16, y_q16]`); длина = числу слотов; нормируются границей мира и входят в genesis digest/манифест |
 | `founder_layout` | string? | **v2**. По умолчанию `lattice` размещает одну решётку. `four_shoals` делит список между четырьмя решётками. Обе раскладки исключают явные позиции. Для `explicit` нужны `founders` и `founder_positions_q16`. |
@@ -44,7 +44,9 @@
 | `temperature_q16` | i32 | равномерная температура (вне материального аудита) |
 | `temperature_patches` | object? | **v2**: пятна температуры `{seed?, count, radius, inside_q16, outside_q16}` (значения могут быть отрицательными); поток `TEMPERATURE_PATCH_STREAM`; взаимоисключимо с `temperature_cycle` |
 | `temperature_cycle` | object? | **v2**: цикл `{period_ticks, high_ticks, high_level_q16, low_level_q16}`; фаза `tick % period_ticks < high_ticks`; поле `Temperature` переустанавливается каждый базовый тик; взаимоисключимо с `temperature_patches` |
-| `oxygen_q16`, `carbon_dioxide_q16` | i32? | **v2**: статические начальные значения полей O2/CO2 (Q16.16 `q`); по политике VIT-113 — нематериальные каналы v1, доступны сенсорам, но не входят в материальный аудит |
+| `oxygen_q16`, `carbon_dioxide_q16` | i32? | Начальные равномерные уровни газов в Q16.16. В правилах 1–3 клеточные реакции их не меняют. Правила 4 учитывают газовые эквиваленты отдельно от массы |
+| `oxygen_patches`, `carbon_dioxide_patches` | объект | Правила 4. Вместо равномерного уровня можно задать `seed`, `count` от 1 до 64, положительный `radius` и неотрицательные `inside_q16`, `outside_q16` |
+| `oxygen_diffusion_q16`, `carbon_dioxide_diffusion_q16` | i32? | Правила 4. Коэффициент обмена по соседним ячейкам от 0 до 65536. Ноль изолирует ячейки |
 | `decomposition_rate_q16` | i32? | **v2**: доля локального детрита `D`, разлагаемая в `N` за environment-шаг (Q16.16 `[0,1]`); `0` по умолчанию выключает процесс; в ruleset 2 ledger закрыт |
 | `temperature_response` | object? | **v2**: переопределения `{reference_q16?, safe_min_q16?, safe_max_q16?, reaction_min_factor_q16?, maintenance_slope_q16?, thermal_damage_per_span_raw?}` (дефолты нейтральны при `temperature = 0`) |
 | `initial_fuel_raw`, `initial_detritus_raw` | i64 | стартовые локальные `F`/`D` на поле-ячейку (raw Q16.16 `q`) |
@@ -185,6 +187,20 @@ births=8 deaths=0 ... genomes=1 lineage_nodes=1`, `audit: ... balanced=true`.
 cargo run --locked --release -p vitagene-headless -- --scenario scenarios/open_lagoon.json --ticks 36000 --no-timing
 cargo test --locked -p vitagene-headless --test scenario_launch_parity
 cargo test --locked -p vitagene-scheduler --test nearest_partner_behavior -- scavenger
+```
+
+### `breathing_lagoon.json`
+
+Четыре отмели, 64 основателя, чередование 240 тиков света и 60 тиков
+темноты. При запуске с числом 42 в бухте на востоке карты меньше O₂.
+Проследите [первые сутки](../docs/research/breathing-lagoon-genomes.md)
+или сравните [шесть миров к концу 60-х суток](../docs/research/breathing-lagoon-results.md).
+Чтобы воспроизвести контроль без мутаций, в копии сценария установите
+`mutation_enabled` в `false`.
+
+```sh
+cargo run --release -p vitagene-desktop -- --breathing-lagoon --start-paused
+cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoon.json --ticks 300 --summary-every 60 --gas-region 61,37
 ```
 
 ### `desktop_living.json`

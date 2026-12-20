@@ -67,6 +67,7 @@ use vitagene_protocol::{
 };
 use vitagene_scheduler::SimHost;
 use vitagene_scheduler::host::FramePublicationStats;
+pub(crate) use vitagene_scheduler::{GasFailure, GasRegion, GasReport};
 
 use crate::demo_world::{DEMO_TICK_HZ, DemoWorld};
 
@@ -224,6 +225,9 @@ use worker::*;
 #[cfg(test)]
 #[path = "../tests/unit/sim_bridge_debugger_bridge_tests.rs"]
 mod debugger_bridge_tests;
+#[cfg(test)]
+#[path = "../tests/unit/gas_bridge_tests.rs"]
+mod gas_bridge_tests;
 #[cfg(test)]
 #[path = "../tests/unit/sim_bridge_inline_tests.rs"]
 mod tests;

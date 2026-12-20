@@ -31,6 +31,17 @@ impl DesktopRuntime {
                     tr(lang, "inspector.world_rate"),
                     tr_fmt(lang, "inspector.hz", &[&config.cadence.base_hz.to_string()]),
                 ));
+                // Only a matching configuration can distinguish an inactive
+                // profile from a missing report or a frame still in transit.
+                if matches!(config.ruleset_version, 1..=3) {
+                    summary = summary.child(
+                        div()
+                            .debug_selector(|| "gas-off".into())
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(tr(lang, "gas.off")),
+                    );
+                }
             }
         }
         summary.child(
@@ -107,7 +118,6 @@ impl DesktopRuntime {
             .overflow_y_scroll();
         if let Some(view) = &hud.selected {
             panel = panel.child(self.inspector_passport(hud, view, cx));
-            content = content.child(self.inspector_selected(hud, view, cx));
         } else {
             let (empty_title_key, empty_detail_key) = if !hud.has_frame {
                 if dev_mode {
@@ -152,6 +162,15 @@ impl DesktopRuntime {
             );
         }
 
+        if let Some(report) = self.frames.gas_report.as_deref() {
+            if hud.selected.is_none() {
+                content = content.child(self.inspector_world_summary(hud));
+            }
+            content = content.child(self.gas_inspector(hud, report, cx));
+        }
+        if let Some(view) = &hud.selected {
+            content = content.child(self.inspector_selected(hud, view, cx));
+        }
         if hud.selected.is_some() && dev_mode {
             if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
                 content = content.child(self.inspector_live_debugger_section(hud, cx));
@@ -322,7 +341,7 @@ impl DesktopRuntime {
             ));
         }
 
-        if hud.selected.is_none() {
+        if hud.selected.is_none() && self.frames.gas_report.is_none() {
             content = content.child(self.inspector_world_summary(hud));
         }
 

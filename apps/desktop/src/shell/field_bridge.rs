@@ -79,8 +79,9 @@ impl DesktopRuntime {
         }
 
         let was_running = self.bridge.status().state == SimState::Running;
-        let delivered_frame = if let Some(delivery) = self.bridge.poll_frame() {
+        let delivered_frame = if let Some((delivery, gas)) = self.bridge.poll_frame_with_gas() {
             self.accept_delivery(delivery, was_running, now);
+            self.frames.gas_report = gas;
             true
         } else {
             false

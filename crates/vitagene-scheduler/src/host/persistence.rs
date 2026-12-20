@@ -669,6 +669,7 @@ impl HostCore {
         match loaded {
             Ok(restored) => {
                 self.sim = restored;
+                self.gas_monitor = crate::GasMonitor::new(&self.sim);
                 self.state = SimState::Paused;
                 self.world_epoch = self.world_epoch.saturating_add(1);
                 self.revision = self.revision.saturating_add(1);
@@ -872,6 +873,7 @@ impl HostCore {
         match loaded {
             Ok((restored, new_branch_id)) => {
                 self.sim = restored;
+                self.gas_monitor = crate::GasMonitor::new(&self.sim);
                 self.branch_id = new_branch_id;
                 self.state = SimState::Paused;
                 self.world_epoch = self.world_epoch.saturating_add(1);

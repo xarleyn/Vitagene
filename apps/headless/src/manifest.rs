@@ -284,6 +284,10 @@ pub struct AbioticInfo {
     pub oxygen_q16: i32,
     pub carbon_dioxide_q16: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub oxygen_patches: Option<FieldPatchInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carbon_dioxide_patches: Option<FieldPatchInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub toxin_patches: Option<FieldPatchInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature_patches: Option<FieldPatchInfo>,
@@ -701,6 +705,23 @@ fn world_info(config: &SimConfig, founder_positions: &[vitagene_core::Vec2]) -> 
             decomposition_rate_q16: config.abiotic.decomposition_rate_q16.raw(),
             oxygen_q16: config.abiotic.oxygen_uniform_raw,
             carbon_dioxide_q16: config.abiotic.carbon_dioxide_uniform_raw,
+            oxygen_patches: config.abiotic.oxygen_patches.map(|p| FieldPatchInfo {
+                seed: p.seed,
+                count: p.count,
+                radius: p.radius,
+                inside_q16: p.inside_raw,
+                outside_q16: p.outside_raw,
+            }),
+            carbon_dioxide_patches: config
+                .abiotic
+                .carbon_dioxide_patches
+                .map(|p| FieldPatchInfo {
+                    seed: p.seed,
+                    count: p.count,
+                    radius: p.radius,
+                    inside_q16: p.inside_raw,
+                    outside_q16: p.outside_raw,
+                }),
             toxin_patches: config.abiotic.toxin_patches.map(|p| FieldPatchInfo {
                 seed: p.seed,
                 count: p.count,

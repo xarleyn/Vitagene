@@ -108,7 +108,7 @@ impl Simulation {
                 parent_radius_after,
                 daughter_radius,
                 preferred_direction,
-                check_parent_clearance: self.config.ruleset == crate::Ruleset::EcologyV3,
+                check_parent_clearance: self.config.ruleset.uses_v3_mechanics(),
             },
             &morpho,
             max_body_radius,
@@ -303,7 +303,7 @@ impl Simulation {
                 });
                 if let Some(cell) = self.cells.get_mut(parent_id) {
                     cell.radius = parent_radius_after;
-                    if self.config.ruleset == crate::Ruleset::EcologyV3 {
+                    if self.config.ruleset.uses_v3_mechanics() {
                         // Positions are unchanged, so the spatial index is
                         // still valid. Later candidates must see the new body.
                         let index = self

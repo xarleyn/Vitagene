@@ -22,6 +22,28 @@ use crate::scenario_shared::{
 };
 use crate::sim_bridge::{BridgeConfig, SchedulerBackend, SimBridge};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StartupOptions {
+    pub breathing_lagoon: bool,
+    pub start_paused: bool,
+}
+
+impl StartupOptions {
+    pub(crate) fn from_args(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Self {
+        let mut options = Self::default();
+        for arg in args {
+            let arg = arg.as_ref();
+            options.breathing_lagoon |= arg == "--breathing-lagoon";
+            options.start_paused |= arg == "--start-paused";
+        }
+        options
+    }
+
+    pub(crate) fn current() -> Self {
+        Self::from_args(std::env::args_os().skip(1))
+    }
+}
+
 /// Validated, pure launch plan derived from a scenario catalog entry and the
 /// wizard draft. It can be built synchronously (fast, reports validation/file
 /// errors before touching the existing session) and then finalized in a
@@ -38,9 +60,16 @@ pub struct PreparedScenarioLaunch {
 impl PreparedScenarioLaunch {
     /// Always boot from the shipped recipe, independent of the working directory.
     pub fn startup() -> Result<Self, String> {
-        let scenario = crate::scenario_shared::parse_scenario_str(include_str!(
-            "../../../scenarios/open_lagoon.json"
-        ))?;
+        Self::lagoon_preset(StartupOptions::current().breathing_lagoon)
+    }
+
+    pub(crate) fn lagoon_preset(breathing: bool) -> Result<Self, String> {
+        let recipe = if breathing {
+            include_str!("../../../scenarios/breathing_lagoon.json")
+        } else {
+            include_str!("../../../scenarios/open_lagoon.json")
+        };
+        let scenario = crate::scenario_shared::parse_scenario_str(recipe)?;
         let draft = WorldConfigDraft::from_scenario_file(&scenario)?;
         Self::from_file(
             &AssetResolver::from_env(None),

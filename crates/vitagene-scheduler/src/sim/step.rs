@@ -39,11 +39,13 @@ impl Simulation {
 
     fn step_impl(&mut self, mut observer: impl FnMut(StepStage)) -> Result<(), SimError> {
         self.tick_capture = TickCapture::default();
+        self.gas_activity.clear();
         let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
         self.ensure_tick_organism_ids(next)?;
         let result = self.step_inner(next, &mut observer);
         if result.is_err() {
             self.tick_capture = TickCapture::default();
+            self.gas_activity.clear();
         }
         result
     }

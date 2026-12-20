@@ -38,6 +38,7 @@ pub(super) struct BridgeShared {
     pub(super) last_frame_id: Option<u64>,
     pub(super) subscription: Option<FrameSubscriptionV1>,
     pub(super) slot: Option<Arc<SimFrameV1>>,
+    slot_gas: Option<Arc<GasReport>>,
     /// Latest source discontinuity crossed by the unread frame. Ordinary
     /// slot overwrites preserve this until the UI takes the frame.
     slot_gap: Option<FrameGapEventV1>,
@@ -87,6 +88,7 @@ impl BridgeShared {
             last_frame_id: None,
             subscription: None,
             slot: None,
+            slot_gas: None,
             slot_gap: None,
             announced_gap: None,
             delivery_cursor: Some(0),
@@ -174,6 +176,7 @@ impl BridgeShared {
         self.context = None;
         self.world_config = None;
         self.slot = None;
+        self.slot_gas = None;
         self.slot_gap = None;
         self.announced_gap = None;
         self.delivery_cursor = None;
@@ -686,10 +689,19 @@ impl BridgeShared {
         self.push_notice(BridgeNotice::SourceError(error));
     }
 
-    /// Validates and latches a full frame into the latest-frame slot.
+    #[cfg(test)]
     pub(super) fn accept_frame(
         &mut self,
         frame: SimFrameV1,
+    ) -> Result<Arc<SimFrameV1>, FrameRejection> {
+        self.accept_frame_with_gas(frame, None)
+    }
+
+    /// A rejected frame must not replace the previous frame's observations.
+    pub(super) fn accept_frame_with_gas(
+        &mut self,
+        frame: SimFrameV1,
+        gas: Option<Arc<GasReport>>,
     ) -> Result<Arc<SimFrameV1>, FrameRejection> {
         let frame_id = frame.frame_id;
         let tick = frame.tick;
@@ -811,15 +823,23 @@ impl BridgeShared {
             self.coalesced_frames += 1;
         }
         self.slot = Some(Arc::clone(&frame));
+        self.slot_gas = gas.filter(|report| report.end_tick == tick && report.start_tick <= tick);
         self.frames_published += 1;
         Ok(frame)
     }
 
+    #[cfg(test)]
     pub(super) fn take_latest(&mut self) -> Option<FrameDelivery> {
+        self.take_latest_with_gas().map(|(delivery, _)| delivery)
+    }
+
+    pub(super) fn take_latest_with_gas(
+        &mut self,
+    ) -> Option<(FrameDelivery, Option<Arc<GasReport>>)> {
         let frame = self.slot.take()?;
         let gap = self.slot_gap.take();
         self.delivery_cursor = Some(frame.frame_id);
         self.frames_delivered += 1;
-        Some(FrameDelivery { frame, gap })
+        Some((FrameDelivery { frame, gap }, self.slot_gas.take()))
     }
 }

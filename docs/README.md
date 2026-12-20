@@ -37,6 +37,10 @@
 
 ## Исследования (`docs/research/`)
 
+[Дышащая Лагуна](research/breathing-lagoon-genomes.md) ·
+[Экономика газов и пищи](adr/0034-breathing-lagoon.md) ·
+[Что осталось от четырёх линий за 60 суток](research/breathing-lagoon-results.md)
+
 | Документ | Назначение |
 | --- | --- |
 | [mcp-and-agent-host.md](research/mcp-and-agent-host.md) | Актуальная редакция MCP, `rmcp`, Agent Skills, MCP Apps; Local Headless vs Local Desktop Bridge; рекомендации для VIT-41 и ADR-0011 |

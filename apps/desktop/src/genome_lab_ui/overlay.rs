@@ -141,6 +141,9 @@ impl DesktopRuntime {
                 "g20_ember" => Some("lab.library.g20_ember"),
                 "g21_sail" => Some("lab.library.g21_sail"),
                 "g22_skimmer" => Some("lab.library.g22_skimmer"),
+                "g23_meadow" => Some("lab.library.g23_meadow"),
+                "g24_bough" => Some("lab.library.g24_bough"),
+                "g25_grazer" => Some("lab.library.g25_grazer"),
                 _ => None,
             };
             let text = key

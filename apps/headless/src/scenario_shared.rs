@@ -11,7 +11,8 @@ use std::path::Path;
 
 use vitagene_scheduler::{
     FounderPosition, LightAxis, LightCycle, LightGradient, NutrientPatchPattern, Ruleset,
-    SimConfig, TemperatureCycle, TemperaturePatchPattern, ToxinPatchPattern, four_shoals,
+    ScenarioFieldChannel, SimConfig, TemperatureCycle, TemperaturePatchPattern, ToxinPatchPattern,
+    four_shoals,
 };
 
 use crate::assets::{AssetResolver, DEFAULT_GENOME_REL};
@@ -34,7 +35,8 @@ pub const KIN_RELATEDNESS_THRESHOLD_MAX_Q16: i32 = vitagene_scheduler::LIGHT_FUL
 /// v2 adds `schema_version: 2`, an ordered `founders` list with optional
 /// explicit `founder_positions_q16`, toxin/temperature patches, temperature
 /// cycle, static gas fields, abiotic decomposition rate, temperature response
-/// and optional kin-recognition and surface-compatibility overrides.
+/// and optional kin-recognition and surface-compatibility overrides. Ruleset 4
+/// additionally permits per-gas patch patterns and diffusion coefficients.
 /// Unknown fields are rejected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScenarioFile {
@@ -74,6 +76,10 @@ pub struct ScenarioFile {
     pub temperature_cycle: Option<TemperatureCycleFile>,
     pub oxygen_q16: Option<i32>,
     pub carbon_dioxide_q16: Option<i32>,
+    pub oxygen_patches: Option<NutrientPatchesFile>,
+    pub carbon_dioxide_patches: Option<NutrientPatchesFile>,
+    pub oxygen_diffusion_q16: Option<i32>,
+    pub carbon_dioxide_diffusion_q16: Option<i32>,
     pub decomposition_rate_q16: Option<i32>,
     pub temperature_response: Option<TemperatureResponseFile>,
     pub initial_fuel_raw: Option<i64>,
@@ -649,6 +655,30 @@ pub fn parse_scenario_str(source: &str) -> Result<ScenarioFile, String> {
                 "carbon_dioxide_q16",
                 JsonValue::into_i32,
             )?,
+            "oxygen_patches" => set_field(
+                &mut file.oxygen_patches,
+                value,
+                "oxygen_patches",
+                parse_patches,
+            )?,
+            "carbon_dioxide_patches" => set_field(
+                &mut file.carbon_dioxide_patches,
+                value,
+                "carbon_dioxide_patches",
+                parse_patches,
+            )?,
+            "oxygen_diffusion_q16" => set_field(
+                &mut file.oxygen_diffusion_q16,
+                value,
+                "oxygen_diffusion_q16",
+                JsonValue::into_i32,
+            )?,
+            "carbon_dioxide_diffusion_q16" => set_field(
+                &mut file.carbon_dioxide_diffusion_q16,
+                value,
+                "carbon_dioxide_diffusion_q16",
+                JsonValue::into_i32,
+            )?,
             "decomposition_rate_q16" => set_field(
                 &mut file.decomposition_rate_q16,
                 value,
@@ -759,6 +789,51 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
         && Ruleset::from_version(version).is_none()
     {
         return Err(format!("unknown ruleset_version {version}"));
+    }
+    let gas_cycle = scenario
+        .ruleset_version
+        .and_then(Ruleset::from_version)
+        .is_some_and(Ruleset::uses_gas_cycle);
+    for (name, initial, patches, rate) in [
+        (
+            "oxygen",
+            scenario.oxygen_q16,
+            &scenario.oxygen_patches,
+            scenario.oxygen_diffusion_q16,
+        ),
+        (
+            "carbon_dioxide",
+            scenario.carbon_dioxide_q16,
+            &scenario.carbon_dioxide_patches,
+            scenario.carbon_dioxide_diffusion_q16,
+        ),
+    ] {
+        if !gas_cycle && (patches.is_some() || rate.is_some()) {
+            return Err(format!(
+                "{name} patches and diffusion require ruleset_version 4"
+            ));
+        }
+        if let Some(rate) = rate
+            && !(0..=vitagene_scheduler::LIGHT_FULL_RAW).contains(&rate)
+        {
+            return Err(format!(
+                "{name}_diffusion_q16 {rate} must be within Q16.16 [0, 65536]"
+            ));
+        }
+        if gas_cycle && initial.is_some_and(|v| v < 0) {
+            return Err(format!("{name}_q16 must be non-negative"));
+        }
+        if let Some(pattern) = patches
+            && (!(1..=vitagene_scheduler::MAX_GAS_PATCHES).contains(&pattern.count)
+                || pattern.radius == 0
+                || pattern.inside_q16 < 0
+                || pattern.outside_q16 < 0)
+        {
+            return Err(format!(
+                "{name}_patches require count within [1, {}], positive radius and non-negative levels",
+                vitagene_scheduler::MAX_GAS_PATCHES
+            ));
+        }
     }
     if let Some(threshold) = scenario.kin_relatedness_threshold_q16
         && !(0..=KIN_RELATEDNESS_THRESHOLD_MAX_Q16).contains(&threshold)
@@ -1163,6 +1238,30 @@ pub fn apply_scenario(config: &mut SimConfig, scenario: &ScenarioFile) {
     }
     if let Some(carbon_dioxide) = scenario.carbon_dioxide_q16 {
         config.abiotic.carbon_dioxide_uniform_raw = carbon_dioxide;
+    }
+    let patch = |p: &NutrientPatchesFile| ToxinPatchPattern {
+        seed: p.seed.unwrap_or(config.seed),
+        count: p.count,
+        radius: p.radius,
+        inside_raw: p.inside_q16,
+        outside_raw: p.outside_q16,
+    };
+    if let Some(pattern) = &scenario.oxygen_patches {
+        config.abiotic.oxygen_patches = Some(patch(pattern));
+    }
+    if let Some(pattern) = &scenario.carbon_dioxide_patches {
+        config.abiotic.carbon_dioxide_patches = Some(patch(pattern));
+    }
+    for (channel, rate) in [
+        (ScenarioFieldChannel::Oxygen, scenario.oxygen_diffusion_q16),
+        (
+            ScenarioFieldChannel::CarbonDioxide,
+            scenario.carbon_dioxide_diffusion_q16,
+        ),
+    ] {
+        if let Some(raw) = rate {
+            set_fx_raw!(config.chemistry.diffusion_rates[channel.index()], raw);
+        }
     }
     if let Some(rate) = scenario.decomposition_rate_q16 {
         set_fx_raw!(config.abiotic.decomposition_rate_q16, rate);

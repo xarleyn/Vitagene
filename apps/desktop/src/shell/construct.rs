@@ -11,9 +11,11 @@ impl DesktopRuntime {
             );
             SimBridge::spawn_demo(1)
         });
-        // Auto-play the real headless core on launch; the protocol state still
-        // starts Paused and transitions through a normal Play command.
-        let _ = bridge.play();
+        // The host starts paused. Leave tick zero visible on explicit request.
+        let startup = crate::scenario_launch::StartupOptions::current();
+        if !startup.start_paused {
+            let _ = bridge.play();
+        }
         let session_path = ui_session::default_session_path();
         let (ui, loaded) = match session_path.as_deref() {
             Some(path) => match ui_session::load_session_file(path) {

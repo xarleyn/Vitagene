@@ -266,21 +266,27 @@ fn plan_inputs(
     Ok(plans)
 }
 
-/// Executes exactly one `1q` quantum of a catalog reaction atomically.
-///
-/// All checks (reactants, energy, light accumulator, output capacities) happen
-/// before any input is consumed. For light-driven reactions
-/// (`external_energy_raw > 0`, v1 photosynthesis) the cell must already have
-/// one full unit in `light_accumulator_raw`; this function consumes it on
-/// success but does not add local light (call [`accumulate_light`] or
-/// [`step_metabolism`] once per metabolic tick).
-pub fn execute_reaction_quantum(
-    cell: &mut Cell,
+/// Check a resolved cell reaction without reserving or withdrawing any matter.
+/// Used when a separate local resource would block an otherwise viable action.
+pub fn check_reaction_quantum(
+    cell: &Cell,
     reaction_id: u8,
-    env: &mut dyn EnvironmentExchange,
+    amount_raw: i32,
+    env: &dyn EnvironmentExchange,
     catalog: &ReactionCatalog,
     config: &MetabolismConfig,
-) -> Result<ReactionEffect, MetabolicError> {
+) -> Result<(), MetabolicError> {
+    require_reaction_amount(amount_raw)?;
+    prepare_reaction_quantum(cell, reaction_id, env, catalog, config).map(|_| ())
+}
+
+fn prepare_reaction_quantum<'a>(
+    cell: &Cell,
+    reaction_id: u8,
+    env: &dyn EnvironmentExchange,
+    catalog: &'a ReactionCatalog,
+    config: &MetabolismConfig,
+) -> Result<(&'a ReactionDef, Vec<InputPlan>, i32), MetabolicError> {
     if !cell.is_alive() {
         return Err(MetabolicError::CellDead(cell.id));
     }
@@ -332,7 +338,27 @@ pub fn execute_reaction_quantum(
 
     // 4. Output capacity checks.
     check_output_capacity(reaction, cell, env, config)?;
+    Ok((reaction, input_plans, light_required))
+}
 
+/// Executes exactly one `1q` quantum of a catalog reaction atomically.
+///
+/// All checks (reactants, energy, light accumulator, output capacities) happen
+/// before any input is consumed. For light-driven reactions
+/// (`external_energy_raw > 0`, v1 photosynthesis) the cell must already have
+/// one full unit in `light_accumulator_raw`; this function consumes it on
+/// success but does not add local light (call [`accumulate_light`] or
+/// [`step_metabolism`] once per metabolic tick).
+pub fn execute_reaction_quantum(
+    cell: &mut Cell,
+    reaction_id: u8,
+    env: &mut dyn EnvironmentExchange,
+    catalog: &ReactionCatalog,
+    config: &MetabolismConfig,
+) -> Result<ReactionEffect, MetabolicError> {
+    let (reaction, input_plans, light_required) =
+        prepare_reaction_quantum(cell, reaction_id, env, catalog, config)?;
+    let energy_delta = reaction.energy_delta_raw;
     // 5. Commit: withdraw local inputs first (with rollback if the adapter
     //    rejects a withdrawal), then mutate cell pools/energy/light, then
     //    deposit local outputs.

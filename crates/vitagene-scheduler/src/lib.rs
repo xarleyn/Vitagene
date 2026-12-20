@@ -44,6 +44,15 @@ mod env;
 mod error;
 mod founder_layout;
 mod frame;
+mod gas;
+mod gas_report;
+#[cfg(test)]
+#[path = "../tests/unit/gas_transport.rs"]
+mod gas_transport;
+pub use config::MAX_GAS_PATCHES;
+pub use gas::{GasActivity, GasBite, GasFailure, GasFlow, GasInventory};
+pub use gas_report::{GAS_TILE_SIZE, GasMonitor, GasRegion, GasReport};
+pub use vitagene_world::FieldChannel as ScenarioFieldChannel;
 mod hash;
 pub mod host;
 mod intervention;

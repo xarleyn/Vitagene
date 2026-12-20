@@ -3,6 +3,7 @@ mod chrome_center;
 mod chrome_top;
 mod construct;
 mod field_bridge;
+mod gas_inspector;
 mod genome_debugger;
 mod help;
 mod hud;

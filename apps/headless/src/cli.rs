@@ -60,6 +60,7 @@ pub(crate) struct CliArgs {
     pub(crate) genome: Option<String>,
     pub(crate) scenario: Option<String>,
     pub(crate) summary_every: Option<u64>,
+    pub(crate) gas_region: Option<(u32, u32)>,
     pub(crate) report_json: Option<String>,
     pub(crate) lod_level: Option<LodLevel>,
     pub(crate) lod_out: Option<String>,
@@ -163,6 +164,16 @@ where
             "--summary-every" => {
                 let value = parse_value(&mut iter, "--summary-every")?;
                 args.summary_every = Some(parse_u64_flag(&value, "--summary-every")?);
+            }
+            "--gas-region" => {
+                let value = parse_value(&mut iter, "--gas-region")?;
+                let (x, y) = value
+                    .split_once(',')
+                    .ok_or("--gas-region expects X,Y in field cells")?;
+                args.gas_region = Some((
+                    parse_u32_flag(x, "--gas-region")?,
+                    parse_u32_flag(y, "--gas-region")?,
+                ));
             }
             "--report-json" => {
                 args.report_json = Some(parse_value(&mut iter, "--report-json")?);
@@ -334,6 +345,7 @@ OPTIONS:\n\
   --assets-dir <dir>      assets root (genomes/, scenarios/); overrides env\n\
                           VITAGENE_ASSETS_DIR and directories next to the executable\n\
   --summary-every <n>     print a summary every n ticks; 0 disables (default 60)\n\
+  --gas-region <X,Y>      include the local gas budget at field cell X,Y (ruleset 4)\n\
   --report-json <path|-> write canonical run manifest JSON to path (or stdout)\n\
   --lod-level <0..3>      semantic LOD JSON for final tick: 0 world, 1 chunks,\n\
                           2 cells, 3 cell_detail (names accepted)\n\

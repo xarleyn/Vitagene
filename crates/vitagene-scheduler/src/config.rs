@@ -366,10 +366,13 @@ pub struct AbioticConfig {
     /// Fraction of each field cell's local detritus `D` converted to local
     /// `Nutrients` `N` per environment step, Q16.16 in `[0, 1]`.
     pub decomposition_rate_q16: Fx,
-    /// Static initial Oxygen field value (raw Q16.16 state, non-matter).
+    /// Initial oxygen level. Used as a finite local pool by ruleset 4.
     pub oxygen_uniform_raw: i32,
-    /// Static initial CarbonDioxide field value (raw Q16.16 state, non-matter).
+    /// Initial carbon dioxide level, in Q16.16 equivalents.
     pub carbon_dioxide_uniform_raw: i32,
+    /// Gas patches use the same geometry and seed stream as toxin patches.
+    pub oxygen_patches: Option<ToxinPatchPattern>,
+    pub carbon_dioxide_patches: Option<ToxinPatchPattern>,
     /// Optional deterministic toxin patches (overrides uniform Toxins).
     pub toxin_patches: Option<ToxinPatchPattern>,
     /// Optional deterministic temperature patches (mutually exclusive with
@@ -387,6 +390,8 @@ impl Default for AbioticConfig {
             decomposition_rate_q16: Fx::from_raw(DEFAULT_DECOMPOSITION_RATE_Q16_RAW),
             oxygen_uniform_raw: 0,
             carbon_dioxide_uniform_raw: 0,
+            oxygen_patches: None,
+            carbon_dioxide_patches: None,
             toxin_patches: None,
             temperature_patches: None,
             temperature_cycle: None,
@@ -411,6 +416,21 @@ impl AbioticConfig {
             return Err(SimConfigError::NegativeFieldValue(
                 "carbon_dioxide_uniform_raw",
             ));
+        }
+        for patches in [self.oxygen_patches, self.carbon_dioxide_patches]
+            .into_iter()
+            .flatten()
+        {
+            if !(1..=MAX_GAS_PATCHES).contains(&patches.count)
+                || patches.radius == 0
+                || patches.radius > i32::MAX as u32
+                || patches.inside_raw < 0
+                || patches.outside_raw < 0
+            {
+                return Err(SimConfigError::InvalidAbioticConfig(
+                    "invalid gas patch count, radius or level",
+                ));
+            }
         }
         if let Some(patches) = &self.toxin_patches
             && (patches.count == 0
@@ -934,7 +954,12 @@ pub enum Ruleset {
     /// Opt-in division geometry, pair-scoped attachment and checked gene
     /// transfer (ADR-0029 and ADR-0030).
     EcologyV3 = 3,
+    /// Finite local gas cycle and fuel grazing on top of v3 (ADR-0034).
+    EcologyV4 = vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET,
 }
+
+/// Bound the per-site work at genesis. Patch coordinates are never recomputed during a tick.
+pub const MAX_GAS_PATCHES: u32 = vitagene_protocol::snapshot_v2::MAX_GAS_PATCHES;
 
 // Ruleset 2 contact constants (ADR-0014). One energy unit is 256 raw.
 pub(crate) const PUNCTURE_COST: i64 = 8 * vitagene_cell::units::U_RAW;
@@ -1079,18 +1104,27 @@ impl Ruleset {
             1 => Some(Self::Legacy),
             2 => Some(Self::Ecology),
             3 => Some(Self::EcologyV3),
+            vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET => Some(Self::EcologyV4),
             _ => None,
         }
     }
 
     pub const fn uses_ecology(self) -> bool {
-        matches!(self, Self::Ecology | Self::EcologyV3)
+        !matches!(self, Self::Legacy)
+    }
+
+    pub const fn uses_v3_mechanics(self) -> bool {
+        matches!(self, Self::EcologyV3 | Self::EcologyV4)
+    }
+
+    pub const fn uses_gas_cycle(self) -> bool {
+        matches!(self, Self::EcologyV4)
     }
 
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
         let wear = match self {
             Self::Legacy => 0,
-            Self::Ecology | Self::EcologyV3 => {
+            Self::Ecology | Self::EcologyV3 | Self::EcologyV4 => {
                 age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS
             }
         };
@@ -1315,7 +1349,7 @@ impl SimConfig {
         self.ruleset = ruleset;
         self.physics.solver_version = match ruleset {
             Ruleset::Legacy | Ruleset::Ecology => vitagene_physics::PHYSICS_SOLVER_VERSION,
-            Ruleset::EcologyV3 => vitagene_physics::PHYSICS_SOLVER_VERSION_V2,
+            Ruleset::EcologyV3 | Ruleset::EcologyV4 => vitagene_physics::PHYSICS_SOLVER_VERSION_V2,
         };
         self.morphogenesis.physics.solver_version = self.physics.solver_version;
     }
@@ -1428,6 +1462,21 @@ impl SimConfig {
         self.offspring.validate()?;
         self.conjugation.validate()?;
         self.abiotic.validate()?;
+        if self.ruleset.uses_gas_cycle() {
+            if self.chemistry.decay_rate(FieldChannel::Oxygen) != Fx::ZERO
+                || self.chemistry.decay_rate(FieldChannel::CarbonDioxide) != Fx::ZERO
+            {
+                return Err(SimConfigError::InvalidAbioticConfig(
+                    "gas decay is not permitted in a closed gas cycle",
+                ));
+            }
+        } else if self.abiotic.oxygen_patches.is_some()
+            || self.abiotic.carbon_dioxide_patches.is_some()
+        {
+            return Err(SimConfigError::InvalidAbioticConfig(
+                "gas patches require ruleset 4",
+            ));
+        }
         self.differentiation.validate()?;
         Ok(())
     }

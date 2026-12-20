@@ -533,6 +533,7 @@ impl HostCore {
         // durable before installing a single change in the live world.
         self.sidecar_command_seq = self.sidecar_command_seq.saturating_add(1);
         self.sim = staged;
+        self.gas_monitor = crate::GasMonitor::new(&self.sim);
         self.revision = new_revision;
         if self.subscription.is_some() {
             self.publish_frame(self.state);

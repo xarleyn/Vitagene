@@ -5,6 +5,10 @@ use super::*;
 #[path = "../../tests/unit/contact_death_tests.rs"]
 mod contact_death_tests;
 
+#[cfg(test)]
+#[path = "../../tests/unit/gas_bite_tests.rs"]
+mod gas_bite_tests;
+
 #[derive(Default)]
 struct Dependents {
     reservations: Vec<u64>,
@@ -621,7 +625,7 @@ impl Simulation {
             direction.x.saturating_mul(distance_fx),
             direction.y.saturating_mul(distance_fx),
         );
-        let target = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+        let target = if self.config.ruleset.uses_v3_mechanics() {
             self.world.offset_position(from, offset)
         } else {
             self.world.normalize_position(from.saturating_add(offset))
@@ -1475,6 +1479,7 @@ impl Simulation {
             return Ok(());
         }
         let digest = dose.is_some();
+        let target_position = target.position;
         // DIGEST carries an enzymatic/oxidative component reduced by the
         // target's active `cool` pigment; PUNCTURE is physical and ignores
         // pigment multipliers (ADR-0013 §5).
@@ -1483,15 +1488,9 @@ impl Simulation {
         } else {
             0
         };
-        let target_b_reserved = self
-            .reservations
-            .reserved_pool_debit(partner, ResourceKind::Biomass.channel());
-        let target_m_reserved = self
-            .reservations
-            .reserved_pool_debit(partner, ResourceKind::Membrane.channel());
         let target_energy_available = i64::from(target.energy_raw.max(0))
             .saturating_sub(self.reservations.reserved_energy(partner));
-        let (cost, damage, b, m, energy) = if let Some(raw) = dose {
+        let (cost, damage, f, b, m, energy) = if let Some(raw) = dose {
             let amount = raw.min(combat.digest_max_dose_raw.max(1)).max(0);
             let scaled = |rate: i32| -> i32 {
                 let value = i64::from(rate).saturating_mul(i64::from(amount)) / Q_RAW;
@@ -1511,22 +1510,35 @@ impl Simulation {
                     .saturating_sub(credit)
                     .max(0)
             };
+            let available = |pool: ResourceKind, stock: i32| {
+                let reserved = self
+                    .reservations
+                    .reserved_pool_debit(partner, pool.channel())
+                    .min(i64::from(i32::MAX)) as i32;
+                stock.saturating_sub(reserved).max(0)
+            };
             let biomass_requested = i32::try_from(
                 i64::from(amount).saturating_mul(i64::from(combat.digest_biomass_ratio)),
             )
             .unwrap_or(i32::MAX);
-            let target_b = target
-                .free_biomass_raw()
-                .saturating_sub(target_b_reserved.min(i64::from(i32::MAX)) as i32)
-                .max(0);
-            let target_m = target
-                .free_membrane_raw()
-                .saturating_sub(target_m_reserved.min(i64::from(i32::MAX)) as i32)
-                .max(0);
-            let b = biomass_requested
-                .min(target_b)
+            // Only fuel actually delivered replaces biomass in the bite (ADR-0034).
+            let f = if self.config.ruleset.uses_gas_cycle() {
+                amount
+                    .min(biomass_requested)
+                    .min(available(ResourceKind::Fuel, target.f_raw))
+                    .min(room(ResourceKind::Fuel))
+            } else {
+                0
+            };
+            let b = (biomass_requested - f)
+                .min(available(ResourceKind::Biomass, target.free_biomass_raw()))
                 .min(room(ResourceKind::Biomass));
-            let m = amount.min(target_m).min(room(ResourceKind::Membrane));
+            let m = amount
+                .min(available(
+                    ResourceKind::Membrane,
+                    target.free_membrane_raw(),
+                ))
+                .min(room(ResourceKind::Membrane));
             let capacity = self
                 .config
                 .metabolism
@@ -1538,6 +1550,7 @@ impl Simulation {
             (
                 combat.digest_cost_raw,
                 scaled(combat.digest_damage_raw).max(1),
+                f,
                 b,
                 m,
                 energy,
@@ -1546,6 +1559,7 @@ impl Simulation {
             (
                 combat.puncture_cost_raw,
                 combat.puncture_damage_raw,
+                0,
                 0,
                 0,
                 0,
@@ -1571,7 +1585,7 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
-        let mut requests = Vec::with_capacity(5);
+        let mut requests = Vec::with_capacity(5 + usize::from(f > 0));
         requests.push(ReservationRequest::new(
             ReservationKey::EnergyDebit(id),
             cost,
@@ -1589,23 +1603,20 @@ impl Simulation {
                 i64::from(energy),
             ));
         }
-        if b > 0 {
-            requests.push(ReservationRequest::new(
-                ReservationKey::PoolDebit {
-                    cell: partner,
-                    channel: ResourceKind::Biomass.channel(),
-                },
-                i64::from(b),
-            ));
-        }
-        if m > 0 {
-            requests.push(ReservationRequest::new(
-                ReservationKey::PoolDebit {
-                    cell: partner,
-                    channel: ResourceKind::Membrane.channel(),
-                },
-                i64::from(m),
-            ));
+        for (pool, amount) in [
+            (ResourceKind::Fuel, f),
+            (ResourceKind::Biomass, b),
+            (ResourceKind::Membrane, m),
+        ] {
+            if amount > 0 {
+                requests.push(ReservationRequest::new(
+                    ReservationKey::PoolDebit {
+                        cell: partner,
+                        channel: pool.channel(),
+                    },
+                    i64::from(amount),
+                ));
+            }
         }
         let Some(ids) = self.reserve_action(id, action_ordinal, &requests) else {
             return Ok(());
@@ -1629,6 +1640,7 @@ impl Simulation {
             0
         };
         if let Some(target) = self.cells.get_mut(partner) {
+            target.f_raw -= f;
             target.b_raw -= b;
             target.m_raw -= m;
             target.energy_raw -= energy;
@@ -1656,21 +1668,24 @@ impl Simulation {
             _ => None,
         };
         let source = self.cells.get_mut(id).ok_or(SimError::MissingCell(id))?;
+        source.f_raw += f;
         source.b_raw += b;
         source.m_raw += m;
         source.energy_raw += energy - lost;
+        let matter = i64::from(f) + i64::from(b) + i64::from(m);
+        let fed = energy > lost || matter > 0;
         self.careers.record(id, |c| {
             credit(&mut c.actions_raw, cost);
-            if damage_raw > 0 || energy > lost || b > 0 || m > 0 {
+            if damage_raw > 0 || fed {
                 credit(&mut c.attacks, 1)
             }
             credit(&mut c.damage_dealt_raw, damage_raw);
             credit(&mut c.prey_energy_raw, energy - lost);
-            credit(&mut c.absorbed_raw, i64::from(b) + i64::from(m));
+            credit(&mut c.absorbed_raw, matter);
         });
         self.careers.record(partner, |c| {
             credit(&mut c.energy_lost_raw, energy);
-            credit(&mut c.lost_raw, i64::from(b) + i64::from(m));
+            credit(&mut c.lost_raw, matter);
         });
         self.heat_raw = self
             .heat_raw
@@ -1678,11 +1693,22 @@ impl Simulation {
             .ok_or(SimError::Overflow("heat"))?;
         let activity = self.activity.entry(id).or_default();
         activity.strike = self.tick.get();
-        if energy > lost || b > 0 || m > 0 {
+        if fed {
             activity.feeding = self.tick.get();
         }
         self.reservations.settle_batch(&ids);
         if digest {
+            if self.config.ruleset.uses_gas_cycle() {
+                let (x, y, _) = field_cell_coords(&self.world, target_position);
+                self.gas_activity.record_bite(
+                    id,
+                    partner,
+                    i64::from(f),
+                    i64::from(b),
+                    i64::from(m),
+                    (x, y),
+                );
+            }
             self.counters.digests = self.counters.digests.saturating_add(1);
             self.counters.digest_energy_spent_raw =
                 self.counters.digest_energy_spent_raw.saturating_add(cost);
@@ -1863,7 +1889,7 @@ impl Simulation {
                 self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
                 return Ok(());
             }
-            let (recombined, origins) = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+            let (recombined, origins) = if self.config.ruleset.uses_v3_mechanics() {
                 let mut rng = vitagene_genome::FnRng(|| self.rng_mutation.next_u64());
                 let Some(change) = recipient.checked_crossover(&donor, &mut rng) else {
                     self.reject_mechanical_action();
@@ -1942,7 +1968,7 @@ impl Simulation {
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
-        let change = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+        let change = if self.config.ruleset.uses_v3_mechanics() {
             vitagene_genome::mutate::checked_gene_transfer(&recipient, &donor, locus)
                 .map(|change| (change.genome, Some(change.recipient_indices)))
         } else {
@@ -2035,7 +2061,7 @@ impl Simulation {
                     .pending_attach
                     .get(&request.partner)
                     .is_some_and(|back| back.partner == request.cell);
-                if (reciprocal || self.config.ruleset != crate::Ruleset::EcologyV3)
+                if (reciprocal || !self.config.ruleset.uses_v3_mechanics())
                     && let Some(removed) = self.pending_attach.remove(&request.partner)
                 {
                     self.release_attachment_reservation(removed.cell, removed.partner);

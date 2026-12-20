@@ -603,7 +603,7 @@ pub(crate) fn sense_inputs_for_context(
     // per-channel differences are identical to calling `sample_field` twice.
     if reads.gradients() {
         let step = world.cell_size();
-        let (plus_pos, minus_pos) = if ruleset == crate::Ruleset::EcologyV3 {
+        let (plus_pos, minus_pos) = if ruleset.uses_v3_mechanics() {
             let offset = Vec2::new(step, Fx::ZERO);
             (
                 world.offset_position(pos, offset),
@@ -765,6 +765,7 @@ pub struct Simulation {
     pub(crate) last_chemistry_report: Option<StepReport>,
     pub(crate) capture_plan: TickCapturePlan,
     pub(crate) tick_capture: TickCapture,
+    pub(crate) gas_activity: crate::GasActivity,
     pub(crate) activity: BTreeMap<CellId, crate::frame::Activity>,
     /// Ephemeral derived phenotype cache (`GenomeId -> PhenotypeV1`). Not
     /// authoritative state, never hashed, persisted or RNG-consuming; rebuilt

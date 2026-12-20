@@ -314,8 +314,13 @@ impl SimBridge {
     }
 
     /// Drains the latest full frame slot. Never blocks on the worker.
+    #[cfg(test)]
     pub fn poll_frame(&self) -> Option<FrameDelivery> {
         lock(&self.shared).take_latest()
+    }
+
+    pub(crate) fn poll_frame_with_gas(&self) -> Option<(FrameDelivery, Option<Arc<GasReport>>)> {
+        lock(&self.shared).take_latest_with_gas()
     }
 
     /// Drains explicit bridge notices (gaps, stale/invalid frames, errors, resync).

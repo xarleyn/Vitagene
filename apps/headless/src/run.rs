@@ -47,6 +47,45 @@ fn print_summary_line(summary: &SimSummary) {
     );
 }
 
+fn print_gas(
+    monitor: Option<&vitagene_scheduler::GasMonitor>,
+    sim: &Simulation,
+    site: Option<(u32, u32)>,
+) {
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let report = monitor.report(sim);
+    let print = |name: &str, r: &vitagene_scheduler::GasRegion| {
+        let id = |cell: Option<CellId>| cell.map_or_else(|| "-".into(), |id| id.raw().to_string());
+        println!(
+            "gas: scope={name} from={} to={} oxygen_raw={} carbon_dioxide_raw={} oxygen_inflow_raw={} carbon_dioxide_inflow_raw={} produced_raw={} consumed_raw={} detritus_raw={} returned_nutrients_raw={} grazed_raw={} shortages={} last_failure={:?} producer={} eater={} scavenger={}",
+            report.start_tick,
+            report.end_tick,
+            r.oxygen_raw,
+            r.carbon_dioxide_raw,
+            r.oxygen_inflow_raw,
+            r.carbon_dioxide_inflow_raw,
+            r.produced_raw,
+            r.consumed_raw,
+            r.detritus_raw,
+            r.returned_nutrients_raw,
+            r.grazed_raw,
+            r.shortages,
+            r.last_failure,
+            id(r.producer),
+            id(r.eater),
+            id(r.scavenger)
+        );
+    };
+    print("world", &report.total);
+    if let Some((x, y)) = site
+        && let Some(region) = report.region(x, y)
+    {
+        print(&format!("{x},{y}"), region);
+    }
+}
+
 fn print_final(sim: &Simulation, summary: &SimSummary) {
     let metadata = sim.metrics();
     let last_metrics = sim.last_metrics();
@@ -307,6 +346,19 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
         "mixed"
     };
     let instruction_count: usize = founders.iter().map(|g| g.instructions).sum();
+    let mut gas = vitagene_scheduler::GasMonitor::new(&sim);
+    if let Some((x, y)) = args.gas_region {
+        if gas.is_none() {
+            return Err("--gas-region requires ruleset 4".into());
+        }
+        if x >= sim.world().width_cells() || y >= sim.world().height_cells() {
+            return Err("--gas-region outside field grid".into());
+        }
+    }
+    if gas.is_some() && args.export_profile == ExportProfile::LegacyV11 {
+        return Err("ruleset 4 requires the complete export profile".into());
+    }
+    let initial_inventory = sim.gas_inventory().map(|g| g.closed_sums());
     let mut feeding = FeedingStats::default();
     println!(
         "Vitagene headless simulation: scenario={} seed={} ticks={} cells={} genome={} genome_instructions={} world={}x{} cell_size_q16={} max_cells={} summary_every={}",
@@ -332,10 +384,14 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
             )
         })?;
         feeding.record(&sim);
+        if let Some(monitor) = &mut gas {
+            monitor.observe(&sim);
+        }
         let tick = sim.tick().get();
         if summary_every > 0 && tick.is_multiple_of(summary_every) {
             print_summary_line(&sim.summary());
             feeding.print(&sim);
+            print_gas(gas.as_ref(), &sim, args.gas_region);
         }
         if let Some(cadence) = hash_cadence
             && cadence.is_due(sim.tick())
@@ -348,6 +404,13 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     print_final(&sim, &summary);
     if summary_every == 0 || !sim.tick().get().is_multiple_of(summary_every) {
         feeding.print(&sim);
+        print_gas(gas.as_ref(), &sim, args.gas_region);
+    }
+    if sim.gas_inventory().map(|g| g.closed_sums()) != initial_inventory {
+        return Err(format!(
+            "gas inventory mismatch at tick {}",
+            sim.tick().get()
+        ));
     }
     if !summary.balanced {
         return Err(format!(

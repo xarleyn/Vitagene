@@ -252,6 +252,7 @@ impl Simulation {
             crate::Ruleset::Legacy => b"vitagene-sim-state-v1",
             crate::Ruleset::Ecology => b"vitagene-sim-state-v2",
             crate::Ruleset::EcologyV3 => b"vitagene-sim-state-v3",
+            crate::Ruleset::EcologyV4 => b"vitagene-sim-state-v4",
         });
 
         let cfg = &self.config;
@@ -782,6 +783,18 @@ impl Simulation {
         // config is neutral and all counters are zero so legacy/default state
         // hashes remain byte-identical.
         let abiotic = &cfg.abiotic;
+        if cfg.ruleset.uses_gas_cycle() {
+            for pattern in [abiotic.oxygen_patches, abiotic.carbon_dioxide_patches] {
+                put_u8(&mut h, u8::from(pattern.is_some()));
+                if let Some(p) = pattern {
+                    put_u64(&mut h, p.seed);
+                    put_u32(&mut h, p.count);
+                    put_u32(&mut h, p.radius);
+                    put_i32(&mut h, p.inside_raw);
+                    put_i32(&mut h, p.outside_raw);
+                }
+            }
+        }
         let counters = &self.counters;
         if !crate::config::abiotic_config_is_default(cfg)
             || counters.decomposition_processed_raw != 0

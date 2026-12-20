@@ -132,6 +132,18 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/reference/g22_skimmer.asm",
         source: include_str!("../../../genomes/reference/g22_skimmer.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g23_meadow.asm",
+        source: include_str!("../../../genomes/reference/g23_meadow.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g24_bough.asm",
+        source: include_str!("../../../genomes/reference/g24_bough.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g25_grazer.asm",
+        source: include_str!("../../../genomes/reference/g25_grazer.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -147,6 +159,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/open_lagoon.json",
         source: include_str!("../../../scenarios/open_lagoon.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/breathing_lagoon.json",
+        source: include_str!("../../../scenarios/breathing_lagoon.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/genesis_phototroph.json",

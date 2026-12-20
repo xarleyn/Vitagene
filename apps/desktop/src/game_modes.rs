@@ -340,10 +340,11 @@ pub enum ScenarioId {
     S11GreenBeard,
     DesktopLiving,
     OpenLagoon,
+    BreathingLagoon,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 17] = [
+    pub const ALL: [ScenarioId; 18] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -361,6 +362,7 @@ impl ScenarioId {
         ScenarioId::S11GreenBeard,
         ScenarioId::DesktopLiving,
         ScenarioId::OpenLagoon,
+        ScenarioId::BreathingLagoon,
     ];
 
     /// Stable scenario id == JSON `name` (untranslated).
@@ -383,6 +385,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "s11_green_beard",
             ScenarioId::DesktopLiving => "desktop_living",
             ScenarioId::OpenLagoon => "open_lagoon",
+            ScenarioId::BreathingLagoon => "breathing_lagoon",
         }
     }
 
@@ -406,6 +409,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "scenarios/s11_green_beard.json",
             ScenarioId::DesktopLiving => "scenarios/desktop_living.json",
             ScenarioId::OpenLagoon => "scenarios/open_lagoon.json",
+            ScenarioId::BreathingLagoon => "scenarios/breathing_lagoon.json",
         }
     }
 
@@ -432,6 +436,7 @@ impl ScenarioId {
             ScenarioId::S11GreenBeard => "scenario.s11_green_beard.desc",
             ScenarioId::DesktopLiving => "scenario.desktop_living.desc",
             ScenarioId::OpenLagoon => "scenario.open_lagoon.desc",
+            ScenarioId::BreathingLagoon => "scenario.breathing_lagoon.desc",
         }
     }
 

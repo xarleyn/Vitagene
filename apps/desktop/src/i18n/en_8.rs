@@ -66,6 +66,14 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ),
     ("scenario.desktop_living.title", "Lagoon"),
     ("scenario.open_lagoon.title", "Open Lagoon"),
+    ("scenario.breathing_lagoon.title", "Breathing Lagoon"),
+    (
+        "scenario.breathing_lagoon.desc",
+        "By day the meadows feed their neighbours and release oxygen. At night grazers and scavengers compete for the last oxygen in the bay.",
+    ),
+    ("lab.library.g23_meadow", "Meadow"),
+    ("lab.library.g24_bough", "Bough"),
+    ("lab.library.g25_grazer", "Grazer"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",

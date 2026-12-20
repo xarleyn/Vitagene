@@ -1,0 +1,236 @@
+use super::*;
+
+#[test]
+fn gas_off_is_only_announced_after_an_older_world_publishes_its_frame() {
+    let backend = crate::sim_bridge::SchedulerBackend::connect().unwrap();
+    let bridge = SimBridge::spawn(Box::new(backend), Default::default());
+    let mut app = gpui::TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+            runtime.poll_requested = false;
+            runtime
+        });
+        cx.simulate_resize(size(px(1280.0), px(1024.0)));
+        cx.update(|window, app| window.draw(app).clear(app));
+        assert!(cx.debug_bounds("gas-off").is_none());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.poll_bridge(Instant::now());
+                cx.notify();
+                runtime.frames.current_frame.is_some()
+            })
+        }) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|window, app| window.draw(app).clear(app));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("gas-off").is_some());
+        assert!(cx.debug_bounds("gas-inspector").is_none());
+        assert_eq!(tr(Language::Ru, "gas.off"), "Круговорот газов выключен");
+        assert_eq!(tr(Language::En, "gas.off"), "Gas cycle is off");
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+/// GPUI test-support draws into the in-memory test window.
+#[test]
+fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_time() {
+    use crate::sim_bridge::SchedulerBackend;
+    use gpui::{Modifiers, TestAppContext};
+    use vitagene_scheduler::{Ruleset, SimConfig, SimHost, Simulation};
+
+    let mut config = SimConfig {
+        initial_cells: 1,
+        light_uniform_raw: 1 << 16,
+        ..SimConfig::default()
+    };
+    config.set_ruleset_profile(Ruleset::EcologyV4);
+    config.world.width_cells = 512;
+    config.world.height_cells = 512;
+    config.abiotic.carbon_dioxide_uniform_raw = 4 << 16;
+    let sim =
+        Simulation::from_asm(config, "GENE Day\n LOAD R0, #1\n CONVERT R0, 0, 1\nEND\n").unwrap();
+    let host = SimHost::spawn(sim).unwrap();
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::from_host(host)),
+        Default::default(),
+    );
+    let mut app = TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+            runtime.ui.set_language(Language::Ru);
+            runtime.ui.layout.set_inspector_width(240.0);
+            runtime
+        });
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut requested = false;
+        loop {
+            let ready = cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.poll_bridge(Instant::now());
+                    if !requested && runtime.frames.gas_report.is_some() {
+                        runtime.bridge.step(6).unwrap();
+                        requested = true;
+                    }
+                    cx.notify();
+                    runtime
+                        .frames
+                        .gas_report
+                        .as_ref()
+                        .is_some_and(|g| g.end_tick == 6)
+                })
+            });
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for control in ["gas-layers", "gas.producer"] {
+            cx.update(|window, app| window.draw(app).clear(app));
+            cx.run_until_parked();
+            let bounds = cx.debug_bounds(control).expect("gas panel action");
+            let panel = cx.debug_bounds("gas-inspector").unwrap();
+            assert!(cx.debug_bounds("gas-off").is_none());
+            assert!(panel.contains(&bounds.center()));
+            let body = cx.debug_bounds("inspector-body").unwrap();
+            assert!(
+                body.contains(&bounds.center()),
+                "{control} {bounds:?} outside {body:?}"
+            );
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.run_until_parked();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ready = cx.update(|_, app| {
+                view.update(app, |runtime, _| {
+                    runtime.poll_bridge(Instant::now());
+                    assert!(
+                        runtime.field_layers.last_error.is_none(),
+                        "{:?}",
+                        runtime.field_layers.last_error
+                    );
+                    assert!(runtime.field_layers.oversized_grid.is_none());
+                    runtime.field_layers.layers.len() == 2
+                })
+            });
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected both gas overlays for a 512 × 512 world"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|_, app| {
+            let runtime = view.read(app);
+            assert_eq!(runtime.field_layers.selected, [4, 5]);
+            for id in [4, 5] {
+                let layer = &runtime.field_layers.layers[&id];
+                assert_eq!((layer.width, layer.height, layer.tick), (512, 512, 6));
+            }
+            let report = runtime.frames.gas_report.as_deref().unwrap();
+            assert_eq!(report.regions.len(), 64 * 64);
+            assert!(report.region(511, 511).is_some());
+            assert_eq!(runtime.selected_cell_id(), Some(1));
+            let frame = runtime.frames.current_frame.as_ref().unwrap();
+            assert_eq!(frame.tick, 6);
+            assert_eq!(frame.summary.state, SimState::Paused);
+            let cell = frame.cells[0];
+            assert_eq!(
+                runtime.shared.borrow().camera.center(),
+                Vec2::new(fixed_to_f32(cell.x_q16_16), fixed_to_f32(cell.y_q16_16))
+            );
+        });
+        cx.simulate_resize(size(px(1024.0), px(576.0)));
+        cx.update(|window, app| window.draw(app).clear(app));
+        cx.run_until_parked();
+        let gas = cx.debug_bounds("gas-inspector").unwrap();
+        assert!(gas.top() >= cx.debug_bounds("inspector-passport").unwrap().bottom());
+        assert!(gas.size.width <= cx.debug_bounds("inspector-body").unwrap().size.width);
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn gas_inspector_maps_non_unit_positions_and_clipped_edge_regions() {
+    const SIZE: i32 = 2 << 16;
+    let mut report = GasReport {
+        start_tick: 84,
+        end_tick: 87,
+        width: 17,
+        height: 11,
+        cell_size_raw: SIZE,
+        tile_size: 8,
+        total: GasRegion::default(),
+        regions: vec![GasRegion::default(); 6],
+    };
+    report.regions[5].shortages = 3;
+    let (region, name) = local_region(&report, 16 * SIZE, 10 * SIZE, Language::Ru).unwrap();
+    assert_eq!(name, "Участок x 16–16 · y 8–10");
+    assert_eq!(region.shortages, 3);
+    assert_eq!(
+        local_region(&report, 16 * SIZE - 1, 10 * SIZE, Language::En)
+            .unwrap()
+            .0
+            .shortages,
+        0
+    );
+    assert!(local_region(&report, -1, 0, Language::En).is_none());
+    assert!(local_region(&report, 17 * SIZE + 1, 0, Language::En).is_none());
+    assert_eq!(
+        interval_label(Language::Ru, &report),
+        "Тики 85–87 · количество в q"
+    );
+    report.end_tick = report.start_tick;
+    assert_eq!(
+        interval_label(Language::En, &report),
+        "Tick 84 · initial stocks in q"
+    );
+}
+
+#[test]
+fn gas_inspector_preserves_gross_flows_signs_and_localized_failure_reasons() {
+    let area = GasRegion {
+        oxygen_raw: 100,
+        carbon_dioxide_raw: 87,
+        produced_raw: 12,
+        consumed_raw: 10,
+        oxygen_inflow_raw: -2,
+        carbon_dioxide_inflow_raw: 2,
+        ..GasRegion::default()
+    };
+    assert_eq!(
+        gas_rows(&area),
+        [
+            ("gas.stock", 100, 87),
+            ("gas.production", 12, 10),
+            ("gas.consumption", 10, 12),
+            ("gas.transport", -2, 2),
+        ]
+    );
+    assert_eq!(quantity(0, true), "0");
+    assert_eq!(quantity(-1, true), "-0.00002");
+    assert_eq!(quantity(1 << 15, true), "+0.5");
+    assert_eq!(quantity(10 << 16, false), "10");
+    for reason in [
+        GasFailure::Oxygen,
+        GasFailure::CarbonDioxide,
+        GasFailure::GasCapacity,
+        GasFailure::Temperature,
+        GasFailure::Reaction,
+    ] {
+        let key = failure_key(reason);
+        for lang in Language::ALL {
+            assert!(!tr(lang, key).contains('⟦'));
+        }
+        assert_ne!(tr(Language::En, key), tr(Language::Ru, key));
+    }
+}

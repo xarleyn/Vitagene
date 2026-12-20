@@ -92,6 +92,40 @@ fn apply(sim: &mut Simulation, operations: Vec<EnvironmentOperationV1>, matter: 
 }
 
 #[test]
+fn closed_gas_intervals_record_external_organic_input_and_replay_it_exactly() {
+    let mut cfg = new_sim().config().clone();
+    cfg.set_ruleset_profile(crate::Ruleset::EcologyV4);
+    cfg.abiotic.oxygen_uniform_raw = Fx::ONE_RAW;
+    let mut sim = Simulation::from_asm(cfg, "GENE Rest\n    HALT\nEND\n").unwrap();
+    sim.run_ticks(6).unwrap();
+    let before = sim.to_snapshot_v2_complete(WORLD).unwrap();
+    let [mass, carbon, gases] = sim.gas_inventory().unwrap().closed_sums();
+    for field_id in [5, 6] {
+        let direct = EnvironmentOperationV1::ApplyMatterPulse {
+            field_id,
+            layer: 0,
+            chunk_x: 1,
+            chunk_y: 1,
+            delta_q16_16: Q_RAW,
+        };
+        reject(&mut sim, &edit(vec![direct], Q_RAW, 0));
+    }
+    apply(&mut sim, vec![toxin(1, Q_RAW)], Q_RAW, TOXIN_ENERGY);
+    let expected = [mass + i128::from(Q_RAW), carbon + i128::from(Q_RAW), gases];
+    assert_eq!(sim.gas_inventory().unwrap().closed_sums(), expected);
+    let mut replayed = Simulation::from_snapshot_v2(&before).unwrap();
+    apply_replay_input(&mut replayed, sim.replay_log().records().last().unwrap()).unwrap();
+    assert_eq!(replayed.state_hash(), sim.state_hash());
+    sim.run_ticks(12).unwrap();
+    replayed.run_ticks(12).unwrap();
+    assert_eq!(sim.gas_inventory().unwrap().closed_sums(), expected);
+    assert!(
+        replayed.to_snapshot_v2_complete(WORLD).unwrap()
+            == sim.to_snapshot_v2_complete(WORLD).unwrap()
+    );
+}
+
+#[test]
 fn full_chunk_toxin_requires_both_deltas_before_journaling() {
     let mut sim = new_sim();
     let matter = 16 * 16 * Q_RAW;

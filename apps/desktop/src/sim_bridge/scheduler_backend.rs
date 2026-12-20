@@ -113,6 +113,15 @@ impl SchedulerBackend {
         let sim = crate::scenario_launch::PreparedScenarioLaunch::startup()
             .and_then(|plan| plan.build_simulation())
             .map_err(|detail| sim_error(SimErrorCode::InvalidPayload, false, detail))?;
+        if sim.config().ruleset.uses_gas_cycle() {
+            eprintln!(
+                "[vitagene-desktop] scenario=breathing_lagoon ruleset={} founders={} tick={} start_paused={}",
+                sim.config().ruleset as u32,
+                sim.config().initial_cells,
+                sim.tick().get(),
+                crate::scenario_launch::StartupOptions::current().start_paused,
+            );
+        }
         match WorldRepository::open(dir) {
             Ok(repository) => {
                 let diagnostics_repo = WorldRepository::open(dir).ok();
@@ -318,14 +327,17 @@ impl SchedulerBackend {
     }
 
     pub(super) fn drain_frame(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
-        let (frame, stats) = self.host.take_latest_frame_with_stats();
+        let (frame, stats, gas) = self.host.take_latest_frame_with_gas();
         if self.last_publication != stats {
             self.last_publication = stats;
             emit(SourceOutput::HostPublicationStats(stats));
         }
         if let Some(frame) = frame {
             self.observe_frame(&frame);
-            emit(SourceOutput::Frame(frame));
+            emit(match gas {
+                Some(report) => SourceOutput::FrameWithGas(frame, report),
+                None => SourceOutput::Frame(frame),
+            });
         }
     }
 

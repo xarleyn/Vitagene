@@ -323,6 +323,8 @@ pub(super) fn abiotic_from_v2(dto: Option<&AbioticConfigV2>) -> AbioticConfig {
         decomposition_rate_q16: Fx::from_raw(dto.decomposition_rate_raw),
         oxygen_uniform_raw: dto.oxygen_uniform_raw,
         carbon_dioxide_uniform_raw: dto.carbon_dioxide_uniform_raw,
+        oxygen_patches: None,
+        carbon_dioxide_patches: None,
         toxin_patches: dto.toxin_patches.map(|p| ToxinPatchPattern {
             seed: p.seed,
             count: p.count,
@@ -655,6 +657,19 @@ pub(crate) fn world_config_to_v2(
         differentiation: differentiation_config_to_v2(config),
         phenotype: phenotype_config_to_v2(config),
         kin: kin_config_to_v2(config),
+        gas_cycle: config.ruleset.uses_gas_cycle().then(|| {
+            let patch = |p: ToxinPatchPattern| FieldPatchPatternV2 {
+                seed: p.seed,
+                count: p.count,
+                radius: p.radius,
+                inside_raw: p.inside_raw,
+                outside_raw: p.outside_raw,
+            };
+            vitagene_protocol::snapshot_v2::GasCycleConfigV2 {
+                oxygen_patches: config.abiotic.oxygen_patches.map(patch),
+                carbon_dioxide_patches: config.abiotic.carbon_dioxide_patches.map(patch),
+            }
+        }),
     };
     // Derive the manifest ruleset hash deterministically from the canonical
     // config payload (placeholder zero digest first, then final digest).
@@ -876,5 +891,19 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         metrics_max_rows,
     };
     apply_surface_config_from_v2(&mut config, dto.surface.as_ref())?;
+    if config.ruleset.uses_gas_cycle() != dto.gas_cycle.is_some() {
+        return Err(snap_err("gas cycle extension and ruleset must agree"));
+    }
+    if let Some(gas) = dto.gas_cycle {
+        let patch = |p: FieldPatchPatternV2| ToxinPatchPattern {
+            seed: p.seed,
+            count: p.count,
+            radius: p.radius,
+            inside_raw: p.inside_raw,
+            outside_raw: p.outside_raw,
+        };
+        config.abiotic.oxygen_patches = gas.oxygen_patches.map(patch);
+        config.abiotic.carbon_dioxide_patches = gas.carbon_dioxide_patches.map(patch);
+    }
     Ok(config)
 }

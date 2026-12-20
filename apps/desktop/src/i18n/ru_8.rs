@@ -66,6 +66,14 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ),
     ("scenario.desktop_living.title", "Лагуна"),
     ("scenario.open_lagoon.title", "Большая Лагуна"),
+    ("scenario.breathing_lagoon.title", "Дышащая Лагуна"),
+    (
+        "scenario.breathing_lagoon.desc",
+        "Днём заросли кормят соседей и выделяют кислород. Ночью за последний кислород в бухте борются едоки и Сборщики.",
+    ),
+    ("lab.library.g23_meadow", "Ковёр"),
+    ("lab.library.g24_bough", "Ветвь"),
+    ("lab.library.g25_grazer", "Щипач"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Четыре группы по 32 клетки. Охотники отдыхают до голода и обходят родню. Парусники образуют колонии, Сборщики доедают остатки.",

@@ -174,6 +174,9 @@ pub const REFERENCE_GENOMES: &[(&str, &str)] = reference_genomes![
     "g20_ember",
     "g21_sail",
     "g22_skimmer",
+    "g23_meadow",
+    "g24_bough",
+    "g25_grazer",
 ];
 
 /// Repeated slots set founder abundance only. No genome index is consulted after genesis.
@@ -237,6 +240,7 @@ pub struct FramePublicationStats {
 #[derive(Default)]
 struct FrameSlot {
     latest: Option<SimFrameV1>,
+    gas: Option<Arc<crate::GasReport>>,
     stats: FramePublicationStats,
 }
 
@@ -258,14 +262,16 @@ impl HostShared {
         }
     }
 
-    fn publish_frame(&self, frame: SimFrameV1) {
+    fn publish_frame(&self, frame: SimFrameV1, gas: Option<Arc<crate::GasReport>>) {
         let mut slot = lock(&self.frames);
+        let previous_gas = std::mem::replace(&mut slot.gas, gas);
         let previous = slot.latest.replace(frame);
         if previous.is_some() {
             slot.stats.overwritten = slot.stats.overwritten.saturating_add(1);
         }
         // Release the slot before deallocating the replaced frame.
         drop(slot);
+        drop(previous_gas);
     }
 
     fn record_frame_failure(&self) {
@@ -274,8 +280,19 @@ impl HostShared {
     }
 
     fn take_frame(&self) -> (Option<SimFrameV1>, FramePublicationStats) {
+        let (frame, stats, _) = self.take_frame_with_gas();
+        (frame, stats)
+    }
+
+    fn take_frame_with_gas(
+        &self,
+    ) -> (
+        Option<SimFrameV1>,
+        FramePublicationStats,
+        Option<Arc<crate::GasReport>>,
+    ) {
         let mut slot = lock(&self.frames);
-        (slot.latest.take(), slot.stats)
+        (slot.latest.take(), slot.stats, slot.gas.take())
     }
 
     fn push_event(&self, event: SimEventV1) {
@@ -660,6 +677,17 @@ impl SimHost {
         self.shared.take_frame()
     }
 
+    /// Atomically take the frame and the matching read-only local gas report.
+    pub fn take_latest_frame_with_gas(
+        &self,
+    ) -> (
+        Option<SimFrameV1>,
+        FramePublicationStats,
+        Option<Arc<crate::GasReport>>,
+    ) {
+        self.shared.take_frame_with_gas()
+    }
+
     /// Drains buffered observational events (`StateChanged`, `SimulationError`,
     /// `BreakpointHit`, `TraceDropped`, `CellBorn`/`CellDied`, `Mutation`, and
     /// the ephemeral VFX events `0x200C..=0x2012`).
@@ -790,6 +818,7 @@ struct BreakpointEntry {
 
 struct HostCore {
     sim: Simulation,
+    gas_monitor: Option<crate::GasMonitor>,
     shared: Arc<HostShared>,
     identity: Arc<Mutex<HostIdentity>>,
     world_id: WorldId,

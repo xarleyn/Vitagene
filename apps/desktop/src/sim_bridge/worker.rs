@@ -14,19 +14,10 @@ pub(super) fn process_outputs(
         match output {
             SourceOutput::HostPublicationStats(stats) => lock(shared).host_publication = stats,
             SourceOutput::Frame(frame) => {
-                let rejection = lock(shared).accept_frame(frame);
-                if let Err(rejection) = rejection
-                    && resync_reason.is_none()
-                {
-                    resync_reason = Some(match rejection {
-                        FrameRejection::Invalid(detail) => {
-                            format!("invalid frame rejected: {detail}")
-                        }
-                        FrameRejection::Stale { reason, .. } => {
-                            format!("stale frame rejected: {}", reason.label())
-                        }
-                    });
-                }
+                accept_frame(shared, frame, None, &mut resync_reason);
+            }
+            SourceOutput::FrameWithGas(frame, report) => {
+                accept_frame(shared, frame, Some(report), &mut resync_reason);
             }
             SourceOutput::Control(control) => lock(shared).apply_control(control),
             SourceOutput::FrameGap(gap) => lock(shared).record_source_gap(gap),
@@ -35,6 +26,25 @@ pub(super) fn process_outputs(
         }
     }
     resync_reason
+}
+
+fn accept_frame(
+    shared: &Mutex<BridgeShared>,
+    frame: SimFrameV1,
+    gas: Option<Arc<GasReport>>,
+    resync_reason: &mut Option<String>,
+) {
+    let result = lock(shared).accept_frame_with_gas(frame, gas);
+    if let Err(rejection) = result
+        && resync_reason.is_none()
+    {
+        *resync_reason = Some(match rejection {
+            FrameRejection::Invalid(detail) => format!("invalid frame rejected: {detail}"),
+            FrameRejection::Stale { reason, .. } => {
+                format!("stale frame rejected: {}", reason.label())
+            }
+        });
+    }
 }
 
 pub(super) fn finish_outputs(

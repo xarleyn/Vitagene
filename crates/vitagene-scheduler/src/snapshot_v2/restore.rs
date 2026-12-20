@@ -56,6 +56,16 @@ impl Simulation {
             }
             if index < V2_FIELD_CHANNEL_COUNT {
                 let channel = FieldChannel::ALL[index];
+                if config.ruleset.uses_gas_cycle()
+                    && matches!(channel, FieldChannel::Oxygen | FieldChannel::CarbonDioxide)
+                    && channel_dto
+                        .current_raw
+                        .iter()
+                        .chain(&channel_dto.next_raw)
+                        .any(|&value| value < 0)
+                {
+                    return Err(snap_err("negative gas stock in field buffer"));
+                }
                 let current = world.fields_mut().current_mut(channel);
                 for (dst, raw) in current.iter_mut().zip(&channel_dto.current_raw) {
                     *dst = Fx::from_raw(*raw);
@@ -456,6 +466,7 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            gas_activity: crate::GasActivity::default(),
             activity: Default::default(),
             phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
             careers: Default::default(),

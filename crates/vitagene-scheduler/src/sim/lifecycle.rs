@@ -1,4 +1,14 @@
+use super::abiotic::GasExchange;
 use super::*;
+use crate::GasFailure;
+use vitagene_metabolism::{
+    REACTION_BIOMASS_CATABOLISM, REACTION_DETOXIFICATION, REACTION_DIGESTION,
+    REACTION_PHOTOSYNTHESIS, REACTION_RESPIRATION,
+};
+
+#[cfg(test)]
+#[path = "../../tests/unit/gas_cycle_tests.rs"]
+mod gas_cycle_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/metabolic_queue_tests.rs"]
@@ -352,6 +362,7 @@ impl Simulation {
             && temperature
                 .is_none_or(|raw| temperature_config.reaction_factor_q16(raw) < Fx::ONE_RAW);
         let metabolic_ordinal = self.counters.metabolism_steps;
+        let gas_cycle = self.config.ruleset.uses_gas_cycle();
         for (_, cell, light_raw, envelopes) in &mut cells_pending {
             let cell_id = cell.id;
             let pos = cell.position;
@@ -420,6 +431,16 @@ impl Simulation {
                 if !cell.is_alive() {
                     break;
                 }
+                let gas_reaction = match key {
+                    MetabolicKey::Reaction(
+                        id @ (REACTION_PHOTOSYNTHESIS
+                        | REACTION_RESPIRATION
+                        | REACTION_DIGESTION
+                        | REACTION_DETOXIFICATION
+                        | REACTION_BIOMASS_CATABOLISM),
+                    ) if gas_cycle => Some(id),
+                    _ => None,
+                };
                 if let Some(temperature_raw) = temperature_raw
                     && let MetabolicKey::Reaction(reaction_id) = key
                 {
@@ -430,6 +451,16 @@ impl Simulation {
                         offset,
                     ) {
                         deferred_here = deferred_here.saturating_add(1);
+                        if let Some(id) = gas_reaction {
+                            self.gas_activity.record(
+                                Some(cell_id),
+                                fx,
+                                fy,
+                                id,
+                                0,
+                                Some(GasFailure::Temperature),
+                            );
+                        }
                         continue;
                     }
                 }
@@ -444,10 +475,68 @@ impl Simulation {
                     }
                     other => other,
                 };
+                // Metabolism validates and commits matter and energy atomically.
+                // Its environment cannot change the two preflighted gas fields.
+                let exchange = if let Some(id) = gas_reaction {
+                    match GasExchange::plan(env.world, fx, fy, id, Q_RAW) {
+                        Ok(exchange) => {
+                            let reaction = self
+                                .catalog
+                                .get(id)
+                                .ok_or(SimError::Invariant("gas reaction"))?;
+                            self.heat_raw
+                                .checked_add(reaction.heat_raw)
+                                .ok_or(SimError::Overflow("heat"))?;
+                            self.external_energy_input_raw
+                                .checked_add(reaction.external_energy_raw)
+                                .ok_or(SimError::Overflow("external energy"))?;
+                            Some((id, exchange))
+                        }
+                        Err(reason) => {
+                            // Count gas starvation only if providing that gas
+                            // would actually let the reaction run (ADR-0034).
+                            let amount = match intent {
+                                ActionIntent::Convert { amount, .. }
+                                | ActionIntent::Synthesize { amount, .. } => amount,
+                                _ => return Err(SimError::Invariant("gas intent")),
+                            };
+                            let reason = if vitagene_metabolism::engine::check_reaction_quantum(
+                                cell,
+                                id,
+                                amount,
+                                &env,
+                                &self.catalog,
+                                &cell_metabolism,
+                            )
+                            .is_ok()
+                            {
+                                reason
+                            } else {
+                                GasFailure::Reaction
+                            };
+                            self.counters.metabolic_rejected += 1;
+                            self.gas_activity
+                                .record(Some(cell_id), fx, fy, id, 0, Some(reason));
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let result =
                     apply_intent_compact(cell, &intent, &mut env, &self.catalog, &cell_metabolism);
                 match result {
                     Ok(summary) => {
+                        if gas_cycle
+                            && key == MetabolicKey::Absorb(vitagene_metabolism::CHANNEL_DETRITUS)
+                        {
+                            self.gas_activity.detritus_absorbed_raw += summary.absorbed_raw;
+                        }
+                        if let Some((id, exchange)) = exchange {
+                            exchange.commit(env.world, fx, fy);
+                            self.gas_activity
+                                .record(Some(cell_id), fx, fy, id, Q_RAW, None);
+                        }
                         self.careers.record(cell_id, |c| {
                             credit(&mut c.absorbed_raw, summary.absorbed_raw);
                             credit(&mut c.converted_raw, summary.converted_raw);
@@ -493,6 +582,16 @@ impl Simulation {
                     }
                     Err(_) => {
                         self.counters.metabolic_rejected += 1;
+                        if let Some(id) = gas_reaction {
+                            self.gas_activity.record(
+                                Some(cell_id),
+                                fx,
+                                fy,
+                                id,
+                                0,
+                                Some(GasFailure::Reaction),
+                            );
+                        }
                     }
                 }
             }

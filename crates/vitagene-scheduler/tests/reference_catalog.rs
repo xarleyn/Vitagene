@@ -12,6 +12,7 @@ const INDEX: &str = include_str!("../../../genomes/reference/README.md");
 const PROGRAMS: &str = include_str!("../../../genomes/reference/programs.md");
 // programs.md records the single-tick branches of the original Lagoon.
 const CLASSIC_END: usize = 16;
+const BREATHING_LAGOON: &str = include_str!("../../../scenarios/breathing_lagoon.json");
 
 #[test]
 fn readme_lists_exactly_the_embedded_programs_in_order_with_their_copy_costs() {
@@ -36,10 +37,16 @@ fn readme_lists_exactly_the_embedded_programs_in_order_with_their_copy_costs() {
     for (index, &(name, source)) in REFERENCE_GENOMES.iter().enumerate().skip(3) {
         if index < CLASSIC_END {
             assert!(LIVING_ROSTER.contains(&index), "{name} missing from lagoon");
-        } else if index >= 19 {
+        } else if (19..=22).contains(&index) {
             assert!(
                 OPEN_LAGOON_ROSTER.contains(&index),
                 "{name} missing from open_lagoon"
+            );
+        }
+        if (22..=25).contains(&index) {
+            assert!(
+                BREATHING_LAGOON.contains(&format!("\"../genomes/reference/{name}.asm\"")),
+                "{name} missing from breathing_lagoon"
             );
         }
         let length = assemble(source).unwrap().instruction_count();

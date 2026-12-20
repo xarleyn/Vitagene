@@ -15,6 +15,7 @@ impl HostCore {
     ) -> Self {
         let mutation_event_cursor = sim.lineage().next_event_id().raw().saturating_sub(1);
         Self {
+            gas_monitor: crate::GasMonitor::new(&sim),
             sim,
             shared,
             identity,
@@ -325,7 +326,10 @@ impl HostCore {
         frame.summary.speed_numerator = self.speed_numerator;
         frame.summary.speed_denominator = self.speed_denominator;
         if frame.validate().is_ok() {
-            self.shared.publish_frame(frame);
+            self.shared.publish_frame(
+                frame,
+                self.gas_monitor.as_ref().map(|m| m.report(&self.sim)),
+            );
         } else {
             self.shared.record_frame_failure();
         }
@@ -438,6 +442,9 @@ impl HostCore {
     /// enabled breakpoints at the tick boundary (emitting `BreakpointHit`).
     /// Returns true when at least one breakpoint matched in this tick.
     pub(super) fn commit_completed_tick(&mut self) -> bool {
+        if let Some(monitor) = &mut self.gas_monitor {
+            monitor.observe(&self.sim);
+        }
         let capture = self.sim.take_tick_capture();
         let tick = self.tick_u64();
         for division in &capture.divisions {

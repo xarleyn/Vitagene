@@ -27,6 +27,43 @@ use crate::sim_bridge::{BridgeConfig, CheckpointSupport, V2BridgeResult};
 
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 
+#[test]
+fn breathing_lagoon_wizard_and_explicit_startup_share_a_genesis() {
+    use crate::scenario_launch::StartupOptions;
+    let ordinary = StartupOptions::from_args(["--unknown"]);
+    assert_eq!(ordinary, StartupOptions::default());
+    let standard = PreparedScenarioLaunch::lagoon_preset(ordinary.breathing_lagoon).unwrap();
+    assert_eq!(standard.scenario_id, ScenarioId::OpenLagoon);
+    assert!(!standard.config.ruleset.uses_gas_cycle());
+    let options = StartupOptions::from_args(["--start-paused", "--breathing-lagoon"]);
+    assert!(options.start_paused);
+    assert!(!StartupOptions::from_args(["--breathing-lagoon"]).start_paused);
+    let explicit = PreparedScenarioLaunch::lagoon_preset(options.breathing_lagoon).unwrap();
+    assert_eq!(explicit.scenario_id, ScenarioId::BreathingLagoon);
+    let catalog = ScenarioCatalog::load_from_env();
+    let entry = catalog.entry(ScenarioId::BreathingLagoon).unwrap();
+    let wizard = PreparedScenarioLaunch::from_catalog_entry(
+        catalog.resolver(),
+        entry,
+        entry.draft.as_ref().unwrap(),
+        GameMode::Ecosystem,
+    )
+    .unwrap();
+    assert_eq!(wizard.config, explicit.config);
+    assert!(wizard.config.ruleset.uses_gas_cycle());
+    let mut through_wizard = wizard.build_simulation().unwrap();
+    let mut startup = explicit.build_simulation().unwrap();
+    assert_eq!(through_wizard.genesis_digest(), startup.genesis_digest());
+    let day = startup.config().light_cycle.unwrap().period_ticks;
+    for _ in 0..day {
+        through_wizard.step().unwrap();
+        startup.step().unwrap();
+        assert_eq!(through_wizard.gas_activity(), startup.gas_activity());
+    }
+    assert_eq!(through_wizard.state_hash(), startup.state_hash());
+    assert!(through_wizard.audit().balanced);
+}
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

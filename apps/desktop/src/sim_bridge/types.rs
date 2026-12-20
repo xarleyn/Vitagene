@@ -231,6 +231,8 @@ pub enum SourceOutput {
     HostPublicationStats(FramePublicationStats),
     /// A derived full frame. Validation/sequencing happen in the bridge.
     Frame(SimFrameV1),
+    /// Local observation published under the same lock as its full frame.
+    FrameWithGas(SimFrameV1, Arc<GasReport>),
     /// Asynchronous control state change (e.g. breakpoint pause).
     Control(ControlStateV1),
     /// Explicit frame-gap report from the source.

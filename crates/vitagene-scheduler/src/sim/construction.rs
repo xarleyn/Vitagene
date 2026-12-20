@@ -111,6 +111,7 @@ impl Simulation {
             last_chemistry_report: None,
             capture_plan: TickCapturePlan::default(),
             tick_capture: TickCapture::default(),
+            gas_activity: crate::GasActivity::default(),
             activity: BTreeMap::new(),
             phenotype_cache: std::sync::Mutex::new(crate::phenotype::PhenotypeCache::new()),
             careers: Default::default(),
@@ -137,12 +138,37 @@ impl Simulation {
         sim.initial_matter_raw = totals.total_matter;
         sim.initial_energy_pool_raw = totals.free_energy.saturating_add(totals.potential);
         let mut payload = genesis_digest_bytes(&sim.config, ids[0]);
-        let uses_roster_v3 =
-            positions.is_some() || !crate::config::abiotic_config_is_default(&sim.config);
+        let uses_roster_v3 = positions.is_some()
+            || !crate::config::abiotic_config_is_default(&sim.config)
+            || sim.config.ruleset.uses_gas_cycle();
         if uses_roster_v3 {
             let abiotic = &sim.config.abiotic;
             let mut genesis = blake3::Hasher::new();
-            genesis.update(b"vitagene-genesis-roster-v3");
+            if sim.config.ruleset.uses_gas_cycle() {
+                genesis.update(b"vitagene-genesis-roster-v4");
+                for (channel, patches) in [
+                    (FieldChannel::Oxygen, abiotic.oxygen_patches),
+                    (FieldChannel::CarbonDioxide, abiotic.carbon_dioxide_patches),
+                ] {
+                    genesis.update(
+                        &sim.config
+                            .chemistry
+                            .diffusion_rate(channel)
+                            .raw()
+                            .to_le_bytes(),
+                    );
+                    genesis.update(&[u8::from(patches.is_some())]);
+                    if let Some(p) = patches {
+                        genesis.update(&p.seed.to_le_bytes());
+                        genesis.update(&p.count.to_le_bytes());
+                        genesis.update(&p.radius.to_le_bytes());
+                        genesis.update(&p.inside_raw.to_le_bytes());
+                        genesis.update(&p.outside_raw.to_le_bytes());
+                    }
+                }
+            } else {
+                genesis.update(b"vitagene-genesis-roster-v3");
+            }
             genesis.update(&payload);
             genesis.update(&(sim.config.ruleset as u32).to_le_bytes());
             genesis.update(&spacing.raw().to_le_bytes());
@@ -304,7 +330,9 @@ impl Simulation {
             let digest = self.genomes.get_digest(genome);
             let lineage = match self.config.ruleset {
                 crate::Ruleset::Legacy => FOUNDER_LINEAGE_ID,
-                crate::Ruleset::Ecology | crate::Ruleset::EcologyV3 => LineageId(cell_id.raw()),
+                crate::Ruleset::Ecology | crate::Ruleset::EcologyV3 | crate::Ruleset::EcologyV4 => {
+                    LineageId(cell_id.raw())
+                }
             };
             self.lineage
                 .add_founder(genome, self.tick, cell_id, lineage, digest)?;
@@ -388,14 +416,35 @@ impl Simulation {
                 Fx::from_raw(self.config.toxins_uniform_raw),
             );
         }
-        self.world.fill_field(
-            FieldChannel::Oxygen,
-            Fx::from_raw(self.config.abiotic.oxygen_uniform_raw),
-        );
-        self.world.fill_field(
-            FieldChannel::CarbonDioxide,
-            Fx::from_raw(self.config.abiotic.carbon_dioxide_uniform_raw),
-        );
+        let abiotic = self.config.abiotic;
+        for (channel, level, pattern) in [
+            (
+                FieldChannel::Oxygen,
+                abiotic.oxygen_uniform_raw,
+                abiotic.oxygen_patches,
+            ),
+            (
+                FieldChannel::CarbonDioxide,
+                abiotic.carbon_dioxide_uniform_raw,
+                abiotic.carbon_dioxide_patches,
+            ),
+        ] {
+            if let Some(p) = pattern {
+                let centers = crate::config::toxin_patch_centers(&p, width, height);
+                apply_field_patches(
+                    &mut self.world,
+                    channel,
+                    width,
+                    height,
+                    &centers,
+                    p.radius,
+                    p.inside_raw,
+                    p.outside_raw,
+                );
+            } else {
+                self.world.fill_field(channel, Fx::from_raw(level));
+            }
+        }
         if let Some(cycle) = self.config.abiotic.temperature_cycle {
             self.world.fill_field(
                 FieldChannel::Temperature,
