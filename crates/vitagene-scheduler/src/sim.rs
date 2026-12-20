@@ -824,6 +824,7 @@ mod lifecycle;
 #[path = "../tests/unit/sensor_read_tests.rs"]
 mod sensor_read_tests;
 mod step;
+pub use step::StepStage;
 mod surface;
 mod transmission;
 mod vm;

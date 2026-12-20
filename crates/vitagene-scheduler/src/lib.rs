@@ -181,6 +181,8 @@ pub use replay::{
     validate_replay_compatibility,
 };
 pub use runtime::ExecutionRuntime;
+#[cfg(feature = "phase-timings")]
+pub use sim::StepStage;
 pub use sim::{
     FOUNDER_LINEAGE_ID, PENDING_METABOLIC_LIMIT, Simulation, build_field_inputs, cell_mass,
     cell_radius, founder_positions,

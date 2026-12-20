@@ -65,6 +65,93 @@ fn schema_fields_and_order_match_plan_v1() {
 }
 
 #[test]
+fn phase_samples_follow_cadence_and_stay_out_of_the_world() {
+    let mut report = sample_report();
+    let original = report.deterministic_json().unwrap();
+    #[cfg(feature = "phase-timings")]
+    {
+        let phases = &report.metrics.phases_ms;
+        for (name, calls) in [
+            ("environment", 2),
+            ("genevm", 2),
+            ("actions", 2),
+            ("metabolism", 4),
+            ("physics", 4),
+            ("evolution", 2),
+            ("transmission", 4),
+            ("setup", 4),
+            ("bond_upkeep", 4),
+        ] {
+            let marker = format!("phase={name} calls={calls} ");
+            assert!(
+                report
+                    .artifacts
+                    .notes
+                    .iter()
+                    .any(|n| n.starts_with(&marker)),
+                "{marker}"
+            );
+        }
+        for phase in [
+            &phases.environment,
+            &phases.genevm,
+            &phases.actions,
+            &phases.metabolism,
+            &phases.physics,
+            &phases.evolution,
+            &phases.hash,
+        ] {
+            let (lo, hi) = (phase.p50.unwrap(), phase.p95.unwrap());
+            assert!(lo >= 0.0 && lo <= hi && hi.is_finite());
+        }
+        assert_eq!(phases.hash.p95, report.metrics.hash.p95_ms);
+        for phase in [&phases.perception, &phases.capture, &phases.analytics] {
+            assert_eq!((phase.p50, phase.p95), (None, None));
+        }
+    }
+    #[cfg(not(feature = "phase-timings"))]
+    assert_eq!(report.metrics.phases_ms, PhasesMs::unavailable());
+    report.metrics.phases_ms.physics.p95 = Some(2.0);
+    assert_eq!(original, report.deterministic_json().unwrap());
+}
+
+#[cfg(feature = "phase-timings")]
+#[test]
+fn observing_phase_boundaries_is_passive_on_both_vm_paths() {
+    use crate::config::{DEFAULT_CHUNK_SIZE, build_sim_config};
+    use vitagene_scheduler::{ExecutionRuntime, HOST_WORLD_ID, Simulation, StepStage};
+
+    for workers in [1, 2] {
+        let kind = BenchmarkKind::P1k;
+        let config = build_sim_config(kind, DEFAULT_SEED, 10, DEFAULT_CHUNK_SIZE).unwrap();
+        let make = || {
+            let mut sim = Simulation::from_asm(config.clone(), kind.genome_asm()).unwrap();
+            sim.set_execution_runtime(ExecutionRuntime::new(workers, 17).unwrap())
+                .unwrap();
+            sim
+        };
+        let (mut plain, mut observed) = (make(), make());
+        for tick in 1..=10 {
+            let mut seen = Vec::new();
+            plain.step().unwrap();
+            observed.step_observed(|s| seen.push(s)).unwrap();
+            assert_eq!(seen.first(), Some(&StepStage::Setup));
+            assert_eq!(
+                seen.windows(2)
+                    .filter(|w| *w == [StepStage::GeneVm, StepStage::Actions])
+                    .count(),
+                usize::from(tick % 2 == 0)
+            );
+            assert_eq!(plain.state_hash(), observed.state_hash());
+        }
+        assert!(
+            plain.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+                == observed.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+        );
+    }
+}
+
+#[test]
 fn deterministic_projection_is_byte_identical_across_timing_changes() {
     let mut a = sample_report();
     let mut b = a.clone();

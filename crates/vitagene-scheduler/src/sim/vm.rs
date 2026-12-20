@@ -55,16 +55,19 @@ impl Simulation {
         }
     }
 
-    pub(super) fn vm_and_actions_phase(&mut self) -> Result<(), SimError> {
+    pub(super) fn vm_and_actions_phase(
+        &mut self,
+        observer: &mut impl FnMut(StepStage),
+    ) -> Result<(), SimError> {
         if self.capture_plan.instruction_cells.is_empty() {
             #[cfg(test)]
             if execution_plan_tests::rayon_active() {
-                return self.vm_and_actions_phase_parallel();
+                return self.vm_and_actions_phase_parallel(observer);
             }
             if self.runtime.is_parallel() {
-                return self.vm_and_actions_phase_parallel();
+                return self.vm_and_actions_phase_parallel(observer);
             }
-            return self.vm_and_actions_phase_fast();
+            return self.vm_and_actions_phase_fast(observer);
         }
         let tick = self.tick;
         let profile_table = self.kin_profile_table();
@@ -225,6 +228,7 @@ impl Simulation {
                 self.counters.metabolic_rejected += 1;
             }
         }
+        observer(StepStage::GeneVm);
         self.resolve_action_batch(resolved)?;
         Ok(())
     }
@@ -236,10 +240,14 @@ impl Simulation {
     /// snapshots on a worker thread. Results are merged sequentially in
     /// canonical `CellId` order (chunk index, then lane order), so worker and
     /// chunk counts cannot affect state, counters, action order or hash.
-    pub(super) fn vm_and_actions_phase_parallel(&mut self) -> Result<(), SimError> {
+    fn vm_and_actions_phase_parallel(
+        &mut self,
+        observer: &mut impl FnMut(StepStage),
+    ) -> Result<(), SimError> {
         let tick = self.tick;
         let live_cells: Vec<&Cell> = self.cells.iter().filter(|cell| cell.is_alive()).collect();
         if live_cells.is_empty() {
+            observer(StepStage::GeneVm);
             return Ok(());
         }
         for cell in &live_cells {
@@ -441,6 +449,7 @@ impl Simulation {
             }
         }
 
+        observer(StepStage::GeneVm);
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }
@@ -448,7 +457,10 @@ impl Simulation {
     /// Sequential VM hot path without debugger capture. Iterates the cell
     /// store directly in canonical `CellId` order, avoiding per-cell map
     /// lookups for cell fields and energy write-back.
-    pub(super) fn vm_and_actions_phase_fast(&mut self) -> Result<(), SimError> {
+    fn vm_and_actions_phase_fast(
+        &mut self,
+        observer: &mut impl FnMut(StepStage),
+    ) -> Result<(), SimError> {
         let tick = self.tick;
         let profile_table = self.vm_kin_profiles();
         let transmission_potentials = self.transmission_potentials();
@@ -560,6 +572,7 @@ impl Simulation {
             }
         }
 
+        observer(StepStage::GeneVm);
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }

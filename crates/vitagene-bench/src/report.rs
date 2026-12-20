@@ -136,7 +136,7 @@ pub struct PhasesMs {
 }
 
 impl PhasesMs {
-    /// All per-phase timings unavailable (scheduler exposes no timers).
+    /// No per-phase measurements (default without the optional observer).
     pub fn unavailable() -> Self {
         let empty = || PhaseLatency {
             p50: None,

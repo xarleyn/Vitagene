@@ -1,5 +1,25 @@
 use super::*;
 
+/// End markers for the optional benchmark observer. The step owns no clock,
+/// retains no observer and accepts no return value from it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum StepStage {
+    /// Preflight and cyclic field levels.
+    Setup,
+    Environment,
+    /// Includes sensing and building the per-cell action queues.
+    GeneVm,
+    /// Sorting and resolving non-metabolic actions.
+    Actions,
+    Transmission,
+    Metabolism,
+    BondUpkeep,
+    Physics,
+    Evolution,
+    Analytics,
+}
+
 impl Simulation {
     /// Advances the simulation by one processed base tick.
     ///
@@ -7,10 +27,21 @@ impl Simulation {
     /// and also discarded when the step fails, so partial mid-tick captures
     /// never escape to the host.
     pub fn step(&mut self) -> Result<(), SimError> {
+        self.step_impl(|_| {})
+    }
+
+    /// Reports completed stages in execution order on the caller thread.
+    /// Skipped stages emit no marker. Discard samples if the step fails.
+    #[cfg(feature = "phase-timings")]
+    pub fn step_observed(&mut self, observer: impl FnMut(StepStage)) -> Result<(), SimError> {
+        self.step_impl(observer)
+    }
+
+    fn step_impl(&mut self, mut observer: impl FnMut(StepStage)) -> Result<(), SimError> {
         self.tick_capture = TickCapture::default();
         let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
         self.ensure_tick_organism_ids(next)?;
-        let result = self.step_inner(next);
+        let result = self.step_inner(next, &mut observer);
         if result.is_err() {
             self.tick_capture = TickCapture::default();
         }
@@ -60,7 +91,11 @@ impl Simulation {
         Ok(())
     }
 
-    fn step_inner(&mut self, next: Tick) -> Result<(), SimError> {
+    fn step_inner(
+        &mut self,
+        next: Tick,
+        observer: &mut impl FnMut(StepStage),
+    ) -> Result<(), SimError> {
         self.tick = next;
         if let Some(cycle) = self.config.light_cycle {
             self.world
@@ -73,31 +108,33 @@ impl Simulation {
             );
         }
         let cadence = self.config.cadence;
+        observer(StepStage::Setup);
         // A test-only phase probe pinpoints the first differing computation.
         macro_rules! phase {
-            ($name:ident) => {{
-                self.$name()?;
+            ($name:ident, $stage:ident $(, $arg:expr)?) => {{
+                self.$name($($arg)?)?;
+                observer(StepStage::$stage);
                 #[cfg(test)]
                 execution_plan_tests::observe(self, stringify!($name));
             }};
         }
         if cadence.is_due(next, cadence.environment_hz) {
-            phase!(environment_phase);
+            phase!(environment_phase, Environment);
         }
         if cadence.is_due(next, cadence.genevm_hz) {
-            phase!(vm_and_actions_phase);
+            phase!(vm_and_actions_phase, Actions, &mut *observer);
         }
-        phase!(transmission_phase);
-        phase!(metabolism_phase);
-        phase!(bond_upkeep_phase);
+        phase!(transmission_phase, Transmission);
+        phase!(metabolism_phase, Metabolism);
+        phase!(bond_upkeep_phase, BondUpkeep);
         if cadence.is_due(next, cadence.physics_hz) {
-            phase!(physics_phase);
+            phase!(physics_phase, Physics);
         }
         if cadence.is_due(next, cadence.evolution_hz) {
-            phase!(evolution_phase);
+            phase!(evolution_phase, Evolution);
         }
         if cadence.is_due(next, cadence.statistics_hz) {
-            phase!(statistics_phase);
+            phase!(statistics_phase, Analytics);
         }
         self.counters.ticks_stepped = self.counters.ticks_stepped.saturating_add(1);
         Ok(())

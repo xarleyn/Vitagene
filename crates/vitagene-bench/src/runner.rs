@@ -11,10 +11,14 @@ use crate::env::{probe_engine, probe_environment, probe_git_commit};
 use crate::memory;
 use crate::report::{
     Artifacts, BenchReport, Checks, DeterminismChecks, Environment, GenomeInfo, HashMetrics,
-    MemoryMetrics, Metrics, PhasesMs, RawRun, ReportConfig, RunStatistics, SCHEMA_NAME,
-    SCHEMA_VERSION, StateMetrics, Throughput, TickLatency, WorldInfo, default_run_id,
+    MemoryMetrics, Metrics, RawRun, ReportConfig, RunStatistics, SCHEMA_NAME, SCHEMA_VERSION,
+    StateMetrics, Throughput, TickLatency, WorldInfo, default_run_id,
 };
 use crate::stats::{bootstrap_median_ci95, cv_percent, median, percentile_sorted};
+
+#[cfg(feature = "phase-timings")]
+#[path = "phase_timings.rs"]
+mod phase_timings;
 
 /// Number of separate `state_hash()` calls timed after the measured window.
 pub const HASH_CALLS: u32 = 5;
@@ -43,7 +47,10 @@ pub const COUNTERS_NOTE: &str = "checks.births/deaths/mutations/vm_instructions 
 /// Latency method note.
 pub const LATENCY_NOTE: &str = "tick_latency_ms percentiles use nearest-rank on sorted per-tick samples; wall time includes per-tick Instant::now calls";
 /// Phases note.
-pub const PHASES_NOTE: &str = "phases_ms fields are null: vitagene-scheduler exposes no per-phase wall-time instrumentation (only deterministic SimCounters)";
+#[cfg(not(feature = "phase-timings"))]
+pub const PHASES_NOTE: &str = "phases_ms fields are null: phase-timings disabled";
+#[cfg(feature = "phase-timings")]
+pub const PHASES_NOTE: &str = "phase-timings enabled: nearest rank per invocation, skipped stages omitted. GeneVM includes sensing, queue building and lane merge. Actions include sorting and non-metabolic resolution. Perception is not isolated, capture not requested. Setup, transmission and bond upkeep are separate in notes. Hash measured after window. Observer overhead included in overall throughput.";
 /// Hash note.
 pub const HASH_NOTE: &str = "hash: timed calls measure Simulation::state_hash() digest only (hex formatting excluded), called once per entry after the measured window; per_tick_overhead_ms is null";
 /// State/memory note.
@@ -120,12 +127,17 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
     let counters_start = sim.counters().clone();
 
     let mut tick_ms = Vec::with_capacity(options.ticks as usize);
+    #[cfg(feature = "phase-timings")]
+    let mut phases = phase_timings::Timings::default();
     let mut live_sum: u64 = 0;
     let wall_start = Instant::now();
     for tick in 0..options.ticks {
         let tick_start = Instant::now();
-        sim.step()
-            .map_err(|error| format!("measured run failed at tick {}: {error}", tick + 1))?;
+        #[cfg(feature = "phase-timings")]
+        let result = phases.step(&mut sim);
+        #[cfg(not(feature = "phase-timings"))]
+        let result = sim.step();
+        result.map_err(|error| format!("measured run failed at tick {}: {error}", tick + 1))?;
         tick_ms.push(tick_start.elapsed().as_secs_f64() * 1_000.0);
         live_sum += sim.cells().len() as u64;
     }
@@ -276,6 +288,12 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
         }),
     };
 
+    #[cfg(feature = "phase-timings")]
+    let mut phase_notes = Vec::new();
+    #[cfg(feature = "phase-timings")]
+    let phases_ms = phases.report(&sorted_hash_ms, &mut phase_notes);
+    #[cfg(not(feature = "phase-timings"))]
+    let phases_ms = crate::report::PhasesMs::unavailable();
     let metrics = Metrics {
         throughput: Throughput {
             ticks_per_sec,
@@ -289,7 +307,7 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
             max: tick_max,
             count: options.ticks,
         },
-        phases_ms: PhasesMs::unavailable(),
+        phases_ms,
         memory: memory_metrics,
         state: StateMetrics {
             raw_snapshot_bytes: None,
@@ -363,6 +381,8 @@ pub fn run_single(options: &RunOptions) -> Result<BenchReport, String> {
         STATE_NOTE.to_owned(),
         CI_NOTE.to_owned(),
     ];
+    #[cfg(feature = "phase-timings")]
+    notes.extend(phase_notes);
     notes.push(format!(
         "cargo_profile={}; chunk_size={}; world_config_width={}; world_config_height={}; measured_ticks={}; warmup_ticks={}",
         if cfg!(debug_assertions) { "debug" } else { "release" },

@@ -17,6 +17,7 @@ vitagene-world.workspace = true
 
 [features]
 gpu = ["dep:vitagene-gpu"]
+phase-timings = ["vitagene-scheduler/phase-timings"]
 
 [dependencies.vitagene-gpu]
 workspace = true
