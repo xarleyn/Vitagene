@@ -154,6 +154,104 @@ fn run_until_dead(sim: &mut Simulation, max_ticks: u64) -> u64 {
     panic!("cell did not die within {max_ticks} ticks");
 }
 
+fn step_metabolic_window(sim: &mut Simulation) {
+    let cadence = &sim.config().cadence;
+    for _ in 0..cadence.base_hz / cadence.metabolism_hz {
+        step_checked(sim);
+    }
+}
+
+#[test]
+fn pigments_change_time_to_photosynthesis_but_not_energy_per_quantum() {
+    let warm = PhenotypeV1 {
+        pigment_warm: u16::MAX,
+        ..PhenotypeV1::default()
+    };
+    let dark = PhenotypeV1 {
+        pigment_dark: u16::MAX,
+        ..PhenotypeV1::default()
+    };
+    let cool = PhenotypeV1 {
+        pigment_cool: u16::MAX,
+        ..PhenotypeV1::default()
+    };
+    let cosmetic = PhenotypeV1 {
+        pigment_sat: u16::MAX,
+        ..PhenotypeV1::default()
+    };
+    let dim = Q16_ONE_RAW / 4;
+    let full = Q16_ONE_RAW;
+    // ADR-0013 §4.2 at I=1/4: warm adds 8192; dark shades 1843.
+    // Same gene, no VM or basal cost, canonical metabolism and light audit.
+    for (cassette, light, increment, first_window, cost_u) in [
+        (None, dim, dim, 4, 0),
+        (Some(cosmetic), dim, dim, 4, 0),
+        (Some(cool), dim, dim, 4, 1),
+        (Some(warm), dim, 24_576, 3, 1),
+        (Some(dark), dim, 14_541, 5, 1),
+        (Some(warm), full, full, 1, 1),
+        (Some(dark), full, full, 1, 1),
+    ] {
+        let mut config = test_config();
+        config.light_uniform_raw = light;
+        let start = config.cell.initial_energy_raw;
+        let prefix = cassette
+            .map(|p| format!("NONCODING {}\n", hex_bytes(&p.encode_cassette())))
+            .unwrap_or_default();
+        let asm = format!("{prefix}GENE Capture\n    LOAD R0, #1\n    CONVERT R0, 0, 1\nEND\n");
+        let (mut sim, id) = spawn_one(config, &asm, Vec2::from_ints(2, 2));
+        for window in 1..=first_window {
+            step_metabolic_window(&mut sim);
+            let cell = sim.cells().get(id).unwrap();
+            let ran = i32::from(window == first_window);
+            let cost = u_raw(window * cost_u);
+            let charged = if ran == 1 { 0 } else { window * increment };
+            assert_eq!(
+                cell.light_accumulator_raw, charged,
+                "{cassette:?} window {window}"
+            );
+            assert_eq!(cell.f_raw, ran * Q16_ONE_RAW);
+            assert_eq!(cell.energy_raw, start - cost + u_raw(ran * 96));
+            assert_eq!(sim.counters().pigment_maint_paid_raw, i64::from(cost));
+            assert_eq!(sim.heat_raw(), i64::from(cost + u_raw(ran * 16)));
+            assert_eq!(sim.external_energy_input_raw(), i64::from(u_raw(ran * 176)));
+            assert_eq!(sim.counters().photodamage_applied_raw, 0);
+        }
+    }
+}
+
+#[test]
+fn warm_capture_requires_maintenance_and_overflow_is_lost_without_conversion() {
+    let asm = asm_with_phenotype(PhenotypeV1 {
+        pigment_warm: u16::MAX,
+        ..PhenotypeV1::default()
+    });
+    for (light, energy, increment, paid) in [
+        (0, u_raw(10), 0, true),
+        (Q16_ONE_RAW / 4, u_raw(10), 24_576, true),
+        (Q16_ONE_RAW / 4, 1, Q16_ONE_RAW / 4, false),
+    ] {
+        let mut config = test_config();
+        config.light_uniform_raw = light;
+        config.cell.initial_energy_raw = energy;
+        let (mut sim, id) = spawn_one(config, &asm, Vec2::from_ints(2, 2));
+        for window in 1..=5 {
+            step_metabolic_window(&mut sim);
+            let cell = sim.cells().get(id).unwrap();
+            let cost = if paid { u_raw(window) } else { 0 };
+            assert_eq!(cell.phenotype_maintained, paid);
+            assert_eq!(
+                cell.light_accumulator_raw,
+                (window * increment).min(Q16_ONE_RAW)
+            );
+            assert_eq!(cell.energy_raw, energy - cost);
+            assert_eq!(cell.damage_raw, 0);
+            assert_eq!(sim.heat_raw(), i64::from(cost));
+            assert_eq!(sim.external_energy_input_raw(), 0);
+        }
+    }
+}
+
 #[test]
 fn pigment_maintenance_is_paid_and_unpaid_wall_degrades_conservatively() {
     let phenotype = PhenotypeV1 {
@@ -316,7 +414,7 @@ fn dark_and_cool_pigments_reduce_photodamage_with_metadata_exact() {
         (sim, id)
     };
     let (neutral, neutral_id) = build(PhenotypeV1::default());
-    let (pigmented, pig_id) = build(PhenotypeV1 {
+    let (mut pigmented, pig_id) = build(PhenotypeV1 {
         pigment_dark: u16::MAX,
         pigment_cool: u16::MAX,
         ..PhenotypeV1::default()
@@ -342,6 +440,32 @@ fn dark_and_cool_pigments_reduce_photodamage_with_metadata_exact() {
     assert_eq!(pigmented.counters().photodamage_applied_raw, expected);
     assert!(pigmented.counters().pigment_maint_paid_raw > 0);
     assert!(pigmented.audit().balanced && neutral.audit().balanced);
+
+    // Light damages the membrane, never the wall. Two windows of residual
+    // damage are repairable at the normal energy price.
+    step_metabolic_window(&mut pigmented);
+    let cell = pigmented.cells().get(pig_id).unwrap();
+    let amount = i32::try_from(2 * expected).unwrap();
+    assert_eq!(cell.damage_raw, amount);
+    assert_eq!(cell.membrane_integrity_raw, Q16_ONE_RAW - amount);
+    assert_eq!(cell.envelope_integrity_q16, Q16_ONE_RAW);
+    let cost = pigmented.config().cell.repair_cost_raw(amount);
+    let energy = i64::from(cell.energy_raw);
+    let heat = pigmented.heat_raw();
+    pigmented
+        .resolve_action_envelopes(&[ActionEnvelope::new(
+            pigmented.tick(),
+            pig_id,
+            0,
+            ActionIntent::Repair { amount },
+        )])
+        .unwrap();
+    let cell = pigmented.cells().get(pig_id).unwrap();
+    assert_eq!(cell.damage_raw, 0);
+    assert_eq!(cell.membrane_integrity_raw, Q16_ONE_RAW);
+    assert_eq!(i64::from(cell.energy_raw), energy - cost);
+    assert_eq!(pigmented.heat_raw(), heat + cost);
+    assert!(pigmented.audit().balanced);
 }
 
 #[test]
