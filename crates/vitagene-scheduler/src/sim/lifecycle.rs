@@ -8,7 +8,7 @@ mod ordered_death_tests;
 /// state always change at the original point in the ordered death sequence.
 #[derive(Default)]
 pub(super) struct DeathBatch {
-    ids: Vec<CellId>,
+    pub(super) ids: Vec<CellId>,
     genomes: BTreeSet<GenomeId>,
 }
 
@@ -638,9 +638,7 @@ impl Simulation {
             [] => return,
             &[id] => {
                 self.world.remove_cell(id);
-                if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
-                    self.bodies.remove(position);
-                }
+                self.remove_dead_bodies(&deaths.ids);
                 self.components.remove_cell(id);
                 self.components.resolve_removals(self.tick);
                 self.pending_attach
@@ -672,6 +670,23 @@ impl Simulation {
         }
         for genome in deaths.genomes {
             let _ = self.lineage.mark_extinct(genome);
+        }
+    }
+
+    /// Body positions and velocities are updated by stable ID during actions.
+    /// Keep that order and compact only once before physics/attachment.
+    pub(super) fn remove_dead_bodies(&mut self, ids: &[CellId]) {
+        match ids {
+            [] => {}
+            &[id] => {
+                if let Ok(index) = self.bodies.binary_search_by_key(&id, |body| body.id) {
+                    self.bodies.remove(index);
+                }
+            }
+            many => {
+                let dead: BTreeSet<_> = many.iter().copied().collect();
+                self.bodies.retain(|body| !dead.contains(&body.id));
+            }
         }
     }
 

@@ -10,7 +10,10 @@ use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, 
 use vitagene_bench::config::{
     BenchmarkKind, DEFAULT_CHUNK_SIZE, DEFAULT_SEED, PASSIVE_GENOME_ASM, build_sim_config,
 };
-use vitagene_scheduler::Simulation;
+use vitagene_core::{Fx, Vec2};
+use vitagene_genome::assemble;
+use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
+use vitagene_world::WorldConfig;
 
 const P1K_SEED: u64 = DEFAULT_SEED;
 const P1K_TICKS_PER_ITER: u64 = 10;
@@ -124,10 +127,81 @@ fn bench_mass_death(c: &mut Criterion) {
     group.finish();
 }
 
+/// Isolated striker/target pairs. Hit one at tick 2, rupture at tick 4.
+fn setup_contact_death(kind: BenchmarkKind) -> Simulation {
+    let (columns, width, height) = match kind {
+        BenchmarkKind::P1k => (25, 256, 256),
+        BenchmarkKind::P10k => (100, 1024, 512),
+        _ => unreachable!("only P1K/P10K are contact profiles"),
+    };
+    let config = SimConfig {
+        ruleset: Ruleset::Ecology,
+        seed: DEFAULT_SEED,
+        initial_cells: kind.cells(),
+        max_cells: kind.cells(),
+        world: WorldConfig::new(width, height, Fx::ONE).with_chunk_size(DEFAULT_CHUNK_SIZE),
+        light_uniform_raw: 0,
+        nutrients_uniform_raw: 0,
+        ..SimConfig::default()
+    };
+    let founders = [
+        assemble("GENE Break\n    PUNCTURE R0\nEND\n").unwrap(),
+        assemble("GENE Rest WHEN ENERGY > 5000\n    HALT\nEND\n").unwrap(),
+    ];
+    let mut positions = Vec::with_capacity(kind.cells() as usize);
+    for pair in 0..kind.cells() as i32 / 2 {
+        let x = 2 + 10 * (pair % columns);
+        let y = 2 + 10 * (pair / columns);
+        positions.extend([Vec2::from_ints(x, y), Vec2::from_ints(x + 2, y)]);
+    }
+    let mut sim = Simulation::new_with_founders_at(config, &founders, Some(&positions))
+        .expect("contact death simulation");
+    sim.set_workers(1).unwrap();
+    sim.run_ticks(3).expect("first contact");
+    sim
+}
+
+fn bench_contact_death(c: &mut Criterion) {
+    let mut group = c.benchmark_group("scheduler_contact_death");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(5));
+    for kind in [BenchmarkKind::P1k, BenchmarkKind::P10k] {
+        let pairs = kind.cells() as usize / 2;
+        group.throughput(Throughput::Elements(pairs as u64));
+        let mut checked = false;
+        group.bench_function(kind.id(), |b| {
+            if !checked {
+                let mut sample = setup_contact_death(kind);
+                assert_eq!(sample.counters().deaths, 0);
+                let before = sample.state_hash_hex();
+                sample.step().expect("second contact");
+                assert_eq!(sample.tick().get(), 4);
+                assert_eq!(sample.tick_capture().contacts.len(), pairs);
+                assert_eq!(sample.counters().deaths, pairs as u64);
+                assert_eq!(sample.cells().len(), pairs);
+                assert_eq!(sample.bodies().len(), pairs);
+                assert!(sample.audit().balanced);
+                eprintln!("{} {before} -> {}", kind.id(), sample.state_hash_hex());
+                checked = true;
+            }
+            b.iter_batched_ref(
+                || setup_contact_death(kind),
+                |sim| {
+                    sim.step().expect("contact death tick");
+                    black_box(sim.counters().deaths);
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     scheduler_benches,
     bench_passive_tick,
     bench_full_run_ticks,
-    bench_mass_death
+    bench_mass_death,
+    bench_contact_death
 );
 criterion_main!(scheduler_benches);

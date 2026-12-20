@@ -1,4 +1,156 @@
+use super::lifecycle::DeathBatch;
 use super::*;
+
+#[cfg(test)]
+#[path = "../../tests/unit/contact_death_tests.rs"]
+mod contact_death_tests;
+
+#[derive(Default)]
+struct Dependents {
+    reservations: Vec<u64>,
+    applicants: Vec<CellId>,
+}
+
+/// Temporary indexes for the ordered non-metabolic phase. No cells are born
+/// here. The only new persistent requests after contact starts are ATTACH
+/// (DIVIDE has higher priority). HGT can change a survivor's genome.
+#[derive(Default)]
+struct ContactDeaths {
+    batch: DeathBatch,
+    components_done: usize,
+    dependents: BTreeMap<CellId, Dependents>,
+    living: BTreeMap<GenomeId, usize>,
+    #[cfg(test)]
+    immediate: bool,
+}
+
+impl ContactDeaths {
+    fn index_before_first_death(&mut self, sim: &Simulation) {
+        for cell in sim.cells.iter() {
+            *self.living.entry(cell.genome).or_default() += 1;
+        }
+        for (&source, request) in &sim.pending_attach {
+            self.dependents
+                .entry(request.partner)
+                .or_default()
+                .applicants
+                .push(source);
+        }
+        for reservation in sim.reservations.entries() {
+            let source = reservation.source_cell;
+            let owner = reservation.key.cell();
+            self.dependents
+                .entry(source)
+                .or_default()
+                .reservations
+                .push(reservation.id);
+            if owner != source {
+                self.dependents
+                    .entry(owner)
+                    .or_default()
+                    .reservations
+                    .push(reservation.id);
+            }
+            if let Some(target) = reservation.key.target_cell()
+                && target != owner
+                && target != source
+            {
+                self.dependents
+                    .entry(target)
+                    .or_default()
+                    .reservations
+                    .push(reservation.id);
+            }
+        }
+    }
+
+    fn track_attachment(&mut self, source: CellId, target: CellId, reservation: u64) {
+        if !self.batch.ids.is_empty() {
+            self.dependents
+                .entry(source)
+                .or_default()
+                .reservations
+                .push(reservation);
+            let incoming = self.dependents.entry(target).or_default();
+            incoming.reservations.push(reservation);
+            incoming.applicants.push(source);
+        }
+    }
+
+    fn retire_genome(&mut self, sim: &mut Simulation, genome: GenomeId) {
+        let extinct = if self.batch.ids.is_empty() {
+            // Integration before any death uses the ordinary single-change path.
+            !sim.cells.iter().any(|cell| cell.genome == genome)
+        } else {
+            let count = self.living.get_mut(&genome).expect("indexed live genome");
+            *count -= 1;
+            *count == 0
+        };
+        if extinct {
+            let _ = sim.lineage.mark_extinct(genome);
+        }
+    }
+
+    fn integrated(&mut self, sim: &mut Simulation, from: GenomeId, to: GenomeId) {
+        if !self.batch.ids.is_empty() {
+            *self.living.entry(to).or_default() += 1;
+        }
+        self.retire_genome(sim, from);
+    }
+
+    fn kill(
+        &mut self,
+        sim: &mut Simulation,
+        id: CellId,
+        cause: DeathCause,
+    ) -> Result<(), SimError> {
+        #[cfg(test)]
+        if self.immediate {
+            sim.kill_cell(id, cause)?;
+            return Ok(());
+        }
+        if self.batch.ids.is_empty() {
+            self.index_before_first_death(sim);
+        }
+        let genome = sim.cells.get(id).ok_or(SimError::MissingCell(id))?.genome;
+        if sim
+            .kill_cell_in_batch(id, cause, &mut self.batch)?
+            .is_some()
+        {
+            // Preserve spatial swap-removal order across intervening MOVE.
+            sim.world.remove_cell(id);
+            if let Some(entries) = self.dependents.remove(&id) {
+                // Reservation IDs are never reused. An applicant can, however,
+                // already have replaced its pending request with a new target.
+                sim.reservations.release_batch(&entries.reservations);
+                for source in entries.applicants {
+                    if sim
+                        .pending_attach
+                        .get(&source)
+                        .is_some_and(|r| r.partner == id)
+                    {
+                        sim.pending_attach.remove(&source);
+                    }
+                }
+            }
+            self.retire_genome(sim, genome);
+        }
+        Ok(())
+    }
+
+    fn flush_components(&mut self, sim: &mut Simulation) {
+        let pending = &self.batch.ids[self.components_done..];
+        if !pending.is_empty() {
+            sim.components.remove_cells_in_order(pending, sim.tick);
+            self.components_done = self.batch.ids.len();
+        }
+    }
+
+    fn finish(mut self, sim: &mut Simulation) {
+        self.flush_components(sim);
+        sim.remove_dead_bodies(&self.batch.ids);
+    }
+}
 
 impl Simulation {
     /// Resolves a batch of canonical action envelopes deterministically.
@@ -21,11 +173,14 @@ impl Simulation {
         mut envelopes: Vec<ActionEnvelope>,
     ) -> Result<(), SimError> {
         order_action_envelopes(&mut envelopes);
-        for envelope in &envelopes {
-            self.resolve_non_metabolic_envelope(envelope)?;
-        }
-        self.resolve_attach_batch()?;
-        Ok(())
+        let mut deaths = ContactDeaths::default();
+        let result = envelopes
+            .iter()
+            .try_for_each(|envelope| self.resolve_non_metabolic_envelope(envelope, &mut deaths));
+        // A later failure never rolls back an already committed death.
+        deaths.finish(self);
+        result?;
+        self.resolve_attach_batch()
     }
     pub(super) fn reserve_action(
         &mut self,
@@ -55,9 +210,10 @@ impl Simulation {
             .unwrap_or(0);
         raw.saturating_sub(self.reservations.reserved_energy(cell_id))
     }
-    pub(super) fn resolve_non_metabolic_envelope(
+    fn resolve_non_metabolic_envelope(
         &mut self,
         envelope: &ActionEnvelope,
+        deaths: &mut ContactDeaths,
     ) -> Result<(), SimError> {
         let cell_id = envelope.source_cell;
         let action_ordinal = envelope.action_ordinal;
@@ -177,10 +333,10 @@ impl Simulation {
                 self.handle_thrust(cell_id, force)?;
             }
             ActionIntent::Attach { target } => {
-                self.handle_attach(cell_id, target, action_ordinal)?;
+                self.handle_attach(cell_id, target, action_ordinal, deaths)?;
             }
             ActionIntent::Detach { target } => {
-                self.handle_detach(cell_id, target)?;
+                self.handle_detach(cell_id, target, deaths)?;
             }
             ActionIntent::Transfer {
                 substance,
@@ -211,7 +367,7 @@ impl Simulation {
                 self.handle_exchange(cell_id, partner)?;
             }
             ActionIntent::Integrate { locus } => {
-                self.handle_integrate(cell_id, locus)?;
+                self.handle_integrate(cell_id, locus, deaths)?;
             }
             ActionIntent::Absorb { .. }
             | ActionIntent::Synthesize { .. }
@@ -222,11 +378,11 @@ impl Simulation {
             ActionIntent::Digest { target, amount }
                 if self.config.ruleset == crate::Ruleset::Ecology =>
             {
-                self.handle_contact(cell_id, target, Some(amount), action_ordinal)?;
+                self.handle_contact(cell_id, target, Some(amount), action_ordinal, deaths)?;
             }
             ActionIntent::Puncture { target } if self.config.ruleset == crate::Ruleset::Ecology => {
                 self.counters.puncture_attempts = self.counters.puncture_attempts.saturating_add(1);
-                self.handle_contact(cell_id, target, None, action_ordinal)?;
+                self.handle_contact(cell_id, target, None, action_ordinal, deaths)?;
             }
             ActionIntent::Reinforce { amount }
                 if self.config.ruleset == crate::Ruleset::Ecology =>
@@ -587,11 +743,12 @@ impl Simulation {
             )
         })
     }
-    pub(super) fn handle_attach(
+    fn handle_attach(
         &mut self,
         cell_id: CellId,
         target: i32,
         action_ordinal: u16,
+        deaths: &mut ContactDeaths,
     ) -> Result<(), SimError> {
         if !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
@@ -626,12 +783,10 @@ impl Simulation {
             },
             1,
         );
-        if self
-            .reserve_action(cell_id, action_ordinal, &[request])
-            .is_none()
-        {
+        let Some(ids) = self.reserve_action(cell_id, action_ordinal, &[request]) else {
             return Ok(());
-        }
+        };
+        deaths.track_attachment(cell_id, partner, ids[0]);
         let tick = self.tick;
         self.pending_attach
             .insert(cell_id, AttachRequest::new(cell_id, partner, tick));
@@ -652,7 +807,12 @@ impl Simulation {
         }
     }
 
-    pub(super) fn handle_detach(&mut self, cell_id: CellId, target: i32) -> Result<(), SimError> {
+    fn handle_detach(
+        &mut self,
+        cell_id: CellId,
+        target: i32,
+        deaths: &mut ContactDeaths,
+    ) -> Result<(), SimError> {
         if !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
             return Ok(());
@@ -666,6 +826,7 @@ impl Simulation {
             return Ok(());
         };
         self.clear_bond_slots_for(event.cell_a, event.cell_b, event.bond_id);
+        deaths.flush_components(self);
         self.components.remove_bond(event.cell_a, event.cell_b);
         let _ = self.components.resolve_removals(self.tick);
         self.counters.detaches = self.counters.detaches.saturating_add(1);
@@ -1275,12 +1436,13 @@ impl Simulation {
 
     /// None denotes a puncture. Digestion moves existing stock, never the
     /// reserved daughter pools. Damage and energy loss precede death return.
-    pub(super) fn handle_contact(
+    fn handle_contact(
         &mut self,
         id: CellId,
         selector: i32,
         dose: Option<i32>,
         action_ordinal: u16,
+        deaths: &mut ContactDeaths,
     ) -> Result<(), SimError> {
         let combat = self.config.combat;
         if !self.cell_is_live(id) || dose.is_some_and(|v| v <= 0) {
@@ -1536,7 +1698,7 @@ impl Simulation {
             ruptured: cause.is_some(),
         });
         if let Some(cause) = cause {
-            self.kill_cell(partner, cause)?;
+            deaths.kill(self, partner, cause)?;
         }
         Ok(())
     }
@@ -1618,7 +1780,12 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn handle_integrate(&mut self, cell_id: CellId, locus: u16) -> Result<(), SimError> {
+    fn handle_integrate(
+        &mut self,
+        cell_id: CellId,
+        locus: u16,
+        deaths: &mut ContactDeaths,
+    ) -> Result<(), SimError> {
         if !self.cell_is_live(cell_id) {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
@@ -1689,9 +1856,7 @@ impl Simulation {
             if let Some(cell) = self.cells.get_mut(cell_id) {
                 cell.genome = new_genome_id;
             }
-            if !self.cells.iter().any(|cell| cell.genome == recipient_id) {
-                let _ = self.lineage.mark_extinct(recipient_id);
-            }
+            deaths.integrated(self, recipient_id, new_genome_id);
             self.pending_hgt.remove(&cell_id);
             self.observe_genome(cell_id, new_genome_id);
             self.careers.record(cell_id, |c| {
@@ -1755,9 +1920,7 @@ impl Simulation {
         if let Some(cell) = self.cells.get_mut(cell_id) {
             cell.genome = new_genome_id;
         }
-        if !self.cells.iter().any(|cell| cell.genome == recipient_id) {
-            let _ = self.lineage.mark_extinct(recipient_id);
-        }
+        deaths.integrated(self, recipient_id, new_genome_id);
         self.pending_hgt.remove(&cell_id);
         self.observe_genome(cell_id, new_genome_id);
         self.careers.record(cell_id, |c| {
