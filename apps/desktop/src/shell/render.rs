@@ -6,6 +6,8 @@ impl Render for DesktopRuntime {
         let _a11y_scope = a11y_ui::enter_a11y_render(
             Rc::clone(&self.a11y_focus),
             self.ui.overlay != Overlay::None || self.pending_close_prompt.is_some(),
+            a11y_ui::FocusSurface::Main,
+            self.overlay_return_focus.as_ref(),
         );
         self.viewport_controls_guide_focus = Some(a11y_ui::a11y_focus_handle(
             cx,

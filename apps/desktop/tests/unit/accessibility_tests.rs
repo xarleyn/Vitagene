@@ -200,6 +200,52 @@ fn find_tooltip_node<'a>(tree: &'a Value, label: &str) -> Option<&'a Value> {
 }
 
 #[test]
+fn accessibility_focus_registry_bounds_history_and_keeps_modal_and_paused_window_handles() {
+    use crate::a11y_ui::{
+        A11yFocusRegistry, ControlKind, FocusSurface, a11y_focus_handle, enter_a11y_render,
+    };
+
+    with_a11y_desktop(|view, cx| {
+        cx.update(|_, app| {
+            view.update(app, |_, cx| {
+                let registry = Rc::new(RefCell::new(A11yFocusRegistry::default()));
+                let register = |key: String| a11y_focus_handle(cx, key, ControlKind::Row);
+                let main = FocusSurface::Main;
+                let editor = FocusSurface::Editor;
+                let target = {
+                    let _pass = enter_a11y_render(registry.clone(), false, main, None);
+                    register("timeline-checkpoint-return".into())
+                };
+                let editor_target = {
+                    let _pass = enter_a11y_render(registry.clone(), false, editor, None);
+                    register("lab-doc-tab-5".into())
+                };
+                // Page through 2,048 different rows while the editor is paused.
+                // One current and one previous page may coexist during drawing.
+                for page in 0..128 {
+                    let _pass = enter_a11y_render(registry.clone(), true, main, Some(&target));
+                    for row in 0..16 {
+                        register(format!("wb-lineage-node-{}", page * 16 + row));
+                    }
+                    assert!(registry.borrow().registered_len() <= 2 * 16 + 2);
+                }
+                {
+                    let _pass = enter_a11y_render(registry.clone(), false, main, Some(&target));
+                    assert_eq!(register("timeline-checkpoint-return".into()), target);
+                }
+                {
+                    let _pass = enter_a11y_render(registry.clone(), false, editor, None);
+                    assert_eq!(register("lab-doc-tab-5".into()), editor_target);
+                }
+                let _pass = enter_a11y_render(registry.clone(), false, main, None);
+                assert_eq!(register("timeline-checkpoint-return".into()), target);
+                assert_eq!(registry.borrow().registered_len(), 2);
+            });
+        });
+    });
+}
+
+#[test]
 fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
     with_a11y_desktop(|view, cx| {
         cx.update(|_, app| {

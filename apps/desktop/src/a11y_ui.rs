@@ -162,12 +162,19 @@ fn region_for_key(key: &str) -> A11yRegion {
     }
 }
 
+/// Both windows share focus handles, but either can stop repainting.
+#[derive(Clone, Copy)]
+pub(crate) enum FocusSurface {
+    Main,
+    Editor,
+}
+
 #[derive(Debug)]
 struct RegisteredControl {
-    key: String,
     handle: FocusHandle,
     kind: ControlKind,
     region: A11yRegion,
+    last_seen: [u64; 2],
 }
 
 /// Recorded AccessKit bits that GPUI's debug JSON does not serialize
@@ -186,37 +193,65 @@ pub(crate) struct RecordedA11yExtra {
 /// restored after a modal closes.
 #[derive(Default)]
 pub(crate) struct A11yFocusRegistry {
-    controls: Vec<RegisteredControl>,
-    by_key: HashMap<String, usize>,
+    controls: HashMap<String, RegisteredControl>,
+    passes: [u64; 2],
+    visible: [usize; 2],
     extras: HashMap<String, RecordedA11yExtra>,
 }
 
 impl A11yFocusRegistry {
+    fn begin_pass(&mut self, surface: FocusSurface, return_focus: Option<&FocusHandle>) {
+        let index = surface as usize;
+        // Keep the last pass of each window plus the modal return target.
+        // The common unchanged single-window case needs no scan.
+        if self.controls.len() > self.visible[index] {
+            let passes = self.passes;
+            self.controls.retain(|_, control| {
+                control
+                    .last_seen
+                    .iter()
+                    .zip(passes)
+                    .any(|(&seen, pass)| seen != 0 && seen == pass)
+                    || return_focus == Some(&control.handle)
+            });
+        }
+        self.passes[index] += 1;
+        self.visible[index] = 0;
+        self.extras.clear();
+    }
+
     fn handle_for(
         &mut self,
         app: &App,
-        key: &str,
+        key: String,
         kind: ControlKind,
         region: A11yRegion,
         tab_stop: bool,
+        surface: FocusSurface,
     ) -> FocusHandle {
-        if let Some(index) = self.by_key.get(key).copied() {
-            let control = &self.controls[index];
-            return control.handle.clone().tab_stop(tab_stop);
+        let control = self
+            .controls
+            .entry(key)
+            .or_insert_with(|| RegisteredControl {
+                handle: app
+                    .focus_handle()
+                    .tab_index(region.tab_index())
+                    .tab_stop(tab_stop),
+                kind,
+                region,
+                last_seen: [0; 2],
+            });
+        let index = surface as usize;
+        if control.last_seen[index] != self.passes[index] {
+            control.last_seen[index] = self.passes[index];
+            self.visible[index] += 1;
         }
-        let handle = app
-            .focus_handle()
-            .tab_index(region.tab_index())
-            .tab_stop(tab_stop);
-        let index = self.controls.len();
-        self.controls.push(RegisteredControl {
-            key: key.to_string(),
-            handle: handle.clone(),
-            kind,
-            region,
-        });
-        self.by_key.insert(key.to_string(), index);
-        handle
+        control.handle.clone().tab_stop(tab_stop)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registered_len(&self) -> usize {
+        self.controls.len()
     }
 
     /// Finds the registered control that currently holds focus.
@@ -228,8 +263,8 @@ impl A11yFocusRegistry {
         let focused = window.focused(cx)?;
         self.controls
             .iter()
-            .find(|control| control.handle == focused)
-            .map(|control| (control.key.as_str(), control.kind, control.region))
+            .find(|(_, control)| control.handle == focused)
+            .map(|(key, control)| (key.as_str(), control.kind, control.region))
     }
 
     pub(crate) fn extra_for(&self, key: &str) -> Option<RecordedA11yExtra> {
@@ -239,6 +274,7 @@ impl A11yFocusRegistry {
 
 struct RenderScope {
     registry: Rc<RefCell<A11yFocusRegistry>>,
+    surface: FocusSurface,
     modal_active: bool,
     in_overlay: bool,
 }
@@ -263,11 +299,14 @@ impl Drop for A11yRenderGuard {
 pub(crate) fn enter_a11y_render(
     registry: Rc<RefCell<A11yFocusRegistry>>,
     modal_active: bool,
+    surface: FocusSurface,
+    return_focus: Option<&FocusHandle>,
 ) -> A11yRenderGuard {
-    registry.borrow_mut().extras.clear();
+    registry.borrow_mut().begin_pass(surface, return_focus);
     let previous = RENDER_SCOPE.with(|scope| {
         scope.replace(Some(RenderScope {
             registry,
+            surface,
             modal_active,
             in_overlay: false,
         }))
@@ -307,9 +346,15 @@ pub(crate) fn a11y_focus_handle<T>(
     kind: ControlKind,
 ) -> FocusHandle {
     let key = key.into();
-    let resolved = RENDER_SCOPE.with(|scope| {
-        let mut borrow = scope.borrow_mut();
-        let render = borrow.as_mut()?;
+    RENDER_SCOPE.with(|scope| {
+        let borrow = scope.borrow();
+        let app: &App = cx;
+        let Some(render) = borrow.as_ref() else {
+            return app
+                .focus_handle()
+                .tab_index(region_for_key(&key).tab_index())
+                .tab_stop(kind.tab_stop());
+        };
         let in_overlay = render.in_overlay;
         let modal = render.modal_active;
         let region = if in_overlay {
@@ -318,19 +363,10 @@ pub(crate) fn a11y_focus_handle<T>(
             region_for_key(&key)
         };
         let tab_stop = kind.tab_stop() && (!modal || in_overlay);
-        let app: &App = cx;
-        let handle = render
+        render
             .registry
             .borrow_mut()
-            .handle_for(app, &key, kind, region, tab_stop);
-        Some(handle)
-    });
-    resolved.unwrap_or_else(|| {
-        let app: &App = cx;
-        let region = region_for_key(&key);
-        app.focus_handle()
-            .tab_index(region.tab_index())
-            .tab_stop(kind.tab_stop())
+            .handle_for(app, key, kind, region, tab_stop, render.surface)
     })
 }
 

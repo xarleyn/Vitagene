@@ -504,8 +504,12 @@ impl Render for GenomeEditorWindow {
         let viewport_width = window.viewport_size().width.as_f32();
         let (main_open_now, documents_bar, workspace, apply_overlay, guard_overlay, view_state_now) =
             runtime.update(cx, |rt, cx| {
-                let _a11y_scope =
-                    a11y_ui::enter_a11y_render(Rc::clone(&rt.a11y_focus), modal_active);
+                let _a11y_scope = a11y_ui::enter_a11y_render(
+                    Rc::clone(&rt.a11y_focus),
+                    modal_active,
+                    a11y_ui::FocusSurface::Editor,
+                    rt.overlay_return_focus.as_ref(),
+                );
                 rt.lab_focus = Some(focus_handle.clone());
                 rt.store_detached_view_state(&view_state);
                 rt.genome_lab.set_cursor(view_state.cursor);
