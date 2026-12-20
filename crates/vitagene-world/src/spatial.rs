@@ -6,6 +6,29 @@ use vitagene_core::{CellId, Fx, Vec2};
 
 use crate::config::{Boundary, MAX_SPATIAL_BUCKETS};
 
+/// Replay the original swap-removals, indexing a crowded bucket just once.
+fn remove_from_bucket<T>(bucket: &mut Vec<T>, ids: &[CellId], key: impl Fn(&T) -> CellId) {
+    if let [id] = ids {
+        if let Some(index) = bucket.iter().position(|item| key(item) == *id) {
+            bucket.swap_remove(index);
+        }
+        return;
+    }
+    let mut slots: BTreeMap<_, _> = bucket
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (key(item), index))
+        .collect();
+    for id in ids {
+        if let Some(index) = slots.remove(id) {
+            bucket.swap_remove(index);
+            if let Some(moved) = bucket.get(index) {
+                slots.insert(key(moved), index);
+            }
+        }
+    }
+}
+
 /// Errors from spatial index operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SpatialError {
@@ -244,6 +267,30 @@ impl SpatialIndex {
             bucket.swap_remove(index);
         }
         Some(old)
+    }
+
+    /// Delete IDs in order, preserving the exact bucket order produced by
+    /// repeated `remove` calls even when many cells occupy the same position.
+    pub fn remove_cells_in_order(&mut self, ids: &[CellId]) {
+        let mut fine = BTreeMap::<usize, Vec<CellId>>::new();
+        let mut coarse = BTreeMap::<usize, Vec<CellId>>::new();
+        for &id in ids {
+            if let Some(pos) = self.positions.remove(&id) {
+                fine.entry(self.bucket_of_normalized(pos))
+                    .or_default()
+                    .push(id);
+                coarse
+                    .entry(self.coarse_bucket_of_normalized(pos))
+                    .or_default()
+                    .push(id);
+            }
+        }
+        for (index, ids) in fine {
+            remove_from_bucket(&mut self.buckets[index], &ids, |id| *id);
+        }
+        for (index, ids) in coarse {
+            remove_from_bucket(&mut self.coarse_buckets[index], &ids, |(id, _)| *id);
+        }
     }
 
     /// Removes all cells and clears all buckets.

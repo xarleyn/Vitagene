@@ -82,5 +82,52 @@ fn bench_full_run_ticks(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(scheduler_benches, bench_passive_tick, bench_full_run_ticks);
+/// Run the exact same tick on both revisions. One raw unit below maintenance
+/// makes every founder die in the first survival phase, before VM or physics.
+fn setup_mass_death(kind: BenchmarkKind) -> Simulation {
+    let mut config =
+        build_sim_config(kind, DEFAULT_SEED, 1, DEFAULT_CHUNK_SIZE).expect("mass death profile");
+    assert!(config.cell.maintenance_cost_raw > 0);
+    config.cell.initial_energy_raw = config.cell.maintenance_cost_raw - 1;
+    Simulation::from_asm(config, PASSIVE_GENOME_ASM).expect("mass death simulation")
+}
+
+fn bench_mass_death(c: &mut Criterion) {
+    let mut group = c.benchmark_group("scheduler_mass_death");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(5));
+    for kind in [BenchmarkKind::P1k, BenchmarkKind::P10k] {
+        group.throughput(Throughput::Elements(u64::from(kind.cells())));
+        let mut checked = false;
+        group.bench_function(kind.id(), |b| {
+            // Keep validation, hashes, setup and teardown outside the timed region.
+            if !checked {
+                let mut sample = setup_mass_death(kind);
+                let before = sample.state_hash_hex();
+                sample.step().expect("mass death tick");
+                assert_eq!(sample.counters().deaths, u64::from(kind.cells()));
+                assert!(sample.cells().is_empty() && sample.bodies().is_empty());
+                assert!(sample.audit().balanced);
+                eprintln!("{} {before} -> {}", kind.id(), sample.state_hash_hex());
+                checked = true;
+            }
+            b.iter_batched_ref(
+                || setup_mass_death(kind),
+                |sim| {
+                    sim.step().expect("mass death tick");
+                    black_box(sim.counters().deaths);
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    scheduler_benches,
+    bench_passive_tick,
+    bench_full_run_ticks,
+    bench_mass_death
+);
 criterion_main!(scheduler_benches);

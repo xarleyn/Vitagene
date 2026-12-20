@@ -8,6 +8,8 @@ use vitagene_physics::canonical_pair;
 
 use crate::attach::MorphogenesisError;
 
+mod ordered_removal;
+
 /// Snapshot of one live connected component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganismComponent {

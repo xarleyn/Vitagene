@@ -111,6 +111,7 @@ impl Simulation {
     pub(super) fn temperature_stress_phase(
         &mut self,
         cell_cfg: &CellConfig,
+        deaths: &mut super::lifecycle::DeathBatch,
     ) -> Result<(), SimError> {
         let config = self.config.abiotic.temperature;
         let ids: Vec<CellId> = self.cells.ids().collect();
@@ -144,7 +145,7 @@ impl Simulation {
                     || cell.damage_raw >= cell_cfg.max_damage_raw.max(1)
             });
             if lethal {
-                let _ = self.kill_cell(id, DeathCause::Environmental)?;
+                self.kill_cell_in_batch(id, DeathCause::Environmental, deaths)?;
             }
         }
         Ok(())

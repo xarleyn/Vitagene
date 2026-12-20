@@ -14,6 +14,24 @@ use vitagene_world::{World, WorldConfig};
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
+    fn ordered_removals_preserve_repeated_splits_and_duplicate_deletions(
+        extra_edges in prop::collection::vec((1u64..=20, 1u64..=20), 0..=24),
+        order in prop::collection::vec(1u64..=22, 0..=28),
+    ) {
+        let mut tracker = ComponentTracker::new();
+        for id in 1..20 {
+            tracker.add_bond(CellId(id), CellId(id+1), Tick(id));
+        }
+        for (a, b) in extra_edges {
+            tracker.add_bond(CellId(a), CellId(b), Tick(21));
+        }
+        let order: Vec<_> = order.into_iter().map(CellId).collect();
+        compare_ordered_removals(&tracker, &order);
+        tracker.remove_bond(CellId(8), CellId(9));
+        compare_ordered_removals(&tracker, &order);
+    }
+
+    #[test]
     fn component_tracker_partitions_cells_and_roundtrips_snapshots(
         n in 1u64..=6,
         ops in prop::collection::vec((0u8..=2, 1u8..=8, 1u8..=8), 0..=12),
@@ -80,6 +98,58 @@ proptest! {
             }
         }
         prop_assert_eq!(tracker.edge_count(), tracker.snapshot().edges.len());
+    }
+}
+
+fn compare_ordered_removals(initial: &ComponentTracker, order: &[CellId]) {
+    let mut reference = initial.clone();
+    for &id in order {
+        reference.remove_cell(id);
+        reference.resolve_removals(Tick(30));
+    }
+    let mut actual = initial.clone();
+    actual.remove_cells_in_order(order, Tick(30));
+    assert_eq!(actual, reference, "initial {initial:?}, removals {order:?}");
+}
+
+#[test]
+fn ordered_removals_match_all_four_cell_graphs_and_deletion_prefixes() {
+    let edges = [(1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)];
+    for mask in 0..(1 << edges.len()) {
+        let mut tracker = ComponentTracker::new();
+        for id in 1..=4 {
+            tracker.add_cell(CellId(id), Tick(id));
+        }
+        for (bit, (a, b)) in edges.iter().copied().enumerate() {
+            if mask & (1 << bit) != 0 {
+                tracker.add_bond(CellId(a), CellId(b), Tick(5));
+            }
+        }
+        fn prefixes(tracker: &ComponentTracker, order: &mut Vec<CellId>) {
+            compare_ordered_removals(tracker, order);
+            for id in (1..=4).map(CellId) {
+                if !order.contains(&id) {
+                    order.push(id);
+                    prefixes(tracker, order);
+                    order.pop();
+                }
+            }
+        }
+        prefixes(&tracker, &mut Vec::new());
+    }
+}
+
+#[test]
+fn ordered_removals_allocate_transient_ids_across_interleaved_components() {
+    let mut tracker = ComponentTracker::new();
+    for first in [1, 8] {
+        for id in first..first + 6 {
+            tracker.add_bond(CellId(id), CellId(id + 1), Tick(2));
+        }
+    }
+    let order = [4, 11, 6, 9, 7, 5, 10, 2, 1, 3].map(CellId);
+    for n in 0..=order.len() {
+        compare_ordered_removals(&tracker, &order[..n]);
     }
 }
 

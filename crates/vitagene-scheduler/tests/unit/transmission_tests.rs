@@ -118,6 +118,41 @@ fn run_to_first_action(sim: &mut Simulation) {
 }
 
 #[test]
+fn death_clears_the_junction_and_pending_impulse_before_the_next_tick() {
+    let mut tx = enabled_config();
+    tx.delay_ticks = 3;
+    let (mut sim, source, receiver) = form_bond_pair(base_config(tx));
+    let bid = bond_id(&sim);
+    replace_genome(&mut sim, source, PULSE_HALF_ASM);
+    run_to_first_action(&mut sim);
+    assert_eq!(
+        sim.transmission_junction(bid).unwrap().a_to_b.pending.len(),
+        1
+    );
+    sim.kill_cell(source, vitagene_cell::DeathCause::Environmental)
+        .unwrap()
+        .unwrap();
+    assert!(sim.bonds().is_empty());
+    assert_eq!(sim.transmission_junction_count(), 0);
+    assert_eq!(sim.cells().get(receiver).unwrap().bond_count(), 0);
+    let snapshot = sim.to_snapshot_v2(crate::host::HOST_WORLD_ID).unwrap();
+    assert!(
+        snapshot
+            .scheduler
+            .transmission
+            .as_ref()
+            .is_none_or(|tx| tx.junctions.is_empty())
+    );
+    let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    for _ in 0..3 {
+        step_checked(&mut sim);
+        step_checked(&mut restored);
+        assert_eq!(sim.state_hash(), restored.state_hash());
+        assert_eq!(sim.counters().transmission_impulses_delivered, 0);
+    }
+}
+
+#[test]
 fn delayed_excitatory_impulse_arrives_on_exact_tick_and_fires_only_at_threshold() {
     // Delay 2: emit at tick 4 -> due tick 6 (tick-accurate).
     let mut tx = enabled_config();

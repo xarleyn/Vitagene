@@ -1,5 +1,17 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "../../tests/unit/ordered_death_tests.rs"]
+mod ordered_death_tests;
+
+/// Deferred indexes only. Resource returns, captures, bonds and cell-local
+/// state always change at the original point in the ordered death sequence.
+#[derive(Default)]
+pub(super) struct DeathBatch {
+    ids: Vec<CellId>,
+    genomes: BTreeSet<GenomeId>,
+}
+
 impl Simulation {
     pub(super) fn bond_upkeep_phase(&mut self) -> Result<(), SimError> {
         let morpho = self.config.morphogenesis_config();
@@ -72,15 +84,22 @@ impl Simulation {
             self.envelope_build_phase()?;
             self.photodamage_phase()?;
         }
+        let mut deaths = DeathBatch::default();
+        let result = self.survival_phase(&mut deaths);
+        // Even when a later return overflows, commit the successful prefix.
+        self.finish_death_indexes(deaths);
+        result
+    }
+
+    fn survival_phase(&mut self, deaths: &mut DeathBatch) -> Result<(), SimError> {
         let cell_cfg = self.config.cell.clone();
-        self.maintenance_paid_part(&cell_cfg)?;
+        self.maintenance_paid_part(&cell_cfg, deaths)?;
         self.expire_reinforcements();
         if self.config.ruleset == crate::Ruleset::Ecology {
-            self.toxin_dose_phase(&cell_cfg)?;
-            self.temperature_stress_phase(&cell_cfg)?;
+            self.toxin_dose_phase(&cell_cfg, deaths)?;
+            self.temperature_stress_phase(&cell_cfg, deaths)?;
         }
-        self.sweep_unviable(&cell_cfg)?;
-        Ok(())
+        self.sweep_unviable(&cell_cfg, deaths)
     }
 
     pub(super) fn expire_reinforcements(&mut self) {
@@ -94,7 +113,11 @@ impl Simulation {
     /// damage chain: saturating wall protection, `dark` then `cool` pigment
     /// protection, wall-integrity absorption, active `REINFORCE` mitigation
     /// and finally cell damage.
-    pub(super) fn toxin_dose_phase(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+    fn toxin_dose_phase(
+        &mut self,
+        cell_cfg: &CellConfig,
+        deaths: &mut DeathBatch,
+    ) -> Result<(), SimError> {
         let rate = self.config.combat.toxin_damage_per_q_tick_raw;
         if rate <= 0 {
             return Ok(());
@@ -163,13 +186,17 @@ impl Simulation {
                     || cell.damage_raw >= cell_cfg.max_damage_raw.max(1)
             });
             if lethal {
-                let _ = self.kill_cell(id, DeathCause::ToxinDamage)?;
+                self.kill_cell_in_batch(id, DeathCause::ToxinDamage, deaths)?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn maintenance_paid_part(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+    fn maintenance_paid_part(
+        &mut self,
+        cell_cfg: &CellConfig,
+        batch: &mut DeathBatch,
+    ) -> Result<(), SimError> {
         let mut paid_total: i64 = 0;
         let mut deaths = Vec::new();
         for cell in self.cells.iter_mut() {
@@ -215,7 +242,7 @@ impl Simulation {
                 .saturating_add(paid_total);
         }
         for id in deaths {
-            self.kill_cell(id, DeathCause::MaintenanceUnpaid)?;
+            self.kill_cell_in_batch(id, DeathCause::MaintenanceUnpaid, batch)?;
         }
         Ok(())
     }
@@ -441,7 +468,11 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn sweep_unviable(&mut self, cell_cfg: &CellConfig) -> Result<(), SimError> {
+    fn sweep_unviable(
+        &mut self,
+        cell_cfg: &CellConfig,
+        deaths: &mut DeathBatch,
+    ) -> Result<(), SimError> {
         let mut to_kill: Vec<(CellId, DeathCause)> = Vec::new();
         for cell in self.cells.iter() {
             if !cell.is_alive() {
@@ -461,7 +492,7 @@ impl Simulation {
             }
         }
         for (id, cause) in to_kill {
-            let _ = self.kill_cell(id, cause)?;
+            self.kill_cell_in_batch(id, cause, deaths)?;
         }
         Ok(())
     }
@@ -473,6 +504,18 @@ impl Simulation {
         &mut self,
         id: CellId,
         cause: DeathCause,
+    ) -> Result<Option<DeathOutcome>, SimError> {
+        let mut deaths = DeathBatch::default();
+        let result = self.kill_cell_in_batch(id, cause, &mut deaths)?;
+        self.finish_death_indexes(deaths);
+        Ok(result)
+    }
+
+    pub(super) fn kill_cell_in_batch(
+        &mut self,
+        id: CellId,
+        cause: DeathCause,
+        deaths: &mut DeathBatch,
     ) -> Result<Option<DeathOutcome>, SimError> {
         let Some(cell) = self.cells.get(id) else {
             return Ok(None);
@@ -544,6 +587,8 @@ impl Simulation {
             .saturating_add(heat);
         outcome.heat_raw = heat;
         self.record_death(&removed, &outcome);
+        deaths.ids.push(id);
+        deaths.genomes.insert(removed.genome);
         Ok(Some(outcome))
     }
 
@@ -553,34 +598,18 @@ impl Simulation {
         let radius = removed.radius;
         let genome = removed.genome;
         self.activity.remove(&id);
-        self.world.remove_cell(id);
-        if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
-            self.bodies.remove(position);
-        }
-        let bond_ids: Vec<BondId> = self
-            .bonds
-            .iter()
-            .filter(|(_, bond)| bond.contains(id))
-            .map(|(bond_id, _)| bond_id)
-            .collect();
-        for bond_id in bond_ids {
+        for bond_id in self.bonds.bond_ids_for_cell_sorted(id) {
             if let Some(bond) = self.bonds.remove(bond_id) {
                 self.clear_bond_slots_for(bond.cell_a, bond.cell_b, bond_id);
-                self.components.remove_bond(bond.cell_a, bond.cell_b);
             }
         }
-        self.components.remove_cell(id);
-        let _ = self.components.resolve_removals(self.tick);
         self.vm_states.remove(&id);
         self.pending_metabolic.remove(&id);
         self.divide_requests.remove(&id);
         self.headings.remove(&id);
         self.pending_attach.remove(&id);
-        self.pending_attach
-            .retain(|_, request| request.partner != id);
         self.pending_hgt.remove(&id);
         self.reinforcements.remove(&id);
-        self.reservations.release_involving_cell(id);
         self.tick_capture.dead_cells.insert(id.raw());
         self.tick_capture.deaths.push(CapturedDeath {
             tick: self.tick.get(),
@@ -600,7 +629,46 @@ impl Simulation {
         );
         self.counters.deaths += 1;
         self.counters.last_death_tick = Some(self.tick);
-        if !self.cells.iter().any(|cell| cell.genome == genome) {
+    }
+
+    fn finish_death_indexes(&mut self, mut deaths: DeathBatch) {
+        match deaths.ids.as_slice() {
+            [] => return,
+            &[id] => {
+                self.world.remove_cell(id);
+                if let Some(position) = self.bodies.iter().position(|b| b.id == id) {
+                    self.bodies.remove(position);
+                }
+                self.components.remove_cell(id);
+                self.components.resolve_removals(self.tick);
+                self.pending_attach
+                    .retain(|_, request| request.partner != id);
+                self.reservations.release_involving_cell(id);
+            }
+            ids => {
+                self.world.spatial_mut().remove_cells_in_order(ids);
+                self.components.remove_cells_in_order(ids, self.tick);
+                let dead: BTreeSet<_> = ids.iter().copied().collect();
+                self.bodies.retain(|body| !dead.contains(&body.id));
+                self.pending_attach
+                    .retain(|_, request| !dead.contains(&request.partner));
+                self.reservations.release_matching(|reservation| {
+                    dead.contains(&reservation.source_cell)
+                        || dead.contains(&reservation.key.cell())
+                        || reservation
+                            .key
+                            .target_cell()
+                            .is_some_and(|id| dead.contains(&id))
+                });
+            }
+        }
+        for cell in self.cells.iter() {
+            deaths.genomes.remove(&cell.genome);
+            if deaths.genomes.is_empty() {
+                return;
+            }
+        }
+        for genome in deaths.genomes {
             let _ = self.lineage.mark_extinct(genome);
         }
     }

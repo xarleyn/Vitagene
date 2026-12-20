@@ -16,7 +16,8 @@
 
 1. **Criterion-цели** (`harness = false`, `criterion = "=0.8.2"` в
    dev-dependencies):
-   - `scheduler` — passive P1K/P10K тик (`Simulation::step`), 30-тиковый прогон;
+   - `scheduler` — тик P1K/P10K (`Simulation::step`), прогон на 30 тиков,
+     [массовая гибель клеток](#массовая-гибель-клеток);
    - `genevm` — `GeneVm::run_tick` для `g0_phototroph`/`Idle;HALT` и
      `step_instruction`;
    - `state_hash` — `Simulation::state_hash()` на 1k/10k после 10 тиков;
@@ -91,3 +92,34 @@ cargo run --release -p vitagene-bench --example viewport_capture_100k -- --sampl
 [ADR-0020](adr/0020-100k-viewport-capture-and-gpu-field-compute.md),
 [sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md). Это не
 замер 1M.
+
+## Массовая гибель клеток
+
+Группа Criterion `scheduler_mass_death` замеряет один вызов
+`Simulation::step` на профилях P1K и P10K. В обоих мирах используются
+штатные основатели и расположение клеток. Начальная энергия каждой клетки
+на одну минимальную единицу ниже стоимости обслуживания. В первом тике
+погибают все 1 000 или 10 000 клеток. Это сценарий изолированных клеток.
+Стоимость разделения крупных колоний он не измеряет.
+
+Перед замером контрольный запуск проверяет число смертей, отсутствие живых
+клеток и физических тел, баланс вещества и энергии. В журнал выводятся
+`state_hash` до и после тика. Создание мира, проверка, хеширование и
+освобождение памяти мира вынесены за границы измеряемого вызова.
+
+Для сравнения двух ревизий нужен один и тот же файл
+`crates/vitagene-bench/benches/scheduler.rs`, общий каталог результатов
+Criterion и одинаковые параметры сборки. На исходной ревизии запустите
+
+```sh
+cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_mass_death --save-baseline before-death
+```
+
+На новой ревизии запустите
+
+```sh
+cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_mass_death --baseline before-death
+```
+
+Сравнивайте длительность тика и число обработанных клеток в секунду только
+при совпадении обоих хешей на каждой паре профилей.

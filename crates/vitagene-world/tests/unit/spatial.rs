@@ -63,6 +63,30 @@ fn insert_update_remove_lifecycle() {
 }
 
 #[test]
+fn ordered_removals_keep_fine_and_coarse_bucket_contents_and_order() {
+    let mut index =
+        SpatialIndex::new(Vec2::from_ints(24, 24), Fx::ONE, Boundary::Toroidal).unwrap();
+    for i in 1..=64 {
+        let position = if i % 2 == 0 {
+            pos(1, 1)
+        } else {
+            pos(i as i32, 2)
+        };
+        index.insert(id(i), position).unwrap();
+    }
+    let order = [6, 8, 64, 13, 9, 6, 72, 10, 11, 12, 4, 34, 3, 5, 23].map(id);
+    for n in 0..=order.len() {
+        let mut reference = index.clone();
+        for &cell in &order[..n] {
+            reference.remove(cell);
+        }
+        let mut actual = index.clone();
+        actual.remove_cells_in_order(&order[..n]);
+        assert_eq!(actual, reference);
+    }
+}
+
+#[test]
 fn positions_normalize_by_boundary() {
     let torus = SpatialIndex::new(Vec2::from_ints(10, 10), Fx::ONE, Boundary::Toroidal).unwrap();
     let mut torus = torus;
