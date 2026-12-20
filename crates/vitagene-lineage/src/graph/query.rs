@@ -11,8 +11,7 @@ use super::{LineageError, LineageGraph};
 impl LineageGraph {
     /// Returns the canonical (earliest event) record for `genome_id`.
     pub fn record(&self, genome_id: GenomeId) -> Option<&MutationRecord> {
-        let event_id = self.primary.get(&genome_id)?;
-        self.events.get(event_id)
+        self.events.get(&self.summaries.get(&genome_id)?.first)
     }
 
     /// Returns the record for one explicit event occurrence.
@@ -142,14 +141,17 @@ impl LineageGraph {
 
     /// Updates the observed fate of every occurrence of `genome_id`.
     pub fn set_fate(&mut self, genome_id: GenomeId, fate: LineageFate) -> Result<(), LineageError> {
-        let Some(event_ids) = self.by_genome.get(&genome_id) else {
+        let Some(summary) = self.summaries.get_mut(&genome_id) else {
             return Err(LineageError::UnknownGenome(genome_id));
         };
-        let event_ids: Vec<LineageEventId> = event_ids.iter().copied().collect();
-        for event_id in event_ids {
-            if let Some(record) = self.events.get_mut(&event_id) {
-                record.fate = fate;
-            }
+        // Most births reuse an already living program. Mixed fates remain
+        // possible after explicit per-event or per-lineage updates.
+        if fate == LineageFate::Extant && summary.non_extant == 0 {
+            return Ok(());
+        }
+        for event_id in &self.by_genome[&genome_id] {
+            let record = self.events.get_mut(event_id).expect("indexed occurrence");
+            summary.set_fate(record, fate);
         }
         Ok(())
     }
@@ -164,7 +166,10 @@ impl LineageGraph {
             .events
             .get_mut(&event_id)
             .ok_or(LineageError::UnknownGenome(GenomeId(0)))?;
-        record.fate = fate;
+        self.summaries
+            .get_mut(&record.genome_id)
+            .expect("indexed genome")
+            .set_fate(record, fate);
         Ok(())
     }
 
@@ -188,7 +193,10 @@ impl LineageGraph {
         let mut updated = 0;
         for record in self.events.values_mut() {
             if record.lineage_id == lineage_id {
-                record.fate = fate;
+                self.summaries
+                    .get_mut(&record.genome_id)
+                    .expect("indexed genome")
+                    .set_fate(record, fate);
                 updated += 1;
             }
         }
@@ -258,79 +266,73 @@ impl LineageGraph {
             pending.insert(record.event_id, record);
         }
 
-        let mut by_genome: BTreeMap<GenomeId, Vec<MutationRecord>> = BTreeMap::new();
-        for record in pending.into_values() {
-            by_genome.entry(record.genome_id).or_default().push(record);
-        }
-        for records in by_genome.values() {
-            for record in records {
-                for edge in &record.edges {
-                    if !by_genome.contains_key(&edge.parent_genome_id) {
-                        return Err(LineageError::UnknownParent(edge.parent_genome_id));
-                    }
-                }
-            }
-        }
-
         let mut graph = Self::default();
-        let mut resolved_depths: BTreeMap<GenomeId, u32> = BTreeMap::new();
-        let mut remaining: BTreeSet<GenomeId> = by_genome.keys().copied().collect();
-        while !remaining.is_empty() {
-            let ready: Vec<GenomeId> = remaining
-                .iter()
-                .copied()
-                .filter(|genome_id| {
-                    by_genome[genome_id].iter().all(|record| {
-                        record
-                            .edges
-                            .iter()
-                            .all(|edge| resolved_depths.contains_key(&edge.parent_genome_id))
-                    })
-                })
-                .collect();
-            if ready.is_empty() {
-                let genome = *remaining.iter().next().expect("remaining is non-empty");
-                return Err(LineageError::CycleDetected { genome });
-            }
-            for genome_id in ready {
-                remaining.remove(&genome_id);
-                let mut records = by_genome.remove(&genome_id).expect("ready genome exists");
-                records.sort_by_key(|record| record.event_id);
-                let mut genome_max_depth = 0u32;
-                for record in records {
-                    let expected = if record.mutation_kind.is_origin() {
-                        0
-                    } else {
-                        let mut best: Option<u32> = None;
-                        for edge in record.edges.iter().filter(|edge| edge.is_vertical()) {
-                            let parent_depth = *resolved_depths
-                                .get(&edge.parent_genome_id)
-                                .expect("parent genome is resolved");
-                            let depth = parent_depth
-                                .checked_add(1)
-                                .ok_or(LineageError::DepthOverflow(genome_id))?;
-                            best = Some(best.map_or(depth, |current| current.max(depth)));
-                        }
-                        best.unwrap_or(0)
-                    };
-                    if record.birth_depth != expected {
-                        return Err(LineageError::InvalidBirthDepth {
-                            genome: genome_id,
-                            actual: record.birth_depth,
-                            expected,
-                        });
-                    }
-                    genome_max_depth = genome_max_depth.max(record.birth_depth);
-                    graph.insert_record_internal(record);
-                }
-                resolved_depths.insert(genome_id, genome_max_depth);
-            }
+        let mut chronological = true;
+        for record in pending.into_values() {
+            // The simulator allocates increasing event IDs. A program may
+            // reappear later at a greater depth, even in its own descendants.
+            // Check each event against the prefix that existed at its birth.
+            chronological = chronological && graph.check_birth_depth(&record).is_ok();
+            graph.insert_record_internal(record);
+        }
+        if !chronological {
+            graph.validate_unordered_ids()?;
         }
         graph.next_event_id = match max_event_raw {
             Some(max) => max.checked_add(1).ok_or(LineageError::EventIdOverflow)?,
             None => 1,
         };
         Ok(graph)
+    }
+
+    fn check_birth_depth(&self, record: &MutationRecord) -> Result<(), LineageError> {
+        let expected = self.birth_depth_for(record.genome_id, &record.edges)?;
+        if record.birth_depth != expected {
+            return Err(LineageError::InvalidBirthDepth {
+                genome: record.genome_id,
+                actual: record.birth_depth,
+                expected,
+            });
+        }
+        Ok(())
+    }
+
+    // The public add_event API also accepts arbitrary, non-chronological
+    // identifiers. Preserve the original genome-DAG validation for these
+    // imports. Count each dependency once, even across repeated events.
+    fn validate_unordered_ids(&self) -> Result<(), LineageError> {
+        let mut pending = BTreeMap::new();
+        let mut ready = BTreeSet::new();
+        for &genome in self.by_genome.keys() {
+            let parents = self.all_parents(genome);
+            for &parent in &parents {
+                if !self.contains(parent) {
+                    return Err(LineageError::UnknownParent(parent));
+                }
+            }
+            if parents.is_empty() {
+                ready.insert(genome);
+            } else {
+                pending.insert(genome, parents.len());
+            }
+        }
+        while let Some(genome) = ready.pop_first() {
+            for event in &self.by_genome[&genome] {
+                self.check_birth_depth(&self.events[event])?;
+            }
+            for child in &self.children[&genome] {
+                let count = pending.get_mut(child).expect("unresolved dependency");
+                *count -= 1;
+                if *count == 0 {
+                    pending.remove(child);
+                    ready.insert(*child);
+                }
+            }
+        }
+        if let Some((&genome, _)) = pending.first_key_value() {
+            return Err(LineageError::CycleDetected { genome });
+        }
+        Ok(())
     }
 
     /// Computes statistics for living cells identified by their genomes.

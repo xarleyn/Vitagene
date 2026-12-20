@@ -150,6 +150,83 @@ fn hgt_integrate_remaps_donor_pool_and_executes_without_invalid_address() {
 }
 
 #[test]
+fn late_convergence_preserves_a_child_born_before_the_second_parent_occurrence() {
+    use vitagene_persistence::{CommitRequest, WorldRepository};
+
+    let mut weights = [0u16; 9];
+    weights[MutationKind::GenomeDuplication.index()] = 1;
+    let original = assemble("GENE Basal\n    HALT\nEND\n")
+        .unwrap()
+        .with_mutator_locus(MutatorLocus::weighted(0, weights, 0));
+    let mut cfg = base_config();
+    cfg.initial_cells = 2;
+    cfg.max_cells = 4;
+    cfg.initial_spacing = Fx::from_int(8);
+    cfg.cell.initial_energy_raw = 2_000 * 256;
+    cfg.cell.initial_biomass_raw = 16 * 65_536;
+    cfg.cell.initial_membrane_raw = 8 * 65_536;
+    cfg.offspring = OffspringConfig::with_mutation(MUTATION_RATE_SCALE);
+    let mut store = GenomeStore::new();
+    let a = store.intern_genome(&original).unwrap();
+    let mut rng = Pcg32::new(cfg.seed, u64::from(STREAM_MUTATION));
+    let b = reproduce_genome(&mut store, a, &cfg.offspring, &mut rng).unwrap();
+    let duplicate = store.get(b.genome_id).unwrap().clone();
+    let mut sim = Simulation::new_with_founders(cfg, &[original, duplicate]).unwrap();
+    let b_id = sim.cells().get(CellId(2)).unwrap().genome;
+    // B -> C first. A -> B later must not retroactively deepen C.
+    for id in [CellId(2), CellId(1)] {
+        sim.cells.get_mut(id).unwrap().lifecycle = LifecycleState::ReadyToDivide {
+            started_tick: Tick(0),
+            ready_tick: Tick(0),
+            expires_tick: Tick(100),
+            genome_len_instructions: 1,
+            duration_ticks: 1,
+            reserved_b_raw: 8 * 65_536,
+            reserved_m_raw: 4 * 65_536,
+        };
+        sim.divide_requests.insert(id);
+        step_checked(&mut sim);
+        step_checked(&mut sim);
+    }
+    assert_eq!(sim.counters().births, 2);
+    assert_eq!(sim.cells().get(CellId(4)).unwrap().genome, b_id);
+    let c_id = sim.cells().get(CellId(3)).unwrap().genome;
+    assert_eq!(sim.lineage().records_for_genome(b_id).len(), 2);
+    assert_eq!(sim.lineage().depth_of(c_id), Some(1));
+    let snapshot = sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    let request = CommitRequest::manual(crate::HOST_BRANCH_ID, None, "late-convergence");
+    let id = WorldRepository::open(dir.path())
+        .unwrap()
+        .commit_snapshot_v2(&snapshot, request)
+        .unwrap();
+    let saved = WorldRepository::open(dir.path())
+        .unwrap()
+        .load_checkpoint_v2(id)
+        .unwrap();
+    assert_eq!(saved, snapshot);
+    let mut restored = Simulation::from_snapshot_v2(&saved).unwrap();
+    assert!(
+        restored
+            .to_snapshot_v2_complete(crate::HOST_WORLD_ID)
+            .unwrap()
+            == snapshot
+    );
+    for _ in 0..12 {
+        step_checked(&mut sim);
+        step_checked(&mut restored);
+        assert_eq!(sim.state_hash(), restored.state_hash());
+        assert_eq!(sim.counters(), restored.counters());
+    }
+    assert_eq!(
+        sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap(),
+        restored
+            .to_snapshot_v2_complete(crate::HOST_WORLD_ID)
+            .unwrap()
+    );
+}
+
+#[test]
 fn repeated_vertical_mutation_events_keep_unique_ids_depths_and_snapshot_hash() {
     let mut weights = [0u16; 9];
     weights[MutationKind::Point.index()] = 1;

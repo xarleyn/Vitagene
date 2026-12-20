@@ -16,6 +16,28 @@ use crate::mutation::{
 };
 use validation::{canonicalize_edges, vertical_parent_ids};
 
+/// Derived from occurrences. Never serialized or used as an event identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GenomeSummary {
+    first: LineageEventId,
+    max_depth: u32,
+    non_extant: usize,
+}
+
+impl GenomeSummary {
+    fn set_fate(&mut self, record: &mut MutationRecord, fate: LineageFate) {
+        match (
+            record.fate == LineageFate::Extant,
+            fate == LineageFate::Extant,
+        ) {
+            (true, false) => self.non_extant += 1,
+            (false, true) => self.non_extant -= 1,
+            _ => {}
+        }
+        record.fate = fate;
+    }
+}
+
 /// Deterministic DAG of genome origins, mutations and HGT provenance edges.
 ///
 /// Records are keyed by [`LineageEventId`], so repeated independent
@@ -31,7 +53,7 @@ use validation::{canonicalize_edges, vertical_parent_ids};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineageGraph {
     events: BTreeMap<LineageEventId, MutationRecord>,
-    primary: BTreeMap<GenomeId, LineageEventId>,
+    summaries: BTreeMap<GenomeId, GenomeSummary>,
     by_genome: BTreeMap<GenomeId, BTreeSet<LineageEventId>>,
     children: BTreeMap<GenomeId, BTreeSet<GenomeId>>,
     vertical_children: BTreeMap<GenomeId, BTreeSet<GenomeId>>,
@@ -42,7 +64,7 @@ impl Default for LineageGraph {
     fn default() -> Self {
         Self {
             events: BTreeMap::new(),
-            primary: BTreeMap::new(),
+            summaries: BTreeMap::new(),
             by_genome: BTreeMap::new(),
             children: BTreeMap::new(),
             vertical_children: BTreeMap::new(),
@@ -262,13 +284,13 @@ impl LineageGraph {
             fate: LineageFate::Extant,
             genome_digest,
         };
-        self.insert_record_internal(record);
         if event_id.0 >= self.next_event_id {
             self.next_event_id = event_id
                 .0
                 .checked_add(1)
                 .ok_or(LineageError::EventIdOverflow)?;
         }
+        self.insert_record_internal(record);
         Ok(self
             .events
             .get(&event_id)
@@ -414,41 +436,33 @@ impl LineageGraph {
     ) -> Result<(Vec<LineageEdge>, Vec<GenomeId>, u32), LineageError> {
         let canonical_edges =
             canonicalize_edges(genome_id, mutation_kind, edges, legacy_parent_ids)?;
-        for edge in &canonical_edges {
-            if !self.by_genome.contains_key(&edge.parent_genome_id) {
-                return Err(LineageError::UnknownParent(edge.parent_genome_id));
-            }
-        }
+        let birth_depth = self.birth_depth_for(genome_id, &canonical_edges)?;
         let vertical_parents = vertical_parent_ids(&canonical_edges);
-        let birth_depth = if mutation_kind.is_origin() {
-            0
-        } else {
-            let mut best: Option<u32> = None;
-            for edge in canonical_edges.iter().filter(|edge| edge.is_vertical()) {
-                let parent_depth = self
-                    .max_depth_of_genome(edge.parent_genome_id)
-                    .ok_or(LineageError::UnknownParent(edge.parent_genome_id))?;
-                let depth = parent_depth
-                    .checked_add(1)
-                    .ok_or(LineageError::DepthOverflow(genome_id))?;
-                best = Some(best.map_or(depth, |current| current.max(depth)));
-            }
-            best.unwrap_or(0)
-        };
         Ok((canonical_edges, vertical_parents, birth_depth))
     }
 
-    fn max_depth_of_genome(&self, genome_id: GenomeId) -> Option<u32> {
-        let event_ids = self.by_genome.get(&genome_id)?;
-        let mut max_depth: Option<u32> = None;
-        for event_id in event_ids {
-            if let Some(record) = self.events.get(event_id) {
-                max_depth = Some(
-                    max_depth.map_or(record.birth_depth, |depth| depth.max(record.birth_depth)),
-                );
+    // Edge shape has already been checked. All parents must exist, including
+    // donors which do not contribute to the vertical depth.
+    fn birth_depth_for(
+        &self,
+        genome_id: GenomeId,
+        edges: &[LineageEdge],
+    ) -> Result<u32, LineageError> {
+        let mut depth = 0;
+        for edge in edges {
+            let parent = self
+                .summaries
+                .get(&edge.parent_genome_id)
+                .ok_or(LineageError::UnknownParent(edge.parent_genome_id))?;
+            if edge.is_vertical() {
+                let next = parent
+                    .max_depth
+                    .checked_add(1)
+                    .ok_or(LineageError::DepthOverflow(genome_id))?;
+                depth = depth.max(next);
             }
         }
-        max_depth
+        Ok(depth)
     }
 
     fn insert_record_internal(&mut self, record: MutationRecord) {
@@ -472,13 +486,14 @@ impl LineageGraph {
             .entry(genome_id)
             .or_default()
             .insert(event_id);
-        let replace_primary = self
-            .primary
-            .get(&genome_id)
-            .is_none_or(|existing| event_id < *existing);
-        if replace_primary {
-            self.primary.insert(genome_id, event_id);
-        }
+        let summary = self.summaries.entry(genome_id).or_insert(GenomeSummary {
+            first: event_id,
+            max_depth: 0,
+            non_extant: 0,
+        });
+        summary.first = summary.first.min(event_id);
+        summary.max_depth = summary.max_depth.max(record.birth_depth);
+        summary.non_extant += usize::from(record.fate != LineageFate::Extant);
         self.events.insert(event_id, record);
     }
 }
