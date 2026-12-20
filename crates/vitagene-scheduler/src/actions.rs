@@ -32,7 +32,7 @@
 //! matter pools, bond slots or division slots and leave rejected operations
 //! without partial mutation.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use vitagene_core::{CellId, Tick};
 use vitagene_genevm::ActionIntent;
 use vitagene_metabolism::{MetabolicError, ReactionCatalog, ResourceKind};
@@ -657,6 +657,9 @@ pub enum ReservationError {
 pub struct ReservationLedger {
     next_id: u64,
     entries: BTreeMap<u64, Reservation>,
+    // Derived only from active entries. A key can have several IDs, including
+    // those with a zero amount, which are absent from the positive totals.
+    by_key: BTreeSet<(ReservationKey, u64)>,
     // Only positive sums. A zero-amount reservation still owns an entry and
     // an ID; completed contacts must not retain every historical pair.
     totals: BTreeMap<ReservationKey, i64>,
@@ -676,6 +679,7 @@ impl ReservationLedger {
         Self {
             next_id: 1,
             entries: BTreeMap::new(),
+            by_key: BTreeSet::new(),
             totals: BTreeMap::new(),
             settled: 0,
             released: 0,
@@ -695,6 +699,7 @@ impl ReservationLedger {
         let mut ledger = Self {
             next_id,
             entries: BTreeMap::new(),
+            by_key: BTreeSet::new(),
             totals: BTreeMap::new(),
             settled,
             released,
@@ -728,7 +733,7 @@ impl ReservationLedger {
             if total > 0 {
                 ledger.totals.insert(reservation.key, total);
             }
-            ledger.entries.insert(reservation.id, reservation);
+            ledger.insert_active(reservation);
         }
         Ok(ledger)
     }
@@ -795,9 +800,37 @@ impl ReservationLedger {
 
     /// True when an active reservation with `key` exists.
     pub fn contains_key(&self, key: &ReservationKey) -> bool {
-        self.entries
-            .values()
-            .any(|reservation| reservation.key == *key)
+        self.first_id(*key).is_some()
+    }
+
+    fn insert_active(&mut self, reservation: Reservation) {
+        self.by_key.insert((reservation.key, reservation.id));
+        self.entries.insert(reservation.id, reservation);
+    }
+
+    fn first_id(&self, key: ReservationKey) -> Option<u64> {
+        self.by_key
+            .range((key, 0)..=(key, u64::MAX))
+            .next()
+            .map(|&(_, id)| id)
+    }
+
+    // Division and directed attachment lookups have one or two keys. Merge
+    // the heads in ID order, just like scanning the authoritative ledger.
+    pub(crate) fn settle_keys(&mut self, keys: &[ReservationKey]) -> usize {
+        let before = self.len();
+        while let Some(id) = keys.iter().filter_map(|&key| self.first_id(key)).min() {
+            self.settle(id);
+        }
+        before - self.len()
+    }
+
+    pub(crate) fn release_keys(&mut self, keys: &[ReservationKey]) -> usize {
+        let before = self.len();
+        while let Some(id) = keys.iter().filter_map(|&key| self.first_id(key)).min() {
+            self.release(id);
+        }
+        before - self.len()
     }
 
     /// Atomically acquires a batch of reservations in request order.
@@ -850,7 +883,7 @@ impl ReservationLedger {
             if request.amount_raw > 0 {
                 *self.totals.entry(request.key).or_insert(0) += request.amount_raw;
             }
-            self.entries.insert(id, reservation);
+            self.insert_active(reservation);
             ids.push(id);
         }
         self.next_id = next_id;
@@ -860,7 +893,7 @@ impl ReservationLedger {
     /// Settles one active reservation (consumes it successfully).
     pub fn settle(&mut self, id: u64) -> Option<Reservation> {
         let reservation = self.entries.remove(&id)?;
-        self.remove_total(&reservation);
+        self.remove_indexes(&reservation);
         self.settled = self.settled.saturating_add(1);
         Some(reservation)
     }
@@ -868,7 +901,7 @@ impl ReservationLedger {
     /// Releases one active reservation without consuming it.
     pub fn release(&mut self, id: u64) -> Option<Reservation> {
         let reservation = self.entries.remove(&id)?;
-        self.remove_total(&reservation);
+        self.remove_indexes(&reservation);
         self.released = self.released.saturating_add(1);
         Some(reservation)
     }
@@ -918,7 +951,8 @@ impl ReservationLedger {
         })
     }
 
-    fn remove_total(&mut self, reservation: &Reservation) {
+    fn remove_indexes(&mut self, reservation: &Reservation) {
+        self.by_key.remove(&(reservation.key, reservation.id));
         if let Entry::Occupied(mut total) = self.totals.entry(reservation.key) {
             *total.get_mut() -= reservation.amount_raw;
             if *total.get() == 0 {

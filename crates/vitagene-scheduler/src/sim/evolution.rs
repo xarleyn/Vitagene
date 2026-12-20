@@ -41,11 +41,9 @@ impl Simulation {
             let outcome = self.try_divide_cell(id, max_body_radius, &body_index);
             let key = ReservationKey::Division(id);
             if outcome.is_ok() && self.counters.births > births_before {
-                self.reservations
-                    .settle_matching(|reservation| reservation.key == key);
+                self.reservations.settle_keys(&[key]);
             } else {
-                self.reservations
-                    .release_matching(|reservation| reservation.key == key);
+                self.reservations.release_keys(&[key]);
             }
             outcome?;
         }

@@ -432,6 +432,99 @@ fn reservation_totals_keep_only_positive_sums_and_preserve_zero_entries() {
 }
 
 #[test]
+fn indexed_key_batches_match_full_scan_across_restore_and_cleanup() {
+    let a = CellId(1);
+    let b = CellId(2);
+    let c = CellId(3);
+    let division = ReservationKey::Division(a);
+    let forward = ReservationKey::Attachment {
+        source: a,
+        target: b,
+    };
+    let reverse = ReservationKey::Attachment {
+        source: b,
+        target: a,
+    };
+    let other = ReservationKey::Attachment {
+        source: b,
+        target: c,
+    };
+    let mut ledger = ReservationLedger::new();
+    let requests = [
+        (division, 0),
+        (reverse, 1),
+        (other, 2),
+        (forward, 0),
+        (division, 1),
+        (reverse, 3),
+        (forward, 4),
+        (ReservationKey::Division(b), 1),
+    ]
+    .map(|(key, amount)| ReservationRequest::new(key, amount));
+    let ids = ledger
+        .reserve_batch(&requests, Tick(3), Phase::TICK, a, 0)
+        .unwrap();
+    ledger.settle(ids[4]).unwrap();
+    assert_eq!(ledger.reserved(&division), 0);
+    assert!(ledger.contains_key(&division));
+    let mut restored = ReservationLedger::from_parts(
+        ledger.next_id(),
+        ledger.settled_count(),
+        ledger.released_count(),
+        ledger.entries().copied().collect(),
+    )
+    .unwrap();
+    assert_eq!(ledger, restored);
+    assert_eq!(restored.release_keys(&[division, division]), 1);
+    assert_eq!(ledger.release_matching(|r| r.key == division), 1);
+    assert_eq!(ledger, restored);
+    assert!(!restored.contains_key(&division));
+    assert_eq!(restored.settle_keys(&[forward, reverse]), 4);
+    assert_eq!(
+        ledger.settle_matching(|r| r.key == forward || r.key == reverse),
+        4
+    );
+    assert_eq!(ledger, restored);
+    assert_eq!(restored.settle_keys(&[reverse, forward]), 0);
+    assert_eq!(restored.release_keys(&[]), 0);
+    assert_eq!(restored.release_involving_cell(c), 1);
+    assert!(!restored.contains_key(&other));
+    assert_eq!(restored.release_keys(&[ReservationKey::Division(b)]), 1);
+    assert!(restored.is_empty() && restored.by_key.is_empty() && restored.totals.is_empty());
+}
+
+#[test]
+fn reservation_index_is_unchanged_on_overflow_and_tracks_sparse_ids() {
+    let key = ReservationKey::Division(CellId(u64::MAX));
+    let mut ledger = ReservationLedger::from_parts(u64::MAX - 2, 0, 0, vec![]).unwrap();
+    let requests = [ReservationRequest::new(key, i64::MAX)];
+    let first = ledger
+        .reserve_batch(&requests, Tick(1), Phase::TICK, key.cell(), 0)
+        .unwrap();
+    let expected = ledger.clone();
+    assert_eq!(
+        ledger.reserve_batch(&requests, Tick(1), Phase::TICK, key.cell(), 1),
+        Err(ReservationError::CounterOverflow)
+    );
+    assert_eq!(ledger, expected);
+    let last = ledger
+        .reserve_batch(
+            &[ReservationRequest::new(key, 0)],
+            Tick(1),
+            Phase::TICK,
+            key.cell(),
+            2,
+        )
+        .unwrap();
+    assert_eq!(ledger.first_id(key), Some(u64::MAX - 2));
+    assert_eq!(ledger.release_batch(&first), 1);
+    assert_eq!(ledger.first_id(key), Some(u64::MAX - 1));
+    assert_eq!(ledger.settle_batch(&last), 1);
+    assert_eq!(ledger.first_id(key), None);
+    assert!(ledger.by_key.is_empty());
+}
+
+#[test]
 fn reservation_totals_do_not_retain_old_contact_pairs() {
     let mut ledger = ReservationLedger::new();
     let source = CellId(1);
@@ -448,6 +541,7 @@ fn reservation_totals_do_not_retain_old_contact_pairs() {
     }
     assert!(ledger.is_empty());
     assert_eq!(ledger.totals.len(), 0);
+    assert!(ledger.by_key.is_empty());
     assert_eq!(ledger.settled_count(), 512);
     assert_eq!(ledger.released_count(), 512);
 }

@@ -730,36 +730,37 @@ impl Simulation {
 
     pub(super) fn release_attachment_reservation(&mut self, source: CellId, target: CellId) {
         let key = ReservationKey::Attachment { source, target };
-        self.reservations
-            .release_matching(|reservation| reservation.key == key);
+        self.reservations.release_keys(&[key]);
     }
+
+    fn attachment_keys(a: CellId, b: CellId) -> [ReservationKey; 2] {
+        [
+            ReservationKey::Attachment {
+                source: a,
+                target: b,
+            },
+            ReservationKey::Attachment {
+                source: b,
+                target: a,
+            },
+        ]
+    }
+
     pub(super) fn settle_attachment_reservations_for_pair(
         &mut self,
         cell_a: CellId,
         cell_b: CellId,
     ) -> usize {
-        self.reservations.settle_matching(|reservation| {
-            matches!(
-                reservation.key,
-                ReservationKey::Attachment { source, target }
-                    if (source == cell_a && target == cell_b)
-                        || (source == cell_b && target == cell_a)
-            )
-        })
+        self.reservations
+            .settle_keys(&Self::attachment_keys(cell_a, cell_b))
     }
     pub(super) fn release_attachment_reservations_for_pair(
         &mut self,
         cell_a: CellId,
         cell_b: CellId,
     ) -> usize {
-        self.reservations.release_matching(|reservation| {
-            matches!(
-                reservation.key,
-                ReservationKey::Attachment { source, target }
-                    if (source == cell_a && target == cell_b)
-                        || (source == cell_b && target == cell_a)
-            )
-        })
+        self.reservations
+            .release_keys(&Self::attachment_keys(cell_a, cell_b))
     }
     fn handle_attach(
         &mut self,
