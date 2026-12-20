@@ -1,9 +1,8 @@
 //! Vitagene gpu subsystem.
 //!
 //! The crate is headless: it owns an offscreen `wgpu` device and never touches
-//! windowing or UI crates. The current spike renders a test frame offscreen,
-//! reads it back to CPU memory in the BGRA8 layout expected by
-//! `gpui::RenderImage`, and exposes the readback path for measurement.
+//! windowing or UI crates. The gradient and instanced-cell examples share
+//! the same synchronous path to a CPU BGRA8 frame.
 #![forbid(unsafe_code)]
 
 pub mod offscreen;

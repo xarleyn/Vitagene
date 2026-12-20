@@ -1,7 +1,7 @@
 //! Minimal offscreen `wgpu` renderer with CPU readback for the Stage B spike.
 //!
-//! A fullscreen triangle writes a deterministic gradient into an offscreen
-//! texture. The texture is copied into a mappable staging buffer, mapped, and
+//! The default triangle or a custom pass writes into an offscreen texture.
+//! The texture is copied into a mappable staging buffer, mapped, and
 //! packed row-by-row into a tightly packed BGRA8 buffer. Those bytes can be
 //! wrapped into `gpui::RenderImage` by the UI layer without any further channel
 //! conversion (see `docs/research/gpui-wgpu-viewport-spike.md`).
@@ -287,6 +287,26 @@ impl OffscreenRenderer {
         (self.width, self.height)
     }
 
+    /// Device for building pipelines and buffers local to this renderer.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Encode a custom scene into the offscreen target. Return the unfinished
+    /// encoder so the copy follows the draw in the same submission. The
+    /// renderer owns the staging buffer and synchronous BGRA8 readback.
+    pub fn render_with(
+        &mut self,
+        encode: impl FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+        ) -> Result<wgpu::CommandEncoder, OffscreenError>,
+    ) -> Result<RenderedFrame, OffscreenError> {
+        let encoder = encode(&self.device, &self.queue, &self.texture_view)?;
+        self.readback(encoder)
+    }
+
     /// Renders the gradient offscreen and returns a CPU-readable frame.
     ///
     /// The call is synchronous: it submits the render pass and copy, waits for
@@ -321,6 +341,10 @@ impl OffscreenRenderer {
             render_pass.draw(0..3, 0..1);
         }
 
+        self.readback(encoder)
+    }
+
+    fn readback(&self, mut encoder: wgpu::CommandEncoder) -> Result<RenderedFrame, OffscreenError> {
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
