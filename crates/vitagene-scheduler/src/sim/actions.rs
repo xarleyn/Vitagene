@@ -1843,7 +1843,13 @@ impl Simulation {
             }
             let recombined =
                 recombine_genomes_with_crossover(&recipient, &donor, &mut self.rng_mutation);
-            if recombined == recipient || recombined == donor || recombined.validate().is_err() {
+            // A typed lineage record cannot repeat a parent genome. Keep
+            // the existing split draws for rejected crossover attempts.
+            if recipient_id == pending.donor_genome
+                || recombined == recipient
+                || recombined == donor
+                || recombined.validate().is_err()
+            {
                 self.reject_mechanical_action();
                 self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
                 return Ok(());
@@ -1898,6 +1904,13 @@ impl Simulation {
                 child_genome: new_genome_id,
                 crossover_cost_raw,
             });
+            return Ok(());
+        }
+        // A vertical recipient and a horizontal donor must be distinct in
+        // the current lineage format. Reject before spending or interning.
+        if recipient_id == pending.donor_genome {
+            self.reject_mechanical_action();
+            self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
         let Some(recombined) = integrate_donor_gene(&recipient, &donor, locus) else {

@@ -360,6 +360,51 @@ fn repeated_vertical_mutation_events_keep_unique_ids_depths_and_snapshot_hash() 
 }
 
 #[test]
+fn identical_program_exchange_cannot_publish_a_duplicate_parent_or_abort_a_tick() {
+    for (source, crossover, seed) in std::iter::once((STEAL_ASM, false, 42))
+        .chain((1..=16).map(|seed| (CROSSOVER_RECIPIENT_ASM, true, seed)))
+    {
+        let mut cfg = base_config();
+        cfg.seed = seed;
+        cfg.conjugation.enabled = crossover;
+        let mut sim = Simulation::from_asm(cfg, source).unwrap();
+        let genome = sim.genomes().iter().next().unwrap().0;
+        for x in [2 * 65_536, 3 * 65_536 + 32_768] {
+            sim.spawn_cell_at(genome, Vec2::new(Fx::from_raw(x), Fx::from_int(2)))
+                .unwrap();
+        }
+        let before = sim.lineage().clone();
+        let mut expected = sim.rng_mutation;
+        if crossover {
+            let program = sim.genomes().get(genome).unwrap();
+            for _ in 0..2 {
+                vitagene_evolution::recombine_genomes_with_crossover(
+                    program,
+                    program,
+                    &mut expected,
+                );
+            }
+        }
+        step_checked(&mut sim);
+        step_checked(&mut sim);
+        assert_eq!(sim.counters().hgt_exchanges, 2);
+        assert_eq!(sim.counters().hgt_integrations, 0);
+        assert_eq!(sim.counters().hgt_rejections, 2);
+        assert_eq!(sim.counters().hgt_energy_spent_raw, 2 * 128);
+        assert_eq!(sim.counters().conjugation_crossovers, 0);
+        assert_eq!(sim.counters().conjugation_energy_spent_raw, 0);
+        assert_eq!(sim.rng_mutation, expected);
+        assert_eq!(sim.genomes().iter().count(), 1);
+        assert_eq!(sim.lineage(), &before);
+        let snapshot = sim.to_snapshot_v2_complete(crate::HOST_WORLD_ID).unwrap();
+        let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        step_checked(&mut sim);
+        step_checked(&mut restored);
+        assert_eq!(sim.state_hash(), restored.state_hash());
+    }
+}
+
+#[test]
 fn repeated_hgt_occurrences_of_same_genome_keep_unique_ids_and_stable_depth() {
     let mut sim = Simulation::from_asm(base_config(), STEAL_ASM).expect("sim builds");
     let recipient_id = sim.genomes().iter().next().expect("recipient").0;
