@@ -640,6 +640,22 @@ proptest! {
 }
 
 #[test]
+fn default_store_never_issues_the_reserved_zero_id() {
+    let genome = assemble(DOC_PROGRAM).unwrap();
+    for via_bytes in [false, true] {
+        let mut store = GenomeStore::default();
+        let id = if via_bytes {
+            store.intern(&genome.encode().unwrap()).unwrap()
+        } else {
+            store.intern_genome(&genome).unwrap()
+        };
+        assert_eq!(id, GenomeId(1));
+        let restored = GenomeStore::from_snapshot(store.export_snapshot()).unwrap();
+        assert_eq!(restored.get(id), Some(&genome));
+    }
+}
+
+#[test]
 fn store_intern_dedups_and_snapshots_preserve_ids() {
     let genome_a = assemble(DOC_PROGRAM).unwrap();
     let genome_b = assemble("GENE Other\n    HALT\nEND\n").unwrap();

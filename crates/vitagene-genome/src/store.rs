@@ -77,11 +77,17 @@ pub enum StoreError {
 /// Immutable content-addressed storage of canonical genomes.
 ///
 /// `GenomeId(0)` is reserved and never assigned to an interned genome.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GenomeStore {
     entries: BTreeMap<u64, Entry>,
     by_digest: BTreeMap<Digest, u64>,
     next_id: u64,
+}
+
+impl Default for GenomeStore {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GenomeStore {
