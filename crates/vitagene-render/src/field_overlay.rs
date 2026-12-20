@@ -9,8 +9,7 @@
 //! - missing units are shown as `Unavailable (raw Q16.16)` while raw values and
 //!   raw range stay visible;
 //! - at most two field layers are rendered at once (UI-local limit);
-//! - the output is straight RGBA8 (row-major, top row first), which the desktop
-//!   can wrap in a PNG `RenderImage` with bilinear scaling.
+//! - output is top-row-first RGBA8 or direct BGRA8 for desktop uploads.
 //!
 //! Raw values are Q16.16 integers, so there is no NaN/Inf sentinel to invent:
 //! every sample in a valid layer is a real value. A missing or malformed layer
@@ -27,8 +26,9 @@ pub const FIELD_PALETTE_VERSION: u16 = 1;
 pub const MIN_FIELD_OVERLAY_LAYERS: usize = 1;
 /// Maximum number of field layers the desktop may show at once.
 pub const MAX_FIELD_OVERLAY_LAYERS: usize = 2;
-/// Maximum pixel count per CPU heatmap, including rectangular layers.
-pub const MAX_FIELD_HEATMAP_PIXELS: usize = 256 * 256;
+/// Area limit per layer, including rectangular grids. At four bytes per
+/// pixel both active heatmaps together need at most 2 MiB of image data.
+pub const MAX_FIELD_HEATMAP_PIXELS: usize = 512 * 512;
 
 /// Sequential (single-family, brightness-increasing) field ramp stops.
 const FIELD_RAMP_STOPS: [[u8; 3]; 3] = [[8, 32, 48], [30, 130, 150], [150, 240, 255]];
@@ -547,9 +547,17 @@ pub fn build_field_overlays_raw(
     let mut skipped_due_to_limit = Vec::new();
     for index in order {
         let layer = &layers[index];
+        // Keep invalid layers distinguishable from skipped valid layers
+        // without allocating an image that cannot be displayed.
+        if active.len() == max_layers {
+            match validate_field_geometry(&raw_field_spec(layer), layer.values_q16_16.len()) {
+                Ok(_) => skipped_due_to_limit.push((layer.field_id, layer.layer)),
+                Err(reason) => unavailable.push(reason),
+            }
+            continue;
+        }
         match build_raw_field_heatmap(layer, frame_tick) {
-            Ok(heatmap) if active.len() < max_layers => active.push(heatmap),
-            Ok(_) => skipped_due_to_limit.push((layer.field_id, layer.layer)),
+            Ok(heatmap) => active.push(heatmap),
             Err(reason) => unavailable.push(reason),
         }
     }

@@ -370,10 +370,22 @@ fn validates_rectangular_protocol_and_world_limits_before_allocating() {
 fn field_pixel_limit_counts_area_and_resets_with_world_context() {
     let grid = FieldGrid {
         width: 512,
-        height: 128,
+        height: 512,
         cell_size_raw: V2_Q16_ONE_RAW,
     };
     assert!(!grid.exceeds_pixel_limit());
+    let rectangular = FieldGrid {
+        width: 1024,
+        height: 256,
+        ..grid
+    };
+    assert!(!rectangular.exceeds_pixel_limit());
+    let previously_oversized = FieldGrid {
+        width: 513,
+        height: 128,
+        ..grid
+    };
+    assert!(!previously_oversized.exceeds_pixel_limit());
     let oversized = FieldGrid { width: 513, ..grid };
     assert!(oversized.tile_range(0, 0).is_ok());
     assert!(oversized.exceeds_pixel_limit());
@@ -391,4 +403,37 @@ fn field_pixel_limit_counts_area_and_resets_with_world_context() {
         state.fields_to_request(1, TEST_BRANCH, 0, 0, false, Instant::now()),
         [0, 1]
     );
+}
+
+#[test]
+fn full_512_grid_fits_one_protocol_page_and_preserves_every_tile_seam() {
+    use vitagene_protocol::dto::FIELD_TILE_VALUES;
+    use vitagene_protocol::sim_v2_queries::{SIM_V2_QUERY_MAX_MESSAGE_BYTES, SimV2QueryResultV1};
+
+    let grid = FieldGrid::square(512);
+    let range = grid.tile_range(0, 0).unwrap();
+    assert_eq!(field_range_tile_count(&range), 64);
+    assert!(field_range_tile_count(&range) * 4 <= u64::from(FIELD_QUERY_PAGE_LIMIT));
+    let mut result = test_tiles(7);
+    result.range_max_q16_16 = 255;
+    result.tiles.clear();
+    for chunk_x in 0..=range.max_chunk_x {
+        for chunk_y in 0..=range.max_chunk_y {
+            result.tiles.push(FieldTileDataV1 {
+                chunk_x,
+                chunk_y,
+                values_q16_16: vec![chunk_y * 8 + chunk_x; FIELD_TILE_VALUES],
+            });
+        }
+    }
+    let layer = grid.render_layer(&result).unwrap();
+    assert_eq!(layer.values.len(), 512 * 512);
+    for (index, &pixel) in layer.values.iter().enumerate() {
+        let (x, y) = (index % 512, index / 512);
+        assert_eq!(usize::from(pixel), (y / 64) * 8 + x / 64);
+    }
+    let encoded = SimV2QueryResultV1::FieldTiles(Box::new(result))
+        .encode()
+        .unwrap();
+    assert!(encoded.len() < SIM_V2_QUERY_MAX_MESSAGE_BYTES / 4);
 }

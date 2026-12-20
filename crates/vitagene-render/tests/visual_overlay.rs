@@ -183,7 +183,7 @@ fn invalid_or_reserved_field_metadata_is_unavailable_without_pixels() {
     }
 
     let mut too_large = base.clone();
-    too_large.width = 512;
+    too_large.width = 513;
     too_large.height = 512;
     assert!(matches!(
         build_raw_field_heatmap(&too_large, 7).unwrap_err().reason,
@@ -332,25 +332,55 @@ fn field_pixels_project_world_rows_top_first_and_preserve_x_alpha_and_channels()
 #[test]
 fn field_metadata_plan_applies_rectangular_pixel_budget_before_generating_pixels() {
     let mut source = RenderFieldLayer {
-        width: 512,
-        height: 128,
-        bounds: WorldRect::new(0.0, 0.0, 512.0, 128.0),
+        width: 1024,
+        height: 256,
+        bounds: WorldRect::new(0.0, 0.0, 1024.0, 256.0),
         values: vec![0; vitagene_render::MAX_FIELD_HEATMAP_PIXELS],
         opacity: 1.0,
         ..Default::default()
     };
     let plan = vitagene_render::field_overlay::plan_render_field_overlays([&source], 0, 2);
     assert!(plan.has_active());
-    source.width = 513;
+    source.width = 1025;
     let rejected = vitagene_render::field_overlay::plan_render_field_overlays([&source], 0, 2);
     assert!(!rejected.has_active());
     assert_eq!(
         rejected.unavailable[0].reason,
         FieldUnavailableReason::TooLarge {
-            width: 513,
-            height: 128,
+            width: 1025,
+            height: 256,
         }
     );
+}
+
+#[test]
+fn two_full_512_heatmaps_keep_pixels_and_legends_separate() {
+    let layer = |id, intensity| RenderFieldLayer {
+        field_id: id,
+        width: 512,
+        height: 512,
+        bounds: WorldRect::new(0.0, 0.0, 512.0, 512.0),
+        values: vec![intensity; 512 * 512],
+        opacity: 1.0,
+        range: FieldRange::new(0, 255),
+        tick: 100 + u64::from(id),
+        ..Default::default()
+    };
+    let fields = [layer(1, 255), layer(0, 0)];
+    let plan = build_field_overlays_from_render_layers(&fields, 101, 2);
+    assert_eq!(plan.active.len(), 2);
+    assert!(plan.unavailable.is_empty());
+    assert!(plan.skipped_due_to_limit.is_empty());
+    for (index, image) in plan.active.iter().enumerate() {
+        assert_eq!(image.legend.field_id, index as u16);
+        assert_eq!(image.legend.stale, index == 0);
+        assert_eq!((image.width, image.height), (512, 512));
+        assert_eq!(image.rgba.len(), 1024 * 1024);
+        let color = field_ramp_color(index as f32);
+        let pixel = [color.r, color.g, color.b, 255];
+        assert_eq!(&image.rgba[..4], &pixel);
+        assert_eq!(&image.rgba[image.rgba.len() - 4..], &pixel);
+    }
 }
 
 #[test]

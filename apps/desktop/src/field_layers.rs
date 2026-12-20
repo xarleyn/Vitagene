@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use vitagene_protocol::BranchId;
+use vitagene_protocol::dto::{FIELD_TILE_HEIGHT, FIELD_TILE_WIDTH};
 use vitagene_protocol::sim::{SimFrameV1, SimState, SnapshotRefV1};
 use vitagene_protocol::sim_v2_queries::{
     FieldTileRangeV1, FieldTilesResultV1, SIM_V2_QUERY_MAX_FIELD_TILES, SimV2FieldScale,
@@ -29,12 +30,14 @@ pub const FIELD_LAYER_CHANNELS: [(u16, &str); 7] = [
     (6, "field_layers.signal"),
 ];
 
-/// Renderer/UI layer limit (mirrors `MAX_FIELD_OVERLAY_LAYERS` = 2).
-pub const FIELD_LAYER_SELECTION_LIMIT: usize = 2;
+/// Never request more layers than the renderer can display.
+pub const FIELD_LAYER_SELECTION_LIMIT: usize = vitagene_render::MAX_FIELD_OVERLAY_LAYERS;
 /// Field query page limit (protocol max tiles per page).
-pub const FIELD_QUERY_PAGE_LIMIT: u32 = 256;
+pub const FIELD_QUERY_PAGE_LIMIT: u32 = SIM_V2_QUERY_MAX_FIELD_TILES as u32;
 /// Protocol tile side in field cells (64×64 values per tile).
-pub const FIELD_TILE_SIDE: u32 = 64;
+pub const FIELD_TILE_SIDE: u32 = FIELD_TILE_WIDTH as u32;
+const _: () = assert!(FIELD_TILE_WIDTH == FIELD_TILE_HEIGHT);
+const _: () = assert!(FIELD_QUERY_PAGE_LIMIT <= vitagene_protocol::sim::SIM_MAX_PAGE_LIMIT);
 /// Protocol max tiles per `GetField` range/page (`SIM_V2_QUERY_MAX_FIELD_TILES`).
 pub const FIELD_MAX_TILES_PER_REQUEST: usize = SIM_V2_QUERY_MAX_FIELD_TILES;
 /// While running, refresh field layers at most once per this many base ticks
@@ -393,6 +396,7 @@ impl FieldGrid {
         let stride = usize::from(width);
         let side = FIELD_TILE_SIDE as usize;
         let range = FieldRange::new(result.range_min_q16_16, result.range_max_q16_16);
+        let intensity = |raw| Some((normalize_absolute(raw, range)? * 255.0).round() as u8);
         let mut values = vec![0u8; stride * usize::from(height)];
         for tile in &result.tiles {
             let x = tile.chunk_x as usize * side;
@@ -402,8 +406,15 @@ impl FieldGrid {
             for (dy, row) in tile.values_q16_16.chunks_exact(side).take(rows).enumerate() {
                 let start = (y + dy) * stride + x;
                 let output = &mut values[start..start + columns];
-                for (value, &raw) in output.iter_mut().zip(row) {
-                    *value = (normalize_absolute(raw, range)? * 255.0).round() as u8;
+                let samples = &row[..columns];
+                // Daylight and untouched regions often span a whole row.
+                // Ignore padded samples at the edge, even in this fast path.
+                if samples.iter().all(|&sample| sample == samples[0]) {
+                    output.fill(intensity(samples[0])?);
+                } else {
+                    for (value, &raw) in output.iter_mut().zip(samples) {
+                        *value = intensity(raw)?;
+                    }
                 }
             }
         }

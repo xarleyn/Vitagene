@@ -57,6 +57,35 @@ fn field_images_reuse_equal_pixels_but_replace_same_tick_edits() {
 }
 
 #[test]
+fn two_512_field_images_reuse_unchanged_pixels_independently() {
+    let mut shared = SharedViewport::new();
+    let mut fields = [0, 1].map(|field_id| RenderFieldLayer {
+        field_id,
+        bounds: WorldRect::new(0.0, 0.0, 512.0, 512.0),
+        width: 512,
+        height: 512,
+        values: vec![field_id as u8; 512 * 512],
+        ..layer()
+    });
+    shared.update_field_images(&fields, 7);
+    assert_eq!(shared.field_images.len(), 2);
+    let light = Arc::clone(&shared.field_images[&(0, 0)].image);
+    let nutrients = Arc::clone(&shared.field_images[&(1, 0)].image);
+    for field in &mut fields {
+        field.tick += 1;
+    }
+    *fields[1].values.last_mut().unwrap() = 255;
+    shared.update_field_images(&fields, 8);
+    assert!(Arc::ptr_eq(&light, &shared.field_images[&(0, 0)].image));
+    assert!(!Arc::ptr_eq(
+        &nutrients,
+        &shared.field_images[&(1, 0)].image
+    ));
+    assert_eq!(shared.field_legends.len(), 2);
+    assert!(shared.field_legends.iter().all(|legend| !legend.stale));
+}
+
+#[test]
 fn field_images_release_invisible_and_invalid_layers() {
     let mut shared = SharedViewport::new();
     let mut layers = [layer(), layer(), layer()];

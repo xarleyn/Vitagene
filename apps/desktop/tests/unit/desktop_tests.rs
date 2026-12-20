@@ -1294,12 +1294,12 @@ fn field_overlay_hud_names_the_rectangular_grid_and_pixel_limit() {
     let mut snapshot = test_field_snapshot(5, false);
     snapshot.field_layers.truncate(1);
     snapshot.field_layers[0].width = 513;
-    snapshot.field_layers[0].height = 128;
+    snapshot.field_layers[0].height = 512;
     for language in [Language::Ru, Language::En] {
         let hud = VitageneDesktop::field_overlay_hud_for(language, None, Some(&snapshot));
         assert!(!hud.available);
-        assert!(hud.status.contains("513×128"), "{}", hud.status);
-        assert!(hud.status.contains("65536"), "{}", hud.status);
+        assert!(hud.status.contains("513×512"), "{}", hud.status);
+        assert!(hud.status.contains("262144"), "{}", hud.status);
         assert!(hud.legends.is_empty());
     }
 }

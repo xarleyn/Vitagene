@@ -94,7 +94,28 @@ fn real_desktop_fields_and_effects_follow_the_same_rectangular_configuration() {
     config.world.width_cells = 131;
     config.world.height_cells = 66;
     let source = vitagene_scheduler::host::REFERENCE_GENOMES[0].1;
-    let host = SimHost::spawn(Simulation::from_asm(config, source).unwrap()).unwrap();
+    assert_desktop_fields(Simulation::from_asm(config, source).unwrap(), 131, 66);
+}
+
+#[test]
+fn lagoon_512_loads_light_and_nutrients_from_the_real_host() {
+    use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
+    let mut config = vitagene_scheduler::desktop_living_simulation()
+        .unwrap()
+        .config()
+        .clone();
+    config.world.width_cells = 512;
+    config.world.height_cells = 512;
+    let founders = LIVING_ROSTER
+        .iter()
+        .map(|&index| vitagene_genome::assemble(REFERENCE_GENOMES[index].1).unwrap())
+        .collect::<Vec<_>>();
+    let lagoon = Simulation::new_with_founders(config, &founders).unwrap();
+    assert_desktop_fields(lagoon, 512, 512);
+}
+
+fn assert_desktop_fields(sim: Simulation, width: u16, height: u16) {
+    let host = SimHost::spawn(sim).unwrap();
     let bridge = SimBridge::spawn(
         Box::new(SchedulerBackend::from_host(host)),
         BridgeConfig::default(),
@@ -112,19 +133,23 @@ fn real_desktop_fields_and_effects_follow_the_same_rectangular_configuration() {
             if layers.len() != FIELD_LAYER_SELECTION_LIMIT {
                 assert!(
                     Instant::now() < until,
-                    "missing layers: {:?}",
-                    view.field_layers
+                    "received {} layers, pending {:?}, error {:?}",
+                    layers.len(),
+                    view.field_layers.pending,
+                    view.field_layers.last_error
                 );
                 return false;
             }
-            for layer in layers {
-                assert_eq!((layer.width, layer.height), (131, 66));
-                assert_eq!(layer.values.len(), 131 * 66);
+            let size = (f32::from(width), f32::from(height));
+            for (id, layer) in layers.iter().enumerate() {
+                assert_eq!(layer.field_id, id as u16);
+                assert_eq!((layer.width, layer.height), (width, height));
+                assert_eq!(layer.values.len(), usize::from(width) * usize::from(height));
                 assert_eq!(layer.tick, frame.tick);
-                assert_eq!(layer.bounds, WorldRect::new(0.0, 0.0, 131.0, 66.0));
+                assert_eq!(layer.bounds, WorldRect::new(0.0, 0.0, size.0, size.1));
             }
             let physical = view.shared.borrow().vfx.world_size().unwrap();
-            assert_eq!((physical.width, physical.height), (131.0, 66.0));
+            assert_eq!((physical.width, physical.height), size);
             true
         });
         if ready {
