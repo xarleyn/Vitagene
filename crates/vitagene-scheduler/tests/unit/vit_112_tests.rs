@@ -80,6 +80,153 @@ fn intern_asm(sim: &mut Simulation, asm: &str) -> GenomeId {
 }
 
 #[test]
+fn integrating_at_zero_keeps_the_previous_mark_on_its_gene_in_ruleset_three() {
+    let host = assemble(
+        "GENE Flag PRIORITY 0\n LOAD R6, #7\n HALT\nEND\n\
+         GENE Host PRIORITY 20 WHEN AGE < 3\n SILENCE Flag\n EXCHANGE R0\n INTEGRATE 0\n HALT\nEND\n"
+    ).unwrap();
+    let donor = assemble("GENE Borrow\n LOAD R7, #9\n HALT\nEND\n").unwrap();
+    for ruleset in [Ruleset::Legacy, Ruleset::Ecology, Ruleset::EcologyV3] {
+        let mut config = base_config();
+        config.initial_cells = 2;
+        config.ruleset = ruleset;
+        let mut sim = Simulation::new_with_founders_at(
+            config,
+            &[host.clone(), donor.clone()],
+            Some(&[
+                Vec2::from_ints(2, 2),
+                Vec2::new(Fx::from_ratio(7, 2), Fx::from_int(2)),
+            ]),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            step_checked(&mut sim);
+        }
+        let cell = CellId(1);
+        assert_eq!(sim.counters().hgt_integrations, 1);
+        let genome = sim
+            .genomes()
+            .get(sim.cells().get(cell).unwrap().genome)
+            .unwrap();
+        assert_eq!(genome.genes[0].name, "Borrow");
+        assert_eq!(genome.genes[1].name, "Flag");
+        let mask = sim.vm_states[&cell].epigenome.mask();
+        if ruleset == Ruleset::EcologyV3 {
+            assert_eq!(mask, &[true, false, true]);
+        } else {
+            assert_eq!(mask, &[false, true]);
+        }
+        let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+        let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        restored.set_workers(2).unwrap();
+        for _ in 0..2 {
+            step_checked(&mut sim);
+            step_checked(&mut restored);
+            assert_eq!(sim.state_hash(), restored.state_hash());
+            assert!(
+                sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+                    == restored.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+            );
+        }
+        let expected = if ruleset == Ruleset::EcologyV3 {
+            [0, 9 * Fx::ONE_RAW]
+        } else {
+            [7 * Fx::ONE_RAW, 0]
+        };
+        assert_eq!(&sim.vm_states[&cell].registers[6..8], &expected);
+    }
+}
+
+#[test]
+fn checked_conjugation_preserves_marks_rng_and_costs_including_full_pool_rejection() {
+    let source = "MUTATOR FIDELITY 0 CROSSOVER 2 WEIGHTS 1 1 1 1 1 1 1 1 1\n\
+        GENE Host PRIORITY 20\n SILENCE Host\n SILENCE Old\n EXCHANGE R0\n INTEGRATE 0\nEND\n\
+        GENE Old\n LOAD R5, #4\nEND\n";
+    let donor = assemble(
+        "MUTATOR FIDELITY 0 CROSSOVER 2 WEIGHTS 1 1 1 1 1 1 1 1 1\n\
+        CONST 7\nGENE Borrow WHEN ACTIVE:0 == 1\n LOAD R7, POOL[0]\nEND\n",
+    )
+    .unwrap();
+    for full in [false, true] {
+        let mut host = assemble(source).unwrap();
+        if full {
+            host.constants = vec![1; vitagene_genome::MAX_CONSTANTS];
+        }
+        let mut chosen = None;
+        for seed in 1..=512 {
+            let mut cfg = base_config();
+            cfg.seed = seed;
+            cfg.ruleset = Ruleset::EcologyV3;
+            cfg.conjugation.enabled = true;
+            cfg.initial_cells = 2;
+            let sim = Simulation::new_with_founders_at(
+                cfg,
+                &[host.clone(), donor.clone()],
+                Some(&[
+                    Vec2::from_ints(2, 2),
+                    Vec2::new(Fx::from_ratio(7, 2), Fx::from_int(2)),
+                ]),
+            )
+            .unwrap();
+            let mut expected_rng = sim.rng_mutation;
+            let old = vitagene_evolution::recombine_genomes_with_crossover(
+                &host,
+                &donor,
+                &mut expected_rng,
+            );
+            if old.genes.len() == 2 && old.genes[0].name == "Host" && old.genes[1].name == "Borrow"
+            {
+                chosen = Some((sim, expected_rng));
+                break;
+            }
+        }
+        let (mut sim, expected_rng) = chosen.unwrap();
+        let before = sim.lineage().clone();
+        let id = CellId(1);
+        for _ in 0..2 {
+            step_checked(&mut sim);
+        }
+        assert_eq!(sim.rng_mutation, expected_rng);
+        assert_eq!(sim.counters().hgt_exchanges, 1);
+        assert_eq!(sim.counters().hgt_integrations, u64::from(!full));
+        assert_eq!(sim.counters().hgt_rejections, u64::from(full));
+        assert_eq!(
+            sim.counters().hgt_energy_spent_raw,
+            if full { 128 } else { 128 + 512 }
+        );
+        assert_eq!(
+            sim.counters().conjugation_energy_spent_raw,
+            if full {
+                0
+            } else {
+                i64::from(DEFAULT_CONJUGATION_CROSSOVER_COST_RAW)
+            }
+        );
+        if full {
+            assert_eq!(sim.lineage(), &before);
+            assert_eq!(sim.genomes().len(), 2);
+        }
+        assert_eq!(sim.vm_states[&id].epigenome.mask(), &[false, !full]);
+        let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+        let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        restored.set_workers(2).unwrap();
+        for _ in 0..2 {
+            step_checked(&mut sim);
+            step_checked(&mut restored);
+            assert_eq!(sim.state_hash(), restored.state_hash());
+            assert!(
+                sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+                    == restored.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap()
+            );
+        }
+        assert_eq!(
+            sim.vm_states[&id].register(7),
+            if full { 0 } else { 7 * Fx::ONE_RAW }
+        );
+    }
+}
+
+#[test]
 fn hgt_integrate_remaps_donor_pool_and_executes_without_invalid_address() {
     let mut recipient = assemble(RECIPIENT_POOL_ASM).expect("recipient asm");
     recipient.constants = vec![42];
@@ -400,6 +547,51 @@ fn identical_program_exchange_cannot_publish_a_duplicate_parent_or_abort_a_tick(
         let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
         step_checked(&mut sim);
         step_checked(&mut restored);
+        assert_eq!(sim.state_hash(), restored.state_hash());
+    }
+}
+
+#[test]
+fn extinct_program_returning_by_hgt_is_marked_living_in_ruleset_three() {
+    use vitagene_lineage::LineageFate;
+    let host = assemble(STEAL_ASM).unwrap();
+    let donor = assemble(DONOR_ASM).unwrap();
+    let result = vitagene_genome::integrate_donor_gene(&host, &donor, 1).unwrap();
+    for ruleset in [Ruleset::Ecology, Ruleset::EcologyV3] {
+        let mut config = base_config();
+        config.ruleset = ruleset;
+        config.initial_cells = 3;
+        let mut sim = Simulation::new_with_founders_at(
+            config,
+            &[host.clone(), donor.clone(), result.clone()],
+            Some(&[
+                Vec2::from_ints(2, 2),
+                Vec2::new(Fx::from_ratio(7, 2), Fx::from_int(2)),
+                Vec2::from_ints(16, 16),
+            ]),
+        )
+        .unwrap();
+        let program = sim.cells().get(CellId(3)).unwrap().genome;
+        sim.kill_cell(CellId(3), vitagene_cell::DeathCause::UserCommand)
+            .unwrap();
+        assert_eq!(sim.lineage().fate_of(program), Some(LineageFate::Extinct));
+        step_checked(&mut sim);
+        step_checked(&mut sim);
+        assert_eq!(sim.cells().get(CellId(1)).unwrap().genome, program);
+        let records = sim.lineage().records_for_genome(program);
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[0].fate,
+            if ruleset == Ruleset::EcologyV3 {
+                LineageFate::Extant
+            } else {
+                LineageFate::Extinct
+            }
+        );
+        assert_eq!(records[1].fate, LineageFate::Extant);
+        let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+        let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        assert_eq!(sim.lineage(), restored.lineage());
         assert_eq!(sim.state_hash(), restored.state_hash());
     }
 }

@@ -1850,6 +1850,72 @@ fn checkpoints_provenance_replay_and_determinism_across_hosts() {
 }
 
 #[test]
+fn ruleset_three_revives_all_occurrences_when_replacement_or_injection_returns_an_extinct_program()
+{
+    use vitagene_lineage::LineageFate;
+    let first = "GENE First\n HALT\nEND\n";
+    let other = "GENE Other\n HALT\nEND\n";
+    for ruleset in [crate::Ruleset::Ecology, crate::Ruleset::EcologyV3] {
+        for inject in [false, true] {
+            let cfg = SimConfig {
+                initial_cells: 1,
+                ruleset,
+                ..small_config()
+            };
+            let mut sim = Simulation::from_asm(cfg, first).unwrap();
+            let id = sim.cells().iter().next().unwrap().id;
+            let original = sim.cells().get(id).unwrap().genome;
+            let replace = |sim: &Simulation, source| {
+                InterventionKindV1::ReplaceGenomeResetVm(ReplaceGenomeResetVmProposalV1 {
+                    cell_id: id.raw(),
+                    expected_current_genome: crate::intervention::genome_ref_for_id(
+                        sim,
+                        sim.cells().get(id).unwrap().genome,
+                    )
+                    .unwrap(),
+                    replacement_genome: genome_v1(source).0,
+                    selection_origin: SelectionOriginV1::UserDirected,
+                })
+            };
+            sim.apply_intervention(&replace(&sim, other)).unwrap();
+            assert_eq!(sim.lineage().fate_of(original), Some(LineageFate::Extinct));
+            let reintroduce = if inject {
+                InterventionKindV1::InjectGenome(InjectGenomeProposalV1 {
+                    genome: genome_v1(first).0,
+                    placement: SpawnPlacementV1 {
+                        x_q16_16: 5 * 65_536,
+                        y_q16_16: 6 * 65_536,
+                        orientation_q16_16: 0,
+                    },
+                    initial_matter_raw: 4096,
+                    initial_energy_raw: 65_536,
+                    selection_origin: SelectionOriginV1::UserDirected,
+                })
+            } else {
+                replace(&sim, first)
+            };
+            sim.apply_intervention(&reintroduce).unwrap();
+            let records = sim.lineage().records_for_genome(original);
+            assert_eq!(records.len(), 2);
+            assert_eq!(
+                records[0].fate,
+                if ruleset == crate::Ruleset::EcologyV3 {
+                    LineageFate::Extant
+                } else {
+                    LineageFate::Extinct
+                }
+            );
+            assert_eq!(records[1].fate, LineageFate::Extant);
+            assert!(sim.audit().balanced);
+            let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+            let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+            assert_eq!(restored.state_hash(), sim.state_hash());
+            assert_eq!(restored.lineage(), sim.lineage());
+        }
+    }
+}
+
+#[test]
 fn direct_simulation_interventions_close_conservation_and_reset_vm_without_live_edits() {
     let config = small_config();
     let mut sim = Simulation::from_asm(config.clone(), G0_PHOTOTROPH_ASM).unwrap();

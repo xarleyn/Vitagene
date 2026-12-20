@@ -1809,6 +1809,30 @@ impl Simulation {
         Ok(())
     }
 
+    fn accept_gene_transfer(
+        &mut self,
+        deaths: &mut ContactDeaths,
+        cell_id: CellId,
+        genome_id: GenomeId,
+        recipient_indices: Option<Vec<Option<usize>>>,
+    ) {
+        deaths.replace_genome(self, cell_id, genome_id);
+        if let Some(indices) = recipient_indices {
+            let mask = &mut self
+                .vm_states
+                .entry(cell_id)
+                .or_insert_with(|| VmState::new(0))
+                .epigenome;
+            mask.active = indices
+                .iter()
+                .map(|source| source.is_none_or(|old| mask.effective_active(old)))
+                .collect();
+            let _ = self.lineage.mark_extant(genome_id);
+        }
+        self.pending_hgt.remove(&cell_id);
+        self.observe_genome(cell_id, genome_id);
+    }
+
     fn handle_integrate(
         &mut self,
         cell_id: CellId,
@@ -1855,8 +1879,20 @@ impl Simulation {
                 self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
                 return Ok(());
             }
-            let recombined =
-                recombine_genomes_with_crossover(&recipient, &donor, &mut self.rng_mutation);
+            let (recombined, origins) = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+                let mut rng = vitagene_genome::FnRng(|| self.rng_mutation.next_u64());
+                let Some(change) = recipient.checked_crossover(&donor, &mut rng) else {
+                    self.reject_mechanical_action();
+                    self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
+                    return Ok(());
+                };
+                (change.genome, Some(change.recipient_indices))
+            } else {
+                (
+                    recombine_genomes_with_crossover(&recipient, &donor, &mut self.rng_mutation),
+                    None,
+                )
+            };
             // A typed lineage record cannot repeat a parent genome. Keep
             // the existing split draws for rejected crossover attempts.
             if recipient_id == pending.donor_genome
@@ -1888,9 +1924,7 @@ impl Simulation {
                 lineage,
                 digest,
             )?;
-            deaths.replace_genome(self, cell_id, new_genome_id);
-            self.pending_hgt.remove(&cell_id);
-            self.observe_genome(cell_id, new_genome_id);
+            self.accept_gene_transfer(deaths, cell_id, new_genome_id, origins);
             self.careers.record(cell_id, |c| {
                 credit(&mut c.hgt_integrations, 1);
                 credit(&mut c.actions_raw, total_cost_raw)
@@ -1924,7 +1958,13 @@ impl Simulation {
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
         }
-        let Some(recombined) = integrate_donor_gene(&recipient, &donor, locus) else {
+        let change = if self.config.ruleset == crate::Ruleset::EcologyV3 {
+            vitagene_genome::mutate::checked_gene_transfer(&recipient, &donor, locus)
+                .map(|change| (change.genome, Some(change.recipient_indices)))
+        } else {
+            integrate_donor_gene(&recipient, &donor, locus).map(|child| (child, None))
+        };
+        let Some((recombined, origins)) = change else {
             self.reject_mechanical_action();
             self.counters.hgt_rejections = self.counters.hgt_rejections.saturating_add(1);
             return Ok(());
@@ -1956,9 +1996,7 @@ impl Simulation {
             lineage,
             digest,
         )?;
-        deaths.replace_genome(self, cell_id, new_genome_id);
-        self.pending_hgt.remove(&cell_id);
-        self.observe_genome(cell_id, new_genome_id);
+        self.accept_gene_transfer(deaths, cell_id, new_genome_id, origins);
         self.careers.record(cell_id, |c| {
             credit(&mut c.hgt_integrations, 1);
             credit(&mut c.actions_raw, cost_raw)

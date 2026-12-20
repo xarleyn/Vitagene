@@ -931,7 +931,8 @@ impl MechanicsConfig {
 pub enum Ruleset {
     Legacy = 1,
     Ecology = 2,
-    /// Opt-in checked division geometry and pair-scoped attachment (ADR-0029).
+    /// Opt-in division geometry, pair-scoped attachment and checked gene
+    /// transfer (ADR-0029 and ADR-0030).
     EcologyV3 = 3,
 }
 

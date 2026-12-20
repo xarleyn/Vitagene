@@ -398,6 +398,36 @@ impl Genome {
     /// constant pool and `EXPRESS`/`SILENCE` references are remapped to the
     /// resulting gene indexes. Limits are enforced.
     pub fn mutate_crossover(&self, other: &Genome, rng: &mut impl MutationRng) -> Genome {
+        self.crossover(other, rng, false)
+            .expect("legacy crossover always produces a genome")
+            .0
+    }
+
+    /// Conjugation for ruleset 3 (ADR-0030). Return a map from every new
+    /// position to its old recipient position, with unmarked donor genes.
+    /// Return None if a retained pool load cannot preserve its value.
+    /// A rejected transfer consumes exactly the same draws as the legacy path.
+    pub fn checked_crossover(
+        &self,
+        other: &Genome,
+        rng: &mut impl MutationRng,
+    ) -> Option<GeneTransfer> {
+        let (genome, kept) = self.crossover(other, rng, true)?;
+        let recipient_indices = (0..genome.genes.len())
+            .map(|i| (i < kept).then_some(i))
+            .collect();
+        Some(GeneTransfer {
+            genome,
+            recipient_indices,
+        })
+    }
+
+    fn crossover(
+        &self,
+        other: &Genome,
+        rng: &mut impl MutationRng,
+        checked: bool,
+    ) -> Option<(Genome, usize)> {
         let split_a = rng.below(self.genes.len() + 1);
         let split_b = rng.below(other.genes.len() + 1);
 
@@ -411,7 +441,11 @@ impl Genome {
         }
         for (idx, gene) in other.genes.iter().skip(split_b).enumerate() {
             let mut cloned = gene.clone();
-            remap_pool_refs(&mut cloned, &other.constants, &mut merged_constants);
+            // Rulesets 1 and 2 merge even constants of subsequently dropped
+            // genes. Checked transfers only need the retained instructions.
+            if !checked {
+                remap_pool_refs(&mut cloned, &other.constants, &mut merged_constants);
+            }
             selected.push((true, split_b + idx, cloned));
         }
         if selected.is_empty() {
@@ -456,10 +490,24 @@ impl Genome {
             }
         }
         let gene_total = selected.len();
+        let kept = selected.iter().take_while(|(other, _, _)| !other).count();
+        let mut valid = true;
         let mut genes = Vec::with_capacity(selected.len());
         for (new_idx, (from_other, _, mut gene)) in selected.into_iter().enumerate() {
             let map = if from_other { &map_b } else { &map_a };
-            remap_gene_refs_in_gene(&mut gene, map, new_idx, gene_total);
+            if checked {
+                if from_other {
+                    valid &= pool_references_exist(&gene, &other.constants)
+                        && remap_pool_refs_strict(
+                            &mut gene,
+                            &other.constants,
+                            &mut merged_constants,
+                        );
+                } else {
+                    valid &= pool_references_exist(&gene, &self.constants);
+                }
+            }
+            remap_gene_refs_in_gene(&mut gene, map, new_idx, gene_total, checked);
             genes.push(gene);
         }
         let mut noncoding = if rng.next_bool() {
@@ -493,7 +541,7 @@ impl Genome {
             noncoding,
             mutator: self.mutator,
         };
-        finalize(genome)
+        valid.then(|| (finalize(genome), kept))
     }
 
     /// Fragment exchange / horizontal transfer: replace or receive one gene from `donor`.
@@ -921,6 +969,60 @@ fn mutate_cassette_inversion(
 /// locus is not transferred). Returns `None` when no changed, valid genome can
 /// be produced.
 pub fn integrate_donor_gene(recipient: &Genome, donor: &Genome, locus: u16) -> Option<Genome> {
+    plan_gene_transfer(recipient, donor, locus).map(|(genome, _, _)| genome)
+}
+
+/// A checked change of a living recipient's gene list (ADR-0030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneTransfer {
+    /// New immutable program.
+    pub genome: Genome,
+    /// Origin of each new gene. Donor genes have no recipient mark.
+    pub recipient_indices: Vec<Option<usize>>,
+}
+
+/// As for single-gene HGT, with exact source positions for epigenetic
+/// marks. Invalid pool loads must not become reads of unrelated values.
+pub fn checked_gene_transfer(
+    recipient: &Genome,
+    donor: &Genome,
+    locus: u16,
+) -> Option<GeneTransfer> {
+    let (genome, index, insert) = plan_gene_transfer(recipient, donor, locus)?;
+    let transferred = &donor.genes[usize::from(locus) % donor.genes.len()];
+    if !pool_references_exist(transferred, &donor.constants) {
+        return None;
+    }
+    let mut recipient_indices: Vec<_> = (0..recipient.genes.len()).map(Some).collect();
+    if insert {
+        recipient_indices.insert(index, None);
+    } else {
+        recipient_indices[index] = None;
+    }
+    for &old in recipient_indices.iter().flatten() {
+        if !pool_references_exist(&recipient.genes[old], &recipient.constants) {
+            return None;
+        }
+    }
+    Some(GeneTransfer {
+        genome,
+        recipient_indices,
+    })
+}
+
+fn pool_references_exist(gene: &Gene, constants: &[i32]) -> bool {
+    gene.instructions.iter().all(|i| {
+        i.opcode() != Some(Opcode::Load)
+            || i.rb() != 1
+            || usize::from(i.imm14_raw()) < constants.len()
+    })
+}
+
+fn plan_gene_transfer(
+    recipient: &Genome,
+    donor: &Genome,
+    locus: u16,
+) -> Option<(Genome, usize, bool)> {
     if recipient.genes.is_empty() || donor.genes.is_empty() {
         return None;
     }
@@ -930,14 +1032,14 @@ pub fn integrate_donor_gene(recipient: &Genome, donor: &Genome, locus: u16) -> O
         && candidate != *recipient
         && candidate.validate().is_ok()
     {
-        return Some(candidate);
+        return Some((candidate, insert_at, true));
     }
     let replace_at = (locus as usize) % recipient.genes.len();
     if let Some(candidate) = remap_donor_gene_at(recipient, donor, donor_index, replace_at, false)
         && candidate != *recipient
         && candidate.validate().is_ok()
     {
-        return Some(candidate);
+        return Some((candidate, replace_at, false));
     }
     None
 }
@@ -1345,16 +1447,27 @@ fn remap_gene_refs_in_gene(
     map: &[Option<usize>],
     self_index: usize,
     gene_count: usize,
+    remap_promoter: bool,
 ) {
     let fallback = self_index.min(gene_count.saturating_sub(1));
+    let remap = |old| {
+        map.get(old)
+            .copied()
+            .flatten()
+            .unwrap_or(fallback)
+            .min(gene_count.saturating_sub(1))
+    };
+    if remap_promoter {
+        for condition in &mut gene.promoter.conditions {
+            if let ConditionSource::GeneActive(old) = condition.source {
+                condition.source = ConditionSource::GeneActive(remap(usize::from(old)) as u8);
+            }
+        }
+    }
     for insn in &mut gene.instructions {
         if let Some(op @ (Opcode::Express | Opcode::Silence)) = insn.opcode() {
             let old = insn.imm14_raw() as usize;
-            let new_idx = map
-                .get(old)
-                .and_then(|entry| *entry)
-                .unwrap_or(fallback)
-                .min(gene_count.saturating_sub(1));
+            let new_idx = remap(old);
             *insn =
                 Instruction::encode_unsigned(op, insn.rd(), insn.ra(), insn.rb(), new_idx as u16);
         }
