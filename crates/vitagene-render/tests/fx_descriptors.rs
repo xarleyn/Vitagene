@@ -1370,6 +1370,67 @@ fn paused_transient_effects_freeze_without_fading() {
 }
 
 #[test]
+fn selected_marker_shares_the_effect_budget_and_never_uses_a_flash() {
+    let map = scene(FxLodTier::Near);
+    let mut timeline = FxTimeline::new(FxConfig {
+        max_active_effects: 1,
+        max_flashes_per_cell_per_second: 1,
+        ..FxConfig::default()
+    });
+    let marker = |cell_id| {
+        Some((
+            event_id(1, cell_id),
+            FxDeathEvent::with_pose(cell_id, FxDeathCause::MembraneRuptured, 100.0, 100.0, 12.0),
+        ))
+    };
+    timeline.set_selected_death_marker(marker(42));
+    timeline.set_selected_death_marker(marker(43));
+    assert_eq!(timeline.active_count(), 1);
+    assert_eq!(timeline.counters(), FxTimelineCounters::default());
+    timeline.set_clock(clock(1, 2, false));
+    let event = FxEvent::at(
+        2,
+        1,
+        FxEventKind::Attack(FxAttackEvent::new(1, 43, FxAttackKind::Puncture)),
+    );
+    assert_eq!(timeline.ingest(event), FxIngestStatus::Accepted);
+    let out = timeline.update(
+        clock(2, 2, false),
+        &map,
+        FxUpdateOptions {
+            selected_cell: Some(43),
+            ..FxUpdateOptions::default()
+        },
+    );
+    assert_eq!(out.stats.active_effects, 1);
+    assert_eq!(out.stats.evicted, 1);
+    assert_eq!(out.instances.len(), 1);
+    assert_eq!(out.instances[0].event_id, event_id(1, 43));
+    let FxDescriptor::Death(marker) = &out.instances[0].descriptor else {
+        panic!("expected the selected marker to survive budget pressure");
+    };
+    assert!(marker.persistent_marker && marker.shards.is_empty());
+    let out = timeline.update(clock(3, 2, false), &map, FxUpdateOptions::default());
+    assert!(out.instances.is_empty() && timeline.is_empty());
+}
+
+#[test]
+fn selected_marker_requires_a_valid_pose_and_an_enabled_setting() {
+    for (enabled, radius) in [(false, 12.0), (true, f32::NAN), (true, 0.0)] {
+        let mut timeline = FxTimeline::new(FxConfig {
+            keep_selected_death_marker: enabled,
+            ..FxConfig::default()
+        });
+        timeline.set_selected_death_marker(Some((
+            event_id(1, 1),
+            FxDeathEvent::with_pose(42, FxDeathCause::Unknown(0), 10.0, 20.0, radius),
+        )));
+        assert!(timeline.is_empty());
+        assert_eq!(timeline.counters(), FxTimelineCounters::default());
+    }
+}
+
+#[test]
 fn clear_active_for_gap_keeps_dedup_and_reset_clears_timeline() {
     let map = scene(FxLodTier::Near);
     let event = FxEvent::at(

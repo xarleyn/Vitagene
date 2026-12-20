@@ -735,6 +735,65 @@ fn death_without_cached_pose_is_unavailable_and_never_bursts() {
 }
 
 #[test]
+fn selected_death_survives_gap_and_loss_without_replaying_the_burst() {
+    let map = scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let cell = frame_cell(42, 100.0, 50.0, 12.0);
+    player.observe_cells(&[cell]);
+    player.set_selection(Some(42), GhostPose::from_frame_cell(&cell));
+    player.observe_cells(&[]);
+    let event = death_event(2, 1, 42, 2);
+    player.ingest_events_at(clock(0, 2, false), std::slice::from_ref(&event));
+    let initial = player.update_scene(clock(20, 2, false), &map, Some(42));
+    let FxDescriptor::Death(death) = &initial.instances[0].descriptor else {
+        panic!("expected the real death");
+    };
+    assert!(!death.persistent_marker);
+    assert_eq!(death.cause, FxDeathCause::MembraneRuptured);
+
+    player.clear_active();
+    player.observe_cells(&[]);
+    for (ms, paused, loss) in [
+        (30, false, 0),
+        (40, true, 1),
+        (800, true, 0),
+        (810, false, 0),
+    ] {
+        let now = clock(ms, 4, paused);
+        player.ingest_batch(
+            VfxEventBatch {
+                events: Vec::new(),
+                lost_events: loss,
+                reset_generation: 1,
+            },
+            now,
+        );
+        let out = player.update_scene(now, &map, Some(42));
+        assert_eq!(out.instances.len(), 1, "selected ghost at {ms} ms");
+        let FxDescriptor::Death(marker) = &out.instances[0].descriptor else {
+            panic!("expected only a static death marker");
+        };
+        assert!(marker.persistent_marker && marker.ring.dashed);
+        assert!(marker.shards.is_empty() && marker.cross.is_some());
+        assert_eq!(marker.cause, FxDeathCause::MembraneRuptured);
+        assert_eq!(marker.ghost.center_world, Vec2::new(100.0, 50.0));
+        assert_eq!(out.instances[0].frozen, paused);
+        assert_eq!(player.timeline().counters().ingested, 1);
+    }
+    assert_eq!(
+        player.ingest_sim_event(&event),
+        Some(FxIngestStatus::Duplicate)
+    );
+    player.set_selection(None, None);
+    assert!(
+        player
+            .update_scene(clock(820, 5, false), &map, None)
+            .instances
+            .is_empty()
+    );
+}
+
+#[test]
 fn selected_dead_cell_keeps_marker_without_event_and_clears_on_selection_change() {
     let map = scene(FxLodTier::Near);
     let mut player = VfxPlayer::default();
@@ -745,6 +804,12 @@ fn selected_dead_cell_keeps_marker_without_event_and_clears_on_selection_change(
     player.observe_cells(&[]);
     let out = player.update_scene(clock(500, 1, false), &map, Some(42));
     assert_eq!(out.instances.len(), 1);
+    let FxDescriptor::Death(first) = &out.instances[0].descriptor else {
+        panic!("expected static marker on the first missing frame");
+    };
+    assert!(first.persistent_marker && first.ring.dashed && first.cross.is_some());
+    assert_eq!(first.cause, FxDeathCause::Unknown(0));
+    assert_eq!(player.timeline().counters().ingested, 0);
     let out = player.update_scene(clock(950, 1, false), &map, Some(42));
     assert_eq!(out.instances.len(), 1);
     let FxDescriptor::Death(death) = &out.instances[0].descriptor else {
@@ -754,6 +819,66 @@ fn selected_dead_cell_keeps_marker_without_event_and_clears_on_selection_change(
     assert_eq!(death.marker_label, Some("DEAD / NOT IN CURRENT FRAME"));
     let out = player.update_scene(clock(960, 1, false), &map, None);
     assert!(out.instances.is_empty());
+}
+
+#[test]
+fn late_death_refines_the_static_marker_even_when_events_were_lost() {
+    let map = scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    let cell = frame_cell(42, 100.0, 50.0, 12.0);
+    player.observe_cells(&[cell]);
+    // Only the previous frame contributes a pose. Empty frames must not
+    // invalidate the selected marker once both rolling caches are empty.
+    player.set_selection(Some(42), None);
+    player.observe_cells(&[]);
+    let out = player.update_scene(clock(0, 1, false), &map, Some(42));
+    let fallback_id = out.instances[0].event_id;
+    for ms in 1..=4 {
+        player.observe_cells(&[]);
+        player.clear_active();
+        let out = player.update_scene(clock(ms, 2, false), &map, Some(42));
+        assert_eq!(out.instances.len(), 1);
+        assert_eq!(out.instances[0].event_id, fallback_id);
+    }
+    assert_eq!(player.timeline().counters().ingested, 0);
+    let event = death_event(2, 1, 42, 2);
+    let real_id = sim_event_to_fx(&event).unwrap().id;
+    player.ingest_batch(
+        VfxEventBatch {
+            events: vec![event],
+            lost_events: 1,
+            reset_generation: 2,
+        },
+        clock(5, 3, true),
+    );
+    // Reused identity with conflicting metadata must not change the cause.
+    assert_eq!(
+        player.ingest_sim_event(&death_event(2, 1, 42, 1)),
+        Some(FxIngestStatus::Duplicate)
+    );
+    for (ms, paused) in [(5, true), (10, false), (11, false)] {
+        if ms == 11 {
+            player.clear_active();
+        }
+        let out = player.update_scene(clock(ms, 3, paused), &map, Some(42));
+        assert_eq!(out.instances.len(), 1);
+        assert_eq!(out.instances[0].event_id, real_id);
+        let FxDescriptor::Death(marker) = &out.instances[0].descriptor else {
+            panic!("expected the confirmed marker only");
+        };
+        assert_eq!(marker.cause, FxDeathCause::MembraneRuptured);
+        assert_eq!(marker.ghost.center_world, Vec2::new(100.0, 50.0));
+        assert!(marker.persistent_marker && marker.shards.is_empty());
+        assert_eq!(player.timeline().counters().ingested, 1);
+    }
+    player.reset();
+    player.observe_cells(&[]);
+    assert!(
+        player
+            .update_scene(clock(0, 1, false), &map, Some(42))
+            .instances
+            .is_empty()
+    );
 }
 
 #[test]

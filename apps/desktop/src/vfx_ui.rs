@@ -239,11 +239,10 @@ pub struct VfxPlayer {
     frame_observed: bool,
     selection_cell: Option<u64>,
     selection_pose: Option<GhostPose>,
-    /// Cause memory for cells whose `CellDied` event was already ingested.
-    deaths_seen: HashMap<u64, FxDeathCause>,
-    /// One synthetic persistent ghost marker for a selected cell that vanished
-    /// from committed frames without an observed `CellDied` event.
-    synthetic_ghost: Option<(u64, FxEventId)>,
+    /// Bounded lookup for a cell selected after its death was reported.
+    deaths_seen: HashMap<u64, (FxEventId, FxDeathCause)>,
+    /// Pin the selected pose and cause independently of both rolling caches.
+    selected_ghost: Option<(FxEventId, FxDeathEvent)>,
     synthetic_counter: u64,
     last_reset_generation: u64,
     stream_context: Option<(u64, u64, u64)>,
@@ -279,7 +278,7 @@ impl VfxPlayer {
             selection_cell: None,
             selection_pose: None,
             deaths_seen: HashMap::new(),
-            synthetic_ghost: None,
+            selected_ghost: None,
             synthetic_counter: 0,
             last_reset_generation: 0,
             stream_context: None,
@@ -392,6 +391,9 @@ impl VfxPlayer {
     /// Records the selected cell and its last captured pose (used for the
     /// persistent selected-death ghost marker and missing-pose fallback).
     pub fn set_selection(&mut self, cell_id: Option<u64>, pose: Option<GhostPose>) {
+        if self.selection_cell != cell_id {
+            self.clear_selected_ghost();
+        }
         self.selection_cell = cell_id;
         self.selection_pose = pose;
     }
@@ -412,10 +414,17 @@ impl VfxPlayer {
 
     /// Observes the cells of a committed frame (test/helper seam).
     pub fn observe_cells(&mut self, cells: &[FrameCellV1]) {
-        self.previous_cells = std::mem::take(&mut self.current_cells);
+        std::mem::swap(&mut self.previous_cells, &mut self.current_cells);
         self.current_cells.clear();
         for cell in cells {
             self.current_cells.insert(cell.cell_id, *cell);
+        }
+        if self
+            .selected_ghost
+            .as_ref()
+            .is_some_and(|(_, death)| self.current_cells.contains_key(&death.cell_id))
+        {
+            self.clear_selected_ghost();
         }
         self.frame_observed = true;
     }
@@ -426,6 +435,15 @@ impl VfxPlayer {
         }
         if let Some(cell) = self.previous_cells.get(&cell_id) {
             return GhostPose::from_frame_cell(cell);
+        }
+        if let Some((_, death)) = &self.selected_ghost
+            && death.cell_id == cell_id
+        {
+            return Some(GhostPose {
+                x: death.x,
+                y: death.y,
+                radius: death.radius,
+            });
         }
         if self.selection_cell == Some(cell_id) {
             return self.selection_pose;
@@ -449,18 +467,28 @@ impl VfxPlayer {
         });
     }
 
-    fn remember_death(&mut self, cell_id: u64, cause: FxDeathCause) {
+    fn remember_death(&mut self, id: FxEventId, death: FxDeathEvent) {
         if self.deaths_seen.len() >= MAX_REMEMBERED_DEATHS {
             self.deaths_seen.clear();
         }
-        self.deaths_seen.insert(cell_id, cause);
+        self.deaths_seen.insert(death.cell_id, (id, death.cause));
+        if death.pose_available
+            && self.config.keep_selected_death_marker
+            && (self.selection_cell == Some(death.cell_id)
+                || self
+                    .selected_ghost
+                    .as_ref()
+                    .is_some_and(|(_, known)| known.cell_id == death.cell_id))
+        {
+            self.selected_ghost = Some((id, death));
+        }
     }
 
     /// Ingests one protocol event after attaching cached death ghost pose data.
     pub fn ingest_sim_event(&mut self, event: &SimEventV1) -> Option<FxIngestStatus> {
         let mut fx = sim_event_to_fx(event)?;
         self.stream_context = Some((fx.id.world_id, fx.id.world_epoch, fx.id.branch_id));
-        if let FxEventKind::Death(death) = &mut fx.kind {
+        let fact = if let FxEventKind::Death(death) = &mut fx.kind {
             let cell_id = death.cell_id;
             let cause = death.cause;
             if let Some(pose) = self.ghost_pose_for(cell_id) {
@@ -473,11 +501,18 @@ impl VfxPlayer {
                 rebuilt.color = death.color;
                 *death = rebuilt;
             }
-            self.remember_death(cell_id, cause);
-        }
+            Some(death.clone())
+        } else {
+            None
+        };
         let id = fx.id;
         let event_type = fx.kind.event_type();
         let status = self.timeline.ingest(fx);
+        if status != FxIngestStatus::Duplicate
+            && let Some(death) = fact
+        {
+            self.remember_death(id, death);
+        }
         if let FxIngestStatus::Rejected(reason) = status {
             self.push_unavailable(id, event_type, reason);
         }
@@ -495,11 +530,8 @@ impl VfxPlayer {
     /// Handles a drained bridge batch, honouring reset generations and loss
     /// counters before ingesting post-break events.
     pub fn ingest_batch(&mut self, batch: VfxEventBatch, clock: FxClock) {
-        if batch.reset_generation != self.last_reset_generation {
+        if batch.reset_generation != self.last_reset_generation || batch.lost_events > 0 {
             self.last_reset_generation = batch.reset_generation;
-            self.clear_active();
-        }
-        if batch.lost_events > 0 {
             self.clear_active();
         }
         self.ingest_events_at(clock, &batch.events);
@@ -509,7 +541,10 @@ impl VfxPlayer {
     /// deduplication so repeated old event ids are still ignored.
     pub fn clear_active(&mut self) {
         self.timeline.clear_active();
-        self.synthetic_ghost = None;
+        // Restore before ingesting the post-gap batch. A late CellDied can
+        // then refine an unknown marker without starting another animation.
+        self.timeline
+            .set_selected_death_marker(self.selected_ghost.clone());
         self.output = None;
     }
 
@@ -525,7 +560,7 @@ impl VfxPlayer {
         self.selection_cell = None;
         self.selection_pose = None;
         self.deaths_seen.clear();
-        self.synthetic_ghost = None;
+        self.selected_ghost = None;
         self.synthetic_counter = 0;
         self.stream_context = None;
         self.output = None;
@@ -538,52 +573,55 @@ impl VfxPlayer {
         self.tick = 0;
     }
 
+    fn clear_selected_ghost(&mut self) {
+        self.selected_ghost = None;
+        self.timeline.set_selected_death_marker(None);
+    }
+
+    fn synthetic_id(&mut self, tick: u64) -> FxEventId {
+        let sequence = SYNTHETIC_SEQUENCE_BIT | self.synthetic_counter;
+        self.synthetic_counter = self.synthetic_counter.wrapping_add(1);
+        let (world_id, world_epoch, branch_id) = self.stream_context.unwrap_or((0, 0, 0));
+        FxEventId {
+            world_id,
+            world_epoch,
+            branch_id,
+            tick,
+            sequence,
+        }
+    }
+
     fn ensure_selected_ghost(&mut self, clock: FxClock, selected_cell: Option<u64>) {
         if self
-            .synthetic_ghost
+            .selected_ghost
             .as_ref()
-            .is_some_and(|(cell_id, _)| Some(*cell_id) != selected_cell)
+            .is_some_and(|(_, death)| Some(death.cell_id) != selected_cell)
         {
-            self.synthetic_ghost = None;
+            self.clear_selected_ghost();
         }
         let Some(cell_id) = selected_cell else {
             return;
         };
-        if !self.frame_observed || self.current_cells.contains_key(&cell_id) {
-            return;
-        }
-        if self.deaths_seen.contains_key(&cell_id) {
-            return;
-        }
-        if self
-            .synthetic_ghost
-            .as_ref()
-            .is_some_and(|(id, _)| *id == cell_id)
+        if !self.config.keep_selected_death_marker
+            || !self.frame_observed
+            || self.current_cells.contains_key(&cell_id)
         {
             return;
         }
-        let Some(pose) = self.ghost_pose_for(cell_id) else {
-            return;
-        };
-        let cause = FxDeathCause::Unknown(0);
-        let sequence = SYNTHETIC_SEQUENCE_BIT | self.synthetic_counter;
-        self.synthetic_counter = self.synthetic_counter.wrapping_add(1);
-        let (world_id, world_epoch, branch_id) = self.stream_context.unwrap_or((0, 0, 0));
-        let id = FxEventId {
-            world_id,
-            world_epoch,
-            branch_id,
-            tick: clock.tick,
-            sequence,
-        };
-        let death = FxDeathEvent::with_pose(cell_id, cause, pose.x, pose.y, pose.radius);
-        self.timeline.set_clock(clock);
-        let status = self
-            .timeline
-            .ingest(FxEvent::new(id, FxEventKind::Death(death)));
-        if matches!(status, FxIngestStatus::Accepted | FxIngestStatus::Coalesced) {
-            self.synthetic_ghost = Some((cell_id, id));
+        if self.selected_ghost.is_none() {
+            let Some(pose) = self.ghost_pose_for(cell_id) else {
+                return;
+            };
+            let (id, cause) = self
+                .deaths_seen
+                .get(&cell_id)
+                .copied()
+                .unwrap_or_else(|| (self.synthetic_id(clock.tick), FxDeathCause::Unknown(0)));
+            let death = FxDeathEvent::with_pose(cell_id, cause, pose.x, pose.y, pose.radius);
+            self.selected_ghost = Some((id, death));
         }
+        self.timeline
+            .set_selected_death_marker(self.selected_ghost.clone());
     }
 
     /// Advances the timeline and builds descriptors using the explicit update
@@ -596,9 +634,6 @@ impl VfxPlayer {
     ) -> &FxFrameOutput {
         self.tick = clock.tick;
         self.paused = clock.paused;
-        // The synthetic marker only needs to exist once per selected dead
-        // cell; ingest before the timeline update so it is visible this frame.
-        self.timeline.set_clock(clock);
         self.ensure_selected_ghost(clock, options.selected_cell);
         let output = self.timeline.update(clock, scene, options);
         for unavailable in &output.unavailable {

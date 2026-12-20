@@ -2339,6 +2339,26 @@ struct ActiveEffect {
     arrival_ms: Option<u64>,
 }
 
+impl ActiveEffect {
+    fn instant(event: FxEvent, now: u64) -> Self {
+        Self {
+            event_id: event.id,
+            kind: event.kind,
+            started_ms: now,
+            last_update_ms: now,
+            late_delivery: false,
+            arrival_ms: None,
+        }
+    }
+
+    fn death_cell(&self) -> Option<u64> {
+        match &self.kind {
+            FxEventKind::Death(death) => Some(death.cell_id),
+            _ => None,
+        }
+    }
+}
+
 /// Cumulative counters for diagnostics/tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FxTimelineCounters {
@@ -2356,6 +2376,9 @@ pub struct FxTimelineCounters {
 pub struct FxTimeline {
     config: FxConfig,
     active: Vec<ActiveEffect>,
+    /// A selected cell may outlive its transient death effect across a gap.
+    /// Reserve one budget slot without treating this marker as a new event.
+    selected_marker: Option<ActiveEffect>,
     seen_ids: HashSet<FxEventId>,
     seen_order: VecDeque<FxEventId>,
     seen_impulse_keys: HashSet<ImpulseCoalesceKey>,
@@ -2385,6 +2408,7 @@ impl FxTimeline {
         Self {
             config: config.sanitized(),
             active: Vec::new(),
+            selected_marker: None,
             seen_ids: HashSet::new(),
             seen_order: VecDeque::new(),
             seen_impulse_keys: HashSet::new(),
@@ -2426,11 +2450,11 @@ impl FxTimeline {
     }
 
     pub fn active_count(&self) -> usize {
-        self.active.len()
+        self.active.len() + usize::from(self.selected_marker.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.active.is_empty()
+        self.active_count() == 0
     }
 
     /// Observes a clock without rendering; useful before ingesting a batch so
@@ -2443,6 +2467,7 @@ impl FxTimeline {
     /// deduplication memory so repeated old event ids are still ignored.
     pub fn clear_active(&mut self) {
         self.active.clear();
+        self.selected_marker = None;
         self.seen_impulse_keys.clear();
         self.flash_history.clear();
         self.pending_unavailable.clear();
@@ -2455,6 +2480,7 @@ impl FxTimeline {
     /// pending counters and clock tracking.
     pub fn reset(&mut self) {
         self.active.clear();
+        self.selected_marker = None;
         self.seen_ids.clear();
         self.seen_order.clear();
         self.seen_impulse_keys.clear();
@@ -2525,7 +2551,7 @@ impl FxTimeline {
 
     fn enforce_budget(&mut self) {
         let budget = self.config.max_active_effects.max(1);
-        while self.active.len() > budget {
+        while self.active_count() > budget {
             let mut victim = 0usize;
             for index in 1..self.active.len() {
                 if Self::eviction_key(&self.active[index])
@@ -2537,6 +2563,34 @@ impl FxTimeline {
             self.active.remove(victim);
             self.pending_evicted += 1;
             self.counters.evicted = self.counters.evicted.saturating_add(1);
+        }
+    }
+
+    /// Restores a static selection marker without replaying a flash, reserving
+    /// an event id or replacing a real death animation still on the timeline.
+    pub fn set_selected_death_marker(&mut self, marker: Option<(FxEventId, FxDeathEvent)>) {
+        let Some((id, death)) = marker.filter(|_| self.config.keep_selected_death_marker) else {
+            self.selected_marker = None;
+            return;
+        };
+        if self.selected_marker.as_ref().is_some_and(|active| {
+            active.event_id == id && active.death_cell() == Some(death.cell_id)
+        }) {
+            return;
+        }
+        self.selected_marker = None;
+        if self
+            .active
+            .iter()
+            .any(|active| active.death_cell() == Some(death.cell_id))
+        {
+            return;
+        }
+        let mut event = FxEvent::new(id, FxEventKind::Death(death));
+        event.sanitize();
+        if matches!(&event.kind, FxEventKind::Death(death) if death.pose_available) {
+            self.selected_marker = Some(ActiveEffect::instant(event, self.effective_now_ms));
+            self.enforce_budget();
         }
     }
 
@@ -2709,6 +2763,17 @@ impl FxTimeline {
                         FxUnavailableReason::MissingDeathPose,
                     );
                 }
+                // A late fact supplies the cause and real identity for the
+                // existing marker. The disappearance was already presented.
+                if self
+                    .selected_marker
+                    .as_ref()
+                    .and_then(ActiveEffect::death_cell)
+                    == Some(death.cell_id)
+                {
+                    self.selected_marker = Some(ActiveEffect::instant(event, now));
+                    return FxIngestStatus::Accepted;
+                }
             }
             FxEventKind::Transfer(transfer) => {
                 if transfer.substance_kind().is_none() {
@@ -2791,15 +2856,7 @@ impl FxTimeline {
             self.counters.flashes_suppressed = self.counters.flashes_suppressed.saturating_add(1);
             return FxIngestStatus::SuppressedFlash;
         }
-        let kind = event.kind;
-        self.active.push(ActiveEffect {
-            event_id: id,
-            kind,
-            started_ms: now,
-            last_update_ms: now,
-            late_delivery: false,
-            arrival_ms: None,
-        });
+        self.active.push(ActiveEffect::instant(event, now));
         self.enforce_budget();
         FxIngestStatus::Accepted
     }
@@ -2829,6 +2886,14 @@ impl FxTimeline {
         let keep_selected_marker = self.config.keep_selected_death_marker;
         let mut expired = 0usize;
         let mut expired_impulse_keys = Vec::new();
+
+        if self
+            .selected_marker
+            .as_ref()
+            .is_some_and(|marker| marker.death_cell() != selected_override)
+        {
+            self.selected_marker = None;
+        }
 
         self.active.retain_mut(|active| {
             if let FxEventKind::TransmissionImpulse(impulse) = &active.kind
@@ -2901,9 +2966,14 @@ impl FxTimeline {
             viewport,
             world_size,
         };
-        let mut instances = Vec::with_capacity(self.active.len());
-        for active in &self.active {
-            match build_instance(active, &ctx) {
+        let mut instances = Vec::with_capacity(self.active_count());
+        for (active, marker_only) in self
+            .active
+            .iter()
+            .map(|effect| (effect, false))
+            .chain(self.selected_marker.iter().map(|effect| (effect, true)))
+        {
+            match build_instance(active, &ctx, marker_only) {
                 Ok(instance) => instances.push(instance),
                 Err(BuildSkip::Unavailable(reason)) => unavailable.push(FxUnavailableEffect {
                     event_id: active.event_id,
@@ -2916,7 +2986,7 @@ impl FxTimeline {
         }
         instances.sort_by_key(|instance| instance.event_id);
         unavailable.sort_by_key(|item| item.event_id);
-        stats.active_effects = self.active.len();
+        stats.active_effects = self.active_count();
         stats.emitted_instances = instances.len();
         stats.unavailable = unavailable.len();
         FxFrameOutput {
@@ -3370,11 +3440,12 @@ fn contact_geometry<S: FxSceneSource + ?Sized>(
 fn build_instance<S: FxSceneSource + ?Sized>(
     active: &ActiveEffect,
     ctx: &BuildCtx<'_, S>,
+    marker_only: bool,
 ) -> Result<FxInstance, BuildSkip> {
     match &active.kind {
         FxEventKind::Attack(attack) => build_attack(active, attack, ctx),
         FxEventKind::Damage(damage) => build_damage(active, damage, ctx),
-        FxEventKind::Death(death) => build_death(active, death, ctx),
+        FxEventKind::Death(death) => build_death(active, death, ctx, marker_only),
         FxEventKind::Transfer(transfer) => build_transfer(active, transfer, ctx),
         FxEventKind::TransmissionImpulse(impulse) => build_impulse(active, impulse, ctx),
         FxEventKind::TransmissionFire(fire) => build_fire(active, fire, ctx),
@@ -4023,6 +4094,7 @@ fn build_death<S: FxSceneSource + ?Sized>(
     active: &ActiveEffect,
     death: &FxDeathEvent,
     ctx: &BuildCtx<'_, S>,
+    marker_only: bool,
 ) -> Result<FxInstance, BuildSkip> {
     if !death.pose_available
         || !death.x.is_finite()
@@ -4071,7 +4143,8 @@ fn build_death<S: FxSceneSource + ?Sized>(
         None => death.selected,
     };
     let persistent = selected && ctx.config.keep_selected_death_marker;
-    let persistent_static = persistent && (reduced || ctx.paused || elapsed >= duration);
+    let persistent_static =
+        persistent && (marker_only || reduced || ctx.paused || elapsed >= duration);
     let static_mode = reduced || persistent_static;
     let raw_progress = if static_mode {
         1.0
