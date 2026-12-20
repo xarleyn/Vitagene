@@ -22,10 +22,12 @@ pub(crate) struct Activity {
     pub strike: u64,
     pub transfer: u64,
     pub recycling: u64,
+    pub reinforced: u64,
+    pub toxin_release: u64,
 }
 
 impl Simulation {
-    fn activity_flags(&self, cell: &vitagene_cell::Cell) -> u16 {
+    pub(crate) fn activity_flags(&self, cell: &vitagene_cell::Cell) -> u16 {
         let now = self.tick.get();
         let duration = u64::from(self.config.cadence.base_hz).div_ceil(2);
         let recent = |tick| tick != 0 && now.saturating_sub(tick) < duration;
@@ -37,6 +39,8 @@ impl Simulation {
                 (a.strike, FrameCellV1::STRIKE),
                 (a.transfer, FrameCellV1::TRANSFER),
                 (a.recycling, FrameCellV1::RECYCLE),
+                (a.reinforced, FrameCellV1::REINFORCED),
+                (a.toxin_release, FrameCellV1::TOXIN_RELEASE),
             ] {
                 if recent(at) {
                     flags |= bit;

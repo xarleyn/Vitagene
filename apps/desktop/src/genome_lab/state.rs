@@ -359,9 +359,7 @@ impl ReferenceLibrary {
         }
         let next = if let Some(state) = self.parked.remove(&index) {
             state
-        } else if let Some((_, source)) =
-            index.and_then(|i| vitagene_scheduler::host::REFERENCE_GENOMES.get(i))
-        {
+        } else if let Some((_, source)) = index.and_then(|i| super::library_genomes().get(i)) {
             let mut state = GenomeLabState::new();
             let result = vitagene_genome::assemble(source)
                 .map_err(|error| error.to_string())

@@ -41,6 +41,63 @@ fn header(
 }
 
 #[test]
+fn recent_defense_requires_payment_and_expires_in_both_frame_paths() {
+    use vitagene_protocol::sim::{FrameCellV1 as Cell, SimState};
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 1,
+            ..SimConfig::default()
+        },
+        "GENE Prime PRIORITY 40 WHEN AGE < 7
+            LOAD R0, #1
+            EMIT TOXINS, R0
+            REINFORCE R1
+            CONVERT R0, 0, 1
+            SYNTHESIZE 5, R0
+         END
+         GENE Escape PRIORITY 30 WHEN AGE >= 7
+            EMIT TOXINS, R0
+            REINFORCE R0
+            SILENCE Escape
+         END",
+    )
+    .unwrap();
+    let mask = Cell::REINFORCED | Cell::TOXIN_RELEASE;
+    let read = |s: &Simulation| {
+        let h = header(1, s.tick().get(), SimState::Paused);
+        let full = s
+            .snapshot_frame(1, h.world_id, h.branch_id, h.revision)
+            .unwrap();
+        let view = s
+            .capture_viewport_frame(h, ViewportCaptureLimits::default())
+            .unwrap();
+        assert_eq!(view.frame, full);
+        assert_eq!(SimFrameV1::decode(&full.encode().unwrap()).unwrap(), full);
+        full.cells[0].visual_flags & mask
+    };
+    sim.run_ticks(6).unwrap();
+    assert_eq!(read(&sim), 0);
+    assert_eq!(sim.counters().toxin_excretions, 0);
+    assert_eq!(sim.counters().reinforces, 0);
+    sim.run_ticks(2).unwrap();
+    assert_eq!(sim.counters().toxin_excretions, 1);
+    assert_eq!(sim.counters().reinforces, 1);
+    assert_eq!(read(&sim), mask);
+    let snapshot = sim.to_snapshot_v2(crate::HOST_WORLD_ID).unwrap();
+    let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    assert_eq!(read(&restored), 0);
+    assert_eq!(sim.state_hash(), restored.state_hash());
+    let window = u64::from(sim.config().cadence.base_hz).div_ceil(2);
+    sim.run_ticks(window - 1).unwrap();
+    assert_eq!(read(&sim), mask);
+    sim.step().unwrap();
+    assert_eq!(read(&sim), 0);
+    restored.run_ticks(window).unwrap();
+    assert!(sim.audit().balanced && restored.audit().balanced);
+    assert_eq!(sim.state_hash(), restored.state_hash());
+}
+
+#[test]
 fn bounded_capture_matches_v1_full_frame_and_keeps_state_hash() {
     let sim = small_sim();
     let tick = sim.tick().get();

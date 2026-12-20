@@ -590,7 +590,7 @@ impl DesktopRuntime {
         // edited phenotype. Show it as provenance only in the details.
         let reference = match &self.genome_lab.active_tab().origin {
             crate::genome_lab::DocumentOrigin::Reference { index, .. } => {
-                vitagene_scheduler::host::REFERENCE_GENOMES
+                crate::genome_lab::library_genomes()
                     .get(*index)
                     .map(|(name, _)| tr(lang, &format!("lab.library.{name}")))
             }

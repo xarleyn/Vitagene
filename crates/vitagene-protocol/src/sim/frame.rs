@@ -180,6 +180,10 @@ impl FrameCellV1 {
     pub const TRANSFER: u16 = 1 << 3;
     pub const RECYCLE: u16 = 1 << 4;
     pub const NEWBORN: u16 = 1 << 5;
+    /// Energy was spent on membrane reinforcement in the activity window.
+    pub const REINFORCED: u16 = 1 << 8;
+    /// The cell actively released X into the field. Passive leakage is excluded.
+    pub const TOXIN_RELEASE: u16 = 1 << 9;
     /// Current properties, independent of the recent activity window.
     pub const LINKED: u16 = 1 << 6;
     pub const DAMAGED: u16 = 1 << 7;

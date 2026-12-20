@@ -189,6 +189,27 @@ cargo test --locked -p vitagene-headless --test scenario_launch_parity
 cargo test --locked -p vitagene-scheduler --test nearest_partner_behavior -- scavenger
 ```
 
+### `guarded_lagoon.json`
+
+«Чернильная Лагуна» повторяет стартовые места, правила и распорядок
+«Большой Лагуны». На четырёх отмелях начинают 12 Парусников в паре,
+12 Чернильных Парусников и 4 Вёртких Сборщика. Остальные 100 мест
+не менялись, в том числе четыре Иглы и четыре Искры. После старта
+никто не подселяет исчезнувшие линии.
+
+```sh
+cargo run --locked --release -p vitagene-desktop -- --guarded-lagoon --start-paused
+cargo run --locked --release -p vitagene-headless -- --scenario scenarios/guarded_lagoon.json --ticks 3600 --no-timing
+```
+
+Выберите режим «Активность». На восьмом тике нажмите «Выброс»,
+чтобы увидеть первые манёвры. «Защита» показывает всех, кто усилил
+оболочку, в том числе на всякий случай до укуса. Участок выброса
+можно найти по полю токсинов. Ближайший чужак может оказаться мирным.
+Первую тревогу можно потратить впустую.
+
+[Три программы, цена ошибки и сравнение с контролем](../docs/research/guarded-lagoon-results.md)
+
 ### `breathing_lagoon.json`
 
 Четыре отмели, 64 основателя, чередование 240 тиков света и 60 тиков

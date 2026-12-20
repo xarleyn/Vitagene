@@ -12,6 +12,10 @@ pub fn behavior(flags: u16) -> Option<Behavior> {
         Behavior::Feeding
     } else if flags & Cell::STRIKE != 0 {
         Behavior::Striking
+    } else if flags & Cell::TOXIN_RELEASE != 0 {
+        Behavior::ReleasingToxin
+    } else if flags & Cell::REINFORCED != 0 {
+        Behavior::Reinforcing
     } else if flags & Cell::NEWBORN != 0 {
         Behavior::Newborn
     } else if flags & Cell::TRANSFER != 0 {
@@ -33,6 +37,8 @@ pub struct EcologyOverlay {
     pub marks: Vec<(u64, u16)>,
     light: usize,
     feeding: usize,
+    reinforcing: usize,
+    releasing: usize,
     recycling: usize,
     single: usize,
     groups: usize,
@@ -53,6 +59,8 @@ impl EcologyOverlay {
             result.colors.insert(cell.cell_id, action.palette_slot());
             result.light += usize::from(f & Cell::LIGHT_CAPTURE != 0);
             result.feeding += usize::from(f & Cell::CONTACT_FEED != 0);
+            result.reinforcing += usize::from(f & Cell::REINFORCED != 0);
+            result.releasing += usize::from(f & Cell::TOXIN_RELEASE != 0);
             result.recycling += usize::from(f & Cell::RECYCLE != 0);
             result.single += usize::from(f & Cell::LINKED == 0);
             if f & (Cell::STRIKE | Cell::NEWBORN | Cell::DAMAGED) != 0 {
@@ -118,6 +126,20 @@ impl DesktopRuntime {
                 Cell::CONTACT_FEED,
             ),
             (
+                "jump-defense",
+                "life.reinforcing",
+                overlay.reinforcing,
+                Behavior::Reinforcing,
+                Cell::REINFORCED,
+            ),
+            (
+                "jump-release",
+                "life.toxin_release",
+                overlay.releasing,
+                Behavior::ReleasingToxin,
+                Cell::TOXIN_RELEASE,
+            ),
+            (
                 "jump-recycle",
                 "life.recycling",
                 overlay.recycling,
@@ -138,6 +160,7 @@ impl DesktopRuntime {
                 Self::compact_button(id, label, count > 0, color, cx, move |this, _, cx| {
                     this.focus_activity(flag, cx)
                 })
+                .debug_selector(move || id.into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             );
         }

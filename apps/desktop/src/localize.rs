@@ -91,6 +91,8 @@ pub const fn observed_behavior_label_key(behavior: ObservedBehavior) -> &'static
         ObservedBehavior::Recycling => "visual.behavior.recycling",
         ObservedBehavior::Bonded => "visual.behavior.bonded",
         ObservedBehavior::Newborn => "visual.behavior.newborn",
+        ObservedBehavior::Reinforcing => "visual.behavior.reinforcing",
+        ObservedBehavior::ReleasingToxin => "visual.behavior.toxin_release",
     }
 }
 

@@ -108,7 +108,6 @@ impl DesktopRuntime {
     }
 
     pub(super) fn reference_library(&self, cx: &mut Context<Self>) -> Div {
-        use vitagene_scheduler::host::REFERENCE_GENOMES;
         let lang = self.ui.language;
         let title = tr(lang, "lab.library.title");
         let active_reference = match &self.genome_lab.active_tab().origin {
@@ -116,7 +115,7 @@ impl DesktopRuntime {
             _ => None,
         };
         let mut buttons = div().flex().flex_col().gap_1().w_full().min_w(px(0.0));
-        for (index, &(name, _)) in REFERENCE_GENOMES.iter().enumerate() {
+        for (index, &(name, _)) in crate::genome_lab::library_genomes().iter().enumerate() {
             let key = match name {
                 "g0_phototroph" => Some("lab.library.g0_phototroph"),
                 "g1_dark_response" => Some("lab.library.g1_dark_response"),
@@ -144,6 +143,9 @@ impl DesktopRuntime {
                 "g23_meadow" => Some("lab.library.g23_meadow"),
                 "g24_bough" => Some("lab.library.g24_bough"),
                 "g25_grazer" => Some("lab.library.g25_grazer"),
+                "sail_guard" => Some("lab.library.sail_guard"),
+                "skimmer_guard" => Some("lab.library.skimmer_guard"),
+                "ink_sail" => Some("lab.library.ink_sail"),
                 _ => None,
             };
             let text = key
@@ -152,7 +154,7 @@ impl DesktopRuntime {
             buttons = buttons.child(
                 Self::lab_compact_button(
                     name,
-                    format!("G{index} {text}"),
+                    crate::genome_lab::library_label(index, text),
                     active_reference == Some(index),
                     TEAL,
                     cx,

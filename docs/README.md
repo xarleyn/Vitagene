@@ -37,6 +37,9 @@
 
 ## Исследования (`docs/research/`)
 
+[Чернильная Лагуна](adr/0035-guarded-lagoon.md) ·
+[Как уходят от укуса и кого задевает облако](research/guarded-lagoon-results.md)
+
 [Дышащая Лагуна](research/breathing-lagoon-genomes.md) ·
 [Экономика газов и пищи](adr/0034-breathing-lagoon.md) ·
 [Что осталось от четырёх линий за 60 суток](research/breathing-lagoon-results.md)

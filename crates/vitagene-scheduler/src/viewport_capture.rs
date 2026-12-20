@@ -395,42 +395,11 @@ fn build_cell_row(
             .genomes
             .get_digest(cell.genome)
             .map_or(0, |digest| u16::from_le_bytes([digest[0], digest[1]])),
-        visual_flags: activity_flags(sim, cell),
+        visual_flags: sim.activity_flags(cell),
         phenotype_color_index: phenotype_cache
             .resolve(&sim.genomes, cell.genome)
             .map_or(0, |entry| entry.color_index),
     }
-}
-
-/// Mirrors the v1 `Simulation::activity_flags` presentation mapping.
-fn activity_flags(sim: &Simulation, cell: &Cell) -> u16 {
-    let now = sim.tick.get();
-    let duration = u64::from(sim.config.cadence.base_hz).div_ceil(2);
-    let recent = |tick| tick != 0 && now.saturating_sub(tick) < duration;
-    let mut flags = FrameCellV1::ACTIVITY_AVAILABLE;
-    if let Some(a) = sim.activity.get(&cell.id) {
-        for (at, bit) in [
-            (a.light, FrameCellV1::LIGHT_CAPTURE),
-            (a.feeding, FrameCellV1::CONTACT_FEED),
-            (a.strike, FrameCellV1::STRIKE),
-            (a.transfer, FrameCellV1::TRANSFER),
-            (a.recycling, FrameCellV1::RECYCLE),
-        ] {
-            if recent(at) {
-                flags |= bit;
-            }
-        }
-    }
-    if recent(cell.birth_tick.get()) {
-        flags |= FrameCellV1::NEWBORN;
-    }
-    if cell.damage_raw > 0 {
-        flags |= FrameCellV1::DAMAGED;
-    }
-    if sim.bonds.slots(cell.id).iter().any(Option::is_some) {
-        flags |= FrameCellV1::LINKED;
-    }
-    flags
 }
 
 /// Mirrors the v1 `Simulation::snapshot_frame` bond row mapping.

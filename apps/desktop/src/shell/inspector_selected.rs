@@ -9,7 +9,7 @@ impl DesktopRuntime {
             std::sync::OnceLock::new();
         let catalog = CATALOG.get_or_init(|| {
             let isa = u32::from(vitagene_genome::ISA_VERSION);
-            vitagene_scheduler::host::REFERENCE_GENOMES
+            crate::genome_lab::library_genomes()
                 .iter()
                 .filter_map(|(name, source)| {
                     let bytes = vitagene_genome::assemble(source).ok()?.encode().ok()?;

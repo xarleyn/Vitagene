@@ -24,7 +24,7 @@ use crate::sim_bridge::{BridgeConfig, SchedulerBackend, SimBridge};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StartupOptions {
-    pub breathing_lagoon: bool,
+    pub preset: Option<ScenarioId>,
     pub start_paused: bool,
 }
 
@@ -33,7 +33,11 @@ impl StartupOptions {
         let mut options = Self::default();
         for arg in args {
             let arg = arg.as_ref();
-            options.breathing_lagoon |= arg == "--breathing-lagoon";
+            if arg == "--breathing-lagoon" {
+                options.preset = Some(ScenarioId::BreathingLagoon);
+            } else if arg == "--guarded-lagoon" {
+                options.preset = Some(ScenarioId::GuardedLagoon);
+            }
             options.start_paused |= arg == "--start-paused";
         }
         options
@@ -60,16 +64,16 @@ pub struct PreparedScenarioLaunch {
 impl PreparedScenarioLaunch {
     /// Always boot from the shipped recipe, independent of the working directory.
     pub fn startup() -> Result<Self, String> {
-        Self::lagoon_preset(StartupOptions::current().breathing_lagoon)
+        Self::from_startup_options(StartupOptions::current())
     }
 
-    pub(crate) fn lagoon_preset(breathing: bool) -> Result<Self, String> {
-        let recipe = if breathing {
-            include_str!("../../../scenarios/breathing_lagoon.json")
-        } else {
-            include_str!("../../../scenarios/open_lagoon.json")
-        };
-        let scenario = crate::scenario_shared::parse_scenario_str(recipe)?;
+    pub(crate) fn from_startup_options(options: StartupOptions) -> Result<Self, String> {
+        let preset = options.preset.unwrap_or(ScenarioId::OpenLagoon);
+        let recipe = crate::assets::EMBEDDED_SCENARIOS
+            .iter()
+            .find(|asset| asset.relative_path == preset.asset_path())
+            .ok_or_else(|| format!("missing embedded scenario {}", preset.id()))?;
+        let scenario = crate::scenario_shared::parse_scenario_str(recipe.source)?;
         let draft = WorldConfigDraft::from_scenario_file(&scenario)?;
         Self::from_file(
             &AssetResolver::from_env(None),

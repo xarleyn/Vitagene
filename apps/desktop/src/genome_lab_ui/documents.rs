@@ -832,7 +832,7 @@ impl DesktopRuntime {
             cx.notify();
             return;
         }
-        let Some(&(name, source)) = vitagene_scheduler::host::REFERENCE_GENOMES.get(index) else {
+        let Some(&(name, source)) = crate::genome_lab::library_genomes().get(index) else {
             self.lab_notice = Some(LabNotice::message("lab.doc.err.library_index"));
             cx.notify();
             return;
@@ -868,7 +868,10 @@ impl DesktopRuntime {
                 self.lab_popup = LabPopup::Closed;
                 self.lab_notice = Some(LabNotice::with_detail(
                     "lab.doc.imported_library",
-                    format!("G{index} {name}"),
+                    crate::genome_lab::library_label(
+                        index,
+                        tr(self.ui.language, &format!("lab.library.{name}")),
+                    ),
                 ));
                 self.switch_lab_surface_to_editor();
                 self.finish_document_change(cx);

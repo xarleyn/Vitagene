@@ -53,6 +53,32 @@ mod state;
 mod tabs;
 mod templates;
 mod validation_helpers;
+
+/// Keep G-numbered templates in their original slots. Scenario variants have
+/// names of their own and never serve as numeric founder indices in the host.
+pub(crate) fn library_genomes() -> &'static [(&'static str, &'static str)] {
+    static LIBRARY: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        let mut sources = vitagene_scheduler::host::REFERENCE_GENOMES.to_vec();
+        sources.extend(crate::assets::EMBEDDED_GENOMES.iter().filter_map(|asset| {
+            let name = asset
+                .relative_path
+                .strip_prefix("genomes/defense/")?
+                .strip_suffix(".asm")?;
+            Some((name, asset.source))
+        }));
+        sources
+    })
+}
+
+pub(crate) fn library_label(index: usize, title: String) -> String {
+    if index < vitagene_scheduler::host::REFERENCE_GENOMES.len() {
+        format!("G{index} {title}")
+    } else {
+        title
+    }
+}
+
 #[allow(unused_imports)]
 use apply::*;
 #[allow(unused_imports)]

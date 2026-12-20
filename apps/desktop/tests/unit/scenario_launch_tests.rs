@@ -28,17 +28,180 @@ use crate::sim_bridge::{BridgeConfig, CheckpointSupport, V2BridgeResult};
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[test]
+fn guarded_lagoon_templates_are_named_by_the_whole_genome() {
+    use vitagene_protocol::{GenomeV1, sim::GenomeRefV1};
+    let isa = u32::from(vitagene_genome::ISA_VERSION);
+    let library = crate::genome_lab::library_genomes();
+    assert!(library.starts_with(vitagene_scheduler::host::REFERENCE_GENOMES));
+    for name in ["sail_guard", "skimmer_guard", "ink_sail"] {
+        let index = library.iter().position(|(id, _)| *id == name).unwrap();
+        let bytes = vitagene_genome::assemble(library[index].1)
+            .unwrap()
+            .encode()
+            .unwrap();
+        let id = GenomeRefV1::new(isa, GenomeV1::compute_genome_hash(isa, &bytes));
+        for language in Language::ALL {
+            let title = tr(language, &format!("lab.library.{name}"));
+            assert!(!title.is_empty() && !title.contains("⟦missing:"));
+            assert_eq!(
+                crate::genome_lab::library_label(index, title.clone()),
+                title
+            );
+            assert_eq!(
+                DesktopRuntime::inspector_reference_name(language, &id),
+                Some(title)
+            );
+        }
+    }
+}
+
+#[test]
+fn guarded_lagoon_starts_from_the_wizard_recipe_and_restores_mid_escape() {
+    use crate::scenario_launch::StartupOptions;
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    use vitagene_render::ObservedBehavior;
+    use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID};
+    let options = StartupOptions::from_args(["--guarded-lagoon", "--start-paused"]);
+    assert!(options.start_paused);
+    let launch = PreparedScenarioLaunch::from_startup_options(options).unwrap();
+    assert_eq!(launch.scenario_id, ScenarioId::GuardedLagoon);
+    let catalog = ScenarioCatalog::load_from_env();
+    let entry = catalog.entry(ScenarioId::GuardedLagoon).unwrap();
+    let wizard = PreparedScenarioLaunch::from_catalog_entry(
+        catalog.resolver(),
+        entry,
+        entry.draft.as_ref().unwrap(),
+        GameMode::Ecosystem,
+    )
+    .unwrap();
+    let ordinary = PreparedScenarioLaunch::from_startup_options(Default::default()).unwrap();
+    assert_eq!(ordinary.config, launch.config);
+    assert_eq!(ordinary.founders.positions, launch.founders.positions);
+    assert_eq!(wizard.config, launch.config);
+    let mut sim = launch.build_simulation().unwrap();
+    assert_eq!(
+        sim.genesis_digest(),
+        wizard.build_simulation().unwrap().genesis_digest()
+    );
+    sim.run_ticks(8).unwrap();
+    let frame = sim
+        .snapshot_frame(1, HOST_WORLD_ID, HOST_BRANCH_ID, 1)
+        .unwrap();
+    let mut releases = 0;
+    let mut reinforcements = 0;
+    for cell in &frame.cells {
+        let flags = cell.visual_flags;
+        if flags & Cell::TOXIN_RELEASE != 0 {
+            releases += 1;
+            assert_ne!(flags & Cell::REINFORCED, 0);
+            assert_eq!(
+                crate::ecology::behavior(flags),
+                Some(ObservedBehavior::ReleasingToxin)
+            );
+        } else if flags & Cell::REINFORCED != 0 {
+            reinforcements += 1;
+            assert_eq!(
+                crate::ecology::behavior(flags),
+                Some(ObservedBehavior::Reinforcing)
+            );
+        }
+    }
+    assert!(releases > 0 && reinforcements > 0);
+    assert_eq!(sim.counters().toxin_excretions, releases);
+    let mut resumed =
+        Simulation::from_snapshot_v2(&sim.to_snapshot_v2(HOST_WORLD_ID).unwrap()).unwrap();
+    resumed.set_workers(2).unwrap();
+    sim.run_ticks(32).unwrap();
+    resumed.run_ticks(32).unwrap();
+    assert!(sim.audit().balanced && resumed.audit().balanced);
+    assert_eq!(sim.state_hash(), resumed.state_hash());
+}
+
+// GPUI only records element bounds with debug assertions.
+#[cfg(debug_assertions)]
+#[test]
+fn guarded_lagoon_activity_finds_emitters_and_reinforced_cells_while_paused() {
+    use crate::scenario_launch::StartupOptions;
+    use crate::sim_bridge::SchedulerBackend;
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    let plan = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
+        "--guarded-lagoon",
+    ]))
+    .unwrap();
+    let mut sim = plan.build_simulation().unwrap();
+    sim.run_ticks(8).unwrap();
+    let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::from_host(host)),
+        BridgeConfig::default(),
+    );
+    let mut app = gpui::TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+            runtime.poll_requested = false;
+            runtime.set_color_mode(CellColorMode::ObservedBehavior, cx);
+            runtime
+        });
+        cx.simulate_resize(gpui::size(px(1280.0), px(900.0)));
+        wait_until(
+            || {
+                cx.update(|_, app| {
+                    view.update(app, |runtime, cx| {
+                        runtime.poll_bridge(Instant::now());
+                        cx.notify();
+                        runtime.frames.current_frame.is_some()
+                    })
+                })
+            },
+            "guarded lagoon frame",
+        );
+        for (selector, flag) in [
+            ("jump-release", Cell::TOXIN_RELEASE),
+            ("jump-defense", Cell::REINFORCED),
+        ] {
+            let mut previous = None;
+            for _ in 0..2 {
+                cx.update(|window, app| window.draw(app).clear(app));
+                cx.run_until_parked();
+                let bounds = cx.debug_bounds(selector).expect("defense activity control");
+                cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+                cx.run_until_parked();
+                let current = cx.update(|_, app| {
+                    let runtime = view.read(app);
+                    assert_eq!(runtime.bridge.status().tick, 8);
+                    let id = runtime
+                        .shared
+                        .borrow()
+                        .selection
+                        .as_ref()
+                        .unwrap()
+                        .cell_id();
+                    let frame = runtime.frames.current_frame.as_ref().unwrap();
+                    let cell = frame.cells.iter().find(|c| c.cell_id == id).unwrap();
+                    assert_ne!(cell.visual_flags & flag, 0);
+                    id
+                });
+                assert_ne!(previous, Some(current));
+                previous = Some(current);
+            }
+        }
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
 fn breathing_lagoon_wizard_and_explicit_startup_share_a_genesis() {
     use crate::scenario_launch::StartupOptions;
     let ordinary = StartupOptions::from_args(["--unknown"]);
     assert_eq!(ordinary, StartupOptions::default());
-    let standard = PreparedScenarioLaunch::lagoon_preset(ordinary.breathing_lagoon).unwrap();
+    let standard = PreparedScenarioLaunch::from_startup_options(ordinary).unwrap();
     assert_eq!(standard.scenario_id, ScenarioId::OpenLagoon);
     assert!(!standard.config.ruleset.uses_gas_cycle());
     let options = StartupOptions::from_args(["--start-paused", "--breathing-lagoon"]);
     assert!(options.start_paused);
     assert!(!StartupOptions::from_args(["--breathing-lagoon"]).start_paused);
-    let explicit = PreparedScenarioLaunch::lagoon_preset(options.breathing_lagoon).unwrap();
+    let explicit = PreparedScenarioLaunch::from_startup_options(options).unwrap();
     assert_eq!(explicit.scenario_id, ScenarioId::BreathingLagoon);
     let catalog = ScenarioCatalog::load_from_env();
     let entry = catalog.entry(ScenarioId::BreathingLagoon).unwrap();

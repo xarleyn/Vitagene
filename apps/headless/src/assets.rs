@@ -144,6 +144,18 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/reference/g25_grazer.asm",
         source: include_str!("../../../genomes/reference/g25_grazer.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/sail_guard.asm",
+        source: include_str!("../../../genomes/defense/sail_guard.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/skimmer_guard.asm",
+        source: include_str!("../../../genomes/defense/skimmer_guard.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/ink_sail.asm",
+        source: include_str!("../../../genomes/defense/ink_sail.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -159,6 +171,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/open_lagoon.json",
         source: include_str!("../../../scenarios/open_lagoon.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/guarded_lagoon.json",
+        source: include_str!("../../../scenarios/guarded_lagoon.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",

@@ -900,6 +900,8 @@ pub(super) const EN_6: &[(&str, &str)] = &[
     ("visual.behavior.recycling", "detritus digestion"),
     ("visual.behavior.bonded", "bonded"),
     ("visual.behavior.newborn", "newborn"),
+    ("visual.behavior.reinforcing", "membrane reinforcement"),
+    ("visual.behavior.toxin_release", "toxin release"),
     ("visual.lifecycle.alive", "ALIVE"),
     ("visual.lifecycle.dividing", "DIVIDING"),
     ("visual.lifecycle.dead", "DEAD / NOT IN CURRENT FRAME"),

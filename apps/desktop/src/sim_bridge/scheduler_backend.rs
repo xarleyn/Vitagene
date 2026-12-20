@@ -110,12 +110,17 @@ impl SchedulerBackend {
     /// [`Self::connect_with_repository_dir`], including honest `Unavailable`
     /// fallback when the catalog cannot be opened.
     pub fn connect_living_with_repository_dir(dir: &Path) -> Result<Self, SimErrorV1> {
-        let sim = crate::scenario_launch::PreparedScenarioLaunch::startup()
-            .and_then(|plan| plan.build_simulation())
+        let plan = crate::scenario_launch::PreparedScenarioLaunch::startup()
             .map_err(|detail| sim_error(SimErrorCode::InvalidPayload, false, detail))?;
-        if sim.config().ruleset.uses_gas_cycle() {
+        let sim = plan
+            .build_simulation()
+            .map_err(|detail| sim_error(SimErrorCode::InvalidPayload, false, detail))?;
+        if sim.config().ruleset.uses_gas_cycle()
+            || plan.scenario_id == crate::game_modes::ScenarioId::GuardedLagoon
+        {
             eprintln!(
-                "[vitagene-desktop] scenario=breathing_lagoon ruleset={} founders={} tick={} start_paused={}",
+                "[vitagene-desktop] scenario={} ruleset={} founders={} tick={} start_paused={}",
+                plan.scenario_id.id(),
                 sim.config().ruleset as u32,
                 sim.config().initial_cells,
                 sim.tick().get(),

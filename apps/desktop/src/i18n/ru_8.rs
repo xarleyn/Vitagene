@@ -66,6 +66,11 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ),
     ("scenario.desktop_living.title", "Лагуна"),
     ("scenario.open_lagoon.title", "Большая Лагуна"),
+    ("scenario.guarded_lagoon.title", "Чернильная Лагуна"),
+    (
+        "scenario.guarded_lagoon.desc",
+        "Парусники и Сборщики делают рывок вбок. Часть Парусников выпускает токсин, который задевает и своих. В «Активности» нажмите «Выброс» или «Защита», чтобы найти их.",
+    ),
     ("scenario.breathing_lagoon.title", "Дышащая Лагуна"),
     (
         "scenario.breathing_lagoon.desc",
@@ -74,6 +79,9 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("lab.library.g23_meadow", "Ковёр"),
     ("lab.library.g24_bough", "Ветвь"),
     ("lab.library.g25_grazer", "Щипач"),
+    ("lab.library.sail_guard", "Парусник в паре"),
+    ("lab.library.skimmer_guard", "Вёрткий Сборщик"),
+    ("lab.library.ink_sail", "Чернильный Парусник"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Четыре группы по 32 клетки. Охотники отдыхают до голода и обходят родню. Парусники образуют колонии, Сборщики доедают остатки.",

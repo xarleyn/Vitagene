@@ -1130,6 +1130,7 @@ impl Simulation {
             credit(&mut c.actions_raw, cost_raw)
         });
         self.counters.toxin_excretions = self.counters.toxin_excretions.saturating_add(1);
+        self.activity.entry(cell_id).or_default().toxin_release = self.tick.get();
         self.counters.toxin_excreted_raw = self
             .counters
             .toxin_excreted_raw
@@ -1214,6 +1215,7 @@ impl Simulation {
         self.careers
             .record(cell_id, |c| credit(&mut c.reinforce_raw, cost_raw));
         self.counters.reinforces = self.counters.reinforces.saturating_add(1);
+        self.activity.entry(cell_id).or_default().reinforced = self.tick.get();
         self.counters.reinforce_energy_spent_raw = self
             .counters
             .reinforce_energy_spent_raw

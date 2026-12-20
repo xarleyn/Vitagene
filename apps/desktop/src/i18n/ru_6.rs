@@ -967,6 +967,8 @@ pub(super) const RU_6: &[(&str, &str)] = &[
     ("visual.behavior.recycling", "переработка детрита"),
     ("visual.behavior.bonded", "в связи"),
     ("visual.behavior.newborn", "новорождённая"),
+    ("visual.behavior.reinforcing", "усиление оболочки"),
+    ("visual.behavior.toxin_release", "выброс токсина"),
     ("visual.lifecycle.alive", "ЖИВА"),
     ("visual.lifecycle.dividing", "ДЕЛИТСЯ"),
     ("visual.lifecycle.dead", "ПОГИБЛА / НЕТ В ТЕКУЩЕМ КАДРЕ"),

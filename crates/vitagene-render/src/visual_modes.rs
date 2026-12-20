@@ -139,10 +139,12 @@ pub enum ObservedBehavior {
     Recycling,
     Bonded,
     Newborn,
+    Reinforcing,
+    ReleasingToxin,
 }
 
 impl ObservedBehavior {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Quiescent,
         Self::Motile,
         Self::Dividing,
@@ -155,6 +157,8 @@ impl ObservedBehavior {
         Self::Recycling,
         Self::Bonded,
         Self::Newborn,
+        Self::Reinforcing,
+        Self::ReleasingToxin,
     ];
 
     pub const fn palette_slot(self) -> u8 {
@@ -162,6 +166,8 @@ impl ObservedBehavior {
             Self::Photosynthesis => 1,
             Self::Feeding | Self::Striking => 3,
             Self::Recycling => 6,
+            Self::Reinforcing => 5,
+            Self::ReleasingToxin => 7,
             Self::Bonded | Self::Transporting => 0,
             Self::Newborn => 2,
             Self::Quiescent => 4,
@@ -183,6 +189,8 @@ impl ObservedBehavior {
             Self::Recycling => "detritus digestion",
             Self::Bonded => "bonded",
             Self::Newborn => "newborn",
+            Self::Reinforcing => "membrane reinforcement",
+            Self::ReleasingToxin => "toxin release",
         }
     }
 
@@ -200,6 +208,8 @@ impl ObservedBehavior {
             Self::Recycling => "↻",
             Self::Bonded => "∞",
             Self::Newborn => "✧",
+            Self::Reinforcing => "⬡",
+            Self::ReleasingToxin => "⁂",
         }
     }
 
@@ -213,6 +223,8 @@ impl ObservedBehavior {
             ObservedBehavior::Repairing => VisualPattern::CrossGlyph,
             Self::Photosynthesis | Self::Bonded | Self::Recycling => VisualPattern::Solid,
             Self::Feeding | Self::Striking | Self::Newborn => VisualPattern::Ring,
+            Self::Reinforcing => VisualPattern::DoubleOutline,
+            Self::ReleasingToxin => VisualPattern::DashedRing,
         }
     }
 }

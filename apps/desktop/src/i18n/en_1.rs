@@ -73,6 +73,8 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("life.light", "Light"),
     ("life.feeding", "Feeding"),
     ("life.recycling", "Recycling"),
+    ("life.reinforcing", "Defense"),
+    ("life.toxin_release", "Release"),
     ("life.colony", "Largest group"),
     ("life.single", "Single"),
     ("life.groups", "Groups"),
