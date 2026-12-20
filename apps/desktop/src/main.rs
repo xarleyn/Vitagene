@@ -65,6 +65,7 @@ mod desktop_support;
 mod desktop_tests;
 mod ecology;
 mod field_layers;
+mod frame_timings;
 #[cfg_attr(not(test), allow(dead_code))]
 mod game_modes;
 #[cfg(test)]
@@ -914,6 +915,7 @@ struct PanelDragState {
 
 #[derive(Default)]
 struct PerfStats {
+    timings: frame_timings::FrameTimings,
     frame_ema_ms: f32,
     fps: f32,
     /// Viewport prepaint + paint CPU time from the last painted frame.

@@ -478,7 +478,8 @@ impl DesktopRuntime {
         self.lab_editor_on_frame(now, cx);
         self.poll_bridge(now);
         self.leaderboard_drive(cx);
-        let running = self.bridge.status().state == SimState::Running;
+        let status = self.bridge.status();
+        let running = status.state == SimState::Running;
         self.frames.advance(now, running);
 
         if let Some(previous) = self.last_animation_at {
@@ -505,6 +506,13 @@ impl DesktopRuntime {
             let shared = self.shared.borrow();
             self.stats.viewport_cpu_ms = shared.last_cpu_ms;
             self.stats.breakdown_ms = shared.last_breakdown_ms;
+            self.stats.timings.record(
+                now,
+                running && status.speed_numerator == 1 && status.speed_denominator == 1,
+                shared.frame.as_deref(),
+                shared.last_cpu_ms,
+                shared.last_breakdown_ms,
+            );
         }
         self.stats.frames += 1;
         self.poll_requested = false;
@@ -526,6 +534,7 @@ impl DesktopRuntime {
         }
 
         if self.stats.frames.is_multiple_of(LOG_EVERY_FRAMES) {
+            self.stats.timings.flush();
             self.log_perf();
         }
         cx.notify();
