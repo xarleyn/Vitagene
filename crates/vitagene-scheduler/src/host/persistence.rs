@@ -138,22 +138,18 @@ fn snapshot_work_estimate(snapshot: &WorldSnapshotV2) -> u64 {
     .estimate()
 }
 
-impl HostCore {
+impl Simulation {
     fn current_snapshot_work_estimate(&self, max_raw_bytes: u64) -> Result<u64, SimErrorV1> {
-        let counters = self.sim.instruction_counts.len();
+        let counters = self.instruction_counts.len();
         check_cell_limit("long_state.cell_instructions", counters as u64)?;
-        let predecessors = predecessor_count(
-            self.sim
-                .components()
-                .components()
-                .map(|c| c.predecessors.len()),
-        );
+        let predecessors =
+            predecessor_count(self.components().components().map(|c| c.predecessors.len()));
         check_raw_size(
             "EvolutionState",
-            evolution_state_v2_bytes(&self.sim, predecessors),
+            evolution_state_v2_bytes(self, predecessors),
             max_raw_bytes,
         )?;
-        let world = self.sim.world();
+        let world = self.world();
         let field_area = u64::from(world.width_cells()) * u64::from(world.height_cells());
         check_cell_limit("field_cells", field_area)?;
         // The first signal species already has a base field channel.
@@ -164,23 +160,39 @@ impl HostCore {
             max_raw_bytes,
         )?;
         Ok(SnapshotWork {
-            cells: self.sim.cells().len(),
-            vm_states: self.sim.vm_states.len(),
-            bonds: self.sim.bonds().len(),
+            cells: self.cells().len(),
+            vm_states: self.vm_states.len(),
+            bonds: self.bonds().len(),
             field_area,
             channels,
-            genome_blocks: genome_work(
-                self.sim
-                    .genomes()
-                    .iter_bytes()
-                    .map(|(_, bytes)| bytes.len()),
-            ),
+            genome_blocks: genome_work(self.genomes().iter_bytes().map(|(_, bytes)| bytes.len())),
             predecessors,
             counters,
         }
         .estimate())
     }
 
+    pub(super) fn check_snapshot_capture(
+        &self,
+        max_raw_bytes: u64,
+        budget: u64,
+        operation: &str,
+    ) -> Result<(), SimErrorV1> {
+        let work = self.current_snapshot_work_estimate(max_raw_bytes)?;
+        if work > budget {
+            return Err(protocol_error(
+                SimErrorCode::QuotaExceeded,
+                true,
+                format!(
+                    "snapshot work budget exceeded for {operation}: estimated {work} > {budget}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl HostCore {
     pub(super) fn generation_metrics_v1(&self) -> GenerationMetricsV1 {
         let mut depths: Vec<u32> = self
             .sim
@@ -303,32 +315,17 @@ impl HostCore {
             self.respond_now(&request, reply_tx, reply);
             return;
         }
-        let work = match self
-            .current_snapshot_work_estimate(persistence.repo.cas().limits().max_raw_bytes)
-        {
-            Ok(work) => work,
-            Err(error) => {
-                let reply = self.error_reply(
-                    &request,
-                    SimStatus::Rejected,
-                    error.code,
-                    error.retryable,
-                    error.detail,
-                );
-                self.respond_now(&request, reply_tx, reply);
-                return;
-            }
-        };
-        if work > self.limits.save_restore_work_budget {
+        if let Err(error) = self.sim.check_snapshot_capture(
+            persistence.repo.cas().limits().max_raw_bytes,
+            self.limits.save_restore_work_budget,
+            "Save",
+        ) {
             let reply = self.error_reply(
                 &request,
                 SimStatus::Rejected,
-                SimErrorCode::QuotaExceeded,
-                true,
-                format!(
-                    "snapshot work budget exceeded for Save: estimated {work} > {}",
-                    self.limits.save_restore_work_budget
-                ),
+                error.code,
+                error.retryable,
+                error.detail,
             );
             self.respond_now(&request, reply_tx, reply);
             return;

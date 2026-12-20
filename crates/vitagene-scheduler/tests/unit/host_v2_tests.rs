@@ -789,6 +789,230 @@ fn replace_genome_reset_vm_updates_queries_and_rejects_busy_target() {
     assert!(list_checkpoints(&busy_host, 0, 3).checkpoints.is_empty());
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BudgetCase {
+    BelowBefore,
+    BelowAfter,
+    ExactAfter,
+}
+
+#[test]
+fn intervention_snapshot_budget_checks_the_before_checkpoint() {
+    intervention_snapshot_budget(BudgetCase::BelowBefore);
+}
+
+#[test]
+fn intervention_snapshot_budget_checks_the_larger_after_checkpoint() {
+    intervention_snapshot_budget(BudgetCase::BelowAfter);
+}
+
+#[test]
+fn intervention_snapshot_budget_allows_exact_cost_and_restore() {
+    intervention_snapshot_budget(BudgetCase::ExactAfter);
+}
+
+fn intervention_snapshot_budget(case: BudgetCase) {
+    use crate::host::HostLimits;
+    use vitagene_core::Fx;
+    use vitagene_persistence::CommitRequest;
+    use vitagene_protocol::sim::{RestoreCommandV1, SaveCommandV1, SimErrorCode};
+    use vitagene_world::WorldConfig;
+
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let config = SimConfig {
+        initial_cells: 1,
+        world: WorldConfig::new(8, 8, Fx::ONE),
+        ..small_config()
+    };
+    let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let root = repo
+        .commit_snapshot_v2(
+            &snapshot,
+            CommitRequest::manual(HOST_BRANCH_ID, None, "intervention-budget-test")
+                .with_pinned(true),
+        )
+        .unwrap();
+    // One founder and one VM, no bonds, ancestors or instruction counters.
+    // Injecting the same genome adds one cell and one VM, no new genome.
+    let before = 4 * 8 * 8 * 7 + 2 + (snapshot.genomes.entries[0].bytes.len() as u64).div_ceil(64);
+    let after = before + 2;
+    let budget = match case {
+        BudgetCase::BelowBefore => before - 1,
+        BudgetCase::BelowAfter => after - 1,
+        BudgetCase::ExactAfter => after,
+    };
+    let host = SimHost::spawn_with_repository_and_limits(
+        sim,
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        0,
+        repo,
+        HostLimits {
+            save_restore_work_budget: budget,
+            ..HostLimits::default()
+        },
+    )
+    .unwrap();
+    let actor = "intervention-budget";
+    for cap in [CAP_INTERVENTION_PROPOSE, CAP_INTERVENTION_EXECUTE] {
+        host.grant_capability_for_actor(ActorId::new(actor).unwrap(), cap, 1_000, Some(1))
+            .unwrap();
+    }
+    let hash = host.state_hash().unwrap();
+    let expected = preconditions(0, 0, Some(hash));
+    let draft = inject_payload(
+        expected.clone(),
+        "inject-budget",
+        genome_v1(G0_PHOTOTROPH_ASM).0,
+        4096,
+        65_536,
+    );
+    let SimV2ReplyResultV1::ProposalReceipt(receipt) =
+        v2_result(propose(&host, 1, 0, actor, draft))
+    else {
+        panic!("expected receipt");
+    };
+    let proposal = receipt.proposal;
+    let SimV2ReplyResultV1::Approval(approval) =
+        v2_result(approve_trusted(&host, 2, 0, &proposal, None))
+    else {
+        panic!("expected approval");
+    };
+    let scope = format!("{QUOTA_SCOPE_ACTOR_PREFIX}{actor}");
+    let consumed = || {
+        host.get_quota_account(&scope, QUOTA_UNIT_REQUEST_COUNT)
+            .unwrap()
+            .consumed
+    };
+    let used = consumed();
+    let reply = execute_reply(
+        &host,
+        3,
+        0,
+        actor,
+        &proposal,
+        &approval,
+        "inject-budget",
+        expected,
+    );
+    if let SimV2ReplyBodyV1::Result(SimV2ReplyResultV1::InterventionApplied(applied)) = &reply.body
+    {
+        let rows = list_checkpoints(&host, reply.revision, 4);
+        let applied_hash = host.state_hash().unwrap();
+        let checkpoint_id = if case == BudgetCase::BelowBefore {
+            applied.checkpoint_before
+        } else {
+            applied.checkpoint_after
+        };
+        let restore = host
+            .request(v1_command(
+                5,
+                reply.revision,
+                SimCommandV1::Restore(RestoreCommandV1 { checkpoint_id }),
+            ))
+            .unwrap();
+        assert_eq!(
+            restore.status,
+            SimStatus::Completed,
+            "Execute at budget {budget} left {} pinned checkpoints, then Restore returned {restore:?}",
+            rows.checkpoints.iter().filter(|row| row.pinned).count()
+        );
+        assert!(
+            case == BudgetCase::ExactAfter,
+            "unexpected success at budget {budget}"
+        );
+        assert_eq!(rows.checkpoints.len(), 3);
+        assert_ne!(applied_hash, hash);
+        assert_eq!(host.state_hash().unwrap(), applied_hash);
+        let original = host
+            .request(SimRequestV1::command(
+                6,
+                SESSION,
+                HOST_WORLD_ID,
+                restore.branch_id,
+                restore.world_epoch,
+                restore.revision,
+                SimCommandV1::Restore(RestoreCommandV1 {
+                    checkpoint_id: applied.checkpoint_before,
+                }),
+            ))
+            .unwrap();
+        assert_eq!(original.status, SimStatus::Completed, "{original:?}");
+        assert_eq!(host.state_hash().unwrap(), hash);
+        return;
+    }
+    let (expected_work, phase) = match case {
+        BudgetCase::BelowBefore => (before, "checkpoint-before"),
+        BudgetCase::BelowAfter => (after, "checkpoint-after"),
+        BudgetCase::ExactAfter => panic!("exact cost must succeed: {reply:?}"),
+    };
+    assert_eq!(reply.status, SimStatus::Rejected, "{reply:?}");
+    assert_eq!(reply.revision, 0);
+    let error = v2_error(reply);
+    assert!(error.detail.contains(phase), "{error:?}");
+    assert_eq!(
+        error.code,
+        SimV2ErrorCode::Core(SimErrorCode::QuotaExceeded)
+    );
+    assert!(
+        error
+            .detail
+            .contains(&format!("{expected_work} > {budget}")),
+        "{error:?}"
+    );
+    assert_eq!(host.state_hash().unwrap(), hash);
+    assert_eq!(get_world_summary(&host, 0, 0, 6).cell_count, 1);
+    let rows = list_checkpoints(&host, 0, 7);
+    assert_eq!(rows.checkpoints.len(), 1);
+    assert_eq!(rows.checkpoints[0].checkpoint_id, root);
+    assert!(rows.checkpoints[0].pinned);
+    assert_eq!(
+        host.get_proposal(proposal.proposal_id).unwrap().state,
+        ProposalState::Open
+    );
+    assert_eq!(
+        host.get_approval(approval.approval_id).unwrap().state,
+        ApprovalState::Active
+    );
+    assert!(
+        host.get_idempotency(&IdempotencyKey::new("inject-budget").unwrap())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        host.query_provenance(ProvenanceFilter::default())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(consumed(), used);
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    assert_eq!(repo.branch_head(HOST_BRANCH_ID).unwrap(), Some(root));
+    assert_eq!(repo.load_checkpoint_v2(root).unwrap(), snapshot);
+    if case == BudgetCase::BelowAfter {
+        // The live world still fits. Round-trip a fresh save to inspect its
+        // actual replay log and RNG state, which the UI summary cannot show.
+        let save = host
+            .request(v1_command(
+                8,
+                0,
+                SimCommandV1::Save(SaveCommandV1 {
+                    reason: CheckpointReason::Manual,
+                    label: None,
+                    pin: true,
+                }),
+            ))
+            .unwrap();
+        assert_eq!(save.status, SimStatus::Accepted, "{save:?}");
+        let rows = list_checkpoints(&host, 0, 9);
+        assert_eq!(rows.checkpoints.len(), 2);
+        let id = repo.branch_head(HOST_BRANCH_ID).unwrap().unwrap();
+        assert_ne!(id, root);
+        assert_eq!(repo.load_checkpoint_v2(id).unwrap(), snapshot);
+    }
+}
+
 #[test]
 fn execute_rejects_busy_target_after_proposal_without_checkpointing() {
     let (host, _dir) = new_host_with_repo();

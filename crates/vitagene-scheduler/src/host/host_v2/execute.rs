@@ -266,6 +266,27 @@ impl HostCore {
             }
         }
 
+        // Both pinned checkpoints must be restorable under this host's
+        // limits. Reject a large source world before copying it.
+        let max_raw_bytes = self
+            .persistence
+            .as_ref()
+            .expect("checked")
+            .repo
+            .cas()
+            .limits()
+            .max_raw_bytes;
+        let budget = self.limits.save_restore_work_budget;
+        if let Err(error) =
+            self.sim
+                .check_snapshot_capture(max_raw_bytes, budget, "checkpoint-before")
+        {
+            return self.v2_error_reply(
+                request,
+                SimStatus::Rejected,
+                v2_core(error.code, error.retryable, error.detail),
+            );
+        }
         let pre_snapshot = match self.sim.to_snapshot_v2_complete(self.world_id) {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -299,26 +320,8 @@ impl HostCore {
                 );
             }
         };
-        let checkpoint_before = match self.commit_snapshot_checkpoint(
-            &pre_snapshot,
-            pre_head,
-            tick,
-            metrics.clone(),
-            cursor,
-        ) {
-            Ok(id) => id,
-            Err(error) => {
-                return self.v2_error_reply(
-                    request,
-                    SimStatus::Failed,
-                    map_persistence_to_v2(&error),
-                );
-            }
-        };
-        if let Err(error) = self.verify_checkpoint_committed(checkpoint_before) {
-            return self.v2_error_reply(request, SimStatus::Failed, error);
-        }
-
+        // Dry-run on a private world with its own replay log. On rejection
+        // discard both without advancing the branch or consuming approval.
         let mut staged = match Simulation::from_snapshot_v2(&pre_snapshot) {
             Ok(sim) => sim,
             Err(error) => {
@@ -402,6 +405,14 @@ impl HostCore {
                 audit_label: audit_label.clone(),
             },
         };
+        if let Err(error) = staged.check_snapshot_capture(max_raw_bytes, budget, "checkpoint-after")
+        {
+            return self.v2_error_reply(
+                request,
+                SimStatus::Rejected,
+                v2_core(error.code, error.retryable, error.detail),
+            );
+        }
         let post_snapshot = match staged.to_snapshot_v2_complete(self.world_id) {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -453,6 +464,22 @@ impl HostCore {
                 sequence: metadata.last_seq.unwrap_or(0),
             }
         };
+        // ADR-0012: make the before checkpoint durable before publishing
+        // the after checkpoint or applying the staged world to the host.
+        let checkpoint_before =
+            match self.commit_snapshot_checkpoint(&pre_snapshot, pre_head, tick, metrics, cursor) {
+                Ok(id) => id,
+                Err(error) => {
+                    return self.v2_error_reply(
+                        request,
+                        SimStatus::Failed,
+                        map_persistence_to_v2(&error),
+                    );
+                }
+            };
+        if let Err(error) = self.verify_checkpoint_committed(checkpoint_before) {
+            return self.v2_error_reply(request, SimStatus::Failed, error);
+        }
         let checkpoint_after = match self.commit_snapshot_checkpoint(
             &post_snapshot,
             Some(checkpoint_before),

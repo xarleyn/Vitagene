@@ -143,7 +143,10 @@ fn default_budget_never_publishes_an_unrestorable_field_snapshot() {
     let hash = core.sim.state_hash();
     let work = 11_468_805;
     assert_eq!(core.limits.save_restore_work_budget, 10_000_000);
-    assert_eq!(core.current_snapshot_work_estimate(u64::MAX).unwrap(), work);
+    assert_eq!(
+        core.sim.current_snapshot_work_estimate(u64::MAX).unwrap(),
+        work
+    );
     let reply = save(&mut core);
     assert_eq!(reply.status, SimStatus::Rejected);
     let SimReplyBodyV1::Error(error) = reply.body else {
@@ -273,7 +276,7 @@ fn common_work_counts_vm_channels_and_each_genome_rounded_individually() {
                 + snapshot.vm.states.len() as u64
                 + (snapshot.genomes.entries[0].bytes.len() as u64).div_ceil(64);
             assert_eq!(
-                core.current_snapshot_work_estimate(u64::MAX).unwrap(),
+                core.sim.current_snapshot_work_estimate(u64::MAX).unwrap(),
                 expected
             );
             assert_eq!(snapshot_work_estimate(&snapshot), expected);
@@ -304,7 +307,7 @@ fn legacy_v2_restores_at_its_original_cost_and_v1_stays_repository_only() {
     let mut core = host(sim, repo);
     core.limits.save_restore_work_budget = snapshot_work_estimate(&legacy);
     assert!(
-        core.current_snapshot_work_estimate(u64::MAX).unwrap()
+        core.sim.current_snapshot_work_estimate(u64::MAX).unwrap()
             > core.limits.save_restore_work_budget
     );
     let hash = core.sim.state_hash();
@@ -399,7 +402,7 @@ fn both_budgets_charge_each_predecessor_and_each_retained_counter_once() {
     let work = |core: &HostCore| {
         let snapshot = core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
         [
-            core.current_snapshot_work_estimate(u64::MAX).unwrap(),
+            core.sim.current_snapshot_work_estimate(u64::MAX).unwrap(),
             snapshot_work_estimate(&snapshot),
         ]
     };
