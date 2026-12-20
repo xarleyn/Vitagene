@@ -190,27 +190,42 @@ impl DesktopRuntime {
     // Runtime binding / global ownership
     // ------------------------------------------------------------------
 
-    /// Publishes the process-wide strong runtime reference once the entity is
-    /// alive and binds the main window root to close handling.
+    /// Bind close and visibility handlers once for each main window.
     pub(crate) fn bind_main_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = window.window_handle();
+        if self.main_window == Some(handle) && self.main_visibility_subscription.is_some() {
+            return;
+        }
         let window_id = handle.window_id();
-        if self.should_close_registered_main != Some(window_id) {
-            let weak = cx.weak_entity();
-            let id = window_id;
-            window.on_window_should_close(cx, move |_window, app| {
-                weak.update(app, |runtime, cx| runtime.main_window_should_close(id, cx))
-                    .unwrap_or(true)
-            });
-            self.should_close_registered_main = Some(window_id);
-        }
-        if self.main_window != Some(handle) {
-            self.main_window = Some(handle);
-            self.main_window_open = true;
-            self.main_window = Some(handle);
-            self.drag = None;
-            self.panel_drag = None;
-        }
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |_window, app| {
+            weak.update(app, |runtime, cx| {
+                runtime.main_window_should_close(window_id, cx)
+            })
+            .unwrap_or(true)
+        });
+        self.main_visibility_subscription = Some(cx.observe_window_visibility(
+            window,
+            move |runtime, visibility, _, cx| {
+                if runtime.main_window == Some(handle) {
+                    runtime.main_window_visible = visibility.is_visible();
+                    cx.notify();
+                }
+            },
+        ));
+        self.main_window = Some(handle);
+        self.main_window_open = true;
+        self.main_window_visible = window.is_visible();
+        self.drag = None;
+        self.panel_drag = None;
+    }
+
+    fn unbind_main_window(&mut self) {
+        self.main_window = None;
+        self.main_window_open = false;
+        self.main_window_visible = false;
+        self.main_visibility_subscription = None;
+        self.pending_main_frame = None;
     }
 
     pub(crate) fn publish_runtime_global(&mut self, cx: &mut Context<Self>) {
@@ -245,9 +260,59 @@ impl DesktopRuntime {
         self.genome_lab.has_unsaved_changes()
     }
 
-    /// True when either window needs another animation/pump frame for the
-    /// shared runtime (same predicate previously in the main render loop).
+    /// Prefer the viewport, and let the detached editor take over while the
+    /// main window is closed or no longer getting frames from the platform.
+    fn owns_runtime_frame(&self, window: &Window) -> bool {
+        let handle = window.window_handle();
+        window.is_visible()
+            && if self.main_window_visible {
+                self.main_window == Some(handle)
+            } else {
+                self.detached.genome_editor.window_id == Some(handle.window_id())
+            }
+    }
+
+    pub(crate) fn schedule_runtime_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.owns_runtime_frame(window) || !self.should_schedule_frame() {
+            return;
+        }
+        // Keep the poll due across a handoff, even if a pending command
+        // completes and the worker transitions to Paused before delivery.
+        self.poll_requested = true;
+        let id = window.window_handle().window_id();
+        let main = self.main_window_visible;
+        let pending = self.pending_frame_slot(main);
+        if *pending == Some(id) {
+            return;
+        }
+        *pending = Some(id);
+        cx.on_next_frame(window, move |runtime, window, cx| {
+            // A minimized window can deliver an old callback on restore.
+            // Never consume a replacement window's request or poll twice.
+            let pending = runtime.pending_frame_slot(main);
+            if *pending != Some(id) {
+                return;
+            }
+            *pending = None;
+            if runtime.poll_requested && runtime.owns_runtime_frame(window) {
+                runtime.on_animation_frame(cx);
+            }
+        });
+    }
+
+    fn pending_frame_slot(&mut self, main: bool) -> &mut Option<WindowId> {
+        if main {
+            &mut self.pending_main_frame
+        } else {
+            &mut self.pending_editor_frame
+        }
+    }
+
+    /// True when either window needs another animation/pump frame.
     pub(crate) fn should_schedule_frame(&self) -> bool {
+        if self.poll_requested {
+            return true;
+        }
         let status = self.bridge.status();
         status.state == SimState::Running
             || status.state == SimState::Stepping
@@ -264,7 +329,6 @@ impl DesktopRuntime {
             || self.gap_banner.is_some()
             || self.navigation.notice.is_some()
             || self.lab_editor.diagnostics.is_pending()
-            || self.poll_requested
     }
 
     pub(crate) fn genome_lab_apply_in_flight(&self) -> bool {
@@ -454,9 +518,7 @@ impl DesktopRuntime {
             cx.notify();
             true
         } else {
-            self.main_window = None;
-            self.main_window_open = false;
-            self.should_close_registered_main = None;
+            self.unbind_main_window();
             self.detached.genome_editor.active_tab = view_state.tab;
             self.detached.genome_editor.view_state = view_state.clone();
             self.pending_reattach_after_main_open = Some((view_state.clone(), editor_window_id));
@@ -517,14 +579,16 @@ impl DesktopRuntime {
                 cx.notify();
                 return;
             }
-            self.main_window = None;
-            self.main_window_open = false;
-            self.should_close_registered_main = None;
+            self.unbind_main_window();
         }
         self.open_main_window_internal(cx);
     }
 
     fn open_main_window_internal(&mut self, cx: &mut Context<Self>) {
+        if self.main_window_opening {
+            return;
+        }
+        self.main_window_opening = true;
         let options = Self::main_window_options(cx);
         let runtime = cx.entity();
         let task = cx.open_window(options, move |_window, _cx| runtime.clone());
@@ -537,6 +601,8 @@ impl DesktopRuntime {
             }
             Err(error) => {
                 let _ = this.update(cx, |runtime, cx| {
+                    runtime.main_window_opening = false;
+                    runtime.pending_reattach_after_main_open = None;
                     runtime.genome_editor_error = Some(format!("{error:#}"));
                     cx.notify();
                 });
@@ -551,12 +617,14 @@ impl DesktopRuntime {
         handle: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
+        self.main_window_opening = false;
         self.main_window = Some(handle);
         self.main_window_open = true;
         self.pending_close_prompt = None;
         self.close_allow = false;
-        self.should_close_registered_main = None;
-        if let Some((view_state, _editor_id)) = self.pending_reattach_after_main_open.take() {
+        if let Some((view_state, editor_id)) = self.pending_reattach_after_main_open.take()
+            && editor_id == self.detached.genome_editor.window_id
+        {
             self.apply_reattach_view_state(&view_state);
             self.ui.genome_editor_detached = false;
             self.ui.open_overlay(Overlay::GenomeLab);
@@ -609,13 +677,14 @@ impl DesktopRuntime {
         window_id: WindowId,
         cx: &mut Context<Self>,
     ) {
+        if self.pending_editor_frame == Some(window_id) {
+            self.pending_editor_frame = None;
+        }
         if self
             .main_window
             .is_some_and(|handle| handle.window_id() == window_id)
         {
-            self.main_window = None;
-            self.main_window_open = false;
-            self.should_close_registered_main = None;
+            self.unbind_main_window();
             self.pending_close_prompt = None;
             self.close_allow = false;
             self.drag = None;

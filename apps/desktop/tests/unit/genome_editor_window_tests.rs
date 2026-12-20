@@ -809,6 +809,95 @@ fn pop_out_hides_overlay_and_enforces_single_instance() {
     app.update(|cx| cx.shutdown());
 }
 
+#[gpui::test]
+fn visible_window_pumps_once_across_minimize_and_restore(cx: &mut TestAppContext) {
+    use gpui::WindowVisibility::{Hidden, Visible};
+
+    let (runtime, main) = cx.add_window_view(|window, cx| {
+        DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4))
+    });
+    runtime.update(main, |rt, cx| rt.open_detached_genome_editor(cx));
+    main.cx.run_until_parked();
+    let handle = runtime.read_with(main, |rt, _| rt.detached.genome_editor.handle.unwrap());
+    let mut editor = VisualTestContext::from_window(handle, &main.cx);
+    let deliver = |window: &mut VisualTestContext| {
+        window.update(|window, cx| window.simulate_next_frame(cx));
+    };
+    let request = |window: &mut VisualTestContext| {
+        runtime.update(window, |rt, cx| {
+            rt.poll_requested = true;
+            cx.notify();
+        });
+        draw_visual(window);
+    };
+    let frames = |cx: &VisualTestContext| runtime.read_with(cx, |rt, _| rt.stats.frames);
+    let before = frames(main);
+
+    // The editor must not take the viewport's poll, even when both are visible.
+    request(main);
+    draw_visual(&mut editor);
+    deliver(&mut editor);
+    assert_eq!(frames(main), before);
+    editor.simulate_visibility_change(Hidden);
+    deliver(main);
+    assert_eq!(frames(main), before + 1);
+
+    // Both windows have stopped presenting. A late callback is harmless,
+    // and the first window to return takes the outstanding one-shot poll.
+    request(main);
+    main.simulate_visibility_change(Hidden);
+    deliver(main);
+    draw_visual(&mut editor);
+    deliver(&mut editor);
+    assert_eq!(frames(main), before + 1);
+    editor.simulate_visibility_change(Visible);
+    draw_visual(&mut editor);
+    deliver(&mut editor);
+    assert_eq!(frames(main), before + 2);
+
+    // Return ownership before the editor's queued callback fires.
+    request(&mut editor);
+    main.simulate_visibility_change(Visible);
+    draw_visual(main);
+    deliver(&mut editor);
+    assert_eq!(frames(main), before + 2);
+    deliver(main);
+    assert_eq!(frames(main), before + 3);
+}
+
+#[gpui::test]
+fn detaching_again_does_not_inherit_a_closed_editors_callback(cx: &mut TestAppContext) {
+    use gpui::WindowVisibility::Hidden;
+
+    let (runtime, main) = cx.add_window_view(|window, cx| {
+        DesktopRuntime::new_for_test(window, cx, SimBridge::spawn_demo(4))
+    });
+    main.simulate_visibility_change(Hidden);
+    let detach = |main: &mut VisualTestContext| {
+        runtime.update(main, |rt, cx| {
+            rt.poll_requested = true;
+            rt.open_detached_genome_editor(cx);
+        });
+        main.cx.run_until_parked();
+        let handle = runtime.read_with(main, |rt, _| rt.detached.genome_editor.handle.unwrap());
+        let mut editor = VisualTestContext::from_window(handle, &main.cx);
+        draw_visual(&mut editor);
+        assert_eq!(
+            runtime.read_with(main, |rt, _| rt.pending_editor_frame),
+            Some(handle.window_id())
+        );
+        editor
+    };
+    let first = detach(main);
+    runtime.update(main, |rt, cx| rt.reattach_genome_editor(cx));
+    main.cx.run_until_parked();
+    drop(first);
+    let mut second = detach(main);
+    let before = runtime.read_with(main, |rt, _| rt.stats.frames);
+    second.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(runtime.read_with(main, |rt, _| rt.stats.frames), before + 1);
+}
+
 #[test]
 fn detached_bounds_options_follow_adr_and_clamp_to_display() {
     let (mut app, mut window) = open_main();
@@ -1093,11 +1182,15 @@ fn ui_session_roundtrip_detached_tab_bounds_and_startup_restore() {
 fn main_close_with_detached_editor_keeps_runtime_alive_and_reopens() {
     let (mut app, mut window) = open_main();
     load_valid_draft(&mut window);
-    window.update(|view, _, cx| view.open_detached_genome_editor(cx));
+    window.update(|view, _, cx| {
+        view.poll_requested = true;
+        view.open_detached_genome_editor(cx);
+    });
     window.draw();
     assert_eq!(app.windows().len(), 2);
     let editor = editor_handle(&app).expect("editor window");
     let main: gpui::AnyWindowHandle = window.handle().into();
+    window.update(|rt, _, _| assert_eq!(rt.pending_main_frame, Some(main.window_id())));
     app.update(|cx| {
         main.update(cx, |_, window, _| window.remove_window())
             .unwrap();
@@ -1113,6 +1206,7 @@ fn main_close_with_detached_editor_keeps_runtime_alive_and_reopens() {
         assert!(!runtime.read(cx).main_window_open);
         runtime.update(cx, |rt, cx| {
             rt.open_main_window(cx);
+            rt.open_main_window(cx);
         });
     });
     assert_eq!(app.windows().len(), 2);
@@ -1125,6 +1219,11 @@ fn main_close_with_detached_editor_keeps_runtime_alive_and_reopens() {
     draw_any_window(&mut app, editor);
     draw_any_window(&mut app, new_main);
     app.update(|cx| {
+        let before = runtime.read(cx).stats.frames;
+        new_main
+            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        assert_eq!(runtime.read(cx).stats.frames, before + 1);
         assert!(!runtime.read(cx).bridge.status().worker_stopped);
         assert!(runtime.read(cx).main_window_open);
         assert!(runtime.read(cx).genome_lab.draft().is_some());

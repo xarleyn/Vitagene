@@ -17,7 +17,7 @@ pub(crate) struct GenomeEditorWindow {
     window_id: WindowId,
     pending_close_prompt: Option<ClosePromptKind>,
     close_allow: bool,
-    frame_scheduled: bool,
+    _visibility_sub: Subscription,
     last_window_title: String,
     #[allow(dead_code)]
     runtime_observe_sub: Subscription,
@@ -42,6 +42,11 @@ impl GenomeEditorWindow {
         let runtime_observe_sub = cx.observe(&runtime, |_this, _runtime, cx| {
             cx.notify();
         });
+        let visibility_sub = cx.observe_window_visibility(window, |_, visibility, _, cx| {
+            if visibility.is_visible() {
+                cx.notify();
+            }
+        });
         let runtime_for_bounds = runtime.clone();
         let bounds_sub = cx.observe_window_bounds(window, move |_this, window, cx| {
             let bounds = window.window_bounds();
@@ -62,7 +67,7 @@ impl GenomeEditorWindow {
             window_id: window.window_handle().window_id(),
             pending_close_prompt: None,
             close_allow: false,
-            frame_scheduled: false,
+            _visibility_sub: visibility_sub,
             last_window_title,
             runtime_observe_sub,
             bounds_sub,
@@ -456,19 +461,10 @@ impl Render for GenomeEditorWindow {
         runtime.update(cx, |rt, cx| {
             rt.sync_lab_editor(cx);
             rt.apply_lab_pending_focus(window, cx);
+            rt.schedule_runtime_frame(window, cx);
         });
         let metrics = runtime.read_with(cx, |rt, _| rt.ui.metrics());
         window.set_rem_size(px(metrics.rem_size_px()));
-        let should_schedule = runtime.read_with(cx, |rt, _| rt.should_schedule_frame());
-        if should_schedule && !self.frame_scheduled {
-            self.frame_scheduled = true;
-            cx.on_next_frame(window, |this, _window, cx| {
-                this.frame_scheduled = false;
-                let runtime = this.runtime.clone();
-                runtime.update(cx, |rt, cx| rt.on_animation_frame(cx));
-                cx.notify();
-            });
-        }
 
         let lang = runtime.read_with(cx, |rt, _| rt.ui.language);
         let main_open =

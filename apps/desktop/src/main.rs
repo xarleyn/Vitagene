@@ -1009,7 +1009,9 @@ struct DesktopRuntime {
     space_toggle_armed: bool,
     space_dragging: bool,
     last_animation_at: Option<Instant>,
-    frame_scheduled: bool,
+    /// GPUI queues callbacks on individual windows, even across minimization.
+    pending_main_frame: Option<WindowId>,
+    pending_editor_frame: Option<WindowId>,
     poll_requested: bool,
     stats: PerfStats,
     gap_banner: Option<String>,
@@ -1114,6 +1116,8 @@ struct DesktopRuntime {
     /// Main window handle (if open); the runtime outlives it via the global.
     main_window: Option<AnyWindowHandle>,
     main_window_open: bool,
+    main_window_opening: bool,
+    main_window_visible: bool,
     /// In-window close prompt state for the main window.
     pending_close_prompt: Option<ClosePromptKind>,
     close_allow: bool,
@@ -1135,8 +1139,8 @@ struct DesktopRuntime {
     app_quit_subscription: Option<Subscription>,
     /// Pending reattach after a closed main window is reopened.
     pending_reattach_after_main_open: Option<(GenomeEditorViewState, Option<WindowId>)>,
-    /// Window id for which the main root registered its close handler.
-    should_close_registered_main: Option<WindowId>,
+    /// Replaced together with the main window, which may outlive one editor.
+    main_visibility_subscription: Option<Subscription>,
     /// Stable per-runtime focus handles for AccessKit controls (VIT-118).
     a11y_focus: Rc<RefCell<a11y_ui::A11yFocusRegistry>>,
     /// Focus handle to restore when the active overlay closes.

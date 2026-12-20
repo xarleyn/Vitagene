@@ -36,19 +36,7 @@ impl Render for DesktopRuntime {
         if self.pending_fit.is_some() {
             self.poll_requested = true;
         }
-        // Keep a GPU animation frame loop only while the bridge is active or a
-        // one-shot poll (initial frame / command result) was requested. Paused
-        // windows schedule no frames and repaint only on input. When the
-        // detached editor exists it owns the single pump loop and notifies the
-        // shared runtime, which invalidates the main window as an observer.
-        let should_schedule = !self.detached_genome_editor_active() && self.should_schedule_frame();
-        if should_schedule && !self.frame_scheduled {
-            self.frame_scheduled = true;
-            cx.on_next_frame(window, |this, _window, cx| {
-                this.frame_scheduled = false;
-                this.on_animation_frame(cx);
-            });
-        }
+        self.schedule_runtime_frame(window, cx);
 
         let metrics = self.metrics();
         window.set_rem_size(px(metrics.rem_size_px()));
