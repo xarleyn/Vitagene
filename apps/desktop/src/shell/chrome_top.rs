@@ -606,7 +606,6 @@ impl DesktopRuntime {
                             .child(format!("◇ {error}")),
                     );
                 }
-                }
             }
             // Scroll extra diagnostic rows inside the chip. The map below
             // stays visible, even with a long phenotype legend.
