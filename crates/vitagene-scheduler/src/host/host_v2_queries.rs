@@ -15,7 +15,6 @@ use vitagene_analytics::{
 };
 use vitagene_core::{CellId, Fx, GenomeId, Tick};
 use vitagene_genevm::{ActionIntent, FaultKind, NO_GENE};
-use vitagene_lineage::MutationRecord;
 use vitagene_protocol::sim::{
     GenomeRefV1, SimErrorCode, SimErrorV1, SimState, SimStatus, SnapshotRefV1, TraceFilterV1,
     TraceMemoryDeltaV1, TraceRegisterDeltaV1,

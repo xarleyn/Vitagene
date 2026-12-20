@@ -179,6 +179,99 @@ fn unordered_explicit_ids_keep_legacy_validation_with_repeated_parents_and_hgt()
 }
 
 #[test]
+fn legacy_graph_can_be_extended_even_if_its_first_child_has_the_lowest_id() {
+    let mut graph = LineageGraph::new();
+    for (event, genome) in [(10, 1), (20, 2)] {
+        graph
+            .add_event(
+                LineageEventId(event),
+                GenomeId(genome),
+                &[],
+                MutationKind::Root,
+                Tick::ZERO,
+                CellId(genome),
+                LineageId(genome),
+                None,
+            )
+            .unwrap();
+    }
+    graph
+        .add_event(
+            LineageEventId(1),
+            GenomeId(3),
+            &[LineageEdge::new(
+                GenomeId(2),
+                GenomeId(3),
+                EdgeKind::VerticalMutation,
+            )],
+            MutationKind::Point,
+            Tick(1),
+            CellId(3),
+            LineageId(2),
+            None,
+        )
+        .unwrap();
+    let mut imported = LineageGraph::import_records(graph.export_records()).unwrap();
+    assert_eq!(graph, imported);
+    for (tick, child, parent) in [(2, 2, 1), (3, 1, 2), (4, 4, 1)] {
+        imported
+            .add_mutation(
+                GenomeId(child),
+                &[GenomeId(parent)],
+                MutationKind::Point,
+                Tick(tick),
+                CellId(tick + 2),
+                LineageId(1),
+                None,
+            )
+            .unwrap();
+        let restored = LineageGraph::import_records(imported.export_records()).unwrap();
+        assert_eq!(restored, imported);
+        imported = restored;
+    }
+    assert_eq!(imported.depth_of(GenomeId(3)), Some(1));
+    assert_eq!(imported.depth_of(GenomeId(4)), Some(3));
+}
+
+#[test]
+fn unordered_prefix_includes_the_required_parent_depth_and_rejects_impossible_depths() {
+    let mut graph = LineageGraph::new();
+    founder(&mut graph, 1, 1);
+    founder(&mut graph, 2, 2);
+    for (event, child, parent) in [(90, 2, 1), (5, 3, 2)] {
+        graph
+            .add_event(
+                LineageEventId(event),
+                GenomeId(child),
+                &[LineageEdge::new(
+                    GenomeId(parent),
+                    GenomeId(child),
+                    EdgeKind::VerticalMutation,
+                )],
+                MutationKind::Point,
+                Tick(3),
+                CellId(event),
+                LineageId(1),
+                None,
+            )
+            .unwrap();
+    }
+    mutate(&mut graph, 4, &[3], MutationKind::Point, 1);
+    mutate(&mut graph, 1, &[4], MutationKind::Point, 1);
+    let records = graph.export_records();
+    assert_eq!(
+        graph,
+        LineageGraph::import_records(records.clone()).unwrap()
+    );
+    let mut bad = records;
+    bad.iter_mut()
+        .find(|r| r.event_id == LineageEventId(5))
+        .unwrap()
+        .birth_depth = 3;
+    assert!(LineageGraph::import_records(bad).is_err());
+}
+
+#[test]
 fn event_id_overflow_keeps_every_index_and_the_allocator_unchanged() {
     let mut graph = LineageGraph::new();
     founder(&mut graph, 1, 1);

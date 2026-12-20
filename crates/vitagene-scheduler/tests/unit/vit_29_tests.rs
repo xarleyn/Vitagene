@@ -353,6 +353,120 @@ fn host_mutation_parent_matches_each_division_when_children_share_one_genome() {
 }
 
 #[test]
+fn get_lineage_keeps_convergent_divisions_with_their_own_mutation_when_filtered() {
+    let mut config = SimConfig {
+        initial_cells: 2,
+        initial_spacing: vitagene_core::Fx::from_int(8),
+        max_cells: 4,
+        ..SimConfig::default()
+    };
+    config.cell.initial_energy_raw = 2_000 * 256;
+    config.cell.initial_biomass_raw = 16 * 65_536;
+    config.cell.initial_membrane_raw = 8 * 65_536;
+    config.offspring.mutation_enabled = true;
+    config.offspring.mutation_rate_ppm = vitagene_evolution::MUTATION_RATE_SCALE;
+    let mut weights = [0u16; 9];
+    weights[MutationKind::GenomeDuplication.index()] = 1;
+    let genome = assemble(IDLE_ASM)
+        .unwrap()
+        .with_mutator_locus(MutatorLocus::weighted(0, weights, 0));
+    let mut sim = Simulation::new(config, &genome).unwrap();
+    for id in sim.cells.ids().collect::<Vec<_>>() {
+        sim.cells.get_mut(id).unwrap().lifecycle = LifecycleState::ReadyToDivide {
+            started_tick: Tick(0),
+            ready_tick: Tick(0),
+            expires_tick: Tick(100),
+            genome_len_instructions: 1,
+            duration_ticks: 1,
+            reserved_b_raw: 8 * 65_536,
+            reserved_m_raw: 4 * 65_536,
+        };
+        sim.divide_requests.insert(id);
+    }
+    let mut state = HostState::spawn(sim);
+    state.step(2);
+    let events = state.host.drain_events();
+    let mut mutations: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            SimEventPayloadV1::Mutation(mutation) => Some(mutation),
+            _ => None,
+        })
+        .collect();
+    mutations.sort_by_key(|m| m.lineage_event_id);
+    assert_eq!(mutations.len(), 2);
+    assert_eq!(mutations[0].genome, mutations[1].genome);
+    assert_ne!(mutations[0].cell_id, mutations[1].cell_id);
+    assert_ne!(mutations[0].lineage_event_id, mutations[1].lineage_event_id);
+
+    let last_id = mutations[1].lineage_event_id;
+    for (start_lineage_id, expected) in [(Some(last_id), &mutations[1..]), (None, &mutations[..])] {
+        let query = SimV2QueryPayloadV1::GetLineage(Box::new(GetLineageQueryV1 {
+            snapshot: state.snapshot(),
+            start_lineage_id,
+            include_events: true,
+            page: vitagene_protocol::sim::PageRequestV1 {
+                limit: 16,
+                cursor: None,
+            },
+        }));
+        let SimV2QueryResultV1::Lineage(view) = state.v2_result(query) else {
+            panic!("expected Lineage");
+        };
+        if start_lineage_id.is_some() {
+            assert_eq!(view.nodes.len(), 1);
+            assert_eq!(view.nodes[0].lineage_id, last_id);
+            assert_eq!(view.events.len(), 2);
+        }
+        for include_events in [true, false] {
+            let mut nodes = Vec::new();
+            let mut events = Vec::new();
+            let mut cursor = None;
+            for _ in 0..=view.nodes.len().max(view.events.len()) {
+                let page = SimV2QueryPayloadV1::GetLineage(Box::new(GetLineageQueryV1 {
+                    snapshot: state.snapshot(),
+                    start_lineage_id,
+                    include_events,
+                    page: vitagene_protocol::sim::PageRequestV1 { limit: 1, cursor },
+                }));
+                let SimV2QueryResultV1::Lineage(page) = state.v2_result(page) else {
+                    panic!("expected lineage page");
+                };
+                assert!(page.nodes.len() <= 1 && page.events.len() <= usize::from(include_events));
+                nodes.extend(page.nodes);
+                events.extend(page.events);
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert!(cursor.is_none());
+            assert_eq!(nodes, view.nodes);
+            if include_events {
+                assert_eq!(events, view.events);
+            } else {
+                assert!(events.is_empty());
+            }
+        }
+        for mutation in expected {
+            assert!(view.events.iter().any(|event| matches!(
+                &event.payload,
+                LineageEventPayloadV1::Mutation { lineage_id, cell_id, .. }
+                    if *lineage_id == mutation.lineage_event_id && *cell_id == mutation.cell_id
+            )));
+            assert!(view.events.iter().any(|event| matches!(
+                &event.payload,
+                LineageEventPayloadV1::Division {
+                    parent_cell_id, child_cell_id, child_lineage_id, ..
+                } if *child_lineage_id == mutation.lineage_event_id
+                    && *child_cell_id == mutation.cell_id
+                    && Some(*parent_cell_id) == mutation.parent_cell_id
+            )));
+        }
+    }
+}
+
+#[test]
 fn host_mutation_parent_is_absent_for_unrelated_transfer_of_the_same_genome() {
     use vitagene_core::{Fx, Vec2};
     let mut config = SimConfig {

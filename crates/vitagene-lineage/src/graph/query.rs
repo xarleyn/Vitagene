@@ -19,6 +19,11 @@ impl LineageGraph {
         self.events.get(&event_id)
     }
 
+    /// Iterate all occurrences in increasing event ID order, without sorting.
+    pub fn iter_by_event(&self) -> impl ExactSizeIterator<Item = &MutationRecord> {
+        self.events.values()
+    }
+
     /// Returns all occurrences of `genome_id` in ascending event ID order.
     pub fn records_for_genome(&self, genome_id: GenomeId) -> Vec<&MutationRecord> {
         let Some(event_ids) = self.by_genome.get(&genome_id) else {
@@ -267,16 +272,18 @@ impl LineageGraph {
         }
 
         let mut graph = Self::default();
-        let mut chronological = true;
+        let mut last_unordered = None;
         for record in pending.into_values() {
             // The simulator allocates increasing event IDs. A program may
             // reappear later at a greater depth, even in its own descendants.
             // Check each event against the prefix that existed at its birth.
-            chronological = chronological && graph.check_birth_depth(&record).is_ok();
+            if graph.check_birth_depth(&record).is_err() {
+                last_unordered = Some(record.event_id);
+            }
             graph.insert_record_internal(record);
         }
-        if !chronological {
-            graph.validate_unordered_ids()?;
+        if let Some(end) = last_unordered {
+            graph.validate_legacy_prefix(end)?;
         }
         graph.next_event_id = match max_event_raw {
             Some(max) => max.checked_add(1).ok_or(LineageError::EventIdOverflow)?,
@@ -293,6 +300,63 @@ impl LineageGraph {
                 actual: record.birth_depth,
                 expected,
             });
+        }
+        Ok(())
+    }
+
+    // After a valid legacy import the simulator appends increasing IDs.
+    // Checking the entire history as one legacy DAG would let a later
+    // convergence change the required depth of a pre-existing child.
+    fn validate_legacy_prefix(&mut self, mut end: LineageEventId) -> Result<(), LineageError> {
+        let last = *self.events.last_key_value().expect("nonempty history").0;
+        if end == last {
+            return self.validate_unordered_ids();
+        }
+        // Find the smallest closed prefix containing all out-of-order
+        // events. It must contain every parent and at least one vertical
+        // occurrence at the depth needed to explain each nonzero depth.
+        let mut first_at_depth = BTreeMap::new();
+        for record in self.events.values() {
+            first_at_depth
+                .entry((record.genome_id, record.birth_depth))
+                .or_insert(record.event_id);
+        }
+        for record in self.events.values() {
+            if record.event_id > end {
+                break;
+            }
+            for edge in &record.edges {
+                let parent = self
+                    .summaries
+                    .get(&edge.parent_genome_id)
+                    .ok_or(LineageError::UnknownParent(edge.parent_genome_id))?;
+                end = end.max(parent.first);
+            }
+            if let Some(depth) = record.birth_depth.checked_sub(1)
+                && let Some(&witness) = record
+                    .parent_genome_ids
+                    .iter()
+                    .filter_map(|id| first_at_depth.get(&(*id, depth)))
+                    .min()
+            {
+                end = end.max(witness);
+            }
+        }
+        if end == last {
+            return self.validate_unordered_ids();
+        }
+        drop(first_at_depth);
+        // Only the compatibility path rebuilds the indexes. Move records
+        // instead of cloning a potentially large graph.
+        let mut prefix = std::mem::take(self).events;
+        let suffix = prefix.split_off(&LineageEventId(end.0 + 1));
+        for record in prefix.into_values() {
+            self.insert_record_internal(record);
+        }
+        self.validate_unordered_ids()?;
+        for record in suffix.into_values() {
+            self.check_birth_depth(&record)?;
+            self.insert_record_internal(record);
         }
         Ok(())
     }

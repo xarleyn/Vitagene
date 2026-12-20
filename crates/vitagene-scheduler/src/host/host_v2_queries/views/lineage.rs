@@ -5,192 +5,17 @@ impl HostCore {
         &self,
         query: &GetLineageQueryV1,
     ) -> Result<LineageViewV1, SimV2ErrorV1> {
-        let records: Vec<&MutationRecord> = {
-            let mut records = self.sim.lineage().records_sorted();
-            records.sort_by_key(|record| record.event_id.raw());
-            records
+        let graph = self.sim.lineage();
+        let observations = if query.include_events {
+            self.observed_lineage_events.as_slice()
+        } else {
+            &[]
         };
-        let lineage_work = (records.len() as u64)
-            .saturating_add(self.observed_lineage_events.len() as u64)
+        let lineage_work = (graph.len() as u64)
+            .saturating_add(observations.len() as u64)
             .saturating_mul(2)
             .max(1);
         self.charge_query_work_v2(lineage_work)?;
-        let mut primary_by_genome: BTreeMap<GenomeId, u64> = BTreeMap::new();
-        for record in &records {
-            primary_by_genome
-                .entry(record.genome_id)
-                .or_insert(record.event_id.raw());
-        }
-        let mut mutation_counts: BTreeMap<u64, u32> = BTreeMap::new();
-        let mut nodes: Vec<LineageNodeV1> = Vec::with_capacity(records.len());
-        for record in &records {
-            let event_id = record.event_id.raw();
-            let Some(digest) = record
-                .genome_digest
-                .or_else(|| self.sim.genomes().get_digest(record.genome_id))
-            else {
-                continue;
-            };
-            let parent_lineage_id = record
-                .parent_genome_ids
-                .first()
-                .and_then(|parent| primary_by_genome.get(parent).copied());
-            let mutation_count = if record.is_origin() {
-                0
-            } else {
-                parent_lineage_id
-                    .and_then(|parent| mutation_counts.get(&parent).copied())
-                    .unwrap_or(0)
-                    .saturating_add(1)
-            };
-            mutation_counts.insert(event_id, mutation_count);
-            nodes.push(LineageNodeV1 {
-                lineage_id: event_id,
-                parent_lineage_id,
-                birth_tick: record.tick.get(),
-                birth_depth: record.birth_depth,
-                genome_digest: Digest::from_bytes(digest),
-                mutation_count,
-            });
-        }
-        nodes.sort_by_key(|node| node.lineage_id);
-
-        struct PendingEvent {
-            tick: u64,
-            sort_key: (u8, u64, u64, u64),
-            primary_lineage: u64,
-            payload: LineageEventPayloadV1,
-        }
-        let mut pending_events: Vec<PendingEvent> = Vec::new();
-        for record in &records {
-            let event_id = record.event_id.raw();
-            let Some(child_genome) = self.genome_ref(record.genome_id) else {
-                continue;
-            };
-            if record.is_origin() {
-                pending_events.push(PendingEvent {
-                    tick: record.tick.get(),
-                    sort_key: (0, event_id, record.cell_id.raw(), 0),
-                    primary_lineage: event_id,
-                    payload: LineageEventPayloadV1::Birth {
-                        lineage_id: event_id,
-                        cell_id: record.cell_id.raw(),
-                        parent_lineage_id: None,
-                        genome: child_genome,
-                    },
-                });
-                continue;
-            }
-            if let Some(parent_genome_id) = record.parent_genome_ids.first()
-                && let Some(parent_genome) = self.genome_ref(*parent_genome_id)
-            {
-                pending_events.push(PendingEvent {
-                    tick: record.tick.get(),
-                    sort_key: (3, event_id, record.cell_id.raw(), 0),
-                    primary_lineage: event_id,
-                    payload: LineageEventPayloadV1::Mutation {
-                        lineage_id: event_id,
-                        cell_id: record.cell_id.raw(),
-                        from_genome: parent_genome,
-                        to_genome: child_genome.clone(),
-                    },
-                });
-            }
-            for edge in record.hgt_edges() {
-                let Some(donor_event) = primary_by_genome.get(&edge.parent_genome_id).copied()
-                else {
-                    continue;
-                };
-                pending_events.push(PendingEvent {
-                    tick: record.tick.get(),
-                    sort_key: (
-                        4,
-                        event_id,
-                        edge.parent_genome_id.raw(),
-                        record.cell_id.raw(),
-                    ),
-                    primary_lineage: event_id,
-                    payload: LineageEventPayloadV1::HorizontalTransfer {
-                        donor_lineage_id: donor_event,
-                        recipient_lineage_id: event_id,
-                        recipient_cell_id: record.cell_id.raw(),
-                        genome: child_genome.clone(),
-                    },
-                });
-            }
-        }
-        for observed in &self.observed_lineage_events {
-            match *observed {
-                ObservedLineageEvent::Division {
-                    tick,
-                    parent_cell_id,
-                    child_cell_id,
-                    parent_genome_id,
-                    child_genome_id,
-                } => {
-                    let Some(parent_lineage) =
-                        primary_by_genome.get(&GenomeId(parent_genome_id)).copied()
-                    else {
-                        continue;
-                    };
-                    let Some(child_lineage) =
-                        primary_by_genome.get(&GenomeId(child_genome_id)).copied()
-                    else {
-                        continue;
-                    };
-                    let Some(genome) = self.genome_ref(GenomeId(child_genome_id)) else {
-                        continue;
-                    };
-                    pending_events.push(PendingEvent {
-                        tick,
-                        sort_key: (1, parent_cell_id, child_cell_id, 0),
-                        primary_lineage: child_lineage,
-                        payload: LineageEventPayloadV1::Division {
-                            parent_cell_id,
-                            child_cell_id,
-                            parent_lineage_id: parent_lineage,
-                            child_lineage_id: child_lineage,
-                            genome,
-                        },
-                    });
-                }
-                ObservedLineageEvent::Death {
-                    tick,
-                    cell_id,
-                    genome_id,
-                } => {
-                    let Some(lineage_id) = primary_by_genome.get(&GenomeId(genome_id)).copied()
-                    else {
-                        continue;
-                    };
-                    pending_events.push(PendingEvent {
-                        tick,
-                        sort_key: (2, cell_id, tick, 0),
-                        primary_lineage: lineage_id,
-                        payload: LineageEventPayloadV1::Death {
-                            lineage_id,
-                            cell_id,
-                        },
-                    });
-                }
-            }
-        }
-        if let Some(start) = query.start_lineage_id {
-            nodes.retain(|node| node.lineage_id >= start);
-            pending_events.retain(|event| event.primary_lineage >= start);
-        }
-        pending_events.sort_by_key(|event| (event.tick, event.sort_key));
-        let mut events: Vec<LineageEventV1> = pending_events
-            .into_iter()
-            .enumerate()
-            .map(|(index, event)| LineageEventV1 {
-                sequence: index as u64 + 1,
-                tick: event.tick,
-                payload: event.payload,
-            })
-            .collect();
-        events.sort_by_key(|event| (event.tick, event.sequence));
-
         let (cursor_after_node, cursor_after_event) = match &query.page.cursor {
             Some(cursor) => {
                 self.parse_cursor_header(
@@ -225,9 +50,213 @@ impl HostCore {
             }
             None => (None, None),
         };
-        if let Some(after_node) = cursor_after_node {
-            nodes.retain(|node| node.lineage_id > after_node);
+        let limit = (query.page.limit as usize).min(SIM_V2_QUERY_MAX_LINEAGE_NODES);
+        let limit_events = (query.page.limit as usize).min(SIM_V2_QUERY_MAX_LINEAGE_EVENTS);
+        let primary = |id| graph.record(id).map(|record| record.event_id.raw());
+        let mut mutation_counts: BTreeMap<u64, u32> = BTreeMap::new();
+        let mut nodes: Vec<LineageNodeV1> = Vec::with_capacity(graph.len().min(limit + 1));
+        for record in graph.iter_by_event() {
+            let event_id = record.event_id.raw();
+            let Some(digest) = record
+                .genome_digest
+                .or_else(|| self.sim.genomes().get_digest(record.genome_id))
+            else {
+                continue;
+            };
+            let parent_lineage_id = record
+                .parent_genome_ids
+                .first()
+                .and_then(|parent| primary(*parent));
+            let mutation_count = if record.is_origin() {
+                0
+            } else {
+                parent_lineage_id
+                    .and_then(|parent| mutation_counts.get(&parent).copied())
+                    .unwrap_or(0)
+                    .saturating_add(1)
+            };
+            if primary(record.genome_id) == Some(event_id) {
+                mutation_counts.insert(event_id, mutation_count);
+            }
+            if query.start_lineage_id.is_some_and(|start| event_id < start)
+                || cursor_after_node.is_some_and(|after| event_id <= after)
+            {
+                continue;
+            }
+            nodes.push(LineageNodeV1 {
+                lineage_id: event_id,
+                parent_lineage_id,
+                birth_tick: record.tick.get(),
+                birth_depth: record.birth_depth,
+                genome_digest: Digest::from_bytes(digest),
+                mutation_count,
+            });
+            if nodes.len() > limit {
+                break;
+            }
         }
+
+        struct PendingEvent {
+            tick: u64,
+            sort_key: (u8, u64, u64, u64),
+            primary_lineage: u64,
+            payload: LineageEventPayloadV1,
+        }
+        let mut pending_events: Vec<PendingEvent> = Vec::new();
+        // The same program can arise in several independent divisions.
+        // Resolve observations by cell, genome and tick before filtering.
+        let mut occurrences = BTreeMap::new();
+        if query.include_events {
+            for record in graph.iter_by_event() {
+                let event_id = record.event_id.raw();
+                if !observations.is_empty() {
+                    occurrences.insert(
+                        (
+                            record.cell_id.raw(),
+                            record.genome_id.raw(),
+                            record.tick.get(),
+                        ),
+                        event_id,
+                    );
+                }
+                if query.start_lineage_id.is_some_and(|start| event_id < start) {
+                    continue;
+                }
+                let Some(child_genome) = self.genome_ref(record.genome_id) else {
+                    continue;
+                };
+                if record.is_origin() {
+                    pending_events.push(PendingEvent {
+                        tick: record.tick.get(),
+                        sort_key: (0, event_id, record.cell_id.raw(), 0),
+                        primary_lineage: event_id,
+                        payload: LineageEventPayloadV1::Birth {
+                            lineage_id: event_id,
+                            cell_id: record.cell_id.raw(),
+                            parent_lineage_id: None,
+                            genome: child_genome,
+                        },
+                    });
+                    continue;
+                }
+                if let Some(parent_genome_id) = record.parent_genome_ids.first()
+                    && let Some(parent_genome) = self.genome_ref(*parent_genome_id)
+                {
+                    pending_events.push(PendingEvent {
+                        tick: record.tick.get(),
+                        sort_key: (3, event_id, record.cell_id.raw(), 0),
+                        primary_lineage: event_id,
+                        payload: LineageEventPayloadV1::Mutation {
+                            lineage_id: event_id,
+                            cell_id: record.cell_id.raw(),
+                            from_genome: parent_genome,
+                            to_genome: child_genome.clone(),
+                        },
+                    });
+                }
+                for edge in record.hgt_edges() {
+                    let Some(donor_event) = primary(edge.parent_genome_id) else {
+                        continue;
+                    };
+                    pending_events.push(PendingEvent {
+                        tick: record.tick.get(),
+                        sort_key: (
+                            4,
+                            event_id,
+                            edge.parent_genome_id.raw(),
+                            record.cell_id.raw(),
+                        ),
+                        primary_lineage: event_id,
+                        payload: LineageEventPayloadV1::HorizontalTransfer {
+                            donor_lineage_id: donor_event,
+                            recipient_lineage_id: event_id,
+                            recipient_cell_id: record.cell_id.raw(),
+                            genome: child_genome.clone(),
+                        },
+                    });
+                }
+            }
+        }
+        for observed in observations {
+            let occurrence = |cell, genome, tick| {
+                occurrences
+                    .range((cell, genome, 0)..=(cell, genome, tick))
+                    .next_back()
+                    .map(|(_, &event)| event)
+                    .or_else(|| primary(GenomeId(genome)))
+            };
+            match *observed {
+                ObservedLineageEvent::Division {
+                    tick,
+                    parent_cell_id,
+                    child_cell_id,
+                    parent_genome_id,
+                    child_genome_id,
+                } => {
+                    let Some(parent_lineage) = occurrence(parent_cell_id, parent_genome_id, tick)
+                    else {
+                        continue;
+                    };
+                    let child_key = (child_cell_id, child_genome_id, tick);
+                    let Some(child_lineage) = occurrences
+                        .get(&child_key)
+                        .copied()
+                        .or_else(|| (child_genome_id == parent_genome_id).then_some(parent_lineage))
+                        .or_else(|| primary(GenomeId(child_genome_id)))
+                    else {
+                        continue;
+                    };
+                    occurrences.insert(child_key, child_lineage);
+                    let Some(genome) = self.genome_ref(GenomeId(child_genome_id)) else {
+                        continue;
+                    };
+                    pending_events.push(PendingEvent {
+                        tick,
+                        sort_key: (1, parent_cell_id, child_cell_id, 0),
+                        primary_lineage: child_lineage,
+                        payload: LineageEventPayloadV1::Division {
+                            parent_cell_id,
+                            child_cell_id,
+                            parent_lineage_id: parent_lineage,
+                            child_lineage_id: child_lineage,
+                            genome,
+                        },
+                    });
+                }
+                ObservedLineageEvent::Death {
+                    tick,
+                    cell_id,
+                    genome_id,
+                } => {
+                    let Some(lineage_id) = occurrence(cell_id, genome_id, tick) else {
+                        continue;
+                    };
+                    pending_events.push(PendingEvent {
+                        tick,
+                        sort_key: (2, cell_id, tick, 0),
+                        primary_lineage: lineage_id,
+                        payload: LineageEventPayloadV1::Death {
+                            lineage_id,
+                            cell_id,
+                        },
+                    });
+                }
+            }
+        }
+        if let Some(start) = query.start_lineage_id {
+            pending_events.retain(|event| event.primary_lineage >= start);
+        }
+        pending_events.sort_by_key(|event| (event.tick, event.sort_key));
+        let mut events: Vec<LineageEventV1> = pending_events
+            .into_iter()
+            .enumerate()
+            .map(|(index, event)| LineageEventV1 {
+                sequence: index as u64 + 1,
+                tick: event.tick,
+                payload: event.payload,
+            })
+            .collect();
+
         if let Some(after_event) = cursor_after_event {
             events.retain(|event| (event.tick, event.sequence) > after_event);
         }
@@ -238,14 +267,9 @@ impl HostCore {
                 "lineage cursor does not reference a remaining node",
             ));
         }
-        let limit = (query.page.limit as usize).min(SIM_V2_QUERY_MAX_LINEAGE_NODES);
-        let limit_events = (query.page.limit as usize).min(SIM_V2_QUERY_MAX_LINEAGE_EVENTS);
         let has_more_nodes = nodes.len() > limit;
         if has_more_nodes {
             nodes.truncate(limit);
-        }
-        if !query.include_events {
-            events.clear();
         }
         let has_more_events = events.len() > limit_events;
         if has_more_events {
