@@ -3,7 +3,7 @@
 use crate::fx::{FxWorldSize, toroidal_wrap_delta};
 use crate::math::{Vec2, lerp_f32};
 
-fn wrap(p: Vec2, size: FxWorldSize) -> Vec2 {
+pub(crate) fn wrap(p: Vec2, size: FxWorldSize) -> Vec2 {
     let axis = |v: f32, period: f32| {
         if (0.0..period).contains(&v) {
             return v;
@@ -15,7 +15,7 @@ fn wrap(p: Vec2, size: FxWorldSize) -> Vec2 {
     Vec2::new(axis(p.x, size.width), axis(p.y, size.height))
 }
 
-fn shortest(a: Vec2, b: Vec2, size: FxWorldSize) -> Vec2 {
+pub(crate) fn shortest(a: Vec2, b: Vec2, size: FxWorldSize) -> Vec2 {
     let direct = Vec2::new(b.x - a.x, b.y - a.y);
     if direct.x.abs() < size.width * 0.5 && direct.y.abs() < size.height * 0.5 {
         return direct;
@@ -59,7 +59,7 @@ pub(super) fn position(
 
 /// One shortest segment can cross each axis at most once. Split in time
 /// order, translating the remaining path at each edge, including corners.
-pub(super) fn bond_segments(a: Vec2, b: Vec2, size: FxWorldSize, mut emit: impl FnMut(Vec2, Vec2)) {
+pub(crate) fn bond_segments(a: Vec2, b: Vec2, size: FxWorldSize, mut emit: impl FnMut(Vec2, Vec2)) {
     let d = shortest(a, b, size);
     let crossing = |from: f32, to: f32, delta: f32, period: f32| {
         if to < from && delta > 0.0 {

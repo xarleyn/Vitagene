@@ -1,4 +1,5 @@
 use crate::camera::Camera;
+use crate::fx::{FxCellAnchor, FxWorldSize};
 use crate::math::{ScreenRect, Vec2, ViewSize, WorldRect};
 use crate::phenotype_visual::CellPhenotypeInstance;
 use crate::picking::{PickHit, PickingIndex};
@@ -127,6 +128,11 @@ pub struct ViewFrame {
     /// Visible bond segments sorted by `bond_id`, then in traversal order
     /// from A to B. A bond crossing a periodic seam can have multiple segments.
     pub bonds: Vec<BondInstance>,
+    /// Dimensions used for the current projection, if periodic.
+    pub torus: Option<FxWorldSize>,
+    /// Culled endpoints of visible bonds, sorted by cell ID for FX only.
+    /// These are never included in the cell draw list, LOD counts or picking.
+    pub offscreen_bond_cells: Vec<FxCellAnchor>,
     /// Visible field layers, sorted by `(id, layer_index)`.
     pub field_layers: Vec<FieldLayerView>,
     /// CPU picking grid over `cells`.
@@ -187,6 +193,8 @@ impl ViewFrame {
             view_rect: WorldRect::default(),
             cells: Vec::new(),
             bonds: Vec::new(),
+            torus: None,
+            offscreen_bond_cells: Vec::new(),
             field_layers: Vec::new(),
             picking: PickingIndex::empty(0.0, 32.0),
             lod_counts: LodCounts::default(),

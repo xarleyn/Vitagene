@@ -550,11 +550,16 @@ fn vfx_geometry_uses_both_physical_extents_for_contact_and_extraction() {
             assert_eq!(attack.contact_direction, expected);
             if kind == AttackKindV1::Digest {
                 assert!(!attack.packets.is_empty());
-                let local_source =
-                    Vec2::new(target.x - 2.0 * expected.x, target.y - 2.0 * expected.y);
                 for packet in &attack.packets {
                     assert_eq!(packet.from, target);
-                    assert_eq!(packet.to, local_source);
+                    assert_eq!(packet.to, source);
+                    assert_eq!(packet.direction, Vec2::new(-expected.x, -expected.y));
+                    // The packet stays on one of the two short visible pieces.
+                    let near = |p: Vec2| {
+                        (packet.position.x - p.x).abs() <= 1.0
+                            && (packet.position.y - p.y).abs() <= 1.0
+                    };
+                    assert!(near(source) || near(target));
                 }
             }
         }

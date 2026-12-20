@@ -2137,11 +2137,13 @@ fn paint_fx_transfer(
     if !fx_visible(instance_alpha) {
         return;
     }
-    let baseline = FxSegment {
-        alpha: transfer.baseline.alpha * instance_alpha.clamp(0.0, 1.0),
-        ..transfer.baseline
-    };
-    paint_fx_segment(window, ox, oy, &baseline);
+    for piece in std::iter::once(&transfer.baseline).chain(&transfer.continuation) {
+        let baseline = FxSegment {
+            alpha: piece.alpha * instance_alpha.clamp(0.0, 1.0),
+            ..*piece
+        };
+        paint_fx_segment(window, ox, oy, &baseline);
+    }
     for packet in &transfer.packets {
         paint_fx_packet(window, ox, oy, packet);
     }

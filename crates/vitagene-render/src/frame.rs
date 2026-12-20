@@ -9,7 +9,7 @@
 
 mod build;
 mod lod;
-mod topology;
+pub(crate) mod topology;
 mod view;
 
 pub use build::{

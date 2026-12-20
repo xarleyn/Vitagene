@@ -199,6 +199,54 @@ fn transfer_rank_counts_existing_bonds_only_and_cannot_use_a_pending_attach() {
 }
 
 #[test]
+fn bonded_transfer_across_a_corner_preserves_matter_and_charges_once() {
+    let donor = "GENE Give\n    ATTACH 0\n    TRANSFER 1, 0, 2\nEND\n";
+    let peer = "GENE Join\n    ATTACH 0\nEND\n";
+    // Both axes end in partial index buckets. The short diagonal is (1, 1).
+    let a = Vec2::new(Fx::HALF, Fx::HALF);
+    let b = Vec2::new(Fx::from_ratio(25, 2), Fx::from_ratio(33, 2));
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        for (from, to) in [(a, b), (b, a)] {
+            let config = SimConfig {
+                world: WorldConfig::new(13, 17, Fx::ONE)
+                    .with_chunk_size(8)
+                    .with_boundary(boundary),
+                ..SimConfig::default()
+            };
+            let cost = i64::from(config.mechanics.transfer_cost_raw);
+            let mut sim = build(config, &[(donor, from), (peer, to)]);
+            let bonded = boundary == Boundary::Toroidal;
+            vm_step(&mut sim);
+            assert_eq!(sim.bonds().has_bond(OBSERVER, CellId(2)), bonded);
+            assert!(sim.tick_capture().transfers.is_empty());
+            let biomass = |sim: &Simulation, id| sim.cells().get(CellId(id)).unwrap().b_raw;
+            let before = [biomass(&sim, 1), biomass(&sim, 2)];
+            let matter = sim.audit().matter_total_raw;
+            vm_step(&mut sim);
+            let moved = if bonded { Fx::ONE.raw() } else { 0 };
+            assert_eq!(biomass(&sim, 1), before[0] - moved);
+            assert_eq!(biomass(&sim, 2), before[1] + moved);
+            assert_eq!(sim.audit().matter_total_raw, matter);
+            assert_eq!(sim.counters().transfers, u64::from(bonded));
+            assert_eq!(
+                sim.counters().transfer_energy_spent_raw,
+                cost * i64::from(bonded)
+            );
+            let transfers = &sim.tick_capture().transfers;
+            assert_eq!(transfers.len(), usize::from(bonded));
+            if let Some(event) = transfers.first() {
+                assert_eq!((event.source, event.target), (OBSERVER, CellId(2)));
+                assert!(event.bond_id.is_some());
+                assert_eq!(
+                    (event.substance, event.amount_raw),
+                    (2, u64::try_from(moved).unwrap())
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn legacy_keeps_nearest_slots_empty_and_rejects_both_contact_intents() {
     let source = "GENE Test\n    SCAN NEAREST_DIST -> R6\n    DIGEST 0, 1\n    PUNCTURE 0\nEND\n";
     let mut sim = build(

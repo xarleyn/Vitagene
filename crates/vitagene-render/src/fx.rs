@@ -22,7 +22,7 @@ use std::f32::consts::{PI, TAU};
 
 use crate::atlas::Rgb8;
 use crate::camera::Camera;
-use crate::frame::{LodLevel, LodTier, ViewFrame};
+use crate::frame::{LodLevel, LodTier, ViewFrame, topology};
 use crate::math::{ScreenRect, Vec2, ViewSize};
 
 // ---------------------------------------------------------------------------
@@ -1586,6 +1586,11 @@ pub trait FxSceneSource {
     fn cell(&self, cell_id: u64) -> Option<FxCellAnchor>;
     fn bond(&self, bond_id: u64) -> Option<FxBondAnchor>;
 
+    /// Bond effects can need a culled endpoint across a visible world seam.
+    fn bond_endpoint(&self, cell_id: u64) -> Option<FxCellAnchor> {
+        self.cell(cell_id)
+    }
+
     fn viewport(&self) -> Option<ScreenRect> {
         None
     }
@@ -1607,6 +1612,19 @@ pub trait FxSceneSource {
 }
 
 impl FxSceneSource for ViewFrame {
+    fn world_size(&self) -> Option<FxWorldSize> {
+        self.torus
+    }
+
+    fn bond_endpoint(&self, cell_id: u64) -> Option<FxCellAnchor> {
+        FxSceneSource::cell(self, cell_id).or_else(|| {
+            self.offscreen_bond_cells
+                .binary_search_by_key(&cell_id, |anchor| anchor.cell_id)
+                .ok()
+                .map(|index| self.offscreen_bond_cells[index])
+        })
+    }
+
     fn cell(&self, cell_id: u64) -> Option<FxCellAnchor> {
         ViewFrame::cell(self, cell_id).map(|cell| {
             FxCellAnchor::new(
@@ -1991,6 +2009,7 @@ pub struct FxTransferDescriptor {
     pub source: FxAnchor,
     pub target: FxAnchor,
     pub bond_id: Option<u64>,
+    /// First displayed segment, also used to anchor the label.
     pub line_start: Vec2,
     pub line_end: Vec2,
     pub direction: Vec2,
@@ -2000,6 +2019,8 @@ pub struct FxTransferDescriptor {
     pub packets: Vec<FxPacket>,
     pub chevrons: Vec<Vec2>,
     pub baseline: FxSegment,
+    /// Up to two further visible pieces after crossing the world edges.
+    pub continuation: Vec<FxSegment>,
     pub arrival_ring: Option<FxRing>,
     pub color: Rgb8,
 }
@@ -2277,7 +2298,7 @@ impl FxFrameOutput {
 /// Optional per-update scene overrides.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FxUpdateOptions {
-    /// Toroidal world dimensions for shortest contact vectors.
+    /// Toroidal world dimensions for contacts, packets and impulses.
     pub world_size: Option<FxWorldSize>,
     /// Explicit viewport bounds for early culling (overrides scene viewport).
     pub viewport: Option<ScreenRect>,
@@ -3260,24 +3281,28 @@ struct PacketSpec {
     intensity: u8,
 }
 
-fn build_packets(
+fn build_packets<S: FxSceneSource + ?Sized>(
     from: Vec2,
     to: Vec2,
     specs: &[PacketSpec],
     t_frac: f32,
-    reduced_motion: bool,
     extraction: bool,
-    palette: &FxPalette,
-) -> (Vec<FxPacket>, Vec<Vec2>) {
+    ctx: &BuildCtx<'_, S>,
+    path: Option<&WrappedPath>,
+) -> Result<Vec<FxPacket>, BuildSkip> {
     let count = specs.len();
     if count == 0 {
-        return (Vec::new(), Vec::new());
+        return Ok(Vec::new());
     }
-    let direction =
-        normalize_vec2(Vec2::new(to.x - from.x, to.y - from.y)).unwrap_or(Vec2::new(1.0, 0.0));
+    let invalid = || BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry);
+    let direction = if let Some(path) = path {
+        path.direction(ctx.scene).ok_or_else(invalid)?
+    } else {
+        normalize_vec2(Vec2::new(to.x - from.x, to.y - from.y)).unwrap_or(Vec2::new(1.0, 0.0))
+    };
     let mut packets = Vec::with_capacity(count);
     for (index, spec) in specs.iter().enumerate() {
-        let (progress, eased, alpha) = if reduced_motion {
+        let (progress, eased, alpha) = if ctx.reduced_motion {
             let frac = if count == 1 {
                 0.5
             } else {
@@ -3289,7 +3314,10 @@ fn build_packets(
             let eased = FxEasing::EaseOut.apply(progress);
             (progress, eased, 1.0)
         };
-        let position = lerp_vec2(from, to, eased);
+        let position = match path {
+            Some(path) => path.position(ctx.scene, eased).ok_or_else(invalid)?,
+            None => lerp_vec2(from, to, eased),
+        };
         let intensity = spec.intensity.clamp(1, FX_TRANSFER_MAX_INTENSITY);
         packets.push(FxPacket {
             substance: spec.substance,
@@ -3305,11 +3333,10 @@ fn build_packets(
             amount_raw: spec.amount_raw,
             size_px: 5.0 + f32::from(intensity) * 1.3,
             alpha,
-            color: palette.transfer_color(spec.substance),
+            color: ctx.config.palette.transfer_color(spec.substance),
         });
     }
-    let chevrons = packets.iter().map(|packet| packet.position).collect();
-    (packets, chevrons)
+    Ok(packets)
 }
 
 fn shard_directions(hash: u64, count: usize) -> Vec<Vec2> {
@@ -3395,10 +3422,8 @@ fn contact_geometry<S: FxSceneSource + ?Sized>(
         target.screen.x - source.screen.x,
         target.screen.y - source.screen.y,
     );
-    if let Some(world_size) = ctx.world_size {
-        let world_delta = toroidal_wrap_delta(source.world, target.world, world_size).ok_or(
-            BuildSkip::Unavailable(FxUnavailableReason::NonFiniteGeometry),
-        )?;
+    if let Some(world_size) = ctx.world_size.filter(|size| size.is_valid()) {
+        let world_delta = topology::shortest(source.world, target.world, world_size);
         let origin = ctx
             .scene
             .world_to_screen(source.world)
@@ -3654,32 +3679,26 @@ fn build_attack<S: FxSceneSource + ?Sized>(
             specs.truncate(1);
         }
         let delay = u64::from(style.digest_packet_delay_ms);
-        if reduced {
-            packets = build_packets(
-                target.screen,
-                source_screen,
-                &specs,
-                1.0,
-                true,
-                true,
-                palette,
-            )
-            .0;
-        } else if elapsed >= delay {
+        if reduced || elapsed >= delay {
             let t_frac = progress_fraction(
                 elapsed.saturating_sub(delay),
                 u64::from(style.digest_packet_ms).max(1),
             );
+            // Extraction runs back along the original attack, not a bond.
+            let path = WrappedPath::crossing(ctx.world_size, &target, &source, true);
             packets = build_packets(
                 target.screen,
-                source_screen,
+                if path.is_some() {
+                    source.screen
+                } else {
+                    source_screen
+                },
                 &specs,
                 t_frac,
-                false,
                 true,
-                palette,
-            )
-            .0;
+                ctx,
+                path.as_ref(),
+            )?;
         }
     }
 
@@ -4436,6 +4455,58 @@ fn transfer_label(substance: FxSubstance) -> &'static str {
     }
 }
 
+/// The displayed bond determines the tie at half a period. Reverse traffic
+/// must retrace that same bond, not take the other equally short route.
+struct WrappedPath {
+    size: FxWorldSize,
+    a: Vec2,
+    b: Vec2,
+    delta: Vec2,
+    reverse: bool,
+}
+
+impl WrappedPath {
+    fn crossing(
+        size: Option<FxWorldSize>,
+        source: &FxAnchor,
+        target: &FxAnchor,
+        reverse: bool,
+    ) -> Option<Self> {
+        let size = size.filter(|size| size.is_valid())?;
+        let (a, b) = if reverse {
+            (target.world, source.world)
+        } else {
+            (source.world, target.world)
+        };
+        let delta = topology::shortest(a, b, size);
+        (delta != Vec2::new(b.x - a.x, b.y - a.y)).then_some(Self {
+            size,
+            a,
+            b,
+            delta,
+            reverse,
+        })
+    }
+
+    fn position(&self, scene: &(impl FxSceneSource + ?Sized), progress: f32) -> Option<Vec2> {
+        let t = if self.reverse {
+            1.0 - progress
+        } else {
+            progress
+        };
+        let p = Vec2::new(self.a.x + t * self.delta.x, self.a.y + t * self.delta.y);
+        scene.world_to_screen(topology::wrap(p, self.size))
+    }
+
+    fn direction(&self, scene: &(impl FxSceneSource + ?Sized)) -> Option<Vec2> {
+        let from = scene.world_to_screen(self.a)?;
+        let to =
+            scene.world_to_screen(Vec2::new(self.a.x + self.delta.x, self.a.y + self.delta.y))?;
+        let sign = if self.reverse { -1.0 } else { 1.0 };
+        normalize_vec2(Vec2::new((to.x - from.x) * sign, (to.y - from.y) * sign))
+    }
+}
+
 fn build_transfer<S: FxSceneSource + ?Sized>(
     active: &ActiveEffect,
     transfer: &FxTransferEvent,
@@ -4449,18 +4520,19 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
             FxUnavailableReason::ZeroTransferAmount,
         ));
     }
-    let source_raw = ctx
-        .scene
-        .cell(transfer.source_cell)
-        .ok_or(BuildSkip::Unavailable(
-            FxUnavailableReason::MissingSourceCell,
-        ))?;
-    let target_raw = ctx
-        .scene
-        .cell(transfer.target_cell)
-        .ok_or(BuildSkip::Unavailable(
-            FxUnavailableReason::MissingTargetCell,
-        ))?;
+    let endpoint = |id| {
+        if transfer.bond_id.is_some() {
+            ctx.scene.bond_endpoint(id)
+        } else {
+            ctx.scene.cell(id)
+        }
+    };
+    let source_raw = endpoint(transfer.source_cell).ok_or(BuildSkip::Unavailable(
+        FxUnavailableReason::MissingSourceCell,
+    ))?;
+    let target_raw = endpoint(transfer.target_cell).ok_or(BuildSkip::Unavailable(
+        FxUnavailableReason::MissingTargetCell,
+    ))?;
     let source = anchor_from_cell(source_raw)?;
     let target = anchor_from_cell(target_raw)?;
     let bond = match transfer.bond_id {
@@ -4483,31 +4555,65 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
     if tier == FxLodTier::Far {
         return Err(BuildSkip::SuppressedLod);
     }
-    let (line_start, line_end) = match bond {
-        Some(bond)
-            if bond.a_cell == transfer.source_cell && bond.b_cell == transfer.target_cell =>
-        {
-            (bond.a, bond.b)
-        }
-        Some(bond)
-            if bond.b_cell == transfer.source_cell && bond.a_cell == transfer.target_cell =>
-        {
-            (bond.b, bond.a)
-        }
-        _ => (source.screen, target.screen),
+    let reverse = bond.is_some_and(|bond| bond.b_cell == source.cell_id);
+    let path = WrappedPath::crossing(ctx.world_size, &source, &target, reverse);
+    let color = ctx.config.palette.transfer_color(substance);
+    let line = |a, b| FxSegment {
+        a,
+        b,
+        width_px: 1.0,
+        alpha: 0.25,
+        color,
     };
-    let direction = normalize_vec2(Vec2::new(
-        line_end.x - line_start.x,
-        line_end.y - line_start.y,
-    ))
-    .ok_or(BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry))?;
-    let (bounds_center, bounds_half) =
-        segment_bounds(line_start, line_end, source.radius_px.max(target.radius_px));
-    if !intersects_viewport(ctx.viewport, bounds_center, bounds_half) {
-        return Err(BuildSkip::Offscreen);
-    }
+    let mut continuation = Vec::new();
+    let invalid = || BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry);
+    let padding = source.radius_px.max(target.radius_px);
+    let visible = |a, b| {
+        let (center, half) = segment_bounds(a, b, padding);
+        intersects_viewport(ctx.viewport, center, half)
+    };
+    let (baseline, direction) = if let Some(path) = &path {
+        // A ViewFrame may hold several pieces with the same bond ID. Use the
+        // frame's own splitter rather than animating a single lookup result.
+        let mut valid = true;
+        topology::bond_segments(path.a, path.b, path.size, |a, b| {
+            if let (Some(a), Some(b)) = (ctx.scene.world_to_screen(a), ctx.scene.world_to_screen(b))
+            {
+                if visible(a, b) {
+                    continuation.push(if reverse { line(b, a) } else { line(a, b) });
+                }
+            } else {
+                valid = false;
+            }
+        });
+        if !valid {
+            return Err(invalid());
+        }
+        if reverse {
+            continuation.reverse();
+        }
+        if continuation.is_empty() {
+            return Err(BuildSkip::Offscreen);
+        }
+        (
+            continuation.remove(0),
+            path.direction(ctx.scene).ok_or_else(invalid)?,
+        )
+    } else {
+        let segment = match bond {
+            Some(bond) if reverse => line(bond.b, bond.a),
+            Some(bond) => line(bond.a, bond.b),
+            None => line(source.screen, target.screen),
+        };
+        if !visible(segment.a, segment.b) {
+            return Err(BuildSkip::Offscreen);
+        }
+        let delta = Vec2::new(segment.b.x - segment.a.x, segment.b.y - segment.a.y);
+        (segment, normalize_vec2(delta).ok_or_else(invalid)?)
+    };
+    let line_start = baseline.a;
+    let line_end = baseline.b;
     let style = &ctx.config.style;
-    let palette = &ctx.config.palette;
     let reduced = ctx.reduced_motion;
     let event_id = active.event_id;
     let elapsed = ctx.now_ms.saturating_sub(active.started_ms);
@@ -4545,14 +4651,16 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
         });
     }
     let mut packets = Vec::new();
-    if reduced {
-        packets = build_packets(line_start, line_end, &specs, 1.0, true, false, palette).0;
-    } else if elapsed < packet_ms {
+    if reduced || elapsed < packet_ms {
         let t_frac = progress_fraction(elapsed, packet_ms);
-        packets = build_packets(line_start, line_end, &specs, t_frac, false, false, palette).0;
+        let (start, end) = if path.is_some() {
+            (source.screen, target.screen)
+        } else {
+            (line_start, line_end)
+        };
+        packets = build_packets(start, end, &specs, t_frac, false, ctx, path.as_ref())?;
     }
     let chevrons = packets.iter().map(|packet| packet.position).collect();
-    let color = palette.transfer_color(substance);
     let arrival_ring = if reduced {
         Some(FxRing {
             center: target.screen,
@@ -4578,13 +4686,6 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
         })
     } else {
         None
-    };
-    let baseline = FxSegment {
-        a: line_start,
-        b: line_end,
-        width_px: 1.0,
-        alpha: 0.25,
-        color,
     };
     let severity = severity_from_raw(amount_u64_to_i64(transfer.amount_raw));
     let label = transfer_label(substance);
@@ -4639,6 +4740,7 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
         packets,
         chevrons,
         baseline,
+        continuation,
         arrival_ring,
         color,
     };
@@ -4650,6 +4752,37 @@ fn build_transfer<S: FxSceneSource + ?Sized>(
     ))
 }
 
+struct ImpulseGeometry {
+    position: Vec2,
+    direction: Vec2,
+    crosses_seam: bool,
+}
+
+fn impulse_geometry<S: FxSceneSource + ?Sized>(
+    ctx: &BuildCtx<'_, S>,
+    source: &FxAnchor,
+    target: &FxAnchor,
+    bond: Option<FxBondAnchor>,
+    progress: f32,
+) -> Option<ImpulseGeometry> {
+    let reverse = bond.is_some_and(|bond| bond.b_cell == source.cell_id);
+    if let Some(path) = WrappedPath::crossing(ctx.world_size, source, target, reverse) {
+        return Some(ImpulseGeometry {
+            position: path.position(ctx.scene, progress)?,
+            direction: path.direction(ctx.scene)?,
+            crosses_seam: true,
+        });
+    }
+    Some(ImpulseGeometry {
+        position: lerp_vec2(source.screen, target.screen, progress),
+        direction: normalize_vec2(Vec2::new(
+            target.screen.x - source.screen.x,
+            target.screen.y - source.screen.y,
+        ))?,
+        crosses_seam: false,
+    })
+}
+
 fn build_impulse<S: FxSceneSource + ?Sized>(
     active: &ActiveEffect,
     impulse: &FxTransmissionImpulseEvent,
@@ -4657,7 +4790,7 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
 ) -> Result<FxInstance, BuildSkip> {
     let target_raw = ctx
         .scene
-        .cell(impulse.target_cell)
+        .bond_endpoint(impulse.target_cell)
         .ok_or(BuildSkip::Unavailable(
             FxUnavailableReason::MissingTargetCell,
         ))?;
@@ -4674,7 +4807,7 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
         || impulse.due_tick <= active.event_id.tick;
     let source_anchor = ctx
         .scene
-        .cell(impulse.source_cell)
+        .bond_endpoint(impulse.source_cell)
         .and_then(|raw| anchor_from_cell(raw).ok());
     let tier = resolve_tier(
         ctx,
@@ -4702,12 +4835,11 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
         } else {
             1.0
         };
-        let direction = source_anchor.and_then(|source| {
-            normalize_vec2(Vec2::new(
-                target.screen.x - source.screen.x,
-                target.screen.y - source.screen.y,
-            ))
-        });
+        let direction = source_anchor
+            .and_then(|source| {
+                impulse_geometry(ctx, &source, &target, ctx.scene.bond(impulse.bond_id), 1.0)
+            })
+            .map(|geometry| geometry.direction);
         let descriptor = FxImpulseDescriptor {
             source: source_anchor,
             target,
@@ -4767,31 +4899,18 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
     let bond = ctx
         .scene
         .bond(impulse.bond_id)
+        .filter(|bond| {
+            (bond.a_cell == impulse.source_cell && bond.b_cell == impulse.target_cell)
+                || (bond.b_cell == impulse.source_cell && bond.a_cell == impulse.target_cell)
+        })
         .ok_or(BuildSkip::Unavailable(FxUnavailableReason::MissingBond))?;
-    let source_raw = ctx
-        .scene
-        .cell(impulse.source_cell)
-        .ok_or(BuildSkip::Unavailable(
-            FxUnavailableReason::MissingSourceCell,
-        ))?;
-    let source = anchor_from_cell(source_raw)?;
+    let source = source_anchor.ok_or(BuildSkip::Unavailable(
+        FxUnavailableReason::MissingSourceCell,
+    ))?;
     let tier = resolve_tier(ctx, source.tier.max(target.tier).max(bond.tier));
     if tier == FxLodTier::Far {
         return Err(BuildSkip::SuppressedLod);
     }
-    let (bounds_center, bounds_half) = segment_bounds(
-        source.screen,
-        target.screen,
-        source.radius_px.max(target.radius_px),
-    );
-    if !intersects_viewport(ctx.viewport, bounds_center, bounds_half) {
-        return Err(BuildSkip::Offscreen);
-    }
-    let direction = normalize_vec2(Vec2::new(
-        target.screen.x - source.screen.x,
-        target.screen.y - source.screen.y,
-    ))
-    .ok_or(BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry))?;
     let tick_progress = if impulse.due_tick > active.event_id.tick {
         ((ctx.tick.saturating_sub(active.event_id.tick)) as f64
             / (impulse.due_tick - active.event_id.tick) as f64)
@@ -4800,11 +4919,21 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
         1.0
     };
     let progress = if reduced { 0.0 } else { tick_progress };
-    let position = if reduced {
-        source.screen
+    let geometry = impulse_geometry(ctx, &source, &target, Some(bond), progress)
+        .ok_or(BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry))?;
+    let radius_px = 4.0;
+    let (bounds_center, bounds_half) = if geometry.crosses_seam {
+        point_bounds(geometry.position, radius_px)
     } else {
-        lerp_vec2(source.screen, target.screen, progress)
+        segment_bounds(
+            source.screen,
+            target.screen,
+            source.radius_px.max(target.radius_px),
+        )
     };
+    if !intersects_viewport(ctx.viewport, bounds_center, bounds_half) {
+        return Err(BuildSkip::Offscreen);
+    }
     let descriptor = FxImpulseDescriptor {
         source: Some(source),
         target,
@@ -4816,9 +4945,9 @@ fn build_impulse<S: FxSceneSource + ?Sized>(
         glyph: polarity.glyph(),
         filled: polarity.filled(),
         progress,
-        position,
-        direction: Some(direction),
-        radius_px: 4.0,
+        position: geometry.position,
+        direction: Some(geometry.direction),
+        radius_px,
         arrival_only: false,
         frozen: ctx.paused,
         color,
@@ -5013,9 +5142,23 @@ fn build_plasticity<S: FxSceneSource + ?Sized>(
     if tier == FxLodTier::Far {
         return Err(BuildSkip::SuppressedLod);
     }
-    let midpoint = bond.midpoint();
-    let direction = normalize_vec2(Vec2::new(bond.b.x - bond.a.x, bond.b.y - bond.a.y))
-        .ok_or(BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry))?;
+    // The marker belongs at the midpoint of the entire bond, even when
+    // looking it up by ID returned one of several clipped pieces.
+    let path = ctx.world_size.and_then(|size| {
+        let a = anchor_from_cell(ctx.scene.bond_endpoint(bond.a_cell)?).ok()?;
+        let b = anchor_from_cell(ctx.scene.bond_endpoint(bond.b_cell)?).ok()?;
+        WrappedPath::crossing(Some(size), &a, &b, false)
+    });
+    let invalid = || BuildSkip::Unavailable(FxUnavailableReason::InvalidGeometry);
+    let (midpoint, direction) = if let Some(path) = path {
+        (
+            path.position(ctx.scene, 0.5).ok_or_else(invalid)?,
+            path.direction(ctx.scene).ok_or_else(invalid)?,
+        )
+    } else {
+        let delta = Vec2::new(bond.b.x - bond.a.x, bond.b.y - bond.a.y);
+        (bond.midpoint(), normalize_vec2(delta).ok_or_else(invalid)?)
+    };
     let (bounds_center, bounds_half) = point_bounds(midpoint, 24.0);
     if !intersects_viewport(ctx.viewport, bounds_center, bounds_half) {
         return Err(BuildSkip::Offscreen);

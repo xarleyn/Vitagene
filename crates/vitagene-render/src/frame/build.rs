@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::camera::Camera;
-use crate::fx::FxWorldSize;
+use crate::fx::{FxCellAnchor, FxLodTier, FxWorldSize};
 use crate::math::{ScreenRect, Vec2, ViewSize, fixed_to_f32, lerp_f32};
 use crate::phenotype_visual::CellPhenotypeInstance;
 use crate::picking::PickingIndex;
@@ -156,6 +156,9 @@ impl<'a> PreviousCells<'a> {
 struct BondEndpoint {
     world: Vec2,
     tier: LodTier,
+    level: LodLevel,
+    radius_px: f32,
+    culled: bool,
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -278,7 +281,13 @@ fn build_internal(
             && !endpoints.is_empty()
             && let Some(slot) = endpoints.get_mut(&cell.id)
         {
-            *slot = Some(BondEndpoint { world, tier });
+            *slot = Some(BondEndpoint {
+                world,
+                tier,
+                level: lod_level,
+                radius_px: raw_radius,
+                culled,
+            });
         }
         if culled {
             continue;
@@ -336,7 +345,8 @@ fn build_internal(
             .as_ref()
             .map(|phenotype| phenotype.palette_version)
     });
-    let bonds = build_bonds(current.bonds(), &endpoints, camera, viewport, config, torus);
+    let (bonds, offscreen_bond_cells) =
+        build_bonds(current.bonds(), &endpoints, camera, viewport, config, torus);
     let field_layers = build_field_layers(current.field_layers(), camera, viewport, viewport_rect);
     let picking = PickingIndex::build(&cells, viewport, config.pick_grid_px, config.pick_slop_px);
 
@@ -346,6 +356,8 @@ fn build_internal(
         view_rect: camera.visible_world_rect(viewport),
         cells,
         bonds,
+        torus,
+        offscreen_bond_cells,
         field_layers,
         picking,
         lod_counts,
@@ -364,8 +376,9 @@ fn build_bonds(
     viewport: ViewSize,
     config: &LodConfig,
     torus: Option<FxWorldSize>,
-) -> Vec<BondInstance> {
+) -> (Vec<BondInstance>, Vec<FxCellAnchor>) {
     let mut bonds = Vec::new();
+    let mut hidden = Vec::new();
     for bond in raw_bonds {
         if bond.a == bond.b {
             continue;
@@ -393,6 +406,7 @@ fn build_bonds(
         } else {
             config.bond_width_mid_px
         };
+        let before = bonds.len();
         let mut emit = |a, b| {
             let a = camera.world_to_screen(a, viewport);
             let b = camera.world_to_screen(b, viewport);
@@ -418,6 +432,21 @@ fn build_bonds(
         };
         if let Some(size) = torus {
             topology::bond_segments(a.world, b.world, size, emit);
+            if bonds.len() > before && (a.culled || b.culled) {
+                // At close zoom a wrapped bond is visible at only one edge.
+                // The packet still traverses the full length of that bond.
+                for (id, endpoint) in [(bond.a, a), (bond.b, b)] {
+                    if endpoint.culled {
+                        hidden.push(FxCellAnchor::new(
+                            id,
+                            endpoint.world,
+                            camera.world_to_screen(endpoint.world, viewport),
+                            endpoint.radius_px,
+                            FxLodTier::from_lod_level(endpoint.level),
+                        ));
+                    }
+                }
+            }
         } else {
             emit(a.world, b.world);
         }
@@ -428,7 +457,9 @@ fn build_bonds(
     {
         bonds.sort_by_key(|bond| bond.bond_id);
     }
-    bonds
+    hidden.sort_unstable_by_key(|anchor| anchor.cell_id);
+    hidden.dedup_by_key(|anchor| anchor.cell_id);
+    (bonds, hidden)
 }
 
 fn build_field_layers(
