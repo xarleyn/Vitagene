@@ -141,10 +141,12 @@ pub enum ObservedBehavior {
     Newborn,
     Reinforcing,
     ReleasingToxin,
+    TakingUpToxin,
+    Detoxifying,
 }
 
 impl ObservedBehavior {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Quiescent,
         Self::Motile,
         Self::Dividing,
@@ -159,6 +161,8 @@ impl ObservedBehavior {
         Self::Newborn,
         Self::Reinforcing,
         Self::ReleasingToxin,
+        Self::TakingUpToxin,
+        Self::Detoxifying,
     ];
 
     pub const fn palette_slot(self) -> u8 {
@@ -168,6 +172,8 @@ impl ObservedBehavior {
             Self::Recycling => 6,
             Self::Reinforcing => 5,
             Self::ReleasingToxin => 7,
+            Self::TakingUpToxin => 6,
+            Self::Detoxifying => 0,
             Self::Bonded | Self::Transporting => 0,
             Self::Newborn => 2,
             Self::Quiescent => 4,
@@ -191,6 +197,8 @@ impl ObservedBehavior {
             Self::Newborn => "newborn",
             Self::Reinforcing => "membrane reinforcement",
             Self::ReleasingToxin => "toxin release",
+            Self::TakingUpToxin => "toxin uptake",
+            Self::Detoxifying => "toxin breakdown",
         }
     }
 
@@ -210,6 +218,8 @@ impl ObservedBehavior {
             Self::Newborn => "✧",
             Self::Reinforcing => "⬡",
             Self::ReleasingToxin => "⁂",
+            Self::TakingUpToxin => "↓",
+            Self::Detoxifying => "◇",
         }
     }
 
@@ -225,6 +235,8 @@ impl ObservedBehavior {
             Self::Feeding | Self::Striking | Self::Newborn => VisualPattern::Ring,
             Self::Reinforcing => VisualPattern::DoubleOutline,
             Self::ReleasingToxin => VisualPattern::DashedRing,
+            Self::TakingUpToxin => VisualPattern::Hatch,
+            Self::Detoxifying => VisualPattern::DoubleOutline,
         }
     }
 }

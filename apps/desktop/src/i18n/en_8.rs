@@ -68,6 +68,11 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("scenario.open_lagoon.title", "Open Lagoon"),
     ("scenario.breathing_lagoon.title", "Breathing Lagoon"),
     ("scenario.guarded_lagoon.title", "Ink Lagoon"),
+    ("scenario.filter_bay.title", "Azure Bay"),
+    (
+        "scenario.filter_bay.desc",
+        "Two shoals start in toxic water. Wardens reinforce their membranes, while Cleaners spend oxygen to break down toxins. Show the Toxins layer and click Detox in Activity mode.",
+    ),
     (
         "scenario.guarded_lagoon.desc",
         "Sails and Skimmers dodge sideways. Some Sails release a toxin that can hurt kin too. Choose Release or Defense in Activity to find them.",
@@ -82,6 +87,8 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("lab.library.sail_guard", "Paired Sail"),
     ("lab.library.skimmer_guard", "Agile Skimmer"),
     ("lab.library.ink_sail", "Ink Sail"),
+    ("lab.library.mantle", "Warden"),
+    ("lab.library.filter", "Cleaner"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",

@@ -75,6 +75,16 @@ pub(super) const EN_1: &[(&str, &str)] = &[
     ("life.recycling", "Recycling"),
     ("life.reinforcing", "Defense"),
     ("life.toxin_release", "Release"),
+    ("life.toxin_uptake", "Uptake"),
+    (
+        "life.toxin_uptake.hint",
+        "Find a cell that took toxin from the water. Any remaining toxin returns to the water on death.",
+    ),
+    ("life.detox", "Detox"),
+    (
+        "life.detox.hint",
+        "Find a cell that turned toxin into nutrients. The number counts cells over the last half second.",
+    ),
     ("life.colony", "Largest group"),
     ("life.single", "Single"),
     ("life.groups", "Groups"),

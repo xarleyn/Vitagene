@@ -184,6 +184,10 @@ impl FrameCellV1 {
     pub const REINFORCED: u16 = 1 << 8;
     /// The cell actively released X into the field. Passive leakage is excluded.
     pub const TOXIN_RELEASE: u16 = 1 << 9;
+    /// A positive amount of X moved from the local field into this cell.
+    pub const TOXIN_UPTAKE: u16 = 1 << 10;
+    /// The cell completed the X to N reaction, regardless of the source of X.
+    pub const DETOXIFICATION: u16 = 1 << 11;
     /// Current properties, independent of the recent activity window.
     pub const LINKED: u16 = 1 << 6;
     pub const DAMAGED: u16 = 1 << 7;

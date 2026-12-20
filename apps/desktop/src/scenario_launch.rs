@@ -37,6 +37,8 @@ impl StartupOptions {
                 options.preset = Some(ScenarioId::BreathingLagoon);
             } else if arg == "--guarded-lagoon" {
                 options.preset = Some(ScenarioId::GuardedLagoon);
+            } else if arg == "--filter-bay" {
+                options.preset = Some(ScenarioId::FilterBay);
             }
             options.start_paused |= arg == "--start-paused";
         }

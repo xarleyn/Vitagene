@@ -170,6 +170,7 @@ impl DesktopRuntime {
                         let title = match scenario {
                             ScenarioId::OpenLagoon => tr(lang, "scenario.open_lagoon.title"),
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
+                            ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::BreathingLagoon => {
                                 tr(lang, "scenario.breathing_lagoon.title")
                             }
@@ -196,6 +197,7 @@ impl DesktopRuntime {
                             ScenarioId::DesktopLiving => "wizard-scenario-desktop-living",
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
+                            ScenarioId::FilterBay => "wizard-scenario-filter-bay",
                             ScenarioId::BreathingLagoon => "wizard-scenario-breathing-lagoon",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {

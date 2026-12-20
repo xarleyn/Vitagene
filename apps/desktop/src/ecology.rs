@@ -14,6 +14,10 @@ pub fn behavior(flags: u16) -> Option<Behavior> {
         Behavior::Striking
     } else if flags & Cell::TOXIN_RELEASE != 0 {
         Behavior::ReleasingToxin
+    } else if flags & Cell::DETOXIFICATION != 0 {
+        Behavior::Detoxifying
+    } else if flags & Cell::TOXIN_UPTAKE != 0 {
+        Behavior::TakingUpToxin
     } else if flags & Cell::REINFORCED != 0 {
         Behavior::Reinforcing
     } else if flags & Cell::NEWBORN != 0 {
@@ -39,6 +43,8 @@ pub struct EcologyOverlay {
     feeding: usize,
     reinforcing: usize,
     releasing: usize,
+    taking_up: usize,
+    detoxifying: usize,
     recycling: usize,
     single: usize,
     groups: usize,
@@ -61,6 +67,8 @@ impl EcologyOverlay {
             result.feeding += usize::from(f & Cell::CONTACT_FEED != 0);
             result.reinforcing += usize::from(f & Cell::REINFORCED != 0);
             result.releasing += usize::from(f & Cell::TOXIN_RELEASE != 0);
+            result.taking_up += usize::from(f & Cell::TOXIN_UPTAKE != 0);
+            result.detoxifying += usize::from(f & Cell::DETOXIFICATION != 0);
             result.recycling += usize::from(f & Cell::RECYCLE != 0);
             result.single += usize::from(f & Cell::LINKED == 0);
             if f & (Cell::STRIKE | Cell::NEWBORN | Cell::DAMAGED) != 0 {
@@ -140,6 +148,20 @@ impl DesktopRuntime {
                 Cell::TOXIN_RELEASE,
             ),
             (
+                "jump-uptake",
+                "life.toxin_uptake",
+                overlay.taking_up,
+                Behavior::TakingUpToxin,
+                Cell::TOXIN_UPTAKE,
+            ),
+            (
+                "jump-detox",
+                "life.detox",
+                overlay.detoxifying,
+                Behavior::Detoxifying,
+                Cell::DETOXIFICATION,
+            ),
+            (
                 "jump-recycle",
                 "life.recycling",
                 overlay.recycling,
@@ -156,10 +178,21 @@ impl DesktopRuntime {
         ] {
             let color = GLOW_PALETTE[usize::from(action.palette_slot())].to_rgb_hex();
             let label = format!("{} {} {count}", action.glyph(), tr(lang, key));
+            let hint = match flag {
+                Cell::TOXIN_UPTAKE => tr(lang, "life.toxin_uptake.hint"),
+                Cell::DETOXIFICATION => tr(lang, "life.detox.hint"),
+                _ => label.clone(),
+            };
             actions = actions.child(
-                Self::compact_button(id, label, count > 0, color, cx, move |this, _, cx| {
-                    this.focus_activity(flag, cx)
-                })
+                Self::compact_button_with_hint(
+                    id,
+                    label,
+                    hint,
+                    count > 0,
+                    color,
+                    cx,
+                    move |this, _, cx| this.focus_activity(flag, cx),
+                )
                 .debug_selector(move || id.into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             );

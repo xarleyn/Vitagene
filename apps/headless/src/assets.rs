@@ -156,6 +156,14 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/defense/ink_sail.asm",
         source: include_str!("../../../genomes/defense/ink_sail.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/mantle.asm",
+        source: include_str!("../../../genomes/defense/mantle.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/defense/filter.asm",
+        source: include_str!("../../../genomes/defense/filter.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -175,6 +183,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/guarded_lagoon.json",
         source: include_str!("../../../scenarios/guarded_lagoon.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/filter_bay.json",
+        source: include_str!("../../../scenarios/filter_bay.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",

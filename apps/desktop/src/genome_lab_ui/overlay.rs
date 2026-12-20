@@ -146,6 +146,8 @@ impl DesktopRuntime {
                 "sail_guard" => Some("lab.library.sail_guard"),
                 "skimmer_guard" => Some("lab.library.skimmer_guard"),
                 "ink_sail" => Some("lab.library.ink_sail"),
+                "mantle" => Some("lab.library.mantle"),
+                "filter" => Some("lab.library.filter"),
                 _ => None,
             };
             let text = key

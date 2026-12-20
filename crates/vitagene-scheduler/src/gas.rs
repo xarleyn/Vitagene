@@ -40,6 +40,8 @@ pub struct GasBite {
 pub struct GasActivity {
     /// Actual uptake of local detritus into cells, excluding mineralization.
     pub detritus_absorbed_raw: i64,
+    /// X taken from the field this tick, independent of successful detoxification.
+    pub toxin_absorbed_raw: i64,
     pub flows: Vec<GasFlow>,
     pub bites: Vec<GasBite>,
 }
@@ -47,6 +49,7 @@ pub struct GasActivity {
 impl GasActivity {
     pub(crate) fn clear(&mut self) {
         self.detritus_absorbed_raw = 0;
+        self.toxin_absorbed_raw = 0;
         self.flows.clear();
         self.bites.clear();
     }

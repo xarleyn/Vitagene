@@ -59,7 +59,7 @@ fn print_gas(
     let print = |name: &str, r: &vitagene_scheduler::GasRegion| {
         let id = |cell: Option<CellId>| cell.map_or_else(|| "-".into(), |id| id.raw().to_string());
         println!(
-            "gas: scope={name} from={} to={} oxygen_raw={} carbon_dioxide_raw={} oxygen_inflow_raw={} carbon_dioxide_inflow_raw={} produced_raw={} consumed_raw={} detritus_raw={} returned_nutrients_raw={} grazed_raw={} shortages={} last_failure={:?} producer={} eater={} scavenger={}",
+            "gas: scope={name} from={} to={} oxygen_raw={} carbon_dioxide_raw={} oxygen_inflow_raw={} carbon_dioxide_inflow_raw={} produced_raw={} consumed_raw={} detritus_raw={} returned_nutrients_raw={} grazed_raw={} shortages={} last_failure={:?} producer={} eater={} scavenger={} toxins_raw={} detoxified_raw={}",
             report.start_tick,
             report.end_tick,
             r.oxygen_raw,
@@ -75,7 +75,9 @@ fn print_gas(
             r.last_failure,
             id(r.producer),
             id(r.eater),
-            id(r.scavenger)
+            id(r.scavenger),
+            r.toxins_raw,
+            r.detoxified_raw
         );
     };
     print("world", &report.total);

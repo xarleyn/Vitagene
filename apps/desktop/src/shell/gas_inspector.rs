@@ -251,6 +251,32 @@ impl DesktopRuntime {
         ] {
             body = body.child(Self::metric_row(tr(lang, key), quantity(raw, false)));
         }
+        body = body
+            .child(Self::metric_row(
+                tr(lang, "gas.toxins"),
+                quantity(area.toxins_raw, false),
+            ))
+            .child(Self::metric_row(
+                tr(lang, "gas.detox"),
+                quantity(area.detoxified_raw, false),
+            ));
+        if report.total.toxins_raw > 0 || report.total.detoxified_raw > 0 {
+            body = body.child(
+                Self::compact_button(
+                    "gas-toxin-layer",
+                    tr(lang, "gas.toxin_layer"),
+                    self.field_layers.selected == [field_layers::TOXIN_LAYER_ID],
+                    CYAN,
+                    cx,
+                    |this, _, cx| {
+                        this.clear_field_layers(cx);
+                        this.toggle_field_layer(field_layers::TOXIN_LAYER_ID, cx);
+                    },
+                )
+                .debug_selector(|| "gas-toxin-layer".into())
+                .min_h(hit),
+            );
+        }
         body = body.child(Self::metric_row(
             tr(lang, "gas.shortages"),
             area.shortages.to_string(),

@@ -3,7 +3,9 @@
 use crate::{GasBite, GasFailure, GasFlow, Simulation};
 use std::sync::Arc;
 use vitagene_core::CellId;
-use vitagene_metabolism::{REACTION_DECOMPOSITION, REACTION_DIGESTION, REACTION_PHOTOSYNTHESIS};
+use vitagene_metabolism::{
+    REACTION_DECOMPOSITION, REACTION_DETOXIFICATION, REACTION_DIGESTION, REACTION_PHOTOSYNTHESIS,
+};
 use vitagene_world::FieldChannel;
 
 /// Spatial aggregation of the inspector, independent of simulation chunks.
@@ -18,6 +20,10 @@ pub struct GasRegion {
     pub produced_raw: i64,
     pub consumed_raw: i64,
     pub detritus_raw: i64,
+    /// X in the water at the end of the interval, excluding intracellular stores.
+    pub toxins_raw: i64,
+    /// X converted to intracellular N during the interval, at the reaction site.
+    pub detoxified_raw: i64,
     pub returned_nutrients_raw: i64,
     pub grazed_raw: i64,
     pub shortages: u64,
@@ -39,6 +45,9 @@ impl GasRegion {
             self.producer = flow.cell_id;
         } else {
             self.consumed_raw += flow.amount_raw;
+            if flow.reaction_id == REACTION_DETOXIFICATION {
+                self.detoxified_raw += flow.amount_raw;
+            }
             if matches!(
                 flow.reaction_id,
                 REACTION_DIGESTION | REACTION_DECOMPOSITION
@@ -63,6 +72,7 @@ impl GasRegion {
         self.oxygen_raw = end.oxygen;
         self.carbon_dioxide_raw = end.carbon;
         self.detritus_raw = end.detritus;
+        self.toxins_raw = end.toxins;
         let net = self.produced_raw - self.consumed_raw;
         self.oxygen_inflow_raw = end.oxygen - start.oxygen - net;
         self.carbon_dioxide_inflow_raw = end.carbon - start.carbon + net;
@@ -100,12 +110,14 @@ struct Stocks {
     oxygen: i64,
     carbon: i64,
     detritus: i64,
+    toxins: i64,
 }
 
 fn stocks(sim: &Simulation, report: &GasReport) -> (Stocks, Vec<Stocks>) {
     let fields = sim.world().fields();
     let oxygen = fields.current(FieldChannel::Oxygen);
     let carbon = fields.current(FieldChannel::CarbonDioxide);
+    let toxins = fields.current(FieldChannel::Toxins);
     let mut regions = vec![Stocks::default(); report.regions.len()];
     let width = report.width as usize;
     for (offset, (&o, &c)) in oxygen.iter().zip(carbon).enumerate() {
@@ -113,12 +125,14 @@ fn stocks(sim: &Simulation, report: &GasReport) -> (Stocks, Vec<Stocks>) {
         region.oxygen += i64::from(o.raw());
         region.carbon += i64::from(c.raw());
         region.detritus += sim.organic_detritus()[offset];
+        region.toxins += i64::from(toxins[offset].raw());
     }
     let mut total = Stocks::default();
     for r in &regions {
         total.oxygen += r.oxygen;
         total.carbon += r.carbon;
         total.detritus += r.detritus;
+        total.toxins += r.toxins;
     }
     (total, regions)
 }

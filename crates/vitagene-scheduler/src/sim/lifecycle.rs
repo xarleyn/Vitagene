@@ -532,6 +532,15 @@ impl Simulation {
                         {
                             self.gas_activity.detritus_absorbed_raw += summary.absorbed_raw;
                         }
+                        if summary.absorbed_raw > 0
+                            && key == MetabolicKey::Absorb(vitagene_metabolism::CHANNEL_TOXIN)
+                        {
+                            self.activity.entry(cell_id).or_default().toxin_uptake =
+                                self.tick.get();
+                            if gas_cycle {
+                                self.gas_activity.toxin_absorbed_raw += summary.absorbed_raw;
+                            }
+                        }
                         if let Some((id, exchange)) = exchange {
                             exchange.commit(env.world, fx, fy);
                             self.gas_activity
@@ -562,6 +571,10 @@ impl Simulation {
                             }
                             Some(vitagene_metabolism::REACTION_DIGESTION) => {
                                 self.activity.entry(cell_id).or_default().recycling =
+                                    self.tick.get();
+                            }
+                            Some(REACTION_DETOXIFICATION) => {
+                                self.activity.entry(cell_id).or_default().detoxification =
                                     self.tick.get();
                             }
                             _ => {}

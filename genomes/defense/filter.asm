@@ -1,0 +1,45 @@
+; Filter. Sweep through the local plume with an open membrane.
+; A partial uptake waits inside until a full quantum can become nutrient.
+NONCODING PHN1 WARM 0.1875 COOL 1 DARK 0.25 SAT 1 WALL 0 WAVINESS 0.125 SHAPE Lobed PARAM 53248
+NONCODING 4B494E310100014F024F034F044F054F064F074F084F
+
+GENE Wake PRIORITY 40
+    LOAD R0, #1
+    LOAD R1, 0.125
+    LOAD R3, 0.5
+    SCAN NEAREST_DIR -> R2
+    ADD R2, R2, R3
+    SILENCE Rinse
+    SILENCE Wake
+END
+; TOXINS senses water only. After the first trace, keep trying the store
+; even in clear water so a later oxygen supply can settle the backlog.
+GENE Prime PRIORITY 38 WHEN TOXINS > 0
+    EXPRESS Rinse
+    SILENCE Prime
+END
+GENE Filter PRIORITY 35 WHEN TOXINS > 0 AND ENERGY >= 96
+    ABSORB 5, R0
+END
+GENE Rinse PRIORITY 34 WHEN ENERGY >= 96
+    CONVERT R0, 5, 0
+END
+GENE Mend PRIORITY 32 WHEN DAMAGE >= 0.03125
+    REPAIR R0
+END
+GENE Day PRIORITY 30 WHEN LIGHT >= 0.1
+    MOVE R2, R1
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+GENE Vent PRIORITY 22 WHEN BIOMASS >= 16 AND ENERGY >= 1250
+    CONVERT R0, 1, 0
+END
+GENE Reserve PRIORITY 20 WHEN LIGHT < 0.1
+    CONVERT R0, 1, 0
+END
+GENE Spread PRIORITY 10 WHEN BIOMASS >= 16 AND ENERGY >= 1350
+    REPLICATE
+    DIVIDE
+END

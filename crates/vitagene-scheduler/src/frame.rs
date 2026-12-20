@@ -24,6 +24,8 @@ pub(crate) struct Activity {
     pub recycling: u64,
     pub reinforced: u64,
     pub toxin_release: u64,
+    pub toxin_uptake: u64,
+    pub detoxification: u64,
 }
 
 impl Simulation {
@@ -41,6 +43,8 @@ impl Simulation {
                 (a.recycling, FrameCellV1::RECYCLE),
                 (a.reinforced, FrameCellV1::REINFORCED),
                 (a.toxin_release, FrameCellV1::TOXIN_RELEASE),
+                (a.toxin_uptake, FrameCellV1::TOXIN_UPTAKE),
+                (a.detoxification, FrameCellV1::DETOXIFICATION),
             ] {
                 if recent(at) {
                     flags |= bit;

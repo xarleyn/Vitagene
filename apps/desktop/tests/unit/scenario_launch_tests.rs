@@ -33,7 +33,13 @@ fn guarded_lagoon_templates_are_named_by_the_whole_genome() {
     let isa = u32::from(vitagene_genome::ISA_VERSION);
     let library = crate::genome_lab::library_genomes();
     assert!(library.starts_with(vitagene_scheduler::host::REFERENCE_GENOMES));
-    for name in ["sail_guard", "skimmer_guard", "ink_sail"] {
+    for name in [
+        "sail_guard",
+        "skimmer_guard",
+        "ink_sail",
+        "mantle",
+        "filter",
+    ] {
         let index = library.iter().position(|(id, _)| *id == name).unwrap();
         let bytes = vitagene_genome::assemble(library[index].1)
             .unwrap()
@@ -117,17 +123,117 @@ fn guarded_lagoon_starts_from_the_wizard_recipe_and_restores_mid_escape() {
     assert_eq!(sim.state_hash(), resumed.state_hash());
 }
 
+#[test]
+fn filter_bay_tracks_successful_reactions_and_restarts_from_the_same_tick() {
+    use crate::scenario_launch::StartupOptions;
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    use vitagene_render::ObservedBehavior as Behavior;
+    use vitagene_scheduler::{GasMonitor, HOST_BRANCH_ID, HOST_WORLD_ID};
+    let options = StartupOptions::from_args(["--filter-bay", "--start-paused"]);
+    assert!(options.start_paused);
+    let launch = PreparedScenarioLaunch::from_startup_options(options).unwrap();
+    assert_eq!(launch.scenario_id, ScenarioId::FilterBay);
+    let catalog = ScenarioCatalog::load_from_env();
+    let entry = catalog.entry(ScenarioId::FilterBay).unwrap();
+    let wizard = PreparedScenarioLaunch::from_catalog_entry(
+        catalog.resolver(),
+        entry,
+        entry.draft.as_ref().unwrap(),
+        GameMode::Ecosystem,
+    )
+    .unwrap();
+    let mut sim = launch.build_simulation().unwrap();
+    assert_eq!(wizard.config, launch.config);
+    assert_eq!(
+        wizard.build_simulation().unwrap().genesis_digest(),
+        sim.genesis_digest()
+    );
+    let mut monitor = GasMonitor::new(&sim).unwrap();
+    let start = monitor.report(&sim);
+    assert!(start.total.toxins_raw > 0);
+    assert_eq!(start.total.detoxified_raw, 0);
+    let mut taken = 0;
+    for _ in 0..6 {
+        sim.step().unwrap();
+        monitor.observe(&sim);
+        taken += sim.gas_activity().toxin_absorbed_raw;
+    }
+    let report = monitor.report(&sim);
+    assert!(report.total.detoxified_raw > 0);
+    assert!(taken >= report.total.detoxified_raw);
+    assert_eq!(start.total.toxins_raw - report.total.toxins_raw, taken);
+    let read = |s: &Simulation| {
+        s.snapshot_frame(1, HOST_WORLD_ID, HOST_BRANCH_ID, 1)
+            .unwrap()
+            .cells
+    };
+    let mask = Cell::TOXIN_UPTAKE | Cell::DETOXIFICATION;
+    let cells = read(&sim);
+    assert!(cells.iter().any(|c| c.visual_flags & Cell::REINFORCED != 0));
+    let cleaned = cells
+        .iter()
+        .filter(|c| c.visual_flags & Cell::DETOXIFICATION != 0)
+        .count();
+    assert_eq!(report.total.detoxified_raw, (cleaned as i64) << 16);
+    assert!(cells.iter().any(|c| c.visual_flags & mask == mask));
+    let action =
+        |bits| crate::ecology::behavior(Cell::ACTIVITY_AVAILABLE | Cell::LIGHT_CAPTURE | bits);
+    assert_eq!(action(mask), Some(Behavior::Detoxifying));
+    assert_eq!(action(Cell::TOXIN_UPTAKE), Some(Behavior::TakingUpToxin));
+    assert_eq!(
+        action(mask | Cell::TOXIN_RELEASE),
+        Some(Behavior::ReleasingToxin)
+    );
+    assert_eq!(crate::ecology::behavior(mask), None);
+    let snapshot = sim.to_snapshot_v2(HOST_WORLD_ID).unwrap();
+    let mut restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
+    assert!(read(&restored).iter().all(|c| c.visual_flags & mask == 0));
+    assert_eq!(restored.state_hash(), sim.state_hash());
+    restored.set_workers(2).unwrap();
+    for _ in 0..60 {
+        sim.step().unwrap();
+        restored.step().unwrap();
+        assert_eq!(sim.gas_activity(), restored.gas_activity());
+    }
+    assert!(sim.audit().balanced && restored.audit().balanced);
+    assert_eq!(read(&sim), read(&restored));
+    assert_eq!(sim.state_hash(), restored.state_hash());
+}
+
 // GPUI only records element bounds with debug assertions.
 #[cfg(debug_assertions)]
 #[test]
 fn guarded_lagoon_activity_finds_emitters_and_reinforced_cells_while_paused() {
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    check_activity_buttons(
+        "--guarded-lagoon",
+        &[
+            ("jump-release", Cell::TOXIN_RELEASE),
+            ("jump-defense", Cell::REINFORCED),
+        ],
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn filter_bay_finds_cleaners_and_opens_the_toxin_map_while_paused() {
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    check_activity_buttons(
+        "--filter-bay",
+        &[
+            ("jump-uptake", Cell::TOXIN_UPTAKE),
+            ("jump-detox", Cell::DETOXIFICATION),
+            ("jump-defense", Cell::REINFORCED),
+        ],
+    );
+}
+
+#[cfg(debug_assertions)]
+fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
     use crate::scenario_launch::StartupOptions;
     use crate::sim_bridge::SchedulerBackend;
-    use vitagene_protocol::sim::FrameCellV1 as Cell;
-    let plan = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
-        "--guarded-lagoon",
-    ]))
-    .unwrap();
+    let plan =
+        PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([preset])).unwrap();
     let mut sim = plan.build_simulation().unwrap();
     sim.run_ticks(8).unwrap();
     let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
@@ -154,12 +260,23 @@ fn guarded_lagoon_activity_finds_emitters_and_reinforced_cells_while_paused() {
                     })
                 })
             },
-            "guarded lagoon frame",
+            "lagoon activity frame",
         );
-        for (selector, flag) in [
-            ("jump-release", Cell::TOXIN_RELEASE),
-            ("jump-defense", Cell::REINFORCED),
-        ] {
+        if plan.scenario_id == ScenarioId::FilterBay {
+            cx.update(|window, app| window.draw(app).clear(app));
+            cx.run_until_parked();
+            let bounds = cx.debug_bounds("gas-toxin-layer").expect("toxin map");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let runtime = view.read(app);
+                assert_eq!(
+                    runtime.field_layers.selected,
+                    [crate::field_layers::TOXIN_LAYER_ID]
+                );
+            });
+        }
+        for &(selector, flag) in controls {
             let mut previous = None;
             for _ in 0..2 {
                 cx.update(|window, app| window.draw(app).clear(app));

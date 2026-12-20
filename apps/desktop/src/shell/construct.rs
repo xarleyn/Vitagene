@@ -35,6 +35,11 @@ impl DesktopRuntime {
         if !loaded {
             view.set_color_mode(CellColorMode::ObservedBehavior, cx);
         }
+        if !loaded && startup.preset == Some(crate::game_modes::ScenarioId::FilterBay) {
+            // A fresh preset can choose its own layer without recording a user action.
+            view.field_layers.clear();
+            view.field_layers.toggle(field_layers::TOXIN_LAYER_ID);
+        }
         view.sync_ui_session_file();
         view
     }

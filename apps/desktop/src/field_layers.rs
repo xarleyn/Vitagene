@@ -19,12 +19,14 @@ use vitagene_protocol::sim_v2_queries::{
 };
 use vitagene_render::{FieldRange, FieldScale, RenderFieldLayer, WorldRect, normalize_absolute};
 
+pub const TOXIN_LAYER_ID: u16 = 3;
+
 /// Stable `FieldChannel::index()` ids and i18n label keys, in protocol order.
 pub const FIELD_LAYER_CHANNELS: [(u16, &str); 7] = [
     (0, "field_layers.light"),
     (1, "field_layers.nutrients"),
     (2, "field_layers.temperature"),
-    (3, "field_layers.toxins"),
+    (TOXIN_LAYER_ID, "field_layers.toxins"),
     (4, "field_layers.oxygen"),
     (5, "field_layers.carbon_dioxide"),
     (6, "field_layers.signal"),

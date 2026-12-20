@@ -98,6 +98,78 @@ fn recent_defense_requires_payment_and_expires_in_both_frame_paths() {
 }
 
 #[test]
+fn toxin_uptake_and_detox_are_independent_in_both_frame_paths() {
+    use vitagene_core::Fx;
+    use vitagene_protocol::sim::{FrameCellV1 as Cell, SimState};
+    use vitagene_world::FieldChannel;
+    const Q: i32 = Fx::ONE_RAW;
+    const COLLECT_THEN_CONVERT: &str = "GENE Collect PRIORITY 40 WHEN AGE < 7
+        LOAD R0, #1
+        ABSORB 5, R0
+    END
+    GENE ConvertStock PRIORITY 30 WHEN AGE >= 7
+        CONVERT R0, 5, 0
+    END";
+    let read = |s: &Simulation| {
+        let h = header(1, s.tick().get(), SimState::Paused);
+        let full = s
+            .snapshot_frame(1, h.world_id, h.branch_id, h.revision)
+            .unwrap();
+        let view = s
+            .capture_viewport_frame(h, ViewportCaptureLimits::default())
+            .unwrap();
+        assert_eq!(view.frame, full);
+        assert_eq!(SimFrameV1::decode(&full.encode().unwrap()).unwrap(), full);
+        full.cells[0].visual_flags & (Cell::TOXIN_UPTAKE | Cell::DETOXIFICATION)
+    };
+    for (x, oxygen, converted) in [(0, Q, 0), (Q / 2, Q, 0), (Q, 0, 0), (Q, Q, Q)] {
+        let mut cfg = SimConfig {
+            initial_cells: 1,
+            toxins_uniform_raw: x,
+            ..SimConfig::default()
+        };
+        cfg.set_ruleset_profile(crate::Ruleset::EcologyV4);
+        cfg.abiotic.oxygen_uniform_raw = oxygen;
+        let mut sim = Simulation::from_asm(cfg, COLLECT_THEN_CONVERT).unwrap();
+        let mut monitor = crate::GasMonitor::new(&sim).unwrap();
+        let before = sim.world().field_total_raw(FieldChannel::Toxins);
+        let closed = sim.gas_inventory().unwrap().closed_sums();
+        let window = u64::from(sim.config().cadence.base_hz).div_ceil(2);
+        for tick in 1..=12 + window {
+            sim.step().unwrap();
+            monitor.observe(&sim);
+            let uptake = tick == 6;
+            assert_eq!(
+                sim.gas_activity().toxin_absorbed_raw,
+                if uptake { i64::from(x) } else { 0 }
+            );
+            let mut expected = 0;
+            if x > 0 && (6..6 + window).contains(&tick) {
+                expected |= Cell::TOXIN_UPTAKE;
+            }
+            if converted > 0 && (12..12 + window).contains(&tick) {
+                expected |= Cell::DETOXIFICATION;
+            }
+            assert_eq!(read(&sim), expected, "tick {tick}, X {x}, oxygen {oxygen}");
+            if [6, 12, 12 + window].contains(&tick) {
+                let report = monitor.report(&sim);
+                assert_eq!(report.total.toxins_raw, before - i64::from(x));
+                let amount = if tick >= 12 { i64::from(converted) } else { 0 };
+                assert_eq!(report.total.detoxified_raw, amount);
+                assert_eq!(report.total.consumed_raw, amount);
+                assert_eq!(report.total.returned_nutrients_raw, 0);
+                assert_eq!(
+                    report.regions.iter().map(|r| r.detoxified_raw).sum::<i64>(),
+                    amount
+                );
+            }
+        }
+        assert!(sim.audit().balanced);
+        assert_eq!(sim.gas_inventory().unwrap().closed_sums(), closed);
+    }
+}
+
+#[test]
 fn bounded_capture_matches_v1_full_frame_and_keeps_state_hash() {
     let sim = small_sim();
     let tick = sim.tick().get();

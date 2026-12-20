@@ -37,6 +37,9 @@
 
 ## Исследования (`docs/research/`)
 
+[Лазурная Бухта](adr/0036-filter-bay.md) ·
+[Как Страж и Чистильщик переживают ядовитое пятно](research/filter-bay-results.md)
+
 [Чернильная Лагуна](adr/0035-guarded-lagoon.md) ·
 [Как уходят от укуса и кого задевает облако](research/guarded-lagoon-results.md)
 

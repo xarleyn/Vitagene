@@ -199,6 +199,16 @@ cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoo
 показывают производство и расход O₂, `*_inflow_raw` дают чистый приток
 от соседей. `grazed_raw` показывает фактически съеденные F, B и M.
 `returned_nutrients_raw` даёт возврат N в воду при переработке детрита.
+`toxins_raw` показывает остаток X в воде на конец интервала.
+`detoxified_raw` даёт количество X, превращённое в N внутри клеток
+за интервал, включая X, который клетка могла произвести сама.
+В [Лазурной Бухте](../../scenarios/filter_bay.json) можно сравнить
+пятно с центром в ячейке 11,11 и весь мир.
+
+```sh
+cargo run --release -p vitagene-headless -- --scenario scenarios/filter_bay.json --ticks 300 --summary-every 60 --gas-region 11,11
+```
+
 `shortages` считает отказы из-за нехватки O₂. Последние участники
 обозначены номерами клеток. После смешивания детрита в воде установить
 конкретного донора уже нельзя.
