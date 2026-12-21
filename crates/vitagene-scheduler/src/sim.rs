@@ -217,7 +217,8 @@ struct SurfaceSenseContext<'a> {
     profiles: &'a KinProfileTable,
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
-    tissue: &'a BTreeMap<CellId, TissueTrace>,
+    obstructions: &'a BTreeMap<CellId, u8>,
+    tissue: tissue::TissueContext<'a>,
 }
 fn run_vm_chunk_tasks(
     tasks: Vec<VmChunkTask<'_>>,
@@ -266,7 +267,8 @@ fn run_vm_chunk_tasks(
                 surface.kin_relatedness_threshold_q16,
                 reads_kin(reads).then(|| batch_relatedness(surface.profiles, cell.id)),
                 transmission_receive,
-                surface.tissue.get(&cell.id),
+                Some(surface.obstructions),
+                Some(surface.tissue),
                 reads,
             );
             let state_slot = &mut states[lane];
@@ -395,6 +397,7 @@ pub(crate) fn sense_inputs_for(
         None::<fn(CellId) -> Option<i32>>,
         None,
         None,
+        None,
         SensorReads::ALL,
     )
 }
@@ -460,7 +463,8 @@ pub(crate) fn sense_inputs_for_context(
     kin_relatedness_threshold_q16: i32,
     relatedness: Option<impl Fn(CellId) -> Option<i32>>,
     transmission_receive: Option<(u8, i32)>,
-    tissue: Option<&TissueTrace>,
+    obstructions: Option<&BTreeMap<CellId, u8>>,
+    tissue_context: Option<tissue::TissueContext<'_>>,
     reads: SensorReads,
 ) -> SenseInputs {
     let pos = cell.position;
@@ -638,7 +642,9 @@ pub(crate) fn sense_inputs_for_context(
     inputs.set_scan(ScanChannel::Food, local_n.raw());
     inputs.set_scan(ScanChannel::Danger, local_tox.raw());
     inputs.set_scan(ScanChannel::Signal, local_signal.raw());
-    if tissue.is_some_and(|t| t.gap_until > tick.get()) {
+    let tissue = tissue_context.and_then(|ctx| ctx.traces.get(&cell.id));
+    let gap = tissue.filter(|t| t.gap_until > tick.get());
+    if gap.is_some() {
         inputs.set_scan(ScanChannel::Empty, Fx::ONE.raw());
     }
     if !reads.signals() {
@@ -673,12 +679,49 @@ pub(crate) fn sense_inputs_for_context(
     if let Some((slot, potential_raw)) = transmission_receive {
         inputs.set_received_signal(usize::from(slot), potential_raw);
     }
+    if ruleset.senses_obstacles() {
+        let mask = obstructions
+            .and_then(|m| m.get(&cell.id))
+            .copied()
+            .unwrap_or_default();
+        inputs.set_received_signal(
+            usize::from(crate::config::IMPACT_RECEPTOR),
+            Fx::from_int(i32::from(mask)).raw(),
+        );
+    }
     if ruleset.uses_living_membrane() {
         let hit = tissue.is_some_and(|t| t.impact_until > tick.get());
         inputs.set_received_signal(
             usize::from(crate::config::IMPACT_RECEPTOR),
             if hit { Fx::ONE.raw() } else { 0 },
         );
+    }
+    if ruleset.uses_wound_closure() {
+        if ruleset.uses_circulation() {
+            let beat = tissue_context
+                .is_some_and(|ctx| ctx.cadence.is_due(tick, ctx.cadence.metabolism_hz));
+            inputs.set_received_signal(
+                usize::from(crate::config::METABOLIC_BEAT_RECEPTOR),
+                if beat { Fx::ONE.raw() } else { 0 },
+            );
+        }
+        use crate::config::{
+            FREE_MEMBRANE_RECEPTOR, GAP_DIRECTION_RECEPTOR, GAP_DISTANCE_RECEPTOR, SUPPLY_RECEPTOR,
+        };
+        let (distance, direction) = gap.map_or((0, 0), |trace| {
+            (
+                world.min_image_delta(pos, trace.site).length().raw(),
+                scan_heading_toward(world, pos, trace.site),
+            )
+        });
+        let demand = tissue_context.map_or(0, |ctx| ctx.demand(cell.id, tick));
+        inputs.set_received_signal(
+            usize::from(FREE_MEMBRANE_RECEPTOR),
+            cell.free_membrane_raw(),
+        );
+        inputs.set_received_signal(usize::from(SUPPLY_RECEPTOR), demand);
+        inputs.set_received_signal(usize::from(GAP_DISTANCE_RECEPTOR), distance);
+        inputs.set_received_signal(usize::from(GAP_DIRECTION_RECEPTOR), direction);
     }
     inputs
 }
@@ -744,6 +787,8 @@ pub struct Simulation {
     pub(crate) pending_metabolic: BTreeMap<CellId, Vec<ActionEnvelope>>,
     pub(crate) divide_requests: BTreeSet<CellId>,
     pub(crate) headings: BTreeMap<CellId, i32>,
+    /// Pending directional contacts, read once per VM phase (ADR-0052).
+    pub(crate) obstructions: BTreeMap<CellId, u8>,
     pub(crate) pending_attach: BTreeMap<CellId, AttachRequest>,
     pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
     pub(crate) reinforcements: BTreeMap<CellId, Reinforcement>,
@@ -807,11 +852,13 @@ mod career;
 use career::credit;
 mod actions;
 mod audit;
+mod circulation;
 mod construction;
 mod currents;
 pub use currents::straits_current_at;
 mod straits;
 pub use straits::straits_reef;
+pub(crate) use straits::valid_obstruction;
 mod envelope;
 mod evolution;
 #[cfg(test)]

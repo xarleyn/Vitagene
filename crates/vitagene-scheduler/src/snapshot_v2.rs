@@ -489,6 +489,17 @@ fn scheduler_combat_to_v2(sim: &Simulation) -> Option<SchedulerCombatV2> {
                 gap_until: t.gap_until,
                 x_raw: t.site.x.raw(),
                 y_raw: t.site.y.raw(),
+                pending: t
+                    .pending
+                    .iter()
+                    .map(
+                        |&(pos, until)| vitagene_protocol::snapshot_v2::WoundSiteV2 {
+                            until,
+                            x_raw: pos.x.raw(),
+                            y_raw: pos.y.raw(),
+                        },
+                    )
+                    .collect(),
             })
             .collect(),
         reinforcements: sim

@@ -133,7 +133,7 @@ trailing bytes отклоняются.
 | `200B` | `StateChanged` | `state:SimState`, `revision:u64` |
 | `200C` | `CellAttack` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `attack_kind:u8` (`Puncture=1`/`Digest=2`), `damage_applied_raw:i32≥0`, `damage_mitigated_raw:i32≥0`, `energy_received_raw:i32≥0`, `biomass_raw:i32≥0`, `membrane_raw:i32≥0`, `ruptured:bool`; для `Puncture` три transfer-поля обязаны быть `0` |
 | `200D` | `CellDamage` | schema `3`: `target_cell:u64≠0`, `damage_kind:u8` (`Contact=1`/`Toxin=2`/`Photo=3`/`Thermal=4`/`Other=5`), `requested_raw:i32>0`, `envelope_mitigated_raw:i32≥0`, `pigment_mitigated_raw:i32≥0`, `reinforcement_mitigated_raw:i32≥0`, `applied_raw:i32≥0`; сумма `mitigated + applied ≤ requested` (остаток допустим при летальном клэмпе мембраны) |
-| `200E` | `CellTransfer` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `bond_id?:u64` (`Some(0)` запрещён; `None` только деградированное восстановление), `substance:u8` (`0..=5` = `N/F/B/M/D/X`), `amount_raw:u64>0` |
+| `200E` | `CellTransfer` | `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `bond_id?:u64` (`Some(0)` запрещён, `None` только при потере привязки), `substance:u8`, `amount_raw:u64>0`. Версия 3 для каналов 0–5 (N/F/B/M/D/X в q/65536), версия 4 только для канала 6 (энергия в u/256) |
 | `200F` | `TransmissionImpulse` | schema `3`: `source_cell:u64≠0`, `target_cell:u64≠0` (`source≠target`), `bond_id:u64≠0`, `due_tick:u64`, `amplitude_raw:i64` (знак сохраняется) |
 | `2010` | `TransmissionFire` | schema `3`: `cell_id:u64≠0`, `bond_id:u64≠0`, `potential_before_raw:i32`, `threshold_raw:i32>0` (`before ≥ threshold`), `potential_after_raw:i32` (`0 ≤ after ≤ before − threshold`) |
 | `2011` | `TransmissionPlasticity` | schema `3`: `cell_id:u64≠0`, `bond_id:u64≠0`, `old_weight_raw:i32`, `new_weight_raw:i32` (`new≠old`), `strengthened:bool` (`== new>old`), `energy_spent_raw:i64≥0` |
@@ -143,8 +143,9 @@ trailing bytes отклоняются.
 `attack_kind`/`damage_kind`/`channel`/`substance` — один байт, `bond_id` —
 `option tag (0/1) + u64` для `CellTransfer` и `u64` для transmission-событий.
 `CellAttack`/`CellDamage`/`CellTransfer`/transmission-события/`SignalEmit`
-используют `event_schema_version = 3` (`SIM_EVENT_SCHEMA_VERSION_V3 = 3`);
-декодирование с иной версией — `UnsupportedMessageSchemaVersion`
+используют `event_schema_version = 3`, за исключением прямой передачи
+энергии в [профиле 11](../adr/0053-circulation.md), у которой версия 4.
+Несовместимая пара канала и версии отклоняется с `UnsupportedMessageSchemaVersion`
 (`message = "sim.event"`). Старые события остаются schema `1`, `Mutation` —
 schema `2` без изменения байтов. Хост эмитит эти события на границе завершённого
 тика в существующий наблюдательный поток (`SimEventBatchV1`/`drain_events`),

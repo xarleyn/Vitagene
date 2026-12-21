@@ -417,6 +417,29 @@ fn cell_attack_and_damage_validation_is_strict() {
 }
 
 #[test]
+fn energy_and_matter_transfer_schemas_cannot_be_interchanged() {
+    for (channel, version, wrong) in [
+        (
+            SIM_TRANSFER_ENERGY,
+            SIM_EVENT_SCHEMA_VERSION_V4,
+            SIM_EVENT_SCHEMA_VERSION_V3,
+        ),
+        (1, SIM_EVENT_SCHEMA_VERSION_V3, SIM_EVENT_SCHEMA_VERSION_V4),
+    ] {
+        let mut bytes = batch_bytes(vec![event(
+            1,
+            SimEventPayloadV1::CellTransfer(sample_transfer(channel)),
+        )]);
+        assert_eq!(&bytes[6..8], &version.to_le_bytes());
+        bytes[6..8].copy_from_slice(&wrong.to_le_bytes());
+        assert!(matches!(
+            SimEventBatchV1::decode(&bytes),
+            Err(ProtocolError::UnsupportedMessageSchemaVersion { .. })
+        ));
+    }
+}
+
+#[test]
 fn cell_transfer_validation_covers_substance_amount_and_bond_semantics() {
     for substance in 0..=SIM_MAX_EVENT_TRANSFER_SUBSTANCE {
         let bytes = batch_bytes(vec![event(

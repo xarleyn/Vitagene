@@ -305,6 +305,16 @@ impl Simulation {
             matter_decay_sink_raw: self.matter_decay_sink_raw,
             pending_metabolic,
             divide_requests,
+            obstructions: self
+                .obstructions
+                .iter()
+                .map(
+                    |(id, &mask)| vitagene_protocol::snapshot_v2::ObstructionV2 {
+                        cell_id: id.raw(),
+                        mask,
+                    },
+                )
+                .collect(),
             headings,
             pending_attach,
             pending_hgt,

@@ -1,4 +1,4 @@
-//! Ruleset 8 reefs. Cell centers and resource parcels use the same grid.
+//! Straits reefs. Cell centers and resource parcels use the same grid.
 use super::*;
 use std::sync::OnceLock;
 use vitagene_world::Boundary;
@@ -7,10 +7,56 @@ use vitagene_world::Boundary;
 #[path = "../../tests/unit/straits.rs"]
 mod tests;
 
-/// Ellipses in reference map units (center, radii). Their union leaves
-/// passages between the four shoals and unobstructed seams around the map.
+/// Width and height of the reference grid in field sites.
 const REFERENCE: i64 = 96;
 const MIN_SIDE: u32 = 32;
+
+// ADR-0052. In heading order, starting at zero turns (+X).
+const POS_X: u8 = 1;
+const POS_Y: u8 = 2;
+const NEG_X: u8 = 4;
+const NEG_Y: u8 = 8;
+const WALL_MASK: u8 = POS_X | POS_Y | NEG_X | NEG_Y;
+const REEF_SHIFT: u32 = WALL_MASK.count_ones();
+
+pub(crate) fn valid_obstruction(world: &World, mask: u8) -> bool {
+    (world.boundary().is_walled() || mask & WALL_MASK == 0)
+        && (world.width_cells().min(world.height_cells()) >= MIN_SIDE || mask & !WALL_MASK == 0)
+}
+
+/// Compare the boundary-normalized attempt with the actual endpoint. This
+/// distinguishes a cancelled axis from a successful slide or a torus wrap.
+pub(super) fn obstruction(world: &World, drive: Vec2, attempted: Vec2, target: Vec2) -> u8 {
+    let axis = |motion: Fx, wanted: Fx, reached: Fx, limit: Fx, pos: u8, neg: u8| {
+        if motion == Fx::ZERO {
+            return 0;
+        }
+        let (bit, edge) = if motion > Fx::ZERO {
+            (pos, limit)
+        } else {
+            (neg, Fx::ZERO)
+        };
+        if wanted != reached {
+            return bit << REEF_SHIFT;
+        }
+        if world.boundary().is_walled() && reached == edge {
+            return bit;
+        }
+        0
+    };
+    let size = world.world_size();
+    axis(drive.x, attempted.x, target.x, size.x, POS_X, NEG_X)
+        | axis(drive.y, attempted.y, target.y, size.y, POS_Y, NEG_Y)
+}
+
+pub(super) fn record_obstruction(pending: &mut BTreeMap<CellId, u8>, id: CellId, mask: u8) {
+    if mask != 0 {
+        *pending.entry(id).or_default() |= mask;
+    }
+}
+
+/// Ellipses in reference map units (center, radii). Their union leaves
+/// passages between the four shoals and unobstructed seams around the map.
 const REEFS: [(i64, i64, i64, i64); 19] = [
     (14, 19, 7, 4),
     (19, 22, 6, 4),

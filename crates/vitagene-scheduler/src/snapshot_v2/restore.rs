@@ -223,6 +223,18 @@ impl Simulation {
                 return Err(snap_err("duplicate divide request cell id"));
             }
         }
+        snapshot.scheduler.validate_obstructions()?;
+        let mut obstructions = std::collections::BTreeMap::new();
+        for contact in &snapshot.scheduler.obstructions {
+            let id = CellId(contact.cell_id);
+            if !config.ruleset.senses_obstacles()
+                || !cell_store.get(id).is_some_and(|cell| cell.is_alive())
+                || !crate::sim::valid_obstruction(&world, contact.mask)
+            {
+                return Err(snap_err("invalid obstacle contact owner or terrain"));
+            }
+            obstructions.insert(id, contact.mask);
+        }
         let mut headings = std::collections::BTreeMap::new();
         for heading in &snapshot.scheduler.headings {
             if headings
@@ -281,12 +293,24 @@ impl Simulation {
                 {
                     return Err(snap_err("invalid tissue trace owner, site or duration"));
                 }
+                let mut pending = Vec::new();
+                for extra in &trace.pending {
+                    let pos = Vec2::new(Fx::from_raw(extra.x_raw), Fx::from_raw(extra.y_raw));
+                    if !config.ruleset.uses_wound_closure()
+                        || world.normalize_position(pos) != pos
+                        || !valid(extra.until, crate::config::VACANCY_TICKS)
+                    {
+                        return Err(snap_err("invalid pending wound"));
+                    }
+                    pending.push((pos, extra.until));
+                }
                 tissue.insert(
                     id,
                     crate::sim::TissueTrace {
                         site,
                         gap_until: trace.gap_until,
                         impact_until: trace.impact_until,
+                        pending,
                     },
                 );
             }
@@ -443,6 +467,7 @@ impl Simulation {
             action_buf: CellActions::new(),
             pending_metabolic,
             divide_requests,
+            obstructions,
             headings,
             pending_attach,
             pending_hgt,

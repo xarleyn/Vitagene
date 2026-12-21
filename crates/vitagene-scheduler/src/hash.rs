@@ -257,6 +257,9 @@ impl Simulation {
             crate::Ruleset::EcologyV6 => b"vitagene-sim-state-v6",
             crate::Ruleset::EcologyV7 => b"vitagene-sim-state-v7",
             crate::Ruleset::EcologyV8 => b"vitagene-sim-state-v8",
+            crate::Ruleset::EcologyV9 => b"vitagene-sim-state-v9",
+            crate::Ruleset::EcologyV10 => b"vitagene-sim-state-v10",
+            crate::Ruleset::EcologyV11 => b"vitagene-sim-state-v11",
         });
 
         let cfg = &self.config;
@@ -783,6 +786,13 @@ impl Simulation {
                 put_u64(&mut h, entry.expires_tick.get());
             }
         }
+        if cfg.ruleset.senses_obstacles() {
+            put_u64(&mut h, self.obstructions.len() as u64);
+            for (id, mask) in &self.obstructions {
+                put_u64(&mut h, id.raw());
+                put_u8(&mut h, *mask);
+            }
+        }
         if cfg.ruleset.uses_living_membrane() {
             put_u64(&mut h, self.tissue.len() as u64);
             for (id, trace) in &self.tissue {
@@ -791,6 +801,14 @@ impl Simulation {
                 put_u64(&mut h, trace.gap_until);
                 put_i32(&mut h, trace.site.x.raw());
                 put_i32(&mut h, trace.site.y.raw());
+                if cfg.ruleset.uses_wound_closure() {
+                    put_u64(&mut h, trace.pending.len() as u64);
+                    for &(site, until) in &trace.pending {
+                        put_u64(&mut h, until);
+                        put_i32(&mut h, site.x.raw());
+                        put_i32(&mut h, site.y.raw());
+                    }
+                }
             }
         }
         // Additive VIT-113 abiotic/config counters extension: omitted when the

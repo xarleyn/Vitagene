@@ -140,6 +140,7 @@ pub fn migrate_v1_to_v2(
         matter_decay_sink_raw: 0,
         pending_metabolic: Vec::new(),
         divide_requests: Vec::new(),
+        obstructions: Vec::new(),
         headings,
         pending_attach: Vec::new(),
         pending_hgt: Vec::new(),

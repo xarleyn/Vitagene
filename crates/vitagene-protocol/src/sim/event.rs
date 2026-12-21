@@ -24,7 +24,8 @@
 //! every other event keeps schema version `1` and byte-identical encoding.
 //!
 //! Additive ephemeral VFX events (`0x200C..=0x2012`, ADR-0025) require
-//! `event_schema_version = 3`; decoding them with another schema version is a
+//! `event_schema_version = 3` (4 for direct energy transfers, ADR-0053).
+//! Decoding them with another schema version is a
 //! typed `UnsupportedMessageSchemaVersion`. Legacy events keep schema `1`,
 //! `Mutation` keeps schema `2`, and all old byte encodings are unchanged.
 
@@ -35,9 +36,9 @@ use crate::error::ProtocolError;
 use crate::ids::{BranchId, CheckpointId, WorldId};
 use crate::sim::registry::{
     EventType, SIM_EVENT_SCHEMA_VERSION_V1, SIM_EVENT_SCHEMA_VERSION_V2,
-    SIM_EVENT_SCHEMA_VERSION_V3, SIM_MAX_DETAIL_BYTES, SIM_MAX_EVENT_BATCH,
-    SIM_MAX_EVENT_SIGNAL_CHANNEL, SIM_MAX_EVENT_TRANSFER_SUBSTANCE, SIM_MAX_MUTATION_EVENT_PARENTS,
-    SimErrorCode, SimState,
+    SIM_EVENT_SCHEMA_VERSION_V3, SIM_EVENT_SCHEMA_VERSION_V4, SIM_MAX_DETAIL_BYTES,
+    SIM_MAX_EVENT_BATCH, SIM_MAX_EVENT_SIGNAL_CHANNEL, SIM_MAX_EVENT_TRANSFER_SUBSTANCE,
+    SIM_MAX_MUTATION_EVENT_PARENTS, SIM_TRANSFER_ENERGY, SimErrorCode, SimState,
 };
 use crate::sim::reply::SimErrorV1;
 use crate::sim::request::{BreakpointId, GenomeRefV1, JobId, SubscriptionId};
@@ -864,8 +865,8 @@ impl CellDamageEventV1 {
     }
 }
 
-/// `CellTransfer` (`0x200E`, event schema version 3): one successful
-/// bond-mediated `TRANSFER` of a matter substance (`N/F/B/M/D/X`, `0..=5`).
+/// One bonded transfer. V3 carries matter (channels 0..=5, q/65536),
+/// v4 carries usable energy (channel 6, u/256).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTransferEventV1 {
     pub source_cell: u64,
@@ -888,7 +889,7 @@ impl CellTransferEventV1 {
         }
         if self.substance > SIM_MAX_EVENT_TRANSFER_SUBSTANCE {
             return Err(ProtocolError::InvalidPayload(
-                "cell_transfer.substance is outside 0..=5".to_owned(),
+                "unknown cell_transfer.substance".to_owned(),
             ));
         }
         if self.amount_raw == 0 {
@@ -1180,6 +1181,9 @@ impl SimEventPayloadV1 {
     const fn schema_version(&self) -> u16 {
         match self {
             Self::Mutation(_) => SIM_EVENT_SCHEMA_VERSION_V2,
+            Self::CellTransfer(t) if t.substance == SIM_TRANSFER_ENERGY => {
+                SIM_EVENT_SCHEMA_VERSION_V4
+            }
             Self::CellAttack(_)
             | Self::CellDamage(_)
             | Self::CellTransfer(_)
@@ -1341,7 +1345,10 @@ impl SimEventV1 {
                 });
             }
         } else if v3_event {
-            if schema_version != SIM_EVENT_SCHEMA_VERSION_V3 {
+            if schema_version != SIM_EVENT_SCHEMA_VERSION_V3
+                && !(event_type == EventType::CellTransfer
+                    && schema_version == SIM_EVENT_SCHEMA_VERSION_V4)
+            {
                 return Err(ProtocolError::UnsupportedMessageSchemaVersion {
                     message: "sim.event",
                     version: schema_version,
@@ -1359,6 +1366,12 @@ impl SimEventV1 {
         let tick = dec.read_u64()?;
         let sequence = dec.read_u64()?;
         let payload = SimEventPayloadV1::decode_payload(dec, event_type)?;
+        if payload.schema_version() != schema_version {
+            return Err(ProtocolError::UnsupportedMessageSchemaVersion {
+                message: "sim.event",
+                version: schema_version,
+            });
+        }
         Ok(Self {
             world_id,
             branch_id,

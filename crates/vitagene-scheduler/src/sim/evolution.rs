@@ -371,6 +371,7 @@ impl Simulation {
                 self.headings.insert(child.id, inherited_heading);
                 self.components.try_add_cell(child.id, self.tick)?;
                 if gap.is_some() {
+                    self.inherit_wounds(parent_id, child.id, position);
                     self.activity.entry(child.id).or_default().regrown = self.tick.get();
                 }
                 if offspring.mutated {

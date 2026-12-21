@@ -53,6 +53,12 @@ pub const SEASONAL_ECOLOGY_RULESET: u32 = 6;
 pub const LIVING_MEMBRANE_RULESET: u32 = 7;
 /// ADR-0046. Permeable reefs, currents and seasonal nutrient transport.
 pub const STRAITS_RULESET: u32 = 8;
+/// Multi-site repair and bonded supply (ADR-0051).
+pub const WOUND_CLOSURE_RULESET: u32 = 9;
+/// Directional wall and reef contacts in the straits (ADR-0052).
+pub const OBSTACLE_CONTACT_RULESET: u32 = 10;
+/// Multi-hop circulation through bonded tissue (ADR-0053).
+pub const CIRCULATION_RULESET: u32 = 11;
 pub const MAX_GAS_PATCHES: u32 = 64;
 
 /// Periodic temperature cycle DTO (VIT-113).
@@ -1140,6 +1146,9 @@ impl WorldConfigV2 {
                     | SEASONAL_ECOLOGY_RULESET
                     | LIVING_MEMBRANE_RULESET
                     | STRAITS_RULESET
+                    | WOUND_CLOSURE_RULESET
+                    | OBSTACLE_CONTACT_RULESET
+                    | CIRCULATION_RULESET
             )
         {
             return Err(ProtocolError::InvalidPayload(

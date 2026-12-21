@@ -684,6 +684,17 @@ pub struct HeadingV2 {
     pub heading_raw: i32,
 }
 
+/// Directions blocked since the last VM phase, walls in the low nibble
+/// and reefs in the high nibble (ADR-0052).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObstructionV2 {
+    pub cell_id: u64,
+    pub mask: u8,
+}
+
+// Outside every valid heading count. Legacy readers reject this extension.
+const OBSTRUCTIONS_V1: u32 = u32::from_le_bytes(*b"BUM1");
+
 /// Active reinforcement protection on one live cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReinforcementV2 {
@@ -693,17 +704,29 @@ pub struct ReinforcementV2 {
 }
 
 /// Last contact and lost bond site perceived by one surviving cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TissueTraceV2 {
     pub cell_id: u64,
     pub impact_until: u64,
     pub gap_until: u64,
     pub x_raw: i32,
     pub y_raw: i32,
+    pub pending: Vec<WoundSiteV2>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WoundSiteV2 {
+    pub until: u64,
+    pub x_raw: i32,
+    pub y_raw: i32,
+}
+
+/// One active site and up to seven further local sites (ADR-0051).
+pub const MAX_PENDING_WOUNDS: usize = 7;
 
 // Outside every valid reinforcement count. Older readers fail closed.
 const TISSUE_V1: u32 = u32::from_le_bytes(*b"TIS1");
+const TISSUE_V2: u32 = u32::from_le_bytes(*b"TIS2");
 
 /// Additive scheduler combat extension: defensive/attack/toxin counters and
 /// active reinforcement entries (encoded only when non-default).
@@ -732,7 +755,19 @@ impl SchedulerCombatV2 {
         if self.tissue.len() > V2_MAX_PENDING_ENTRIES
             || self.tissue.iter().any(|t| {
                 t.cell_id == 0
-                    || (t.gap_until == 0 && (t.impact_until == 0 || t.x_raw != 0 || t.y_raw != 0))
+                    || (t.gap_until == 0
+                        && (t.impact_until == 0
+                            || t.x_raw != 0
+                            || t.y_raw != 0
+                            || !t.pending.is_empty()))
+                    || t.pending.len() > MAX_PENDING_WOUNDS
+                    || t.pending.iter().enumerate().any(|(i, s)| {
+                        s.until == 0
+                            || (s.x_raw, s.y_raw) == (t.x_raw, t.y_raw)
+                            || t.pending[..i]
+                                .iter()
+                                .any(|p| (p.x_raw, p.y_raw) == (s.x_raw, s.y_raw))
+                    })
             })
         {
             return Err(ProtocolError::InvalidPayload("invalid tissue trace".into()));
@@ -768,7 +803,8 @@ impl SchedulerCombatV2 {
         enc.write_i64(self.reinforce_energy_spent_raw);
         enc.write_i64(self.toxin_excretion_energy_spent_raw);
         if !self.tissue.is_empty() {
-            enc.write_u32(TISSUE_V1);
+            let queued = self.tissue.iter().any(|t| !t.pending.is_empty());
+            enc.write_u32(if queued { TISSUE_V2 } else { TISSUE_V1 });
             enc.write_count_u32(self.tissue.len(), V2_MAX_PENDING_ENTRIES, "tissue")?;
             for trace in &self.tissue {
                 enc.write_u64(trace.cell_id);
@@ -776,6 +812,14 @@ impl SchedulerCombatV2 {
                 enc.write_u64(trace.gap_until);
                 enc.write_i32(trace.x_raw);
                 enc.write_i32(trace.y_raw);
+                if queued {
+                    enc.write_count_u32(trace.pending.len(), MAX_PENDING_WOUNDS, "pending wounds")?;
+                    for site in &trace.pending {
+                        enc.write_u64(site.until);
+                        enc.write_i32(site.x_raw);
+                        enc.write_i32(site.y_raw);
+                    }
+                }
             }
         }
         enc.write_count_u32(
@@ -805,7 +849,7 @@ impl SchedulerCombatV2 {
         let toxin_excretion_energy_spent_raw = dec.read_i64()?;
         let tag = dec.read_u32()?;
         let mut tissue = Vec::new();
-        let count = if tag == TISSUE_V1 {
+        let count = if tag == TISSUE_V1 || tag == TISSUE_V2 {
             let n = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "tissue")?;
             if n == 0 {
                 return Err(ProtocolError::InvalidPayload(
@@ -815,13 +859,29 @@ impl SchedulerCombatV2 {
             dec.ensure_remaining(n.saturating_mul(32))?;
             tissue.reserve(n);
             for _ in 0..n {
-                tissue.push(TissueTraceV2 {
+                let mut trace = TissueTraceV2 {
                     cell_id: dec.read_u64()?,
                     impact_until: dec.read_u64()?,
                     gap_until: dec.read_u64()?,
                     x_raw: dec.read_i32()?,
                     y_raw: dec.read_i32()?,
-                });
+                    pending: Vec::new(),
+                };
+                if tag == TISSUE_V2 {
+                    let len = dec.read_count_u32(MAX_PENDING_WOUNDS, "pending wounds")?;
+                    dec.ensure_remaining(len * 16)?;
+                    for _ in 0..len {
+                        trace.pending.push(WoundSiteV2 {
+                            until: dec.read_u64()?,
+                            x_raw: dec.read_i32()?,
+                            y_raw: dec.read_i32()?,
+                        });
+                    }
+                }
+                tissue.push(trace);
+            }
+            if tag == TISSUE_V2 && tissue.iter().all(|t| t.pending.is_empty()) {
+                return Err(ProtocolError::InvalidPayload("empty wound queues".into()));
             }
             dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "reinforcements")?
         } else if tag as usize <= V2_MAX_PENDING_ENTRIES {
@@ -1333,6 +1393,7 @@ pub struct SchedulerStateV2 {
     pub matter_decay_sink_raw: i64,
     pub pending_metabolic: Vec<PendingActionsV2>,
     pub divide_requests: Vec<u64>,
+    pub obstructions: Vec<ObstructionV2>,
     pub headings: Vec<HeadingV2>,
     pub pending_attach: Vec<PendingAttachV2>,
     pub pending_hgt: Vec<PendingHgtV2>,
@@ -1364,6 +1425,34 @@ pub struct SchedulerStateV2 {
 }
 
 impl SchedulerStateV2 {
+    /// Also used when restoring a snapshot directly from typed DTOs.
+    pub fn validate_obstructions(&self) -> Result<(), ProtocolError> {
+        ensure_strictly_sorted_by(&self.obstructions, |e| e.cell_id, "obstructions")?;
+        if self.obstructions.len() > V2_MAX_CELLS
+            || self
+                .obstructions
+                .iter()
+                .any(|e| e.cell_id == 0 || e.mask == 0)
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "invalid obstacle contact".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_obstructions(&self, enc: &mut Encoder) -> Result<(), ProtocolError> {
+        if !self.obstructions.is_empty() {
+            enc.write_u32(OBSTRUCTIONS_V1);
+            enc.write_count_u32(self.obstructions.len(), V2_MAX_CELLS, "obstructions")?;
+            for entry in &self.obstructions {
+                enc.write_u64(entry.cell_id);
+                enc.write_u8(entry.mask);
+            }
+        }
+        Ok(())
+    }
+
     pub const fn kind() -> ObjectKind {
         ObjectKind::SchedulerState
     }
@@ -1384,6 +1473,7 @@ impl SchedulerStateV2 {
             }
         }
         ensure_strictly_sorted_by(&self.divide_requests, |id| *id, "divide_requests")?;
+        self.validate_obstructions()?;
         ensure_strictly_sorted_by(&self.headings, |h| h.cell_id, "headings")?;
         ensure_strictly_sorted_by(&self.pending_attach, |p| p.cell_id, "pending_attach")?;
         ensure_strictly_sorted_by(&self.pending_hgt, |p| p.cell_id, "pending_hgt")?;
@@ -1463,6 +1553,7 @@ impl SchedulerStateV2 {
             }
         }
         write_u64_vec(&mut enc, &self.divide_requests, "divide_requests")?;
+        self.encode_obstructions(&mut enc)?;
         enc.write_count_u32(self.headings.len(), V2_MAX_PENDING_ENTRIES, "headings")?;
         for heading in &self.headings {
             enc.write_u64(heading.cell_id);
@@ -1903,6 +1994,24 @@ impl SchedulerStateV2 {
             pending_metabolic.push(PendingActionsV2 { cell_id, envelopes });
         }
         let divide_requests = read_u64_vec(&mut dec, V2_MAX_PENDING_ENTRIES, "divide_requests")?;
+        let mut obstructions = Vec::new();
+        if dec.clone().read_u32()? == OBSTRUCTIONS_V1 {
+            dec.read_u32()?;
+            let count = dec.read_count_u32(V2_MAX_CELLS, "obstructions")?;
+            if count == 0 {
+                return Err(ProtocolError::InvalidPayload(
+                    "empty obstacle extension".into(),
+                ));
+            }
+            dec.ensure_remaining(count.saturating_mul(9))?;
+            obstructions.reserve(count);
+            for _ in 0..count {
+                obstructions.push(ObstructionV2 {
+                    cell_id: dec.read_u64()?,
+                    mask: dec.read_u8()?,
+                });
+            }
+        }
         let heading_count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "headings")?;
         dec.ensure_remaining(heading_count.saturating_mul(12))?;
         let mut headings = Vec::with_capacity(heading_count);
@@ -2289,6 +2398,7 @@ impl SchedulerStateV2 {
             matter_decay_sink_raw,
             pending_metabolic,
             divide_requests,
+            obstructions,
             headings,
             pending_attach,
             pending_hgt,

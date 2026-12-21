@@ -106,7 +106,12 @@ impl Simulation {
                 self.config.mechanics.kin_relatedness_threshold_q16,
                 Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
-                self.tissue.get(&cell.id),
+                Some(&self.obstructions),
+                Some(tissue::TissueContext {
+                    bonds: &self.bonds,
+                    traces: &self.tissue,
+                    cadence: self.config.cadence,
+                }),
                 SensorReads::ALL,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
@@ -230,6 +235,7 @@ impl Simulation {
             }
         }
         observer(StepStage::GeneVm);
+        self.obstructions.clear();
         self.resolve_action_batch(resolved)?;
         Ok(())
     }
@@ -314,7 +320,12 @@ impl Simulation {
         let profile_table_ref = &profile_table;
         let transmission_potentials = self.transmission_potentials();
         let transmission_potentials_ref = &transmission_potentials;
-        let tissue = &self.tissue;
+        let obstructions = &self.obstructions;
+        let tissue = tissue::TissueContext {
+            bonds: &self.bonds,
+            traces: &self.tissue,
+            cadence: self.config.cadence,
+        };
         let transmission_receive_slot = self
             .config
             .transmission
@@ -335,6 +346,7 @@ impl Simulation {
                         profiles: profile_table_ref,
                         transmission_receive_slot,
                         transmission_potentials: transmission_potentials_ref,
+                        obstructions,
                         tissue,
                     },
                 )
@@ -453,6 +465,7 @@ impl Simulation {
         }
 
         observer(StepStage::GeneVm);
+        self.obstructions.clear();
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }
@@ -507,7 +520,12 @@ impl Simulation {
                 self.config.mechanics.kin_relatedness_threshold_q16,
                 reads_kin(reads).then(|| batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
-                self.tissue.get(&cell.id),
+                Some(&self.obstructions),
+                Some(tissue::TissueContext {
+                    bonds: &self.bonds,
+                    traces: &self.tissue,
+                    cadence: self.config.cadence,
+                }),
                 reads,
             );
             let vm = self
@@ -577,6 +595,7 @@ impl Simulation {
         }
 
         observer(StepStage::GeneVm);
+        self.obstructions.clear();
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
     }

@@ -13,6 +13,9 @@ use vitagene_lineage::{EdgeKind, LineageFate, MutationKind as LineageMutationKin
 use vitagene_metabolism::ResourceKind;
 use vitagene_world::{FieldChannel, WorldConfig};
 
+#[path = "circulation_tests.rs"]
+mod circulation_tests;
+
 const JOIN_ASM: &str = "GENE Join\n    LOAD R0, #0\n    ATTACH R0\n    SILENCE Join\nEND\n";
 const CUT_ASM: &str = "GENE Cut\n    LOAD R0, #0\n    DETACH R0\n    SILENCE Cut\nEND\n";
 const GIVE_ASM: &str =

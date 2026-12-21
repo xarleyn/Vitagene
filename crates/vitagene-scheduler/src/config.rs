@@ -964,8 +964,25 @@ pub enum Ruleset {
     EcologyV7 = vitagene_protocol::snapshot_v2::LIVING_MEMBRANE_RULESET,
     /// Reefs, moving water and seasonal nutrient transport (ADR-0046).
     EcologyV8 = vitagene_protocol::snapshot_v2::STRAITS_RULESET,
+    /// Multi-site repair and bonded supply on v7 (ADR-0051).
+    EcologyV9 = vitagene_protocol::snapshot_v2::WOUND_CLOSURE_RULESET,
+    /// Straits with a directional mechanoreceptor for solid obstacles (ADR-0052).
+    EcologyV10 = vitagene_protocol::snapshot_v2::OBSTACLE_CONTACT_RULESET,
+    /// Demand-driven circulation on v9 (ADR-0053).
+    EcologyV11 = vitagene_protocol::snapshot_v2::CIRCULATION_RULESET,
 }
 
+pub(crate) const METABOLIC_BEAT_RECEPTOR: u8 = 10;
+pub(crate) const FREE_MEMBRANE_RECEPTOR: u8 = 11;
+pub(crate) const SUPPLY_RECEPTOR: u8 = 12;
+pub(crate) const GAP_DISTANCE_RECEPTOR: u8 = 13;
+pub(crate) const GAP_DIRECTION_RECEPTOR: u8 = 14;
+pub(crate) const SUPPLY_SELECTOR: i32 = 5;
+pub(crate) const CIRCULATION_SELECTOR: i32 = 6;
+pub(crate) const PULSE_ENERGY_RAW: i32 = 96 * vitagene_cell::units::U_RAW as i32;
+pub(crate) const PULSE_MATTER_RAW: i32 = Fx::ONE.raw();
+/// A former edge can stand down once the next tear is beyond local reach.
+pub(crate) const WOUND_EDGE_RADIUS: Fx = Fx::from_int(3);
 pub(crate) const IMPACT_RECEPTOR: u8 = 15;
 pub(crate) const VACANCY_TICKS: u64 = 600;
 // In the tissue profile excess structural stock increases inertia but not
@@ -1128,6 +1145,9 @@ impl Ruleset {
             vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET => Some(Self::EcologyV6),
             vitagene_protocol::snapshot_v2::LIVING_MEMBRANE_RULESET => Some(Self::EcologyV7),
             vitagene_protocol::snapshot_v2::STRAITS_RULESET => Some(Self::EcologyV8),
+            vitagene_protocol::snapshot_v2::WOUND_CLOSURE_RULESET => Some(Self::EcologyV9),
+            vitagene_protocol::snapshot_v2::OBSTACLE_CONTACT_RULESET => Some(Self::EcologyV10),
+            vitagene_protocol::snapshot_v2::CIRCULATION_RULESET => Some(Self::EcologyV11),
             _ => None,
         }
     }
@@ -1145,7 +1165,15 @@ impl Ruleset {
     }
 
     pub const fn uses_living_membrane(self) -> bool {
-        matches!(self, Self::EcologyV7)
+        matches!(self, Self::EcologyV7) || self.uses_wound_closure()
+    }
+
+    pub const fn uses_wound_closure(self) -> bool {
+        matches!(self, Self::EcologyV9) || self.uses_circulation()
+    }
+
+    pub const fn uses_circulation(self) -> bool {
+        matches!(self, Self::EcologyV11)
     }
 
     pub const fn uses_photooxidation(self) -> bool {
@@ -1157,7 +1185,11 @@ impl Ruleset {
     }
 
     pub const fn uses_straits(self) -> bool {
-        matches!(self, Self::EcologyV8)
+        matches!(self, Self::EcologyV8 | Self::EcologyV10)
+    }
+
+    pub const fn senses_obstacles(self) -> bool {
+        matches!(self, Self::EcologyV10)
     }
 
     pub fn maintenance_at(self, base_raw: i32, age_ticks: u64) -> i64 {
@@ -1169,7 +1201,10 @@ impl Ruleset {
             | Self::EcologyV5
             | Self::EcologyV6
             | Self::EcologyV7
-            | Self::EcologyV8 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
+            | Self::EcologyV8
+            | Self::EcologyV9
+            | Self::EcologyV10
+            | Self::EcologyV11 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
     }
@@ -1483,12 +1518,16 @@ impl SimConfig {
         }
         self.signaling.validate()?;
         self.transmission.validate(&self.signaling)?;
-        if self.ruleset.uses_living_membrane()
+        if (self.ruleset.uses_living_membrane() || self.ruleset.senses_obstacles())
             && self.transmission.enabled
-            && self.transmission.receive_slot == IMPACT_RECEPTOR
+            && (self.transmission.receive_slot == IMPACT_RECEPTOR
+                || (self.ruleset.uses_wound_closure()
+                    && self.transmission.receive_slot >= FREE_MEMBRANE_RECEPTOR)
+                || (self.ruleset.uses_circulation()
+                    && self.transmission.receive_slot == METABOLIC_BEAT_RECEPTOR))
         {
             return Err(SimConfigError::InvalidCombat(
-                "receptor 15 is reserved for contact in ruleset 7",
+                "transmission slot conflicts with a mechanical receptor",
             ));
         }
         if self.ruleset.uses_straits() && self.chemistry.advection_strength != Fx::ZERO {

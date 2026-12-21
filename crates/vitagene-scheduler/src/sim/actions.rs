@@ -216,11 +216,31 @@ impl Simulation {
         mut envelopes: impl Iterator<Item = &'a ActionEnvelope>,
     ) -> Result<(), SimError> {
         let mut deaths = ContactDeaths::default();
-        let result = envelopes
-            .try_for_each(|envelope| self.resolve_non_metabolic_envelope(envelope, &mut deaths));
+        let mut pulse = circulation::Pulse::default();
+        let result = envelopes.try_for_each(|envelope| {
+            if self.config.ruleset.uses_circulation()
+                && let ActionIntent::Transfer {
+                    substance,
+                    amount,
+                    target: crate::config::CIRCULATION_SELECTOR,
+                } = envelope.intent
+            {
+                if !pulse.open(
+                    envelope.source_cell,
+                    substance,
+                    amount,
+                    envelope.action_ordinal,
+                ) {
+                    self.reject_mechanical_action();
+                }
+                return Ok(());
+            }
+            self.resolve_non_metabolic_envelope(envelope, &mut deaths)
+        });
         // A later failure never rolls back an already committed death.
         deaths.finish(self)?;
         result?;
+        pulse.resolve(self)?;
         self.resolve_attach_batch()
     }
     pub(super) fn reserve_action(
@@ -639,6 +659,11 @@ impl Simulation {
         self.world
             .move_cell(cell_id, target)
             .map_err(|error| SimError::World(WorldError::Spatial(error)))?;
+        if self.config.ruleset.senses_obstacles() {
+            let attempted = self.world.offset_position(from, offset);
+            let mask = straits::obstruction(&self.world, offset, attempted, target);
+            straits::record_obstruction(&mut self.obstructions, cell_id, mask);
+        }
         if let Some(cell) = self.cells.get_mut(cell_id) {
             cell.position = target;
             cell.velocity = old_velocity;
@@ -867,13 +892,32 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         };
-        let Some(partner) = self.resolve_partner_selector(cell_id, target, true) else {
+        let recipient = if target == crate::config::SUPPLY_SELECTOR
+            && self.config.ruleset.uses_wound_closure()
+        {
+            self.supply_partner(cell_id, resource, amount)
+        } else {
+            self.resolve_partner_selector(cell_id, target, true)
+        };
+        let Some(partner) = recipient else {
             self.reject_mechanical_action();
             return Ok(());
         };
+        self.transfer_matter(cell_id, partner, resource, amount, action_ordinal)
+            .map(|_| ())
+    }
+
+    pub(super) fn transfer_matter(
+        &mut self,
+        cell_id: CellId,
+        partner: CellId,
+        resource: ResourceKind,
+        amount: i32,
+        action_ordinal: u16,
+    ) -> Result<bool, SimError> {
         if !self.cell_is_live(partner) {
             self.reject_mechanical_action();
-            return Ok(());
+            return Ok(false);
         }
         let amount_raw = i64::from(amount);
         let channel = resource.channel();
@@ -914,12 +958,12 @@ impl Simulation {
                 > capacity
         {
             self.reject_mechanical_action();
-            return Ok(());
+            return Ok(false);
         }
         let cost_raw = i64::from(self.config.mechanics.transfer_cost_raw);
         if self.available_cell_energy_raw(cell_id) < cost_raw {
             self.reject_mechanical_action();
-            return Ok(());
+            return Ok(false);
         }
         let requests = [
             ReservationRequest::new(ReservationKey::EnergyDebit(cell_id), cost_raw),
@@ -939,7 +983,7 @@ impl Simulation {
             ),
         ];
         let Some(ids) = self.reserve_action(cell_id, action_ordinal, &requests) else {
-            return Ok(());
+            return Ok(false);
         };
         let spent = match self.spend_action_energy(cell_id, cost_raw) {
             Ok(spent) => spent,
@@ -951,7 +995,7 @@ impl Simulation {
         if !spent {
             self.reservations.release_batch(&ids);
             self.reject_mechanical_action();
-            return Ok(());
+            return Ok(false);
         }
         if let Some(source) = self.cells.get_mut(cell_id) {
             set_cell_pool_raw(source, resource, source_pool - amount);
@@ -960,14 +1004,30 @@ impl Simulation {
             set_cell_pool_raw(destination, resource, target_pool + amount);
         }
         self.reservations.settle_batch(&ids);
+        self.record_transfer(cell_id, partner, channel, amount_raw, cost_raw);
+        Ok(true)
+    }
+
+    pub(super) fn record_transfer(
+        &mut self,
+        cell_id: CellId,
+        partner: CellId,
+        channel: u8,
+        amount_raw: i64,
+        cost_raw: i64,
+    ) {
         self.activity.entry(cell_id).or_default().transfer = self.tick.get();
         self.careers.record(cell_id, |c| {
             credit(&mut c.transfers, 1);
             credit(&mut c.actions_raw, cost_raw);
-            credit(&mut c.transferred_raw, amount_raw);
+            if channel != vitagene_protocol::sim::SIM_TRANSFER_ENERGY {
+                credit(&mut c.transferred_raw, amount_raw);
+            }
         });
-        self.careers
-            .record(partner, |c| credit(&mut c.received_raw, amount_raw));
+        if channel != vitagene_protocol::sim::SIM_TRANSFER_ENERGY {
+            self.careers
+                .record(partner, |c| credit(&mut c.received_raw, amount_raw));
+        }
         self.counters.transfers = self.counters.transfers.saturating_add(1);
         self.counters.transfer_energy_spent_raw = self
             .counters
@@ -981,7 +1041,6 @@ impl Simulation {
             substance: channel,
             amount_raw: u64::try_from(amount_raw).unwrap_or(0),
         });
-        Ok(())
     }
 
     pub(super) fn handle_emit(

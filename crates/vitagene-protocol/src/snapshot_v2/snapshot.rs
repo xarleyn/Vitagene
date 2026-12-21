@@ -557,6 +557,7 @@ impl WorldSnapshotV2 {
                 matter_decay_sink_raw: 0,
                 pending_metabolic: Vec::new(),
                 divide_requests: Vec::new(),
+                obstructions: Vec::new(),
                 headings: Vec::new(),
                 pending_attach: Vec::new(),
                 pending_hgt: Vec::new(),

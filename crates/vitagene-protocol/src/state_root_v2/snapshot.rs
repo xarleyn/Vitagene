@@ -80,6 +80,7 @@ pub(crate) fn collect_leaves(
     control.write_u64(next_tick);
     control.write_u64(settled);
     control.write_u64(released);
+    scheduler.encode_obstructions(&mut control)?;
     put(
         &mut leaves,
         StateRootCollectionKind::SchedulerControl,
@@ -532,6 +533,7 @@ fn canonicalize_snapshot(
         .pending_metabolic
         .sort_by_key(|pending| pending.cell_id);
     scheduler.divide_requests.sort_unstable();
+    scheduler.obstructions.sort_by_key(|entry| entry.cell_id);
     scheduler.headings.sort_by_key(|heading| heading.cell_id);
     scheduler
         .pending_attach

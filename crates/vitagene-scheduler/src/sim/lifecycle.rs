@@ -757,19 +757,26 @@ impl Simulation {
         let radius = removed.radius;
         let genome = removed.genome;
         self.activity.remove(&id);
-        self.tissue.remove(&id);
+        self.obstructions.remove(&id);
+        let prior = self.tissue.remove(&id);
+        let mut witnessed = false;
         for bond_id in self.bonds.bond_ids_for_cell_sorted(id) {
             if let Some(bond) = self.bonds.remove(bond_id) {
                 if self.config.ruleset.uses_living_membrane()
                     && let Some(other) = bond.other(id)
                     && self.cell_is_live(other)
                 {
-                    let trace = self.tissue.entry(other).or_default();
-                    trace.site = pos;
-                    trace.gap_until = self.tick.get().saturating_add(crate::config::VACANCY_TICKS);
+                    self.mark_loss(other, pos, prior.as_ref());
+                    witnessed = true;
                 }
                 self.clear_bond_slots_for(bond.cell_a, bond.cell_b, bond_id);
             }
+        }
+        if !witnessed
+            && self.config.ruleset.uses_wound_closure()
+            && let Some(trace) = &prior
+        {
+            self.relay_isolated_loss(pos, trace);
         }
         self.vm_states.remove(&id);
         self.pending_metabolic.remove(&id);
@@ -941,7 +948,13 @@ impl Simulation {
         if self.config.ruleset.uses_straits() {
             for body in &mut self.bodies {
                 if let Some(cell) = self.cells.get(body.id) {
+                    // Capture outward pressure before reef constraints zero velocity.
+                    let (attempted, drive) = (body.pos, body.vel);
                     straits::constrain_body(&self.world, cell.position, body);
+                    if self.config.ruleset.senses_obstacles() && body.alive {
+                        let mask = straits::obstruction(&self.world, drive, attempted, body.pos);
+                        straits::record_obstruction(&mut self.obstructions, body.id, mask);
+                    }
                 }
             }
         }

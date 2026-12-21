@@ -87,6 +87,7 @@ impl Simulation {
             pending_metabolic: BTreeMap::new(),
             divide_requests: BTreeSet::new(),
             headings: BTreeMap::new(),
+            obstructions: BTreeMap::new(),
             pending_attach: BTreeMap::new(),
             pending_hgt: BTreeMap::new(),
             reinforcements: BTreeMap::new(),

@@ -147,11 +147,10 @@ pub struct CapturedContact {
 
 /// Successful bond-mediated `TRANSFER` of one matter substance during a tick.
 ///
-/// `substance` is the `ResourceKind` action channel (`0..=5` = `N/F/B/M/D/X`),
+/// `substance` is matter (`0..=5`, q/65536) or direct energy (`6`, u/256),
 /// `amount_raw` is the positive amount actually moved after capacity checks,
 /// and `bond_id` is resolved from the active bond between `source` and
-/// `target` (`None` only if that lookup fails in degraded state). `TRANSFER`
-/// moves matter pools only; there is no separate `energy_raw` substance.
+/// `target` (`None` only if that lookup fails in degraded state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapturedTransfer {
     pub tick: u64,

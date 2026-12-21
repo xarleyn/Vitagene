@@ -1,4 +1,4 @@
-//! Ruleset 8. Check the same geography at every entry point.
+//! Straits. Check the same geography at every entry point.
 use super::*;
 use crate::{HOST_WORLD_ID, Ruleset};
 use vitagene_protocol::dto::GenomeV1;
@@ -11,6 +11,199 @@ const SIDE: u32 = 96;
 const WATER: Vec2 = Vec2::from_ints(55, 156);
 const ROCK: Vec2 = Vec2::from_ints(58, 156);
 const GENE: &str = "GENE East\n LOAD R1, #2\n MOVE R0, R1\nEND\n";
+const SCOUT: &str = include_str!("../../../../genomes/navigation/reef_scout.asm");
+
+fn contact(sim: &Simulation, id: CellId) -> i32 {
+    sim.sense_inputs(id).unwrap().received_signals[usize::from(crate::config::IMPACT_RECEPTOR)]
+}
+
+#[test]
+fn obstacle_contacts_distinguish_pressure_sliding_and_free_crossings() {
+    let id = CellId(1);
+    let mut cfg = config(Ruleset::EcologyV10);
+    cfg.world.boundary = Boundary::Walled;
+    let mut walls = Simulation::new_with_founders_at(
+        cfg.clone(),
+        &[assemble(GENE).unwrap()],
+        Some(&[Vec2::from_ints(1, 1)]),
+    )
+    .unwrap();
+    assert_eq!(contact(&walls, id), 0);
+    walls.handle_move(id, Fx::HALF.raw(), Fx::ONE_RAW).unwrap();
+    assert_eq!(contact(&walls, id), 4 * Fx::ONE_RAW);
+    walls
+        .handle_move(id, 3 * Fx::ONE_RAW / 4, 2 * Fx::ONE_RAW)
+        .unwrap();
+    assert_eq!(walls.bodies[0].pos, Vec2::ZERO);
+    assert_eq!(contact(&walls, id), 12 * Fx::ONE_RAW);
+    assert!(walls.audit().balanced);
+
+    let mut seam = launch(Ruleset::EcologyV10, Vec2::from_ints(1, 1)).unwrap();
+    seam.handle_move(id, Fx::HALF.raw(), 2 * Fx::ONE_RAW)
+        .unwrap();
+    assert_eq!(seam.bodies[0].pos.x, Fx::from_int(767));
+    assert_eq!(contact(&seam, id), 0);
+
+    let mut slide = launch(Ruleset::EcologyV10, WATER).unwrap();
+    slide
+        .handle_move(id, Fx::ONE_RAW / 8, 2 * Fx::ONE_RAW)
+        .unwrap();
+    assert_eq!(slide.bodies[0].pos.x, WATER.x);
+    assert!(slide.bodies[0].pos.y > WATER.y);
+    assert_eq!(contact(&slide, id), 16 * Fx::ONE_RAW);
+    assert_eq!(slide.counters.moves, 1);
+    assert!(slide.counters.move_energy_spent_raw > 0 && slide.audit().balanced);
+
+    let mut old = launch(Ruleset::EcologyV8, WATER).unwrap();
+    old.handle_move(id, 0, 2 * Fx::ONE_RAW).unwrap();
+    assert_eq!(
+        old.counters.move_energy_spent_raw,
+        slide.counters.move_energy_spent_raw
+    );
+    assert_eq!(contact(&old, id), 0);
+
+    let mut denied = launch(Ruleset::EcologyV10, WATER).unwrap();
+    denied.handle_move(id, 0, 0).unwrap();
+    let cell = denied.cells.get_mut(id).unwrap();
+    denied.initial_energy_pool_raw -= i64::from(cell.energy_raw) - 1;
+    cell.energy_raw = 1;
+    denied.handle_move(id, 0, 2 * Fx::ONE_RAW).unwrap();
+    assert_eq!(denied.counters.moves, 0);
+    assert_eq!(contact(&denied, id), 0);
+    assert!(denied.audit().balanced);
+
+    cfg.transmission.enabled = true;
+    cfg.transmission.receive_slot = crate::config::IMPACT_RECEPTOR;
+    assert!(cfg.validate().is_err());
+}
+
+#[test]
+fn a_wall_stops_the_scout_and_a_torus_wraps_it_without_turning() {
+    let id = CellId(1);
+    for boundary in [Boundary::Walled, Boundary::Toroidal] {
+        let mut cfg = config(Ruleset::EcologyV10);
+        cfg.world.boundary = boundary;
+        let start = Vec2::new(cfg.world.world_width() - Fx::HALF, Fx::from_int(10));
+        let mut sim =
+            Simulation::new_with_founders_at(cfg, &[assemble(SCOUT).unwrap()], Some(&[start]))
+                .unwrap();
+        sim.world.flow_mut().data_mut().fill(Vec2::ZERO);
+        sim.run_ticks(2).unwrap();
+        let walled = boundary.is_walled();
+        let expected = if walled { Fx::ONE_RAW } else { 0 };
+        assert_eq!(contact(&sim, id), expected);
+        assert_eq!(sim.vm_state(id).unwrap().register(2), 0);
+        sim.run_ticks(2).unwrap();
+        let vm = sim.vm_state(id).unwrap();
+        assert_eq!(vm.register(8), expected);
+        assert_eq!(vm.register(2), expected / 2);
+        let end = if walled {
+            sim.world.world_size().x - Fx::ONE
+        } else {
+            Fx::ONE + Fx::HALF
+        };
+        assert_eq!(sim.cells.get(id).unwrap().position.x, end);
+        assert_eq!(contact(&sim, id), 0);
+        assert!(sim.audit().balanced);
+    }
+}
+
+#[test]
+fn passive_reef_pressure_reaches_exactly_one_vm_phase() {
+    let id = CellId(1);
+    let cfg = config(Ruleset::EcologyV10);
+    let probe = assemble("GENE Touch\n RECEIVE 15 -> R8\nEND").unwrap();
+    let pos = Vec2::new(Fx::from_raw(56 * Fx::ONE_RAW - 1), WATER.y);
+    let mut sim = Simulation::new_with_founders_at(cfg, &[probe], Some(&[pos])).unwrap();
+    sim.world.flow_mut().data_mut().fill(Vec2::ZERO);
+    sim.cells.get_mut(id).unwrap().velocity = Vec2::from_ints(1, 0);
+    sim.step().unwrap();
+    assert_eq!(sim.bodies[0].pos, pos);
+    assert_eq!(sim.bodies[0].vel.x, Fx::ZERO);
+    assert_eq!(contact(&sim, id), 16 * Fx::ONE_RAW);
+    sim.step().unwrap();
+    assert_eq!(sim.vm_state(id).unwrap().register(8), 16 * Fx::ONE_RAW);
+    assert_eq!(contact(&sim, id), 0);
+    sim.run_ticks(2).unwrap();
+    assert_eq!(sim.vm_state(id).unwrap().register(8), 0);
+    assert!(sim.audit().balanced);
+}
+
+#[test]
+fn reef_scout_turns_only_after_contact_and_restores_between_strokes() {
+    use vitagene_protocol::snapshot_v2::SchedulerStateV2;
+    let mut cfg = config(Ruleset::EcologyV10);
+    cfg.initial_cells = 2;
+    let id = CellId(1);
+    let start = Vec2::new(WATER.x + Fx::HALF, WATER.y);
+    let positions = [start, Vec2::from_ints(30, 30)];
+    let make = |src: &str| {
+        Simulation::new_with_founders_at(cfg.clone(), &[assemble(src).unwrap()], Some(&positions))
+            .unwrap()
+    };
+    let mut sim = make(SCOUT);
+    let mut blind = make(&SCOUT.replace("RECEIVE 15", "RECEIVE 14"));
+    sim.run_ticks(2).unwrap();
+    blind.run_ticks(2).unwrap();
+    assert_eq!(contact(&sim, id), 16 * Fx::ONE_RAW);
+    assert_eq!(contact(&sim, CellId(2)), 0);
+    assert_eq!(sim.vm_state(id).unwrap().register(8), 0);
+    let before = sim.state_hash();
+    let root = sim.state_root_v2(HOST_WORLD_ID).unwrap().root();
+    let mut snap = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let bytes = snap.scheduler.encode_payload().unwrap();
+    snap.scheduler = SchedulerStateV2::decode_payload(&bytes).unwrap();
+    assert_eq!(snap.scheduler.encode_payload().unwrap(), bytes);
+    let mut parallel = Simulation::from_snapshot_v2(&snap).unwrap();
+    assert_eq!(parallel.state_hash(), before);
+    assert_eq!(parallel.state_root_v2(HOST_WORLD_ID).unwrap().root(), root);
+    parallel
+        .set_execution_runtime(ExecutionRuntime::new(2, 1).unwrap())
+        .unwrap();
+    let mut traced = Simulation::from_snapshot_v2(&snap).unwrap();
+    traced.set_capture_plan(TickCapturePlan {
+        instruction_cells: [id].into_iter().collect(),
+    });
+    let x = sim.cells.get(id).unwrap().position.x;
+    for _ in 0..2 {
+        for world in [&mut sim, &mut parallel, &mut traced, &mut blind] {
+            world.step().unwrap();
+            assert!(world.audit().balanced);
+        }
+        assert_eq!(sim.state_hash(), parallel.state_hash());
+        assert_eq!(sim.state_hash(), traced.state_hash());
+    }
+    assert_eq!(sim.vm_state(id).unwrap().register(8), 16 * Fx::ONE_RAW);
+    assert_eq!(sim.vm_state(id).unwrap().register(2), Fx::HALF.raw());
+    assert!(sim.cells.get(id).unwrap().position.x < x - Fx::HALF);
+    assert!(blind.cells.get(id).unwrap().position.x > x - Fx::HALF);
+    assert_eq!(contact(&sim, id), 0);
+    assert_eq!(contact(&blind, id), 16 * Fx::ONE_RAW);
+
+    // A changed contact alone must affect both hashes.
+    let mut cleared = Simulation::from_snapshot_v2(&snap).unwrap();
+    cleared.obstructions.clear();
+    assert_ne!(cleared.state_hash(), before);
+    assert_ne!(cleared.state_root_v2(HOST_WORLD_ID).unwrap().root(), root);
+    let first = snap.scheduler.obstructions[0];
+    snap.scheduler.obstructions.push(first);
+    assert!(snap.scheduler.encode_payload().is_err());
+    assert!(Simulation::from_snapshot_v2(&snap).is_err());
+    snap.scheduler.obstructions.pop();
+    for (owner, mask) in [(1, 0), (1, 1), (99, 16)] {
+        let entry = &mut snap.scheduler.obstructions[0];
+        entry.cell_id = owner;
+        entry.mask = mask;
+        assert!(Simulation::from_snapshot_v2(&snap).is_err());
+    }
+    let mark = bytes.windows(4).position(|w| w == b"BUM1").unwrap();
+    for count in [0u32, u32::MAX] {
+        let mut bad = bytes.clone();
+        bad[mark + 4..mark + 8].copy_from_slice(&count.to_le_bytes());
+        assert!(SchedulerStateV2::decode_payload(&bad).is_err());
+    }
+    assert!(SchedulerStateV2::decode_payload(&bytes[..mark + 16]).is_err());
+}
 
 fn config(rules: Ruleset) -> SimConfig {
     let mut cfg = SimConfig {

@@ -114,6 +114,8 @@ pub const SIM_EVENT_SCHEMA_VERSION_V2: u16 = 2;
 /// (`0x200C..=0x2012`, ADR-0025). Legacy events stay schema 1 and `Mutation`
 /// stays schema 2.
 pub const SIM_EVENT_SCHEMA_VERSION_V3: u16 = 3;
+/// Direct energy transfer only. Matter events stay at v3.
+pub const SIM_EVENT_SCHEMA_VERSION_V4: u16 = 4;
 
 /// Registry namespace boundaries (documented in `docs/protocol/sim-protocol-v1.md`).
 pub const SIM_COMMAND_ID_START: u16 = 0x0001;
@@ -172,8 +174,9 @@ pub const SIM_MAX_TRACE_MEMORY_DELTAS: usize = 64;
 pub const SIM_MAX_EVENT_BATCH: usize = 1024;
 /// Maximum parent genome references in one `MutationEventV2`.
 pub const SIM_MAX_MUTATION_EVENT_PARENTS: usize = 4;
-/// Maximum `CellTransferEventV1.substance` channel (`0..=5` = `N/F/B/M/D/X`).
-pub const SIM_MAX_EVENT_TRANSFER_SUBSTANCE: u8 = 5;
+/// Direct energy in raw u/256, separate from the six matter pools.
+pub const SIM_TRANSFER_ENERGY: u8 = 6;
+pub const SIM_MAX_EVENT_TRANSFER_SUBSTANCE: u8 = SIM_TRANSFER_ENERGY;
 /// Maximum `SignalEmitEventV1.channel` (`0..=15`; scheduler EMIT limit).
 pub const SIM_MAX_EVENT_SIGNAL_CHANNEL: u8 = 15;
 /// Maximum cells in one `SimFrameV1`.

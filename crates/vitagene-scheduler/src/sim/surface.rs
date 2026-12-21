@@ -130,7 +130,12 @@ impl Simulation {
             self.config.mechanics.kin_relatedness_threshold_q16,
             Some(|other| Some(own.relatedness_q16(&self.kin_profile(other)?))),
             self.transmission_receive_input(id),
-            self.tissue.get(&id),
+            Some(&self.obstructions),
+            Some(tissue::TissueContext {
+                bonds: &self.bonds,
+                traces: &self.tissue,
+                cadence: self.config.cadence,
+            }),
             SensorReads::ALL,
         ))
     }
