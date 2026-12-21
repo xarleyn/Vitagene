@@ -132,9 +132,8 @@ cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_mass_death
 
 ### Замер 20 декабря 2026 года (VIT-207)
 
-Rust 1.100.1, профиль `bench`, по 10 выборок
-Criterion. За основу взят `6cf827e` с файлом измерения из `c17cac6`.
-Второй запуск выполнен в том же каталоге с изменениями движка из `c17cac6`.
+Обе версии измеряли на Rust 1.100.1 в профиле `bench`
+одним и тем же тестом Criterion, по 10 выборок на версию.
 Время в таблице — центральная оценка Criterion и границы интервала в мс.
 
 | Профиль | До, мс | После, мс | Отношение оценок |
@@ -162,9 +161,8 @@ P10K 91cca9cf662d2031cd81ddcdba7137bf551b3944231d9c2768fac3d0e4829374 -> 5099911
 происходят за рамками замера. Проверяются число ударов и смертей, количество
 уцелевших клеток и тел, баланс вещества и энергии.
 
-Для обоих запусков использован срез `6b40f5d` с файлом измерения из
-`2e2abd0`. Второй запуск включает изменения в `actions.rs` и `lifecycle.rs`
-из `2e2abd0`. Платформа и профиль те же, по 10 выборок Criterion.
+Сравнили две версии обработки гибели клеток при контакте.
+Платформа и профиль те же, по 10 выборок Criterion.
 В таблице приведены центральные оценки с интервалами. Последний столбец —
 отношение центральных оценок длительности.
 
@@ -177,8 +175,8 @@ P10K 91cca9cf662d2031cd81ddcdba7137bf551b3944231d9c2768fac3d0e4829374 -> 5099911
 исправленной. Сохраните общий каталог результатов Criterion.
 
 ```sh
-cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_contact_death --save-baseline contact-6b40f5d
-cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_contact_death --baseline contact-6b40f5d
+cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_contact_death --save-baseline contact-before
+cargo bench --locked -p vitagene-bench --bench scheduler -- scheduler_contact_death --baseline contact-before
 ```
 
 Хеши обоих запусков на входе и на выходе совпали.

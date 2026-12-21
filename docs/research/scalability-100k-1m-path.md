@@ -20,7 +20,7 @@
 
 Что уже измерено (цитаты, не новые замеры):
 
-- Baseline 2026-12-19 (до VIT-57, commit `7beb82b`): P1K 718.98 ticks/s,
+- В первой серии до VIT-57 получены P1K 718.98 ticks/s,
   P10K 61.68 ticks/s, E10K 9.37 ticks/s, workers=1, sparse-поля
   ([17-benchmark-harness.md](../17-benchmark-harness.md));
 - VIT-57 (10k evolving gate, `qa/bench/README.md`): E10K 106.28
