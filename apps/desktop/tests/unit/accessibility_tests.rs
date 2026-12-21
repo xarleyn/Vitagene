@@ -82,6 +82,30 @@ fn focused_label(tree: &Value) -> Option<&str> {
     focused_node(tree).and_then(|node| node["aria"]["label"].as_str())
 }
 
+// GPUI omits element_id in release builds. The AccessKit role, name and
+// focus are part of the actual user experience in both profiles.
+fn named_control<'a>(tree: &'a Value, role: &str, name: &str) -> &'a Value {
+    nodes(tree)
+        .values()
+        .find(|node| node_role(node) == role && node_label(node) == name)
+        .unwrap_or_else(|| panic!("missing {role} named {name:?}"))
+}
+
+fn tab_to_named(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext, role: &str, name: &str) {
+    let mut last = String::new();
+    for _ in 0..140 {
+        let tree = draw_tree(view, cx);
+        if focused_label(&tree) == Some(name)
+            && focused_node(&tree).is_some_and(|node| node_role(node) == role)
+        {
+            return;
+        }
+        last = focused_label(&tree).unwrap_or("<none>").to_owned();
+        tap_key(cx, "tab");
+    }
+    panic!("could not Tab to {role} {name:?}, last focused was {last:?}");
+}
+
 fn node_role(node: &Value) -> &str {
     node["aria"]["role"].as_str().unwrap_or("")
 }
@@ -665,9 +689,8 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
         ctrl_shift(cx, "w");
         assert_eq!(read_overlay(&view, cx), Overlay::WorldWizard);
         let tree = draw_tree(&view, cx);
-        let dialog = find_by_element_id(&tree, "wizard-overlay").expect("wizard dialog");
-        assert_eq!(node_role(dialog), "Dialog");
-        assert_eq!(node_label(dialog), tr(Language::En, "wizard.title"));
+        let label = |key| tr(Language::En, key);
+        named_control(&tree, "Dialog", &label("wizard.title"));
         let modal_extra = cx.update(|_, app| {
             view.read(app)
                 .a11y_focus
@@ -677,20 +700,12 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
         });
         assert!(modal_extra.modal);
         for step in WizardStep::ALL {
-            let id = match step {
-                WizardStep::Mode => "wizard-tab-mode",
-                WizardStep::Scenario => "wizard-tab-scenario",
-                WizardStep::WorldConfig => "wizard-tab-config",
-                WizardStep::Review => "wizard-tab-review",
-            };
-            let node =
-                find_by_element_id(&tree, id).unwrap_or_else(|| panic!("missing wizard step {id}"));
-            assert_eq!(node_role(node), "Button");
+            let node = named_control(&tree, "Button", &label(step.label_key()));
             assert!(node["aria"]["toggled"].as_str().is_some());
         }
 
         // Mode step: pick Survival via keyboard.
-        tab_to(&view, cx, "wizard-mode-survival");
+        tab_to_named(&view, cx, "Button", GameMode::Survival.canonical_name());
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
         assert_eq!(
@@ -699,7 +714,7 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
         );
 
         // Next -> Scenario.
-        tab_to(&view, cx, "wizard-next");
+        tab_to_named(&view, cx, "Button", &label("common.next"));
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
         assert_eq!(
@@ -708,14 +723,14 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
         );
 
         // Scenario step: choose Dark Starvation, then Next -> WorldConfig.
-        tab_to(&view, cx, "wizard-scenario-dark");
+        tab_to_named(&view, cx, "Button", ScenarioId::DarkStarvation.id());
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
         assert_eq!(
             cx.update(|_, app| view.read(app).ui.wizard.scenario),
             ScenarioId::DarkStarvation
         );
-        tab_to(&view, cx, "wizard-next");
+        tab_to_named(&view, cx, "Button", &label("common.next"));
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
         assert_eq!(
@@ -725,10 +740,10 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
 
         // Config fields are named, focusable text controls with current values.
         let tree = draw_tree(&view, cx);
-        let seed_field = find_by_element_id(&tree, "wizard-field-seed").expect("seed field");
-        assert_eq!(node_role(seed_field), "TextInput");
+        let seed = label("wizard.field.seed");
+        let seed_field = named_control(&tree, "TextInput", &seed);
         assert!(seed_field["aria"]["value"].is_string());
-        assert!(tab_to(&view, cx, "wizard-field-seed").is_object());
+        tab_to_named(&view, cx, "TextInput", &seed);
         // Focus the field and type a digit through the root key handler.
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
@@ -745,7 +760,7 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
             });
         });
         let _ = draw_tree(&view, cx);
-        tab_to(&view, cx, "wizard-next");
+        tab_to_named(&view, cx, "Button", &label("common.next"));
         tap_key(cx, "enter");
         let _ = draw_tree(&view, cx);
         assert_eq!(
@@ -753,28 +768,35 @@ fn accessibility_keyboard_only_wizard_flow_and_modal_states() {
             WizardStep::Review
         );
         let tree = draw_tree(&view, cx);
-        let launch = find_by_element_id(&tree, "wizard-launch").expect("launch button");
-        assert_eq!(node_role(launch), "Button");
+        let launch = named_control(&tree, "Button", &label("wizard.launch"));
         assert!(node_actions(launch).contains(&"Click"));
-        let review_tab = find_by_element_id(&tree, "wizard-tab-review").unwrap();
+        let review_tab = named_control(&tree, "Button", &label(WizardStep::Review.label_key()));
         assert_eq!(review_tab["aria"]["toggled"].as_str(), Some("True"));
 
         // Focus trap: Tab stays inside wizard controls.
         for _ in 0..25 {
             tap_key(cx, "tab");
             let tree = draw_tree(&view, cx);
-            let focused = focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string());
+            focused_node(&tree).expect("focused modal control in AccessKit");
+            let focused = cx.update(|window, app| {
+                view.read(app)
+                    .a11y_focus
+                    .borrow()
+                    .lookup_focused(window, app)
+                    .map(|(key, ..)| key.to_owned())
+                    .expect("registered focus inside wizard")
+            });
             assert!(
-                focused == "modal-backdrop"
-                    || focused == "wizard-overlay"
-                    || focused.starts_with("wizard-"),
+                focused == crate::a11y_ui::OVERLAY_ROOT_KEY || focused.starts_with("wizard-"),
                 "wizard focus escaped: {focused}"
             );
         }
         tap_key(cx, "escape");
         assert_eq!(read_overlay(&view, cx), Overlay::None);
         let tree = draw_tree(&view, cx);
-        assert_eq!(focused_element_id(&tree).as_deref(), Some("vitagene-root"));
+        let root = focused_node(&tree).expect("focus returned to application");
+        assert_eq!(node_role(root), "Application");
+        assert_eq!(node_label(root), label("a11y.region.app"));
     });
 }
 

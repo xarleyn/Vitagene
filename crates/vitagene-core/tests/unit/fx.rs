@@ -24,6 +24,8 @@ fn constants_and_conversions() {
 
 #[test]
 fn ratios_saturate_and_handle_zero_denominator() {
+    assert_eq!(Fx::from_ratio(98_305, 1), Fx::MAX);
+    assert_eq!(Fx::from_ratio(-98_305, 1), Fx::MIN);
     assert_eq!(Fx::from_ratio(i64::MAX, 1), Fx::MAX);
     assert_eq!(Fx::from_ratio(i64::MIN, 1), Fx::MIN);
     assert_eq!(Fx::from_ratio(1, 0), Fx::MAX);
@@ -232,8 +234,17 @@ proptest! {
     #[test]
     fn from_ratio_approximates_exact_ratio(num in -1_000_000i64..=1_000_000, den in 1i64..=1_000_000) {
         let fx = Fx::from_ratio(num, den);
-        let expected = num as f64 / den as f64;
-        let error = (fx.to_f64() - expected).abs();
-        prop_assert!(error < 1.0 / 65536.0 + 1e-9, "num={num} den={den} fx={} err={error}", fx.to_f64());
+        // A ratio outside the representable range must hit the exact bound.
+        // Otherwise truncation leaves less than one raw unit of error.
+        let scaled = num * i64::from(Fx::ONE.to_raw());
+        if scaled > den * i64::from(i32::MAX) {
+            prop_assert_eq!(fx, Fx::MAX);
+        } else if scaled < den * i64::from(i32::MIN) {
+            prop_assert_eq!(fx, Fx::MIN);
+        } else {
+            let remainder = scaled - den * i64::from(fx.to_raw());
+            prop_assert!(remainder.abs() < den);
+            prop_assert!(remainder == 0 || remainder.signum() == num.signum());
+        }
     }
 }
