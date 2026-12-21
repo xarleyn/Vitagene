@@ -271,14 +271,19 @@ fn nexus_map_shows_actual_host_regions_and_disappears_for_a_worker() {
             nodes: vec![
                 LanNode {
                     local: true,
+                    region: 1,
                     busy_us: 320_000,
-                    ..Default::default()
+                    ..LanNode::default()
                 },
                 LanNode {
                     name: "PC-2".into(),
+                    region: 2,
                     busy_us: 950_000,
+                    resident_bytes: 1_572_864,
+                    updates: 17,
+                    syncs: 2,
                     units_vm: 150,
-                    ..Default::default()
+                    ..LanNode::default()
                 },
             ],
             ..Default::default()
@@ -294,15 +299,41 @@ fn nexus_map_shows_actual_host_regions_and_disappears_for_a_worker() {
                 })
             });
             let tree = draw_tree(&view, cx);
-            named_control(&tree, "Group", "Регион 1 · Этот компьютер · 32%");
-            named_control(&tree, "Group", "Регион 2 · PC-2 · 95%");
+            named_control(&tree, "Group", "Регион 1 · Этот компьютер · 32% · Ведущий");
+            named_control(&tree, "Group", "Регион 2 · PC-2 · 95% · Синхронизация");
+            named_control(
+                &tree,
+                "Group",
+                "Регион 2 · В памяти исполнителя 1,5 МиБ · Обновлений за 1 с 17 · Полных загрузок за 1 с 2",
+            );
             let bounds = cx.debug_bounds("nexus-overlay").unwrap();
             assert!(bounds.size.width <= px(1024.) && bounds.size.height <= px(576.));
             let map = cx.debug_bounds("nexus-map").unwrap();
             assert!(map.size.width > px(0.) && map.size.width <= bounds.size.width);
         }
         snapshot.mode = LanMode::Working;
-        snapshot.nodes.truncate(1);
+        snapshot.tick = 0;
+        snapshot.nodes = vec![LanNode {
+            local: true,
+            ..LanNode::default()
+        }];
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.nexus.observe(snapshot.clone());
+                cx.notify();
+            })
+        });
+        let tree = draw_tree(&view, cx);
+        named_control(&tree, "Group", "Ждём назначения · Этот компьютер");
+        assert!(cx.debug_bounds("nexus-map").is_none());
+        snapshot.tick = 78;
+        snapshot.nodes = vec![LanNode {
+            local: true,
+            region: 4,
+            resident_bytes: 1536,
+            updates: 12,
+            ..LanNode::default()
+        }];
         cx.update(|_, app| {
             view.update(app, |runtime, cx| {
                 runtime.nexus.observe(snapshot);
@@ -311,7 +342,103 @@ fn nexus_map_shows_actual_host_regions_and_disappears_for_a_worker() {
         });
         let tree = draw_tree(&view, cx);
         named_control(&tree, "Button", &tr(Language::Ru, "nexus.stop.join"));
+        named_control(&tree, "Group", "Регион 4 · Этот компьютер · Обновления");
+        named_control(
+            &tree,
+            "Group",
+            "Регион 4 · В памяти исполнителя 1,5 КиБ · Обновлений за 1 с 12 · Полных загрузок за 1 с 0",
+        );
+        assert!(!tree.to_string().contains("У ведущего"));
         assert!(cx.debug_bounds("nexus-map").is_none());
+    });
+}
+
+#[test]
+fn nexus_reassigns_one_strip_without_moving_its_neighbours() {
+    use crate::lan::{LanMode, LanNode, LanSnapshot};
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.), px(576.)));
+        let _ = draw_tree(&view, cx);
+        let mut snapshot = LanSnapshot {
+            mode: LanMode::Hosting,
+            tick: 23,
+            nodes: vec![
+                LanNode {
+                    region: 1,
+                    local: true,
+                    ..LanNode::default()
+                },
+                LanNode::default(),
+                LanNode {
+                    region: 3,
+                    name: "C".into(),
+                    resident_bytes: 1024,
+                    ..LanNode::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut positions = None;
+        for (middle, expected) in [
+            (
+                LanNode {
+                    region: 2,
+                    name: "A".into(),
+                    resident_bytes: 800,
+                    updates: 1,
+                    ..LanNode::default()
+                },
+                "Region 2 · A · 0% · Updates",
+            ),
+            (
+                LanNode {
+                    region: 2,
+                    local: true,
+                    ..LanNode::default()
+                },
+                "Region 2 · This computer · 0% · Host takeover",
+            ),
+            (
+                LanNode {
+                    region: 2,
+                    name: "B".into(),
+                    resident_bytes: 1200,
+                    syncs: 1,
+                    ..LanNode::default()
+                },
+                "Region 2 · B · 0% · Full sync",
+            ),
+        ] {
+            snapshot.nodes[1] = middle;
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.open_overlay(Overlay::Nexus);
+                    runtime.nexus.observe(snapshot.clone());
+                    cx.notify();
+                })
+            });
+            let tree = draw_tree(&view, cx);
+            named_control(&tree, "Group", expected);
+            named_control(&tree, "Group", "Region 3 · C · 0% · In memory");
+            let geometry = ["nexus-region-0", "nexus-region-1", "nexus-region-2"].map(|id| {
+                let area = cx.debug_bounds(id).unwrap();
+                (area.origin.x, area.size.width)
+            });
+            assert!(geometry[0].0 < geometry[1].0 && geometry[1].0 < geometry[2].0);
+            assert_eq!(geometry, *positions.get_or_insert(geometry));
+        }
+        snapshot.nodes.truncate(1);
+        snapshot.tick = 0;
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.nexus.observe(snapshot);
+                cx.notify();
+            })
+        });
+        let tree = draw_tree(&view, cx);
+        named_control(&tree, "Status", &tr(Language::En, "nexus.solo"));
+        named_control(&tree, "Group", "Region 1 · This computer · — · Host");
+        assert!(cx.debug_bounds("nexus-region-1").is_none());
     });
 }
 
