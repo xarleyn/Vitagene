@@ -5584,10 +5584,13 @@ dependencies = [
 name = "vitagene-desktop"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "criterion",
  "gpui",
  "gpui_platform",
  "image",
+ "serde",
+ "serde_json",
  "tiny-skia",
  "vitagene-genevm",
  "vitagene-genome",

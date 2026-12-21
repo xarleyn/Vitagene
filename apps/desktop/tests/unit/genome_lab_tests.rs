@@ -95,6 +95,36 @@ fn reference_library_roundtrips_and_preserves_unsaved_drafts() {
 }
 
 #[test]
+fn workshop_traits_open_from_the_library_and_match_both_inspector_languages() {
+    let entries = crate::genome_lab::library_genomes();
+    assert!(entries.starts_with(vitagene_scheduler::host::REFERENCE_GENOMES));
+    let mut library = crate::genome_lab::ReferenceLibrary::default();
+    let mut state = GenomeLabState::new();
+    for (name, ru, en) in [
+        ("night_keeper", "Ночник", "Night Keeper"),
+        ("night_blind", "Слепец", "Night Blind"),
+        ("resting_fin", "Тихий плавник", "Resting Fin"),
+        ("restless_fin", "Непоседа", "Restless Fin"),
+        ("patcher", "Латальщик", "Patcher"),
+        ("brittle", "Хрупкий", "Brittle"),
+    ] {
+        let index = entries.iter().position(|&(key, _)| key == name).unwrap();
+        let (reference, bytes) = genome_ref(entries[index].1);
+        library.switch(&mut state, Some(index));
+        assert_eq!(library.active(), Some(index));
+        assert_eq!(state.base().unwrap().bytes, bytes);
+        for (language, expected) in [(Language::Ru, ru), (Language::En, en)] {
+            let text = tr(language, &format!("lab.library.{name}"));
+            assert_eq!(crate::genome_lab::library_label(index, text), expected);
+            assert_eq!(
+                crate::DesktopRuntime::inspector_reference_name(language, &reference).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
 fn draft_load_edit_mapping_conflict_rollback_and_invalidation() {
     let mut state = GenomeLabState::new();
     let (reference, bytes) = genome_ref(VALID_ASM);

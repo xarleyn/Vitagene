@@ -117,6 +117,7 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn open_world_wizard_with_catalog(&mut self, cx: &mut Context<Self>) {
+        self.workshop.visible = false;
         self.reload_scenario_catalog();
         self.world_launch_error = None;
         self.ui.open_overlay(Overlay::WorldWizard);
@@ -199,6 +200,18 @@ impl DesktopRuntime {
                 return;
             }
         };
+        self.start_studio_world(prepared, cx);
+    }
+
+    pub(crate) fn start_studio_world(
+        &mut self,
+        prepared: PreparedScenarioLaunch,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_world_launch.is_some() {
+            return;
+        }
+        self.world_launch_error = None;
         let world_epoch = self.next_world_epoch();
         let repository_dir = self.launch_repository_dir();
         match start_background_launch(
@@ -245,6 +258,7 @@ impl DesktopRuntime {
     }
 
     fn apply_launched_world(&mut self, bridge: SimBridge, meta: WorldLaunchMeta) {
+        self.workshop.visible = false;
         let checkpoint_support = bridge.status().checkpoint_support;
         // Replace the bridge only after the new host + worker exist.
         self.bridge = bridge;

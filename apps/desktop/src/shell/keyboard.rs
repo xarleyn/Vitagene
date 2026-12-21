@@ -15,6 +15,10 @@ impl DesktopRuntime {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         let lower = key.to_ascii_lowercase();
+        if self.workshop_key(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Global Leaderboard / Hall of Fame shortcut (VIT-142), including when
         // the modal leaderboard panel itself or an editor field holds focus.
         if vitagene_ui_leaderboard::matches_shortcut(

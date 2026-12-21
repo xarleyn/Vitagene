@@ -489,7 +489,8 @@ impl ScenarioId {
 
 /// Draft of WorldConfig input fields owned by the UI wizard. All numeric
 /// fields are strings so validation is explicit and never silently coerces.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldConfigDraft {
     pub seed: String,
     pub ticks: String,

@@ -48,6 +48,7 @@ mod debugger_v2_ui;
 mod demo_world;
 mod editor_window;
 mod scenario_catalog;
+mod scenario_ecology;
 #[allow(dead_code)]
 #[path = "../../headless/src/scenario_json.rs"]
 mod scenario_json;
@@ -56,6 +57,8 @@ mod scenario_runtime;
 #[allow(dead_code)]
 #[path = "../../headless/src/scenario_shared.rs"]
 mod scenario_shared;
+mod scenario_shelf;
+mod workshop;
 pub(crate) use editor_window::GenomeEditorWindow;
 #[cfg(test)]
 #[path = "../tests/unit/desktop_support.rs"]
@@ -1097,6 +1100,7 @@ struct DesktopRuntime {
     genome_lab_apply_pending: Option<PendingLabApply>,
     /// Desktop scenario catalog resolved through the shared asset resolver.
     scenario_catalog: scenario_catalog::ScenarioCatalog,
+    workshop: workshop::Workshop,
     /// Real `GetCapabilities` reply from the attached host (when available).
     host_capabilities: Option<vitagene_protocol::sim::CapabilitiesV1>,
     /// Correlation id of the in-flight `GetCapabilities` query.

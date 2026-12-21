@@ -2082,3 +2082,6 @@ fn accessibility_left_rail_right_tooltip_visible_on_hover_and_focus_within_windo
         assert!(node_label(tooltip).contains("Лаборатория"));
     });
 }
+
+#[path = "accessibility_tests/workshop.rs"]
+mod workshop;

@@ -15,6 +15,18 @@ impl Render for DesktopRuntime {
             a11y_ui::ControlKind::Button,
         ));
         self.sync_a11y_overlay_focus(window, cx);
+        // Wizard and editor share an overlay. A replaced control cannot
+        // retain keyboard focus across a page transition.
+        if std::mem::take(&mut self.workshop.focus_dialog)
+            && self.ui.overlay == Overlay::WorldWizard
+        {
+            let root = a11y_ui::a11y_focus_handle(
+                cx,
+                a11y_ui::OVERLAY_ROOT_KEY,
+                a11y_ui::ControlKind::Container,
+            );
+            window.focus(&root, cx);
+        }
         self.bind_main_window(window, cx);
         self.publish_runtime_global(cx);
         if self.ui.overlay != Overlay::None && self.viewport_controls_open {

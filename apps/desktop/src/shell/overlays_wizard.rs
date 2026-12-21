@@ -3,6 +3,9 @@ use crate::*;
 
 impl DesktopRuntime {
     pub(crate) fn world_wizard_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.workshop.visible {
+            return self.workshop_overlay(cx);
+        }
         let lang = self.ui.language;
         let wizard = self.ui.wizard.clone();
         let steps = WizardStep::ALL
@@ -732,7 +735,29 @@ impl DesktopRuntime {
                         ),
                     )),
             )
-            .child(div().flex().flex_wrap().gap_1().children(steps))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(Self::compact_button(
+                        "wizard-workshop",
+                        tr(lang, "wizard.workshop"),
+                        true,
+                        TEAL,
+                        cx,
+                        |this, _, cx| this.open_workshop(false, cx),
+                    ))
+                    .child(Self::compact_button(
+                        "wizard-library",
+                        tr(lang, "wizard.library"),
+                        false,
+                        TEAL,
+                        cx,
+                        |this, _, cx| this.open_workshop(true, cx),
+                    ))
+                    .children(steps),
+            )
             .child(body)
             .child(nav);
         self.modal_backdrop(cx, card, |this, cx| this.close_overlay(cx))

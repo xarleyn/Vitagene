@@ -151,6 +151,12 @@ impl DesktopRuntime {
                 "alert_sail" => Some("lab.library.alert_sail"),
                 "armored_filter" => Some("lab.library.armored_filter"),
                 "dawn_spore" => Some("lab.library.dawn_spore"),
+                "night_keeper" => Some("lab.library.night_keeper"),
+                "night_blind" => Some("lab.library.night_blind"),
+                "resting_fin" => Some("lab.library.resting_fin"),
+                "restless_fin" => Some("lab.library.restless_fin"),
+                "patcher" => Some("lab.library.patcher"),
+                "brittle" => Some("lab.library.brittle"),
                 "reclaim_sail" => Some("lab.library.reclaim_sail"),
                 _ => None,
             };

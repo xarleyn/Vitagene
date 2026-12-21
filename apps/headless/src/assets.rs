@@ -41,6 +41,30 @@ pub struct EmbeddedAsset {
 /// including the mandatory G0/G1/G2 trio).
 pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
     EmbeddedAsset {
+        relative_path: "genomes/traits/night_keeper.asm",
+        source: include_str!("../../../genomes/traits/night_keeper.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/traits/night_blind.asm",
+        source: include_str!("../../../genomes/traits/night_blind.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/traits/resting_fin.asm",
+        source: include_str!("../../../genomes/traits/resting_fin.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/traits/restless_fin.asm",
+        source: include_str!("../../../genomes/traits/restless_fin.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/traits/patcher.asm",
+        source: include_str!("../../../genomes/traits/patcher.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/traits/brittle.asm",
+        source: include_str!("../../../genomes/traits/brittle.asm"),
+    },
+    EmbeddedAsset {
         relative_path: "genomes/navigation/pathfinder.asm",
         source: include_str!("../../../genomes/navigation/pathfinder.asm"),
     },
