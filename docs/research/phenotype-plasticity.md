@@ -60,7 +60,7 @@ ISA, придавать силуэту механический эффект и�
 | `WAVINESS 0 SHAPE Rod PARAM 65535` | 92 / 84 / 0 | 35 667 152 | 50 258 736 | `33cf26c5664b` |
 | `WAVINESS 1 SHAPE Lobed PARAM 65535` | 92 / 84 / 0 | 35 667 152 | 50 258 736 | `acdfb8d7117d` |
 
-Для повторения укажи каждую из трёх программ в параметре `--genome`.
+Для повтора нужны три запуска, по одному на каждую программу в параметре `--genome`.
 
 ```sh
 cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json --genome assets/genomes/reference/g0_phototroph.asm --ticks 480 --summary-every 60 --no-timing

@@ -155,8 +155,8 @@ Headless, deterministic presentation model for ADR-0025 / `docs/18` §3–6.
   гистерезис ±10% и сохраняют состояние по `cell_id` между кадрами (повторный
   рендер того же входа и перестановка входных клеток дают одинаковые уровни).
 - Новые поля `LodConfig`, `RenderFieldLayer`, `CellInstance` и `FieldLayerView`
-  имеют значения по умолчанию (`Default`); при создании `RenderFieldLayer`
-  без метаданных используйте `..RenderFieldLayer::default()`.
+  имеют значения по умолчанию (`Default`). Для `RenderFieldLayer`
+  без метаданных подходит `..RenderFieldLayer::default()`.
 
 ## Ответственность
 - Headless VFX-модель `vitagene_render::fx`: нормализация событий, тайминги,

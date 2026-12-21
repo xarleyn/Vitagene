@@ -112,8 +112,8 @@ muted}`, `radii.{sm, md}`, `spacing.{grid, xs, sm, md, lg}`, `typography.*`,
 1. **Truncate + Tooltip.** Любой текст в списке, таблице, строке или бейдже
    фиксированной/адаптивной ширины должен иметь `min_w(0)` +
    `overflow_hidden` + `text_ellipsis()`/`truncate` и полный текст в
-   тултипе/`aria_description`. Используйте `TruncatedText`, `KeyValueRow`,
-   `Tooltip` и `DataTable`; не допускайте вылезания текста за карточку,
+   подсказке или `aria_description`. Для этого подходят `TruncatedText`, `KeyValueRow`,
+   `Tooltip` и `DataTable`. Текст должен помещаться в карточку,
    строку или панель (актуально для Command Palette VIT-195, Inspector
    VIT-196…199, шапки/рейла VIT-193/194, Leaderboard VIT-168…172, Genome Lab
    VIT-174…179).

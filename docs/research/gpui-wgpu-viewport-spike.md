@@ -105,8 +105,8 @@ readback-байтов, потребителю (например, `apps/desktop`)
 
 - `gpui_platform_windows` тянет `gpui_renderer_d3d11`; `gpui_renderer_d3d11::
   DirectXDevices` создаёт `IDXGIAdapter1` и `ID3D11Device`/`ID3D11DeviceContext`
-  через `D3D11CreateDevice` внутри приватного модуля. Публичного API «дай
-  `ID3D11Device`» у GPUI нет; `gpui_renderer_d3d11` в зависимостях только у
+  через `D3D11CreateDevice` внутри приватного модуля. Публичного API для
+  получения `ID3D11Device` у GPUI нет. `gpui_renderer_d3d11` в зависимостях только у
   `gpui_platform_windows`, не у приложения.
 - `gpui_renderer_wgpu` (Linux/Web) использует `wgpu = "31.0.1"`; на Windows этот
   рендерер не подключается.
@@ -226,7 +226,7 @@ BGRA, `RgbaImage` здесь — только контейнер для влад
     2.050 мс; `max` до 8.135 мс в первом прогоне.
   - `WGPU_BACKEND` не задан: выбран Vulkan (как и ожидалось по умолчанию wgpu на
     этой машине); на результат влияет порядок перечисления бэкендов/драйверов,
-    для воспроизводимости указывайте `WGPU_BACKEND` явно.
+    для воспроизводимости важно явное значение `WGPU_BACKEND`.
 - **Интерпретация:** readback-путь на этой машине укладывается в ~1.3–2.4 мс
   round-trip на кадр (без GPUI), т.е. по грубой оценке позволяет держать
   ≥60 FPS по этой части с большим запасом, **но** это не измерение FPS вьюпорта:
