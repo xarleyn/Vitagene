@@ -1,0 +1,20 @@
+[package]
+name = "vitagene-lan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Vitagene LAN discovery, paired QUIC sessions and regional execution"
+
+[dependencies]
+vitagene-scheduler = { workspace = true, features = ["virtual-cluster"] }
+blake3.workspace = true
+zstd.workspace = true
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+tokio = { version = "1.54.2", features = ["net", "rt", "sync", "time", "macros"] }
+getrandom = "0.4.4"
+
+[dev-dependencies]
+vitagene-protocol.workspace = true

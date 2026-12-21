@@ -179,6 +179,7 @@ Vitagene/
 │   │   └── genome-editor/           # headless-крейт (не GPUI)
 │   ├── runtime/                     # движок, протокол, рендер, инфраструктура
 │   │   ├── scheduler/
+│   │   ├── lan/                     # локальная сеть, ADR-0061
 │   │   ├── protocol/
 │   │   ├── persistence/
 │   │   ├── replay/

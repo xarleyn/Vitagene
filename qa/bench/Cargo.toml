@@ -25,6 +25,7 @@ optional = true
 
 [dev-dependencies]
 criterion = "=0.8.2"
+vitagene-lan.workspace = true
 tempfile.workspace = true
 vitagene-lineage.workspace = true
 vitagene-persistence.workspace = true
@@ -33,6 +34,10 @@ vitagene-render.workspace = true
 
 [[bench]]
 name = "scheduler"
+harness = false
+
+[[bench]]
+name = "lan_regions"
 harness = false
 
 [[bench]]

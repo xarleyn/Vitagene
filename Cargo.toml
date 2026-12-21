@@ -45,6 +45,7 @@ vitagene-evolution = { path = "crates/sim/evolution" }
 vitagene-morphogenesis = { path = "crates/sim/morphogenesis" }
 vitagene-gpu = { path = "crates/runtime/gpu" }
 vitagene-scheduler = { path = "crates/runtime/scheduler" }
+vitagene-lan = { path = "crates/runtime/lan" }
 vitagene-lineage = { path = "crates/sim/lineage" }
 vitagene-persistence = { path = "crates/runtime/persistence" }
 vitagene-replay = { path = "crates/runtime/replay" }

@@ -1,0 +1,187 @@
+//! Explicit LAN participation for a single authoritative world (ADR-0061).
+//! The simulation thread never owns an endpoint and the UI never waits for I/O.
+
+mod discovery;
+mod executor;
+mod session;
+mod wire;
+
+use std::{
+    collections::BTreeMap,
+    net::{Ipv4Addr, SocketAddrV4},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc;
+use vitagene_scheduler::regions::{RegionExecutor, RegionSource};
+
+pub const DISCOVERY_PORT: u16 = 47382;
+type Shared = Arc<Mutex<State>>;
+type Result<T> = std::result::Result<T, String>;
+const COMMAND_LIMIT: usize = 32;
+const WORK_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct State {
+    view: LanSnapshot,
+    offers: BTreeMap<String, discovery::Offer>,
+    peers: Vec<executor::Peer>,
+    local: executor::Meter,
+}
+
+impl State {
+    fn snapshot(&self) -> LanSnapshot {
+        let mut view = self.view.clone();
+        view.servers = self
+            .offers
+            .values()
+            .map(|offer| offer.server.clone())
+            .collect();
+        if matches!(view.mode, LanMode::Hosting | LanMode::Working) {
+            view.nodes.push(self.local.read("Этот ПК", true));
+            view.nodes.extend(
+                self.peers
+                    .iter()
+                    .filter(|p| p.online())
+                    .map(|p| p.meter.read(&p.name, false)),
+            );
+        }
+        view
+    }
+
+    fn stop(&mut self) {
+        for peer in &self.peers {
+            peer.disconnect();
+        }
+        *self = Self::default();
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LanServer {
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LanNode {
+    pub name: String,
+    pub local: bool,
+    pub busy_us: u64,
+    pub roundtrip_us: u64,
+    pub units_vm: u64,
+    pub units_fields: u64,
+    pub units_physics: u64,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanMode {
+    #[default]
+    Off,
+    Hosting,
+    Searching,
+    Connecting,
+    Working,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LanSnapshot {
+    pub mode: LanMode,
+    pub code: String,
+    pub address: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub servers: Vec<LanServer>,
+    pub nodes: Vec<LanNode>,
+    pub tick: u64,
+}
+
+impl std::fmt::Debug for LanSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LanSnapshot")
+            .field("mode", &self.mode)
+            .field("nodes", &self.nodes)
+            .field("tick", &self.tick)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum LanAction {
+    Host,
+    Search,
+    Probe(String),
+    Join { server: LanServer, code: String },
+    Stop,
+}
+
+impl std::fmt::Debug for LanAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Host => "Host",
+            Self::Search => "Search",
+            Self::Probe(_) => "Probe",
+            Self::Join { .. } => "Join",
+            Self::Stop => "Stop",
+        })
+    }
+}
+
+/// A session starts networking only in response to a local command.
+pub struct Client {
+    address: SocketAddrV4,
+    shared: Shared,
+    commands: OnceLock<mpsc::Sender<LanAction>>,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self::new(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT))
+    }
+}
+
+impl Client {
+    pub fn new(address: SocketAddrV4) -> Self {
+        Self {
+            address,
+            shared: Arc::default(),
+            commands: OnceLock::new(),
+        }
+    }
+
+    pub fn snapshot(&self) -> LanSnapshot {
+        self.shared.lock().unwrap().snapshot()
+    }
+
+    pub fn dispatch(&self, action: LanAction) {
+        let commands = self.commands.get_or_init(|| {
+            let (send, receive) = mpsc::channel(COMMAND_LIMIT);
+            let shared = self.shared.clone();
+            let address = self.address;
+            let _ = std::thread::Builder::new()
+                .name("vitagene-lan".into())
+                .spawn(move || {
+                    match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(runtime) => runtime.block_on(session::control(address, receive, shared)),
+                        Err(error) => shared.lock().unwrap().view.error = Some(error.to_string()),
+                    }
+                });
+            send
+        });
+        if commands.try_send(action).is_err() {
+            self.shared.lock().unwrap().view.error =
+                Some("Сетевой поток занят или недоступен".into());
+        }
+    }
+}
+
+impl RegionSource for Client {
+    fn begin_tick(&self) -> Option<Box<dyn RegionExecutor>> {
+        self.commands.get()?;
+        executor::assignment(&self.shared)
+    }
+}
