@@ -125,7 +125,9 @@ fn resolve_checkpoint_id(
     }
 }
 
-fn load_checkpoint(value: &str) -> Result<(Simulation, vitagene_protocol::ManifestV1), String> {
+pub(crate) fn load_checkpoint(
+    value: &str,
+) -> Result<(Simulation, vitagene_protocol::ManifestV1), String> {
     let (repo_path, explicit) = match value.split_once('#') {
         Some((repo, id)) => (repo, Some(id)),
         None => (value, None),

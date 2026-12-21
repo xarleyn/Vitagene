@@ -61,6 +61,8 @@ jobs:
             libfontconfig1-dev libfreetype-dev
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (virtual and network clusters)
+        run: cargo clippy -p vitagene-headless -p vitagene-scheduler --features network-cluster,virtual-cluster --all-targets --locked -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -88,6 +90,10 @@ jobs:
         run: cargo check --workspace --all-targets --locked
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Check single-world partitioning and transport faults
+        run: |
+          cargo test -p vitagene-scheduler --features virtual-cluster --locked virtual_cluster
+          cargo test -p vitagene-headless --features network-cluster --locked
       - name: Desktop smoke (Windows)
         if: runner.os == 'Windows'
         run: cargo test -p vitagene-desktop --locked

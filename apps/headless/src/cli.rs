@@ -422,6 +422,8 @@ MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
 Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
         env!("CARGO_PKG_VERSION")
     );
+    #[cfg(feature = "virtual-cluster")]
+    println!("  cluster --help          проверка и распределённое исполнение одного мира");
 }
 
 pub(crate) fn print_grid_help() {

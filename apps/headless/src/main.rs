@@ -28,6 +28,8 @@ mod artifacts;
 mod assets;
 mod bundle;
 mod cli;
+#[cfg(feature = "virtual-cluster")]
+mod cluster;
 mod data_dir;
 mod evolution_tree;
 mod export;
@@ -77,6 +79,8 @@ fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     match raw_args.split_first() {
         Some((command, args)) if command == "grid" => return grid_command(args),
+        #[cfg(feature = "virtual-cluster")]
+        Some((command, args)) if command == "cluster" => return cluster::run(args),
         _ => {}
     }
     if raw_args.first().map(String::as_str) == Some("replay") {
