@@ -62,7 +62,13 @@ jobs:
       - name: Package archives and checksums
         shell: bash
         run: |
+          set -euo pipefail
+          version_args=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version_args=(--version "${GITHUB_REF_NAME#v}")
+          fi
           dotnet run --file scripts/package-release.cs -- \
+            "${version_args[@]}" \
             --bin-dir target/release \
             --out-dir dist \
             --os "${{ matrix.platform }}" \
@@ -103,6 +109,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
@@ -119,12 +128,17 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/SHA256SUMS.txt --clobber
           else
+            notes=(--generate-notes)
+            if [[ -f "docs/releases/$tag.md" ]]; then
+              notes=(--notes-file "docs/releases/$tag.md")
+            fi
             gh release create "$tag" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/SHA256SUMS.txt \
-              --title "Vitagene $tag" --generate-notes --verify-tag
+              --title "Vitagene $tag" "${notes[@]}" --verify-tag
           fi
