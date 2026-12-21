@@ -8,7 +8,7 @@ use vitagene_scheduler::{
 };
 use vitagene_world::FieldChannel;
 
-const FILTER: &str = include_str!("../../../genomes/defense/filter.asm");
+const FILTER: &str = include_str!("../../../assets/genomes/defense/filter.asm");
 const FIRST: CellId = CellId(1);
 const PERIOD: u64 = 300;
 const SIDE: u32 = 32;

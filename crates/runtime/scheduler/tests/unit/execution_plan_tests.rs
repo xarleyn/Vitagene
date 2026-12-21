@@ -121,7 +121,7 @@ fn genesis() -> Simulation {
         .flat_map(|y| [16, 29, 35, 48].map(|x| Vec2::new(Fx::from_ratio(x, 4), Fx::from_int(y))))
         .collect();
     let genome = assemble(include_str!(
-        "../../../../../genomes/reference/g6_filament.asm"
+        "../../../../../assets/genomes/reference/g6_filament.asm"
     ))
     .unwrap();
     Simulation::new_with_founders_at(config, &[genome], Some(&positions)).unwrap()

@@ -421,11 +421,11 @@ fn run_small_simulation_succeeds_and_reports_division() {
 #[test]
 fn s2_uniform_control_scenario_has_equal_total_nutrient_mass() {
     let patchy: ScenarioFile = parse_scenario_str(include_str!(
-        "../../../../scenarios/s2_patchy_nutrients.json"
+        "../../../../assets/scenarios/s2_patchy_nutrients.json"
     ))
     .unwrap();
     let uniform: ScenarioFile = parse_scenario_str(include_str!(
-        "../../../../scenarios/s2_uniform_control.json"
+        "../../../../assets/scenarios/s2_uniform_control.json"
     ))
     .unwrap();
     let mut patchy_config = SimConfig::default();

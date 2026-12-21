@@ -6,9 +6,9 @@
 
 use vitagene_genome::*;
 
-const G16_ASM: &str = include_str!("../../../../genomes/reference/g16_family_hunter.asm");
-const G17_ASM: &str = include_str!("../../../../genomes/reference/g17_swarm.asm");
-const G18_ASM: &str = include_str!("../../../../genomes/reference/g18_mimic.asm");
+const G16_ASM: &str = include_str!("../../../../assets/genomes/reference/g16_family_hunter.asm");
+const G17_ASM: &str = include_str!("../../../../assets/genomes/reference/g17_swarm.asm");
+const G18_ASM: &str = include_str!("../../../../assets/genomes/reference/g18_mimic.asm");
 
 const FAMILY_A: [u16; 8] = [
     0xA101, 0xA102, 0xA103, 0xA104, 0xA105, 0xA106, 0xA107, 0xA108,

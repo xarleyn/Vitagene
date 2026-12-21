@@ -9,7 +9,7 @@
   "genomes": [
     {
       "role": "founder",
-      "path": "genomes/reference/g1_dark_response.asm",
+      "path": "assets/genomes/reference/g1_dark_response.asm",
       "source_blake3": "066befedd31cc42793757799e318f696705103c44e776d09dc9d2c5f411c2823",
       "canonical_blake3": "281c5133e0b2faa120d2f4a46f1fac8323cdabfbc34aa9a4749e0e2efc47e989",
       "instructions": 12,
@@ -28,7 +28,7 @@
     "replication_starts": 0,
     "division_attempts": 0
   },
-  "lineage_digest": "37795090b6f5fcbd5e339f9e8b1b30da490f9437ecf6fc7cb34b9b782bdb4172",
+  "lineage_digest": "92b16bd00bf397ce422abfb08fd802c854dee958c511e90f56e3df960c138c88",
   "milestone_count": 3,
   "milestone_ticks": [
     20,

@@ -12,7 +12,7 @@ use vitagene_mcp::governance::GovernanceConfig;
 use vitagene_mcp::lab::{ControlOptions, WorldSpec, spawn_built_world};
 use vitagene_mcp::launch::build_gateway;
 
-const G0_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
+const G0_ASM: &str = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
 

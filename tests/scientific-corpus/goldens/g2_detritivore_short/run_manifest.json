@@ -130,7 +130,7 @@
   "genomes": [
     {
       "role": "founder",
-      "path": "genomes/reference/g2_detritivore.asm",
+      "path": "assets/genomes/reference/g2_detritivore.asm",
       "source_blake3": "b571ac8a5e20eec5775c4152a4cc9e6d3a7f40184b0d2237483c0bcd20b6e652",
       "canonical_blake3": "09ed56aa4a92068c974c20171bdcc08d2ea55c1252f9e22779b23e7b8edc15c0",
       "instructions": 4,

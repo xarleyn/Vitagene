@@ -9,7 +9,7 @@ use crate::viewport_capture::{
     ViewportCaptureError, ViewportCaptureLimits, ViewportCaptureOutcome, ViewportFrameHeader,
 };
 
-const G0_ASM: &str = include_str!("../../../../../genomes/reference/g0_phototroph.asm");
+const G0_ASM: &str = include_str!("../../../../../assets/genomes/reference/g0_phototroph.asm");
 
 fn small_sim() -> Simulation {
     let config = SimConfig {

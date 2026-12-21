@@ -18,7 +18,7 @@ fn reference_genomes() -> Vec<(String, String)> {
         .join("..")
         .join("..")
         .join("..")
-        .join("genomes")
+        .join("assets/genomes")
         .join("reference");
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
         .expect("reference genomes directory")

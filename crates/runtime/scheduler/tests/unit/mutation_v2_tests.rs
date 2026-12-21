@@ -15,7 +15,7 @@ use vitagene_persistence::{CommitRequest, VgsImportOptions, WorldRepository};
 use vitagene_protocol::CheckpointReason;
 use vitagene_protocol::snapshot_v2::{SchedulerStateV2, WorldConfigV2};
 
-const G0_ASM: &str = include_str!("../../../../../genomes/reference/g0_phototroph.asm");
+const G0_ASM: &str = include_str!("../../../../../assets/genomes/reference/g0_phototroph.asm");
 const HOLD_ASM: &str = "GENE Hold\n    HALT\nEND\n";
 
 fn step_checked(sim: &mut Simulation) {

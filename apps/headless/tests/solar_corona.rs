@@ -23,7 +23,7 @@ const TISSUE: u64 = 25;
 const CORE: [u64; 9] = [7, 8, 9, 12, 13, 14, 17, 18, 19];
 
 fn repository() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets")
 }
 
 fn launch(root: PathBuf) -> Simulation {
@@ -919,7 +919,7 @@ fn one_founder_can_build_connected_tissue_without_a_template() {
     };
     let mut sim = Simulation::from_asm(
         config,
-        include_str!("../../../genomes/reference/g26_corona.asm"),
+        include_str!("../../../assets/genomes/reference/g26_corona.asm"),
     )
     .unwrap();
     sim.run_ticks(1800).unwrap();

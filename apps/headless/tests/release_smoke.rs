@@ -86,8 +86,14 @@ fn packaged_binary_with_next_to_exe_assets_runs_from_arbitrary_cwd() {
 
     let packaged_binary = package.join(binary_name());
     copy_file(&binary_path(), &packaged_binary);
-    copy_dir(&repo_root().join("genomes"), &package.join("genomes"));
-    copy_dir(&repo_root().join("scenarios"), &package.join("scenarios"));
+    copy_dir(
+        &repo_root().join("assets/genomes"),
+        &package.join("genomes"),
+    );
+    copy_dir(
+        &repo_root().join("assets/scenarios"),
+        &package.join("scenarios"),
+    );
 
     // A scenario shipped next to the exe, resolved by bare filename from an
     // unrelated CWD; its `genome` is relative to the scenario directory

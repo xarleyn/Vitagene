@@ -9,7 +9,7 @@ use vitagene_scheduler::{
 };
 use vitagene_world::World;
 
-const G10_ASM: &str = include_str!("../../../../genomes/reference/g10_stalker.asm");
+const G10_ASM: &str = include_str!("../../../../assets/genomes/reference/g10_stalker.asm");
 const DARK: i32 = 0;
 const OBSERVE_AT: u64 = 130;
 const DARK_TICKS: u64 = 300;

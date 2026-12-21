@@ -9,7 +9,7 @@ pub(crate) const MINIMAL_TEMPLATE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 
 /// Phototroph-like template embedded from the reference G0 assembly source.
 pub(crate) const PHOTOTROPH_TEMPLATE_ASM: &str =
-    include_str!("../../../../genomes/reference/g0_phototroph.asm");
+    include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
 
 /// Stable identifier and labels of a built-in genome template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -6,8 +6,8 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{HOST_WORLD_ID, Ruleset, SimConfig, Simulation, TickCapturePlan};
 use vitagene_world::WorldConfig;
 
-const SCOUT: &str = include_str!("../../../../genomes/navigation/pathfinder.asm");
-const RIDER: &str = include_str!("../../../../genomes/navigation/wake_follower.asm");
+const SCOUT: &str = include_str!("../../../../assets/genomes/navigation/pathfinder.asm");
+const RIDER: &str = include_str!("../../../../assets/genomes/navigation/wake_follower.asm");
 const FOOD: &str = "GENE Idle PRIORITY 10\n HALT\nEND";
 const GUIDE: CellId = CellId(1);
 const PREY: CellId = CellId(2);

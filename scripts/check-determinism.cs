@@ -138,7 +138,7 @@ internal static class DeterminismChecker
             {
                 foreach (var scenario in DefaultScenarios)
                 {
-                    var scenarioPath = Path.Combine(root, scenario.RelativePath);
+                    var scenarioPath = Path.Combine(root, "assets", scenario.RelativePath);
                     if (!File.Exists(scenarioPath))
                     {
                         throw new FileNotFoundException(
@@ -163,7 +163,7 @@ internal static class DeterminismChecker
                             "--report-json", reportPath,
                         ]);
 
-                        var (exitCode, stdout, stderr) = RunHeadless(binary, root, runArgs);
+                        var (exitCode, stdout, stderr) = RunHeadless(binary, Path.Combine(root, "assets"), runArgs);
                         if (exitCode != 0)
                         {
                             Console.Error.WriteLine(
@@ -234,7 +234,7 @@ internal static class DeterminismChecker
               --binary <path>   vitagene-headless executable (default: auto-detect target/debug or target/release)
               --out-dir <dir>   write one canonical report per scenario for cross-platform comparison
               --repeats <n>     number of runs per scenario (default: 3, minimum: 2)
-              --root <path>     repository root (default: nearest parent with rust-toolchain.toml and scenarios/)
+              --root <path>     repository root (default: nearest parent with rust-toolchain.toml and assets/scenarios/)
               --self-test       verify report comparison and state_hash extraction logic
               --help, -h        show this help
             """);
@@ -256,7 +256,7 @@ internal static class DeterminismChecker
         while (!string.IsNullOrEmpty(current))
         {
             if (File.Exists(Path.Combine(current, "rust-toolchain.toml"))
-                && Directory.Exists(Path.Combine(current, "scenarios")))
+                && Directory.Exists(Path.Combine(current, "assets", "scenarios")))
             {
                 return current;
             }
@@ -271,7 +271,7 @@ internal static class DeterminismChecker
         var workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE");
         if (!string.IsNullOrWhiteSpace(workspace)
             && File.Exists(Path.Combine(workspace, "rust-toolchain.toml"))
-            && Directory.Exists(Path.Combine(workspace, "scenarios")))
+            && Directory.Exists(Path.Combine(workspace, "assets", "scenarios")))
         {
             return Path.GetFullPath(workspace);
         }

@@ -16,7 +16,7 @@
   "scenario": {
     "name": "s1_light_gradient_g1",
     "schema_version": 1,
-    "path": "scenarios/s1_light_gradient_g1.json",
+    "path": "assets/scenarios/s1_light_gradient_g1.json",
     "description": "S1 light gradient 0.1..1.0 across X; G1 dark-response control group (separate single-genome run).",
     "seeds_planned": [
       1000,
@@ -168,7 +168,7 @@
   "genomes": [
     {
       "role": "founder",
-      "path": "genomes/reference/g1_dark_response.asm",
+      "path": "assets/genomes/reference/g1_dark_response.asm",
       "source_blake3": "066befedd31cc42793757799e318f696705103c44e776d09dc9d2c5f411c2823",
       "canonical_blake3": "281c5133e0b2faa120d2f4a46f1fac8323cdabfbc34aa9a4749e0e2efc47e989",
       "instructions": 12,

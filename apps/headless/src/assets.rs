@@ -42,195 +42,195 @@ pub struct EmbeddedAsset {
 pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "genomes/traits/night_keeper.asm",
-        source: include_str!("../../../genomes/traits/night_keeper.asm"),
+        source: include_str!("../../../assets/genomes/traits/night_keeper.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/traits/night_blind.asm",
-        source: include_str!("../../../genomes/traits/night_blind.asm"),
+        source: include_str!("../../../assets/genomes/traits/night_blind.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/traits/resting_fin.asm",
-        source: include_str!("../../../genomes/traits/resting_fin.asm"),
+        source: include_str!("../../../assets/genomes/traits/resting_fin.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/traits/restless_fin.asm",
-        source: include_str!("../../../genomes/traits/restless_fin.asm"),
+        source: include_str!("../../../assets/genomes/traits/restless_fin.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/traits/patcher.asm",
-        source: include_str!("../../../genomes/traits/patcher.asm"),
+        source: include_str!("../../../assets/genomes/traits/patcher.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/traits/brittle.asm",
-        source: include_str!("../../../genomes/traits/brittle.asm"),
+        source: include_str!("../../../assets/genomes/traits/brittle.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/navigation/pathfinder.asm",
-        source: include_str!("../../../genomes/navigation/pathfinder.asm"),
+        source: include_str!("../../../assets/genomes/navigation/pathfinder.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/navigation/reef_scout.asm",
-        source: include_str!("../../../genomes/navigation/reef_scout.asm"),
+        source: include_str!("../../../assets/genomes/navigation/reef_scout.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/navigation/wake_follower.asm",
-        source: include_str!("../../../genomes/navigation/wake_follower.asm"),
+        source: include_str!("../../../assets/genomes/navigation/wake_follower.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g0_phototroph.asm",
-        source: include_str!("../../../genomes/reference/g0_phototroph.asm"),
+        source: include_str!("../../../assets/genomes/reference/g0_phototroph.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g1_dark_response.asm",
-        source: include_str!("../../../genomes/reference/g1_dark_response.asm"),
+        source: include_str!("../../../assets/genomes/reference/g1_dark_response.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g2_detritivore.asm",
-        source: include_str!("../../../genomes/reference/g2_detritivore.asm"),
+        source: include_str!("../../../assets/genomes/reference/g2_detritivore.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g3_sunseed.asm",
-        source: include_str!("../../../genomes/reference/g3_sunseed.asm"),
+        source: include_str!("../../../assets/genomes/reference/g3_sunseed.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g4_drifter.asm",
-        source: include_str!("../../../genomes/reference/g4_drifter.asm"),
+        source: include_str!("../../../assets/genomes/reference/g4_drifter.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g5_skittish.asm",
-        source: include_str!("../../../genomes/reference/g5_skittish.asm"),
+        source: include_str!("../../../assets/genomes/reference/g5_skittish.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g6_filament.asm",
-        source: include_str!("../../../genomes/reference/g6_filament.asm"),
+        source: include_str!("../../../assets/genomes/reference/g6_filament.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g7_rosette.asm",
-        source: include_str!("../../../genomes/reference/g7_rosette.asm"),
+        source: include_str!("../../../assets/genomes/reference/g7_rosette.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g8_recycler.asm",
-        source: include_str!("../../../genomes/reference/g8_recycler.asm"),
+        source: include_str!("../../../assets/genomes/reference/g8_recycler.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g9_reservoir.asm",
-        source: include_str!("../../../genomes/reference/g9_reservoir.asm"),
+        source: include_str!("../../../assets/genomes/reference/g9_reservoir.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g10_stalker.asm",
-        source: include_str!("../../../genomes/reference/g10_stalker.asm"),
+        source: include_str!("../../../assets/genomes/reference/g10_stalker.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g11_ambush.asm",
-        source: include_str!("../../../genomes/reference/g11_ambush.asm"),
+        source: include_str!("../../../assets/genomes/reference/g11_ambush.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g12_lancer.asm",
-        source: include_str!("../../../genomes/reference/g12_lancer.asm"),
+        source: include_str!("../../../assets/genomes/reference/g12_lancer.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g13_reef.asm",
-        source: include_str!("../../../genomes/reference/g13_reef.asm"),
+        source: include_str!("../../../assets/genomes/reference/g13_reef.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g14_tide.asm",
-        source: include_str!("../../../genomes/reference/g14_tide.asm"),
+        source: include_str!("../../../assets/genomes/reference/g14_tide.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g15_siphon.asm",
-        source: include_str!("../../../genomes/reference/g15_siphon.asm"),
+        source: include_str!("../../../assets/genomes/reference/g15_siphon.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g16_family_hunter.asm",
-        source: include_str!("../../../genomes/reference/g16_family_hunter.asm"),
+        source: include_str!("../../../assets/genomes/reference/g16_family_hunter.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g17_swarm.asm",
-        source: include_str!("../../../genomes/reference/g17_swarm.asm"),
+        source: include_str!("../../../assets/genomes/reference/g17_swarm.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g18_mimic.asm",
-        source: include_str!("../../../genomes/reference/g18_mimic.asm"),
+        source: include_str!("../../../assets/genomes/reference/g18_mimic.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g19_needle.asm",
-        source: include_str!("../../../genomes/reference/g19_needle.asm"),
+        source: include_str!("../../../assets/genomes/reference/g19_needle.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g20_ember.asm",
-        source: include_str!("../../../genomes/reference/g20_ember.asm"),
+        source: include_str!("../../../assets/genomes/reference/g20_ember.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g21_sail.asm",
-        source: include_str!("../../../genomes/reference/g21_sail.asm"),
+        source: include_str!("../../../assets/genomes/reference/g21_sail.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g22_skimmer.asm",
-        source: include_str!("../../../genomes/reference/g22_skimmer.asm"),
+        source: include_str!("../../../assets/genomes/reference/g22_skimmer.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g23_meadow.asm",
-        source: include_str!("../../../genomes/reference/g23_meadow.asm"),
+        source: include_str!("../../../assets/genomes/reference/g23_meadow.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g24_bough.asm",
-        source: include_str!("../../../genomes/reference/g24_bough.asm"),
+        source: include_str!("../../../assets/genomes/reference/g24_bough.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g25_grazer.asm",
-        source: include_str!("../../../genomes/reference/g25_grazer.asm"),
+        source: include_str!("../../../assets/genomes/reference/g25_grazer.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/sail_guard.asm",
-        source: include_str!("../../../genomes/defense/sail_guard.asm"),
+        source: include_str!("../../../assets/genomes/defense/sail_guard.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/skimmer_guard.asm",
-        source: include_str!("../../../genomes/defense/skimmer_guard.asm"),
+        source: include_str!("../../../assets/genomes/defense/skimmer_guard.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/ink_sail.asm",
-        source: include_str!("../../../genomes/defense/ink_sail.asm"),
+        source: include_str!("../../../assets/genomes/defense/ink_sail.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/mantle.asm",
-        source: include_str!("../../../genomes/defense/mantle.asm"),
+        source: include_str!("../../../assets/genomes/defense/mantle.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/filter.asm",
-        source: include_str!("../../../genomes/defense/filter.asm"),
+        source: include_str!("../../../assets/genomes/defense/filter.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/alert_sail.asm",
-        source: include_str!("../../../genomes/defense/alert_sail.asm"),
+        source: include_str!("../../../assets/genomes/defense/alert_sail.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/armored_filter.asm",
-        source: include_str!("../../../genomes/defense/armored_filter.asm"),
+        source: include_str!("../../../assets/genomes/defense/armored_filter.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/dawn_spore.asm",
-        source: include_str!("../../../genomes/defense/dawn_spore.asm"),
+        source: include_str!("../../../assets/genomes/defense/dawn_spore.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/defense/reclaim_sail.asm",
-        source: include_str!("../../../genomes/defense/reclaim_sail.asm"),
+        source: include_str!("../../../assets/genomes/defense/reclaim_sail.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g26_corona.asm",
-        source: include_str!("../../../genomes/reference/g26_corona.asm"),
+        source: include_str!("../../../assets/genomes/reference/g26_corona.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g27_mantle.asm",
-        source: include_str!("../../../genomes/reference/g27_mantle.asm"),
+        source: include_str!("../../../assets/genomes/reference/g27_mantle.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g28_suture.asm",
-        source: include_str!("../../../genomes/reference/g28_suture.asm"),
+        source: include_str!("../../../assets/genomes/reference/g28_suture.asm"),
     },
     EmbeddedAsset {
         relative_path: "genomes/reference/g29_pulse.asm",
-        source: include_str!("../../../genomes/reference/g29_pulse.asm"),
+        source: include_str!("../../../assets/genomes/reference/g29_pulse.asm"),
     },
 ];
 
@@ -238,119 +238,119 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
 pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/living_straits.json",
-        source: include_str!("../../../scenarios/living_straits.json"),
+        source: include_str!("../../../assets/scenarios/living_straits.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/reef_contact.json",
-        source: include_str!("../../../scenarios/reef_contact.json"),
+        source: include_str!("../../../assets/scenarios/reef_contact.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/dark_starvation.json",
-        source: include_str!("../../../scenarios/dark_starvation.json"),
+        source: include_str!("../../../assets/scenarios/dark_starvation.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/desktop_living.json",
-        source: include_str!("../../../scenarios/desktop_living.json"),
+        source: include_str!("../../../assets/scenarios/desktop_living.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/open_lagoon.json",
-        source: include_str!("../../../scenarios/open_lagoon.json"),
+        source: include_str!("../../../assets/scenarios/open_lagoon.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/guarded_lagoon.json",
-        source: include_str!("../../../scenarios/guarded_lagoon.json"),
+        source: include_str!("../../../assets/scenarios/guarded_lagoon.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/filter_bay.json",
-        source: include_str!("../../../scenarios/filter_bay.json"),
+        source: include_str!("../../../assets/scenarios/filter_bay.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/filter_garden.json",
-        source: include_str!("../../../scenarios/filter_garden.json"),
+        source: include_str!("../../../assets/scenarios/filter_garden.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/sunlit_refuge.json",
-        source: include_str!("../../../scenarios/sunlit_refuge.json"),
+        source: include_str!("../../../assets/scenarios/sunlit_refuge.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/tidal_archipelago.json",
-        source: include_str!("../../../scenarios/tidal_archipelago.json"),
+        source: include_str!("../../../assets/scenarios/tidal_archipelago.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",
-        source: include_str!("../../../scenarios/breathing_lagoon.json"),
+        source: include_str!("../../../assets/scenarios/breathing_lagoon.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/solar_corona.json",
-        source: include_str!("../../../scenarios/solar_corona.json"),
+        source: include_str!("../../../assets/scenarios/solar_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/living_corona.json",
-        source: include_str!("../../../scenarios/living_corona.json"),
+        source: include_str!("../../../assets/scenarios/living_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/mending_corona.json",
-        source: include_str!("../../../scenarios/mending_corona.json"),
+        source: include_str!("../../../assets/scenarios/mending_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/pulse_corona.json",
-        source: include_str!("../../../scenarios/pulse_corona.json"),
+        source: include_str!("../../../assets/scenarios/pulse_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/genesis_phototroph.json",
-        source: include_str!("../../../scenarios/genesis_phototroph.json"),
+        source: include_str!("../../../assets/scenarios/genesis_phototroph.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s1_light_gradient.json",
-        source: include_str!("../../../scenarios/s1_light_gradient.json"),
+        source: include_str!("../../../assets/scenarios/s1_light_gradient.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s1_light_gradient_g1.json",
-        source: include_str!("../../../scenarios/s1_light_gradient_g1.json"),
+        source: include_str!("../../../assets/scenarios/s1_light_gradient_g1.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s2_patchy_nutrients.json",
-        source: include_str!("../../../scenarios/s2_patchy_nutrients.json"),
+        source: include_str!("../../../assets/scenarios/s2_patchy_nutrients.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s2_uniform_control.json",
-        source: include_str!("../../../scenarios/s2_uniform_control.json"),
+        source: include_str!("../../../assets/scenarios/s2_uniform_control.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s3_periodic_stress.json",
-        source: include_str!("../../../scenarios/s3_periodic_stress.json"),
+        source: include_str!("../../../assets/scenarios/s3_periodic_stress.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s4_predation_detritus.json",
-        source: include_str!("../../../scenarios/s4_predation_detritus.json"),
+        source: include_str!("../../../assets/scenarios/s4_predation_detritus.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s5_parasitism_transfer.json",
-        source: include_str!("../../../scenarios/s5_parasitism_transfer.json"),
+        source: include_str!("../../../assets/scenarios/s5_parasitism_transfer.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s6_mutualism_crossfeeding.json",
-        source: include_str!("../../../scenarios/s6_mutualism_crossfeeding.json"),
+        source: include_str!("../../../assets/scenarios/s6_mutualism_crossfeeding.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s7_toxin_inhibition.json",
-        source: include_str!("../../../scenarios/s7_toxin_inhibition.json"),
+        source: include_str!("../../../assets/scenarios/s7_toxin_inhibition.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s8_seasonal_closed_cycle.json",
-        source: include_str!("../../../scenarios/s8_seasonal_closed_cycle.json"),
+        source: include_str!("../../../assets/scenarios/s8_seasonal_closed_cycle.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s9_family_predation.json",
-        source: include_str!("../../../scenarios/s9_family_predation.json"),
+        source: include_str!("../../../assets/scenarios/s9_family_predation.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s10_swarm_cohesion.json",
-        source: include_str!("../../../scenarios/s10_swarm_cohesion.json"),
+        source: include_str!("../../../assets/scenarios/s10_swarm_cohesion.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/s11_green_beard.json",
-        source: include_str!("../../../scenarios/s11_green_beard.json"),
+        source: include_str!("../../../assets/scenarios/s11_green_beard.json"),
     },
 ];
 
@@ -444,7 +444,7 @@ impl AssetResolver {
         Self::new(cli, env, exe_dir, cwd)
     }
 
-    /// Pure constructor for tests: `explicit` > `env` > `exe_dir` roots.
+    /// Explicit paths and installed data take precedence over a source checkout.
     pub fn new(
         explicit: Option<PathBuf>,
         env: Option<PathBuf>,
@@ -473,7 +473,15 @@ impl AssetResolver {
                 push_root(&mut roots, root.clone());
                 push_root(&mut roots, root.join("assets"));
             }
+            // Cargo places binaries under <workspace>/target/<profile>.
+            if let Some(target) = exe.parent()
+                && target.ends_with("target")
+                && let Some(workspace) = target.parent()
+            {
+                push_workspace_assets(&mut roots, workspace);
+            }
         }
+        push_workspace_assets(&mut roots, &cwd);
         Self { roots, cwd }
     }
 
@@ -529,10 +537,15 @@ impl AssetResolver {
             });
         }
         if let Some(dir) = scenario_dir {
-            let candidate = dir.join(requested_path);
+            // Relative scenario labels are part of cross-platform run manifests.
+            let logical = dir.join(requested_path);
+            let mut label = logical.display().to_string();
+            if cfg!(windows) && logical.is_relative() {
+                label = label.replace('\\', "/");
+            }
+            let candidate = self.cwd.join(logical);
             searched.push(candidate.clone());
-            if let Some(loaded) = try_load_genome_file(&candidate, &candidate.display().to_string())
-            {
+            if let Some(loaded) = try_load_genome_file(&candidate, &label) {
                 return Ok(loaded);
             }
         }
@@ -652,6 +665,12 @@ fn try_load_genome_file(path: &Path, label: &str) -> Option<LoadedAsset> {
             source,
             origin: AssetOrigin::File(path.to_path_buf()),
         })
+}
+
+fn push_workspace_assets(roots: &mut Vec<PathBuf>, workspace: &Path) {
+    if workspace.join("Cargo.toml").is_file() && workspace.join("rust-toolchain.toml").is_file() {
+        push_root(roots, workspace.join("assets"));
+    }
 }
 
 fn push_root(roots: &mut Vec<PathBuf>, root: PathBuf) {

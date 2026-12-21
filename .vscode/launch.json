@@ -38,7 +38,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/genesis_phototroph.json"
+        "assets/scenarios/genesis_phototroph.json"
       ],
       "cwd": "${workspaceFolder}",
       "sourceLanguages": [
@@ -56,7 +56,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/dark_starvation.json"
+        "assets/scenarios/dark_starvation.json"
       ],
       "cwd": "${workspaceFolder}",
       "sourceLanguages": [
@@ -74,7 +74,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/desktop_living.json",
+        "assets/scenarios/desktop_living.json",
         "--ticks",
         "300",
         "--summary-every",
@@ -96,7 +96,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/s1_light_gradient.json",
+        "assets/scenarios/s1_light_gradient.json",
         "--ticks",
         "200",
         "--summary-every",
@@ -118,7 +118,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/s2_patchy_nutrients.json",
+        "assets/scenarios/s2_patchy_nutrients.json",
         "--ticks",
         "200",
         "--summary-every",
@@ -140,7 +140,7 @@
       "program": "${workspaceFolder}/target/debug/vitagene-headless.exe",
       "args": [
         "--scenario",
-        "scenarios/s3_periodic_stress.json",
+        "assets/scenarios/s3_periodic_stress.json",
         "--ticks",
         "200",
         "--summary-every",
@@ -205,16 +205,16 @@
       "type": "pickString",
       "description": "Scenario JSON для headless-прогона",
       "options": [
-        "scenarios/genesis_phototroph.json",
-        "scenarios/dark_starvation.json",
-        "scenarios/desktop_living.json",
-        "scenarios/s1_light_gradient.json",
-        "scenarios/s1_light_gradient_g1.json",
-        "scenarios/s2_patchy_nutrients.json",
-        "scenarios/s2_uniform_control.json",
-        "scenarios/s3_periodic_stress.json"
+        "assets/scenarios/genesis_phototroph.json",
+        "assets/scenarios/dark_starvation.json",
+        "assets/scenarios/desktop_living.json",
+        "assets/scenarios/s1_light_gradient.json",
+        "assets/scenarios/s1_light_gradient_g1.json",
+        "assets/scenarios/s2_patchy_nutrients.json",
+        "assets/scenarios/s2_uniform_control.json",
+        "assets/scenarios/s3_periodic_stress.json"
       ],
-      "default": "scenarios/genesis_phototroph.json"
+      "default": "assets/scenarios/genesis_phototroph.json"
     },
     {
       "id": "headlessSeed",

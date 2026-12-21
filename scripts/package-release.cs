@@ -46,6 +46,7 @@ internal static class ReleasePackager
         public string? Version { get; private set; }
         public string[]? Products { get; private set; }
         public bool SelfTest { get; private set; }
+        public bool DryRun { get; private set; }
         public bool ShowHelp { get; private set; }
 
         public static Options Parse(string[] args)
@@ -79,6 +80,9 @@ internal static class ReleasePackager
                         break;
                     case "--self-test":
                         options.SelfTest = true;
+                        break;
+                    case "--dry-run":
+                        options.DryRun = true;
                         break;
                     case "--help":
                     case "-h":
@@ -146,6 +150,16 @@ internal static class ReleasePackager
             var binDir = ResolvePath(root, options.BinDir ?? Path.Combine("target", "release"));
             var outDir = ResolvePath(root, options.OutDir ?? "dist");
             var products = ResolveProducts(options.Products, root, binDir, os);
+            if (options.DryRun)
+            {
+                foreach (var product in products)
+                {
+                    var entries = CollectEntries(root, binDir, os, product);
+                    Console.WriteLine($"release-package: {ArchiveName(product.Id, version, os, arch)} ({entries.Count} files, dry run)");
+                    foreach (var entry in entries) Console.WriteLine($"  {entry.EntryName}");
+                }
+                return 0;
+            }
             Directory.CreateDirectory(outDir);
 
             var checksumLines = new List<string>();
@@ -153,7 +167,7 @@ internal static class ReleasePackager
             {
                 var archiveName = ArchiveName(product.Id, version, os, arch);
                 var archivePath = Path.Combine(outDir, archiveName);
-                PackageProduct(root, binDir, outDir, os, product, archivePath, version);
+                PackageProduct(root, binDir, os, product, archivePath, version);
                 var hash = Sha256Hex(archivePath);
                 var sidecar = archivePath + ".sha256";
                 File.WriteAllText(sidecar, $"{hash}  {archiveName}\n", Utf8NoBom);
@@ -190,6 +204,7 @@ internal static class ReleasePackager
               --version <semver>  release version (default: [workspace.package] version in Cargo.toml)
               --products <list>   comma-separated subset of vitagene-headless,vitagene-mcp,vitagene-bench,vitagene-desktop
               --self-test         verify archive staging, extraction listing and checksum logic
+              --dry-run           validate inputs and list archive contents without writing files
               --help, -h          show this help
             """);
     }
@@ -210,7 +225,7 @@ internal static class ReleasePackager
         {
             if (File.Exists(Path.Combine(current, "rust-toolchain.toml"))
                 && File.Exists(Path.Combine(current, "Cargo.toml"))
-                && Directory.Exists(Path.Combine(current, "genomes")))
+                && Directory.Exists(Path.Combine(current, "assets", "genomes")))
             {
                 return current;
             }
@@ -361,8 +376,8 @@ internal static class ReleasePackager
             "CHANGELOG.md",
             "README.md",
             "apps/headless/README.md",
-            "genomes/reference/g0_phototroph.asm",
-            "scenarios/genesis_phototroph.json",
+            "assets/genomes/reference/g0_phototroph.asm",
+            "assets/scenarios/genesis_phototroph.json",
         })
         {
             var path = Path.Combine(root, required);
@@ -416,14 +431,7 @@ internal static class ReleasePackager
         return $"{productId}-{version}-{os}-{arch}{extension}";
     }
 
-    private static void PackageProduct(
-        string root,
-        string binDir,
-        string outDir,
-        string os,
-        Product product,
-        string archivePath,
-        string version)
+    private static List<ArchiveEntry> CollectEntries(string root, string binDir, string os, Product product)
     {
         var binaryPath = BinaryPath(binDir, product, os);
         if (!File.Exists(binaryPath))
@@ -434,8 +442,8 @@ internal static class ReleasePackager
         {
             new(binaryPath, Path.GetFileName(binaryPath), true),
         };
-        AddTree(entries, Path.Combine(root, "genomes", "reference"), "genomes/reference", "*.asm", false);
-        AddTree(entries, Path.Combine(root, "scenarios"), "scenarios", "*.json", false);
+        AddTree(entries, Path.Combine(root, "assets", "genomes", "reference"), "genomes/reference", "*.asm", false);
+        AddTree(entries, Path.Combine(root, "assets", "scenarios"), "scenarios", "*.json", false);
         AddFile(entries, Path.Combine(root, "LICENSE"), "LICENSE", false);
         AddFile(entries, Path.Combine(root, "CHANGELOG.md"), "CHANGELOG.md", false);
         AddFile(entries, Path.Combine(root, "README.md"), "README.md", false);
@@ -443,7 +451,13 @@ internal static class ReleasePackager
         {
             AddFile(entries, Path.Combine(root, "apps", "headless", "README.md"), "README-headless.md", false);
         }
+        return entries;
+    }
 
+    private static void PackageProduct(
+        string root, string binDir, string os, Product product, string archivePath, string version)
+    {
+        var entries = CollectEntries(root, binDir, os, product);
         if (os == "windows")
         {
             CreateZip(archivePath, entries);
@@ -552,8 +566,8 @@ internal static class ReleasePackager
             var binDir = Path.Combine(root, "bin");
             var outDir = Path.Combine(root, "out");
             Directory.CreateDirectory(binDir);
-            Directory.CreateDirectory(Path.Combine(root, "genomes", "reference"));
-            Directory.CreateDirectory(Path.Combine(root, "scenarios"));
+            Directory.CreateDirectory(Path.Combine(root, "assets", "genomes", "reference"));
+            Directory.CreateDirectory(Path.Combine(root, "assets", "scenarios"));
             Directory.CreateDirectory(Path.Combine(root, "apps", "headless"));
             File.WriteAllText(Path.Combine(root, "Cargo.toml"),
                 "[workspace]\nmembers = [\"apps/headless\"]\n\n[workspace.package]\nversion = \"9.9.9\"\n");
@@ -574,8 +588,8 @@ internal static class ReleasePackager
                 File.WriteAllText(path,
                     "[package]\nname = \"selftest\"\nversion.workspace = true\npublish.workspace = true\n");
             }
-            File.WriteAllText(Path.Combine(root, "genomes/reference/g0_phototroph.asm"), "GENE Idle\n    HALT\nEND\n");
-            File.WriteAllText(Path.Combine(root, "scenarios/genesis_phototroph.json"), "{\"name\":\"genesis_phototroph\"}\n");
+            File.WriteAllText(Path.Combine(root, "assets", "genomes/reference/g0_phototroph.asm"), "GENE Idle\n    HALT\nEND\n");
+            File.WriteAllText(Path.Combine(root, "assets", "scenarios/genesis_phototroph.json"), "{\"name\":\"genesis_phototroph\"}\n");
             foreach (var product in AllProducts)
             {
                 File.WriteAllText(Path.Combine(binDir, product.BinaryStem), $"fake-{product.Id}-linux");
@@ -588,7 +602,7 @@ internal static class ReleasePackager
             {
                 var name = ArchiveName(product.Id, "9.9.9", "windows", "x86_64");
                 var path = Path.Combine(windowsOut, name);
-                PackageProduct(root, binDir, windowsOut, "windows", product, path, "9.9.9");
+                PackageProduct(root, binDir, "windows", product, path, "9.9.9");
                 var hash = Sha256Hex(path);
                 File.WriteAllText(path + ".sha256", $"{hash}  {name}\n", Utf8NoBom);
                 using var zip = ZipFile.OpenRead(path);
@@ -616,7 +630,7 @@ internal static class ReleasePackager
             {
                 var name = ArchiveName(product.Id, "9.9.9", "linux", "x86_64");
                 var path = Path.Combine(linuxOut, name);
-                PackageProduct(root, binDir, linuxOut, "linux", product, path, "9.9.9");
+                PackageProduct(root, binDir, "linux", product, path, "9.9.9");
                 var hash = Sha256Hex(path);
                 if (hash.Length != 64)
                 {

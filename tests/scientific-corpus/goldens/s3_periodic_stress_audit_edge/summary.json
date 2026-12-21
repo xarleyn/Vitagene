@@ -3,7 +3,7 @@
   "schema_version": 1,
   "case": "s3_periodic_stress_audit_edge",
   "scenario": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
-  "genome": "genomes/reference/g0_phototroph.asm",
+  "genome": "assets/genomes/reference/g0_phototroph.asm",
   "seed": 3000,
   "ticks": 600,
   "hash_every": 20,

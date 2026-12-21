@@ -23,8 +23,8 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{DamageKind, Ruleset, SimConfig, Simulation};
 use vitagene_world::FieldChannel::Toxins;
 
-const ARMOR: &str = include_str!("../../../genomes/defense/armored_filter.asm");
-const FILTER: &str = include_str!("../../../genomes/defense/filter.asm");
+const ARMOR: &str = include_str!("../../../assets/genomes/defense/armored_filter.asm");
+const FILTER: &str = include_str!("../../../assets/genomes/defense/filter.asm");
 const FIRST: CellId = CellId(1);
 const DAY: u64 = 300;
 const SOLO_DAYS: u64 = 4;
@@ -40,7 +40,7 @@ const DETOX: u8 = 6; // ADR-0034, X + O2 => N + CO2.
 const X: usize = 5; // ADR-0009 matter ledger.
 
 fn setup() -> (FounderLoad, SimConfig) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join("scenarios/filter_bay.json").to_str().unwrap())

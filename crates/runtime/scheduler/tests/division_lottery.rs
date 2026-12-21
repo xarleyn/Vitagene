@@ -6,7 +6,7 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{HOST_WORLD_ID, Ruleset, SimConfig, Simulation};
 use vitagene_world::WorldConfig;
 
-const G0: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
+const G0: &str = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
 const PARENTS: u32 = 8;
 
 fn config(rules: Ruleset, seed: u64, slots: u32) -> SimConfig {

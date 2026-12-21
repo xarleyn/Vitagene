@@ -57,7 +57,7 @@ const DETOX: u8 = 6;
 const X: usize = 5; // ADR-0009
 
 fn launch() -> (Simulation, Vec<String>) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join("scenarios/filter_bay.json").to_str().unwrap())

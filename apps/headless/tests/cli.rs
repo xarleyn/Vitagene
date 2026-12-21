@@ -116,7 +116,7 @@ fn cli_rejects_unknown_argument_and_bad_ticks_with_nonzero_exit() {
 #[test]
 fn cli_scenario_genesis_and_dark_starvation() {
     let manifest = env!("CARGO_MANIFEST_DIR");
-    let genesis = format!("{manifest}/../../scenarios/genesis_phototroph.json");
+    let genesis = format!("{manifest}/../../assets/scenarios/genesis_phototroph.json");
     let stdout = run_ok(&["--scenario", &genesis]);
     assert!(
         stdout.contains("scenario=genesis_phototroph"),
@@ -128,7 +128,7 @@ fn cli_scenario_genesis_and_dark_starvation() {
     );
     assert!(stdout.contains("balanced=true"), "output: {stdout}");
 
-    let dark = format!("{manifest}/../../scenarios/dark_starvation.json");
+    let dark = format!("{manifest}/../../assets/scenarios/dark_starvation.json");
     let stdout = run_ok(&["--scenario", &dark]);
     assert!(
         stdout.contains("scenario=dark_starvation"),
@@ -271,7 +271,7 @@ fn cli_report_json_is_deterministic_and_matches_stdout_state_hash() {
 fn cli_scenario_report_manifests_for_genesis_dark_and_s_patterns() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let dir = tempfile::tempdir().unwrap();
-    let scenario_path = |name: &str| format!("{manifest_dir}/../../scenarios/{name}");
+    let scenario_path = |name: &str| format!("{manifest_dir}/../../assets/scenarios/{name}");
 
     let genesis = scenario_path("genesis_phototroph.json");
     let genesis_report = dir.path().join("genesis.json");
@@ -472,7 +472,7 @@ fn cli_report_json_bad_path_fails_nonzero_and_stdout_dash_works() {
 #[test]
 fn cli_lod_golden_outputs_for_genesis_and_dark_starvation() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let scenario = |name: &str| format!("{manifest_dir}/../../scenarios/{name}");
+    let scenario = |name: &str| format!("{manifest_dir}/../../assets/scenarios/{name}");
     let dir = tempfile::tempdir().unwrap();
     let genesis = scenario("genesis_phototroph.json");
     let dark = scenario("dark_starvation.json");
@@ -801,7 +801,7 @@ fn cli_s4_s8_short_fixtures_validate_and_run_without_hidden_inputs() {
         ),
     ];
     for (file, expected_name, expected_genomes) in cases {
-        let path = format!("{manifest_dir}/../../scenarios/{file}");
+        let path = format!("{manifest_dir}/../../assets/scenarios/{file}");
         let report = dir.path().join(format!("{expected_name}.json"));
         let stdout = run_ok(&[
             "--scenario",
@@ -898,8 +898,8 @@ fn cli_ecology_v3_is_opt_in_and_checked_independently_of_the_json_schema() {
 #[test]
 fn cli_mixed_g0_g2_scenario_uses_explicit_positions_and_manifest_digest() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let g0 = format!("{manifest_dir}/../../genomes/reference/g0_phototroph.asm");
-    let g2 = format!("{manifest_dir}/../../genomes/reference/g2_detritivore.asm");
+    let g0 = format!("{manifest_dir}/../../assets/genomes/reference/g0_phototroph.asm");
+    let g2 = format!("{manifest_dir}/../../assets/genomes/reference/g2_detritivore.asm");
     let dir = tempfile::tempdir().unwrap();
     let scenario_path = dir.path().join("mixed_g0_g2.json");
     let scenario = serde_json::json!({
@@ -1015,7 +1015,7 @@ fn cli_rejects_unknown_scenario_schema_version() {
 #[test]
 fn cli_kin_fields_mixed_scenario_manifest_and_determinism() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let reference = format!("{manifest_dir}/../../genomes/reference");
+    let reference = format!("{manifest_dir}/../../assets/genomes/reference");
     let g16 = format!("{reference}/g16_family_hunter.asm");
     let g17 = format!("{reference}/g17_swarm.asm");
     let g18 = format!("{reference}/g18_mimic.asm");
@@ -1099,7 +1099,7 @@ fn cli_kin_fields_mixed_scenario_manifest_and_determinism() {
 #[test]
 fn cli_rejects_out_of_range_and_mistyped_kin_fields() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let g0 = format!("{manifest_dir}/../../genomes/reference/g0_phototroph.asm");
+    let g0 = format!("{manifest_dir}/../../assets/genomes/reference/g0_phototroph.asm");
     let dir = tempfile::tempdir().unwrap();
     let cases = [
         (
@@ -1174,7 +1174,7 @@ fn cli_kin_reference_scenarios_s9_s11_parse_run_and_are_balanced() {
         ),
     ];
     for (file, expected_name, expected_genomes, expected_genome) in cases {
-        let path = format!("{manifest_dir}/../../scenarios/{file}");
+        let path = format!("{manifest_dir}/../../assets/scenarios/{file}");
         let report = dir.path().join(format!("{expected_name}.json"));
         let stdout = run_ok(&[
             "--scenario",

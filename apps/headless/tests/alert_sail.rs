@@ -22,10 +22,10 @@ use vitagene_genome::assemble;
 use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 use vitagene_world::FieldChannel::Toxins;
 
-const INK: &str = include_str!("../../../genomes/defense/ink_sail.asm");
-const ALERT: &str = include_str!("../../../genomes/defense/alert_sail.asm");
-const RECLAIM: &str = include_str!("../../../genomes/defense/reclaim_sail.asm");
-const NEEDLE: &str = include_str!("../../../genomes/reference/g19_needle.asm");
+const INK: &str = include_str!("../../../assets/genomes/defense/ink_sail.asm");
+const ALERT: &str = include_str!("../../../assets/genomes/defense/alert_sail.asm");
+const RECLAIM: &str = include_str!("../../../assets/genomes/defense/reclaim_sail.asm");
+const NEEDLE: &str = include_str!("../../../assets/genomes/reference/g19_needle.asm");
 const PHOTO: u8 = 0;
 const DETOX: u8 = 6;
 const X: usize = 5; // ADR-0009: X in the water and in the cells.
@@ -60,7 +60,7 @@ fn published_recovery_matches_the_one_instruction_trial() {
 }
 
 fn launch(seed: u64, arm: Arm) -> (Simulation, Vec<String>) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join("scenarios/filter_bay.json").to_str().unwrap())

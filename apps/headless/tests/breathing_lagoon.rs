@@ -91,7 +91,7 @@ fn finite_gas_settings_require_explicit_rules_and_validate_both_channels() {
 }
 
 fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
 }
 
 fn lagoon(root: PathBuf) -> (SimConfig, FounderLoad) {

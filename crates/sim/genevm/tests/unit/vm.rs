@@ -8,7 +8,7 @@ use crate::inputs::{CellActions, SenseInputs};
 #[test]
 fn scalar_summary_matches_full_tick_report() {
     let genome = assemble(include_str!(
-        "../../../../../genomes/reference/g0_phototroph.asm"
+        "../../../../../assets/genomes/reference/g0_phototroph.asm"
     ))
     .unwrap();
     for trace_capacity in [0usize, 64] {

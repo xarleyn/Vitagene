@@ -80,7 +80,7 @@ fn program(file: &str, source: &str, d: Design) -> String {
 }
 
 fn start(seed: u64, d: Design) -> Simulation {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let loaded = resolver
         .load_scenario(root.join(MAP).to_str().unwrap())

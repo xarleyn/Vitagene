@@ -41,7 +41,10 @@ fn run_fail(args: &[&str]) -> (i32, String, String) {
 }
 
 fn scenario(name: &str) -> String {
-    format!("{}/../../scenarios/{name}", env!("CARGO_MANIFEST_DIR"))
+    format!(
+        "{}/../../assets/scenarios/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {

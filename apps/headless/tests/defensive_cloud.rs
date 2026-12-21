@@ -7,11 +7,11 @@ use vitagene_scheduler::{
 };
 use vitagene_world::FieldChannel;
 
-const INK: &str = include_str!("../../../genomes/defense/ink_sail.asm");
-const SAIL: &str = include_str!("../../../genomes/reference/g21_sail.asm");
-const NEEDLE: &str = include_str!("../../../genomes/reference/g19_needle.asm");
-const EMBER: &str = include_str!("../../../genomes/reference/g20_ember.asm");
-const BOUGH: &str = include_str!("../../../genomes/reference/g24_bough.asm");
+const INK: &str = include_str!("../../../assets/genomes/defense/ink_sail.asm");
+const SAIL: &str = include_str!("../../../assets/genomes/reference/g21_sail.asm");
+const NEEDLE: &str = include_str!("../../../assets/genomes/reference/g19_needle.asm");
+const EMBER: &str = include_str!("../../../assets/genomes/reference/g20_ember.asm");
+const BOUGH: &str = include_str!("../../../assets/genomes/reference/g24_bough.asm");
 const GUARD: CellId = CellId(1);
 const VISITOR: CellId = CellId(2);
 const PROFILES: [Ruleset; 2] = [Ruleset::Ecology, Ruleset::EcologyV4];

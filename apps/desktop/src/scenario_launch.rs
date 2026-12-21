@@ -201,8 +201,10 @@ impl PreparedScenarioLaunch {
 // Embedded, single-root fixture only. Do not import anything into the live catalog.
 fn restore_wound_demo(scenario: ScenarioId) -> Result<Simulation, Box<dyn std::error::Error>> {
     let bytes: &[u8] = match scenario {
-        ScenarioId::MendingCorona => include_bytes!("../../../scenarios/mending_corona_120.vgs"),
-        ScenarioId::PulseCorona => include_bytes!("../../../scenarios/pulse_corona_120.vgs"),
+        ScenarioId::MendingCorona => {
+            include_bytes!("../../../assets/scenarios/mending_corona_120.vgs")
+        }
+        ScenarioId::PulseCorona => include_bytes!("../../../assets/scenarios/pulse_corona_120.vgs"),
         _ => return Err("no embedded wound demo for this scenario".into()),
     };
     let container = vitagene_persistence::read_vgs_bytes(bytes, &Default::default())?;

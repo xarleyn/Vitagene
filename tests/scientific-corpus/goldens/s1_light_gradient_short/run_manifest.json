@@ -16,7 +16,7 @@
   "scenario": {
     "name": "s1_light_gradient",
     "schema_version": 1,
-    "path": "scenarios/s1_light_gradient.json",
+    "path": "assets/scenarios/s1_light_gradient.json",
     "description": "S1 light gradient 0.1..1.0 across X; G0 control group (single-genome run).",
     "seeds_planned": [
       1000,
@@ -168,7 +168,7 @@
   "genomes": [
     {
       "role": "founder",
-      "path": "genomes/reference/g0_phototroph.asm",
+      "path": "assets/genomes/reference/g0_phototroph.asm",
       "source_blake3": "2c1975e62ad3070eaf963d1b9fac1322770a6ee0580cb108f25fb87b41920739",
       "canonical_blake3": "d23bc9e28aa05f714bed59a06da8c8d95182e4d01f2f5ee14475cf9fb4e01099",
       "instructions": 7,

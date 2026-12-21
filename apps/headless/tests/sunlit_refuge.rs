@@ -28,7 +28,7 @@ const PHOTO: u8 = 0;
 const DETOX: u8 = 6;
 
 fn launch(scenario: &str, seed: u64, rules: Ruleset) -> (Simulation, Vec<String>) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join(scenario).to_str().unwrap())
@@ -408,7 +408,7 @@ fn founders_sleep_then_wake_and_replay_from_their_actual_mask() {
 fn finite_reserves_buy_time_without_making_a_spore_invulnerable() {
     use vitagene_cell::units::q_raw;
     use vitagene_core::Fx;
-    const SPORE: &str = include_str!("../../../genomes/defense/dawn_spore.asm");
+    const SPORE: &str = include_str!("../../../assets/genomes/defense/dawn_spore.asm");
     const CELL: CellId = CellId(1);
     // Both face a sustained pulse in a sealed, initially gas-free site.
     // Raising both entry guards keeps growth active on the same budget.

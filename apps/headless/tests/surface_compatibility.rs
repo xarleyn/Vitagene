@@ -21,10 +21,10 @@ use vitagene_scheduler::{
 };
 use vitagene_world::WorldConfig;
 
-const LIVING: &str = include_str!("../../../scenarios/desktop_living.json");
-const G0: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
-const G10: &str = include_str!("../../../genomes/reference/g10_stalker.asm");
-const G16: &str = include_str!("../../../genomes/reference/g16_family_hunter.asm");
+const LIVING: &str = include_str!("../../../assets/scenarios/desktop_living.json");
+const G0: &str = include_str!("../../../assets/genomes/reference/g0_phototroph.asm");
+const G10: &str = include_str!("../../../assets/genomes/reference/g10_stalker.asm");
+const G16: &str = include_str!("../../../assets/genomes/reference/g16_family_hunter.asm");
 const SOURCE: CellId = CellId(1);
 const TARGET: CellId = CellId(2);
 

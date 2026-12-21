@@ -708,10 +708,10 @@ fn check_preset(options: crate::scenario_launch::StartupOptions, expected: Scena
     assert!(through_wizard.audit().balanced);
 }
 
-fn repo_root() -> PathBuf {
+fn asset_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+        .join("../..")
+        .join("assets")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -933,7 +933,7 @@ fn reference_run(
 
 #[test]
 fn wizard_catalog_covers_every_scenario_and_draft_matches_file() {
-    let root = repo_root();
+    let root = asset_root();
     let scenarios_dir = root.join("scenarios");
     let mut files: Vec<String> = fs::read_dir(&scenarios_dir)
         .unwrap()
@@ -1023,7 +1023,7 @@ fn scenario_catalog_marks_invalid_or_unknown_field_scenarios_unavailable() {
 
 #[test]
 fn desktop_launch_matches_headless_equivalent_for_genesis_dark_s1_s3() {
-    let root = repo_root();
+    let root = asset_root();
     let resolver = AssetResolver::new(None, None, None, root);
     let catalog = ScenarioCatalog::load(resolver.clone());
     let cases = [
@@ -1333,7 +1333,7 @@ fn launch_gets_new_world_epoch_and_resets_selection_subscriptions_breakpoints() 
 
 #[test]
 fn mode_is_session_policy_not_in_state_hash_or_checkpoint_identity() {
-    let root = repo_root();
+    let root = asset_root();
     let resolver = AssetResolver::new(None, None, None, root);
     let catalog = ScenarioCatalog::load(resolver.clone());
     let entry = catalog.entry(ScenarioId::DarkStarvation).unwrap().clone();

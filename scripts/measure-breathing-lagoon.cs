@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
-const string scenario = "scenarios/breathing_lagoon.json";
+const string scenario = "assets/scenarios/breathing_lagoon.json";
 const int ticks = 300;
 if (args.Length != 1 || !File.Exists(args[0]) ||
     !Path.GetFileNameWithoutExtension(args[0]).Equals("vitagene-headless", StringComparison.OrdinalIgnoreCase) ||

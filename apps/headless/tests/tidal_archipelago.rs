@@ -24,7 +24,7 @@ const RECIPE: &str = "scenarios/tidal_archipelago.json";
 const Q: i32 = 1 << 16;
 
 fn launch(seed: u64, adjust: impl FnOnce(&mut SimConfig)) -> (Simulation, Vec<String>) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join(RECIPE).to_str().unwrap())

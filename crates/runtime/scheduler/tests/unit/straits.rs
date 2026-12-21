@@ -11,7 +11,7 @@ const SIDE: u32 = 96;
 const WATER: Vec2 = Vec2::from_ints(55, 156);
 const ROCK: Vec2 = Vec2::from_ints(58, 156);
 const GENE: &str = "GENE East\n LOAD R1, #2\n MOVE R0, R1\nEND\n";
-const SCOUT: &str = include_str!("../../../../../genomes/navigation/reef_scout.asm");
+const SCOUT: &str = include_str!("../../../../../assets/genomes/navigation/reef_scout.asm");
 
 fn contact(sim: &Simulation, id: CellId) -> i32 {
     sim.sense_inputs(id).unwrap().received_signals[usize::from(crate::config::IMPACT_RECEPTOR)]

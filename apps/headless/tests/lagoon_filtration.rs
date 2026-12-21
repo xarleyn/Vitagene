@@ -81,7 +81,7 @@ fn program(source: &str, mode: Mode) -> String {
 }
 
 fn setup() -> (FounderLoad, SimConfig) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join(BAY).to_str().unwrap())

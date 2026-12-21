@@ -5,7 +5,7 @@ use vitagene_genevm::EpigenomeInheritanceMode;
 use vitagene_scheduler::{SimConfig, SimConfigError, Simulation};
 use vitagene_world::FieldChannel;
 
-const G2: &str = include_str!("../../../../genomes/reference/g2_detritivore.asm");
+const G2: &str = include_str!("../../../../assets/genomes/reference/g2_detritivore.asm");
 const REST: &str = "GENE Rest\n    HALT\nEND\n";
 
 #[test]

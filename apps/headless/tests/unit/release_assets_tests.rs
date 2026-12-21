@@ -73,6 +73,54 @@ fn embedded_g0_g1_g2_and_base_scenarios_are_available_without_files() {
 }
 
 #[test]
+fn workspace_assets_are_read_from_disk_from_root_and_cargo_profile() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let profile = root.join("target/debug");
+    let assets = root.join("assets");
+    fs::create_dir_all(&profile).unwrap();
+    write_file(&root.join("Cargo.toml"), "[workspace]");
+    write_file(&root.join("rust-toolchain.toml"), "[toolchain]");
+    write_file(&assets.join(DEFAULT_GENOME_REL), "local genome");
+    write_file(
+        &assets.join("scenarios/dark_starvation.json"),
+        "local scenario",
+    );
+    let relative = empty_resolver(assets);
+    let scenario = relative
+        .load_scenario("scenarios/dark_starvation.json")
+        .unwrap();
+    let genome = relative
+        .resolve_scenario_genome(
+            "../genomes/reference/g0_phototroph.asm",
+            scenario.dir.as_deref(),
+        )
+        .unwrap();
+    assert_eq!(
+        genome.label,
+        "scenarios/../genomes/reference/g0_phototroph.asm"
+    );
+    assert_eq!(genome.source, "local genome");
+    for resolver in [
+        empty_resolver(root.to_owned()),
+        AssetResolver::new(None, None, Some(profile.clone()), profile),
+    ] {
+        let scenario = resolver
+            .load_scenario("scenarios/dark_starvation.json")
+            .unwrap();
+        assert_eq!(scenario.source, "local scenario");
+        assert_eq!(resolver.default_genome().unwrap().source, "local genome");
+        let genome = resolver
+            .resolve_scenario_genome(
+                "../genomes/reference/g0_phototroph.asm",
+                scenario.dir.as_deref(),
+            )
+            .unwrap();
+        assert_eq!(genome.source, "local genome");
+    }
+}
+
+#[test]
 fn resolver_precedence_is_cli_then_env_then_executable_root() {
     let root = temp_dir("precedence");
     let explicit = root.join("explicit");

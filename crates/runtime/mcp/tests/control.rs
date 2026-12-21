@@ -8,8 +8,8 @@ use vitagene_mcp::adapter::Adapter;
 use vitagene_mcp::governance::GovernanceConfig;
 use vitagene_mcp::lab::{ControlOptions, WorldSpec, spawn_built_world};
 
-const G0_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
-const G10_ASM: &str = include_str!("../../../../genomes/reference/g10_stalker.asm");
+const G0_ASM: &str = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
+const G10_ASM: &str = include_str!("../../../../assets/genomes/reference/g10_stalker.asm");
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -256,7 +256,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
 fn control_mode_resets_from_scenario_path() {
     let adapter = control_adapter();
     let scenario = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../scenarios/s4_predation_detritus.json");
+        .join("../../../assets/scenarios/s4_predation_detritus.json");
     let reset = call_ok(
         &adapter,
         "reset_world",

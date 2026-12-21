@@ -75,7 +75,7 @@ fn launch(arm: Arm, seed: u64, side: u32) -> (Simulation, Vec<String>) {
         Arm::Open => "scenarios/open_lagoon.json",
         _ => "scenarios/guarded_lagoon.json",
     };
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let input = resolver
         .load_scenario(root.join(scenario).to_str().unwrap())

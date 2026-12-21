@@ -15,7 +15,7 @@ pub const PASSIVE_GENOME_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 pub const PASSIVE_GENOME_PATH: &str = "builtin:Idle;HALT";
 
 /// G0 phototroph reference genome source.
-pub const G0_GENOME_ASM: &str = include_str!("../../../genomes/reference/g0_phototroph.asm");
+pub const G0_GENOME_ASM: &str = include_str!("../../../assets/genomes/reference/g0_phototroph.asm");
 /// G0 phototroph reference genome path label used in the JSON report.
 pub const G0_GENOME_PATH: &str = "genomes/reference/g0_phototroph.asm";
 

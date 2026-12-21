@@ -89,7 +89,8 @@ const MAX_HOST_LABELS: usize = 4096;
 const CHECKPOINT_CURSOR_MAGIC: &[u8; 4] = b"VGCP";
 const CHECKPOINT_CURSOR_LEN: usize = 4 + 16 + 8 + 8 + 32;
 /// Embedded reference phototroph genome (`genomes/reference/g0_phototroph.asm`).
-pub const G0_PHOTOTROPH_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
+pub const G0_PHOTOTROPH_ASM: &str =
+    include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
 
 const DEFAULT_SEED: u64 = 42;
 const MAX_REQUEST_CACHE: usize = 256;
@@ -145,7 +146,7 @@ pub fn default_genesis_simulation() -> Result<Simulation, SimError> {
 /// Built-in sources remain available when the desktop starts outside the repository.
 macro_rules! reference_genomes {
     ($($name:literal),+ $(,)?) => {
-        &[$(($name, include_str!(concat!("../../../../genomes/reference/", $name, ".asm")))),+]
+        &[$(($name, include_str!(concat!("../../../../assets/genomes/reference/", $name, ".asm")))),+]
     };
 }
 

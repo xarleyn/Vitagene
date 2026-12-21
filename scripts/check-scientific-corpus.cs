@@ -366,7 +366,7 @@ internal static class ScientificCorpusChecker
         while (!string.IsNullOrEmpty(current))
         {
             if (File.Exists(Path.Combine(current, "rust-toolchain.toml"))
-                && Directory.Exists(Path.Combine(current, "scenarios")))
+                && Directory.Exists(Path.Combine(current, "assets", "scenarios")))
             {
                 return current;
             }
@@ -381,7 +381,7 @@ internal static class ScientificCorpusChecker
         var workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE");
         if (!string.IsNullOrWhiteSpace(workspace)
             && File.Exists(Path.Combine(workspace, "rust-toolchain.toml"))
-            && Directory.Exists(Path.Combine(workspace, "scenarios")))
+            && Directory.Exists(Path.Combine(workspace, "assets", "scenarios")))
         {
             return Path.GetFullPath(workspace);
         }
@@ -2935,8 +2935,8 @@ internal static class ScientificCorpusChecker
                 checks++;
             }
 
-            if (NormalizeRepoRelativePath("scenarios\\..\\genomes/reference/g0_phototroph.asm")
-                != "genomes/reference/g0_phototroph.asm")
+            if (NormalizeRepoRelativePath("assets/scenarios\\..\\genomes/reference/g0_phototroph.asm")
+                != "assets/genomes/reference/g0_phototroph.asm")
             {
                 throw new Exception("path normalization failed for backslash/..");
             }
@@ -3004,7 +3004,7 @@ internal static class ScientificCorpusChecker
                     $"expected={mismatch.ExpectedValue}, actual={mismatch.ActualValue}");
             }
             var formattedMismatch = FormatMismatch(
-                new CaseDef("demo", "d", "scenarios/demo.json", "genomes/demo.asm",
+                new CaseDef("demo", "d", "assets/scenarios/demo.json", "assets/genomes/demo.asm",
                     42, 120, 20, [], null, []),
                 "run_manifest.json",
                 mismatch);

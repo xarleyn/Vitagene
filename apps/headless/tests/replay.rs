@@ -89,8 +89,8 @@ fn four_shoals_uses_effective_geometry_in_the_manifest_and_replay() {
     let journal = dir.path().join("journal.jsonl");
     let manifest = dir.path().join("manifest.json");
     let report = dir.path().join("replay.json");
-    let genome =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../genomes/reference/g0_phototroph.asm");
+    let genome = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/genomes/reference/g0_phototroph.asm");
     let mut input = serde_json::json!({
         "schema_version": 2,
         "founder_layout": "four_shoals",
@@ -251,11 +251,11 @@ fn single_founder_replay_binds_the_program_and_rejects_unverified_legacy_journal
     let root = dir.path();
     let scenario = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/genesis_phototroph.json"
+        "/../../assets/scenarios/genesis_phototroph.json"
     );
     let g1 = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../genomes/reference/g1_dark_response.asm"
+        "/../../assets/genomes/reference/g1_dark_response.asm"
     );
     let current = root.join("current.jsonl");
     let legacy = root.join("legacy.jsonl");

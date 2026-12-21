@@ -19,10 +19,10 @@ use scenario_shared::{
 };
 use vitagene_scheduler::{SimConfig, Simulation};
 
-fn repo_root() -> PathBuf {
+fn asset_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+        .join("../..")
+        .join("assets")
 }
 
 fn headless_bin() -> &'static str {
@@ -126,15 +126,17 @@ fn desktop_living_json_matches_the_embedded_lagoon_and_all_64_founders() {
     use scenario_shared::FounderRoster;
     use vitagene_scheduler::host::{LIVING_ROSTER, REFERENCE_GENOMES};
 
-    let scenario =
-        parse_scenario_str(include_str!("../../../scenarios/desktop_living.json")).unwrap();
+    let scenario = parse_scenario_str(include_str!(
+        "../../../assets/scenarios/desktop_living.json"
+    ))
+    .unwrap();
     assert_eq!(
         scenario.founder_roster,
         Some(FounderRoster::Preset("lagoon".into()))
     );
     assert_eq!(scenario.ruleset_version, Some(2));
     let from_json = build_reference(
-        &AssetResolver::new(None, None, None, repo_root()),
+        &AssetResolver::new(None, None, None, asset_root()),
         "desktop_living.json",
         &ScenarioOverrides {
             ticks: 0,
@@ -187,7 +189,7 @@ fn open_lagoon_survives_portable_save_and_continues_on_two_workers() {
     use vitagene_persistence::{CommitRequest, VgsImportOptions, WorldRepository};
     use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID};
     let mut sim = build_reference(
-        &AssetResolver::new(None, None, None, repo_root()),
+        &AssetResolver::new(None, None, None, asset_root()),
         "open_lagoon.json",
         &ScenarioOverrides {
             ticks: 0,
@@ -239,7 +241,7 @@ fn open_lagoon_survives_portable_save_and_continues_on_two_workers() {
 
 #[test]
 fn shared_launch_plan_matches_cli_scenario_at_tick_0_and_after_n_ticks() {
-    let root = repo_root();
+    let root = asset_root();
     let resolver = AssetResolver::new(None, None, None, root.clone());
     let temp = std::env::temp_dir().join(format!("vitagene-vit115-parity-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp);

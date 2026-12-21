@@ -2,22 +2,22 @@
 
 use vitagene_genome::*;
 
-const G0_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
-const G1_ASM: &str = include_str!("../../../../genomes/reference/g1_dark_response.asm");
-const G2_ASM: &str = include_str!("../../../../genomes/reference/g2_detritivore.asm");
-const G3_ASM: &str = include_str!("../../../../genomes/reference/g3_sunseed.asm");
-const G4_ASM: &str = include_str!("../../../../genomes/reference/g4_drifter.asm");
-const G5_ASM: &str = include_str!("../../../../genomes/reference/g5_skittish.asm");
-const G6_ASM: &str = include_str!("../../../../genomes/reference/g6_filament.asm");
-const G7_ASM: &str = include_str!("../../../../genomes/reference/g7_rosette.asm");
-const G8_ASM: &str = include_str!("../../../../genomes/reference/g8_recycler.asm");
-const G9_ASM: &str = include_str!("../../../../genomes/reference/g9_reservoir.asm");
-const G10_ASM: &str = include_str!("../../../../genomes/reference/g10_stalker.asm");
-const G11_ASM: &str = include_str!("../../../../genomes/reference/g11_ambush.asm");
-const G12_ASM: &str = include_str!("../../../../genomes/reference/g12_lancer.asm");
-const G13_ASM: &str = include_str!("../../../../genomes/reference/g13_reef.asm");
-const G14_ASM: &str = include_str!("../../../../genomes/reference/g14_tide.asm");
-const G15_ASM: &str = include_str!("../../../../genomes/reference/g15_siphon.asm");
+const G0_ASM: &str = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
+const G1_ASM: &str = include_str!("../../../../assets/genomes/reference/g1_dark_response.asm");
+const G2_ASM: &str = include_str!("../../../../assets/genomes/reference/g2_detritivore.asm");
+const G3_ASM: &str = include_str!("../../../../assets/genomes/reference/g3_sunseed.asm");
+const G4_ASM: &str = include_str!("../../../../assets/genomes/reference/g4_drifter.asm");
+const G5_ASM: &str = include_str!("../../../../assets/genomes/reference/g5_skittish.asm");
+const G6_ASM: &str = include_str!("../../../../assets/genomes/reference/g6_filament.asm");
+const G7_ASM: &str = include_str!("../../../../assets/genomes/reference/g7_rosette.asm");
+const G8_ASM: &str = include_str!("../../../../assets/genomes/reference/g8_recycler.asm");
+const G9_ASM: &str = include_str!("../../../../assets/genomes/reference/g9_reservoir.asm");
+const G10_ASM: &str = include_str!("../../../../assets/genomes/reference/g10_stalker.asm");
+const G11_ASM: &str = include_str!("../../../../assets/genomes/reference/g11_ambush.asm");
+const G12_ASM: &str = include_str!("../../../../assets/genomes/reference/g12_lancer.asm");
+const G13_ASM: &str = include_str!("../../../../assets/genomes/reference/g13_reef.asm");
+const G14_ASM: &str = include_str!("../../../../assets/genomes/reference/g14_tide.asm");
+const G15_ASM: &str = include_str!("../../../../assets/genomes/reference/g15_siphon.asm");
 
 fn reference_genomes() -> [(&'static str, Genome, PhenotypeV1); 3] {
     [

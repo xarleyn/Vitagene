@@ -14,9 +14,9 @@ use vitagene_genome::{Kin1Cassette, ScanChannel, assemble};
 use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 use vitagene_world::WorldConfig;
 
-const G16_ASM: &str = include_str!("../../../../genomes/reference/g16_family_hunter.asm");
-const G17_ASM: &str = include_str!("../../../../genomes/reference/g17_swarm.asm");
-const G18_ASM: &str = include_str!("../../../../genomes/reference/g18_mimic.asm");
+const G16_ASM: &str = include_str!("../../../../assets/genomes/reference/g16_family_hunter.asm");
+const G17_ASM: &str = include_str!("../../../../assets/genomes/reference/g17_swarm.asm");
+const G18_ASM: &str = include_str!("../../../../assets/genomes/reference/g18_mimic.asm");
 
 const PASSIVE_ASM: &str = "GENE Rest\n    HALT\nEND\n";
 

@@ -41,9 +41,9 @@ use vitagene_scheduler::{
 };
 use vitagene_world::WorldConfig;
 
-const G0_ASM: &str = include_str!("../../../../genomes/reference/g0_phototroph.asm");
-const G1_ASM: &str = include_str!("../../../../genomes/reference/g1_dark_response.asm");
-const G2_ASM: &str = include_str!("../../../../genomes/reference/g2_detritivore.asm");
+const G0_ASM: &str = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
+const G1_ASM: &str = include_str!("../../../../assets/genomes/reference/g1_dark_response.asm");
+const G2_ASM: &str = include_str!("../../../../assets/genomes/reference/g2_detritivore.asm");
 const JOIN_ASM: &str = "GENE Join\n    LOAD R0, #0\n    ATTACH R0\n    SILENCE Join\nEND\n";
 const IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
 
@@ -54,8 +54,8 @@ const AUDIT_TOLERANCE_RAW: i64 = 0;
 
 /// Fixed regression seeds for the known economy/scenario audit cases.
 /// `prom512` mirrors the VIT-76 regression (seed 42, first bad tick 2143),
-/// `S2` mirrors `scenarios/s2_patchy_nutrients.json` (seed 2000), and `S3`
-/// mirrors `scenarios/s3_periodic_stress.json` (seed 3000).
+/// `S2` mirrors `assets/scenarios/s2_patchy_nutrients.json` (seed 2000), and `S3`
+/// mirrors `assets/scenarios/s3_periodic_stress.json` (seed 3000).
 const REGRESSION_PROM512_SEED: u64 = 42;
 const REGRESSION_S2_SEED: u64 = 2000;
 const REGRESSION_S3_SEED: u64 = 3000;

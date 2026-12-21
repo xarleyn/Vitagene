@@ -6,10 +6,10 @@ use vitagene_genome::{Channel, Genome, ScanChannel, assemble};
 use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 use vitagene_world::WorldConfig;
 
-const NEEDLE: &str = include_str!("../../../../genomes/reference/g19_needle.asm");
-const EMBER: &str = include_str!("../../../../genomes/reference/g20_ember.asm");
-const SAIL: &str = include_str!("../../../../genomes/defense/sail_guard.asm");
-const SKIMMER: &str = include_str!("../../../../genomes/defense/skimmer_guard.asm");
+const NEEDLE: &str = include_str!("../../../../assets/genomes/reference/g19_needle.asm");
+const EMBER: &str = include_str!("../../../../assets/genomes/reference/g20_ember.asm");
+const SAIL: &str = include_str!("../../../../assets/genomes/defense/sail_guard.asm");
+const SKIMMER: &str = include_str!("../../../../assets/genomes/defense/skimmer_guard.asm");
 const INERT: &str = "LOAD R14, #0";
 const WARD: &str = "REINFORCE R3";
 const DODGE: &str = "MOVE R7, R1";

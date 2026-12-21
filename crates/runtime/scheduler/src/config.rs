@@ -1364,7 +1364,7 @@ pub const DESKTOP_LIVING_MAX_CELLS: u32 = 1024;
 /// Desktop living preset mutation probability per division (2% = 20,000 ppm).
 pub const DESKTOP_LIVING_MUTATION_RATE_PPM: u32 = 20_000;
 
-/// Mixed founder ecosystem. Mirrored by `scenarios/desktop_living.json`.
+/// Mixed founder ecosystem. Mirrored by `assets/scenarios/desktop_living.json`.
 pub fn desktop_living_config() -> SimConfig {
     let mut config = SimConfig {
         seed: 42,

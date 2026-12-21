@@ -246,8 +246,10 @@ fn the_patcher_spends_energy_and_survives_the_same_exposure() {
 
 #[test]
 fn all_six_replace_the_roster_of_living_straits_without_changing_the_recipe() {
-    let mut recipe: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scenarios/living_straits.json")).unwrap();
+    let mut recipe: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../assets/scenarios/living_straits.json"
+    ))
+    .unwrap();
     recipe["founder_roster"] = json!(ALL);
     let mut sim = from_recipe(&recipe, &ALL, Ruleset::EcologyV8);
     let sums = sim.gas_inventory().unwrap().closed_sums();

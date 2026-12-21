@@ -13,8 +13,8 @@ use vitagene_metabolism::{FlowSite, REACTION_DECOMPOSITION, ResourceKind};
 use vitagene_world::{FieldChannel, WorldConfig};
 
 const IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
-const G0_ASM: &str = include_str!("../../../../../genomes/reference/g0_phototroph.asm");
-const G2_ASM: &str = include_str!("../../../../../genomes/reference/g2_detritivore.asm");
+const G0_ASM: &str = include_str!("../../../../../assets/genomes/reference/g0_phototroph.asm");
+const G2_ASM: &str = include_str!("../../../../../assets/genomes/reference/g2_detritivore.asm");
 const CONVERT_ONLY_ASM: &str = "GENE Init PRIORITY 20\n    LOAD R0, #1\n    SILENCE Init\nEND\nGENE Run PRIORITY 10\n    CONVERT R0, 0, 1\nEND\n";
 
 fn abiotic_config() -> SimConfig {

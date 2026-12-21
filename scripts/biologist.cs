@@ -46,7 +46,7 @@ sealed class Biology
         this.token = token;
         mcp = Path.GetFullPath("target/release/vitagene-mcp" + (OperatingSystem.IsWindows() ? ".exe" : ""));
         if (!File.Exists(mcp)) throw new FileNotFoundException("Сначала выполни cargo build --release -p vitagene-mcp");
-        lagoon = JsonNode.Parse(File.ReadAllText("scenarios/open_lagoon.json"))!;
+        lagoon = JsonNode.Parse(File.ReadAllText("assets/scenarios/open_lagoon.json"))!;
         if (Number(lagoon, "max_cells") != 2048 || Number(lagoon, "mutation_rate_ppm") != 20000 ||
             Number(lagoon["light_cycle"]!, "on_ticks") != 480 || Number(lagoon["light_cycle"]!, "period_ticks") != 600)
             throw new InvalidDataException("Параметры Лагуны изменились. Сверь варианты опыта с vitagene-trials.");

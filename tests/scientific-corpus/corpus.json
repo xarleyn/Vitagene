@@ -29,37 +29,37 @@
   "inputs": [
     {
       "kind": "genome",
-      "path": "genomes/reference/g0_phototroph.asm",
+      "path": "assets/genomes/reference/g0_phototroph.asm",
       "blake3": "2c1975e62ad3070eaf963d1b9fac1322770a6ee0580cb108f25fb87b41920739"
     },
     {
       "kind": "genome",
-      "path": "genomes/reference/g1_dark_response.asm",
+      "path": "assets/genomes/reference/g1_dark_response.asm",
       "blake3": "066befedd31cc42793757799e318f696705103c44e776d09dc9d2c5f411c2823"
     },
     {
       "kind": "genome",
-      "path": "genomes/reference/g2_detritivore.asm",
+      "path": "assets/genomes/reference/g2_detritivore.asm",
       "blake3": "b571ac8a5e20eec5775c4152a4cc9e6d3a7f40184b0d2237483c0bcd20b6e652"
     },
     {
       "kind": "scenario",
-      "path": "scenarios/dark_starvation.json",
+      "path": "assets/scenarios/dark_starvation.json",
       "blake3": "ac017a2fe77ba8244594789a5f50456f48a8f9166a266ff4264cc1964df75f66"
     },
     {
       "kind": "scenario",
-      "path": "scenarios/genesis_phototroph.json",
+      "path": "assets/scenarios/genesis_phototroph.json",
       "blake3": "5fed26e8d15a5beacf761353f308e194cb49bba2d7e0c0a997709278f3112077"
     },
     {
       "kind": "scenario",
-      "path": "scenarios/s1_light_gradient.json",
+      "path": "assets/scenarios/s1_light_gradient.json",
       "blake3": "f18d5577163f16bcef6cc30bb07926889ea094ca49bc57f9b84398a0b9f67754"
     },
     {
       "kind": "scenario",
-      "path": "scenarios/s1_light_gradient_g1.json",
+      "path": "assets/scenarios/s1_light_gradient_g1.json",
       "blake3": "1e9fefa2aed7344ed6bb2cbce1e569e97b30931d07d7c1b7f0e6f71698fc912c"
     },
     {
@@ -92,8 +92,8 @@
     {
       "id": "dark_starvation_extinction",
       "description": "G0 dark starvation to extinction: 8 founders die by tick 140 with exact matter/energy audit closure.",
-      "scenario": "scenarios/dark_starvation.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "scenario": "assets/scenarios/dark_starvation.json",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 7,
       "ticks": 140,
       "hash_every": 20,
@@ -101,8 +101,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "4b10543bbeafaa501e613c08e4562f4a00b5826a2dced23be62a2398f665fc2c",
-          "size_bytes": 1221
+          "blake3": "b24cc520dd0944f1e064047980af1fb11805941b0ad1b24445a1d8e9dfccb4d7",
+          "size_bytes": 1228
         },
         {
           "path": "metrics.json",
@@ -116,21 +116,21 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "99feb23521a8f6dc68388c427a0722e66aef2fcd953cf97490e561f7c2da18b6",
-          "size_bytes": 5373
+          "blake3": "c2afc357095ff2da45b112a0e998dd241be23c157440309c052dc5d3afe5a69e",
+          "size_bytes": 5387
         },
         {
           "path": "summary.json",
-          "blake3": "3daf90a59740db317c62e9e28273a041f5811c2ce24649da7f64dee8c519c615",
-          "size_bytes": 2680
+          "blake3": "e4236bc640cf76280984a8505a5f29d247e2b552ffca85d6d4be9f87a7fedff7",
+          "size_bytes": 2694
         }
       ]
     },
     {
       "id": "g0_checkpoint_restore_continuation",
       "description": "G0 genesis run pinned at tick 120; checkpoint at tick 60 is restored, verified, and replayed to tick 120 matching the direct state hash.",
-      "scenario": "scenarios/genesis_phototroph.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "scenario": "assets/scenarios/genesis_phototroph.json",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 42,
       "ticks": 120,
       "hash_every": 20,
@@ -142,13 +142,13 @@
       "artifacts": [
         {
           "path": "checkpoint_roundtrip.json",
-          "blake3": "d9d4290ca7f6e37f8d2b06febbc21a4bb4d03addef29e9a2f03c4f397270ba8c",
-          "size_bytes": 1469
+          "blake3": "82b97c2ceb6f8e587bf5b5bd588800d8018c8c7f83c911f2a8e207cf38ec03db",
+          "size_bytes": 1483
         },
         {
           "path": "lineage_digest.json",
-          "blake3": "a9c1d79eceb7c88eb60aec2fbc94be76c1383e6b02941f456207dcb561df3549",
-          "size_bytes": 1218
+          "blake3": "c973544ae89c5c48e75fc0d8e250f34a17b83a9b431f76e210f06ccb96ccbee3",
+          "size_bytes": 1225
         },
         {
           "path": "metrics.json",
@@ -162,21 +162,21 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "25e76093b0c821c92e3348c39ab3b50c7cdb5e2144d7680b81ae0cc4d57dde0a",
-          "size_bytes": 5604
+          "blake3": "d1adfc62fb6ee19d9c19b668e577ccc877d9282151a9df0bbdae25d9be61d627",
+          "size_bytes": 5618
         },
         {
           "path": "summary.json",
-          "blake3": "deaec9b4a35cfa5de6f5cd8dc6f5380b9b9a6d554fba86bf81f5c2058314f1ea",
-          "size_bytes": 2891
+          "blake3": "750f266ea44bbd1a3b2e1582ac5a7d8ba05a58ffcae79ae8c281efc8db4d2dd9",
+          "size_bytes": 2905
         }
       ]
     },
     {
       "id": "g0_genesis_division",
       "description": "G0 genesis/division: 8 founders become 16 live cells with 8 births at tick 120 (first division tick 100).",
-      "scenario": "scenarios/genesis_phototroph.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "scenario": "assets/scenarios/genesis_phototroph.json",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 42,
       "ticks": 120,
       "hash_every": 20,
@@ -184,8 +184,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "f009e36d54c98b5c0bac849989f3446fabec3b313c0f5bc68a0780d24ba2c205",
-          "size_bytes": 1203
+          "blake3": "7811981daf84c6c943cdfdee5fbeb09aa9a85f8d38475fcdd6a6a8a5201fa50f",
+          "size_bytes": 1210
         },
         {
           "path": "metrics.json",
@@ -199,21 +199,21 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "25e76093b0c821c92e3348c39ab3b50c7cdb5e2144d7680b81ae0cc4d57dde0a",
-          "size_bytes": 5604
+          "blake3": "d1adfc62fb6ee19d9c19b668e577ccc877d9282151a9df0bbdae25d9be61d627",
+          "size_bytes": 5618
         },
         {
           "path": "summary.json",
-          "blake3": "558617095762e4ed53f64d1d1733227d22b61316f5b50ae038d89887641178fb",
-          "size_bytes": 2876
+          "blake3": "2f7e6682b95665290de8a9d0f8375462124d7084616b6999499ad17d8b1d29df",
+          "size_bytes": 2890
         }
       ]
     },
     {
       "id": "g1_dark_response_s1_short",
       "description": "G1 dark-response genome on a short 32x32 S1 light-gradient horizon (8 founders, seed 1000, 60 ticks).",
-      "scenario": "scenarios/s1_light_gradient_g1.json",
-      "genome": "genomes/reference/g1_dark_response.asm",
+      "scenario": "assets/scenarios/s1_light_gradient_g1.json",
+      "genome": "assets/genomes/reference/g1_dark_response.asm",
       "seed": 1000,
       "ticks": 60,
       "hash_every": 20,
@@ -230,8 +230,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "c8b505df4ab76d96cbcbe2a03c3ca62f3c6d575d167be3b4d4eee9d43ff6d076",
-          "size_bytes": 1185
+          "blake3": "01b4019073ee8170d1f5348f0d52e2f4764ee7d58eef56449b30af6cb04265a6",
+          "size_bytes": 1192
         },
         {
           "path": "metrics.json",
@@ -245,13 +245,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "fc8f8f015051f8883185322a4162adc573a0ab705632478102d6830510069180",
-          "size_bytes": 6190
+          "blake3": "d35210566e1c04889adfa39d0cf7a009b7184947fdd1d9dbe3615a617b3de69a",
+          "size_bytes": 6204
         },
         {
           "path": "summary.json",
-          "blake3": "ee40f15d343805ab7a7ad0efd42630f2a30238d517c9b41f3209298798ced440",
-          "size_bytes": 2873
+          "blake3": "0a87079ad118abd8498428f6807b7fdc5f98067c85cfa251404b9d4ac316d64c",
+          "size_bytes": 2887
         }
       ]
     },
@@ -259,7 +259,7 @@
       "id": "g2_detritivore_short",
       "description": "G2 detritivore on a short uniform-detritus horizon (8 founders, seed 200, 120 ticks, no light or mineral nutrients).",
       "scenario": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
-      "genome": "genomes/reference/g2_detritivore.asm",
+      "genome": "assets/genomes/reference/g2_detritivore.asm",
       "seed": 200,
       "ticks": 120,
       "hash_every": 20,
@@ -267,8 +267,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "91db0e3a13e697832f8ea798c2641fa161647580686e6418dbfb7325b4d38a82",
-          "size_bytes": 1203
+          "blake3": "c3dc33c8c0b5be4f3041146e17f258d8d5ca23c026f1ae9128c22eba785d49b3",
+          "size_bytes": 1210
         },
         {
           "path": "metrics.json",
@@ -282,13 +282,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "9e72a458087b6fea8f88fd76dd0d65e61926af9b5b738bb4c0aa9ea8afad2b23",
-          "size_bytes": 5736
+          "blake3": "bae8b061426ee335c0eec4c0e3ee333ddd1f6a0758c13a886ad60fb41fa70fff",
+          "size_bytes": 5743
         },
         {
           "path": "summary.json",
-          "blake3": "50429e5da9d5024aab99bcd6afe710ae58e0e899a5313e471465346b91202436",
-          "size_bytes": 2885
+          "blake3": "72745e5523f5dc2d2983061412dcc3f0ac8402efe23271d2a9b054beee8c00bd",
+          "size_bytes": 2892
         }
       ]
     },
@@ -332,8 +332,8 @@
     {
       "id": "s1_light_gradient_short",
       "description": "G0 on a short S1 light-gradient horizon (32x32, 8 founders, seed 1000, 60 ticks).",
-      "scenario": "scenarios/s1_light_gradient.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "scenario": "assets/scenarios/s1_light_gradient.json",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 1000,
       "ticks": 60,
       "hash_every": 20,
@@ -350,8 +350,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "ce5cbf5bcbfba67e1c34313e23d597e65466fc87a38d8b499e488996fe44c999",
-          "size_bytes": 1179
+          "blake3": "1c2e74ebab4da9550de92c18e776fdd9db29f143bf961d31da9182b102edb1f7",
+          "size_bytes": 1186
         },
         {
           "path": "metrics.json",
@@ -365,13 +365,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "42b3d988343309ee4a9c284c7ca530066373613a0801e19ecaf5d1ac8d20eef1",
-          "size_bytes": 6154
+          "blake3": "3c5df8d1bce180f82c32955a55bab76634d59343516ada6d43ad5ef0cf6d73c5",
+          "size_bytes": 6168
         },
         {
           "path": "summary.json",
-          "blake3": "a9e568351dad9a3810a7bd02aebab68deaf9f3d39adf035dd9fff73b90991b02",
-          "size_bytes": 2862
+          "blake3": "aef7a82e7144d0540348d3cf724f9f734f29e043e1cb4c661a5f158263b2c86a",
+          "size_bytes": 2876
         }
       ]
     },
@@ -379,7 +379,7 @@
       "id": "s2_patchy_audit_edge",
       "description": "VIT-100 S2 patchy-nutrients audit-edge regression: seed 2000, 32x32 world, 8 founders, cap 128, 4 patches radius 4, 180 ticks.",
       "scenario": "tests/scientific-corpus/inputs/s2_patchy_audit_edge.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 2000,
       "ticks": 180,
       "hash_every": 20,
@@ -387,8 +387,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "509e0e12f343470fdb550ee84a5a2601dcbb1f2fa74e99eff25d6ce7c92ded20",
-          "size_bytes": 1229
+          "blake3": "d154053dda857da7596971892ec839c519ab30ee95fed2179c33c92ac454e53b",
+          "size_bytes": 1236
         },
         {
           "path": "metrics.json",
@@ -402,13 +402,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "df505bfa7553355d613096de129ce27c8ad7bec411d0fbeceacc957aabcb8174",
-          "size_bytes": 5920
+          "blake3": "5c0177ac0dee690eef90474fb35c2ebea645386cb7c45d96b5482051142892ff",
+          "size_bytes": 5927
         },
         {
           "path": "summary.json",
-          "blake3": "95391bc50be82390afc7d9def13482e0ef23066e45a55a6963e099b9a3357368",
-          "size_bytes": 2902
+          "blake3": "1ee2ea4f5a993783c77fa4aafc214f04ce5c932045b3ed39ebb40aedc69e1695",
+          "size_bytes": 2909
         }
       ]
     },
@@ -416,7 +416,7 @@
       "id": "s3_periodic_stress_audit_edge",
       "description": "VIT-100 S3 periodic-light-stress audit-edge regression: seed 3000, 32x32 world, 8 founders, cap 128, 600-tick cycle, 600 ticks.",
       "scenario": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
-      "genome": "genomes/reference/g0_phototroph.asm",
+      "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 3000,
       "ticks": 600,
       "hash_every": 20,
@@ -424,8 +424,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "f9d8f83bbf0cd98793116a921f4600cf2de8156ec1a0cf2c6b1c6e1ea2714acd",
-          "size_bytes": 1439
+          "blake3": "fb318edc055d011f7a7da84e8e9226d98f741551f610eb1cfef9b432a540c53f",
+          "size_bytes": 1446
         },
         {
           "path": "metrics.json",
@@ -439,13 +439,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "62c9ff6796c6adab4d2f5e37558c03d3ec677fc8427ba12b44c6adb5f2a41859",
-          "size_bytes": 5988
+          "blake3": "b185c67c103212b938d5bc009fd755e1a1d0a67a9db6e89a9080157b71d8a51e",
+          "size_bytes": 5995
         },
         {
           "path": "summary.json",
-          "blake3": "e475b760a3eb53c09492f208795ab724181e96053dfd7ae92a1bf22dab187ba3",
-          "size_bytes": 2964
+          "blake3": "ea88abeedf5b4534f1906aba44bc52691079a62a302613af2939499468180a06",
+          "size_bytes": 2971
         }
       ]
     }

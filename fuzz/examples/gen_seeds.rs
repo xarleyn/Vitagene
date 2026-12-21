@@ -19,13 +19,16 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = root.parent().expect("fuzz/ sits in repository root");
     for (src, dst) in [
-        ("genomes/reference/g0_phototroph.asm", "g0_phototroph.vgen"),
         (
-            "genomes/reference/g1_dark_response.asm",
+            "assets/genomes/reference/g0_phototroph.asm",
+            "g0_phototroph.vgen",
+        ),
+        (
+            "assets/genomes/reference/g1_dark_response.asm",
             "g1_dark_response.vgen",
         ),
         (
-            "genomes/reference/g2_detritivore.asm",
+            "assets/genomes/reference/g2_detritivore.asm",
             "g2_detritivore.vgen",
         ),
     ] {

@@ -14,7 +14,7 @@ use vitagene_scheduler::{
 };
 use vitagene_world::{FieldChannel, WorldConfig};
 
-const MANTLE: &str = include_str!("../../../../genomes/defense/mantle.asm");
+const MANTLE: &str = include_str!("../../../../assets/genomes/defense/mantle.asm");
 const FIRST: CellId = CellId(1);
 const DAY: u64 = 300;
 const PATCH_X: i32 = q_raw(4);
@@ -90,8 +90,8 @@ fn start(grid: Grid, source: &str, x: i32) -> Simulation {
 
 #[test]
 fn shared_marker_lets_ink_sail_track_needle_without_shielding_mantle_from_bites() {
-    let ink = include_str!("../../../../genomes/defense/ink_sail.asm");
-    let needle = include_str!("../../../../genomes/reference/g19_needle.asm");
+    let ink = include_str!("../../../../assets/genomes/defense/ink_sail.asm");
+    let needle = include_str!("../../../../assets/genomes/reference/g19_needle.asm");
     let marker = "NONCODING 4B494E310100014F024F034F044F054F064F074F084F";
     for (source, range) in [(MANTLE.replace(marker, ""), 2), (MANTLE.to_string(), 4)] {
         let (mut cfg, _) = bay(Grid::Pilot16, PATCH_X);

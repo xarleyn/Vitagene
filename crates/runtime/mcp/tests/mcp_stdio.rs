@@ -658,7 +658,7 @@ fn control_mode_stdio_exposes_and_runs_autonomous_lab_tools() {
     assert_eq!(caps["data"]["adapter"]["control"]["auto_approve"], true);
     assert_eq!(caps["data"]["state_hash"]["available"], true);
 
-    let g0 = include_str!("../../../../genomes/reference/g0_phototroph.asm");
+    let g0 = include_str!("../../../../assets/genomes/reference/g0_phototroph.asm");
     let reset = client.request(json!({
         "jsonrpc": "2.0",
         "id": 4,
