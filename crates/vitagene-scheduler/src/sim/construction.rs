@@ -90,6 +90,7 @@ impl Simulation {
             pending_attach: BTreeMap::new(),
             pending_hgt: BTreeMap::new(),
             reinforcements: BTreeMap::new(),
+            tissue: BTreeMap::new(),
             reservations: ReservationLedger::new(),
             organic_fuel: Vec::new(),
             organic_detritus: Vec::new(),

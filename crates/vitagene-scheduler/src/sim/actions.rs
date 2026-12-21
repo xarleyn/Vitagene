@@ -1029,6 +1029,13 @@ impl Simulation {
             .clamp(0, i64::from(i32::MAX)) as i32;
         self.world
             .set_signal_field(species, fx, fy, Fx::from_raw(updated));
+        if self
+            .tissue
+            .get(&cell_id)
+            .is_some_and(|t| t.impact_until > self.tick.get())
+        {
+            self.activity.entry(cell_id).or_default().alarm = self.tick.get();
+        }
         self.careers.record(cell_id, |c| {
             credit(&mut c.signals, 1);
             credit(&mut c.actions_raw, cost_raw)
@@ -1571,6 +1578,17 @@ impl Simulation {
         };
         let source_energy_available = i64::from(source.energy_raw.max(0))
             .saturating_sub(self.reservations.reserved_energy(id));
+        let shield = self.plan_membrane(id, target, damage);
+        let blocked: i32 = shield.iter().map(|(_, amount)| amount).sum();
+        let passed = damage - blocked;
+        let through = |v: i32| {
+            if blocked == 0 {
+                v
+            } else {
+                (i64::from(v) * i64::from(passed) / i64::from(damage)) as i32
+            }
+        };
+        let (energy, f, b, m) = (through(energy), through(f), through(b), through(m));
         let (action, threshold) = if digest {
             (
                 CompatibilityAction::Digest,
@@ -1637,6 +1655,7 @@ impl Simulation {
             self.reject_mechanical_action();
             return Ok(());
         }
+        self.commit_impact(partner, &shield);
         let lost = if energy > 0 {
             // Positive operands: ceil without adding two i32 inputs.
             1 + (energy - 1) / combat.digest_heat_divisor
@@ -1652,7 +1671,7 @@ impl Simulation {
         // Contact damage is captured once via `CapturedContact`; do not
         // duplicate it in `CapturedDamage`.
         let (damage_raw, mitigated_raw) =
-            match self.apply_damage_chain(partner, damage, true, 0, target_cool_q16, None) {
+            match self.apply_damage_chain(partner, passed, true, 0, target_cool_q16, None) {
                 Ok(result) => result,
                 Err(error) => {
                     self.reservations.release_batch(&ids);
@@ -1734,7 +1753,7 @@ impl Simulation {
             target: partner,
             digest,
             damage_raw,
-            mitigated_raw,
+            mitigated_raw: mitigated_raw + blocked,
             energy_received_raw: energy - lost,
             biomass_raw: b,
             membrane_raw: m,

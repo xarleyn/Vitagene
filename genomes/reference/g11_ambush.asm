@@ -1,4 +1,5 @@
 ; Opportunistic mixotroph. Feed only when hungry and surrounded.
+NONCODING PHN1 WARM 0.875 COOL 0 DARK 0.625 SAT 1 WALL 0.5 WAVINESS 0.125 SHAPE Lobed PARAM 16384
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

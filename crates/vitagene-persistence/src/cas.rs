@@ -20,9 +20,11 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
+use vitagene_protocol::snapshot_v2::MAX_PAGED_SECTION_BYTES;
 use vitagene_protocol::{
-    Digest, ObjectKind, VGO_HEADER_LEN, VersionRegistry, VgoEnvelope, VgoHeader, VgoLimits,
-    compute_content_digest, encode_vgo_object,
+    Digest, ObjectKind, PAGED_SECTION_SCHEMA, V2_SCHEMA_VERSION, VGO_HEADER_LEN, VersionRegistry,
+    VgoEnvelope, VgoHeader, VgoLimits, compute_content_digest, encode_vgo_object,
+    supports_v2_section,
 };
 
 use crate::error::PersistenceError;
@@ -100,6 +102,7 @@ pub struct StoredHeader {
 pub struct CasStore {
     world_dir: PathBuf,
     limits: CasLimits,
+    read_legacy_sections: bool,
 }
 
 impl CasStore {
@@ -114,7 +117,11 @@ impl CasStore {
         limits: CasLimits,
     ) -> Result<Self, PersistenceError> {
         let world_dir = world_dir.as_ref().to_path_buf();
-        let store = Self { world_dir, limits };
+        let store = Self {
+            world_dir,
+            limits,
+            read_legacy_sections: false,
+        };
         create_dir(&store.objects_dir())?;
         create_dir(&store.staging_dir())?;
         Ok(store)
@@ -139,7 +146,34 @@ impl CasStore {
                 world_dir.display()
             )));
         }
-        Ok(Self { world_dir, limits })
+        Ok(Self {
+            world_dir,
+            limits,
+            read_legacy_sections: false,
+        })
+    }
+
+    /// Only for the default local repository reader and its consistency scan.
+    /// Explicit store limits, writes and VGS decoding remain strict.
+    pub(crate) fn enable_legacy_section_reads(&mut self) {
+        self.read_legacy_sections = true;
+    }
+
+    fn read_limits(&self, bytes: &[u8]) -> CasLimits {
+        // Pre-ADR-0033 stores could use an enlarged object limit for one
+        // whole section. Bound it by the same limit as a reassembled section.
+        if self.read_legacy_sections
+            && let Some(prefix) = bytes.get(..VGO_HEADER_LEN)
+            && let Ok(header) = VgoHeader::decode(prefix)
+            && header.schema_version == V2_SCHEMA_VERSION
+            && supports_v2_section(header.kind, PAGED_SECTION_SCHEMA)
+        {
+            return CasLimits {
+                max_raw_bytes: MAX_PAGED_SECTION_BYTES,
+                ..self.limits
+            };
+        }
+        self.limits
     }
 
     pub fn world_dir(&self) -> &Path {
@@ -358,7 +392,7 @@ impl CasStore {
     /// framing without decompressing payload.
     pub fn inspect_header(&self, digest: &Digest) -> Result<StoredHeader, PersistenceError> {
         let bytes = self.read_file_bounded(digest)?;
-        let envelope = VgoEnvelope::parse(&bytes, &self.limits.vgo_limits())
+        let envelope = VgoEnvelope::parse(&bytes, &self.read_limits(&bytes).vgo_limits())
             .map_err(|e| PersistenceError::corrupt(*digest, e.to_string()))?;
         let header = envelope.header();
         if header.content_digest != *digest {
@@ -385,7 +419,7 @@ impl CasStore {
     /// that the header digest matches its address (does not decompress).
     pub fn raw_object_bytes(&self, digest: &Digest) -> Result<Vec<u8>, PersistenceError> {
         let bytes = self.read_file_bounded(digest)?;
-        let envelope = VgoEnvelope::parse(&bytes, &self.limits.vgo_limits())
+        let envelope = VgoEnvelope::parse(&bytes, &self.read_limits(&bytes).vgo_limits())
             .map_err(|e| PersistenceError::corrupt(*digest, e.to_string()))?;
         if envelope.header().content_digest != *digest {
             return Err(PersistenceError::corrupt(
@@ -398,7 +432,7 @@ impl CasStore {
 
     fn read_object(&self, digest: &Digest) -> Result<StoredObject, PersistenceError> {
         let bytes = self.read_file_bounded(digest)?;
-        decode_vgo_bytes(&bytes, digest, &self.limits)
+        decode_vgo_bytes(&bytes, digest, &self.read_limits(&bytes))
     }
 
     fn read_file_bounded(&self, digest: &Digest) -> Result<Vec<u8>, PersistenceError> {

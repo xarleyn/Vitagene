@@ -116,6 +116,47 @@ fn compare_prefixes(build: fn() -> Simulation, requests: &[ActionEnvelope]) -> S
 }
 
 #[test]
+fn only_a_bonded_donor_can_stop_a_bite_and_the_shield_is_consumed_once() {
+    let one = Fx::ONE.raw();
+    let bite = ActionIntent::Digest {
+        target: 0,
+        amount: one,
+    };
+    for (linked, amount) in [(false, one), (true, one), (true, one / 2)] {
+        let mut sim = arena();
+        sim.config.ruleset = crate::Ruleset::EcologyV7;
+        if linked {
+            bond(&mut sim, 2, 3);
+        }
+        sim.resolve_action_envelopes(&[action(3, 0, ActionIntent::Reinforce { amount })])
+            .unwrap();
+        let cost = sim.config.combat.digest_cost_raw;
+        sim.config.combat.digest_cost_raw = i64::from(i32::MAX);
+        sim.resolve_action_envelopes(&[action(1, 0, bite)]).unwrap();
+        assert!(sim.tick_capture.contacts.is_empty() && sim.tissue.is_empty());
+        assert_eq!(sim.reinforcements[&CellId(3)].amount_raw, amount);
+        sim.config.combat.digest_cost_raw = cost;
+        sim.resolve_action_envelopes(&[action(1, 1, bite)]).unwrap();
+        let hit = &sim.tick_capture.contacts[0];
+        assert_eq!(hit.target, CellId(2));
+        let blocked = if linked { amount } else { 0 };
+        assert_eq!(hit.mitigated_raw, blocked);
+        assert_eq!(hit.damage_raw, one - blocked);
+        assert_eq!(sim.reinforcements.contains_key(&CellId(3)), !linked);
+        if blocked == one {
+            assert_eq!(hit.energy_received_raw, 0);
+            sim.resolve_action_envelopes(&[action(1, 2, bite)]).unwrap();
+            let second = &sim.tick_capture.contacts[1];
+            assert_eq!((second.mitigated_raw, second.damage_raw), (0, one));
+            assert!(second.energy_received_raw > 0);
+        } else {
+            assert!(hit.energy_received_raw > 0);
+        }
+        assert!(sim.audit().balanced);
+    }
+}
+
+#[test]
 fn contact_deaths_retarget_and_cancel_only_current_requests() {
     fn setup() -> Simulation {
         let mut sim = arena();

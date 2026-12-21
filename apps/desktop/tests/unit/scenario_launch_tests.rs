@@ -292,12 +292,26 @@ fn filter_bay_finds_cleaners_and_opens_the_toxin_map_while_paused() {
 
 #[cfg(debug_assertions)]
 fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
+    check_activity_at(preset, 8, controls);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn living_corona_activity_locates_the_alarm_wound_and_replacement() {
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    check_activity_at("--living-corona", 60, &[("jump-alarm", Cell::ALARM)]);
+    check_activity_at("--living-corona", 2676, &[("jump-gap", Cell::OPEN_GAP)]);
+    check_activity_at("--living-corona", 2784, &[("jump-regrown", Cell::REGROWN)]);
+}
+
+#[cfg(debug_assertions)]
+fn check_activity_at(preset: &str, tick: u64, controls: &[(&'static str, u16)]) {
     use crate::scenario_launch::StartupOptions;
     use crate::sim_bridge::SchedulerBackend;
     let plan =
         PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([preset])).unwrap();
     let mut sim = plan.build_simulation().unwrap();
-    sim.run_ticks(8).unwrap();
+    sim.run_ticks(tick).unwrap();
     let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
     let bridge = SimBridge::spawn(
         Box::new(SchedulerBackend::from_host(host)),
@@ -322,7 +336,7 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
                     })
                 })
             },
-            "lagoon activity frame",
+            "scenario activity frame",
         );
         if plan.scenario_id == ScenarioId::FilterBay {
             cx.update(|window, app| window.draw(app).clear(app));
@@ -340,7 +354,12 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
         }
         for &(selector, flag) in controls {
             let mut previous = None;
-            for _ in 0..2 {
+            let clicks = if flag == vitagene_protocol::sim::FrameCellV1::REGROWN {
+                1
+            } else {
+                2
+            };
+            for _ in 0..clicks {
                 cx.update(|window, app| window.draw(app).clear(app));
                 cx.run_until_parked();
                 let bounds = cx.debug_bounds(selector).expect("defense activity control");
@@ -348,7 +367,7 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
                 cx.run_until_parked();
                 let current = cx.update(|_, app| {
                     let runtime = view.read(app);
-                    assert_eq!(runtime.bridge.status().tick, 8);
+                    assert_eq!(runtime.bridge.status().tick, tick);
                     let id = runtime
                         .shared
                         .borrow()
@@ -426,10 +445,134 @@ fn breathing_lagoon_wizard_and_explicit_startup_share_a_genesis() {
     let options = StartupOptions::from_args(["--start-paused", "--breathing-lagoon"]);
     assert!(options.start_paused);
     assert!(!StartupOptions::from_args(["--breathing-lagoon"]).start_paused);
+    check_preset(options, ScenarioId::BreathingLagoon);
+}
+
+#[test]
+fn linked_cells_show_feeding_recycling_and_photosynthesis_before_transport() {
+    use vitagene_protocol::sim::FrameCellV1 as Cell;
+    use vitagene_render::ObservedBehavior as Behavior;
+    let active = Cell::ACTIVITY_AVAILABLE | Cell::LINKED | Cell::TRANSFER;
+    let show = |flags| crate::ecology::behavior(active | flags);
+    assert_eq!(show(0), Some(Behavior::Transporting));
+    assert_eq!(show(Cell::LIGHT_CAPTURE), Some(Behavior::Photosynthesis));
+    assert_eq!(
+        show(Cell::LIGHT_CAPTURE | Cell::RECYCLE),
+        Some(Behavior::Recycling)
+    );
+    assert_eq!(
+        show(Cell::CONTACT_FEED | Cell::RECYCLE),
+        Some(Behavior::Feeding)
+    );
+    assert_eq!(crate::ecology::behavior(Cell::TRANSFER), None);
+}
+
+#[test]
+fn solar_corona_wizard_and_explicit_startup_share_a_genesis() {
+    let options =
+        crate::scenario_launch::StartupOptions::from_args(["--solar-corona", "--start-paused"]);
+    assert!(options.start_paused);
+    check_preset(options, ScenarioId::SolarCorona);
+    check_preset(
+        crate::scenario_launch::StartupOptions::from_args(["--living-corona", "--start-paused"]),
+        ScenarioId::LivingCorona,
+    );
+}
+
+// GPUI only records the bounds of debug selectors in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+fn solar_corona_activity_button_cycles_live_senders_without_stepping() {
+    use crate::scenario_launch::StartupOptions;
+    use crate::sim_bridge::SchedulerBackend;
+    use vitagene_protocol::sim::FrameCellV1;
+    let plan =
+        PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args(["--solar-corona"]))
+            .unwrap();
+    let mut sim = plan.build_simulation().unwrap();
+    sim.run_ticks(120).unwrap();
+    let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
+    let bridge = SimBridge::spawn(
+        Box::new(SchedulerBackend::from_host(host)),
+        BridgeConfig::default(),
+    );
+    let mut app = gpui::TestAppContext::single();
+    {
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut runtime = DesktopRuntime::new_for_test(window, cx, bridge);
+            runtime.poll_requested = false;
+            runtime.set_color_mode(CellColorMode::ObservedBehavior, cx);
+            runtime
+        });
+        cx.simulate_resize(gpui::size(px(1280.0), px(900.0)));
+        wait_until(
+            || {
+                cx.update(|_, app| {
+                    view.update(app, |runtime, cx| {
+                        runtime.poll_bridge(Instant::now());
+                        cx.notify();
+                        runtime.frames.current_frame.is_some()
+                    })
+                })
+            },
+            "corona host frame",
+        );
+        let senders: Vec<_> = cx.update(|_, app| {
+            let frame = view.read(app).frames.current_frame.as_ref().unwrap();
+            frame
+                .cells
+                .iter()
+                .filter(|c| c.visual_flags & FrameCellV1::TRANSFER != 0)
+                .map(|c| c.cell_id)
+                .collect()
+        });
+        assert!(senders.len() >= 2);
+        for enabled in [false, true] {
+            cx.update(|window, app| window.draw(app).clear(app));
+            cx.run_until_parked();
+            let bounds = cx
+                .debug_bounds("toggle-membranes")
+                .expect("membrane control");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let runtime = view.read(app);
+                let shared = runtime.shared.borrow();
+                assert_eq!(shared.show_membranes, enabled);
+                let frame = shared.frame.as_ref().unwrap();
+                assert_eq!(vitagene_render::membrane::membranes(frame, None).len(), 1);
+                assert_eq!(runtime.bridge.status().tick, 120);
+            });
+        }
+        for expected in &senders[..2] {
+            cx.update(|window, app| window.draw(app).clear(app));
+            cx.run_until_parked();
+            let bounds = cx.debug_bounds("jump-transfer").expect("transfer control");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let runtime = view.read(app);
+                assert_eq!(
+                    runtime
+                        .shared
+                        .borrow()
+                        .selection
+                        .as_ref()
+                        .map(SelectionState::cell_id),
+                    Some(*expected)
+                );
+                assert_eq!(runtime.bridge.status().tick, 120);
+            });
+        }
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+fn check_preset(options: crate::scenario_launch::StartupOptions, expected: ScenarioId) {
     let explicit = PreparedScenarioLaunch::from_startup_options(options).unwrap();
-    assert_eq!(explicit.scenario_id, ScenarioId::BreathingLagoon);
+    assert_eq!(explicit.scenario_id, expected);
     let catalog = ScenarioCatalog::load_from_env();
-    let entry = catalog.entry(ScenarioId::BreathingLagoon).unwrap();
+    let entry = catalog.entry(expected).unwrap();
     let wizard = PreparedScenarioLaunch::from_catalog_entry(
         catalog.resolver(),
         entry,

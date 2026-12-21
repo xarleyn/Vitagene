@@ -509,6 +509,7 @@ impl DesktopRuntime {
         self.poll_bridge(now);
         self.leaderboard_drive(cx);
         let status = self.bridge.status();
+        self.drive_autosave(&status, now);
         let running = status.state == SimState::Running;
         self.frames.advance(now, running);
 

@@ -34,7 +34,8 @@ impl Simulation {
         // ADR-0039: draw only when ready parents outnumber the open slots.
         // mix64 is bijective, so tickets cannot tie for distinct parents.
         // Keep the entire queue: a failed placement leaves the slot open.
-        if self.config.ruleset.uses_seasonal_ecology()
+        if (self.config.ruleset.uses_seasonal_ecology()
+            || self.config.ruleset.uses_living_membrane())
             && to_divide.len() > self.config.max_cells as usize - self.cells.len()
         {
             let round = mix64(self.config.seed ^ mix64(self.tick.get()));
@@ -95,9 +96,15 @@ impl Simulation {
         let morpho = self.config.morphogenesis_config();
         let differentiation = self.config.differentiation;
         let parent_heading = self.heading_of(parent_id);
-        let preferred_direction = differentiation
-            .oriented_division
-            .then(|| vitagene_morphogenesis::heading_direction_index(parent_heading));
+        let gap = self
+            .tissue
+            .get(&parent_id)
+            .filter(|t| t.gap_until > self.tick.get())
+            .map(|t| t.site);
+        let preferred_direction = gap
+            .map(|site| scan_heading_toward(&self.world, parent.position, site))
+            .or_else(|| differentiation.oriented_division.then_some(parent_heading))
+            .map(vitagene_morphogenesis::heading_direction_index);
         let reserve_b = parent.reserved_b_raw().max(0);
         let reserve_m = parent.reserved_m_raw().max(0);
         let parent_b_after = (parent.b_raw - reserve_b).max(0);
@@ -122,7 +129,10 @@ impl Simulation {
             },
             &morpho,
             max_body_radius,
-            self.config.ruleset.uses_straits(),
+            PlacementLimits {
+                gap,
+                reefs: self.config.ruleset.uses_straits(),
+            },
         )?;
         let (position, direction_index) = match placement {
             DivisionPlacement::Ready {
@@ -360,6 +370,9 @@ impl Simulation {
                 let inherited_heading = self.heading_of(parent_id);
                 self.headings.insert(child.id, inherited_heading);
                 self.components.try_add_cell(child.id, self.tick)?;
+                if gap.is_some() {
+                    self.activity.entry(child.id).or_default().regrown = self.tick.get();
+                }
                 if offspring.mutated {
                     if !self.lineage.contains(parent.genome) {
                         let digest = self.genomes.get_digest(parent.genome);

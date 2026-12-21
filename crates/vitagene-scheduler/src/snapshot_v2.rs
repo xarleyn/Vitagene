@@ -465,7 +465,7 @@ fn scheduler_combat_to_v2(sim: &Simulation) -> Option<SchedulerCombatV2> {
         || c.digest_energy_spent_raw != 0
         || c.reinforce_energy_spent_raw != 0
         || c.toxin_excretion_energy_spent_raw != 0;
-    if !has_counters && sim.reinforcements.is_empty() {
+    if !has_counters && sim.reinforcements.is_empty() && sim.tissue.is_empty() {
         return None;
     }
     Some(SchedulerCombatV2 {
@@ -480,6 +480,17 @@ fn scheduler_combat_to_v2(sim: &Simulation) -> Option<SchedulerCombatV2> {
         digest_energy_spent_raw: c.digest_energy_spent_raw,
         reinforce_energy_spent_raw: c.reinforce_energy_spent_raw,
         toxin_excretion_energy_spent_raw: c.toxin_excretion_energy_spent_raw,
+        tissue: sim
+            .tissue
+            .iter()
+            .map(|(id, t)| vitagene_protocol::snapshot_v2::TissueTraceV2 {
+                cell_id: id.raw(),
+                impact_until: t.impact_until,
+                gap_until: t.gap_until,
+                x_raw: t.site.x.raw(),
+                y_raw: t.site.y.raw(),
+            })
+            .collect(),
         reinforcements: sim
             .reinforcements
             .iter()

@@ -1,7 +1,7 @@
 //! Detached Genome Editor window root view (VIT-134, ADR-0016).
 //!
 //! The window is a thin GPUI root-view: it owns only per-window view state
-//! (focus, tab, cursor mirror, selection, scroll offset, close prompt) and
+//! (focus, tab, cursor mirror, selection, scroll offset) and
 //! delegates every draft/validation/compare/sandbox/apply operation to the
 //! shared `DesktopRuntime` entity. It never creates a `SimBridge`/`SimHost`.
 
@@ -15,8 +15,6 @@ pub(crate) struct GenomeEditorWindow {
     focus_handle: FocusHandle,
     view_state: GenomeEditorViewState,
     window_id: WindowId,
-    pending_close_prompt: Option<ClosePromptKind>,
-    close_allow: bool,
     _visibility_sub: Subscription,
     last_window_title: String,
     #[allow(dead_code)]
@@ -65,8 +63,6 @@ impl GenomeEditorWindow {
             focus_handle,
             view_state,
             window_id: window.window_handle().window_id(),
-            pending_close_prompt: None,
-            close_allow: false,
             _visibility_sub: visibility_sub,
             last_window_title,
             runtime_observe_sub,
@@ -77,11 +73,6 @@ impl GenomeEditorWindow {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn view_state(&self) -> &GenomeEditorViewState {
         &self.view_state
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn pending_close_prompt(&self) -> Option<ClosePromptKind> {
-        self.pending_close_prompt
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -120,26 +111,9 @@ impl GenomeEditorWindow {
             self.on_reattach(window, cx);
             return;
         }
-        let (apply_busy, unsaved) = self.runtime.read_with(cx, |rt, _| {
-            (
-                rt.genome_lab_apply_in_flight(),
-                rt.genome_lab_has_unsaved_changes(),
-            )
-        });
-        if apply_busy {
-            self.pending_close_prompt = Some(ClosePromptKind::ApplyInFlight);
-            cx.notify();
-            return;
+        if self.handle_should_close(cx) {
+            window.remove_window();
         }
-        if unsaved && !self.close_allow {
-            self.pending_close_prompt = Some(ClosePromptKind::UnsavedDraft);
-            cx.notify();
-            return;
-        }
-        self.runtime
-            .update(cx, |rt, cx| rt.finalize_editor_last_window_close(cx));
-        window.remove_window();
-        cx.notify();
     }
 
     fn on_reopen_main(&mut self, cx: &mut Context<Self>) {
@@ -167,25 +141,13 @@ impl GenomeEditorWindow {
             cx.notify();
             return true;
         }
-        let (apply_busy, unsaved) = self.runtime.read_with(cx, |rt, _| {
-            (
-                rt.genome_lab_apply_in_flight(),
-                rt.genome_lab_has_unsaved_changes(),
-            )
-        });
-        if apply_busy {
-            self.pending_close_prompt = Some(ClosePromptKind::ApplyInFlight);
-            cx.notify();
-            return false;
-        }
-        if unsaved && !self.close_allow {
-            self.pending_close_prompt = Some(ClosePromptKind::UnsavedDraft);
-            cx.notify();
-            return false;
-        }
-        self.runtime
-            .update(cx, |rt, cx| rt.finalize_editor_last_window_close(cx));
-        true
+        self.runtime.update(cx, |rt, cx| {
+            if !rt.last_window_should_close(cx) {
+                return false;
+            }
+            rt.finalize_editor_last_window_close(cx);
+            true
+        })
     }
 
     pub(crate) fn handle_key(
@@ -341,106 +303,6 @@ impl GenomeEditorWindow {
             .child(label);
         crate::genome_lab_ui::lab_button_style(button, id, active)
     }
-
-    fn close_prompt_overlay(&self, prompt: ClosePromptKind, cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.runtime.read_with(cx, |rt, _| rt.ui.language);
-        let (title, detail, can_discard) = match prompt {
-            ClosePromptKind::UnsavedDraft => (
-                tr(lang, "lab.close_prompt.title"),
-                tr(lang, "lab.close_prompt.unsaved"),
-                true,
-            ),
-            ClosePromptKind::ApplyInFlight => (
-                tr(lang, "lab.close_prompt.title"),
-                tr(lang, "lab.close_prompt.apply_busy"),
-                false,
-            ),
-        };
-        let mut actions = div().flex().flex_wrap().items_center().gap_2();
-        actions = actions.child(Self::editor_button(
-            "editor-close-prompt-cancel",
-            tr(lang, "lab.close_prompt.cancel"),
-            false,
-            CYAN,
-            cx,
-            |this, _window, cx| {
-                this.pending_close_prompt = None;
-                cx.notify();
-            },
-        ));
-        if can_discard {
-            actions = actions.child(Self::editor_button(
-                "editor-close-prompt-discard",
-                tr(lang, "lab.close_prompt.discard"),
-                true,
-                AMBER,
-                cx,
-                |this, window, cx| {
-                    this.pending_close_prompt = None;
-                    this.close_allow = true;
-                    this.runtime
-                        .update(cx, |rt, cx| rt.finalize_editor_last_window_close(cx));
-                    window.remove_window();
-                    cx.notify();
-                },
-            ));
-        }
-        let title_label = title.clone();
-        let card = div()
-            .id("editor-close-prompt-card")
-            .role(gpui::Role::Dialog)
-            .aria_label(title_label)
-            .max_w(scaled_rem(520.0))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_4()
-            .rounded_md()
-            .border_2()
-            .border_color(rgb(AMBER))
-            .bg(rgb(PANEL))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(AMBER))
-                    .child(title),
-            )
-            .child(div().text_xs().text_color(rgb(TEXT)).child(detail))
-            .child(actions);
-        div()
-            .id("editor-close-prompt-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_center()
-            .bg(rgba(0x03070DE6))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.pending_close_prompt = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("editor-close-prompt-shield")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|_, _: &MouseUpEvent, _window, cx| {
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(card),
-            )
-            .into_any_element()
-    }
 }
 
 fn event_selection_range(
@@ -495,11 +357,13 @@ impl Render for GenomeEditorWindow {
         let view_state = self.view_state.clone();
         let focus_handle = self.focus_handle.clone();
         let modal_active = runtime.read_with(cx, |rt, _| {
-            rt.lab_guard.is_some() || rt.genome_lab.apply_state().open
+            rt.lab_guard.is_some()
+                || rt.genome_lab.apply_state().open
+                || rt.pending_close_prompt.is_some()
         });
         let viewport_width = window.viewport_size().width.as_f32();
-        let (main_open_now, documents_bar, workspace, apply_overlay, guard_overlay, view_state_now) =
-            runtime.update(cx, |rt, cx| {
+        let (documents_bar, workspace, apply_overlay, guard_overlay, view_state_now) = runtime
+            .update(cx, |rt, cx| {
                 let _a11y_scope = a11y_ui::enter_a11y_render(
                     Rc::clone(&rt.a11y_focus),
                     modal_active,
@@ -515,7 +379,11 @@ impl Render for GenomeEditorWindow {
                 let workspace = rt
                     .genome_lab_workspace(available_width, view_state.tab, cx)
                     .into_any_element();
-                let guard_overlay = if rt.lab_guard.is_some() {
+                let guard_overlay = if let Some(prompt) = rt.pending_close_prompt {
+                    Some(a11y_ui::with_overlay_surface(|| {
+                        rt.close_prompt_overlay(prompt, cx)
+                    }))
+                } else if rt.lab_guard.is_some() {
                     Some(rt.genome_lab_guard_overlay(cx))
                 } else {
                     None
@@ -525,9 +393,9 @@ impl Render for GenomeEditorWindow {
                 } else {
                     None
                 };
+                rt.sync_close_focus(window, cx);
                 let state = rt.detached.genome_editor.view_state.clone();
                 (
-                    rt.main_window_open && rt.main_window.is_some(),
                     documents_bar,
                     workspace,
                     apply_overlay,
@@ -535,8 +403,6 @@ impl Render for GenomeEditorWindow {
                     state,
                 )
             });
-        let _ = main_open;
-        let _ = main_open_now;
         if view_state_now.document_tab_id.is_some()
             && view_state_now.document_tab_id == self.view_state.document_tab_id
         {
@@ -610,12 +476,10 @@ impl Render for GenomeEditorWindow {
             .debug_selector(|| "genome-editor-window-root".into())
             .track_focus(&self.focus_handle)
             .key_context("VitageneLab")
-            .capture_key_down(cx.listener(|this, event, _, cx| {
-                if this.pending_close_prompt.is_none()
-                    && this
-                        .runtime
-                        .update(cx, |rt, cx| rt.lab_chrome_key(event, cx))
-                {
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.runtime.update(cx, |rt, cx| {
+                    rt.close_prompt_key(event, window, cx) || rt.lab_chrome_key(event, cx)
+                }) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -687,9 +551,6 @@ impl Render for GenomeEditorWindow {
         );
         if let Some(overlay) = apply_overlay {
             root = root.child(overlay);
-        }
-        if let Some(prompt) = self.pending_close_prompt {
-            root = root.child(self.close_prompt_overlay(prompt, cx));
         }
         if let Some(guard) = guard_overlay {
             root = root.child(guard);

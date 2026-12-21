@@ -65,6 +65,7 @@ pub(crate) struct ControlState {
 /// Adapter over one in-process active `WorldGateway` (read-only by default;
 /// control mode adds mutable lifecycle/intervention tools).
 pub struct Adapter {
+    pub(crate) route: Option<crate::desktop::Route>,
     pub(crate) world: RwLock<ActiveWorld>,
     pub(crate) control: Option<ControlState>,
     pub(crate) events: EventHub,
@@ -103,6 +104,7 @@ impl Adapter {
             .map(|version| version.as_str().to_owned())
             .collect();
         Ok(Self {
+            route: None,
             world: RwLock::new(ActiveWorld {
                 gateway: Arc::new(gateway),
                 meta,
@@ -240,6 +242,8 @@ impl Adapter {
                             "Reduce `limit`/`max_samples`, narrow bounds or field chunk ranges, or paginate with `cursor`.",
                         ),
                     )
+                } else if value["ok"] == false {
+                    CallToolResult::structured_error(value)
                 } else {
                     CallToolResult::structured(value)
                 }
@@ -249,14 +253,15 @@ impl Adapter {
     }
 
     fn error_result(&self, mut error: AdapterError) -> CallToolResult {
-        if error.code == ErrorCode::StaleSnapshot
+        if self.route.is_none()
+            && error.code == ErrorCode::StaleSnapshot
             && error.snapshot.is_none()
             && let Ok(observed) = self.gw().observe_snapshot()
         {
             error = error.with_snapshot(observed.snapshot);
         }
-        let world_id = self.gw().world_id_hex();
-        CallToolResult::structured_error(error.to_json(Some(&world_id)))
+        let world_id = self.route.is_none().then(|| self.gw().world_id_hex());
+        CallToolResult::structured_error(error.to_json(world_id.as_deref()))
     }
 
     /// Dispatches a known read-only tool behind pre-gateway governance. Used
@@ -268,6 +273,11 @@ impl Adapter {
     ) -> Result<Value, AdapterError> {
         let gateway = self.gw();
         self.governance.run(&gateway, name, || {
+            if let Some(route) = &self.route {
+                return route.invoke(name, arguments, || {
+                    self.dispatch_tool(&gateway, name, arguments)
+                });
+            }
             self.dispatch_tool(&gateway, name, arguments)
         })
     }
@@ -402,6 +412,12 @@ impl Adapter {
         gateway: &WorldGateway,
         observed: &crate::host::ObservedSnapshot,
     ) -> Result<Value, AdapterError> {
+        if gateway.tap.is_some() {
+            return Ok(
+                json!({"schema_version": STATE_HASH_SCHEMA_VERSION, "available": false,
+                "reason": "Live desktop. Pause and request get_state_hash for a stable comparison."}),
+            );
+        }
         match gateway.state_hash_at(observed) {
             Err(error) if error.code == ErrorCode::StaleSnapshot => Err(error),
             result => Ok(Self::state_hash_field(result)),
@@ -448,7 +464,7 @@ impl Adapter {
             "version": env!("CARGO_PKG_VERSION"),
             "build": crate::build_info::build_info(control_enabled, expected),
             "transport": "stdio",
-            "topology": "local_headless_in_process_simhost",
+            "topology": if gateway.tap.is_some() { "local_desktop_simhost" } else { "local_headless_in_process_simhost" },
             "read_only": !control_enabled,
             "mcp_sdk": {
                 "name": "rmcp",
@@ -466,6 +482,15 @@ impl Adapter {
             "governance": self.governance.status_json(gateway),
             "control": control,
         });
+        if let Some(tap) = &gateway.tap {
+            tap.confirm(&observed.snapshot);
+            if let Some(names) = adapter_json["tools"].as_array_mut() {
+                names.retain(|name| name.as_str().is_some_and(crate::desktop::allowed));
+            }
+            if let Some(entries) = adapter_json["tool_availability"].as_array_mut() {
+                entries.retain(|entry| entry["tool"].as_str().is_some_and(crate::desktop::allowed));
+            }
+        }
         if control_enabled && let Value::Object(map) = &mut adapter_json {
             map.insert(
                 "events".to_owned(),
@@ -498,9 +523,14 @@ impl Adapter {
     ) -> Result<Value, AdapterError> {
         let args = expect_arguments(arguments)?;
         reject_unknown(&args, &["snapshot_tick", "snapshot_revision"])?;
-        let observed = gateway.observe_snapshot()?;
-        self.check_expected_snapshot(&args, &observed.snapshot)?;
-        let summary = gateway.get_world_summary(&observed)?;
+        let (observed, summary) = if gateway.tap.is_some() && args.is_empty() {
+            gateway.latest_summary()?
+        } else {
+            let observed = gateway.observe_snapshot()?;
+            self.check_expected_snapshot(&args, &observed.snapshot)?;
+            let summary = gateway.get_world_summary(&observed)?;
+            (observed, summary)
+        };
         let mut data = world_summary_json(&summary);
         let state_hash = Self::observed_hash(gateway, &observed)?;
         let meta = self.meta_for(gateway)?;
@@ -522,6 +552,9 @@ impl Adapter {
                 "config_source".to_owned(),
                 Value::String(CONFIG_SOURCE_NOTE.to_owned()),
             );
+        }
+        if let Some(tap) = &gateway.tap {
+            tap.confirm(&summary.snapshot);
         }
         Ok(Self::success_envelope_for(gateway, &summary.snapshot, data))
     }

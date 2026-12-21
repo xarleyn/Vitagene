@@ -370,7 +370,8 @@ decompressed-объёма до декомпрессии/материализац
 - Кооперативные дедлайны/отмена: детерминированный `step_tick_budget`
   (default `100_000`, `SimStatus::Cancelled` + `StepStopReasonV1::Cancelled` с
   честным `completed_count`, без влияния на RNG/`state_hash`), `query_work_budget` для
-  тяжёлых v1/v2.1 запросов, `save_restore_work_budget` и `CancelToken` для
+  тяжёлых v1/v2.1 запросов, опциональный `save_restore_work_budget` (по
+  умолчанию отключён) и `CancelToken` для
   Save/Restore/Fork между безопасными границами; wire-байты v1/v2.1 не изменены.
 - MCP: bounded worker pool (`MAX_GATEWAY_IN_FLIGHT = 4`) и rate limit уже есть;
   по таймауту запрос отменяется через `CancelToken`, worker джойнится/reap-ится

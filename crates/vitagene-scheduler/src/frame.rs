@@ -26,6 +26,8 @@ pub(crate) struct Activity {
     pub toxin_release: u64,
     pub toxin_uptake: u64,
     pub detoxification: u64,
+    pub alarm: u64,
+    pub regrown: u64,
 }
 
 impl Simulation {
@@ -45,11 +47,16 @@ impl Simulation {
                 (a.toxin_release, FrameCellV1::TOXIN_RELEASE),
                 (a.toxin_uptake, FrameCellV1::TOXIN_UPTAKE),
                 (a.detoxification, FrameCellV1::DETOXIFICATION),
+                (a.alarm, FrameCellV1::ALARM),
+                (a.regrown, FrameCellV1::REGROWN),
             ] {
                 if recent(at) {
                     flags |= bit;
                 }
             }
+        }
+        if self.tissue.get(&cell.id).is_some_and(|t| t.gap_until > now) {
+            flags |= FrameCellV1::OPEN_GAP;
         }
         if recent(cell.birth_tick.get()) {
             flags |= FrameCellV1::NEWBORN;

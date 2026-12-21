@@ -213,6 +213,13 @@ auth/`intervention_id`; `request_id`-идемпотентность ограни
   versioning v1↔v2, proptest без паник). Все существующие v1-тесты и
   фикстуры остаются зелёными.
 
+> **Актуализация (ADR-0024):** для изолированного локального headless-мира,
+> созданного MCP-адаптером, оператор может явно включить `--auto-approve`
+> (только вместе с `--control`); в этом режиме MCP-адаптер выпускает approval
+> через `SimHost::request_v2_trusted_ui` от локального approver-актора. Для
+> живого desktop-мира и удалённых клиентов человеческое подтверждение через
+> доверенный UI остаётся обязательным.
+
 ## Последствия
 
 - [sim-protocol-v2-extensions.md](../protocol/sim-protocol-v2-extensions.md)

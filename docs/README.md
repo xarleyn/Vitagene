@@ -27,6 +27,7 @@
 | 16 | [16-game-modes-and-scenarios.md](16-game-modes-and-scenarios.md) | Игровые режимы (9 из `01-vision`), Mode vs Scenario vs WorldConfig, онбординг без подыгрывания, связь с этапами 6–9 |
 | 17 | [17-benchmark-harness.md](17-benchmark-harness.md) | Criterion-харнесс `vitagene-bench`, JSON-схема `vitagene.bench-report` v1, baseline и ограничения |
 | 18 | [18-cell-vfx-animations.md](18-cell-vfx-animations.md) | Событийные VFX-анимации v1: атака, урон, смерть, `TRANSFER` по связи и нейронные сигналы; контракт эфемерных событий, тайминги, LOD, reduced motion, тесты и этапы |
+| 19 | [19-biologist.md](19-biologist.md) | Биолог в OpenCode, управление открытым миром через MCP, подписки и парные опыты в отдельной лаборатории |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [isa-v2.md](isa-v2.md) | Проект ISA v2 (ADR-0023, не реализовано): зарезервированные opcode 45..49 (`NOP/MOV/XOR/SHIFT/RAND`), version-aware план, открытые вопросы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
@@ -100,6 +101,8 @@
 | [0025](adr/0025-event-driven-cell-vfx.md) | Событийные анимации клеточных взаимодействий (VFX v1): эфемерный поток событий, attack/damage/death/transfer/signal, reduced motion и лимиты | Accepted |
 | [0026](adr/0026-kin-recognition-and-surface-identity-v2.md) | Kin recognition и surface identity v2: кассета `KIN1`, метрика родства, `SCAN`-слоты 8..15, selector flags, мутации/HGT, совместимость | Accepted |
 | [0027](adr/0027-shared-gpui-ui-kit.md) | Общий GPUI UI kit `vitagene-ui-kit`: границы зависимостей, владение design tokens v0, примитивы и поэтапная миграция UI-крейтов (VIT-180) | Accepted |
+| [0028](adr/0028-workspace-domain-layout.md) | Доменная структура репозитория: `crates/{sim,runtime,ui}`, `assets/` и `qa/`; замечания к исходному плану и поэтапная миграция workspace (VIT-201) | Proposed |
+| [0042](adr/0042-living-membrane.md) | Общая защита от укусов, сигнал об атаке и восстановление ткани после потери соседа | Accepted |
 
 ## Соглашения
 

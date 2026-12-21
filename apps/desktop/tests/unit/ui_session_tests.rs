@@ -320,6 +320,8 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
     session.set_dev_mode(true);
     session.checkpoint_reason = CheckpointReason::Autosave;
     session.checkpoint_pin = false;
+    session.autosave_minutes = 15;
+    session.autosave_by_tick = false;
     session.timeline_tab = crate::timeline::TimelineTab::EventLog;
     session.timeline_value_mode = crate::timeline::ValueMode::Raw;
     session.ai_activity_tab = crate::ai_activity::AiActivityTab::Approvals;
@@ -369,6 +371,8 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
                 "color_mode",
                 "checkpoint_reason",
                 "checkpoint_pin",
+                "autosave_minutes",
+                "autosave_tick_limit",
                 "timeline_tab",
                 "timeline_value_mode",
                 "ai_activity_tab",
@@ -408,6 +412,8 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
         assert_eq!(candidate.inspector_section_focus, InspectorSection::Camera);
         assert_eq!(candidate.checkpoint_reason, CheckpointReason::Autosave);
         assert!(!candidate.checkpoint_pin);
+        assert_eq!(candidate.autosave_minutes, 15);
+        assert!(!candidate.autosave_by_tick);
         assert_eq!(candidate.timeline_tab, session.timeline_tab);
         assert_eq!(candidate.timeline_value_mode, session.timeline_value_mode);
         assert_eq!(candidate.ai_activity_tab, session.ai_activity_tab);
@@ -530,6 +536,7 @@ color_mode=bogus
 inspector_sections=bad
 inspector_section_focus=camera
 checkpoint_pin=maybe
+autosave_minutes=65535
 onboarding_current=999
 this line has no equals sign
 =emptykey
@@ -551,10 +558,11 @@ timeline_height=220.0
         "malformed dev_mode keeps default false"
     );
     assert_eq!(session.visual.ui_scale_percent, 150);
-    assert_eq!(session.visual.color_mode, CellColorMode::GenomeHash);
+    assert_eq!(session.visual.color_mode, CellColorMode::PhenotypeNatural);
     assert_eq!(session.inspector_sections, InspectorSectionState::new());
     assert_eq!(session.inspector_section_focus, InspectorSection::Camera);
     assert!(session.checkpoint_pin);
+    assert_eq!(session.autosave_minutes, 5);
     assert_eq!(session.onboarding.current, 0);
 
     let loaded = load_session_file(&path).expect("load corrupt file");
@@ -991,8 +999,11 @@ fn desktop_reset_ui_session_restores_defaults_and_persists() {
         assert_close(view.ui.layout.timeline_height, DEFAULT_TIMELINE_HEIGHT);
         assert_eq!(view.ui.visual.ui_scale_percent, 100);
         assert!(!view.ui.visual.dev_mode, "reset restores Game View default");
-        assert_eq!(view.color_mode, CellColorMode::GenomeHash);
-        assert_eq!(view.shared.borrow().color_mode, CellColorMode::GenomeHash);
+        assert_eq!(view.color_mode, CellColorMode::PhenotypeNatural);
+        assert_eq!(
+            view.shared.borrow().color_mode,
+            CellColorMode::PhenotypeNatural
+        );
         let saved = load_session_file(&path).expect("reset persisted");
         assert_eq!(saved.persist_local(), defaults.persist_local());
 

@@ -10,8 +10,11 @@ use crate::retention::RepoLimits;
 
 impl WorldRepository {
     /// Open or initialize a world repository at `world_dir`.
+    /// Also reads pre-paging local sections up to the joined section limit.
     pub fn open(world_dir: impl AsRef<Path>) -> Result<Self, PersistenceError> {
-        Self::open_with_limits(world_dir, CasLimits::default())
+        let mut repo = Self::open_with_limits(world_dir, CasLimits::default())?;
+        repo.cas.enable_legacy_section_reads();
+        Ok(repo)
     }
 
     /// Open or initialize a world repository with explicit CAS limits.

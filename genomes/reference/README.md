@@ -19,6 +19,19 @@
 | `g0_phototroph.asm` | зелёно-циановый круг | `WARM 0.5 COOL 0.75 DARK 0 SAT 0.75 WALL 0.25 WAVINESS 0 SHAPE Round PARAM 0` | `67651cb6fe27f3dfae856a351df0cffc599db79d5facc9a27e72fda41990408a` |
 | `g1_dark_response.asm` | тёмно-синий, тонкая стенка, `Rod` | `WARM 0 COOL 0.625 DARK 0.5 SAT 0.875 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 32768` | `ceab9b9028f0a7fb6a3a08aca1940abcedbd80a13c8489522556a2d1a1dd297e` |
 | `g2_detritivore.asm` | тёплый волнистый (`Wavy`) | `WARM 0.75 COOL 0.25 DARK 0.25 SAT 0.875 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `661d14d0a0f097ecf48d4d7c2912013287e8b4081f250d47ee740aaa523bdc77` |
+| `g3_sunseed.asm` | солнечно-жёлтый круг | `WARM 1 COOL 0.375 DARK 0.3125 SAT 1 WALL 0.125 WAVINESS 0 SHAPE Round PARAM 0` | `b9d9a0c6253bec5eec7f5bbc2f5c213f16bf05d0ccd6eb11b9a7a6ba062b396a` |
+| `g4_drifter.asm` | бледно-мятная волна | `WARM 0.625 COOL 0.8125 DARK 0.4375 SAT 1 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `235e61d741feffcdf68cc3ab248121b432ad9d43b6dafb5558c89bad252249f7` |
+| `g5_skittish.asm` | приглушённая бирюзовая палочка | `WARM 0.625 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 49152` | `c3c54d7daa67c8db729756fde8f64f7e3fbb8a4eb6aaef085abb2ebcd82915c3` |
+| `g6_filament.asm` | ярко-голубая нить-палочка | `WARM 0 COOL 1 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0 SHAPE Rod PARAM 16384` | `3f00089e05049989941b7d51fae6248d3931e0949fb416fcd7c3ff0887cb1580` |
+| `g7_rosette.asm` | тёмно-бирюзовая лопастная розетка | `WARM 0.125 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.25 WAVINESS 0.5 SHAPE Lobed PARAM 16384` | `1d70f8a2e1fccff701fa0c2d87c628449205970d10d3ad00784eed452509b17b` |
+| `g8_recycler.asm` | янтарная волнистая (утилизатор) | `WARM 0.6 COOL 0.6 DARK 0.625 SAT 0.9 WALL 0.15625 WAVINESS 0.75 SHAPE Wavy PARAM 32768` | `4893650a8bb949c6a0dc0f4ee3a9272446d8aa4b5599ef4d2a42417a184c29dd` |
+| `g9_reservoir.asm` | оливково-серый толстый круг | `WARM 0.625 COOL 0.3125 DARK 0.625 SAT 0.6875 WALL 0.3125 WAVINESS 0 SHAPE Round PARAM 0` | `80bb1ca9c6bed89bf428b28ef5039ac35167ea194aa4064f02806e47fb964a10` |
+| `g10_stalker.asm` | тёмно-коричневая толстая палочка (хищник) | `WARM 0.6875 COOL 0.0625 DARK 0.625 SAT 1 WALL 0.4375 WAVINESS 0 SHAPE Rod PARAM 32768` | `5bbeabb5ffab328533928b57e9e709269193c4598a3983d9dd2c6ccbc832072f` |
+| `g11_ambush.asm` | янтарная толстая лопастная (засада) | `WARM 0.875 COOL 0 DARK 0.625 SAT 1 WALL 0.5 WAVINESS 0.125 SHAPE Lobed PARAM 16384` | `dc00cb7d15b1434957154405b1d3507acbe2793c133c05609a0cd94f7801cae0` |
+| `g12_lancer.asm` | тёмный серо-синий полигон (ночное копьё) | `WARM 0.375 COOL 0.5625 DARK 0.75 SAT 1 WALL 0.375 WAVINESS 0 SHAPE Polygon PARAM 0` | `f638433e6dad4114b59fa1e6311bd215c0f4d91703aa85a6b8afb1b55bc08057` |
+| `g13_reef.asm` | сине-бирюзовая толстая лопастная (риф) | `WARM 0.125 COOL 0.875 DARK 0.5 SAT 0.9375 WALL 0.4375 WAVINESS 0.75 SHAPE Lobed PARAM 32768` | `7c14f46ebfe17c6ef81c20b51610cb212090c8e1f95aef0f9e574c858736ee80` |
+| `g14_tide.asm` | тёплый оранжево-песочный волнистый | `WARM 1 COOL 0 DARK 0.4375 SAT 1 WALL 0.25 WAVINESS 0.25 SHAPE Wavy PARAM 8192` | `a82262db353c1ba49b7c6203bc48dd076d980db41a56738cd6fa7d005f330e95` |
+| `g15_siphon.asm` | светлый бирюзово-мятный волнистый | `WARM 0.5 COOL 0.875 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0.5 SHAPE Wavy PARAM 16384` | `f658b991ad317077eb79de9138377e333f6f9eb20f90a8d030fc570987f818ba` |
 
 ## `g0_phototroph.asm`
 
@@ -185,7 +198,7 @@ fixture и контрольный геном для проверки локал�
 и [половинной дозы G15](programs.md#g15). Для обмена между связанными
 клетками сравните [G6](programs.md#g6) и [G13](programs.md#g13).
 
-Библиотека содержит G0–G25. Все тринадцать программ из таблицы входят в
+Библиотека содержит G0–G27. Все тринадцать программ из таблицы входят в
 [«Лагуну»](../../scenarios/desktop_living.json). В таблице указана разовая
 цена начала копирования всей программы при стандартных настройках.
 
@@ -252,6 +265,38 @@ G22 днём растёт на свету и попутно подбирает �
 здесь нужен местный кислород. [Карта первых суток](../../docs/research/breathing-lagoon-genomes.md)
 показывает, где найти каждое действие, сколько оно стоит и что меняет
 отключение связей.
+
+## Солнечная корона
+
+| Программа | Инструкции | Цена копирования, u | Поведение |
+| --- | ---: | ---: | --- |
+| [`g26_corona.asm`](g26_corona.asm) | 55 | 119 | Работа клетки меняется вместе с числом родственников вокруг неё |
+
+В [Солнечной короне](../../scenarios/solar_corona.json) один геном даёт
+солнцеедов, хранилище, охотников и сборщиков. Каждые три такта GeneVM клетка
+пересчитывает родню и выбирает следующего получателя среди связанных соседей.
+Топливо идёт к краю, а часть останков и питательных веществ возвращается
+внутрь. [Условия переключения](../../docs/05-multicellularity-and-intelligence.md#53-дифференцировка-клеток)
+можно менять в лаборатории геномов. Одиночная G26 тоже способна делиться.
+
+## Живая корона
+
+| Программа | Инструкции | Цена копирования, u | Поведение |
+| --- | ---: | ---: | --- |
+| [`g27_mantle.asm`](g27_mantle.asm) | 77 | 141 | Укрепление соседей по связи, тревога после удара и рост в сторону разрыва |
+
+[G27](g27_mantle.asm) сохраняет распределение работы по плотности родни.
+В [сценарии с правилами 7](../../scenarios/living_corona.json) можно поменять
+отдельные участки программы и сравнить исходы.
+
+| Ген | Что происходит |
+| --- | --- |
+| `Coat` | Молодая клетка тратит энергию на первый защитный запас. |
+| `Alarm` | Получив удар через `RECEIVE 15`, клетка подаёт химический сигнал и укрепляется. |
+| `Brace` | При сигнале от 0,25 и энергии от 750 клетка добавляет 0,25 защиты. Сама тревогу не повторяет. |
+| `Mend` | Клетка чинит собственное повреждение. |
+| `Regrow` | Днём раз в три такта GeneVM клетка проверяет `SCAN EMPTY`. У разрыва копит материал, копирует геном и пробует делиться на место погибшего соседа. |
+| `Weave` | Дочерняя клетка связывается с роднёй по тем же правилам, что и основатели. |
 
 ## Проверка
 

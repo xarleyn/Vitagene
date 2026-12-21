@@ -212,6 +212,14 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/defense/reclaim_sail.asm",
         source: include_str!("../../../genomes/defense/reclaim_sail.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g26_corona.asm",
+        source: include_str!("../../../genomes/reference/g26_corona.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g27_mantle.asm",
+        source: include_str!("../../../genomes/reference/g27_mantle.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -255,6 +263,14 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/breathing_lagoon.json",
         source: include_str!("../../../scenarios/breathing_lagoon.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/solar_corona.json",
+        source: include_str!("../../../scenarios/solar_corona.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/living_corona.json",
+        source: include_str!("../../../scenarios/living_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/genesis_phototroph.json",

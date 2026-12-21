@@ -227,6 +227,7 @@ fn combat_config_and_scheduler_combat_extensions_roundtrip_canonically() {
         digest_energy_spent_raw: 2_048,
         reinforce_energy_spent_raw: 768,
         toxin_excretion_energy_spent_raw: 1_024,
+        tissue: Vec::new(),
         reinforcements: vec![
             ReinforcementV2 {
                 cell_id: 1,

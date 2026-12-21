@@ -1,4 +1,5 @@
 ; Save a fuel reserve when full, respire through the dark phase.
+NONCODING PHN1 WARM 0.625 COOL 0.3125 DARK 0.625 SAT 0.6875 WALL 0.3125 WAVINESS 0 SHAPE Round PARAM 0
 GENE Init PRIORITY 40
     LOAD R0, #1
     SILENCE Init

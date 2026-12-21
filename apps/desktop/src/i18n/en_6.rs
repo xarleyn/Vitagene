@@ -1521,7 +1521,7 @@ pub(super) const EN_6: &[(&str, &str)] = &[
         "A safe-apply request is in flight. Wait for the host reply before closing.",
     ),
     ("lab.close_prompt.cancel", "CANCEL"),
-    ("lab.close_prompt.discard", "DISCARD AND CLOSE"),
+    ("lab.close_prompt.discard", "Discard draft"),
     ("lab.template.minimal", "Minimal"),
     ("lab.template.phototroph", "Phototroph"),
     ("lab.doc.untitled", "Untitled"),

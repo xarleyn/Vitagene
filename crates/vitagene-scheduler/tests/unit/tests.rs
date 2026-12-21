@@ -1719,7 +1719,7 @@ fn accelerated_division_placement_matches_linear_reference() {
                         search,
                         &config,
                         max_radius,
-                        false,
+                        Default::default(),
                     )
                     .unwrap();
                     assert_eq!(

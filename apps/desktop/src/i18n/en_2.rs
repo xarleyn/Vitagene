@@ -260,7 +260,41 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ("settings.close", "CLOSE SETTINGS"),
     (
         "settings.world_untouched",
-        "Settings never send simulation commands or modify world state.",
+        "Settings apply on this computer and leave the rules of the world unchanged.",
+    ),
+    ("settings.autosave", "World autosave"),
+    ("settings.autosave.off", "Off"),
+    ("settings.autosave.minutes", "{} min"),
+    (
+        "settings.autosave.help",
+        "Time spent paused is excluded. Find these saves in Checkpoints.",
+    ),
+    (
+        "settings.autosave.ticks",
+        "Save sooner if 10,000 ticks have passed",
+    ),
+    ("world.close.title", "Save the current world?"),
+    (
+        "world.close.detail",
+        "You can reopen the saved world from Checkpoints.",
+    ),
+    ("world.close.save", "Save"),
+    ("world.close.skip", "Don’t save"),
+    ("world.close.cancel", "Cancel"),
+    ("world.close.saving", "Saving world…"),
+    (
+        "world.close.wait",
+        "The window will close when the save is complete.",
+    ),
+    ("world.close.failed", "Could not save the world. {}"),
+    ("world.close.unavailable", "Saving is unavailable. {}"),
+    (
+        "world.close.changed",
+        "The world changed. Save again to include the latest changes.",
+    ),
+    (
+        "world.close.busy",
+        "Wait for the current operation to finish.",
     ),
     // Palette
     ("palette.title", "COMMAND PALETTE"),

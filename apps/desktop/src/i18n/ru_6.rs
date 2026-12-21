@@ -1606,7 +1606,7 @@ pub(super) const RU_6: &[(&str, &str)] = &[
         "Запрос safe-apply ещё выполняется. Дождитесь ответа хоста перед закрытием.",
     ),
     ("lab.close_prompt.cancel", "ОТМЕНА"),
-    ("lab.close_prompt.discard", "ОТБРОСИТЬ И ЗАКРЫТЬ"),
+    ("lab.close_prompt.discard", "Не сохранять черновик"),
     ("lab.template.minimal", "Минимальный"),
     ("lab.template.phototroph", "Фототроф"),
     ("lab.doc.untitled", "Без имени"),

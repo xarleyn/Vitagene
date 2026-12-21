@@ -24,8 +24,8 @@ pub const CELL_PALETTE_VERSION: u16 = 1;
 /// Explicit primary cell colour mode (UI-local, never persisted in the world).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CellColorMode {
-    #[default]
     GenomeHash,
+    #[default]
     PhenotypeNatural,
     EnergyRawEmax,
     DamageVsMutation,

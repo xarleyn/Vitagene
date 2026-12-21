@@ -1,4 +1,5 @@
 ; Drift together, attach when young and mend damaged membranes.
+NONCODING PHN1 WARM 0.125 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.25 WAVINESS 0.5 SHAPE Lobed PARAM 16384
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

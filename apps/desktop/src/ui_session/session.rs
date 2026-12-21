@@ -283,6 +283,8 @@ pub struct UiSession {
     /// checkpoint IDs or world identity).
     pub checkpoint_reason: CheckpointReason,
     pub checkpoint_pin: bool,
+    pub autosave_minutes: u16,
+    pub autosave_by_tick: bool,
     /// UI-local Timeline overlay preferences (never sent to the world).
     pub timeline_tab: TimelineTab,
     pub timeline_value_mode: ValueMode,
@@ -332,6 +334,8 @@ impl UiSession {
             focus: FocusModel::default(),
             checkpoint_reason: CheckpointReason::Manual,
             checkpoint_pin: true,
+            autosave_minutes: crate::world_saving::DEFAULT_AUTOSAVE_MINUTES,
+            autosave_by_tick: true,
             timeline_tab: TimelineTab::Analytics,
             timeline_value_mode: ValueMode::Raw,
             ai_activity_tab: AiActivityTab::Activity,
@@ -547,6 +551,8 @@ impl UiSession {
             self.checkpoint_reason.name()
         ));
         out.push_str(&format!("checkpoint_pin={}\n", self.checkpoint_pin));
+        out.push_str(&format!("autosave_minutes={}\n", self.autosave_minutes));
+        out.push_str(&format!("autosave_tick_limit={}\n", self.autosave_by_tick));
         out.push_str(&format!("timeline_tab={}\n", self.timeline_tab.id()));
         out.push_str(&format!(
             "timeline_value_mode={}\n",
@@ -807,6 +813,17 @@ impl UiSession {
             }
             "checkpoint_pin" => {
                 self.checkpoint_pin =
+                    parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
+            }
+            "autosave_minutes" => {
+                self.autosave_minutes = value
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|value| crate::world_saving::AUTOSAVE_CHOICES.contains(value))
+                    .ok_or_else(|| format!("invalid autosave_minutes: {value}"))?;
+            }
+            "autosave_tick_limit" => {
+                self.autosave_by_tick =
                     parse_bool(value).ok_or_else(|| format!("invalid bool: {value}"))?;
             }
             "timeline_tab" => {

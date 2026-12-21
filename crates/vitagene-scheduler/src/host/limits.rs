@@ -42,8 +42,9 @@ pub const DEFAULT_RATE_LIMIT_WINDOW_MS: u64 = 60_000;
 pub const DEFAULT_STEP_TICK_BUDGET: u32 = 100_000;
 /// Default deterministic work budget for one heavy read-only query.
 pub const DEFAULT_QUERY_WORK_BUDGET: u64 = 1_000_000;
-/// Default deterministic work budget for Save/Restore/Fork snapshot work.
-pub const DEFAULT_SAVE_RESTORE_WORK_BUDGET: u64 = 10_000_000;
+/// Snapshot work is unmetered by default. Estimates saturate at u64::MAX,
+/// so even a growing lineage cannot exhaust the default budget.
+pub const DEFAULT_SAVE_RESTORE_WORK_BUDGET: u64 = u64::MAX;
 
 /// Host/session resource limits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +68,8 @@ pub struct HostLimits {
     pub step_tick_budget: u32,
     /// Deterministic work budget per heavy query.
     pub query_work_budget: u64,
-    /// Deterministic snapshot work budget for Save/Restore/Fork.
+    /// Optional deployment quota for Save/Restore/Fork and intervention
+    /// checkpoints. u64::MAX disables it without relaxing format limits.
     pub save_restore_work_budget: u64,
 }
 

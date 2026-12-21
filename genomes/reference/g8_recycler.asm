@@ -1,4 +1,5 @@
 ; Feed on debris at any hour. Build new structure in the light.
+NONCODING PHN1 WARM 0.6 COOL 0.6 DARK 0.625 SAT 0.9 WALL 0.15625 WAVINESS 0.75 SHAPE Wavy PARAM 32768
 GENE Init PRIORITY 30
     LOAD R0, #1
     SILENCE Init

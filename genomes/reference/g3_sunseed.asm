@@ -1,4 +1,5 @@
 ; Dormant at night. Wait for actual structure before paying for copying.
+NONCODING PHN1 WARM 1 COOL 0.375 DARK 0.3125 SAT 1 WALL 0.125 WAVINESS 0 SHAPE Round PARAM 0
 GENE Wake PRIORITY 30
     LOAD R0, #1
     SILENCE Wake

@@ -1,5 +1,6 @@
 ; Drift across feeding grounds. Take small meals before the reserve runs out.
 ; Scarcity increases the chance of a fatal encounter naturally.
+NONCODING PHN1 WARM 0.5 COOL 0.875 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0.5 SHAPE Wavy PARAM 16384
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

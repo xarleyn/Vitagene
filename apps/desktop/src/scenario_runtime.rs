@@ -275,6 +275,7 @@ impl DesktopRuntime {
         self.interventions = InterventionsState::new();
         self.ai_activity = AiActivityState::new();
         self.checkpoints = CheckpointsState::new(checkpoint_support);
+        self.world_saving = Default::default();
         self.pending_fit = None;
         self.navigation.minimap_density = None;
         self.navigation.minimap_dragging = false;

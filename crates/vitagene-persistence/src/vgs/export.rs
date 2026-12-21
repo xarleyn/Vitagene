@@ -120,6 +120,15 @@ pub fn export_vgs_with_container(
     for digest in &digests {
         // Fully verify the object payload before including its envelope.
         let object = repo.cas().get_object(digest)?;
+        // A legacy whole section may be readable locally but too large for
+        // this container. Do not publish a file the same reader will reject.
+        if object.raw_bytes > limits.object.max_uncompressed_bytes {
+            return Err(PersistenceError::SizeLimitExceeded {
+                context: "vgs raw object bytes",
+                actual: object.raw_bytes,
+                limit: limits.object.max_uncompressed_bytes,
+            });
+        }
         decompressed_bytes = decompressed_bytes
             .checked_add(object.raw_bytes)
             .ok_or(PersistenceError::ValueOutOfRange("decompressed byte sum"))?;

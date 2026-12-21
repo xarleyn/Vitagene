@@ -263,7 +263,33 @@ impl Simulation {
             }
         }
         let mut reinforcements = std::collections::BTreeMap::new();
+        let mut tissue = std::collections::BTreeMap::new();
         if let Some(combat) = &snapshot.scheduler.combat {
+            combat.validate()?;
+            for trace in &combat.tissue {
+                let id = CellId(trace.cell_id);
+                let site = Vec2::new(Fx::from_raw(trace.x_raw), Fx::from_raw(trace.y_raw));
+                let impulse = u64::from(config.cadence.base_hz / config.cadence.genevm_hz);
+                let valid = |until: u64, ttl: u64| {
+                    until == 0 || (until > tick.get() && until - tick.get() <= ttl)
+                };
+                if !config.ruleset.uses_living_membrane()
+                    || !cell_store.get(id).is_some_and(|c| c.is_alive())
+                    || world.normalize_position(site) != site
+                    || !valid(trace.impact_until, impulse + 1)
+                    || !valid(trace.gap_until, crate::config::VACANCY_TICKS)
+                {
+                    return Err(snap_err("invalid tissue trace owner, site or duration"));
+                }
+                tissue.insert(
+                    id,
+                    crate::sim::TissueTrace {
+                        site,
+                        gap_until: trace.gap_until,
+                        impact_until: trace.impact_until,
+                    },
+                );
+            }
             for reinforcement in &combat.reinforcements {
                 if reinforcement.amount_raw <= 0 {
                     return Err(snap_err("reinforcement amount must be positive"));
@@ -421,6 +447,7 @@ impl Simulation {
             pending_attach,
             pending_hgt,
             reinforcements,
+            tissue,
             reservations,
             organic_fuel: snapshot.fields.organic_fuel.clone(),
             organic_detritus: snapshot.fields.organic_detritus.clone(),

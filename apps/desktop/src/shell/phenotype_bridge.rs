@@ -57,7 +57,15 @@ impl DesktopRuntime {
         if self.phenotype_ui.table_last_key == Some(key) {
             return;
         }
+        let missing_cells = self.phenotype_ui.table.as_ref().is_some_and(|table| {
+            table.matches_context(&frame)
+                && frame
+                    .cells
+                    .iter()
+                    .any(|cell| !table.cells.contains_key(&cell.cell_id))
+        });
         if running
+            && !missing_cells
             && let Some((epoch, branch, tick, _)) = self.phenotype_ui.table_last_key
             && epoch == frame.world_epoch
             && branch == frame.branch_id
@@ -80,8 +88,8 @@ impl DesktopRuntime {
                 self.phenotype_ui.table_error = None;
             }
             Err(error) => {
-                self.phenotype_ui.table_last_key = Some(key);
                 if !running {
+                    self.phenotype_ui.table_last_key = Some(key);
                     self.phenotype_ui.table_error =
                         Some(format!("{}: {}", error.code_name(), error.detail()));
                 }
@@ -127,9 +135,10 @@ impl DesktopRuntime {
                     || error.is_core(SimErrorCode::RevisionConflict)
                     || error.is_core(SimErrorCode::Busy);
                 if transient {
-                    if self.bridge.status().state != SimState::Running {
-                        self.phenotype_ui.table_last_key = None;
-                    }
+                    // Running worlds advance between the delivered frame and
+                    // query handling, so StaleSnapshot is expected; clear the
+                    // throttle key immediately and retry on the next frame.
+                    self.phenotype_ui.table_last_key = None;
                 } else {
                     self.phenotype_ui.table_error =
                         Some(format!("{}: {}", error.code_name(), error.detail()));

@@ -1,4 +1,5 @@
 ; Keep seeking unbound partners. Exchange surplus fuel with the closest link.
+NONCODING PHN1 WARM 0 COOL 1 DARK 0.4375 SAT 1 WALL 0.1875 WAVINESS 0 SHAPE Rod PARAM 16384
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

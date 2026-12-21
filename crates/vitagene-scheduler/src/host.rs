@@ -177,6 +177,8 @@ pub const REFERENCE_GENOMES: &[(&str, &str)] = reference_genomes![
     "g23_meadow",
     "g24_bough",
     "g25_grazer",
+    "g26_corona",
+    "g27_mantle",
 ];
 
 /// Repeated slots set founder abundance only. No genome index is consulted after genesis.

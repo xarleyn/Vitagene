@@ -312,8 +312,10 @@ cargo +nightly miri test -p vitagene-core --lib
 - Не создавать Nexus-крейты/приложения и отдельную дорожку N0–N10 сейчас:
   принципы N0 встроены в этапы 1/3/4/8 ([14-nexus-decisions.md](14-nexus-decisions.md)).
 - **Synapse (MCP/Agent Skills) — не текущая программа.** Тонкий локальный
-  read-only MCP-адаптер поверх Simulation Gateway возможен только после этапа 3
-  и расширений query/DTO; удалённый сервер, живые вмешательства, MCP Apps,
-  Skill Registry и Nexus Gateway отложены/отклонены. Границы —
+  read-only MCP-адаптер поверх Simulation Gateway реализован (VIT-41/104);
+  явный локальный лабораторный control-режим с operator opt-in автономией для
+  MCP-owned headless миров — [ADR-0024](adr/0024-mcp-autonomous-lab-control.md).
+  Удалённый сервер, управление живым desktop-миром, MCP Apps, Skill Registry и
+  Nexus Gateway отложены/отклонены. Границы —
   [ADR-0011](adr/0011-synapse-agent-access-and-skills.md),
   [15-synapse-decisions.md](15-synapse-decisions.md).

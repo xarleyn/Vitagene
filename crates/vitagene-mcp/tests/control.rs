@@ -197,7 +197,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         .unwrap();
     assert_eq!(
         tool.input_schema["properties"]["ruleset_version"]["enum"],
-        json!([1, 2, 3, 4, 5, 6, 8])
+        json!([1, 2, 3, 4, 5, 6, 7, 8])
     );
     let reset = |version| {
         call_ok(
@@ -213,6 +213,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         Ruleset::EcologyV4,
         Ruleset::EcologyV5,
         Ruleset::EcologyV6,
+        Ruleset::EcologyV7,
         Ruleset::EcologyV8,
     ] {
         let next = reset(ruleset as u32);

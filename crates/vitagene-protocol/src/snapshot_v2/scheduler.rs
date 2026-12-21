@@ -692,6 +692,19 @@ pub struct ReinforcementV2 {
     pub expires_tick: u64,
 }
 
+/// Last contact and lost bond site perceived by one surviving cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TissueTraceV2 {
+    pub cell_id: u64,
+    pub impact_until: u64,
+    pub gap_until: u64,
+    pub x_raw: i32,
+    pub y_raw: i32,
+}
+
+// Outside every valid reinforcement count. Older readers fail closed.
+const TISSUE_V1: u32 = u32::from_le_bytes(*b"TIS1");
+
 /// Additive scheduler combat extension: defensive/attack/toxin counters and
 /// active reinforcement entries (encoded only when non-default).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -708,11 +721,22 @@ pub struct SchedulerCombatV2 {
     pub reinforce_energy_spent_raw: i64,
     pub toxin_excretion_energy_spent_raw: i64,
     pub reinforcements: Vec<ReinforcementV2>,
+    pub tissue: Vec<TissueTraceV2>,
 }
 
 impl SchedulerCombatV2 {
-    fn validate(&self) -> Result<(), ProtocolError> {
+    /// Also used when restoring a DTO built without going through the decoder.
+    pub fn validate(&self) -> Result<(), ProtocolError> {
         ensure_strictly_sorted_by(&self.reinforcements, |r| r.cell_id, "reinforcements")?;
+        ensure_strictly_sorted_by(&self.tissue, |t| t.cell_id, "tissue")?;
+        if self.tissue.len() > V2_MAX_PENDING_ENTRIES
+            || self.tissue.iter().any(|t| {
+                t.cell_id == 0
+                    || (t.gap_until == 0 && (t.impact_until == 0 || t.x_raw != 0 || t.y_raw != 0))
+            })
+        {
+            return Err(ProtocolError::InvalidPayload("invalid tissue trace".into()));
+        }
         if self.reinforcements.len() > V2_MAX_PENDING_ENTRIES {
             return Err(ProtocolError::LengthLimitExceeded {
                 field: "reinforcements",
@@ -743,6 +767,17 @@ impl SchedulerCombatV2 {
         enc.write_i64(self.digest_energy_spent_raw);
         enc.write_i64(self.reinforce_energy_spent_raw);
         enc.write_i64(self.toxin_excretion_energy_spent_raw);
+        if !self.tissue.is_empty() {
+            enc.write_u32(TISSUE_V1);
+            enc.write_count_u32(self.tissue.len(), V2_MAX_PENDING_ENTRIES, "tissue")?;
+            for trace in &self.tissue {
+                enc.write_u64(trace.cell_id);
+                enc.write_u64(trace.impact_until);
+                enc.write_u64(trace.gap_until);
+                enc.write_i32(trace.x_raw);
+                enc.write_i32(trace.y_raw);
+            }
+        }
         enc.write_count_u32(
             self.reinforcements.len(),
             V2_MAX_PENDING_ENTRIES,
@@ -768,7 +803,36 @@ impl SchedulerCombatV2 {
         let digest_energy_spent_raw = dec.read_i64()?;
         let reinforce_energy_spent_raw = dec.read_i64()?;
         let toxin_excretion_energy_spent_raw = dec.read_i64()?;
-        let count = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "reinforcements")?;
+        let tag = dec.read_u32()?;
+        let mut tissue = Vec::new();
+        let count = if tag == TISSUE_V1 {
+            let n = dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "tissue")?;
+            if n == 0 {
+                return Err(ProtocolError::InvalidPayload(
+                    "empty tissue extension".into(),
+                ));
+            }
+            dec.ensure_remaining(n.saturating_mul(32))?;
+            tissue.reserve(n);
+            for _ in 0..n {
+                tissue.push(TissueTraceV2 {
+                    cell_id: dec.read_u64()?,
+                    impact_until: dec.read_u64()?,
+                    gap_until: dec.read_u64()?,
+                    x_raw: dec.read_i32()?,
+                    y_raw: dec.read_i32()?,
+                });
+            }
+            dec.read_count_u32(V2_MAX_PENDING_ENTRIES, "reinforcements")?
+        } else if tag as usize <= V2_MAX_PENDING_ENTRIES {
+            tag as usize
+        } else {
+            return Err(ProtocolError::LengthLimitExceeded {
+                field: "reinforcements",
+                actual: u64::from(tag),
+                limit: V2_MAX_PENDING_ENTRIES as u64,
+            });
+        };
         dec.ensure_remaining(count.saturating_mul(20))?;
         let mut reinforcements = Vec::with_capacity(count);
         for _ in 0..count {
@@ -791,6 +855,7 @@ impl SchedulerCombatV2 {
             reinforce_energy_spent_raw,
             toxin_excretion_energy_spent_raw,
             reinforcements,
+            tissue,
         };
         value.validate()?;
         Ok(value)

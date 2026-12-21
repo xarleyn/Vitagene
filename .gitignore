@@ -19,6 +19,9 @@ node_modules/
 dist/
 
 # Local simulation artifacts (large generated data)
+/artifacts/*.vgs
+/artifacts/living-corona-*.png
+/artifacts/solar-corona-*.png
 /out/
 /snapshots/
 /telemetry/

@@ -1,4 +1,5 @@
 ; A slow spiral prevents descendants from stripping one nutrient patch.
+NONCODING PHN1 WARM 0.625 COOL 0.8125 DARK 0.4375 SAT 1 WALL 0.125 WAVINESS 0.5 SHAPE Wavy PARAM 16384
 GENE SetCourse PRIORITY 30
     LOAD R0, #1
     LOAD R1, 0.0625

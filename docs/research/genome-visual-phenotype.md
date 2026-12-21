@@ -332,12 +332,17 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
   детерминированно (`phenotype_boundary`) и рисуются в desktop через
   `PathBuilder::fill` + `PathBuilder::stroke`.
 - `apps/desktop`: `GetPhenotypeTable` (0x400A) запрашивается только в режиме
-  `PhenotypeNatural` (кэш по снимку, throttle 30 тиков while running) и
-  накладывается на render-снимки; `GetPhenotype` (0x4009) запрашивается для
-  выбранной клетки; Inspector и Genome Lab показывают блок `PHENOTYPE · PHN1`
+  `PhenotypeNatural` (кэш по снимку, throttle 30 тиков while running плюс
+  немедленное обновление при появлении новых клеток; `GetPhenotype*`
+  привязываются хостом к текущему committed snapshot атомарно) и накладывается
+  на render-снимки; `GetPhenotype` (0x4009) запрашивается для выбранной
+  клетки; Inspector и Genome Lab показывают блок `PHENOTYPE · PHN1`
   (swatch, пигменты, толщина, форма, волнистость, palette version, cassette
-  hex, digest) и честный `default phenotype (no PHN1 cassette)`; в HUD есть
-  легенда и palette version, EN/RU каталоги синхронизированы.
+  hex, digest, эталонный архетип) и честный `default phenotype (no PHN1
+  cassette)`; в HUD есть компактная строка PHN1, palette version и легенда
+  `ARCHETYPES · PHN1` (swatch + глиф формы + локализованное имя + счётчик) по
+  всем 16 эталонным кассетам, EN/RU каталоги синхронизированы. По умолчанию
+  при первом запуске выбирается `PhenotypeNatural`.
 - Ограничения: форма/толщина в v1 косметические (коллизия остаётся кругом);
   palette version зафиксирован протоколом/ядром (`1`), кнопка «пересчитать
   палитру» не добавлялась; в `Far` LOD стенка/форма не рисуются.

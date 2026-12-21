@@ -1617,7 +1617,8 @@ pub fn fsck_repository(
             world_dir.display()
         )));
     }
-    let cas = CasStore::open_existing(world_dir)?;
+    let mut cas = CasStore::open_existing(world_dir)?;
+    cas.enable_legacy_section_reads();
     let scan = scan_cas(&cas)?;
     let (catalog, catalog_issues) = read_catalog(world_dir)?;
     let analysis = analyze(&scan, &catalog, &catalog_issues, options);

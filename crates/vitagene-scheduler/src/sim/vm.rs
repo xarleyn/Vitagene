@@ -106,6 +106,7 @@ impl Simulation {
                 self.config.mechanics.kin_relatedness_threshold_q16,
                 Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
+                self.tissue.get(&cell.id),
                 SensorReads::ALL,
             );
             let capture_instructions = self.capture_plan.needs_instructions(id);
@@ -313,6 +314,7 @@ impl Simulation {
         let profile_table_ref = &profile_table;
         let transmission_potentials = self.transmission_potentials();
         let transmission_potentials_ref = &transmission_potentials;
+        let tissue = &self.tissue;
         let transmission_receive_slot = self
             .config
             .transmission
@@ -333,6 +335,7 @@ impl Simulation {
                         profiles: profile_table_ref,
                         transmission_receive_slot,
                         transmission_potentials: transmission_potentials_ref,
+                        tissue,
                     },
                 )
             };
@@ -504,6 +507,7 @@ impl Simulation {
                 self.config.mechanics.kin_relatedness_threshold_q16,
                 reads_kin(reads).then(|| batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
+                self.tissue.get(&cell.id),
                 reads,
             );
             let vm = self

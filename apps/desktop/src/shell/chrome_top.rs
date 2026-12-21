@@ -608,6 +608,9 @@ impl DesktopRuntime {
                             .child(format!("◇ {error}")),
                     );
                 }
+                if let Some(legend) = self.phenotype_archetype_legend(lang) {
+                    top_right = top_right.child(legend);
+                }
             }
             // Scroll extra diagnostic rows inside the chip. The map below
             // stays visible, even with a long phenotype legend.

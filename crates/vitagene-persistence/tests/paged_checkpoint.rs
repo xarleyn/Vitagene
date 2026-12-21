@@ -1,11 +1,54 @@
 //! ADR-0033. Transaction and integrity checks against a real file-backed CAS.
 use std::fs;
 use tempfile::TempDir;
-use vitagene_persistence::{CommitRequest, FsckOptions, GcOptions, WorldRepository};
+use vitagene_persistence::{CasLimits, CommitRequest, FsckOptions, GcOptions, WorldRepository};
 use vitagene_protocol::snapshot_v2::{
     CellInstructionCounterV2, SchedulerLongStateV2, V2_MAX_CELLS,
 };
-use vitagene_protocol::{BranchId, ObjectKind, PAGED_SECTION_SCHEMA, WorldSnapshotV2};
+use vitagene_protocol::{
+    BranchId, DEFAULT_MAX_RAW_OBJECT_BYTES, ObjectKind, PAGED_SECTION_SCHEMA, V2_SCHEMA_VERSION,
+    WorldSnapshotV2,
+};
+
+#[test]
+fn legacy_section_compatibility_is_limited_to_local_reads_of_pageable_kinds() {
+    let dir = TempDir::new().unwrap();
+    let size = DEFAULT_MAX_RAW_OBJECT_BYTES + 1;
+    let old = WorldRepository::open_with_limits(
+        dir.path(),
+        CasLimits {
+            max_raw_bytes: size,
+            ..CasLimits::default()
+        },
+    )
+    .unwrap();
+    // Exercise CAS framing and decompression without a simulation fixture.
+    let payload = vec![0; size as usize];
+    let write = |kind| {
+        old.cas()
+            .put_raw_v2(kind, V2_SCHEMA_VERSION, &payload, 1)
+            .unwrap()
+            .digest
+    };
+    let lineage = write(ObjectKind::EvolutionState);
+    let genome = write(ObjectKind::Genome);
+    let local = WorldRepository::open(dir.path()).unwrap();
+    let cas = local.cas();
+    assert_eq!(
+        cas.inspect_header(&lineage).unwrap().uncompressed_length,
+        size
+    );
+    assert!(cas.get_payload(&lineage).unwrap() == payload);
+    assert!(cas.inspect_header(&genome).is_err());
+    assert!(cas.get_payload(&genome).is_err());
+    assert!(
+        cas.put_raw_v2(ObjectKind::EvolutionState, V2_SCHEMA_VERSION, &payload, 1)
+            .is_err()
+    );
+    let strict = WorldRepository::open_with_limits(dir.path(), CasLimits::default()).unwrap();
+    assert!(strict.cas().inspect_header(&lineage).is_err());
+    assert!(strict.cas().get_payload(&lineage).is_err());
+}
 
 #[test]
 fn interrupted_page_write_and_damaged_page_never_replace_an_older_checkpoint() {

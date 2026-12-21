@@ -8,7 +8,11 @@ pub fn behavior(flags: u16) -> Option<Behavior> {
     if flags & Cell::ACTIVITY_AVAILABLE == 0 {
         return None;
     }
-    Some(if flags & Cell::CONTACT_FEED != 0 {
+    Some(if flags & Cell::ALARM != 0 {
+        Behavior::Signaling
+    } else if flags & Cell::REGROWN != 0 {
+        Behavior::Newborn
+    } else if flags & Cell::CONTACT_FEED != 0 {
         Behavior::Feeding
     } else if flags & Cell::STRIKE != 0 {
         Behavior::Striking
@@ -22,14 +26,14 @@ pub fn behavior(flags: u16) -> Option<Behavior> {
         Behavior::Reinforcing
     } else if flags & Cell::NEWBORN != 0 {
         Behavior::Newborn
-    } else if flags & Cell::TRANSFER != 0 {
-        Behavior::Transporting
-    } else if flags & Cell::LINKED != 0 {
-        Behavior::Bonded
     } else if flags & Cell::RECYCLE != 0 {
         Behavior::Recycling
     } else if flags & Cell::LIGHT_CAPTURE != 0 {
         Behavior::Photosynthesis
+    } else if flags & Cell::TRANSFER != 0 {
+        Behavior::Transporting
+    } else if flags & Cell::LINKED != 0 {
+        Behavior::Bonded
     } else {
         Behavior::Quiescent
     })
@@ -42,10 +46,14 @@ pub struct EcologyOverlay {
     light: usize,
     feeding: usize,
     reinforcing: usize,
+    alarm: usize,
+    gaps: usize,
+    regrown: usize,
     releasing: usize,
     taking_up: usize,
     detoxifying: usize,
     recycling: usize,
+    transferring: usize,
     single: usize,
     groups: usize,
     largest: usize,
@@ -66,12 +74,23 @@ impl EcologyOverlay {
             result.light += usize::from(f & Cell::LIGHT_CAPTURE != 0);
             result.feeding += usize::from(f & Cell::CONTACT_FEED != 0);
             result.reinforcing += usize::from(f & Cell::REINFORCED != 0);
+            result.alarm += usize::from(f & Cell::ALARM != 0);
+            result.gaps += usize::from(f & Cell::OPEN_GAP != 0);
+            result.regrown += usize::from(f & Cell::REGROWN != 0);
             result.releasing += usize::from(f & Cell::TOXIN_RELEASE != 0);
             result.taking_up += usize::from(f & Cell::TOXIN_UPTAKE != 0);
             result.detoxifying += usize::from(f & Cell::DETOXIFICATION != 0);
             result.recycling += usize::from(f & Cell::RECYCLE != 0);
+            result.transferring += usize::from(f & Cell::TRANSFER != 0);
             result.single += usize::from(f & Cell::LINKED == 0);
-            if f & (Cell::STRIKE | Cell::NEWBORN | Cell::DAMAGED) != 0 {
+            if f & (Cell::STRIKE
+                | Cell::NEWBORN
+                | Cell::DAMAGED
+                | Cell::ALARM
+                | Cell::OPEN_GAP
+                | Cell::REGROWN)
+                != 0
+            {
                 result.marks.push((cell.cell_id, f));
             }
         }
@@ -141,6 +160,27 @@ impl DesktopRuntime {
                 Cell::REINFORCED,
             ),
             (
+                "jump-alarm",
+                "life.alarm",
+                overlay.alarm,
+                Behavior::Signaling,
+                Cell::ALARM,
+            ),
+            (
+                "jump-gap",
+                "life.gap",
+                overlay.gaps,
+                Behavior::Repairing,
+                Cell::OPEN_GAP,
+            ),
+            (
+                "jump-regrown",
+                "life.regrown",
+                overlay.regrown,
+                Behavior::Newborn,
+                Cell::REGROWN,
+            ),
+            (
                 "jump-release",
                 "life.toxin_release",
                 overlay.releasing,
@@ -169,6 +209,13 @@ impl DesktopRuntime {
                 Cell::RECYCLE,
             ),
             (
+                "jump-transfer",
+                "life.transfer",
+                overlay.transferring,
+                Behavior::Transporting,
+                Cell::TRANSFER,
+            ),
+            (
                 "jump-colony",
                 "life.colony",
                 overlay.largest,
@@ -176,11 +223,17 @@ impl DesktopRuntime {
                 Cell::LINKED,
             ),
         ] {
+            if count == 0 && matches!(flag, Cell::ALARM | Cell::OPEN_GAP | Cell::REGROWN) {
+                continue;
+            }
             let color = GLOW_PALETTE[usize::from(action.palette_slot())].to_rgb_hex();
             let label = format!("{} {} {count}", action.glyph(), tr(lang, key));
             let hint = match flag {
                 Cell::TOXIN_UPTAKE => tr(lang, "life.toxin_uptake.hint"),
                 Cell::DETOXIFICATION => tr(lang, "life.detox.hint"),
+                Cell::ALARM => tr(lang, "life.alarm.hint"),
+                Cell::OPEN_GAP => tr(lang, "life.gap.hint"),
+                Cell::REGROWN => tr(lang, "life.regrown.hint"),
                 _ => label.clone(),
             };
             actions = actions.child(
@@ -197,6 +250,23 @@ impl DesktopRuntime {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             );
         }
+        actions = actions.child(
+            Self::compact_button_with_hint(
+                "toggle-membranes",
+                tr(lang, "life.membranes"),
+                tr(lang, "life.membranes.hint"),
+                shared.show_membranes,
+                0x8af6e0,
+                cx,
+                |this, _, cx| {
+                    let mut shared = this.shared.borrow_mut();
+                    shared.show_membranes = !shared.show_membranes;
+                    cx.notify();
+                },
+            )
+            .debug_selector(|| "toggle-membranes".into())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+        );
         panel = panel.child(actions);
         panel
             .child(div().text_color(rgb(TEXT)).child(format!(

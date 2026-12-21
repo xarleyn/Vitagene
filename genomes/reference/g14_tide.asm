@@ -1,5 +1,6 @@
 ; Follow a slow arc in daylight. At night, chase only while hungry.
 ; Feeding continues in dense patches even when light is available.
+NONCODING PHN1 WARM 1 COOL 0 DARK 0.4375 SAT 1 WALL 0.25 WAVINESS 0.25 SHAPE Wavy PARAM 8192
 GENE Init PRIORITY 50
     LOAD R0, #1
     LOAD R1, #0

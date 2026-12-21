@@ -1,5 +1,6 @@
 ; Obligate contact feeder. No light capture or synthesis.
 ; Disperse briefly after birth, then close on the nearest local body.
+NONCODING PHN1 WARM 0.6875 COOL 0.0625 DARK 0.625 SAT 1 WALL 0.4375 WAVINESS 0 SHAPE Rod PARAM 32768
 GENE Init PRIORITY 50
     LOAD R0, #1
     LOAD R1, #0

@@ -254,8 +254,39 @@ pub(super) const RU_2: &[(&str, &str)] = &[
     ("settings.close", "ЗАКРЫТЬ НАСТРОЙКИ"),
     (
         "settings.world_untouched",
-        "Настройки не отправляют команды симуляции и не меняют состояние мира.",
+        "Настройки действуют на этом компьютере и не меняют правила мира.",
     ),
+    ("settings.autosave", "Автосохранение мира"),
+    ("settings.autosave.off", "Выкл."),
+    ("settings.autosave.minutes", "{} мин"),
+    (
+        "settings.autosave.help",
+        "Время на паузе не учитывается. Снимки доступны в разделе «Чекпоинты».",
+    ),
+    (
+        "settings.autosave.ticks",
+        "Сохранять раньше, если прошло 10 000 тиков",
+    ),
+    ("world.close.title", "Хотите сохранить текущий мир?"),
+    (
+        "world.close.detail",
+        "Сохранённый мир можно будет открыть в разделе «Чекпоинты».",
+    ),
+    ("world.close.save", "Сохранить"),
+    ("world.close.skip", "Не сохранять"),
+    ("world.close.cancel", "Отмена"),
+    ("world.close.saving", "Сохраняем мир…"),
+    (
+        "world.close.wait",
+        "Окно закроется после завершения записи.",
+    ),
+    ("world.close.failed", "Не удалось сохранить мир. {}"),
+    ("world.close.unavailable", "Сохранение недоступно. {}"),
+    (
+        "world.close.changed",
+        "Состояние мира изменилось. Повтори сохранение.",
+    ),
+    ("world.close.busy", "Дождись завершения текущей операции."),
     ("palette.title", "ПАЛИТРА КОМАНД"),
     (
         "palette.hint",

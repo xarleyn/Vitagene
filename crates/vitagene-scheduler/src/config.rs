@@ -960,9 +960,18 @@ pub enum Ruleset {
     EcologyV5 = vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET,
     /// Seasonal light, local contamination and division arbitration (ADR-0038).
     EcologyV6 = vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET,
+    /// Bonded reinforcement and wound-directed division on v4 (ADR-0042).
+    EcologyV7 = vitagene_protocol::snapshot_v2::LIVING_MEMBRANE_RULESET,
     /// Reefs, moving water and seasonal nutrient transport (ADR-0046).
     EcologyV8 = vitagene_protocol::snapshot_v2::STRAITS_RULESET,
 }
+
+pub(crate) const IMPACT_RECEPTOR: u8 = 15;
+pub(crate) const VACANCY_TICKS: u64 = 600;
+// In the tissue profile excess structural stock increases inertia but not
+// the mature footprint. A daughter receives half a founder's B and M.
+const TISSUE_BUD_B_RAW: i32 = 4 * Fx::ONE.raw();
+const TISSUE_BUD_M_RAW: i32 = 2 * Fx::ONE.raw();
 
 /// At full light a water site can oxidize this fraction (1 / divisor)
 /// of its X stock per environment step, subject to Q16.16 resolution.
@@ -1117,6 +1126,7 @@ impl Ruleset {
             vitagene_protocol::snapshot_v2::GAS_CYCLE_RULESET => Some(Self::EcologyV4),
             vitagene_protocol::snapshot_v2::PHOTOOXIDATION_RULESET => Some(Self::EcologyV5),
             vitagene_protocol::snapshot_v2::SEASONAL_ECOLOGY_RULESET => Some(Self::EcologyV6),
+            vitagene_protocol::snapshot_v2::LIVING_MEMBRANE_RULESET => Some(Self::EcologyV7),
             vitagene_protocol::snapshot_v2::STRAITS_RULESET => Some(Self::EcologyV8),
             _ => None,
         }
@@ -1131,7 +1141,11 @@ impl Ruleset {
     }
 
     pub const fn uses_gas_cycle(self) -> bool {
-        matches!(self, Self::EcologyV4) || self.uses_photooxidation()
+        matches!(self, Self::EcologyV4) || self.uses_photooxidation() || self.uses_living_membrane()
+    }
+
+    pub const fn uses_living_membrane(self) -> bool {
+        matches!(self, Self::EcologyV7)
     }
 
     pub const fn uses_photooxidation(self) -> bool {
@@ -1154,6 +1168,7 @@ impl Ruleset {
             | Self::EcologyV4
             | Self::EcologyV5
             | Self::EcologyV6
+            | Self::EcologyV7
             | Self::EcologyV8 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
@@ -1374,13 +1389,23 @@ impl SimConfig {
     /// Selects the scenario profile. Low-level callers may still compare
     /// solver versions independently with the same biological rules.
     pub fn set_ruleset_profile(&mut self, ruleset: Ruleset) {
+        if ruleset.uses_living_membrane() {
+            self.physics.max_radius = Fx::ONE;
+            self.cell.replication_reserve_biomass_raw = TISSUE_BUD_B_RAW;
+            self.cell.replication_reserve_membrane_raw = TISSUE_BUD_M_RAW;
+        } else if self.ruleset.uses_living_membrane() {
+            let cell = vitagene_cell::CellConfig::default();
+            self.physics.max_radius = vitagene_physics::PhysicsConfig::default().max_radius;
+            self.cell.replication_reserve_biomass_raw = cell.replication_reserve_biomass_raw;
+            self.cell.replication_reserve_membrane_raw = cell.replication_reserve_membrane_raw;
+        }
         self.ruleset = ruleset;
         self.physics.solver_version = if ruleset.uses_v3_mechanics() {
             vitagene_physics::PHYSICS_SOLVER_VERSION_V2
         } else {
             vitagene_physics::PHYSICS_SOLVER_VERSION
         };
-        self.morphogenesis.physics.solver_version = self.physics.solver_version;
+        self.morphogenesis.physics = self.physics;
     }
 
     /// Returns the effective morphogenesis configuration with its embedded
@@ -1458,6 +1483,14 @@ impl SimConfig {
         }
         self.signaling.validate()?;
         self.transmission.validate(&self.signaling)?;
+        if self.ruleset.uses_living_membrane()
+            && self.transmission.enabled
+            && self.transmission.receive_slot == IMPACT_RECEPTOR
+        {
+            return Err(SimConfigError::InvalidCombat(
+                "receptor 15 is reserved for contact in ruleset 7",
+            ));
+        }
         if self.ruleset.uses_straits() && self.chemistry.advection_strength != Fx::ZERO {
             return Err(SimConfigError::InvalidMechanics(
                 "straits use dedicated nutrient transport and require zero bulk advection",

@@ -55,6 +55,10 @@ const POPUP_CHROME_HEIGHT_PX: f32 = 28.0;
 const HOVER_TOOLTIP_WIDTH_PX: f32 = 320.0;
 /// Maximum documentation lines rendered in the completion detail panel.
 const COMPLETION_DOC_MAX_LINES: usize = 4;
+const SIGNATURE_GRIP_PX: f32 = 10.0;
+const SIGNATURE_DEFAULT_ROWS: f32 = 4.0;
+const SIGNATURE_MIN_ROWS: f32 = 2.0;
+const SIGNATURE_MAX_FRACTION: f32 = 0.5;
 
 /// Place an overlay below `line_top` (or above when it would overflow the
 /// viewport) and clamp it inside the viewport bounds.
@@ -824,6 +828,8 @@ pub struct EditorViewport {
     hover: Option<HoverState>,
     hover_probe: Option<usize>,
     signature: Option<SignatureState>,
+    signature_height: Option<Pixels>,
+    signature_drag: Option<(Pixels, Pixels)>,
     picker: Option<NavigationPickerState>,
     notice: Option<AssistantNotice>,
     snippet_stops: Vec<TabStop>,
@@ -851,6 +857,8 @@ impl EditorViewport {
             hover: None,
             hover_probe: None,
             signature: None,
+            signature_height: None,
+            signature_drag: None,
             picker: None,
             notice: None,
             snippet_stops: Vec::new(),
@@ -1053,7 +1061,11 @@ impl EditorViewport {
     fn sync_from_bounds(&mut self, window: &Window) {
         let bounds = self.bounds.get();
         if bounds.size.width > Pixels::ZERO || bounds.size.height > Pixels::ZERO {
+            let shrank = bounds.size.height < self.model.viewport_size().height;
             self.model.set_viewport_size(bounds.size);
+            if shrank && self.signature.is_some() {
+                self.model.scroll_into_view(self.model.selection().head());
+            }
         }
         self.model.set_scale_factor(window.scale_factor());
     }
@@ -1495,6 +1507,16 @@ impl EditorViewport {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((bottom, limit)) = self.signature_drag {
+            if event.pressed_button == Some(MouseButton::Left) {
+                let min = self.model.line_height() * SIGNATURE_MIN_ROWS + px(SIGNATURE_GRIP_PX);
+                self.signature_height =
+                    Some((bottom - event.position.y).clamp(min, limit.max(min)));
+                cx.notify();
+                return;
+            }
+            self.signature_drag = None;
+        }
         if let Some(anchor) = self.dragging {
             if event.pressed_button != Some(MouseButton::Left) {
                 return;
@@ -1506,6 +1528,10 @@ impl EditorViewport {
             let hit = self.hit_at(local, window);
             self.model.drag_selection(anchor, hit.byte_offset);
             self.emit_selection_changed(window, cx);
+            return;
+        }
+        if !self.bounds.get().contains(&event.position) {
+            self.clear_hover(cx);
             return;
         }
         self.sync_from_bounds(window);
@@ -1540,6 +1566,7 @@ impl EditorViewport {
         _cx: &mut Context<Self>,
     ) {
         self.dragging = None;
+        self.signature_drag = None;
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2426,47 +2453,83 @@ impl EditorViewport {
         Some(tooltip.into_any_element())
     }
 
+    fn signature_panel_height(&self) -> Pixels {
+        self.signature_height.unwrap_or_else(|| {
+            self.model.line_height() * SIGNATURE_DEFAULT_ROWS + px(POPUP_CHROME_HEIGHT_PX)
+        })
+    }
+
     fn render_signature_panel(
         &self,
         strings: EditorAssistantStrings,
         theme: &EditorTheme,
-        geometry: EditorViewportGeometry,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let signature = self.signature.as_ref()?;
         let help = &signature.help;
-        let viewport_width = geometry.width.as_f32();
-        let viewport_height = geometry.height.as_f32();
-        let width = (viewport_width - ASSISTANT_POPUP_MARGIN_PX * 2.0).max(1.0);
-        let estimated_height = ASSISTANT_ROW_HEIGHT_PX * 3.0 + ASSISTANT_POPUP_MARGIN_PX;
-        let y = (viewport_height - estimated_height - ASSISTANT_POPUP_MARGIN_PX)
-            .max(ASSISTANT_POPUP_MARGIN_PX);
+        let height = self.signature_panel_height();
+        let grip = div()
+            .id("vitagene-editor-signature-grip")
+            .role(gpui::Role::Splitter)
+            .aria_label(match self.language {
+                EditorLanguage::Ru => "Высота подсказки",
+                EditorLanguage::En => "Signature help height",
+            })
+            .flex_none()
+            .h(px(SIGNATURE_GRIP_PX))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(gpui::CursorStyle::ResizeUpDown)
+            .hover(|style| style.bg(theme.gutter_border))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.dragging = None;
+                    this.hover = None;
+                    this.hover_probe = None;
+                    if event.click_count == 2 {
+                        this.signature_height = None;
+                        this.signature_drag = None;
+                    } else {
+                        // The panel may have been capped by a window resize.
+                        // Start at the rendered edge, not its preferred height.
+                        let code = this.bounds.get().size.height;
+                        let shown = height
+                            .min(code * SIGNATURE_MAX_FRACTION / (1.0 - SIGNATURE_MAX_FRACTION));
+                        this.signature_drag = Some((
+                            event.position.y + shown,
+                            (code + shown) * SIGNATURE_MAX_FRACTION,
+                        ));
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(div().w(px(42.0)).h(px(2.0)).bg(theme.info_color));
         let mut panel = div()
-            .id("vitagene-editor-signature-help")
-            .absolute()
-            .left(px(ASSISTANT_POPUP_MARGIN_PX))
-            .top(px(y))
-            .w(px(width))
+            .id("vitagene-editor-signature-content")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_1()
             .px_1()
-            .py_1()
-            .overflow_hidden()
-            .rounded_sm()
-            .border_1()
-            .border_color(theme.gutter_border)
-            .bg(theme.gutter_background)
+            .pb_1()
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size())
+            .line_height(self.model.line_height())
             .child(
                 div()
+                    .flex_none()
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.info_color)
                     .child(format!("» {}", help.label)),
             );
         if !help.parameters.is_empty() {
-            let mut params = div().flex().flex_row().flex_wrap().gap_1();
+            let mut params = div().flex_none().flex().flex_row().flex_wrap().gap_1();
             for parameter in &help.parameters {
                 let active = help.active_parameter == Some(parameter.index);
                 let marker = if active {
@@ -2516,9 +2579,30 @@ impl EditorViewport {
             parts.join(" · ")
         };
         if !active_line.trim().is_empty() {
-            panel = panel.child(div().text_color(theme.gutter_foreground).child(active_line));
+            panel = panel.child(
+                div()
+                    .flex_none()
+                    .text_color(theme.gutter_foreground)
+                    .child(active_line),
+            );
         }
-        Some(panel.into_any_element())
+        Some(
+            div()
+                .id("vitagene-editor-signature-help")
+                .flex_none()
+                .w_full()
+                .h(height)
+                .max_h(gpui::relative(SIGNATURE_MAX_FRACTION))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .border_t_1()
+                .border_color(theme.gutter_border)
+                .bg(theme.gutter_background)
+                .child(grip)
+                .child(panel)
+                .into_any_element(),
+        )
     }
 
     fn render_notice_banner(
@@ -2714,11 +2798,7 @@ impl Render for EditorViewport {
                 this.dismiss_assistants(cx)
             }));
         }
-        let bounds = self.bounds.get();
-        if bounds.size.width > Pixels::ZERO || bounds.size.height > Pixels::ZERO {
-            self.model.set_viewport_size(bounds.size);
-        }
-        self.model.set_scale_factor(window.scale_factor());
+        self.sync_from_bounds(window);
         self.sync_assistant_revision();
         let cursor_visible = self.blink_visible || cx.reduce_motion();
         let focused = self.focus_handle.is_focused(window);
@@ -2738,9 +2818,7 @@ impl Render for EditorViewport {
         if let Some(element) = self.render_hover_tooltip(window, strings, &theme, geometry) {
             overlays.push(element);
         }
-        if let Some(element) = self.render_signature_panel(strings, &theme, geometry) {
-            overlays.push(element);
-        }
+        let signature = self.render_signature_panel(strings, &theme, cx);
         if let Some(element) = self.render_notice_banner(strings, &theme, geometry) {
             overlays.push(element);
         }
@@ -2773,16 +2851,27 @@ impl Render for EditorViewport {
             .key_context("GenomeEditor")
             .relative()
             .size_full()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_exit(cx.listener(|this, _, _, cx| this.clear_hover(cx)))
-            .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(canvas)
-            .children(overlays)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_scroll(cx.listener(Self::on_scroll))
+                    .child(canvas)
+                    .children(overlays),
+            )
+            .children(signature)
     }
 }
 

@@ -180,7 +180,7 @@ pub const MAX_UI_SCALE_PERCENT: u16 = 200;
 impl Default for VisualPrefs {
     fn default() -> Self {
         Self {
-            color_mode: CellColorMode::GenomeHash,
+            color_mode: CellColorMode::PhenotypeNatural,
             reduced_motion: false,
             dev_mode: false,
             ui_scale_percent: 100,

@@ -4,7 +4,7 @@
 //! VIT-83 and the local `PHN1` cassette decode into UI models. This module is
 //! pure data (no GPUI painting) so it can be unit-tested deterministically.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use vitagene_genome::{
     PHENOTYPE_PALETTE_VERSION as GENOME_PHENOTYPE_PALETTE_VERSION, PHN1_CASSETTE_LEN, PhenotypeV1,
@@ -132,6 +132,20 @@ impl PhenotypeTableIndex {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn visual_for(&self, cell_id: u64) -> Option<PhenotypeVisual> {
         self.cells.get(&cell_id).copied()
+    }
+
+    /// Number of live cells per `phenotype_digest`, sorted by count desc then
+    /// digest for stable legend ordering.
+    pub(crate) fn digest_counts(&self) -> Vec<([u8; 32], usize)> {
+        let mut counts: BTreeMap<[u8; 32], usize> = BTreeMap::new();
+        for visual in self.cells.values() {
+            if let Some(digest) = visual.phenotype_digest {
+                *counts.entry(digest).or_default() += 1;
+            }
+        }
+        let mut rows: Vec<([u8; 32], usize)> = counts.into_iter().collect();
+        rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        rows
     }
 
     pub(crate) fn matches_context(&self, frame: &SimFrameV1) -> bool {

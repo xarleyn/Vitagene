@@ -137,6 +137,7 @@ impl DesktopRuntime {
                     .text_color(rgb(MUTED))
                     .child(tr(lang, "settings.world_untouched")),
             )
+            .child(self.autosave_settings(cx))
             .child(
                 div()
                     .flex()

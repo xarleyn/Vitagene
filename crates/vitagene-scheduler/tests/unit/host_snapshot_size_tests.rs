@@ -133,8 +133,7 @@ fn restore_or_fork(core: &mut HostCore, checkpoint_id: CheckpointId, fork: bool)
 }
 
 #[test]
-#[ignore = "large: exercises the default work budget with a 640 by 640 field"]
-fn default_budget_never_publishes_an_unrestorable_field_snapshot() {
+fn default_host_saves_restores_and_forks_above_the_old_work_limit() {
     let config = SimConfig {
         initial_cells: 1,
         world: WorldConfig::new(640, 640, Fx::ONE),
@@ -145,11 +144,13 @@ fn default_budget_never_publishes_an_unrestorable_field_snapshot() {
     let mut core = host(sim, WorldRepository::open(dir.path()).unwrap());
     let hash = core.sim.state_hash();
     let work = 11_468_805;
-    assert_eq!(core.limits.save_restore_work_budget, 10_000_000);
+    let default_budget = core.limits.save_restore_work_budget;
+    assert_eq!(default_budget, u64::MAX);
     assert_eq!(
         core.sim.current_snapshot_work_estimate(u64::MAX).unwrap(),
         work
     );
+    core.limits.save_restore_work_budget = 10_000_000;
     let reply = save(&mut core);
     assert_eq!(reply.status, SimStatus::Rejected);
     let SimReplyBodyV1::Error(error) = reply.body else {
@@ -160,8 +161,7 @@ fn default_budget_never_publishes_an_unrestorable_field_snapshot() {
     assert_no_save_started(&core);
     assert_eq!(core.sim.state_hash(), hash);
 
-    // The exact cost is sufficient for all three operations on this host.
-    core.limits.save_restore_work_budget = work;
+    core.limits.save_restore_work_budget = default_budget;
     let reply = save(&mut core);
     assert_eq!(reply.status, SimStatus::Accepted, "{reply:?}");
     core.pump_pending_saves();
@@ -476,19 +476,15 @@ fn exercise_paged_world(sim: Simulation, kind: ObjectKind, page_count: usize) {
     );
     let snapshot = core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
     assert_eq!(work, snapshot_work_estimate(&snapshot));
-    if kind == ObjectKind::FieldTile {
-        assert!(work > core.limits.save_restore_work_budget);
-    } else {
-        assert!(work <= core.limits.save_restore_work_budget);
-        core.limits.save_restore_work_budget = work - 1;
-    }
+    let default_budget = core.limits.save_restore_work_budget;
+    core.limits.save_restore_work_budget = work - 1;
     let denied = save(&mut core);
     assert_eq!(denied.status, SimStatus::Rejected);
     assert!(
         matches!(denied.body, SimReplyBodyV1::Error(e) if e.code == SimErrorCode::QuotaExceeded)
     );
     assert_no_save_started(&core);
-    core.limits.save_restore_work_budget = work;
+    core.limits.save_restore_work_budget = default_budget;
     let start = Instant::now();
     let reply = save(&mut core);
     assert_eq!(reply.status, SimStatus::Accepted, "{reply:?}");

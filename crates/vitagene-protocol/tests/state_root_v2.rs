@@ -328,6 +328,7 @@ fn populated_snapshot() -> WorldSnapshotV2 {
         digest_energy_spent_raw: 0,
         reinforce_energy_spent_raw: 5,
         toxin_excretion_energy_spent_raw: 0,
+        tissue: Vec::new(),
         reinforcements: vec![ReinforcementV2 {
             cell_id: 1,
             amount_raw: 100,

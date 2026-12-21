@@ -22,6 +22,25 @@ const MAIN_WINDOW_TITLE: &str = "VITAGENE";
 const FALLBACK_DISPLAY_WIDTH_PX: f32 = 1920.0;
 const FALLBACK_DISPLAY_HEIGHT_PX: f32 = 1080.0;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseChoice {
+    Save,
+    Skip,
+    Cancel,
+    DiscardDraft,
+}
+
+impl CloseChoice {
+    fn button(self) -> (&'static str, &'static str, u32) {
+        match self {
+            Self::Save => ("close-prompt-save", "world.close.save", CYAN),
+            Self::Skip => ("close-prompt-skip", "world.close.skip", AMBER),
+            Self::Cancel => ("close-prompt-cancel", "world.close.cancel", CYAN),
+            Self::DiscardDraft => ("close-prompt-discard", "lab.close_prompt.discard", AMBER),
+        }
+    }
+}
+
 impl DesktopRuntime {
     // ------------------------------------------------------------------
     // Window options / bounds
@@ -296,6 +315,7 @@ impl DesktopRuntime {
             *pending = None;
             if runtime.poll_requested && runtime.owns_runtime_frame(window) {
                 runtime.on_animation_frame(cx);
+                runtime.drive_exit_save(window, cx);
             }
         });
     }
@@ -310,7 +330,7 @@ impl DesktopRuntime {
 
     /// True when either window needs another animation/pump frame.
     pub(crate) fn should_schedule_frame(&self) -> bool {
-        if self.poll_requested {
+        if self.poll_requested || self.exit_save_in_progress() {
             return true;
         }
         let status = self.bridge.status();
@@ -657,6 +677,15 @@ impl DesktopRuntime {
             self.sync_ui_session_file();
             return true;
         }
+        self.last_window_should_close(cx)
+    }
+
+    pub(crate) fn last_window_should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.exit_save_in_progress() {
+            return false;
+        }
+        self.space_down = false;
+        self.space_toggle_armed = false;
         if self.genome_lab_apply_in_flight() {
             self.pending_close_prompt = Some(ClosePromptKind::ApplyInFlight);
             self.close_allow = false;
@@ -668,8 +697,29 @@ impl DesktopRuntime {
             cx.notify();
             return false;
         }
+        if !Self::is_synthetic_source(&self.bridge.status()) {
+            self.pending_close_prompt = Some(ClosePromptKind::World);
+            cx.notify();
+            return false;
+        }
         self.sync_ui_session_file();
         true
+    }
+
+    pub(crate) fn finish_last_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.genome_lab_apply_in_flight()
+            || (self.genome_lab_has_unsaved_changes() && !self.close_allow)
+        {
+            self.pending_close_prompt = None;
+            self.last_window_should_close(cx);
+            return;
+        }
+        if self.main_window == Some(window.window_handle()) {
+            self.sync_ui_session_file();
+        } else {
+            self.finalize_editor_last_window_close(cx);
+        }
+        window.remove_window();
     }
 
     pub(crate) fn on_window_closed_callback(
@@ -821,50 +871,141 @@ impl DesktopRuntime {
         banner.into_any_element()
     }
 
+    fn close_choices(&self, prompt: ClosePromptKind) -> &'static [CloseChoice] {
+        use CloseChoice::*;
+        match prompt {
+            ClosePromptKind::UnsavedDraft => &[Cancel, DiscardDraft],
+            ClosePromptKind::World if self.checkpoints.is_available() => &[Save, Skip, Cancel],
+            ClosePromptKind::World => &[Cancel, Skip],
+            _ => &[Cancel],
+        }
+    }
+
+    fn choose_close_action(
+        &mut self,
+        choice: CloseChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .pending_close_prompt
+            .is_some_and(|p| self.close_choices(p).contains(&choice))
+        {
+            return;
+        }
+        match choice {
+            CloseChoice::Save => self.begin_exit_save(cx),
+            CloseChoice::Skip => self.finish_last_window_close(window, cx),
+            CloseChoice::Cancel => self.cancel_close(cx),
+            CloseChoice::DiscardDraft => {
+                self.close_allow = true;
+                if self.last_window_should_close(cx) {
+                    self.finish_last_window_close(window, cx);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn sync_close_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.pending_close_prompt else {
+            if let Some(target) = self.world_saving.return_focus.take() {
+                window.focus(&target, cx);
+            }
+            return;
+        };
+        if self.world_saving.return_focus.is_none() {
+            self.world_saving.return_focus = window.focused(cx);
+        }
+        let choices = self.close_choices(prompt);
+        let registry = self.a11y_focus.borrow();
+        if !registry
+            .lookup_focused(window, cx)
+            .is_some_and(|(key, _, _)| choices.iter().any(|choice| choice.button().0 == key))
+            && let Some(handle) = registry.control_handle(choices[0].button().0)
+        {
+            window.focus(&handle, cx);
+        }
+    }
+
+    pub(crate) fn close_prompt_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(prompt) = self.pending_close_prompt else {
+            return false;
+        };
+        window.prevent_default();
+        if !event.is_held {
+            let choices = self.close_choices(prompt);
+            let index = self
+                .a11y_focus
+                .borrow()
+                .lookup_focused(window, cx)
+                .and_then(|(key, _, _)| choices.iter().position(|choice| choice.button().0 == key))
+                .unwrap_or(0);
+            match event.keystroke.key.as_str() {
+                "escape" => self.cancel_close(cx),
+                "enter" | "space" => self.choose_close_action(choices[index], window, cx),
+                key @ ("tab" | "left" | "right") => {
+                    let backwards =
+                        key == "left" || (key == "tab" && event.keystroke.modifiers.shift);
+                    let step = if backwards { choices.len() - 1 } else { 1 };
+                    let next = choices[(index + step) % choices.len()];
+                    if let Some(handle) = self.a11y_focus.borrow().control_handle(next.button().0) {
+                        window.focus(&handle, cx);
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     pub(crate) fn close_prompt_overlay(
         &self,
         prompt: ClosePromptKind,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.ui.language;
-        let (title, detail, can_discard) = match prompt {
+        let (title, detail) = match prompt {
             ClosePromptKind::UnsavedDraft => (
                 tr(lang, "lab.close_prompt.title"),
                 tr(lang, "lab.close_prompt.unsaved"),
-                true,
             ),
             ClosePromptKind::ApplyInFlight => (
                 tr(lang, "lab.close_prompt.title"),
                 tr(lang, "lab.close_prompt.apply_busy"),
-                false,
             ),
+            ClosePromptKind::World => (
+                tr(lang, "world.close.title"),
+                self.world_saving.exit_error.clone().unwrap_or_else(|| {
+                    if let Some(why) = self.checkpoints.unavailable_reason() {
+                        tr_fmt(
+                            lang,
+                            "world.close.unavailable",
+                            &[&i18n::sanitize_display(why)],
+                        )
+                    } else {
+                        tr(lang, "world.close.detail")
+                    }
+                }),
+            ),
+            ClosePromptKind::PreparingSave | ClosePromptKind::Saving => {
+                (tr(lang, "world.close.saving"), tr(lang, "world.close.wait"))
+            }
         };
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
-        actions = actions.child(Self::compact_button(
-            "close-prompt-cancel",
-            tr(lang, "lab.close_prompt.cancel"),
-            false,
-            CYAN,
-            cx,
-            |this, _window, cx| {
-                this.pending_close_prompt = None;
-                cx.notify();
-            },
-        ));
-        if can_discard {
+        for &choice in self.close_choices(prompt) {
+            let (id, label, accent) = choice.button();
             actions = actions.child(Self::compact_button(
-                "close-prompt-discard",
-                tr(lang, "lab.close_prompt.discard"),
-                true,
-                AMBER,
+                id,
+                tr(lang, label),
+                choice == CloseChoice::Save,
+                accent,
                 cx,
-                |this, window, cx| {
-                    this.pending_close_prompt = None;
-                    this.close_allow = true;
-                    this.sync_ui_session_file();
-                    window.remove_window();
-                    cx.notify();
-                },
+                move |this, window, cx| this.choose_close_action(choice, window, cx),
             ));
         }
         let title_label = title.clone();
@@ -890,9 +1031,13 @@ impl DesktopRuntime {
             )
             .child(div().text_xs().text_color(rgb(TEXT)).child(detail))
             .child(actions);
-        self.modal_backdrop(cx, card, |this, cx| {
-            this.pending_close_prompt = None;
-            cx.notify();
-        })
+        vitagene_ui_kit::ModalWindow::backdrop(
+            "close-prompt-backdrop",
+            tr(lang, "a11y.region.overlay"),
+            card,
+            cx,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_close(cx)),
+        )
+        .into_any_element()
     }
 }

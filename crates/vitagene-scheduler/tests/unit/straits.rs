@@ -109,7 +109,7 @@ fn a_reef_rejects_the_first_division_site_but_leaves_the_other_angles_open() {
             search,
             &sim.config().morphogenesis_config(),
             Fx::ONE,
-            reefs,
+            PlacementLimits { gap: None, reefs },
         )
         .unwrap()
     };

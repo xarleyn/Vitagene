@@ -352,6 +352,43 @@ fn completion_snippet_tab_stops_navigate_and_undo_as_one_transaction() {
 }
 
 #[test]
+fn signature_grip_resizes_without_moving_the_caret_or_covering_the_code() {
+    let source = "GENE Main\n    EXPRESS 5\nEND\n";
+    let mut app = TestApp::new();
+    let mut window = open_viewport(&mut app, source);
+    window.simulate_resize(size(px(700.0), px(520.0)));
+    focus(&mut window);
+    let full = window.read(|view, _| view.viewport_bounds());
+    let offset = source.find('5').unwrap();
+    set_caret(&mut window, offset);
+    window.update(|view, _, cx| {
+        view.refresh_signature_help();
+        cx.notify();
+    });
+    window.draw();
+    let before = window.read(|view, _| view.viewport_bounds());
+    assert!(full.size.height - before.size.height >= px(90.0));
+    let grip = gpui::point(before.center().x, before.bottom() + px(5.0));
+    window.simulate_mouse_down(grip, MouseButton::Left);
+    let target = gpui::point(grip.x, grip.y - px(64.0));
+    window.simulate_event(gpui::MouseMoveEvent {
+        position: target,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    });
+    window.simulate_mouse_up(target, MouseButton::Left);
+    window.draw();
+    window.read(|view, _| {
+        assert_eq!(view.viewport_bounds().bottom(), before.bottom() - px(64.0));
+        assert_eq!(view.model().selection(), Selection::caret(offset));
+        assert_eq!(view.model().source(), source);
+    });
+    window.simulate_resize(size(px(380.0), px(180.0)));
+    window.draw();
+    assert!(window.read(|view, _| view.viewport_bounds().size.height >= px(90.0)));
+}
+
+#[test]
 fn hover_signature_definition_references_and_notices() {
     let source = "GENE Main\nloop:\n    JMP loop\n    LOAD R0, [R1]\nEND\n";
     let mut app = TestApp::new();

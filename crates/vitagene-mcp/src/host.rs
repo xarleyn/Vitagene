@@ -233,6 +233,8 @@ impl BoundedExecutor {
 /// Thread-safe read-only client around `SimHost`.
 pub struct WorldGateway {
     host: Arc<SimHost>,
+    session_id: u128,
+    pub(crate) tap: Option<Arc<crate::desktop::EventTap>>,
     launch: LaunchInfo,
     next_request_id: Mutex<u128>,
     executor: BoundedExecutor,
@@ -243,9 +245,15 @@ pub struct WorldGateway {
 impl WorldGateway {
     /// Wraps an in-process host together with its launch configuration summary.
     pub fn new(host: SimHost, launch: LaunchInfo) -> Self {
+        Self::shared(Arc::new(host), launch, GATEWAY_SESSION_ID)
+    }
+
+    pub(crate) fn shared(host: Arc<SimHost>, launch: LaunchInfo, session_id: u128) -> Self {
         let tick_hint = launch.pre_run_ticks;
         Self {
-            host: Arc::new(host),
+            host,
+            session_id,
+            tap: None,
             launch,
             next_request_id: Mutex::new(1),
             executor: BoundedExecutor::new(REQUEST_TIMEOUT, MAX_GATEWAY_IN_FLIGHT),
@@ -346,7 +354,7 @@ impl WorldGateway {
     ) -> Result<SimReplyV1, AdapterError> {
         let request = SimRequestV1::query(
             self.next_request_id(),
-            GATEWAY_SESSION_ID,
+            self.session_id,
             self.host.world_id(),
             self.host.branch_id(),
             self.host.world_epoch(),
@@ -409,6 +417,25 @@ impl WorldGateway {
             snapshot,
             capabilities,
         })
+    }
+
+    /// Two gateway queries can straddle a running desktop tick. Only repeat
+    /// the unpinned observation, never a command or a caller-pinned read.
+    pub(crate) fn latest_summary(
+        &self,
+    ) -> Result<(ObservedSnapshot, WorldSummaryV1), AdapterError> {
+        let mut retries = if self.tap.is_some() { 3 } else { 0 };
+        loop {
+            let observed = self.observe_snapshot()?;
+            match self.get_world_summary(&observed) {
+                Err(error)
+                    if retries > 0 && error.code == crate::error::ErrorCode::StaleSnapshot =>
+                {
+                    retries -= 1;
+                }
+                result => return result.map(|summary| (observed, summary)),
+            }
+        }
     }
 
     pub fn get_world_summary(
@@ -517,7 +544,7 @@ impl WorldGateway {
             protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
             protocol_minor: SIM_V2_QUERY_PROTOCOL_MINOR,
             request_id: self.next_request_id(),
-            session_id: GATEWAY_SESSION_ID,
+            session_id: self.session_id,
             world_id: self.host.world_id(),
             branch_id: observed.snapshot.branch_id,
             world_epoch: observed.snapshot.world_epoch,
@@ -651,13 +678,18 @@ impl WorldGateway {
     /// Drains buffered observational host events (session-scoped; consuming the
     /// queue never mutates the simulation, RNG, audit or state_hash).
     pub fn drain_events(&self) -> Vec<SimEventV1> {
-        self.host.drain_events()
+        match &self.tap {
+            Some(tap) => tap.drain(),
+            None => self.host.drain_events(),
+        }
     }
 
     /// Monotonic count of observational host events dropped since spawn
     /// (bounded buffer overflow or capture records that could not be mapped).
     pub fn lost_event_count(&self) -> u64 {
-        self.host.lost_event_count()
+        self.host
+            .lost_event_count()
+            .saturating_add(self.tap.as_ref().map_or(0, |tap| tap.lost()))
     }
 
     /// Committed authoritative state hash (read-only v2 admin query).
@@ -708,12 +740,21 @@ impl WorldGateway {
         observed: &ObservedSnapshot,
         command: SimCommandV1,
     ) -> Result<SimReplyResultV1, AdapterError> {
+        if self
+            .tap
+            .as_ref()
+            .is_some_and(|tap| !tap.accepts(&observed.snapshot))
+        {
+            return Err(AdapterError::stale_snapshot(
+                "Read the current desktop world and branch before issuing commands.",
+            ));
+        }
         let request = SimRequestV1::command(
             self.next_request_id(),
-            GATEWAY_SESSION_ID,
+            self.session_id,
             self.host.world_id(),
-            self.host.branch_id(),
-            self.host.world_epoch(),
+            observed.snapshot.branch_id,
+            observed.snapshot.world_epoch,
             observed.snapshot.revision,
             command,
         );
@@ -904,7 +945,7 @@ impl WorldGateway {
             protocol_major: vitagene_protocol::sim_v2::SIM_V2_PROTOCOL_MAJOR,
             protocol_minor: vitagene_protocol::sim_v2::SIM_V2_PROTOCOL_MINOR,
             request_id: self.next_request_id(),
-            session_id: GATEWAY_SESSION_ID,
+            session_id: self.session_id,
             claimed_actor: actor.clone(),
             skill: None,
             world_id: self.host.world_id(),

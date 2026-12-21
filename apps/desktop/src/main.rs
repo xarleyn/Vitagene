@@ -117,6 +117,7 @@ mod phenotype_view;
 #[cfg(test)]
 #[path = "../tests/unit/phenotype_visual_tests.rs"]
 mod phenotype_visual_tests;
+mod reference_visuals;
 #[cfg(test)]
 #[path = "../tests/unit/release_env_tests.rs"]
 mod release_env_tests;
@@ -146,6 +147,7 @@ mod world_browser;
 #[path = "../tests/unit/world_browser_tests.rs"]
 mod world_browser_tests;
 mod world_browser_ui;
+mod world_saving;
 mod world_viewport;
 #[cfg(test)]
 #[path = "../tests/unit/world_viewport_perf.rs"]
@@ -956,6 +958,9 @@ impl Global for DesktopRuntimeGlobal {}
 pub(crate) enum ClosePromptKind {
     UnsavedDraft,
     ApplyInFlight,
+    World,
+    PreparingSave,
+    Saving,
 }
 
 /// Per-window Genome Editor view state (tab/cursor/selection/scroll). It is
@@ -1085,6 +1090,7 @@ struct DesktopRuntime {
     panel_drag: Option<PanelDragState>,
     /// Checkpoints / Timeline panel state (VIT-80).
     checkpoints: CheckpointsState,
+    world_saving: world_saving::WorldSaving,
     /// Timeline / Analytics / Milestones / Event Log state (VIT-69).
     timeline: TimelineState,
     /// World Browser / branches / Lineage Explorer & Species state (VIT-71).
@@ -1182,6 +1188,7 @@ mod shell;
 pub(crate) use shell::*;
 
 fn main() {
+    vitagene_mcp::desktop::DesktopLink::enable();
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {

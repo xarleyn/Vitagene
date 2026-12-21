@@ -53,6 +53,7 @@ pub(super) const RU_7: &[(&str, &str)] = &[
     ("phenotype.cassette", "HEX кассеты"),
     ("phenotype.no_cassette", "— (нет кассеты PHN1)"),
     ("phenotype.digest", "Дайджест фенотипа"),
+    ("phenotype.library", "Эталонный архетип"),
     (
         "phenotype.default_notice",
         "Фенотип по умолчанию (нет кассеты PHN1): нейтральный цвет, форма Round, тонкая стенка.",
@@ -70,6 +71,12 @@ pub(super) const RU_7: &[(&str, &str)] = &[
         "viewport.phenotype_legend",
         "ФЕНОТИП · PHN1 · палитра v{} · клеток {} · {}",
     ),
+    (
+        "viewport.phenotype_legend_compact",
+        "PHN1 · палитра v{} · клеток с фенотипом {}",
+    ),
+    ("viewport.archetype_legend", "АРХЕТИПЫ · PHN1"),
+    ("viewport.archetype_other", "прочие / мутанты ×{}"),
     (
         "phenotype.summary",
         "RGB({},{},{}) · {} · стенка {}% · волнистость {}% · палитра v{}",

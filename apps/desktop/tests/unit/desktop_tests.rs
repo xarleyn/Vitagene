@@ -1311,6 +1311,7 @@ fn cell_color_modes_are_headless_deterministic_and_non_color() {
     window.update(|view, _window, cx| {
         let frame = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
         let cell_id = frame.cells[0].cell_id;
+        view.set_color_mode(CellColorMode::GenomeHash, cx);
         view.select_cell(cell_id);
         assert_eq!(view.color_mode, CellColorMode::GenomeHash);
         assert_eq!(view.shared.borrow().color_mode, CellColorMode::GenomeHash);
@@ -1521,7 +1522,8 @@ fn selection_rebinds_to_each_accepted_frame_and_stays_live_until_absent() {
 fn hud_uses_live_energy_and_cached_genome_with_periodic_refresh_label() {
     let world = DemoWorld::new(8);
     with_desktop(8, |window| {
-        window.update(|view, _, _| {
+        window.update(|view, _, cx| {
+            view.set_color_mode(CellColorMode::GenomeHash, cx);
             let frame0 = inject_frame(view, &world, 1, 0, 0, SimState::Paused);
             set_test_bounds(view);
             let cell_id = frame0.cells[0].cell_id;

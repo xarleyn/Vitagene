@@ -25,6 +25,7 @@ struct Cli {
     rate_window_ms: Option<u64>,
     max_in_flight: Option<usize>,
     control: bool,
+    prefer_desktop: bool,
     auto_approve: bool,
     data_dir: Option<String>,
     help: bool,
@@ -47,6 +48,7 @@ impl Default for Cli {
             rate_window_ms: None,
             max_in_flight: None,
             control: false,
+            prefer_desktop: false,
             auto_approve: false,
             data_dir: None,
             help: false,
@@ -61,7 +63,7 @@ USAGE:
     vitagene-mcp [--seed <u64>] [--ticks <u64>] [--sidecar <path> --principal <actor>]
                  [--scenario <path>] [--genome <path>] [--assets-dir <dir>]
                  [--session <u64>] [--rate-limit <u32>] [--rate-window-ms <u64>]
-                 [--max-in-flight <usize>] [--control [--auto-approve] [--data-dir <path>]]
+                 [--max-in-flight <usize>] [--control [--prefer-desktop] [--auto-approve] [--data-dir <path>]]
                  [--help] [--version] [--build-info]
 OPTIONS:
     --scenario <path>       Read-only: load a scenario JSON before serving
@@ -81,6 +83,7 @@ OPTIONS:
     --rate-limit <u32>      In-memory request rate limit per window (default: 600)
     --rate-window-ms <u64>  In-memory rate-limit window in milliseconds (default: 60000)
     --max-in-flight <usize> Maximum concurrent tool calls (default: 4)
+    --prefer-desktop        With --control, follow the active local desktop, otherwise use this lab
     --help                  Print this help and exit
     --version               Print version and exit
     --build-info            Print JSON build identity and tool schema hash for this mode without starting a world
@@ -197,6 +200,7 @@ where
                 cli.max_in_flight = Some(parse_usize(&value, "--max-in-flight")?);
             }
             "--control" => cli.control = true,
+            "--prefer-desktop" => cli.prefer_desktop = true,
             "--auto-approve" => cli.auto_approve = true,
             "--data-dir" => {
                 let value = iter
@@ -215,6 +219,11 @@ where
     }
     if cli.auto_approve && !cli.control {
         return Err("--auto-approve requires --control".to_owned());
+    }
+    if cli.prefer_desktop && (!cli.control || cli.sidecar.is_some()) {
+        return Err(
+            "--prefer-desktop requires --control and is incompatible with --sidecar".into(),
+        );
     }
     if cli.data_dir.is_some() && !cli.control {
         return Err("--data-dir requires --control".to_owned());
@@ -293,6 +302,11 @@ async fn serve(cli: Cli) -> Result<(), String> {
             },
         )?;
         Adapter::with_config(gateway, governance)?
+    };
+    let adapter = if cli.prefer_desktop {
+        adapter.prefer_desktop()?
+    } else {
+        adapter
     };
     let server = VitageneMcpServer::new(adapter);
     let running = server

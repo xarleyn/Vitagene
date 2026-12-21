@@ -757,8 +757,17 @@ impl Simulation {
         let radius = removed.radius;
         let genome = removed.genome;
         self.activity.remove(&id);
+        self.tissue.remove(&id);
         for bond_id in self.bonds.bond_ids_for_cell_sorted(id) {
             if let Some(bond) = self.bonds.remove(bond_id) {
+                if self.config.ruleset.uses_living_membrane()
+                    && let Some(other) = bond.other(id)
+                    && self.cell_is_live(other)
+                {
+                    let trace = self.tissue.entry(other).or_default();
+                    trace.site = pos;
+                    trace.gap_until = self.tick.get().saturating_add(crate::config::VACANCY_TICKS);
+                }
                 self.clear_bond_slots_for(bond.cell_a, bond.cell_b, bond_id);
             }
         }

@@ -217,6 +217,7 @@ struct SurfaceSenseContext<'a> {
     profiles: &'a KinProfileTable,
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
+    tissue: &'a BTreeMap<CellId, TissueTrace>,
 }
 fn run_vm_chunk_tasks(
     tasks: Vec<VmChunkTask<'_>>,
@@ -265,6 +266,7 @@ fn run_vm_chunk_tasks(
                 surface.kin_relatedness_threshold_q16,
                 reads_kin(reads).then(|| batch_relatedness(surface.profiles, cell.id)),
                 transmission_receive,
+                surface.tissue.get(&cell.id),
                 reads,
             );
             let state_slot = &mut states[lane];
@@ -392,6 +394,7 @@ pub(crate) fn sense_inputs_for(
         crate::config::DEFAULT_KIN_RELATEDNESS_THRESHOLD_Q16,
         None::<fn(CellId) -> Option<i32>>,
         None,
+        None,
         SensorReads::ALL,
     )
 }
@@ -457,6 +460,7 @@ pub(crate) fn sense_inputs_for_context(
     kin_relatedness_threshold_q16: i32,
     relatedness: Option<impl Fn(CellId) -> Option<i32>>,
     transmission_receive: Option<(u8, i32)>,
+    tissue: Option<&TissueTrace>,
     reads: SensorReads,
 ) -> SenseInputs {
     let pos = cell.position;
@@ -634,6 +638,9 @@ pub(crate) fn sense_inputs_for_context(
     inputs.set_scan(ScanChannel::Food, local_n.raw());
     inputs.set_scan(ScanChannel::Danger, local_tox.raw());
     inputs.set_scan(ScanChannel::Signal, local_signal.raw());
+    if tissue.is_some_and(|t| t.gap_until > tick.get()) {
+        inputs.set_scan(ScanChannel::Empty, Fx::ONE.raw());
+    }
     if !reads.signals() {
         return inputs;
     }
@@ -665,6 +672,13 @@ pub(crate) fn sense_inputs_for_context(
     // at the same configured species).
     if let Some((slot, potential_raw)) = transmission_receive {
         inputs.set_received_signal(usize::from(slot), potential_raw);
+    }
+    if ruleset.uses_living_membrane() {
+        let hit = tissue.is_some_and(|t| t.impact_until > tick.get());
+        inputs.set_received_signal(
+            usize::from(crate::config::IMPACT_RECEPTOR),
+            if hit { Fx::ONE.raw() } else { 0 },
+        );
     }
     inputs
 }
@@ -733,6 +747,7 @@ pub struct Simulation {
     pub(crate) pending_attach: BTreeMap<CellId, AttachRequest>,
     pub(crate) pending_hgt: BTreeMap<CellId, PendingHgt>,
     pub(crate) reinforcements: BTreeMap<CellId, Reinforcement>,
+    pub(crate) tissue: BTreeMap<CellId, TissueTrace>,
     /// Deterministic resource/attachment reservation ledger for conflict
     /// resolution and pending staged operations (ADR-0010).
     pub(crate) reservations: ReservationLedger,
@@ -813,8 +828,16 @@ mod sensor_read_tests;
 mod step;
 pub use step::StepStage;
 mod surface;
+mod tissue;
+pub(crate) use tissue::TissueTrace;
 mod transmission;
 mod vm;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PlacementLimits {
+    pub(crate) gap: Option<Vec2>,
+    pub(crate) reefs: bool,
+}
 
 /// Spatial-index accelerated placement with the same geometry as the
 /// linear reference. The maximum live radius bounds the broad phase.
@@ -825,12 +848,20 @@ pub(crate) fn plan_division_spawn_indexed(
     search: DivisionSearch,
     config: &MorphogenesisConfig,
     max_body_radius: Fx,
-    reefs: bool,
+    limits: PlacementLimits,
 ) -> Result<DivisionPlacement, MorphogenesisError> {
     let parent = body_index.get(bodies, search.parent_id);
     let query_radius = search.daughter_radius.saturating_add(max_body_radius);
     search.plan_with(world, parent, config, |candidate| {
-        if reefs
+        // A bud intended for a wound must cover its origin. Never redirect
+        // failed repair to an unrelated free site outside the tissue.
+        if limits.gap.is_some_and(|site| {
+            tissue::distance_sq(world, candidate, site)
+                > i128::from(search.daughter_radius.raw()).pow(2)
+        }) {
+            return true;
+        }
+        if limits.reefs
             && parent.is_some_and(|p| {
                 !straits::clear(world, p.pos, world.min_image_delta(p.pos, candidate))
             })

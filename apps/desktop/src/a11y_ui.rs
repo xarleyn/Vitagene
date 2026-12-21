@@ -254,6 +254,11 @@ impl A11yFocusRegistry {
         self.controls.len()
     }
 
+    /// Returns the focus handle for a rendered control.
+    pub(crate) fn control_handle(&self, key: &str) -> Option<FocusHandle> {
+        self.controls.get(key).map(|control| control.handle.clone())
+    }
+
     /// Finds the registered control that currently holds focus.
     pub(crate) fn lookup_focused(
         &self,

@@ -22,6 +22,7 @@ pub mod adapter;
 pub mod args;
 pub mod build_info;
 pub mod control_tools;
+pub mod desktop;
 pub mod error;
 pub mod events;
 pub mod formats;

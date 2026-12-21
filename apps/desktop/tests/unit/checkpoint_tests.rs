@@ -1669,6 +1669,216 @@ fn checkpoint_overlay_reopens_saved_branch_and_continues_by_fork() {
 }
 
 #[test]
+fn exit_keyboard_declines_save_and_cancel_preserves_dirty_draft() {
+    let dir = TestDir::new("skip-exit");
+    let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {
+        repository_path: Some(dir.path.clone()),
+        ..BridgeConfig::default()
+    })
+    .unwrap();
+    wait_until(|| bridge.status().branch_id.is_some(), "initial world");
+    let (mut app, mut window) = open_checkpoint_desktop(bridge);
+    window.simulate_resize(gpui::size(gpui::px(800.), gpui::px(480.)));
+    window.update(|view, window, cx| {
+        view.ui.set_language(Language::Ru);
+        view.ui.visual.set_scale_percent(150);
+        view.genome_lab.set_edit_buffer("keep this");
+        assert!(!view.main_window_should_close(window.window_handle().window_id(), cx));
+        assert_eq!(
+            view.pending_close_prompt,
+            Some(crate::ClosePromptKind::UnsavedDraft)
+        );
+    });
+    window.draw();
+    window.simulate_keystroke("tab");
+    window.simulate_keystroke("enter");
+    window.draw();
+    assert_eq!(
+        window.read(|view, _| view.pending_close_prompt),
+        Some(crate::ClosePromptKind::World)
+    );
+    window.simulate_keystroke("escape");
+    window.update(|view, window, cx| {
+        assert!(view.genome_lab_has_unsaved_changes());
+        assert!(!view.close_allow);
+        view.genome_lab
+            .set_edit_buffer(view.genome_lab.committed_source().to_owned());
+        assert!(!view.main_window_should_close(window.window_handle().window_id(), cx));
+        assert_eq!(
+            view.pending_close_prompt,
+            Some(crate::ClosePromptKind::World)
+        );
+    });
+    window.draw();
+    window.simulate_keystroke("right");
+    window.simulate_keystroke("enter");
+    assert!(app.windows().is_empty());
+    drop(window);
+    app.update(|cx| cx.shutdown());
+    let repo = WorldRepository::open(&dir.path).unwrap();
+    assert!(
+        repo.list_checkpoints(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn autosave_then_save_on_exit_commits_distinct_recoverable_worlds() {
+    let dir = TestDir::new("autosave-exit");
+    let bridge = SimBridge::spawn_living_scenario_with_config(BridgeConfig {
+        repository_path: Some(dir.path.clone()),
+        ..BridgeConfig::default()
+    })
+    .unwrap();
+    wait_until(|| bridge.status().branch_id.is_some(), "initial world");
+    let (mut app, mut window) = open_checkpoint_desktop(bridge);
+    let now = Instant::now();
+    let first_tick = window.update(|view, _, _| {
+        view.checkpoints.save_draft.label = "keep my label".into();
+        view.ui.autosave_minutes = 1;
+        view.bridge.play().unwrap();
+        wait_until(
+            || view.bridge.status().state == SimState::Running,
+            "running world",
+        );
+        view.drive_autosave(&view.bridge.status(), now);
+        view.bridge.status().tick
+    });
+    wait_until(
+        || window.read(|view, _| view.bridge.status().tick > first_tick),
+        "tick advance",
+    );
+    window.update(|view, _, _| {
+        let latest = view.bridge.status();
+        view.drive_autosave(&latest, now + Duration::from_secs(60));
+        assert!(view.checkpoints.command_pending_hint().is_some());
+        view.drive_autosave(&latest, now + Duration::from_secs(180));
+        assert_eq!(view.checkpoints.save_draft.label, "keep my label");
+        assert!(view.checkpoints.save_draft.pin);
+    });
+    wait_until(
+        || {
+            window.update(|view, _, _| {
+                view.poll_bridge(Instant::now());
+                matches!(
+                    view.checkpoints.last_action,
+                    LastCheckpointAction::Saved {
+                        reason: CheckpointReason::Autosave,
+                        pin: false,
+                        label: None,
+                        ..
+                    }
+                )
+            })
+        },
+        "autosave committed",
+    );
+    window.update(|view, window, cx| {
+        let id = window.window_handle().window_id();
+        assert!(!view.main_window_should_close(id, cx));
+        assert_eq!(
+            view.pending_close_prompt,
+            Some(crate::ClosePromptKind::World)
+        );
+    });
+    window.draw();
+    window.simulate_keystroke("escape");
+    window.update(|view, window, cx| {
+        assert!(view.pending_close_prompt.is_none());
+        assert_eq!(view.bridge.status().state, SimState::Running);
+        assert!(!view.main_window_should_close(window.window_handle().window_id(), cx));
+    });
+    window.draw();
+    window.simulate_keystroke("enter");
+    assert_eq!(app.windows().len(), 1);
+    wait_until(
+        || {
+            if app.windows().is_empty() {
+                return true;
+            }
+            window.update(|view, window, cx| {
+                view.poll_bridge(Instant::now());
+                view.drive_exit_save(window, cx);
+                assert!(
+                    view.world_saving.exit_error.is_none(),
+                    "{:?}",
+                    view.world_saving.exit_error
+                );
+            });
+            app.windows().is_empty()
+        },
+        "last window closing after a manual commit",
+    );
+    drop(window);
+    app.update(|cx| cx.shutdown());
+    let repo = WorldRepository::open(&dir.path).unwrap();
+    let saves = repo.list_checkpoints(&Default::default()).unwrap();
+    assert_eq!(saves.len(), 2);
+    for (reason, pin) in [
+        (CheckpointReason::Autosave, false),
+        (CheckpointReason::Manual, true),
+    ] {
+        let save = saves.iter().find(|s| s.reasons.contains(&reason)).unwrap();
+        assert_eq!(save.pinned, pin);
+        repo.load_checkpoint_v2(save.id)
+            .expect("complete saved world");
+    }
+}
+
+#[test]
+fn saving_on_exit_keeps_the_window_open_on_quota_failure() {
+    let dir = TestDir::new("exit-quota");
+    let repo = WorldRepository::open_with_config(
+        &dir.path,
+        CasLimits::default(),
+        RepoLimits {
+            soft_quota_bytes: 1,
+            hard_quota_bytes: 1,
+        },
+    )
+    .unwrap();
+    let host = SimHost::spawn_default_with_repository(repo).unwrap();
+    let backend =
+        SchedulerBackend::from_host(host).with_checkpoint_support(CheckpointSupport::Available {
+            directory: dir.path.display().to_string(),
+        });
+    let bridge = SimBridge::spawn(Box::new(backend), BridgeConfig::default());
+    wait_until(|| bridge.status().branch_id.is_some(), "quota world");
+    let (mut app, mut window) = open_checkpoint_desktop(bridge);
+    window.update(|view, window, cx| {
+        assert!(!view.main_window_should_close(window.window_handle().window_id(), cx));
+        view.begin_exit_save(cx);
+    });
+    wait_until(
+        || {
+            window.update(|view, window, cx| {
+                view.poll_bridge(Instant::now());
+                view.drive_exit_save(window, cx);
+                view.world_saving.exit_error.is_some()
+            })
+        },
+        "exit save failure",
+    );
+    window.draw();
+    assert_eq!(app.windows().len(), 1);
+    window.update(|view, _, cx| {
+        assert_eq!(
+            view.pending_close_prompt,
+            Some(crate::ClosePromptKind::World)
+        );
+        assert_eq!(
+            view.checkpoints.last_error.as_ref().and_then(|e| e.code),
+            Some(SimErrorCode::QuotaExceeded)
+        );
+        view.cancel_close(cx);
+        assert!(view.pending_close_prompt.is_none());
+    });
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
 fn checkpoint_overlay_save_restore_fork_through_real_bridge() {
     let dir = TestDir::new("ui-flow");
     let bridge = SimBridge::spawn_scheduler_with_config(BridgeConfig {

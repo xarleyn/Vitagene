@@ -1,4 +1,5 @@
 ; Close the fuel cycle when crowded. Keep growing when a daughter finds space.
+NONCODING PHN1 WARM 0.125 COOL 0.875 DARK 0.5 SAT 0.9375 WALL 0.4375 WAVINESS 0.75 SHAPE Lobed PARAM 32768
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

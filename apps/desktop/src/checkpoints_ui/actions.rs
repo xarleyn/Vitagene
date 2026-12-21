@@ -129,6 +129,11 @@ impl DesktopRuntime {
                 return;
             }
         };
+        self.submit_world_save(command);
+        cx.notify();
+    }
+
+    pub(crate) fn submit_world_save(&mut self, command: vitagene_protocol::sim::SaveCommandV1) {
         let metadata = SaveMetadata {
             reason: command.reason,
             label: command.label.clone(),
@@ -141,7 +146,6 @@ impl DesktopRuntime {
             }
             Err(error) => self.checkpoints.on_save_send_error(&error),
         }
-        cx.notify();
     }
 
     pub(crate) fn checkpoints_restore_action(&mut self, cx: &mut Context<Self>) {

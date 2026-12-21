@@ -24,6 +24,7 @@ pub mod field_overlay;
 pub mod frame;
 pub mod fx;
 pub mod math;
+pub mod membrane;
 pub mod phenotype_visual;
 pub mod picking;
 pub mod preview;

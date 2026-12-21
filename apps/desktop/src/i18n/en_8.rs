@@ -111,6 +111,16 @@ pub(super) const EN_8: &[(&str, &str)] = &[
         "scenario.guarded_lagoon.desc",
         "Sails and Skimmers dodge sideways. Some Sails release a toxin that can hurt kin too. Choose Release or Defense in Activity to find them.",
     ),
+    ("scenario.solar_corona.title", "Solar Corona"),
+    ("scenario.living_corona.title", "Living Corona"),
+    (
+        "scenario.living_corona.desc",
+        "Bonded cells share protection, signal an attack and regrow lost tissue. Use Activity to follow the alarm.",
+    ),
+    (
+        "scenario.solar_corona.desc",
+        "25 cells share one genome. The core stores fuel by day and shares it at night. Hunters at the rim bite strangers while neighbours collect the remains. Switch to Activity to watch the exchange.",
+    ),
     (
         "scenario.breathing_lagoon.desc",
         "By day the meadows feed their neighbours and release oxygen. At night grazers and scavengers compete for the last oxygen in the bay.",
@@ -135,6 +145,8 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("lab.library.patcher", "Patcher"),
     ("lab.library.brittle", "Brittle"),
     ("lab.library.reclaim_sail", "Thrifty Sail"),
+    ("lab.library.g26_corona", "Solar Corona"),
+    ("lab.library.g27_mantle", "Living Corona"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",

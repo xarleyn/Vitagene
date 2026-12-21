@@ -49,7 +49,8 @@ pub(super) fn default_repository_dir_from(
 /// worker thread (never on the UI thread); the host worker owns the
 /// [`vitagene_scheduler::Simulation`].
 pub struct SchedulerBackend {
-    pub(super) host: SimHost,
+    pub(super) host: Arc<SimHost>,
+    desktop_link: Option<vitagene_mcp::desktop::DesktopLink>,
     last_publication: FramePublicationStats,
     pub(super) world_id: WorldId,
     pub(super) branch_id: BranchId,
@@ -173,10 +174,12 @@ impl SchedulerBackend {
     /// checkpoint persistence as Unavailable unless overridden with
     /// [`SchedulerBackend::with_checkpoint_support`].
     pub fn from_host(host: SimHost) -> Self {
+        let host = Arc::new(host);
         let world_id = host.world_id();
         let branch_id = host.branch_id();
         let world_epoch = host.world_epoch();
         Self {
+            desktop_link: vitagene_mcp::desktop::DesktopLink::publish(&host),
             host,
             last_publication: FramePublicationStats::default(),
             world_id,
@@ -347,7 +350,11 @@ impl SchedulerBackend {
     }
 
     pub(super) fn drain_events(&mut self, emit: &mut dyn FnMut(SourceOutput)) {
-        for event in self.host.drain_events() {
+        let events = self.host.drain_events();
+        if let Some(link) = &self.desktop_link {
+            link.broadcast(&events);
+        }
+        for event in events {
             emit(SourceOutput::Event(event));
         }
     }

@@ -97,8 +97,10 @@ impl Render for DesktopRuntime {
             .role(gpui::Role::Application)
             .aria_label(tr(lang, "a11y.region.app"))
             .key_context("VitageneLab")
-            .capture_key_down(cx.listener(|this, event, _, cx| {
-                if this.ui.overlay == Overlay::GenomeLab && this.lab_chrome_key(event, cx) {
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.close_prompt_key(event, window, cx)
+                    || (this.ui.overlay == Overlay::GenomeLab && this.lab_chrome_key(event, cx))
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -129,6 +131,7 @@ impl Render for DesktopRuntime {
                 a11y_ui::with_overlay_surface(|| self.close_prompt_overlay(prompt, cx));
             root = root.child(prompt_overlay);
         }
+        self.sync_close_focus(window, cx);
         root
     }
 }

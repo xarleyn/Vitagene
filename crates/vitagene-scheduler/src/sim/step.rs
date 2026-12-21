@@ -140,6 +140,7 @@ impl Simulation {
         if cadence.is_due(next, cadence.evolution_hz) {
             phase!(evolution_phase, Evolution);
         }
+        self.refresh_tissue();
         if cadence.is_due(next, cadence.statistics_hz) {
             phase!(statistics_phase, Analytics);
         }

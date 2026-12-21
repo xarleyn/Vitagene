@@ -56,6 +56,7 @@ pub(super) const EN_7: &[(&str, &str)] = &[
     ("phenotype.cassette", "Cassette hex"),
     ("phenotype.no_cassette", "— (no PHN1 cassette)"),
     ("phenotype.digest", "Phenotype digest"),
+    ("phenotype.library", "Reference archetype"),
     (
         "phenotype.default_notice",
         "Default phenotype (no PHN1 cassette): neutral colour, Round shape, thin wall.",
@@ -73,6 +74,12 @@ pub(super) const EN_7: &[(&str, &str)] = &[
         "viewport.phenotype_legend",
         "PHENOTYPE · PHN1 · palette v{} · {} cells · {}",
     ),
+    (
+        "viewport.phenotype_legend_compact",
+        "PHN1 · palette v{} · phenotype cells {}",
+    ),
+    ("viewport.archetype_legend", "ARCHETYPES · PHN1"),
+    ("viewport.archetype_other", "other / mutated ×{}"),
     (
         "phenotype.summary",
         "RGB({},{},{}) · {} · wall {}% · waviness {}% · palette v{}",

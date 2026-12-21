@@ -347,10 +347,12 @@ pub enum ScenarioId {
     FilterGarden,
     SunlitRefuge,
     BreathingLagoon,
+    SolarCorona,
+    LivingCorona,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 24] = [
+    pub const ALL: [ScenarioId; 26] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -375,6 +377,8 @@ impl ScenarioId {
         ScenarioId::FilterGarden,
         ScenarioId::SunlitRefuge,
         ScenarioId::BreathingLagoon,
+        ScenarioId::SolarCorona,
+        ScenarioId::LivingCorona,
     ];
 
     /// Stable scenario id == JSON `name` (untranslated).
@@ -404,6 +408,8 @@ impl ScenarioId {
             ScenarioId::FilterGarden => "filter_garden",
             ScenarioId::SunlitRefuge => "sunlit_refuge",
             ScenarioId::BreathingLagoon => "breathing_lagoon",
+            ScenarioId::SolarCorona => "solar_corona",
+            ScenarioId::LivingCorona => "living_corona",
         }
     }
 
@@ -434,6 +440,8 @@ impl ScenarioId {
             ScenarioId::FilterGarden => "scenarios/filter_garden.json",
             ScenarioId::SunlitRefuge => "scenarios/sunlit_refuge.json",
             ScenarioId::BreathingLagoon => "scenarios/breathing_lagoon.json",
+            ScenarioId::SolarCorona => "scenarios/solar_corona.json",
+            ScenarioId::LivingCorona => "scenarios/living_corona.json",
         }
     }
 
@@ -467,6 +475,8 @@ impl ScenarioId {
             ScenarioId::FilterGarden => "scenario.filter_garden.desc",
             ScenarioId::SunlitRefuge => "scenario.sunlit_refuge.desc",
             ScenarioId::BreathingLagoon => "scenario.breathing_lagoon.desc",
+            ScenarioId::SolarCorona => "scenario.solar_corona.desc",
+            ScenarioId::LivingCorona => "scenario.living_corona.desc",
         }
     }
 

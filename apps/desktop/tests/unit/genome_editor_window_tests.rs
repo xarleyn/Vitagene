@@ -1325,11 +1325,11 @@ fn editor_close_reattaches_when_main_open_and_prompts_when_last_window() {
             .update(cx, |editor, _window, cx| editor.handle_should_close(cx))
             .unwrap();
         assert!(!should_close);
-        let prompt = editor
-            .read_with(cx, |editor, _| editor.pending_close_prompt())
-            .unwrap();
-        assert_eq!(prompt, Some(ClosePromptKind::UnsavedDraft));
         let runtime = editor.read_with(cx, |editor, _| editor.runtime()).unwrap();
+        assert_eq!(
+            runtime.read(cx).pending_close_prompt,
+            Some(ClosePromptKind::UnsavedDraft)
+        );
         // In-flight apply blocks the last window with a busy prompt.
         runtime.update(cx, |rt, _| {
             rt.genome_lab_apply_pending = Some(PendingLabApply {
@@ -1341,10 +1341,10 @@ fn editor_close_reattaches_when_main_open_and_prompts_when_last_window() {
             .update(cx, |editor, _window, cx| editor.handle_should_close(cx))
             .unwrap();
         assert!(!should_close_busy);
-        let prompt = editor
-            .read_with(cx, |editor, _| editor.pending_close_prompt())
-            .unwrap();
-        assert_eq!(prompt, Some(ClosePromptKind::ApplyInFlight));
+        assert_eq!(
+            runtime.read(cx).pending_close_prompt,
+            Some(ClosePromptKind::ApplyInFlight)
+        );
         runtime.update(cx, |rt, _| {
             rt.genome_lab_apply_pending = None;
             rt.genome_lab

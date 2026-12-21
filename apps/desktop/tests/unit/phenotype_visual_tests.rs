@@ -460,6 +460,31 @@ fn viewport_draws_five_shapes_with_wall_stroke_in_natural_mode() {
 }
 
 #[test]
+fn reference_visuals_cover_all_archetypes_with_unique_digests() {
+    let entries = crate::reference_visuals::reference_visuals();
+    assert_eq!(
+        entries.len(),
+        vitagene_scheduler::host::REFERENCE_GENOMES.len()
+    );
+    let digests: std::collections::BTreeSet<[u8; 32]> =
+        entries.iter().map(|entry| entry.digest).collect();
+    assert_eq!(digests.len(), entries.len());
+    let shapes: std::collections::BTreeSet<CellWallShape> =
+        entries.iter().map(|entry| entry.visual.shape()).collect();
+    assert_eq!(shapes.len(), 5, "all five membrane shapes are represented");
+    for entry in entries {
+        let found =
+            crate::reference_visuals::reference_visual_for_digest(&entry.digest).expect("lookup");
+        assert_eq!(found.name, entry.name);
+        assert!(found.visual.phenotype_digest.is_some());
+    }
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name).collect();
+    assert!(names.contains(&"g0_phototroph"));
+    assert!(names.contains(&"g10_stalker"));
+    assert!(names.contains(&"g13_reef"));
+}
+
+#[test]
 fn phenotype_table_index_maps_cells_and_is_deterministic() {
     let world = demo_world();
     let frame = world.build_frame(1, 0, 0, SimState::Paused, 1, 1);

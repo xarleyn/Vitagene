@@ -300,6 +300,15 @@ impl DesktopRuntime {
             .child(Self::metric_row(tr(lang, "phenotype.waviness"), waviness))
             .child(Self::metric_row(tr(lang, "phenotype.cassette"), cassette))
             .child(Self::metric_row(tr(lang, "phenotype.digest"), digest));
+        if let Some(digest) = model.digest
+            && let Some(entry) = crate::reference_visuals::reference_visual_for_digest(&digest)
+        {
+            let name_key = format!("lab.library.{}", entry.name);
+            block = block.child(Self::metric_row(
+                tr(lang, "phenotype.library"),
+                format!("{} {}", entry.visual.shape().glyph(), tr(lang, &name_key)),
+            ));
+        }
 
         if !model.cassette_present {
             block = block.child(
@@ -869,6 +878,71 @@ impl DesktopRuntime {
             .aria_label(localize::phenotype_summary_label(lang, &visual))
     }
 
+    /// Swatch legend of reference-genome archetypes currently visible in the
+    /// phenotype table. Entries are derived from `phenotype_digest` matches
+    /// against the shipped `PHN1` reference cassettes and use the existing
+    /// Genome Lab library names; mutated/unmatched cells are aggregated as
+    /// "other". Presentation only (never affects simulation state).
+    pub(crate) fn phenotype_archetype_legend(&self, lang: Language) -> Option<Div> {
+        let table = self.phenotype_ui.table.as_ref()?;
+        let counts = table.digest_counts();
+        if counts.is_empty() {
+            return None;
+        }
+        let mut known: Vec<(&'static crate::reference_visuals::ReferenceVisual, usize)> =
+            Vec::new();
+        let mut other = 0usize;
+        for (digest, count) in counts {
+            if let Some(entry) = crate::reference_visuals::reference_visual_for_digest(&digest) {
+                known.push((entry, count));
+            } else {
+                other = other.saturating_add(count);
+            }
+        }
+        if known.is_empty() {
+            return None;
+        }
+        known.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(b.0.name)));
+        let mut block = div().flex().flex_col().items_end().gap_1().pt_1().child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(MUTED))
+                .child(tr(lang, "viewport.archetype_legend")),
+        );
+        for (entry, count) in known.into_iter().take(16) {
+            let name_key = format!("lab.library.{}", entry.name);
+            let label = format!(
+                "{} {} ×{}",
+                entry.visual.shape().glyph(),
+                tr(lang, &name_key),
+                count
+            );
+            block = block.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(entry.visual.color().to_rgb_hex())),
+                    )
+                    .child(div().text_xs().text_color(rgb(TEXT)).child(label)),
+            );
+        }
+        if other > 0 {
+            block = block.child(div().text_xs().text_color(rgb(MUTED)).child(tr_fmt(
+                lang,
+                "viewport.archetype_other",
+                &[&other.to_string()],
+            )));
+        }
+        Some(block)
+    }
+
     /// Compact legend line used in the viewport HUD for natural phenotype
     /// mode (palette version + shape/wall summary).
     pub(crate) fn phenotype_legend_line(&self, lang: Language) -> String {
@@ -885,12 +959,8 @@ impl DesktopRuntime {
             .map_or(PHENOTYPE_PALETTE_VERSION, |table| table.palette_version);
         tr_fmt(
             lang,
-            "viewport.phenotype_legend",
-            &[
-                &palette_version.to_string(),
-                &mapped.to_string(),
-                &tr(lang, "phenotype.legend_short"),
-            ],
+            "viewport.phenotype_legend_compact",
+            &[&palette_version.to_string(), &mapped.to_string()],
         )
     }
 }

@@ -1,4 +1,5 @@
 ; Move away from the closest body only in a crowd or after injury.
+NONCODING PHN1 WARM 0.625 COOL 0.8125 DARK 0.625 SAT 1 WALL 0.0625 WAVINESS 0 SHAPE Rod PARAM 49152
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, 0.5

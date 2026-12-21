@@ -1,4 +1,5 @@
 ; Solar growth by day. At night hunt in short bursts until satiated.
+NONCODING PHN1 WARM 0.375 COOL 0.5625 DARK 0.75 SAT 1 WALL 0.375 WAVINESS 0 SHAPE Polygon PARAM 0
 GENE Init PRIORITY 40
     LOAD R0, #1
     LOAD R1, #0

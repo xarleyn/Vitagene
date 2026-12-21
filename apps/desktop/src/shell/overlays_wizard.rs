@@ -180,6 +180,8 @@ impl DesktopRuntime {
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
                             ScenarioId::SunlitRefuge => tr(lang, "scenario.sunlit_refuge.title"),
+                            ScenarioId::SolarCorona => tr(lang, "scenario.solar_corona.title"),
+                            ScenarioId::LivingCorona => tr(lang, "scenario.living_corona.title"),
                             ScenarioId::BreathingLagoon => {
                                 tr(lang, "scenario.breathing_lagoon.title")
                             }
@@ -212,6 +214,8 @@ impl DesktopRuntime {
                             ScenarioId::FilterGarden => "wizard-scenario-filter-garden",
                             ScenarioId::SunlitRefuge => "wizard-scenario-sunlit-refuge",
                             ScenarioId::BreathingLagoon => "wizard-scenario-breathing-lagoon",
+                            ScenarioId::SolarCorona => "wizard-scenario-solar-corona",
+                            ScenarioId::LivingCorona => "wizard-scenario-living-corona",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
                             this.select_wizard_scenario(scenario, cx);

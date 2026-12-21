@@ -32,8 +32,19 @@ impl DesktopRuntime {
             None => (UiSession::default(), false),
         };
         let mut view = Self::from_bridge_with_session(window, cx, bridge, ui, session_path);
-        if !loaded {
+        Self::start_background_autosave(cx);
+        if !loaded
+            && matches!(
+                startup.preset,
+                Some(
+                    crate::game_modes::ScenarioId::GuardedLagoon
+                        | crate::game_modes::ScenarioId::FilterBay
+                )
+            )
+        {
             view.set_color_mode(CellColorMode::ObservedBehavior, cx);
+        } else if !loaded {
+            view.set_color_mode(CellColorMode::PhenotypeNatural, cx);
         }
         if !loaded
             && matches!(
@@ -152,6 +163,7 @@ impl DesktopRuntime {
             palette_scroll: gpui::ScrollHandle::new(),
             panel_drag: None,
             checkpoints,
+            world_saving: Default::default(),
             timeline: TimelineState::new(),
             world_browser: WorldBrowserState::new(),
             leaderboard,

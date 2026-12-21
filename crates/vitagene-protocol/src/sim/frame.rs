@@ -188,6 +188,12 @@ impl FrameCellV1 {
     pub const TOXIN_UPTAKE: u16 = 1 << 10;
     /// The cell completed the X to N reaction, regardless of the source of X.
     pub const DETOXIFICATION: u16 = 1 << 11;
+    /// Paid chemical emission in response to a recent contact.
+    pub const ALARM: u16 = 1 << 12;
+    /// The cell still senses the vacant site of a lost bond.
+    pub const OPEN_GAP: u16 = 1 << 13;
+    /// This daughter was placed over a lost bond site.
+    pub const REGROWN: u16 = 1 << 14;
     /// Current properties, independent of the recent activity window.
     pub const LINKED: u16 = 1 << 6;
     pub const DAMAGED: u16 = 1 << 7;

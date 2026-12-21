@@ -5,6 +5,7 @@
 //! GPUI's low-level primitives:
 //!
 //! - world grid: one stroke [`PathBuilder`] path;
+//! - bonded groups: translucent envelopes below the bonds at near LOD;
 //! - natural phenotype: analytic discs, cached membrane sprites and a
 //!   vector fallback at extreme zoom or while fading in;
 //! - bonds: at most eight stroke paths, grouped by signal and LOD width;
@@ -203,6 +204,8 @@ pub struct SharedViewport {
     pub hover: Option<u64>,
     /// Explicit cell colour mode (UI-local; never persisted in the world).
     pub color_mode: CellColorMode,
+    /// Local display preference, independent of simulation and picking.
+    pub show_membranes: bool,
     pub ecology: Rc<crate::ecology::EcologyOverlay>,
     /// Selected cell's genome-hash palette slot once `GetCell` supplied a digest
     /// that matches the current frame.
@@ -247,7 +250,8 @@ impl SharedViewport {
             atlas: None,
             selection: None,
             hover: None,
-            color_mode: CellColorMode::GenomeHash,
+            color_mode: CellColorMode::PhenotypeNatural,
+            show_membranes: true,
             ecology: Rc::default(),
             straits: None,
             selected_genome_slot: None,
@@ -677,6 +681,7 @@ impl Element for WorldViewport {
                 atlas.as_ref(),
                 &palette,
                 color_mode,
+                shared.show_membranes,
                 selection,
                 hover,
                 field_images,
@@ -716,6 +721,7 @@ fn paint_scene(
     atlas: Option<&Arc<RenderImage>>,
     palette: &[Rgba; PALETTE_SLOTS as usize],
     color_mode: CellColorMode,
+    show_membranes: bool,
     selection: Option<u64>,
     hover: Option<u64>,
     field_images: &HashMap<(u16, u16), CachedFieldImage>,
@@ -741,6 +747,9 @@ fn paint_scene(
     let grid_ms = grid_started.elapsed().as_secs_f32() * 1000.0;
 
     let bonds_started = Instant::now();
+    if show_membranes {
+        paint_membranes(window, bounds, frame, selection);
+    }
     paint_bonds(window, bounds, frame, palette);
     let bonds_ms = bonds_started.elapsed().as_secs_f32() * 1000.0;
 
@@ -761,7 +770,13 @@ fn paint_scene(
         // while active; the static flags remain the fallback when the event
         // stream has no matching effect (e.g. stream unavailable).
         let busy = fx_output.is_some_and(|output| fx_has_cell_effect(output, id));
-        if !busy && flags & FrameCellV1::STRIKE != 0 {
+        if flags & FrameCellV1::ALARM != 0 {
+            paint_ring(window, bounds, cell, 4.0, 2.2, palette[3].alpha(0.98));
+        } else if flags & FrameCellV1::REGROWN != 0 {
+            paint_ring(window, bounds, cell, 3.0, 2.2, palette[2].alpha(0.98));
+        } else if flags & FrameCellV1::OPEN_GAP != 0 {
+            paint_ring(window, bounds, cell, 1.0, 1.6, palette[6].alpha(0.85));
+        } else if !busy && flags & FrameCellV1::STRIKE != 0 {
             paint_ring(window, bounds, cell, 3.5, 1.8, palette[3].alpha(0.96));
         } else if flags & FrameCellV1::NEWBORN != 0 {
             paint_ring(window, bounds, cell, 2.5, 1.2, palette[2].alpha(0.85));
@@ -897,6 +912,53 @@ fn paint_field_layers(
     }
 }
 
+/// Fill all rings of a component together so interior holes remain transparent.
+fn paint_membranes(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    frame: &ViewFrame,
+    selection: Option<u64>,
+) {
+    let x = px_f32(bounds.origin.x);
+    let y = px_f32(bounds.origin.y);
+    let mut halo_budget = 256;
+    for skin in vitagene_render::membrane::membranes(frame, selection) {
+        let fade = ((skin.radius_px - LodConfig::default().near_radius_px) / 5.0).clamp(0.0, 1.0);
+        let vertices = skin.loops.iter().map(Vec::len).sum::<usize>();
+        let detailed = skin.radius_px >= 14.0 && vertices <= halo_budget;
+        let mut layer = |mut builder: PathBuilder, color: Rgba| {
+            for ring in &skin.loops {
+                if detailed && skin.radius_px >= 30.0 {
+                    // Join quadratic arcs at edge midpoints for a continuous tangent.
+                    let midpoint = |a: Vec2, b: Vec2| {
+                        point(px(x + (a.x + b.x) * 0.5), px(y + (a.y + b.y) * 0.5))
+                    };
+                    builder.move_to(midpoint(ring[ring.len() - 1], ring[0]));
+                    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                        builder.curve_to(midpoint(a, b), point(px(x + a.x), px(y + a.y)));
+                    }
+                    builder.close();
+                } else {
+                    trace_boundary(&mut builder, ring, x, y);
+                }
+            }
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        };
+        layer(PathBuilder::fill(), rgb(0x20badc).alpha(0.19 * fade));
+        if detailed {
+            halo_budget -= vertices;
+            let halo = (skin.radius_px * 0.22).min(8.0);
+            layer(PathBuilder::stroke(px(halo)), rgb(0x34e4d7).alpha(0.19));
+        }
+        layer(
+            PathBuilder::stroke(px(1.7)),
+            rgb(0x96fff1).alpha(0.83 * fade),
+        );
+    }
+}
+
 /// Bonds grouped into at most eight stroke paths (4 signal colours x 2 widths).
 fn paint_bonds(
     window: &mut Window,
@@ -1028,15 +1090,21 @@ fn paint_cells(
                 palette[(palette_index as usize) % palette.len()]
             };
             if tier == LodTier::Far {
-                // Flat point quad: no glow, no membranes.
-                let half = cell.screen_radius.max(0.7);
-                window.paint_quad(fill(
-                    Bounds {
-                        origin: point(px(center_x - half), px(center_y - half)),
-                        size: size(px(half * 2.0), px(half * 2.0)),
-                    },
-                    color.alpha(0.88 * cell.alpha),
-                ));
+                // Flat point quad for palette modes. Natural phenotype mode
+                // keeps circular dots so zoomed-out cells never read as a
+                // wall of squares.
+                if color_mode == CellColorMode::PhenotypeNatural {
+                    paint_phenotype_dot(window, center_x, center_y, cell, color, 12);
+                } else {
+                    let half = cell.screen_radius.max(0.7);
+                    window.paint_quad(fill(
+                        Bounds {
+                            origin: point(px(center_x - half), px(center_y - half)),
+                            size: size(px(half * 2.0), px(half * 2.0)),
+                        },
+                        color.alpha(0.88 * cell.alpha),
+                    ));
+                }
                 continue;
             }
 
@@ -1067,16 +1135,22 @@ fn paint_cells(
                     .is_ok();
             }
 
-            if color_mode == CellColorMode::PhenotypeNatural
-                && let Some(phenotype) = cell.phenotype.as_ref()
-            {
-                match phenotype.detail {
-                    PhenotypeShapeDetail::Flat => {
-                        paint_fallback_body(window, center_x, center_y, cell, color);
+            if color_mode == CellColorMode::PhenotypeNatural {
+                if let Some(phenotype) = cell.phenotype.as_ref() {
+                    match phenotype.detail {
+                        PhenotypeShapeDetail::Flat => {
+                            paint_phenotype_dot(window, center_x, center_y, cell, color, 12);
+                        }
+                        PhenotypeShapeDetail::Simplified | PhenotypeShapeDetail::Full => {
+                            paint_phenotype_body(
+                                window, center_x, center_y, cell, phenotype, color,
+                            );
+                        }
                     }
-                    PhenotypeShapeDetail::Simplified | PhenotypeShapeDetail::Full => {
-                        paint_phenotype_body(window, center_x, center_y, cell, phenotype, color);
-                    }
+                } else {
+                    // Table not loaded yet or a newborn not in the cached
+                    // table: neutral circular dot, never a square quad.
+                    paint_phenotype_dot(window, center_x, center_y, cell, color, 12);
                 }
                 continue;
             }
@@ -1140,6 +1214,36 @@ pub(crate) fn lighten_rgb8(color: Rgb8, amount: f32) -> u32 {
             .clamp(0.0, 255.0) as u32
     };
     (mix(color.r) << 16) | (mix(color.g) << 8) | mix(color.b)
+}
+
+/// Circular fallback/dot used by natural phenotype mode before its table is
+/// available and for far-LOD cells (keeps round silhouettes instead of quads).
+fn paint_phenotype_dot(
+    window: &mut Window,
+    center_x: f32,
+    center_y: f32,
+    cell: &CellInstance,
+    color: Rgba,
+    segments: usize,
+) {
+    let radius = cell.screen_radius.max(0.8);
+    let mut builder = PathBuilder::fill();
+    for index in 0..segments {
+        let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+        let vertex = point(
+            px(center_x + angle.cos() * radius),
+            px(center_y + angle.sin() * radius),
+        );
+        if index == 0 {
+            builder.move_to(vertex);
+        } else {
+            builder.line_to(vertex);
+        }
+    }
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color.alpha(0.88 * cell.alpha));
+    }
 }
 
 /// Flat quad used while the glow atlas is still loading (or for zero-glow cells).

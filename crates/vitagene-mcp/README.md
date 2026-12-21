@@ -1,4 +1,12 @@
-# vitagene-mcp — read-only MCP-адаптер (local headless, stdio)
+# vitagene-mcp — доступ к открытому миру и отдельной лаборатории
+
+**[Биолог в OpenCode и постоянная вахта](../../docs/19-biologist.md)**.
+Проектный клиент с `--control --prefer-desktop` следует за открытым миром
+Vitagene и возвращается к своей лаборатории при закрытии окна. Первым вызови
+`get_world_summary` и проверь `data.world_meta.source`. В режиме `desktop`
+доступны чтение, подписки, управление временем и сохранение. После смены
+источника запроси новую сводку и создай подписки заново. См.
+[ADR-0032](../../docs/adr/0032-desktop-mcp-and-biologist.md).
 
 Тонкий локальный MCP-сервер (JSON-RPC 2.0, newline-delimited, транспорт
 `stdio`) поверх **Simulation Gateway v1** (`vitagene-protocol::sim`) и
@@ -308,7 +316,8 @@ cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --t
 дополнительный tool (всего 35), а `tool_availability` помечает их `mode:
 "control"`. Набор инструментов чтения и их схемы одинаковы в обоих режимах.
 
-В `reset_world` можно задать `ruleset_version` равной 1, 2 или 3.
+В `reset_world` можно задать `ruleset_version` от 1 до 8.
+Версия 7 включает [общую защиту и сенсоры разрыва](../../docs/adr/0042-living-membrane.md).
 При отсутствии параметра действуют настройки сценария, для нового мира
 без указания версии — правила 2. Правила 3 включают
 [проверку геометрии деления и независимость пар](../../docs/adr/0029-division-geometry-and-attachment-pairs.md).

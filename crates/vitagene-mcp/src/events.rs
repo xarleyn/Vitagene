@@ -1672,8 +1672,7 @@ pub fn events_capabilities_json() -> Value {
 impl Adapter {
     fn sync_events_under_lock(&self) -> Result<ObservedSnapshot, AdapterError> {
         let gateway: std::sync::Arc<WorldGateway> = self.gw();
-        let observed = gateway.observe_snapshot()?;
-        let summary = gateway.get_world_summary(&observed)?;
+        let (observed, summary) = gateway.latest_summary()?;
         let events = gateway.drain_events();
         let lost_total = gateway.lost_event_count();
         self.events

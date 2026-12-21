@@ -49,6 +49,10 @@ impl StartupOptions {
                 options.preset = Some(ScenarioId::FilterGarden);
             } else if arg == "--sunlit-refuge" {
                 options.preset = Some(ScenarioId::SunlitRefuge);
+            } else if arg == "--solar-corona" {
+                options.preset = Some(ScenarioId::SolarCorona);
+            } else if arg == "--living-corona" {
+                options.preset = Some(ScenarioId::LivingCorona);
             }
             options.start_paused |= arg == "--start-paused";
         }

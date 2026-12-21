@@ -49,6 +49,8 @@ pub const GAS_CYCLE_RULESET: u32 = 4;
 pub const PHOTOOXIDATION_RULESET: u32 = 5;
 /// ADR-0038. Local seasons and deterministic division arbitration.
 pub const SEASONAL_ECOLOGY_RULESET: u32 = 6;
+/// Bonded reinforcement, contact receptors and directed regrowth (ADR-0042).
+pub const LIVING_MEMBRANE_RULESET: u32 = 7;
 /// ADR-0046. Permeable reefs, currents and seasonal nutrient transport.
 pub const STRAITS_RULESET: u32 = 8;
 pub const MAX_GAS_PATCHES: u32 = 64;
@@ -1136,6 +1138,7 @@ impl WorldConfigV2 {
                 GAS_CYCLE_RULESET
                     | PHOTOOXIDATION_RULESET
                     | SEASONAL_ECOLOGY_RULESET
+                    | LIVING_MEMBRANE_RULESET
                     | STRAITS_RULESET
             )
         {
