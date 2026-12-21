@@ -8,15 +8,15 @@ publish.workspace = true
 description = "Deterministic headless simulation CLI for Vitagene (scheduler, replay, persistence, packaging)"
 
 [dependencies]
-vitagene-core = { path = "../../crates/vitagene-core" }
-vitagene-scheduler = { path = "../../crates/vitagene-scheduler" }
-vitagene-world = { path = "../../crates/vitagene-world" }
-vitagene-cell = { path = "../../crates/vitagene-cell" }
-vitagene-genome = { path = "../../crates/vitagene-genome" }
-vitagene-protocol = { path = "../../crates/vitagene-protocol" }
-vitagene-analytics = { path = "../../crates/vitagene-analytics" }
-vitagene-replay = { path = "../../crates/vitagene-replay" }
-vitagene-persistence = { path = "../../crates/vitagene-persistence" }
+vitagene-core.workspace = true
+vitagene-scheduler.workspace = true
+vitagene-world.workspace = true
+vitagene-cell.workspace = true
+vitagene-genome.workspace = true
+vitagene-protocol.workspace = true
+vitagene-analytics.workspace = true
+vitagene-replay.workspace = true
+vitagene-persistence.workspace = true
 blake3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

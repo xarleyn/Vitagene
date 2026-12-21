@@ -9,10 +9,10 @@ description = "GPUI Leaderboard / Hall of Fame panel and headless controller ove
 
 [dependencies]
 gpui.workspace = true
-vitagene-protocol = { path = "../vitagene-protocol" }
-vitagene-analytics = { path = "../vitagene-analytics" }
-vitagene-render = { path = "../vitagene-render" }
-vitagene-ui-phenotype = { path = "../vitagene-ui-phenotype" }
+vitagene-protocol.workspace = true
+vitagene-analytics.workspace = true
+vitagene-render.workspace = true
+vitagene-ui-phenotype.workspace = true
 vitagene-ui-kit.workspace = true
 
 [dev-dependencies]

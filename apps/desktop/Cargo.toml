@@ -15,18 +15,18 @@ gpui.workspace = true
 gpui_platform.workspace = true
 image = { version = "=0.25.9", default-features = false }
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] }
-vitagene-genome = { path = "../../crates/vitagene-genome" }
-vitagene-genome-editor = { path = "../../crates/vitagene-genome-editor" }
-vitagene-genome-lab = { path = "../../crates/vitagene-genome-lab" }
-vitagene-genevm = { path = "../../crates/vitagene-genevm" }
-vitagene-ui-editor = { path = "../../crates/vitagene-ui-editor" }
+vitagene-genome.workspace = true
+vitagene-genome-editor.workspace = true
+vitagene-genome-lab.workspace = true
+vitagene-genevm.workspace = true
+vitagene-ui-editor.workspace = true
 vitagene-ui-kit.workspace = true
 vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true
 vitagene-scheduler.workspace = true
-vitagene-mcp = { path = "../../crates/vitagene-mcp" }
-vitagene-ui-leaderboard = { path = "../../crates/vitagene-ui-leaderboard" }
+vitagene-mcp.workspace = true
+vitagene-ui-leaderboard.workspace = true
 
 [dev-dependencies]
 criterion = "=0.8.2"

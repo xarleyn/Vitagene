@@ -11,7 +11,7 @@ description = "GPUI viewport and editor widgets over the headless vitagene-genom
 gpui.workspace = true
 gpui_platform.workspace = true
 vitagene-genome.workspace = true
-vitagene-genome-editor = { path = "../vitagene-genome-editor" }
+vitagene-genome-editor.workspace = true
 vitagene-ui-kit.workspace = true
 
 [dev-dependencies]

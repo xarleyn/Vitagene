@@ -45,3 +45,10 @@ vitagene-analytics = { path = "crates/vitagene-analytics" }
 vitagene-protocol = { path = "crates/vitagene-protocol" }
 vitagene-render = { path = "crates/vitagene-render" }
 vitagene-ui-kit = { path = "crates/vitagene-ui-kit" }
+vitagene-genome-lab = { path = "crates/vitagene-genome-lab" }
+vitagene-genome-editor = { path = "crates/vitagene-genome-editor" }
+vitagene-mcp = { path = "crates/vitagene-mcp" }
+vitagene-ui-leaderboard = { path = "crates/vitagene-ui-leaderboard" }
+vitagene-ui-phenotype = { path = "crates/vitagene-ui-phenotype" }
+vitagene-ui-editor = { path = "crates/vitagene-ui-editor" }
+vitagene-bench = { path = "crates/vitagene-bench" }

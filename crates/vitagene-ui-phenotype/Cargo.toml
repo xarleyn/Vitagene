@@ -9,7 +9,7 @@ description = "GPUI phenotype preview widget over the headless vitagene-render r
 
 [dependencies]
 gpui.workspace = true
-vitagene-render = { path = "../vitagene-render" }
+vitagene-render.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
