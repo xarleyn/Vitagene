@@ -10,7 +10,9 @@ mod scenario_json;
 mod scenario_shared;
 
 use assets::{AssetOrigin, AssetResolver};
-use scenario_shared::{apply_scenario, load_founders, parse_scenario_str, validate_scenario};
+use scenario_shared::{
+    FounderRoster, apply_scenario, load_founders, parse_scenario_str, validate_scenario,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use vitagene_core::CellId;
@@ -20,6 +22,7 @@ use vitagene_scheduler::{Ruleset, SimConfig, Simulation};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Trial {
     Shipped,
+    OriginalRoster,
     Muted,
     AlwaysListening,
 }
@@ -54,7 +57,13 @@ fn launch_trial(trial: Trial) -> (Simulation, Vec<CellId>, Vec<CellId>) {
         .load_scenario("scenarios/living_straits.json")
         .unwrap();
     assert!(matches!(input.origin, AssetOrigin::Embedded(_)));
-    let file = parse_scenario_str(&input.source).unwrap();
+    let mut file = parse_scenario_str(&input.source).unwrap();
+    if matches!(trial, Trial::OriginalRoster | Trial::AlwaysListening) {
+        let Some(FounderRoster::VariedV1(paths)) = file.founder_roster.take() else {
+            panic!("expected the varied roster");
+        };
+        file.founder_roster = Some(FounderRoster::Paths(paths));
+    }
     validate_scenario(&file).unwrap();
     let mut cfg = SimConfig::default();
     apply_scenario(&mut cfg, &file);
@@ -89,6 +98,155 @@ fn launch_trial(trial: Trial) -> (Simulation, Vec<CellId>, Vec<CellId>) {
     let listeners = ids("wake_follower");
     assert!(!guides.is_empty() && !listeners.is_empty());
     (sim, guides, listeners)
+}
+
+#[test]
+fn each_shoal_starts_with_inherited_colors_and_silhouettes() {
+    use vitagene_genome::PHN1_CASSETTE_LEN;
+    use vitagene_scheduler::visual_phenotype;
+
+    let empty = tempfile::tempdir().unwrap();
+    let resolver = AssetResolver::new(None, None, None, empty.path().to_owned());
+    for asset in assets::EMBEDDED_SCENARIOS {
+        let name = asset.relative_path;
+        let input = resolver.load_scenario(name).unwrap();
+        let file = parse_scenario_str(&input.source).unwrap();
+        let Some(FounderRoster::VariedV1(paths)) = &file.founder_roster else {
+            assert_ne!(name, "scenarios/living_straits.json");
+            continue;
+        };
+        let mut cfg = SimConfig::default();
+        apply_scenario(&mut cfg, &file);
+        let founders = load_founders(&resolver, None, Some(&file), None, &cfg).unwrap();
+        let originals: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                assemble(&resolver.resolve_scenario_genome(path, None).unwrap().source).unwrap()
+            })
+            .collect();
+        let genomes: Vec<_> = founders
+            .roster
+            .iter()
+            .map(|(_, src)| assemble(src).unwrap())
+            .collect();
+        assert_eq!(genomes.len(), 128);
+        for (i, genome) in genomes.iter().enumerate() {
+            let parent = &originals[i % paths.len()];
+            assert_eq!(
+                parent.phenotype().wall_thickness,
+                genome.phenotype().wall_thickness
+            );
+            let mut restored = genome.clone();
+            restored.noncoding[..PHN1_CASSETTE_LEN]
+                .copy_from_slice(&parent.noncoding[..PHN1_CASSETTE_LEN]);
+            assert_eq!(&restored, parent, "program or kin markers changed at {i}");
+        }
+        for (i, original) in originals.iter().enumerate() {
+            let variants = genomes.iter().skip(i).step_by(paths.len());
+            assert!(variants.clone().any(|g| g == original));
+            let looks: BTreeSet<_> = variants.map(|g| g.phenotype_digest()).collect();
+            assert_eq!(looks.len(), 8);
+        }
+        let describe = |genomes: &[vitagene_genome::Genome]| {
+            let mut colors = BTreeSet::new();
+            let mut shapes = BTreeSet::new();
+            let mut white = 0;
+            for genome in genomes {
+                let look = visual_phenotype(&genome.phenotype());
+                colors.insert(look.rgb8);
+                shapes.insert(look.shape_class);
+                white += usize::from(look.rgb8 == [255; 3]);
+            }
+            (colors.len(), shapes.len(), white)
+        };
+        println!(
+            "{name} (colors, shapes, white): {:?} per original cycle, {:?} for all founders",
+            describe(&originals),
+            describe(&genomes)
+        );
+        for shoal in genomes.as_chunks::<32>().0 {
+            let (colors, shapes, white) = describe(shoal);
+            assert!(colors >= 16, "{colors} colors");
+            assert_eq!(shapes, 5);
+            assert!(white <= 3, "{white} white cells");
+        }
+        let mut sim =
+            Simulation::new_with_founders_at(cfg, &genomes, founders.positions.as_deref()).unwrap();
+        assert_eq!(sim.genomes().len(), 9 * 8);
+        let sums = sim.gas_inventory().unwrap().closed_sums();
+        let mut inherited = 0;
+        for _ in 0..sim.config().light_cycle.unwrap().period_ticks {
+            sim.step().unwrap();
+            for birth in &sim.tick_capture().divisions {
+                let parent = sim.genomes().get(birth.parent_genome_id).unwrap();
+                let child = sim.genomes().get(birth.child_genome_id).unwrap();
+                assert_eq!(child.phenotype(), parent.phenotype());
+                inherited += 1;
+            }
+        }
+        let looks: BTreeSet<_> = sim
+            .cells()
+            .iter()
+            .map(|c| sim.genomes().get(c.genome).unwrap().phenotype_digest())
+            .collect();
+        println!(
+            "{name} day one: {} living, {} looks, {inherited} births",
+            sim.cells().len(),
+            looks.len()
+        );
+        assert!(inherited > 0 && looks.len() >= 16);
+        assert!(sim.audit().balanced);
+        assert_eq!(sums, sim.gas_inventory().unwrap().closed_sums());
+    }
+}
+
+#[test]
+#[ignore = "one seasonal cycle, use --release"]
+fn inherited_looks_after_a_year_in_the_straits() {
+    let (mut sim, _, _) = launch(false);
+    let founders: BTreeSet<_> = sim.cells().iter().map(|c| c.genome).collect();
+    let year = sim.config().light_cycle.unwrap().period_ticks * 16;
+    for _ in 0..year {
+        let faults = sim.counters().vm_faults;
+        sim.step().unwrap();
+        if sim.counters().vm_faults != faults {
+            for cell in sim.cells().iter() {
+                if let Some(reason) = sim.vm_state(cell.id).unwrap().last_fault {
+                    println!(
+                        "tick={} fault={reason:?} genome={:?}",
+                        sim.tick(),
+                        cell.genome
+                    );
+                    assert!(!founders.contains(&cell.genome));
+                }
+            }
+        }
+    }
+    let mut looks = BTreeMap::new();
+    for cell in sim.cells().iter() {
+        let genome = sim.genomes().get(cell.genome).unwrap();
+        *looks.entry(genome.phenotype_digest()).or_insert(0) += 1;
+    }
+    println!(
+        "year one: {} living, phenotype counts {:?}",
+        sim.cells().len(),
+        looks.values()
+    );
+    assert!(sim.audit().balanced);
+    assert!(looks.len() > 1);
+}
+
+#[test]
+fn plain_paths_still_reproduce_the_original_straits() {
+    let (mut original, _, _) = launch_trial(Trial::OriginalRoster);
+    assert_eq!(original.genomes().len(), 9);
+    original
+        .run_ticks(original.config().light_cycle.unwrap().period_ticks)
+        .unwrap();
+    assert_eq!(
+        original.state_hash_hex(),
+        "9a03e9e0e05c381dc6d2319c179c58b4e5c59f02df5baf80b651a11507dfebce"
+    );
 }
 
 #[derive(Default, Debug)]
@@ -167,7 +325,8 @@ fn founders_swim_after_real_meals_only_with_a_working_beacon() {
 #[test]
 #[ignore = "two three-year runs of the full scenario, use --release"]
 fn three_year_listener_comparison() {
-    for arm in [Trial::AlwaysListening, Trial::Shipped] {
+    // Both arms of this historical comparison use the pre-variation roster.
+    for arm in [Trial::AlwaysListening, Trial::OriginalRoster] {
         let (mut sim, guides, riders) = launch_trial(arm);
         let sums = sim.gas_inventory().unwrap().closed_sums();
         let mut guides: BTreeSet<_> = guides.into_iter().collect();
@@ -283,6 +442,6 @@ fn straits_resume_across_the_night_with_the_same_flow_memory_and_energy() {
     assert_eq!(original.state_hash(), copy.state_hash());
     assert_eq!(
         original.state_hash_hex(),
-        "9a03e9e0e05c381dc6d2319c179c58b4e5c59f02df5baf80b651a11507dfebce"
+        "f1e73974f6fffb04f92f62c78a451d7286990144d05e0c80c63b9a1cdaf77fc3"
     );
 }

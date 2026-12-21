@@ -522,7 +522,8 @@ fn living_straits_match_wizard_and_explicit_startup_and_keep_the_archipelago() {
     assert_eq!(old.build_simulation().unwrap().genomes().len(), 7);
     assert_eq!(sim.config().seed, 43);
     assert_eq!(sim.cells().len(), 128);
-    assert_eq!(sim.genomes().len(), 9);
+    // Nine programs, each carrying eight inherited PHN1 variants.
+    assert_eq!(sim.genomes().len(), 9 * 8);
     assert_eq!(sim.config().max_cells, 16_384);
     for launch in [explicit, wizard] {
         assert_eq!(launch.scenario_id, recommended);

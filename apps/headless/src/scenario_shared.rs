@@ -3,7 +3,7 @@
 //!
 //! This file is included by `apps/headless/src/main.rs` and by
 //! `apps/desktop/src/main.rs` through `#[path]`. It intentionally depends only
-//! on `std`, `vitagene_scheduler` and the shared `assets`/`scenario_json`
+//! on `std`, `vitagene_genome`, `vitagene_scheduler` and the shared `assets`/`scenario_json`
 //! modules so both binaries validate scenario JSON through one implementation.
 
 use std::collections::BTreeMap;
@@ -178,6 +178,8 @@ pub struct LightCycleFile {
 pub enum FounderRoster {
     Preset(String),
     Paths(Vec<String>),
+    /// Schema v2: cycle eight inherited PHN1 variants per roster slot.
+    VariedV1(Vec<String>),
 }
 
 fn set_field<T>(
@@ -274,17 +276,24 @@ fn parse_positions(value: JsonValue) -> Result<Vec<FounderPositionFile>, String>
 }
 
 fn parse_founder_roster(value: JsonValue) -> Result<FounderRoster, String> {
+    let paths = |values: Vec<JsonValue>| {
+        values
+            .into_iter()
+            .map(|value| value.into_string("founder_roster"))
+            .collect::<Result<Vec<_>, _>>()
+    };
     match value {
         JsonValue::String(preset) => Ok(FounderRoster::Preset(preset)),
-        JsonValue::Array(values) => {
-            let mut paths = Vec::with_capacity(values.len());
-            for value in values {
-                paths.push(value.into_string("founder_roster")?);
+        JsonValue::Array(values) => Ok(FounderRoster::Paths(paths(values)?)),
+        JsonValue::Object(mut fields) => {
+            if fields.len() != 1 || fields[0].0 != "varied_v1" {
+                return Err("founder_roster object requires exactly one varied_v1 list".into());
             }
-            Ok(FounderRoster::Paths(paths))
+            let values = fields.remove(0).1.into_array("varied_v1")?;
+            Ok(FounderRoster::VariedV1(paths(values)?))
         }
         other => Err(format!(
-            "invalid type for `founder_roster`: expected string or array, found {}",
+            "invalid type for `founder_roster`: expected string, array or varied_v1 object, found {}",
             other.kind()
         )),
     }
@@ -880,6 +889,11 @@ pub fn validate_scenario(scenario: &ScenarioFile) -> Result<(), String> {
     if selected > 1 {
         return Err("use only one of genome, founder_roster or founders".into());
     }
+    if let Some(FounderRoster::VariedV1(paths)) = &scenario.founder_roster
+        && (scenario.schema_version != Some(2) || paths.is_empty())
+    {
+        return Err("varied_v1 requires schema_version 2 and a non-empty founder roster".into());
+    }
     if scenario.founder_positions_q16.is_some() && scenario.founders.is_none() {
         return Err("founder_positions_q16 requires founders".into());
     }
@@ -966,6 +980,80 @@ pub struct FounderLoad {
     pub roster: Vec<(String, String)>,
     /// Explicit or generated positions in slot order. None keeps the legacy lattice.
     pub positions: Option<Vec<FounderPosition>>,
+}
+
+#[derive(Clone, Copy)]
+enum PigmentShift {
+    Original,
+    Warm(u16),
+    Cool(u16),
+}
+
+/// PHN1 v1 shape class, parameter, waviness, saturation and pigment shift.
+type FounderLook = (u8, u16, u16, u16, PigmentShift);
+const LIGHT_SHADE: u16 = 12_288;
+const DEEP_SHADE: u16 = 40_960;
+/// The first entry preserves the original genome including its source.
+const FOUNDER_LOOKS: [Option<FounderLook>; 8] = [
+    None,
+    Some((3, 60_000, 0, 0, PigmentShift::Original)), // Long, muted rod
+    Some((2, 1, 60_000, u16::MAX, PigmentShift::Cool(LIGHT_SHADE))), // Six lobes
+    Some((4, 0, 0, u16::MAX, PigmentShift::Warm(LIGHT_SHADE))), // Pentagon
+    Some((0, 0, 0, 24_576, PigmentShift::Original)), // Pearl
+    Some((1, 32_765, 60_000, u16::MAX, PigmentShift::Cool(DEEP_SHADE))), // Three waves
+    Some((3, 30_000, 0, u16::MAX, PigmentShift::Warm(DEEP_SHADE))), // Copper rod
+    Some((2, 0, 52_000, 12_288, PigmentShift::Original)), // Five lobes
+];
+
+/// One full cycle per input slot, independent of world size and simulation RNG.
+/// The stride is coprime to the cycle length so each slot visits every variant.
+fn varied_founders(
+    originals: &[(String, String)],
+    initial_cells: usize,
+) -> Result<Vec<(String, String)>, String> {
+    use vitagene_genome::{PHN1_CASSETTE_LEN, PhenotypeV1, assemble, disassemble};
+
+    const STRIDE: usize = 3;
+    let count = initial_cells.min(originals.len().saturating_mul(FOUNDER_LOOKS.len()));
+    let mut roster = Vec::with_capacity(count);
+    for (index, (path, source)) in originals.iter().cycle().take(count).enumerate() {
+        let slot = index % originals.len();
+        let pass = index / originals.len();
+        let variant = (slot + STRIDE * pass) % FOUNDER_LOOKS.len();
+        let mut genome = assemble(source).map_err(|error| format!("{path}: {error}"))?;
+        let mut phn = PhenotypeV1::decode_cassette(&genome.noncoding)
+            .ok_or_else(|| format!("{path}: varied_v1 requires a PHN1 cassette"))?;
+        let Some((shape, param, waves, saturation, shift)) = FOUNDER_LOOKS[variant] else {
+            roster.push((path.clone(), source.clone()));
+            continue;
+        };
+        phn.shape_class = shape;
+        phn.shape_param = param;
+        phn.wall_waviness = waves;
+        phn.pigment_sat = saturation;
+        let tint = match shift {
+            PigmentShift::Original => {
+                // Reserve headroom when both light pigments are near full strength.
+                let headroom = u16::MAX - phn.pigment_warm.min(phn.pigment_cool);
+                phn.pigment_sat = phn.pigment_sat.min(headroom);
+                None
+            }
+            PigmentShift::Warm(shade) => {
+                Some((&mut phn.pigment_warm, &mut phn.pigment_cool, shade))
+            }
+            PigmentShift::Cool(shade) => {
+                Some((&mut phn.pigment_cool, &mut phn.pigment_warm, shade))
+            }
+        };
+        if let Some((primary, secondary, shade)) = tint {
+            *primary += (u16::MAX - *primary) / 2;
+            *secondary /= 4;
+            phn.pigment_dark = phn.pigment_dark.max(shade);
+        }
+        genome.noncoding[..PHN1_CASSETTE_LEN].copy_from_slice(&phn.encode_cassette());
+        roster.push((path.clone(), disassemble(&genome)));
+    }
+    Ok(roster)
 }
 
 pub fn load_founders(
@@ -1099,17 +1187,22 @@ pub fn load_founders(
             (format!("genomes/reference/{name}.asm"), source.to_owned())
         })
         .collect(),
-        Some(FounderRoster::Paths(paths))
+        Some(FounderRoster::Paths(paths) | FounderRoster::VariedV1(paths))
             if !paths.is_empty() && paths.len() <= initial_cells as usize =>
         {
-            paths
+            let originals = paths
                 .iter()
                 .map(|path| read_resolved_genome(resolver, path, dir, true))
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            if matches!(roster, Some(FounderRoster::VariedV1(_))) {
+                varied_founders(&originals, initial_cells as usize)?
+            } else {
+                originals
+            }
         }
         _ => {
             return Err(
-                "founder_roster must be lagoon, open_lagoon or an array of 1..initial_cells genome paths".into(),
+                "founder_roster must be lagoon, open_lagoon or 1..initial_cells genome paths (plain or varied_v1)".into(),
             );
         }
     };

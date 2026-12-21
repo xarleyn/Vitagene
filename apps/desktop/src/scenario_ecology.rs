@@ -409,7 +409,8 @@ impl EcologyOptions {
                     paths.iter().map(|&s| s.into()).collect(),
                 ));
             }
-        } else if let Some(FounderRoster::Paths(list)) = &out.founder_roster
+        } else if let Some(FounderRoster::Paths(list) | FounderRoster::VariedV1(list)) =
+            &out.founder_roster
             && list.len() > count as usize
         {
             return Err(format!(
