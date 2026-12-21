@@ -197,7 +197,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         .unwrap();
     assert_eq!(
         tool.input_schema["properties"]["ruleset_version"]["enum"],
-        json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+        json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     );
     let reset = |version| {
         call_ok(
@@ -218,6 +218,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         Ruleset::EcologyV9,
         Ruleset::EcologyV10,
         Ruleset::EcologyV11,
+        Ruleset::EcologyV12,
     ] {
         let next = reset(ruleset as u32);
         let mut expected = SimConfig {
@@ -238,7 +239,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
     let rejected = call_err(
         &adapter,
         "reset_world",
-        json!({"genome_asm": G0_ASM, "ruleset_version": 12}),
+        json!({"genome_asm": G0_ASM, "ruleset_version": 13}),
     );
     assert_eq!(rejected["error"]["code"], "InvalidArgument");
     let current_hash = &current["data"]["world"]["state_hash"];
@@ -247,7 +248,7 @@ fn reset_ruleset_is_explicit_and_unknown_versions_preserve_current_world() {
         current_hash
     );
     assert_eq!(
-        &reset(Ruleset::EcologyV11 as u32)["data"]["world"]["state_hash"],
+        &reset(Ruleset::EcologyV12 as u32)["data"]["world"]["state_hash"],
         current_hash
     );
 }

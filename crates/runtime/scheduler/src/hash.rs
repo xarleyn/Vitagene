@@ -260,6 +260,7 @@ impl Simulation {
             crate::Ruleset::EcologyV9 => b"vitagene-sim-state-v9",
             crate::Ruleset::EcologyV10 => b"vitagene-sim-state-v10",
             crate::Ruleset::EcologyV11 => b"vitagene-sim-state-v11",
+            crate::Ruleset::EcologyV12 => b"vitagene-sim-state-v12",
         });
 
         let cfg = &self.config;

@@ -889,10 +889,11 @@ fn cli_ecology_v3_is_opt_in_and_checked_independently_of_the_json_schema() {
     assert_eq!(checked, run(Some(3)));
     assert_ne!(run(Some(8)), run(Some(6)));
     assert_ne!(run(Some(10)), run(Some(8)));
-    std::fs::write(&scenario, r#"{"ruleset_version":12}"#).unwrap();
+    assert_ne!(run(Some(12)), run(Some(8)));
+    std::fs::write(&scenario, r#"{"ruleset_version":13}"#).unwrap();
     let invalid = binary().arg("--scenario").arg(&scenario).output().unwrap();
     assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown ruleset_version 12"));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown ruleset_version 13"));
 }
 
 #[test]

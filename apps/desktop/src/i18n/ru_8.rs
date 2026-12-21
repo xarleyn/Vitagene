@@ -69,6 +69,11 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("scenario.tidal_archipelago.title", "Приливный архипелаг"),
     ("scenario.living_straits.title", "Живые проливы"),
     ("scenario.reef_contact.title", "Касание рифа"),
+    ("scenario.toxin_bloom.title", "Токсинотрофы в проливах"),
+    (
+        "scenario.toxin_bloom.desc",
+        "Клетки получают энергию из яда и детрита. В чистой воде токсинотрофы дремлют до следующего выброса.",
+    ),
     (
         "scenario.reef_contact.desc",
         "Четыре разведчика плывут на восток. Следи за первым касанием скалы. Геном разворачивает клетку по сигналу от той стороны, где она встретила преграду.",
@@ -150,6 +155,7 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("lab.library.filter", "Чистильщик"),
     ("lab.library.alert_sail", "Дозорный Парусник"),
     ("lab.library.armored_filter", "Бронированный Чистильщик"),
+    ("lab.library.toxin_bloom", "Токсинотроф"),
     ("lab.library.dawn_spore", "Рассветная Спора"),
     ("wizard.workshop", "Редактор миров"),
     ("wizard.library", "Мои сценарии"),

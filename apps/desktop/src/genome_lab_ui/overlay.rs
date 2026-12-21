@@ -150,6 +150,7 @@ impl DesktopRuntime {
                 "filter" => Some("lab.library.filter"),
                 "alert_sail" => Some("lab.library.alert_sail"),
                 "armored_filter" => Some("lab.library.armored_filter"),
+                "toxin_bloom" => Some("lab.library.toxin_bloom"),
                 "dawn_spore" => Some("lab.library.dawn_spore"),
                 "night_keeper" => Some("lab.library.night_keeper"),
                 "night_blind" => Some("lab.library.night_blind"),

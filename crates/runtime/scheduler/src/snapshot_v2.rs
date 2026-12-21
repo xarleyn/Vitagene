@@ -34,7 +34,6 @@ use vitagene_lineage::{
     EdgeKind, LineageEdge, LineageEventId, LineageFate, LineageGraph, LineageId, MutationKind,
     MutationRecord,
 };
-use vitagene_metabolism::ReactionCatalog;
 use vitagene_morphogenesis::{
     AttachRequest, ComponentTracker, ComponentTrackerSnapshot, OrganismComponent,
 };

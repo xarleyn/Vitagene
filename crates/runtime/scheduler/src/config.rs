@@ -970,7 +970,13 @@ pub enum Ruleset {
     EcologyV10 = vitagene_protocol::snapshot_v2::OBSTACLE_CONTACT_RULESET,
     /// Demand-driven circulation on v9 (ADR-0053).
     EcologyV11 = vitagene_protocol::snapshot_v2::CIRCULATION_RULESET,
+    /// Straits with toxin respiration and reversible dormancy (ADR-0064).
+    EcologyV12 = vitagene_protocol::snapshot_v2::TOXIN_RESPIRATION_RULESET,
 }
+
+pub const SHIELD_RECEPTOR: u8 = 15;
+pub const DORMANCY_WORD: usize = vitagene_genome::MEMORY_BYTES / 4 - 1;
+pub(crate) const DORMANT_UPKEEP_DIVISOR: i64 = 8;
 
 pub(crate) const METABOLIC_BEAT_RECEPTOR: u8 = 10;
 pub(crate) const FREE_MEMBRANE_RECEPTOR: u8 = 11;
@@ -1148,6 +1154,7 @@ impl Ruleset {
             vitagene_protocol::snapshot_v2::WOUND_CLOSURE_RULESET => Some(Self::EcologyV9),
             vitagene_protocol::snapshot_v2::OBSTACLE_CONTACT_RULESET => Some(Self::EcologyV10),
             vitagene_protocol::snapshot_v2::CIRCULATION_RULESET => Some(Self::EcologyV11),
+            vitagene_protocol::snapshot_v2::TOXIN_RESPIRATION_RULESET => Some(Self::EcologyV12),
             _ => None,
         }
     }
@@ -1185,7 +1192,19 @@ impl Ruleset {
     }
 
     pub const fn uses_straits(self) -> bool {
-        matches!(self, Self::EcologyV8 | Self::EcologyV10)
+        matches!(self, Self::EcologyV8 | Self::EcologyV10 | Self::EcologyV12)
+    }
+
+    pub const fn uses_toxin_respiration(self) -> bool {
+        matches!(self, Self::EcologyV12)
+    }
+
+    pub(crate) fn reaction_catalog(self) -> vitagene_metabolism::ReactionCatalog {
+        if self.uses_toxin_respiration() {
+            vitagene_metabolism::ReactionCatalog::toxin_respiration()
+        } else {
+            vitagene_metabolism::ReactionCatalog::default_v1()
+        }
     }
 
     pub const fn senses_obstacles(self) -> bool {
@@ -1204,7 +1223,8 @@ impl Ruleset {
             | Self::EcologyV8
             | Self::EcologyV9
             | Self::EcologyV10
-            | Self::EcologyV11 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
+            | Self::EcologyV11
+            | Self::EcologyV12 => age_ticks.saturating_sub(WEAR_START_TICKS) / WEAR_INTERVAL_TICKS,
         };
         i64::from(base_raw.max(0)).saturating_mul(1 + wear as i64)
     }
@@ -1533,6 +1553,14 @@ impl SimConfig {
         }
         self.signaling.validate()?;
         self.transmission.validate(&self.signaling)?;
+        if self.ruleset.uses_toxin_respiration()
+            && self.transmission.enabled
+            && self.transmission.receive_slot == SHIELD_RECEPTOR
+        {
+            return Err(SimConfigError::InvalidCombat(
+                "transmission slot conflicts with the shield receptor",
+            ));
+        }
         if (self.ruleset.uses_living_membrane() || self.ruleset.senses_obstacles())
             && self.transmission.enabled
             && (self.transmission.receive_slot == IMPACT_RECEPTOR

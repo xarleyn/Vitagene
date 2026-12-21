@@ -69,6 +69,11 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("scenario.tidal_archipelago.title", "Tidal Archipelago"),
     ("scenario.living_straits.title", "Living Straits"),
     ("scenario.reef_contact.title", "Reef Contact"),
+    ("scenario.toxin_bloom.title", "Toxinotrophs in the Straits"),
+    (
+        "scenario.toxin_bloom.desc",
+        "Cells harvest energy from toxins and detritus. In clean water toxinotrophs rest until the next plume.",
+    ),
     (
         "scenario.reef_contact.desc",
         "Four scouts swim east. Watch for the first contact with rock. Each scout uses the direction of contact to steer away.",
@@ -150,6 +155,7 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("lab.library.filter", "Cleaner"),
     ("lab.library.alert_sail", "Alert Sail"),
     ("lab.library.armored_filter", "Armored Cleaner"),
+    ("lab.library.toxin_bloom", "Toxinotroph"),
     ("lab.library.dawn_spore", "Dawn Spore"),
     ("wizard.workshop", "World editor"),
     ("wizard.library", "My scenarios"),

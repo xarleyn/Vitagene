@@ -1192,14 +1192,40 @@ mod shell;
 pub(crate) use shell::*;
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let copy = if args.any(|arg| arg == "--open-copy") {
+        let Some(path) = args.next() else {
+            eprintln!("Для --open-copy нужен путь к файлу .vgs");
+            std::process::exit(2);
+        };
+        let sim = scenario_launch::read_copy(std::path::Path::new(&path)).unwrap_or_else(|error| {
+            eprintln!("Не удалось открыть копию мира: {error}");
+            std::process::exit(1);
+        });
+        eprintln!(
+            "[vitagene-desktop] copy tick={} ruleset={} cells={} hash={} start_paused=true",
+            sim.tick().get(),
+            sim.config().ruleset as u32,
+            sim.cells().len(),
+            sim.state_hash_hex()
+        );
+        Some(
+            vitagene_scheduler::SimHost::spawn(sim).unwrap_or_else(|error| {
+                eprintln!("Не удалось запустить копию мира: {}", error.detail);
+                std::process::exit(1);
+            }),
+        )
+    } else {
+        None
+    };
     vitagene_mcp::desktop::DesktopLink::enable();
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             vitagene_ui_kit::init(cx);
             let options = DesktopRuntime::main_window_options(cx);
-            cx.open_window(options, |window, cx| {
-                cx.new(|cx| DesktopRuntime::new(window, cx))
+            cx.open_window(options, move |window, cx| {
+                cx.new(|cx| DesktopRuntime::new(window, cx, copy))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

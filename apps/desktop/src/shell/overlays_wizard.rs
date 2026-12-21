@@ -177,6 +177,7 @@ impl DesktopRuntime {
                             }
                             ScenarioId::LivingStraits => tr(lang, "scenario.living_straits.title"),
                             ScenarioId::ReefContact => tr(lang, "scenario.reef_contact.title"),
+                            ScenarioId::ToxinBloom => tr(lang, "scenario.toxin_bloom.title"),
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
@@ -213,6 +214,7 @@ impl DesktopRuntime {
                             ScenarioId::TidalArchipelago => "wizard-scenario-tidal-archipelago",
                             ScenarioId::LivingStraits => "wizard-scenario-living-straits",
                             ScenarioId::ReefContact => "wizard-scenario-reef-contact",
+                            ScenarioId::ToxinBloom => "wizard-scenario-toxin-bloom",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
                             ScenarioId::FilterBay => "wizard-scenario-filter-bay",
                             ScenarioId::FilterGarden => "wizard-scenario-filter-garden",

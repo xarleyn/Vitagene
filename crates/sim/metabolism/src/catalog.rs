@@ -489,6 +489,30 @@ impl std::fmt::Debug for ReactionCatalog {
 }
 
 impl ReactionCatalog {
+    /// ADR-0064: conserve the potential of one X quantum as ATP-equivalent
+    /// free energy and heat, using the existing oxygen-coupled reaction.
+    pub fn toxin_respiration() -> Self {
+        const HEAT_U: i64 = 8;
+        static CATALOG: LazyLock<ReactionCatalog> = LazyLock::new(|| {
+            let mut defs = default_v1_defs();
+            let reaction = defs
+                .iter_mut()
+                .find(|r| r.id == REACTION_DETOXIFICATION)
+                .unwrap();
+            reaction.heat_raw = HEAT_U * U_RAW;
+            reaction.energy_delta_raw = reaction.input_potential_raw()
+                - reaction.output_potential_raw()
+                - reaction.heat_raw;
+            ReactionCatalog::from_defs(
+                defs,
+                DEFAULT_V1_EXECUTION_ORDER.to_vec(),
+                &MetabolismConfig::default(),
+            )
+            .expect("toxin respiration must conserve energy")
+        });
+        CATALOG.clone()
+    }
+
     /// Builds and validates a catalog from definitions and execution order.
     pub fn from_defs(
         mut reactions: Vec<ReactionDef>,

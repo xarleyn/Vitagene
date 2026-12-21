@@ -209,6 +209,10 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         source: include_str!("../../../assets/genomes/defense/armored_filter.asm"),
     },
     EmbeddedAsset {
+        relative_path: "genomes/defense/toxin_bloom.asm",
+        source: include_str!("../../../assets/genomes/defense/toxin_bloom.asm"),
+    },
+    EmbeddedAsset {
         relative_path: "genomes/defense/dawn_spore.asm",
         source: include_str!("../../../assets/genomes/defense/dawn_spore.asm"),
     },
@@ -243,6 +247,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/reef_contact.json",
         source: include_str!("../../../assets/scenarios/reef_contact.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/toxin_bloom.json",
+        source: include_str!("../../../assets/scenarios/toxin_bloom.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/dark_starvation.json",

@@ -62,6 +62,8 @@ pub const WOUND_CLOSURE_RULESET: u32 = 9;
 pub const OBSTACLE_CONTACT_RULESET: u32 = 10;
 /// Multi-hop circulation through bonded tissue (ADR-0053).
 pub const CIRCULATION_RULESET: u32 = 11;
+/// Straits with toxin respiration, a shield receptor and dormancy.
+pub const TOXIN_RESPIRATION_RULESET: u32 = 12;
 pub const MAX_GAS_PATCHES: u32 = 64;
 
 /// Periodic temperature cycle DTO (VIT-113).
@@ -1168,6 +1170,7 @@ impl WorldConfigV2 {
                     | WOUND_CLOSURE_RULESET
                     | OBSTACLE_CONTACT_RULESET
                     | CIRCULATION_RULESET
+                    | TOXIN_RESPIRATION_RULESET
             )
         {
             return Err(ProtocolError::InvalidPayload(

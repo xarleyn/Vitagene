@@ -41,6 +41,7 @@ fn guarded_lagoon_templates_are_named_by_the_whole_genome() {
         "filter",
         "alert_sail",
         "armored_filter",
+        "toxin_bloom",
         "dawn_spore",
         "reclaim_sail",
     ] {
@@ -433,6 +434,84 @@ fn check_activity_at(preset: &str, tick: u64, controls: &[(&'static str, u16)]) 
         }
     }
     app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn copy_loader_accepts_a_verified_root_and_rejects_truncation() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/mending_corona_120.vgs");
+    let copy = crate::scenario_launch::read_copy(&path).unwrap();
+    assert_eq!(copy.tick().get(), 120);
+    assert!(copy.audit().balanced);
+    let dir = temp_dir("truncated-vgs");
+    let truncated = dir.join("truncated.vgs");
+    fs::write(&truncated, &fs::read(path).unwrap()[..16]).unwrap();
+    assert!(crate::scenario_launch::read_copy(&truncated).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires a local paired_straits export"]
+fn open_paired_copy_without_a_live_repository() {
+    let path = std::path::PathBuf::from(std::env::var_os("VITAGENE_TRIAL_VGS").unwrap());
+    let copy = crate::scenario_launch::read_copy(&path).unwrap();
+    assert_eq!(copy.tick().get(), 37_384);
+    assert_eq!(copy.cells().len(), 3366);
+    assert!(copy.config().ruleset.uses_toxin_respiration());
+    assert!(copy.audit().balanced);
+    let host = vitagene_scheduler::SimHost::spawn(copy).unwrap();
+    let mut app = gpui::TestAppContext::single();
+    {
+        let bridge = SimBridge::spawn(
+            Box::new(crate::sim_bridge::SchedulerBackend::from_host(host)),
+            Default::default(),
+        );
+        let (view, cx) =
+            app.add_window_view(|window, cx| DesktopRuntime::new_for_test(window, cx, bridge));
+        let until = Instant::now() + Duration::from_secs(12);
+        while !cx.update(|_, app| {
+            view.update(app, |runtime, _| {
+                runtime.poll_bridge(Instant::now());
+                runtime.frames.gas_report.is_some()
+                    && runtime
+                        .frames
+                        .current_frame
+                        .as_ref()
+                        .is_some_and(|frame| frame.tick == 37_384)
+            })
+        }) {
+            assert!(
+                Instant::now() < until,
+                "missing gas report at the copied tick"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn toxin_bloom_world_uses_the_new_profile_and_respects_pause() {
+    use crate::scenario_launch::StartupOptions;
+    let launch = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
+        "--toxin-bloom",
+        "--start-paused",
+    ]))
+    .unwrap();
+    assert_eq!(launch.scenario_id, ScenarioId::ToxinBloom);
+    let mut sim = launch.build_simulation().unwrap();
+    assert!(sim.config().ruleset.uses_toxin_respiration());
+    assert!(sim.config().ruleset.uses_straits());
+    assert_eq!(sim.tick().get(), 0);
+    let mut uptake = 0;
+    let mut rested = false;
+    for _ in 0..60 {
+        sim.step().unwrap();
+        uptake += sim.gas_activity().toxin_absorbed_raw;
+        rested |= sim.cells().ids().any(|id| sim.is_dormant(id));
+    }
+    assert!(rested && uptake > 0);
+    assert!(sim.audit().balanced);
 }
 
 #[test]

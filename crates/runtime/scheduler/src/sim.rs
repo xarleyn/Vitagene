@@ -219,6 +219,7 @@ struct SurfaceSenseContext<'a> {
     transmission_receive_slot: Option<u8>,
     transmission_potentials: &'a BTreeMap<CellId, i32>,
     obstructions: &'a BTreeMap<CellId, u8>,
+    reinforcements: &'a BTreeMap<CellId, Reinforcement>,
     tissue: tissue::TissueContext<'a>,
 }
 
@@ -253,6 +254,7 @@ impl SurfaceSenseContext<'_> {
             reads_kin(reads).then(|| batch_relatedness(self.profiles, cell.id)),
             transmission_receive,
             Some(self.obstructions),
+            Some(self.reinforcements),
             Some(self.tissue),
             reads,
         )
@@ -412,6 +414,7 @@ pub(crate) fn sense_inputs_for(
         None,
         None,
         None,
+        None,
         SensorReads::ALL,
     )
 }
@@ -478,6 +481,7 @@ pub(crate) fn sense_inputs_for_context(
     relatedness: Option<impl Fn(CellId) -> Option<i32>>,
     transmission_receive: Option<(u8, i32)>,
     obstructions: Option<&BTreeMap<CellId, u8>>,
+    reinforcements: Option<&BTreeMap<CellId, Reinforcement>>,
     tissue_context: Option<tissue::TissueContext<'_>>,
     reads: SensorReads,
 ) -> SenseInputs {
@@ -703,6 +707,13 @@ pub(crate) fn sense_inputs_for_context(
             Fx::from_int(i32::from(mask)).raw(),
         );
     }
+    if ruleset.uses_toxin_respiration() {
+        let remaining = reinforcements
+            .and_then(|m| m.get(&cell.id))
+            .filter(|r| tick < r.expires_tick)
+            .map_or(0, |r| r.amount_raw.max(0));
+        inputs.set_received_signal(usize::from(crate::config::SHIELD_RECEPTOR), remaining);
+    }
     if ruleset.uses_living_membrane() {
         let hit = tissue.is_some_and(|t| t.impact_until > tick.get());
         inputs.set_received_signal(
@@ -900,6 +911,10 @@ pub use step::StepStage;
 mod surface;
 mod tissue;
 pub(crate) use tissue::TissueTrace;
+mod dormancy;
+#[cfg(test)]
+#[path = "../tests/unit/toxin_respiration.rs"]
+mod toxin_respiration;
 mod transmission;
 #[cfg(feature = "virtual-cluster")]
 pub mod virtual_cluster;

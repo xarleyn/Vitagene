@@ -131,6 +131,7 @@ impl Simulation {
             Some(|other| Some(own.relatedness_q16(&self.kin_profile(other)?))),
             self.transmission_receive_input(id),
             Some(&self.obstructions),
+            Some(&self.reinforcements),
             Some(tissue::TissueContext {
                 bonds: &self.bonds,
                 traces: &self.tissue,

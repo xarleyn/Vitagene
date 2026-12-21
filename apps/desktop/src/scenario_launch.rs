@@ -38,6 +38,8 @@ impl StartupOptions {
                 options.preset = Some(ScenarioId::LivingStraits);
             } else if arg == "--reef-contact" {
                 options.preset = Some(ScenarioId::ReefContact);
+            } else if arg == "--toxin-bloom" {
+                options.preset = Some(ScenarioId::ToxinBloom);
             } else if arg == "--tidal-archipelago" {
                 options.preset = Some(ScenarioId::TidalArchipelago);
             } else if arg == "--open-lagoon" {
@@ -208,15 +210,27 @@ fn restore_wound_demo(scenario: ScenarioId) -> Result<Simulation, Box<dyn std::e
         _ => return Err("no embedded wound demo for this scenario".into()),
     };
     let container = vitagene_persistence::read_vgs_bytes(bytes, &Default::default())?;
+    restore_single_root(&container)
+}
+
+/// Open a validated, independent copy without importing into the live catalog.
+pub(crate) fn read_copy(path: &Path) -> Result<Simulation, Box<dyn std::error::Error>> {
+    let container = vitagene_persistence::read_vgs_file(path, &Default::default())?;
+    restore_single_root(&container)
+}
+
+fn restore_single_root(
+    container: &vitagene_persistence::ValidatedVgs,
+) -> Result<Simulation, Box<dyn std::error::Error>> {
     let manifests = container.root_manifests()?;
     let [manifest] = manifests.as_slice() else {
-        return Err("expected one wound demo root".into());
+        return Err("Ожидается VGS с одним корневым снимком".into());
     };
     let mut payloads = std::collections::BTreeMap::new();
     for desc in &manifest.sections {
         let object = container
             .object(&desc.object_digest)
-            .ok_or("missing wound demo section")?;
+            .ok_or("В VGS отсутствует секция снимка")?;
         payloads.insert(
             (desc.kind, desc.logical_key.clone()),
             object.payload.clone(),
@@ -224,7 +238,7 @@ fn restore_wound_demo(scenario: ScenarioId) -> Result<Simulation, Box<dyn std::e
     }
     let snapshot = vitagene_protocol::WorldSnapshotV2::from_manifest_sections(manifest, &payloads)?;
     if snapshot.state_hash_like(manifest)? != manifest.state_hash {
-        return Err("wound demo state mismatch".into());
+        return Err("Хеш состояния VGS не совпадает".into());
     }
     Ok(Simulation::from_snapshot_v2(&snapshot)?)
 }

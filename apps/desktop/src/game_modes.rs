@@ -343,6 +343,7 @@ pub enum ScenarioId {
     TidalArchipelago,
     LivingStraits,
     ReefContact,
+    ToxinBloom,
     GuardedLagoon,
     FilterBay,
     FilterGarden,
@@ -355,7 +356,7 @@ pub enum ScenarioId {
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 29] = [
+    pub const ALL: [ScenarioId; 30] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -376,6 +377,7 @@ impl ScenarioId {
         ScenarioId::TidalArchipelago,
         ScenarioId::LivingStraits,
         ScenarioId::ReefContact,
+        ScenarioId::ToxinBloom,
         ScenarioId::GuardedLagoon,
         ScenarioId::FilterBay,
         ScenarioId::FilterGarden,
@@ -410,6 +412,7 @@ impl ScenarioId {
             ScenarioId::TidalArchipelago => "tidal_archipelago",
             ScenarioId::LivingStraits => "living_straits",
             ScenarioId::ReefContact => "reef_contact",
+            ScenarioId::ToxinBloom => "toxin_bloom",
             ScenarioId::GuardedLagoon => "guarded_lagoon",
             ScenarioId::FilterBay => "filter_bay",
             ScenarioId::FilterGarden => "filter_garden",
@@ -445,6 +448,7 @@ impl ScenarioId {
             ScenarioId::TidalArchipelago => "scenarios/tidal_archipelago.json",
             ScenarioId::LivingStraits => "scenarios/living_straits.json",
             ScenarioId::ReefContact => "scenarios/reef_contact.json",
+            ScenarioId::ToxinBloom => "scenarios/toxin_bloom.json",
             ScenarioId::GuardedLagoon => "scenarios/guarded_lagoon.json",
             ScenarioId::FilterBay => "scenarios/filter_bay.json",
             ScenarioId::FilterGarden => "scenarios/filter_garden.json",
@@ -483,6 +487,7 @@ impl ScenarioId {
             ScenarioId::TidalArchipelago => "scenario.tidal_archipelago.desc",
             ScenarioId::LivingStraits => "scenario.living_straits.desc",
             ScenarioId::ReefContact => "scenario.reef_contact.desc",
+            ScenarioId::ToxinBloom => "scenario.toxin_bloom.desc",
             ScenarioId::GuardedLagoon => "scenario.guarded_lagoon.desc",
             ScenarioId::FilterBay => "scenario.filter_bay.desc",
             ScenarioId::FilterGarden => "scenario.filter_garden.desc",

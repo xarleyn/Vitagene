@@ -111,6 +111,7 @@ impl Simulation {
                 Some(batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
                 Some(&self.obstructions),
+                Some(&self.reinforcements),
                 Some(tissue::TissueContext {
                     bonds: &self.bonds,
                     traces: &self.tissue,
@@ -214,6 +215,13 @@ impl Simulation {
                 scoped_instructions.saturating_add(u128::from(executed_instructions));
             self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
+            if dormancy::asleep(self.config.ruleset, state_slot) {
+                let intents = self.action_buf.as_slice();
+                self.careers.intents(id, intents);
+                self.counters.action_envelopes += intents.len() as u64;
+                self.counters.action_rejected += intents.len() as u64;
+                continue;
+            }
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
                 let envelope = ActionEnvelope::new(tick, id, ordinal, *intent);
@@ -343,6 +351,7 @@ impl Simulation {
                 transmission_receive_slot,
                 transmission_potentials: transmission_potentials_ref,
                 obstructions,
+                reinforcements: &self.reinforcements,
                 tissue,
             };
             #[cfg(feature = "virtual-cluster")]
@@ -443,6 +452,11 @@ impl Simulation {
                 let action_slice = &output.actions[action_cursor..action_cursor + count];
                 action_cursor += count;
                 self.careers.intents(id, action_slice);
+                if self.is_dormant(id) {
+                    self.counters.action_envelopes += count as u64;
+                    self.counters.action_rejected += count as u64;
+                    continue;
+                }
                 let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
                 for (ordinal, intent) in action_slice.iter().enumerate() {
                     let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
@@ -527,6 +541,7 @@ impl Simulation {
                 reads_kin(reads).then(|| batch_relatedness(&profile_table, cell.id)),
                 transmission_receive,
                 Some(&self.obstructions),
+                Some(&self.reinforcements),
                 Some(tissue::TissueContext {
                     bonds: &self.bonds,
                     traces: &self.tissue,
@@ -539,14 +554,19 @@ impl Simulation {
                 .as_mut()
                 .ok_or(SimError::Invariant("VM scratch slot missing"))?;
             vm.clear_trace();
-            let (executed_instructions, faults, fuel_after) = {
+            let (executed_instructions, faults, fuel_after, asleep) = {
                 let state_slot = states.next_slot(id, || VmState::new(0))?;
                 std::mem::swap(&mut vm.state, state_slot);
                 vm.state.fuel = energy_before;
                 let report = vm.run_tick_summary(genome, &inputs, &mut self.action_buf);
                 let fuel_after = vm.state.fuel.max(0);
                 std::mem::swap(&mut vm.state, state_slot);
-                (report.executed_instructions, report.faults, fuel_after)
+                (
+                    report.executed_instructions,
+                    report.faults,
+                    fuel_after,
+                    dormancy::asleep(self.config.ruleset, state_slot),
+                )
             };
             cell.energy_raw = fuel_after;
             let spent = i64::from(energy_before).saturating_sub(i64::from(fuel_after));
@@ -573,6 +593,11 @@ impl Simulation {
             self.counters.vm_faults = self.counters.vm_faults.saturating_add(u64::from(faults));
 
             self.careers.intents(id, self.action_buf.as_slice());
+            if asleep {
+                self.counters.action_envelopes += self.action_buf.as_slice().len() as u64;
+                self.counters.action_rejected += self.action_buf.as_slice().len() as u64;
+                continue;
+            }
             let mut pending_entry: Option<&mut Vec<ActionEnvelope>> = None;
             for (ordinal, intent) in self.action_buf.as_slice().iter().enumerate() {
                 let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);

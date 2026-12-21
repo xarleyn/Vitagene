@@ -2,18 +2,30 @@
 use crate::*;
 
 impl DesktopRuntime {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bridge = SimBridge::spawn_living_scenario().unwrap_or_else(|error| {
-            eprintln!(
-                "[vitagene-desktop] failed to start scheduler host: {} ({}) — using explicit synthetic demo fallback",
-                error.code.name(),
-                error.detail
-            );
-            SimBridge::spawn_demo(1)
-        });
+    pub(crate) fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        copy: Option<vitagene_scheduler::SimHost>,
+    ) -> Self {
+        let is_copy = copy.is_some();
+        let bridge = if let Some(host) = copy {
+            SimBridge::spawn(
+                Box::new(sim_bridge::SchedulerBackend::from_host(host)),
+                Default::default(),
+            )
+        } else {
+            SimBridge::spawn_living_scenario().unwrap_or_else(|error| {
+                eprintln!(
+                    "[vitagene-desktop] failed to start scheduler host: {} ({}) — using explicit synthetic demo fallback",
+                    error.code.name(),
+                    error.detail
+                );
+                SimBridge::spawn_demo(1)
+            })
+        };
         // The host starts paused. Leave tick zero visible on explicit request.
         let startup = crate::scenario_launch::StartupOptions::current();
-        if !startup.start_paused {
+        if !is_copy && !startup.start_paused {
             let _ = bridge.play();
         }
         let session_path = ui_session::default_session_path();
@@ -32,7 +44,9 @@ impl DesktopRuntime {
             None => (UiSession::default(), false),
         };
         let mut view = Self::from_bridge_with_session(window, cx, bridge, ui, session_path);
-        Self::start_background_autosave(cx);
+        if !is_copy {
+            Self::start_background_autosave(cx);
+        }
         if !loaded
             && matches!(
                 startup.preset,

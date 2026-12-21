@@ -198,6 +198,7 @@ fn every_readable_slot_matches_full_inputs_at_a_torus_seam_and_after_rounding() 
                 Some((13, -123_456)),
                 None,
                 None,
+                None,
                 reads,
             )
         };

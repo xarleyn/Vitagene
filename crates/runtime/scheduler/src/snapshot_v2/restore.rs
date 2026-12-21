@@ -20,7 +20,7 @@ impl Simulation {
         {
             return Err(snap_err("inconsistent physics solver versions in snapshot"));
         }
-        let catalog = ReactionCatalog::default_v1();
+        let catalog = config.ruleset.reaction_catalog();
         catalog.validate(&config.metabolism)?;
 
         let tick = Tick(snapshot.scheduler.tick);

@@ -1,0 +1,67 @@
+; Ruleset 12. Recover energy from X and detritus, build with light.
+; A resting cell only checks its wake promoter. Word 15 holds the sleep latch.
+NONCODING PHN1 WARM 1 COOL 1 DARK 0 SAT 1 WALL 0 WAVINESS 0.125 SHAPE Lobed PARAM 53248
+NONCODING 4B494E310100014F024F034F044F054F064F074F084F
+
+GENE Init PRIORITY 70
+    LOAD R0, #1
+    LOAD R1, #0
+    LOAD R2, 0.25
+    LOAD R4, 0.125
+    LOAD R5, 0.5
+    SCAN NEAREST_DIR -> R6
+    ADD R6, R6, R5
+    SILENCE Wake
+    SILENCE Init
+END
+GENE Rest PRIORITY 65 WHEN TOXINS < 0.03125
+    STORE R0, [R1 + 15]
+    SILENCE Rest
+    SILENCE Filter
+    SILENCE Shield
+    SILENCE Day
+    SILENCE Vent
+    SILENCE Bud
+    SILENCE Reserve
+    EXPRESS Wake
+END
+GENE Wake PRIORITY 60 WHEN TOXINS >= 0.125
+    STORE R1, [R1 + 15]
+    EXPRESS Rest
+    EXPRESS Filter
+    EXPRESS Shield
+    EXPRESS Day
+    EXPRESS Vent
+    EXPRESS Bud
+    EXPRESS Reserve
+    SILENCE Wake
+END
+GENE Filter PRIORITY 50 WHEN TOXINS >= 0.0625
+    ABSORB 5, R0
+    CONVERT R0, 5, 0
+END
+GENE Shield PRIORITY 45 WHEN DAMAGE >= 0.125 AND ENERGY >= 128
+    RECEIVE 15 -> R3
+    CMP R3, R2
+    JGE Mend
+    REINFORCE R0
+Mend:
+    REPAIR R0
+END
+GENE Day PRIORITY 35 WHEN LIGHT >= 0.1
+    MOVE R6, R4
+    CONVERT R0, 0, 1
+    SYNTHESIZE 2, R0
+    SYNTHESIZE 3, R0
+END
+; Recycle local debris when there is too little X to grow on.
+GENE Vent PRIORITY 30 WHEN ENERGY < 1800
+    CONVERT R0, 4, 0
+END
+GENE Reserve PRIORITY 25 WHEN LIGHT < 0.1 OR ENERGY < 1350
+    CONVERT R0, 1, 0
+END
+GENE Bud PRIORITY 20 WHEN BIOMASS >= 16 AND ENERGY >= 1400
+    REPLICATE
+    DIVIDE
+END

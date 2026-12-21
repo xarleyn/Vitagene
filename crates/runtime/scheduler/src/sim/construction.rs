@@ -46,7 +46,7 @@ impl Simulation {
         config.validate()?;
         let world = World::with_signaling(config.world, config.signaling)?;
         let chemistry = Chemistry::new(config.chemistry)?;
-        let catalog = ReactionCatalog::default_v1();
+        let catalog = config.ruleset.reaction_catalog();
         catalog.validate(&config.metabolism)?;
         let interval = if config.cadence.statistics_hz == 0 {
             0

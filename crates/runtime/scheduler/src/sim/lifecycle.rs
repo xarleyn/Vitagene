@@ -267,6 +267,16 @@ impl Simulation {
             } else {
                 base_cost
             };
+            let cost = if self.config.ruleset.uses_toxin_respiration()
+                && self
+                    .vm_states
+                    .get(&cell.id)
+                    .is_some_and(|s| dormancy::asleep(self.config.ruleset, s))
+            {
+                dormancy::upkeep(cost)
+            } else {
+                cost
+            };
             if i64::from(cell.energy_raw) >= cost {
                 self.careers.age(cell.id, cell.age_ticks, cost);
                 cell.energy_raw -= cost as i32;
