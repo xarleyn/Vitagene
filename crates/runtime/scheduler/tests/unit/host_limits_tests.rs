@@ -512,7 +512,7 @@ fn cancellation_token_stops_step_at_completed_tick_boundary() {
     );
     let reply = std::thread::scope(|scope| {
         let handle = scope.spawn(|| host.request_cancellable(request, worker_cancel));
-        std::thread::sleep(Duration::from_millis(5));
+        super::tests::wait_for_first_step_tick(&host);
         cancel.cancel();
         handle.join().expect("step thread").expect("step reply")
     });

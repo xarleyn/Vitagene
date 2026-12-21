@@ -8,6 +8,28 @@ use vitagene_protocol::sim::{
 
 const SESSION: u128 = 0x1234_5678;
 
+// Wait for an actual completed tick so a slow test runner cannot cancel
+// the request before the scheduler has even accepted it.
+pub(super) fn wait_for_first_step_tick(host: &SimHost) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for id in 1u128.. {
+        let probe = SimRequestV1::query(
+            id,
+            0x5052_4f42,
+            HOST_WORLD_ID,
+            HOST_BRANCH_ID,
+            HOST_WORLD_EPOCH,
+            0,
+            SimQueryV1::GetCapabilities,
+        );
+        if host.request(probe).expect("progress probe").revision > 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "step never advanced");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn small_config() -> SimConfig {
     SimConfig {
         initial_cells: 4,
@@ -903,7 +925,7 @@ fn host_step_is_exact_deterministic_and_cancellable() {
     let cancel_request = command(11, world, branch, epoch, 0, SimCommandV1::CancelStep);
     let (step_reply, cancel_reply) = std::thread::scope(|scope| {
         let step_handle = scope.spawn(|| host.request(step_request).expect("step reply"));
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_first_step_tick(&host);
         let cancel_reply = host.request(cancel_request).expect("cancel reply");
         (step_handle.join().expect("step thread"), cancel_reply)
     });
