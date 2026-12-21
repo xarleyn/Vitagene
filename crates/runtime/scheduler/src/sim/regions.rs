@@ -21,6 +21,9 @@ pub struct RegionTask {
 /// A fixed assignment spanning exactly one tick. Entries are in region order.
 pub trait RegionExecutor {
     fn partitions(&self) -> u8;
+    /// Begin from the last committed tick. A failed step never calls commit.
+    fn start_tick(&mut self, _previous: u64) {}
+    fn commit_tick(&mut self, _tick: u64) {}
     fn submit(
         &mut self,
         tick: u64,
@@ -29,9 +32,41 @@ pub trait RegionExecutor {
     ) -> Result<Vec<Vec<u8>>, String>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RegionWorld {
+    pub world: vitagene_protocol::WorldId,
+    pub branch: vitagene_protocol::BranchId,
+    pub epoch: u64,
+}
+
 /// A host asks for an assignment on its simulation thread, between ticks.
 pub trait RegionSource: Send + Sync {
     fn begin_tick(&self) -> Option<Box<dyn RegionExecutor>>;
+    fn begin_world_tick(&self, _world: RegionWorld) -> Option<Box<dyn RegionExecutor>> {
+        self.begin_tick()
+    }
+}
+
+/// Distinguish split field bands and the two physics exchanges.
+pub fn resident_part(phase: RegionPhase, request: &[u8]) -> u32 {
+    match phase {
+        RegionPhase::Fields => super::regional_fields::resident_band(request).unwrap_or(u32::MAX),
+        RegionPhase::Physics => request
+            .first_chunk()
+            .copied()
+            .map(u32::from_le_bytes)
+            .unwrap_or(0),
+        RegionPhase::GeneVm => 0,
+    }
+}
+
+/// Seed the next input with the last result, before authoritative corrections.
+pub fn resident_base(phase: RegionPhase, request: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
+    match phase {
+        RegionPhase::Fields => super::regional_fields::resident_base(request, reply),
+        RegionPhase::GeneVm => super::virtual_cluster::resident_base(request, reply),
+        RegionPhase::Physics => super::regional_physics::resident_base(request, reply),
+    }
 }
 
 /// Position and width are expressed in the same units (field grid or Q16.16).
@@ -49,6 +84,16 @@ pub fn execute(
     worker: u8,
     task: RegionTask,
 ) -> Result<Vec<u8>, String> {
+    execute_retained(phase, tick, worker, &task)
+}
+
+/// Keep the input available for updating a resident image without cloning it.
+pub fn execute_retained(
+    phase: RegionPhase,
+    tick: u64,
+    worker: u8,
+    task: &RegionTask,
+) -> Result<Vec<u8>, String> {
     if tick == 0 || worker >= MAX_REGIONS || task.payload.len() > MAX_PAYLOAD_BYTES {
         return Err("invalid regional request".into());
     }
@@ -56,14 +101,9 @@ pub fn execute(
         RegionPhase::Fields => super::regional_fields::execute(&task.payload)?,
         RegionPhase::Physics => super::regional_physics::execute(&task.payload)?,
         RegionPhase::GeneVm => {
-            let request = virtual_cluster::VmRequestV1 {
-                tick,
-                worker,
-                lanes: task.units.try_into().map_err(|_| "invalid lane count")?,
-                payload: task.payload,
-            };
-            virtual_cluster::execute_vm_request_v1(request)
-                .map_err(|e| e.to_string())?
+            let lanes = task.units.try_into().map_err(|_| "invalid lane count")?;
+            virtual_cluster::execute_payload(tick, worker, lanes, &task.payload)
+                .map_err(|e| format!("{e:?}"))?
                 .payload
         }
     };
@@ -162,11 +202,15 @@ impl Simulation {
         let backup = self.recovery_copy();
         let runtime = self.execution_runtime();
         self.set_execution_runtime(ExecutionRuntime::new(1, 1)?)?;
+        executor.start_tick(self.tick.get());
         let result = self.step_impl(&mut RegionalStep(executor));
         if result.is_err() {
             *self = backup;
         }
         self.set_execution_runtime(runtime)?;
+        if result.is_ok() {
+            executor.commit_tick(self.tick.get());
+        }
         result
     }
 }

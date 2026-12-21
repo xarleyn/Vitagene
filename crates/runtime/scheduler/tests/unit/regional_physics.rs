@@ -297,3 +297,63 @@ fn regional_scheduler_matches_every_snapshot_and_recovers_from_a_bad_motion_repl
     assert!(actual.step_regions(&mut pool).is_err());
     assert_eq!(actual.state_hash(), reference.state_hash());
 }
+
+#[test]
+fn resident_motion_keeps_body_order_and_replaces_exact_velocity_and_carries() {
+    let (world, mut bodies, _) = fixture(Boundary::Toroidal);
+    let config = PhysicsConfig::default();
+    let plan = Plan::new(&world, &bodies, &config, Tick(7), 2).unwrap();
+    let forces = vec![Vec2::new(Fx::ONE, Fx::from_ratio(-5, 3)); bodies.len()];
+    for (worker, group) in plan.groups.iter().enumerate() {
+        let request = plan.motion_task(worker, &bodies, &forces).unwrap().payload;
+        let reply = execute(&request).unwrap();
+        let base = resident_base(&request, &reply).unwrap();
+        for &idx in &group.owned {
+            motion(&mut bodies[idx], plan.flows[idx], forces[idx], &config).unwrap();
+        }
+        assert_eq!(
+            base,
+            plan.motion_task(worker, &bodies, &forces).unwrap().payload
+        );
+        assert_ne!(base, request);
+        assert!(execute(&base).is_ok());
+        assert!(resident_base(&base, &reply).is_none());
+        for n in 0..reply.len() {
+            assert!(resident_base(&request, &reply[..n]).is_none());
+        }
+        let mut foreign = reply;
+        foreign[blake3::OUT_LEN] ^= 1;
+        assert!(resident_base(&request, &foreign).is_none());
+    }
+}
+
+#[test]
+fn resident_pairs_drop_ruptures_and_carry_sustained_strain() {
+    let (world, bodies, mut bonds) = fixture(Boundary::Toroidal);
+    let config = PhysicsConfig::default();
+    let mut plan = Plan::new(&world, &bodies, &config, Tick(7), 1).unwrap();
+    // Keep an overstrained bond alive for another step.
+    bonds.get_mut(BondId(2)).unwrap().strain_ticks = 0;
+    plan.groups[0].bonds = bonds
+        .iter()
+        .filter(|(_, bond)| {
+            plan.live.contains_key(&bond.cell_a) && plan.live.contains_key(&bond.cell_b)
+        })
+        .map(|(_, b)| *b)
+        .collect();
+    let request = plan.pair_task(0, &bodies).unwrap().payload;
+    let reply = execute(&request).unwrap();
+    let base = resident_base(&request, &reply).unwrap();
+    step_physics_with_flow(&world, &mut bodies.clone(), &mut bonds, &config, Tick(7)).unwrap();
+    assert_eq!(bonds.get(BondId(2)).unwrap().strain_ticks, 1);
+    assert!(bonds.get(BondId(1)).is_none());
+    plan.groups[0].bonds = bonds.iter().map(|(_, bond)| *bond).collect();
+    assert_eq!(base, plan.pair_task(0, &bodies).unwrap().payload);
+    assert!(execute(&base).is_ok());
+    for n in 0..reply.len() {
+        assert!(resident_base(&request, &reply[..n]).is_none());
+    }
+    plan.groups[0].bonds.clear();
+    let no_bonds = plan.pair_task(0, &bodies).unwrap().payload;
+    assert!(resident_base(&no_bonds, &execute(&no_bonds).unwrap()).is_none());
+}

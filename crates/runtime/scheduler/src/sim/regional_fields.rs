@@ -186,11 +186,32 @@ fn tag(request: blake3::Hash, reply: &[u8]) -> blake3::Hash {
         .finalize()
 }
 
-/// Execute only the owned cells. Check the exact encoded size before allocating.
-pub(crate) fn execute(payload: &[u8]) -> Result<Vec<u8>, String> {
-    if payload.is_empty() {
-        return Ok(Vec::new());
+struct Layout {
+    world_width: u32,
+    height: u32,
+    chunk_size: u32,
+    boundary: Boundary,
+    x: u32,
+    width: u32,
+    strength: Fx,
+    count: usize,
+    cells: usize,
+    flow_count: usize,
+}
+
+impl Layout {
+    fn layers_start(&self) -> usize {
+        HEADER_BYTES + 8 * self.flow_count
     }
+
+    fn layer_bytes(&self) -> usize {
+        RATE_BYTES + 2 * FLUX_BYTES * self.height as usize + 4 * self.cells
+    }
+}
+
+/// Shared validation for execution and resident images. Do not allocate any
+/// grid from the header until the exact encoded dimensions have been checked.
+fn layout(payload: &[u8]) -> Result<Layout, String> {
     let mut input = payload;
     if payload.len() > MAX_PAYLOAD_BYTES
         || &take::<4>(&mut input)? != MAGIC
@@ -222,9 +243,104 @@ pub(crate) fn execute(payload: &[u8]) -> Result<Vec<u8>, String> {
     }
     let cells = width as usize * rows;
     let flow_count = if strength.is_positive() { cells } else { 0 };
-    if input.len() != 8 * flow_count + count * (RATE_BYTES + 2 * FLUX_BYTES * rows + 4 * cells) {
+    let layout = Layout {
+        world_width,
+        height,
+        chunk_size,
+        boundary,
+        x,
+        width,
+        strength,
+        count,
+        cells,
+        flow_count,
+    };
+    if payload.len() != layout.layers_start() + count * layout.layer_bytes() {
         return Err("размер пакета полей не совпадает с геометрией".into());
     }
+    for mut layer in payload[layout.layers_start()..].chunks_exact(layout.layer_bytes()) {
+        for _ in 0..2 {
+            if !(Fx::ZERO..=Fx::ONE).contains(&read_fx(&mut layer)?) {
+                return Err("неверный коэффициент поля".into());
+            }
+        }
+    }
+    Ok(layout)
+}
+
+/// Large regions may be split into several disjoint FLD1 jobs on one worker.
+pub(crate) fn resident_band(request: &[u8]) -> Option<u32> {
+    Some(layout(request).ok()?.x)
+}
+
+fn verified_reply(reply: &[u8], digest: blake3::Hash, count: usize, cells: usize) -> Option<&[u8]> {
+    let len = count * (8 + 4 * cells);
+    if reply.len() != len + blake3::OUT_LEN {
+        return None;
+    }
+    let (data, trailer) = reply.split_at(len);
+    (tag(digest, data).as_bytes() == trailer).then_some(data)
+}
+
+/// Each block consists of signed Q16.16 words. Its length is bounded by the
+/// transport limit, so even summing all extreme values fits in i64.
+fn raw_total(bytes: &[u8]) -> i64 {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| i64::from(i32::from_le_bytes(*word)))
+        .sum()
+}
+
+/// Advance only the owned field samples. FLD1 does not encode the cadence:
+/// the next delta supplies the actual tick, new seams and all external edits.
+pub(crate) fn resident_base(request: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
+    let shape = layout(request).ok()?;
+    let data = verified_reply(reply, blake3::hash(request), shape.count, shape.cells)?;
+    let start = shape.layers_start();
+    let mut image = Vec::new();
+    image.try_reserve_exact(request.len()).ok()?;
+    image.extend_from_slice(&request[..start]);
+    let seam_bytes = FLUX_BYTES * shape.height as usize;
+    let records = request[start..].chunks_exact(shape.layer_bytes());
+    for (record, result) in records.zip(data.chunks_exact(8 + 4 * shape.cells)) {
+        let (prefix, before) = record.split_at(RATE_BYTES + 2 * seam_bytes);
+        let (left, right) = prefix[RATE_BYTES..].split_at(seam_bytes);
+        let (sink_bytes, after) = result.split_at(8);
+        let sink = i64::from_le_bytes(sink_bytes.try_into().ok()?);
+        if sink < 0
+            || (sink != 0 && prefix[4..RATE_BYTES] == [0; 4])
+            || raw_total(after).checked_add(sink)?
+                != raw_total(before) + raw_total(left) - raw_total(right)
+        {
+            return None;
+        }
+        image.extend_from_slice(prefix);
+        image.extend_from_slice(after);
+    }
+    Some(image)
+}
+
+/// Execute only the owned cells. Check the exact encoded size before allocating.
+pub(crate) fn execute(payload: &[u8]) -> Result<Vec<u8>, String> {
+    if payload.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Layout {
+        world_width,
+        height,
+        chunk_size,
+        boundary,
+        x,
+        width,
+        strength,
+        count,
+        cells,
+        flow_count,
+    } = layout(payload)?;
+    let mut input = &payload[HEADER_BYTES..];
+    let rows = height as usize;
     let mut flow = Vec::with_capacity(flow_count);
     for _ in 0..flow_count {
         flow.push(Vec2::new(read_fx(&mut input)?, read_fx(&mut input)?));
@@ -269,13 +385,8 @@ fn unpack(
     outputs: &mut [Output],
 ) -> Result<(), String> {
     let count = band.width as usize * world.height_cells() as usize;
-    let len = outputs.len() * (8 + 4 * count);
-    if reply.len() != len + blake3::OUT_LEN
-        || tag(expected.digest, &reply[..len]).as_bytes() != &reply[len..]
-    {
-        return Err("ответ полей повреждён или относится к другому заданию".into());
-    }
-    let mut data = &reply[..len];
+    let mut data = verified_reply(reply, expected.digest, outputs.len(), count)
+        .ok_or("ответ полей повреждён или относится к другому заданию")?;
     for (output, total) in outputs.iter_mut().zip(&expected.totals) {
         let sink = i64::from_le_bytes(take(&mut data)?);
         if sink < 0 {

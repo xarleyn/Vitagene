@@ -208,3 +208,92 @@ fn regional_fields_live_simulation_matches_hash_at_every_tick_after_repartitioni
     }
     assert!(fields > 0);
 }
+
+#[test]
+fn regional_fields_resident_bands_hold_outputs_until_next_tick_and_seam_delta() {
+    let tick = 3;
+    let next_tick = 6;
+    let limit = 3400;
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        for advection in [false, true] {
+            let (world, mut chemistry) = example(23, 5, 4, boundary);
+            if !advection {
+                let config = chemistry.config().with_advection_strength(Fx::ZERO);
+                chemistry.set_config(config).unwrap();
+            }
+            let strength = chemistry.config().advection_strength;
+            let current = regions::layers(&chemistry, &world).unwrap();
+            let before = bands(&world, &current, 2, strength, limit).unwrap();
+            assert!(before.len() > 2);
+            let mut reference = world.clone();
+            chemistry.step(&mut reference).unwrap();
+            let next = regions::layers(&chemistry, &reference).unwrap();
+            let after = bands(&reference, &next, 2, strength, limit).unwrap();
+            for (i, band) in before.iter().enumerate() {
+                let request = pack(&world, &current, strength, tick, &before, i).0.payload;
+                let reply = execute(&request).unwrap();
+                let mut image = resident_base(&request, &reply).unwrap();
+                assert_eq!(resident_band(&request), Some(band.x));
+                assert_eq!(resident_band(&image), Some(band.x));
+                // Independent local solver, old header, old flow and seam values.
+                let expected = pack(&world, &next, strength, tick, &before, i).0.payload;
+                assert_eq!(image, expected);
+                assert_ne!(image, request);
+
+                let full = pack(&reference, &next, strength, next_tick, &after, i)
+                    .0
+                    .payload;
+                let shape = layout(&request).unwrap();
+                image[MAGIC.len()..MAGIC.len() + 8].copy_from_slice(&next_tick.to_le_bytes());
+                for layer in 0..shape.count {
+                    let start = shape.layers_start() + layer * shape.layer_bytes() + RATE_BYTES;
+                    let seams = start..start + 2 * FLUX_BYTES * shape.height as usize;
+                    image[seams.clone()].copy_from_slice(&full[seams]);
+                }
+                assert_eq!(image, full);
+                assert_eq!(execute(&image).unwrap(), execute(&full).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn regional_fields_resident_images_reject_malformed_or_mismatched_data() {
+    let (world, chemistry) = example(8, 3, 2, Boundary::Toroidal);
+    let layers = regions::layers(&chemistry, &world).unwrap();
+    let strength = chemistry.config().advection_strength;
+    let strips = bands(&world, &layers, 2, strength, MAX_PAYLOAD_BYTES).unwrap();
+    let request = pack(&world, &layers, strength, 3, &strips, 0).0.payload;
+    let reply = execute(&request).unwrap();
+    for length in [0, 1, HEADER_BYTES - 1, request.len() - 1] {
+        assert!(resident_band(&request[..length]).is_none());
+        assert!(resident_base(&request[..length], &reply).is_none());
+    }
+    for length in [0, 1, reply.len() - 1] {
+        assert!(resident_base(&request, &reply[..length]).is_none());
+    }
+    for (tick, index) in [(6, 0), (3, 1)] {
+        let other = pack(&world, &layers, strength, tick, &strips, index)
+            .0
+            .payload;
+        assert!(resident_base(&other, &reply).is_none());
+    }
+    let mut damaged = reply.clone();
+    damaged[8] ^= 1;
+    assert!(resident_base(&request, &damaged).is_none());
+    // A correctly retagged payload still has to balance every channel.
+    let end = damaged.len() - blake3::OUT_LEN;
+    let checksum = tag(blake3::hash(&request), &damaged[..end]);
+    damaged[end..].copy_from_slice(checksum.as_bytes());
+    assert!(resident_base(&request, &damaged).is_none());
+    for offset in [
+        0,
+        HEADER_BYTES - 4,
+        layout(&request).unwrap().layers_start(),
+    ] {
+        let mut malformed = request.clone();
+        malformed[offset..offset + 4].fill(0xff);
+        assert!(resident_band(&malformed).is_none());
+        assert!(resident_base(&malformed, &reply).is_none());
+    }
+}

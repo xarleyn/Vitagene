@@ -5,7 +5,12 @@ impl HostCore {
         #[cfg(feature = "virtual-cluster")]
         {
             let source = lock(&self.shared.regions).clone();
-            if let Some(mut region) = source.and_then(|source| source.begin_tick()) {
+            let world = crate::regions::RegionWorld {
+                world: self.world_id,
+                branch: self.branch_id,
+                epoch: self.world_epoch,
+            };
+            if let Some(mut region) = source.and_then(|source| source.begin_world_tick(world)) {
                 return self.sim.step_regions(region.as_mut());
             }
         }

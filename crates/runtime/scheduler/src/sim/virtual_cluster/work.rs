@@ -5,6 +5,7 @@ use super::*;
 use vitagene_genevm::VmConfig;
 
 mod codec;
+pub(in crate::sim) use codec::{execute_payload, resident_base};
 
 const MAX_WORKERS: u8 = 16;
 pub const MAX_VM_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;

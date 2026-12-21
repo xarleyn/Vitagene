@@ -11,7 +11,7 @@ mod tests;
 mod transport;
 mod work;
 pub use diagnostics::DivergenceV1;
-pub(super) use work::{Link, dispatch};
+pub(super) use work::{Link, dispatch, execute_payload, resident_base};
 pub use work::{
     MAX_VM_PAYLOAD_BYTES, VmReplyV1, VmRequestV1, execute_vm_request_v1, step_distributed_v1,
 };

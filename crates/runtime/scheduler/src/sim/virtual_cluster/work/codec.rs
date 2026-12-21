@@ -15,7 +15,9 @@ const REQUEST: &[u8] = b"VGW1";
 const REPLY: &[u8] = b"VGR1";
 // Limit CPU work independently of compressed or encoded request size.
 const MAX_BATCH_INSTRUCTIONS: u64 = 32 * 1024 * 1024;
-const MAX_LANES: usize = MAX_VM_PAYLOAD_BYTES / std::mem::size_of::<[[i32; 16]; 4]>();
+const SENSE_BYTES: usize = size_of::<[[i32; 16]; 4]>();
+const INPUT_BYTES: usize = size_of::<u64>() + SENSE_BYTES;
+const MAX_LANES: usize = MAX_VM_PAYLOAD_BYTES / SENSE_BYTES;
 
 fn check(valid: bool, message: &'static str) -> Result<(), SimError> {
     if valid {
@@ -122,25 +124,7 @@ fn states(dec: &mut Decoder<'_>, lanes: usize) -> Result<VmPageV2, SimError> {
     Ok(VmPageV2::decode_payload(bytes)?)
 }
 
-pub(in crate::sim::virtual_cluster) fn execute(
-    request: VmRequestV1,
-) -> Result<VmReplyV1, SimError> {
-    let VmRequestV1 {
-        tick,
-        worker,
-        lanes,
-        payload,
-    } = request;
-    size(payload.len())?;
-    let mut dec = Decoder::new(&payload);
-    check(
-        tick > 0
-            && worker < MAX_WORKERS
-            && dec.read_bytes(REQUEST.len())? == REQUEST
-            && dec.read_u64()? == tick
-            && dec.read_u8()? == worker,
-        "invalid VM request identity",
-    )?;
+fn read_config(dec: &mut Decoder<'_>) -> Result<VmConfig, SimError> {
     let mut config = VmConfig {
         instructions_per_tick: dec.read_u32()?,
         max_actions_per_tick: dec.read_count_u32(V2_MAX_ACTIONS_PER_CELL, "action limit")?,
@@ -152,6 +136,38 @@ pub(in crate::sim::virtual_cluster) fn execute(
     for cost in &mut config.costs {
         *cost = dec.read_i32()?;
     }
+    Ok(config)
+}
+
+pub(in crate::sim::virtual_cluster) fn execute(
+    request: VmRequestV1,
+) -> Result<VmReplyV1, SimError> {
+    let VmRequestV1 {
+        tick,
+        worker,
+        lanes,
+        payload,
+    } = request;
+    execute_payload(tick, worker, lanes, &payload)
+}
+
+pub(in crate::sim) fn execute_payload(
+    tick: u64,
+    worker: u8,
+    lanes: u32,
+    payload: &[u8],
+) -> Result<VmReplyV1, SimError> {
+    size(payload.len())?;
+    let mut dec = Decoder::new(payload);
+    check(
+        tick > 0
+            && worker < MAX_WORKERS
+            && dec.read_bytes(REQUEST.len())? == REQUEST
+            && dec.read_u64()? == tick
+            && dec.read_u8()? == worker,
+        "invalid VM request identity",
+    )?;
+    let config = read_config(&mut dec)?;
     budget(&config, lanes as usize)?;
     let count = dec.read_count_u32(V2_MAX_GENOMES.min(lanes as usize), "genome count")?;
     let mut genomes = BTreeMap::new();
@@ -161,16 +177,15 @@ pub(in crate::sim::virtual_cluster) fn execute(
         check(genomes.insert(id, genome).is_none(), "duplicate VM genome")?;
     }
     let mut page = states(&mut dec, lanes as usize)?;
-    let input_bytes = size_of::<u64>() + size_of::<[[i32; 16]; 4]>();
     check(
-        dec.remaining() == page.states.len() * input_bytes,
+        dec.remaining() == page.states.len() * INPUT_BYTES,
         "invalid sensory input section",
     )?;
     let mut actions = CellActions::with_limit(config.max_actions_per_tick);
     let mut vm = GeneVm::with_fuel(config, 0);
     let mut enc = Encoder::new();
     enc.write_raw(REPLY);
-    enc.write_raw(blake3::hash(&payload).as_bytes());
+    enc.write_raw(blake3::hash(payload).as_bytes());
     for dto in &mut page.states {
         let genome = genomes
             .get(&dec.read_u64()?)
@@ -212,6 +227,19 @@ pub(in crate::sim::virtual_cluster) fn execute(
     })
 }
 
+fn summary(dec: &mut Decoder<'_>, config: &VmConfig) -> Result<(u32, u32, usize), SimError> {
+    let executed = dec.read_u32()?;
+    let faults = dec.read_u32()?;
+    let count = dec.read_count_u32(config.max_actions_per_tick, "actions")?;
+    check(
+        executed <= config.instructions_per_tick
+            && faults <= executed
+            && count <= executed as usize,
+        "impossible VM instruction counts",
+    )?;
+    Ok((executed, faults, count))
+}
+
 pub(super) fn apply(
     reply: VmReplyV1,
     identity: &blake3::Hash,
@@ -229,15 +257,7 @@ pub(super) fn apply(
     )?;
     let start = outputs.len();
     for task in &group {
-        let executed_instructions = dec.read_u32()?;
-        let faults = dec.read_u32()?;
-        let count = dec.read_count_u32(config.max_actions_per_tick, "actions")?;
-        check(
-            executed_instructions <= config.instructions_per_tick
-                && faults <= executed_instructions
-                && count <= executed_instructions as usize,
-            "impossible VM instruction counts",
-        )?;
+        let (executed_instructions, faults, count) = summary(&mut dec, config)?;
         let mut actions = Vec::new();
         for _ in 0..count {
             actions.push(action_intent_from_v2(&ActionIntentV2::decode_from(
@@ -279,4 +299,131 @@ pub(super) fn apply(
         task.states[0] = vm_state_from_v2(&dto)?.1;
     }
     Ok(())
+}
+
+/// Reuse the canonical page verbatim. Its size may change on the first tick
+/// of a genome or on a new VM fault, so retain the complete length prefix.
+/// The clock, intern table and sensor inputs remain last-known values until
+/// the coordinator sends corrections for the next scheduled activation.
+pub(in crate::sim) fn resident_base(request: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
+    project(request, reply).ok()
+}
+
+fn project(request: &[u8], reply: &[u8]) -> Result<Vec<u8>, SimError> {
+    size(request.len())?;
+    size(reply.len())?;
+    let mut input = Decoder::new(request);
+    let mut output = Decoder::new(reply);
+    check(
+        input.read_bytes(REQUEST.len())? == REQUEST
+            && input.read_u64()? != 0
+            && input.read_u8()? < MAX_WORKERS
+            && output.read_bytes(REPLY.len())? == REPLY
+            && output.read_bytes(blake3::OUT_LEN)? == blake3::hash(request).as_bytes(),
+        "invalid VM base identity",
+    )?;
+    let config = read_config(&mut input)?;
+    let genome_count = input.read_count_u32(V2_MAX_GENOMES.min(MAX_LANES), "genome count")?;
+    let mut genomes = Vec::new();
+    for _ in 0..genome_count {
+        let id = input.read_u64()?;
+        check(
+            genomes.last().is_none_or(|&(prev, _)| id > prev),
+            "unordered VM genome table",
+        )?;
+        let bytes = input.read_len_bytes_u32(MAX_GENOME_BYTES, "genome")?;
+        genomes.push((id, Genome::decode(bytes)?.genes.len()));
+    }
+    let prefix = input.position();
+    let mut before = Decoder::new(input.read_len_bytes_u32(MAX_VM_PAYLOAD_BYTES, "states")?);
+    check(
+        before.read_u16()? == V2_SCHEMA_VERSION,
+        "unsupported VM base page",
+    )?;
+    let lanes = before.read_count_u32(MAX_LANES, "lanes")?;
+    budget(&config, lanes)?;
+    check(
+        lanes > 0 && genome_count <= lanes && input.remaining() == lanes * INPUT_BYTES,
+        "invalid VM base input length",
+    )?;
+    let suffix = input.position();
+    let mut faults = Vec::new();
+    faults
+        .try_reserve_exact(lanes)
+        .map_err(|_| SimError::Invariant("VM lane allocation failed"))?;
+    for _ in 0..lanes {
+        let (_, new_faults, actions) = summary(&mut output, &config)?;
+        faults.push(new_faults);
+        for _ in 0..actions {
+            ActionIntentV2::decode_from(&mut output)?;
+        }
+    }
+    let start = output.position();
+    let mut after = Decoder::new(output.read_len_bytes_u32(MAX_VM_PAYLOAD_BYTES, "states")?);
+    output.finish()?;
+    check(
+        after.read_u16()? == V2_SCHEMA_VERSION && after.read_count_u32(lanes, "lanes")? == lanes,
+        "invalid VM base output length",
+    )?;
+    let mut previous = None;
+    for new_faults in faults {
+        let (id, fuel, total, tick, _) = lane(&mut before)?;
+        let (next_id, remaining, next_total, next_tick, genes) = lane(&mut after)?;
+        let genome = input.read_u64()?;
+        input.read_bytes(SENSE_BYTES)?;
+        check(
+            previous.is_none_or(|prev| prev < id)
+                && id == next_id
+                && (0..=fuel).contains(&remaining)
+                && total.saturating_add(new_faults) == next_total
+                && tick.wrapping_add(1) == next_tick
+                && genomes
+                    .binary_search_by_key(&genome, |g| g.0)
+                    .is_ok_and(|idx| genomes[idx].1 == genes),
+            "VM base lane does not match request",
+        )?;
+        previous = Some(id);
+    }
+    before.finish()?;
+    after.finish()?;
+    let len = prefix + (reply.len() - start) + (request.len() - suffix);
+    size(len)?;
+    let mut base = Vec::new();
+    base.try_reserve_exact(len)
+        .map_err(|_| SimError::Invariant("VM base allocation failed"))?;
+    base.extend_from_slice(&request[..prefix]);
+    base.extend_from_slice(&reply[start..]);
+    base.extend_from_slice(&request[suffix..]);
+    Ok(base)
+}
+
+// Walk the frozen VmStateV2 format without allocating register, memory or
+// epigenome vectors per lane on both ends of a resident connection.
+fn lane(dec: &mut Decoder<'_>) -> Result<(u64, i32, u32, u64, usize), SimError> {
+    use vitagene_protocol::snapshot_v2::{V2_VM_MEMORY_BYTES, V2_VM_REGISTER_COUNT};
+    let id = dec.read_u64()?;
+    check(
+        dec.read_u32()? as usize == V2_VM_REGISTER_COUNT,
+        "invalid VM register count",
+    )?;
+    dec.read_bytes(V2_VM_REGISTER_COUNT * size_of::<i32>())?;
+    check(
+        dec.read_len_bytes_u32(V2_VM_MEMORY_BYTES, "memory")?.len() == V2_VM_MEMORY_BYTES,
+        "invalid VM memory size",
+    )?;
+    dec.read_u32()?; // ip
+    dec.read_u16()?; // active_gene
+    let fuel = dec.read_i32()?;
+    dec.read_bool()?; // eq
+    dec.read_bool()?; // lt
+    dec.read_bool()?; // gt
+    let faults = dec.read_u32()?;
+    if dec.read_option_tag()? {
+        const LAST_FAULT_CODE: u8 = 4;
+        check(dec.read_u8()? <= LAST_FAULT_CODE, "invalid VM fault")?;
+    }
+    dec.read_bool()?; // halted
+    let marks = dec.read_len_bytes_u32(MAX_GENES, "epigenome")?;
+    check(marks.iter().all(|&mark| mark <= 1), "invalid VM epigenome")?;
+    Ok((id, fuel, faults, dec.read_u64()?, marks.len()))
 }

@@ -124,6 +124,135 @@ pub(crate) fn execute(payload: &[u8]) -> Result<Vec<u8>, String> {
     run(payload).map_err(|e| e.to_string())
 }
 
+/// Project the worker's result onto the input layout. Clock and topology
+/// are corrected by the next authoritative request. An unchanged projection
+/// lets the caller retain the old buffer directly.
+pub(super) fn resident_base(request: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
+    if request.len() > MAX_PAYLOAD_BYTES
+        || reply.len() > MAX_PAYLOAD_BYTES
+        || !reply.starts_with(blake3::hash(request).as_bytes())
+    {
+        return None;
+    }
+    let mut dec = Decoder::new(request);
+    let mut answer = Decoder::new(&reply[blake3::OUT_LEN..]);
+    let kind = dec.read_u32().ok()?;
+    if dec.read_u64().ok()? == 0 || dec.read_u8().ok()? >= MAX_REGIONS {
+        return None;
+    }
+    let config = read_config(&mut dec).ok()?;
+    let base = match kind {
+        MOTION => resident_motion(request, &mut dec, &mut answer, &config),
+        PAIRS => resident_bonds(request, &mut dec, &mut answer),
+        _ => return None,
+    }
+    .ok()??;
+    dec.finish().ok()?;
+    answer.finish().ok()?;
+    Some(base)
+}
+
+fn resident_prefix(request: &[u8], length: usize) -> Result<Vec<u8>, SimError> {
+    let mut image = Vec::new();
+    image
+        .try_reserve_exact(request.len())
+        .map_err(|_| SimError::Invariant("resident physics allocation failed"))?;
+    image.extend_from_slice(&request[..length]);
+    Ok(image)
+}
+
+fn resident_motion(
+    request: &[u8],
+    dec: &mut Decoder<'_>,
+    answer: &mut Decoder<'_>,
+    config: &PhysicsConfig,
+) -> Result<Option<Vec<u8>>, SimError> {
+    let mut base = None;
+    for _ in 0..count(dec, MOTION_BYTES)? {
+        let id = CellId(dec.read_u64()?);
+        let velocity_at = dec.position();
+        let old_velocity = read_vec(dec)?;
+        let velocity_end = dec.position();
+        let mass = dec.read_i32()?;
+        check(mass > 0, "invalid resident body mass")?;
+        let carries_at = dec.position();
+        let old = read_carries(dec, config.tick_hz)?;
+        let carries_end = dec.position();
+        let mut updated = answer.clone();
+        let (velocity, remainders, _, _) = read_motion(answer, id, old, config.tick_hz)?;
+        dec.read_bytes(2 * size_of::<[i32; 2]>())?; // Flow and force.
+        if velocity != old_velocity || remainders != old {
+            if base.is_none() {
+                base = Some(resident_prefix(request, request.len())?);
+            }
+            if let Some(bytes) = &mut base {
+                updated.read_u64()?; // Already checked by read_motion.
+                for span in [velocity_at..velocity_end, carries_at..carries_end] {
+                    let value = updated.read_bytes(span.len())?;
+                    bytes[span].copy_from_slice(value);
+                }
+            }
+        }
+    }
+    read_heat(answer)?;
+    Ok(base)
+}
+
+fn resident_bonds(
+    request: &[u8],
+    dec: &mut Decoder<'_>,
+    answer: &mut Decoder<'_>,
+) -> Result<Option<Vec<u8>>, SimError> {
+    let extent = read_vec(dec)?;
+    check(
+        extent.x > Fx::ZERO && extent.y > Fx::ZERO,
+        "invalid resident extent",
+    )?;
+    dec.read_bool()?;
+    let maximum = dec.read_i32()?;
+    let samples = count(dec, SAMPLE_BYTES)?;
+    check(samples == 0 || maximum > 0, "invalid resident radius")?;
+    dec.read_bytes(samples * SAMPLE_BYTES)?;
+    let count_at = dec.position();
+    let bonds = count(dec, BOND_BYTES)?;
+    if bonds == 0 {
+        return Ok(None);
+    }
+    read_heat(answer)?;
+    read_heat(answer)?;
+    check(
+        answer.read_u32()? as usize == bonds,
+        "invalid resident bond count",
+    )?;
+    let mut base = None;
+    let mut kept = 0u32;
+    for _ in 0..bonds {
+        let start = dec.position();
+        let id = BondId(dec.read_u64()?);
+        dec.read_bytes(BOND_BYTES - size_of::<u64>() - size_of::<u32>())?;
+        let strain_at = dec.position();
+        let previous = dec.read_u32()?;
+        let result = read_bond(answer, id)?;
+        if base.is_none() && (result.strain_ticks != previous || result.cause.is_some()) {
+            base = Some(resident_prefix(request, start)?);
+        }
+        if result.cause.is_some() {
+            continue;
+        }
+        kept += 1;
+        if let Some(bytes) = &mut base {
+            bytes.extend_from_slice(&request[start..strain_at]);
+            bytes.extend_from_slice(&result.strain_ticks.to_le_bytes());
+        }
+    }
+    let contacts = count(answer, CONTACT_BYTES)?;
+    answer.read_bytes(contacts * CONTACT_BYTES)?;
+    Ok(base.map(|mut bytes| {
+        bytes[count_at..count_at + size_of::<u32>()].copy_from_slice(&kept.to_le_bytes());
+        bytes
+    }))
+}
+
 fn run(payload: &[u8]) -> Result<Vec<u8>, SimError> {
     check(
         payload.len() <= MAX_PAYLOAD_BYTES,
@@ -448,28 +577,7 @@ impl<'a> Plan<'a> {
             "missing regional bond",
         )?;
         for b in &group.bonds {
-            check(
-                dec.read_u64()? == b.bond_id.raw(),
-                "unexpected regional bond id",
-            )?;
-            let strain_ticks = dec.read_u32()?;
-            let cause = match dec.read_u8()? {
-                NO_BREAK => None,
-                RUPTURE => Some(BondBreakCause::Rupture),
-                OVERSTRAIN => Some(BondBreakCause::Overstrain),
-                _ => return Err(SimError::Invariant("invalid regional bond cause")),
-            };
-            let force_a = read_vec(&mut dec)?;
-            check(
-                cause.is_none() || force_a == Vec2::ZERO,
-                "broken bond retained a force",
-            )?;
-            results.bonds.push(BondResult {
-                id: b.bond_id,
-                strain_ticks,
-                cause,
-                force_a,
-            });
+            results.bonds.push(read_bond(&mut dec, b.bond_id)?);
         }
         let mut previous = None;
         for _ in 0..count(&mut dec, CONTACT_BYTES)? {
@@ -486,6 +594,50 @@ impl<'a> Plan<'a> {
         }
         Ok(dec.finish()?)
     }
+}
+
+fn read_bond(dec: &mut Decoder<'_>, id: BondId) -> Result<BondResult, SimError> {
+    check(dec.read_u64()? == id.raw(), "unexpected regional bond id")?;
+    let strain_ticks = dec.read_u32()?;
+    let cause = match dec.read_u8()? {
+        NO_BREAK => None,
+        RUPTURE => Some(BondBreakCause::Rupture),
+        OVERSTRAIN => Some(BondBreakCause::Overstrain),
+        _ => return Err(SimError::Invariant("invalid regional bond cause")),
+    };
+    let force_a = read_vec(dec)?;
+    check(
+        cause.is_none() || force_a == Vec2::ZERO,
+        "broken bond retained a force",
+    )?;
+    Ok(BondResult {
+        id,
+        strain_ticks,
+        cause,
+        force_a,
+    })
+}
+
+fn read_motion(
+    dec: &mut Decoder<'_>,
+    id: CellId,
+    old: PhysicsRemainders,
+    hz: u32,
+) -> Result<(Vec2, PhysicsRemainders, i64, i64), SimError> {
+    check(id.raw() == dec.read_u64()?, "invalid regional body id")?;
+    let velocity = read_vec(dec)?;
+    let remainders = read_carries(dec, hz)?;
+    let (dx, dy) = (dec.read_i64()?, dec.read_i64()?);
+    let valid = |d: i64, old: u32, new: u32, speed: Fx| {
+        i128::from(d) * i128::from(hz) + i128::from(new)
+            == i128::from(old) + i128::from(speed.raw())
+    };
+    check(
+        valid(dx, old.pos_x, remainders.pos_x, velocity.x)
+            && valid(dy, old.pos_y, remainders.pos_y, velocity.y),
+        "inconsistent regional displacement",
+    )?;
+    Ok((velocity, remainders, dx, dy))
 }
 
 fn read_heat(dec: &mut Decoder<'_>) -> Result<Fx, SimError> {
@@ -581,28 +733,10 @@ pub(super) fn step(
         let mut dec = Decoder::new(&reply[blake3::OUT_LEN..]);
         for &i in &group.owned {
             let mut body = bodies[i];
-            check(body.id.raw() == dec.read_u64()?, "invalid regional body id")?;
-            body.vel = read_vec(&mut dec)?;
-            body.remainders = read_carries(&mut dec, config.tick_hz)?;
-            let (dx, dy) = (dec.read_i64()?, dec.read_i64()?);
-            let valid = |d: i64, old: u32, new: u32, speed: Fx| {
-                i128::from(d) * i128::from(config.tick_hz) + i128::from(new)
-                    == i128::from(old) + i128::from(speed.raw())
-            };
-            check(
-                valid(
-                    dx,
-                    bodies[i].remainders.pos_x,
-                    body.remainders.pos_x,
-                    body.vel.x,
-                ) && valid(
-                    dy,
-                    bodies[i].remainders.pos_y,
-                    body.remainders.pos_y,
-                    body.vel.y,
-                ),
-                "inconsistent regional displacement",
-            )?;
+            let (velocity, remainders, dx, dy) =
+                read_motion(&mut dec, body.id, body.remainders, config.tick_hz)?;
+            body.vel = velocity;
+            body.remainders = remainders;
             body.pos = displaced(world, body.pos, dx, dy, config);
             staged.push((i, body));
         }

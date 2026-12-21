@@ -244,3 +244,59 @@ fn coordinator_rejects_foreign_missing_and_damaged_replies() {
         assert!(result.is_err());
     }
 }
+
+#[test]
+fn resident_vm_retains_each_interned_program_and_replaces_the_full_state_page() {
+    let programs = [
+        assemble("GENE Alpha\n    INC R0, R0\n    EMIT 0, R0\nEND\n").unwrap(),
+        assemble("GENE Beta\n    INC R5, R5\nEND\nGENE Gamma\n    HALT\nEND\n").unwrap(),
+    ];
+    let config = SimConfig {
+        initial_cells: 4,
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::new_with_founders(config, &programs).unwrap();
+    sim.step().unwrap();
+    for vm in sim.vm_states.values_mut() {
+        *vm = VmState::new(0);
+    }
+    let mut resident = None;
+    let sim = step_distributed_v1(sim, 1, |mut requests| {
+        let request = requests.pop().unwrap();
+        let reply = execute_vm_request_v1(request.clone()).unwrap();
+        let base = resident_base(&request.payload, &reply.payload).unwrap();
+        // The epigenomes grew on activation. The length-prefixed page moved
+        // the sensory tail, but its contents must stay intact.
+        assert!(base.len() > request.payload.len());
+        for genome in &programs {
+            let bytes = genome.encode().unwrap();
+            assert_eq!(base.windows(bytes.len()).filter(|&w| w == bytes).count(), 1);
+        }
+        assert!(resident_base(&base, &reply.payload).is_none());
+        let next = VmRequestV1 {
+            payload: base.clone(),
+            ..request.clone()
+        };
+        assert!(execute_vm_request_v1(next).is_ok());
+        for n in 0..reply.payload.len() {
+            assert!(resident_base(&request.payload, &reply.payload[..n]).is_none());
+        }
+        let mut invalid = reply.payload.clone();
+        *invalid.last_mut().unwrap() ^= 1; // Last lane's VM tick.
+        assert!(resident_base(&request.payload, &invalid).is_none());
+        resident = Some((request.payload, base));
+        Ok(vec![reply])
+    })
+    .unwrap();
+    let page = sim
+        .to_snapshot_v2_complete(crate::HOST_WORLD_ID)
+        .unwrap()
+        .vm
+        .encode_payload()
+        .unwrap();
+    let (original, base) = resident.unwrap();
+    let start = base.windows(page.len()).position(|w| w == page).unwrap();
+    let prefix = start - size_of::<u32>();
+    assert_eq!(&original[..prefix], &base[..prefix]);
+    assert!(original.ends_with(&base[start + page.len()..]));
+}
