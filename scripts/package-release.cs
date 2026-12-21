@@ -17,6 +17,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 return ReleasePackager.Run(args);
 
@@ -446,7 +447,15 @@ internal static class ReleasePackager
         AddTree(entries, Path.Combine(root, "assets", "scenarios"), "scenarios", "*.json", false);
         AddFile(entries, Path.Combine(root, "LICENSE"), "LICENSE", false);
         AddFile(entries, Path.Combine(root, "CHANGELOG.md"), "CHANGELOG.md", false);
-        AddFile(entries, Path.Combine(root, "README.md"), "README.md", false);
+        var readme = Path.Combine(root, "README.md");
+        AddFile(entries, readme, "README.md", false);
+        // Ship the README gallery without picking up unrelated local screenshots.
+        var images = Regex.Matches(File.ReadAllText(readme), """(?:\]\(|src=")(assets/readme/[a-z0-9_-]+\.png)[)"]""")
+            .Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal);
+        foreach (var image in images)
+        {
+            AddFile(entries, Path.Combine(root, image), image, false);
+        }
         if (product.IncludeHeadlessReadme)
         {
             AddFile(entries, Path.Combine(root, "apps", "headless", "README.md"), "README-headless.md", false);
@@ -573,7 +582,12 @@ internal static class ReleasePackager
                 "[workspace]\nmembers = [\"apps/headless\"]\n\n[workspace.package]\nversion = \"9.9.9\"\n");
             File.WriteAllText(Path.Combine(root, "LICENSE"), "Fixture license\n");
             File.WriteAllText(Path.Combine(root, "CHANGELOG.md"), "# Changelog\n\n## [9.9.9] - 2026-01-01\n");
-            File.WriteAllText(Path.Combine(root, "README.md"), "# Vitagene\n");
+            Directory.CreateDirectory(Path.Combine(root, "assets", "readme"));
+            File.WriteAllText(Path.Combine(root, "assets/readme/world.png"), "world");
+            File.WriteAllText(Path.Combine(root, "assets/readme/cell.png"), "cell");
+            File.WriteAllText(Path.Combine(root, "assets/readme/draft.png"), "draft");
+            File.WriteAllText(Path.Combine(root, "README.md"),
+                "# Vitagene\n![World](assets/readme/world.png)\n<img src=\"assets/readme/cell.png\">\n");
             File.WriteAllText(Path.Combine(root, "apps/headless/README.md"), "# Headless\n");
             foreach (var member in new[]
             {
@@ -607,9 +621,15 @@ internal static class ReleasePackager
                 File.WriteAllText(path + ".sha256", $"{hash}  {name}\n", Utf8NoBom);
                 using var zip = ZipFile.OpenRead(path);
                 var names = zip.Entries.Select(entry => entry.FullName).ToHashSet();
+                if (names.Contains("assets/readme/draft.png"))
+                {
+                    throw new InvalidOperationException($"self-test: zip {name} includes a draft");
+                }
                 foreach (var expected in new[]
                 {
                     product.BinaryStem + ".exe",
+                    "assets/readme/world.png",
+                    "assets/readme/cell.png",
                     "genomes/reference/g0_phototroph.asm",
                     "scenarios/genesis_phototroph.json",
                     "LICENSE",
@@ -651,6 +671,9 @@ internal static class ReleasePackager
                     }
                 }
                 if (!names.Contains(product.BinaryStem)
+                    || !names.Contains("assets/readme/world.png")
+                    || !names.Contains("assets/readme/cell.png")
+                    || names.Contains("assets/readme/draft.png")
                     || !names.Contains("genomes/reference/g0_phototroph.asm")
                     || !names.Contains("scenarios/genesis_phototroph.json")
                     || !names.Contains("LICENSE")
