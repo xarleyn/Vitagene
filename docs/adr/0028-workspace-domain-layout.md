@@ -251,10 +251,12 @@ release-архива не меняется.
 - В `crates/sim/AGENTS.md`, `crates/runtime/AGENTS.md`,
   `crates/ui/AGENTS.md` закрепляются локальные правила со ссылкой на корневой
   `AGENTS.md` и этот ADR.
-- Автоматическая проверка (`scripts/check-workspace-layout.cs` или тест)
-  проверяет: покрытие всех workspace-крейтов группами, отсутствие `gpui` в
-  `sim`/`runtime` и зависимостей `sim -> ui/apps`, отсутствие `fuzz` в root
-  workspace.
+- [Проверка зависимостей](../../scripts/check-workspace-layout.cs) сверяет
+  состав и имена пакетов с каталогами. Она обходит связи между местными
+  пакетами, включая зависимости для тестов, сборки и выключенных возможностей.
+  Проверяются матрица UI, запрет GPUI вне интерфейса и настольного приложения,
+  отсутствие GPU в симуляции и отдельная сборка фаззинга. Граф внешних
+  библиотек из реестра проверка не разворачивает.
 
 ## Этапы реализации и карточки
 
@@ -273,6 +275,8 @@ release-архива не меняется.
 
 ```sh
 cargo metadata --no-deps --format-version 1
+dotnet run --file scripts/check-workspace-layout.cs -- --self-test
+dotnet run --file scripts/check-workspace-layout.cs
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
@@ -286,6 +290,7 @@ dotnet run --file scripts/check-determinism.cs -- --repeats 3 --out-dir <temp>
 dotnet run --file scripts/check-scientific-corpus.cs -- --self-test
 dotnet run --file scripts/check-scientific-corpus.cs -- --binary target/debug/vitagene-headless
 dotnet run --file scripts/package-release.cs -- --self-test
+dotnet run --file scripts/package-release.cs -- --dry-run
 ```
 
 Дополнительно проверяются отсутствие старых путей/каталогов, работоспособность

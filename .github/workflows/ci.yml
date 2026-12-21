@@ -27,6 +27,21 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  workspace-layout:
+    name: Workspace dependency boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test invalid dependency graphs
+        run: dotnet run --file scripts/check-workspace-layout.cs -- --self-test
+      - name: Check workspace members and dependency graph
+        run: dotnet run --file scripts/check-workspace-layout.cs
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

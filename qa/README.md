@@ -21,6 +21,11 @@
 
 ## Локальные проверки качества (VIT-92)
 
+После перемещения пакета или смены зависимостей выполни из корня проекта
+`dotnet run --file scripts/check-workspace-layout.cs`. При нарушении
+проверка покажет цепочку пакетов до запрещённой зависимости. Примеры
+неверных связей проверяются с `-- --self-test`.
+
 CI-гейт описан в [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) и
 запускается на `push` и `pull_request` для **Linux и Windows** (desktop smoke —
 на Windows). Тулчейн берётся из `rust-toolchain.toml` (**Rust 1.100.1**),
