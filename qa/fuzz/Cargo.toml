@@ -2,6 +2,7 @@
 name = "vitagene-fuzz"
 version = "0.0.0"
 edition = "2024"
+license-file = "../../LICENSE"
 publish = false
 
 [package.metadata]
