@@ -2,7 +2,9 @@
 use super::{SimError, Simulation, StepProbe, StepStage, virtual_cluster};
 use crate::ExecutionRuntime;
 
-pub const MAX_REGIONS: u8 = 16;
+pub const MAX_GRID_SIDE: u8 = 7;
+pub const MAX_REGIONS: u8 = MAX_GRID_SIDE * MAX_GRID_SIDE;
+pub const MAX_STRIPS: u8 = 16;
 pub const MAX_PAYLOAD_BYTES: usize = virtual_cluster::MAX_VM_PAYLOAD_BYTES;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,6 +23,10 @@ pub struct RegionTask {
 /// A fixed assignment spanning exactly one tick. Entries are in region order.
 pub trait RegionExecutor {
     fn partitions(&self) -> u8;
+    /// Zero for legacy strips, otherwise the odd side length of a square grid.
+    fn grid_side(&self) -> u8 {
+        0
+    }
     /// Begin from the last committed tick. A failed step never calls commit.
     fn start_tick(&mut self, _previous: u64) {}
     fn commit_tick(&mut self, _tick: u64) {}
@@ -32,6 +38,37 @@ pub trait RegionExecutor {
     ) -> Result<Vec<Vec<u8>>, String>;
 }
 
+/// Slot 0 is the host. Adding a ring never changes the indices of existing
+/// sites relative to the centre. Each perimeter is numbered in row order.
+pub fn grid_owner(col: u8, row: u8, side: u8) -> u8 {
+    if side == 0 || side > MAX_GRID_SIDE || side.is_multiple_of(2) || col >= side || row >= side {
+        return 0;
+    }
+    let mid = side / 2;
+    let r = col.abs_diff(mid).max(row.abs_diff(mid));
+    if r == 0 {
+        return 0;
+    }
+    let edge = 2 * r;
+    let x = col + r - mid;
+    let y = row + r - mid;
+    let index = if y == 0 {
+        x
+    } else if y == edge {
+        3 * edge - 1 + x
+    } else {
+        edge + 1 + 2 * (y - 1) + u8::from(x == edge)
+    };
+    (edge - 1).pow(2) + index
+}
+
+pub fn owner_xy(x: i64, y: i64, width: i64, height: i64, partitions: u8, side: u8) -> u8 {
+    if side == 0 {
+        return owner_x(x, width, partitions);
+    }
+    grid_owner(owner_x(x, width, side), owner_x(y, height, side), side)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RegionWorld {
     pub world: vitagene_protocol::WorldId,
@@ -41,6 +78,8 @@ pub struct RegionWorld {
 
 /// A host asks for an assignment on its simulation thread, between ticks.
 pub trait RegionSource: Send + Sync {
+    /// Activate the persisted territory, without changing simulation data.
+    fn set_territory(&self, _side: u8) {}
     fn begin_tick(&self) -> Option<Box<dyn RegionExecutor>>;
     fn begin_world_tick(&self, _world: RegionWorld) -> Option<Box<dyn RegionExecutor>> {
         self.begin_tick()
@@ -196,7 +235,17 @@ impl Simulation {
     /// Keep a private recovery point only while remote execution is active.
     /// Decoding a bad worker result must never expose an uncommitted frame.
     pub fn step_regions(&mut self, executor: &mut dyn RegionExecutor) -> Result<(), SimError> {
-        if !(1..=MAX_REGIONS).contains(&executor.partitions()) {
+        let side = executor.grid_side();
+        let valid = match side {
+            0 => (1..=MAX_STRIPS).contains(&executor.partitions()),
+            3 | 5 | 7 => {
+                executor.partitions() == side * side
+                    && self.world.width_cells().is_multiple_of(u32::from(side))
+                    && self.world.height_cells().is_multiple_of(u32::from(side))
+            }
+            _ => false,
+        };
+        if !valid {
             return Err(SimError::Invariant("invalid region count"));
         }
         let backup = self.recovery_copy();

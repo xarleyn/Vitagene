@@ -878,6 +878,8 @@ mod evolution;
 #[cfg(test)]
 #[path = "../tests/unit/execution_plan_tests.rs"]
 mod execution_plan_tests;
+#[cfg(feature = "virtual-cluster")]
+mod expansion;
 mod lifecycle;
 mod migrating_resources;
 #[cfg(feature = "virtual-cluster")]

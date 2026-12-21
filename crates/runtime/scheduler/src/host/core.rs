@@ -134,6 +134,10 @@ impl HostCore {
     }
 
     pub(super) fn sync_identity(&self) {
+        #[cfg(feature = "virtual-cluster")]
+        if let Some(source) = lock(&self.shared.regions).clone() {
+            source.set_territory(self.sim.config().territory_side);
+        }
         let config = crate::snapshot_v2::world_config_to_v2(self.sim.config(), self.world_id)
             .ok()
             .map(Arc::new);

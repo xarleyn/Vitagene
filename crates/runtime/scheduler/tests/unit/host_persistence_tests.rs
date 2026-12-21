@@ -219,6 +219,122 @@ fn list_checkpoints(
 }
 
 #[test]
+#[cfg(feature = "virtual-cluster")]
+fn expanding_a_live_world_preserves_old_branch_and_reloads_both_rings() {
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let mut reference = Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap();
+    let sim = Simulation::from_asm(small_config(), G0_PHOTOTROPH_ASM).unwrap();
+    let host = SimHost::spawn_with_repository(sim, HOST_WORLD_ID, HOST_BRANCH_ID, 0, repo).unwrap();
+    let context = host.trusted_ui_context();
+    step(&host, HOST_BRANCH_ID, 0, 0, 1, 6);
+    reference.run_ticks(6).unwrap();
+    let original = reference.state_hash();
+    assert!(host.expand_territory(&context, 1, 1).is_err());
+    let first = host.expand_territory(&context, 1, 0).unwrap();
+    assert_eq!(first.tick, 6);
+    assert_ne!(first.branch_id, HOST_BRANCH_ID);
+    assert_eq!(host.world_configuration().unwrap().2.territory_side, 3);
+    assert!(host.expand_territory(&context, 1, 0).is_err());
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let initial = repo.branch_head(HOST_BRANCH_ID).unwrap().unwrap();
+    let restored =
+        |id| Simulation::from_snapshot_v2(&repo.load_checkpoint_v2(id).unwrap()).unwrap();
+    assert_eq!(restored(initial).state_hash(), original);
+    reference.expand_ring(1).unwrap();
+    assert_eq!(
+        restored(first.checkpoint_id).state_hash(),
+        reference.state_hash()
+    );
+    step(
+        &host,
+        first.branch_id,
+        first.world_epoch,
+        first.revision,
+        2,
+        3,
+    );
+    reference.run_ticks(3).unwrap();
+    let second = host
+        .expand_territory(&context, 3, first.world_epoch)
+        .unwrap();
+    reference.expand_ring(3).unwrap();
+    assert_eq!(host.world_configuration().unwrap().2.territory_side, 5);
+    let mut resumed = restored(second.checkpoint_id);
+    assert_eq!(resumed.config().territory_side, 5);
+    assert_eq!(resumed.state_hash(), reference.state_hash());
+    resumed.step().unwrap();
+    reference.step().unwrap();
+    assert_eq!(resumed.state_hash(), reference.state_hash());
+    repo.export_vgs_v2(
+        &[initial, first.checkpoint_id, second.checkpoint_id],
+        dir.path().join("rings.vgs"),
+    )
+    .unwrap();
+    let reply = host
+        .request(request_command(
+            3,
+            HOST_WORLD_ID,
+            second.branch_id,
+            second.world_epoch,
+            second.revision,
+            SimCommandV1::Restore(RestoreCommandV1 {
+                checkpoint_id: second.checkpoint_id,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(reply.status, vitagene_protocol::sim::SimStatus::Completed);
+    assert_eq!(host.world_configuration().unwrap().2.territory_side, 5);
+}
+
+#[test]
+#[cfg(feature = "virtual-cluster")]
+#[ignore = "allocates the full 1792×1792 desktop world and writes all three rings"]
+fn desktop_living_large_grid_roundtrips() {
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let sim = crate::desktop_living_simulation().unwrap();
+    let base = sim.config().world.width_cells;
+    let host = SimHost::spawn_with_repository(sim, HOST_WORLD_ID, HOST_BRANCH_ID, 0, repo).unwrap();
+    let context = host.trusted_ui_context();
+    step(&host, HOST_BRANCH_ID, 0, 0, 1, 3);
+    for side in [1u8, 3, 5] {
+        let next = host
+            .expand_territory(&context, side, host.world_epoch())
+            .unwrap();
+        let repo = WorldRepository::open(dir.path()).unwrap();
+        assert_eq!(
+            repo.branch_head(next.branch_id).unwrap(),
+            Some(next.checkpoint_id)
+        );
+        let snapshot = repo.load_checkpoint_v2(next.checkpoint_id).unwrap();
+        let mut resumed = Simulation::from_snapshot_v2(&snapshot).unwrap();
+        drop(snapshot);
+        let width = base * u32::from(side + 2);
+        let config = resumed.config();
+        assert_eq!(config.territory_side, side + 2);
+        assert_eq!(
+            (config.world.width_cells, config.world.height_cells),
+            (width, width)
+        );
+        assert_eq!(resumed.tick().get(), next.tick);
+        resumed.step().unwrap();
+        step(
+            &host,
+            next.branch_id,
+            next.world_epoch,
+            next.revision,
+            u128::from(side) + 1,
+            1,
+        );
+        eprintln!(
+            "Restored and advanced {width}×{width} at tick {}",
+            next.tick
+        );
+    }
+}
+
+#[test]
 fn host_save_query_restore_roundtrip_is_paused_and_preserves_state_hash() {
     let dir = TempDir::new().unwrap();
     let repo = WorldRepository::open(dir.path()).unwrap();

@@ -3,6 +3,11 @@ use super::*;
 impl HostCore {
     pub(crate) fn handle_admin(&mut self, call: HostAdminCall) {
         match call {
+            #[cfg(feature = "virtual-cluster")]
+            HostAdminCall::ExpandTerritory { side, epoch, reply } => {
+                let result = self.expand_territory(side, epoch);
+                let _ = reply.try_send(result);
+            }
             HostAdminCall::QueryProvenance(filter, reply) => {
                 let result = self
                     .persistence

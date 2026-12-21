@@ -76,6 +76,12 @@ impl TrustedUiContext {
 
 /// Internal synchronous admin/sidecar requests handled on the host worker.
 pub(crate) enum HostAdminCall {
+    #[cfg(feature = "virtual-cluster")]
+    ExpandTerritory {
+        side: u8,
+        epoch: u64,
+        reply: SyncSender<Result<vitagene_protocol::sim::ForkResultV1, SimErrorV1>>,
+    },
     QueryProvenance(
         ProvenanceFilter,
         SyncSender<Result<Vec<ProvenanceRecordRow>, SimErrorV1>>,
@@ -439,6 +445,28 @@ fn send_admin<T>(
 }
 
 impl SimHost {
+    /// An explicit local action. No network or MCP command can grow a world.
+    #[cfg(feature = "virtual-cluster")]
+    pub fn expand_territory(
+        &self,
+        context: &TrustedUiContext,
+        side: u8,
+        epoch: u64,
+    ) -> Result<vitagene_protocol::sim::ForkResultV1, SimErrorV1> {
+        if !context.matches(self.world_id(), self.trusted_ui_token) {
+            return Err(admin_err(
+                SimErrorCode::InvalidArgument,
+                false,
+                "Требуется подтверждение ведущего",
+            ));
+        }
+        send_admin(self, |reply| HostAdminCall::ExpandTerritory {
+            side,
+            epoch,
+            reply,
+        })
+    }
+
     /// Mints a trusted local UI context bound to this host instance. This must
     /// only be used by the local trusted UI/approval panel; untrusted wire
     /// clients use [`SimHost::request_v2`] which cannot issue approvals.

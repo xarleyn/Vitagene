@@ -460,6 +460,12 @@ impl SimHost {
     /// Attach an optional execution policy, never a new world or a remote controller.
     #[cfg(feature = "virtual-cluster")]
     pub fn set_region_source(&self, source: Option<Arc<dyn crate::regions::RegionSource>>) {
+        if let Some(source) = &source {
+            source.set_territory(
+                self.world_configuration()
+                    .map_or(1, |(_, _, c)| c.territory_side),
+            );
+        }
         *lock(&self.shared.regions) = source;
     }
 
@@ -905,6 +911,10 @@ struct HostCore {
 mod core;
 mod limits;
 mod persistence;
+#[cfg(feature = "virtual-cluster")]
+mod territory;
+#[cfg(feature = "virtual-cluster")]
+pub(crate) use persistence::field_tile_v2_bytes;
 mod queries;
 mod requests;
 mod stepping;
