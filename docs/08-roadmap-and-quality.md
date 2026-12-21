@@ -219,7 +219,18 @@ apply/checkpoint/`SelectionOrigin`, Compare, Timeline/history, World Browser и
 | UI | GPUI smoke-тесты (`test-support`), golden `ViewFrame`, бенчмарк вьюпорта, отсутствие блокировки UI |
 | Производительность | Criterion-бенчмарки (10k/100k/1M, churn, density), профилирование Tracy; регрессии не принимаются без объяснения |
 
-Команды (после появления кода):
+### Автоматические проверки
+
+При отправке изменений в `main` и в запросах на слияние с этой веткой
+[CodeQL](../.github/workflows/codeql.yml) отдельно анализирует Rust, C# и
+сценарии GitHub Actions. По средам анализ повторяется и без изменений в коде.
+
+По понедельникам [Dependabot](../.github/dependabot.yml) проверяет версии
+GitHub Actions, компилятора Rust и зависимостей Cargo в основном проекте и
+`qa/fuzz`. Обновления `gpui` и `gpui_platform` попадают в отдельную группу,
+чтобы совместимость интерфейса можно было проверить на обеих платформах.
+
+Основные команды для локальной проверки
 
 ```sh
 cargo fmt --all -- --check
