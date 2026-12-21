@@ -118,7 +118,7 @@ Data dir (для desktop `default_repository_dir` и офлайн-обслужи
 semver-версия из workspace, короткий commit (из `VITAGENE_BUILD_COMMIT` /
 `GITHUB_SHA` или `git rev-parse`), профиль сборки и target triple.
 При переходе на новый коммит той же ветки Cargo обновляет номер сборки.
-Для архива без собственного Git передай ревизию через переменную окружения.
+Для архива без истории Git ревизию можно задать через переменную окружения.
 Если её нет, команда покажет `unknown`. Незакоммиченные правки в номере
 ревизии не отражаются.
 
@@ -144,9 +144,9 @@ cargo build --release -p vitagene-headless -p vitagene-mcp -p vitagene-bench -p 
 dotnet run --file scripts/package-release.cs -- --bin-dir target/release --out-dir dist --os windows --arch x86_64
 ```
 
-Портативный архив запускается из любого CWD: распакуйте его и запустите
-`vitagene-headless --scenario genesis_phototroph.json` (ассеты лежат рядом с
-исполняемым файлом). Если бинарник скопирован один, без `genomes/` и
+После распаковки архива команда `vitagene-headless --scenario genesis_phototroph.json`
+работает из любого текущего каталога. Программа ищет данные рядом с
+исполняемым файлом. Если бинарник скопирован один, без `genomes/` и
 `scenarios/`, используются встроенные G0/G1/G2 и базовые сценарии.
 
 Версии и история изменений — в корневом `CHANGELOG.md` (semver-политика:
@@ -197,7 +197,7 @@ cargo run -q -p vitagene-headless -- --compare-hash-files checks-a.json tampered
 
 ## Как увидеть расход кислорода ночью
 
-Из корня репозитория запустите две смены дня и ночи в [Дышащей Лагуне](../../assets/scenarios/breathing_lagoon.json).
+Пример запуска из корня проекта охватывает две смены дня и ночи в [Дышащей Лагуне](../../assets/scenarios/breathing_lagoon.json).
 
 ```sh
 cargo run --release -p vitagene-headless -- --scenario assets/scenarios/breathing_lagoon.json --ticks 600 --summary-every 60 --gas-region 24,28
@@ -213,7 +213,7 @@ cargo run --release -p vitagene-headless -- --scenario assets/scenarios/breathin
 видна уже прошедшая часть. Первая ночь приходится на тики 240–299,
 а отчёт с границами 240 и 300 охватывает тики 241–300.
 
-Разделите значения `*_raw` на 65 536. `produced_raw` и `consumed_raw`
+Единице мира соответствуют 65 536 единиц `*_raw`. `produced_raw` и `consumed_raw`
 показывают производство и расход O₂, `*_inflow_raw` дают чистый приток
 от соседей. `grazed_raw` показывает фактически съеденные F, B и M.
 `returned_nutrients_raw` даёт возврат N в воду при переработке детрита
@@ -406,7 +406,7 @@ json|text`, по умолчанию json) печатает отчёт
 мира. Другой геном в том же локальном слоте приводит к ошибке
 `genesis_mismatch` до первого тика. Версия манифеста остаётся равной 1.
 
-Для старого полного журнала укажите существующий файл `--hash-checks` с
+Для старого полного журнала параметру `--hash-checks` нужен существующий файл с
 контрольным значением в проверяемом интервале. Без него команда `replay`
 завершится с кодом ошибки `unverified_genesis`. При продолжении из одной
 контрольной точки внешний журнал не обязателен.

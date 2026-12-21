@@ -246,7 +246,7 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
   черновика, смена мира при замороженной таблице, размеры окна, палитра,
   сочетания клавиш, локализация и фокус. С настоящим `SimHost` проверяются
   переходы между страницами, фильтры, сравнение, портреты PHN1 и действия.
-  В демонстрационном режиме ожидается `Unavailable`. Для проверки запустите
+  В демонстрационном режиме ожидается `Unavailable`. Для проверки доступны команды
   `cargo test -p vitagene-ui-leaderboard -p vitagene-desktop --no-fail-fast`,
   `cargo fmt -p vitagene-desktop -p vitagene-ui-leaderboard -- --check`,
   `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard --all-targets

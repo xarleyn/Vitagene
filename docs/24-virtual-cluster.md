@@ -9,7 +9,7 @@
 
 ## Убедиться, что повтор пакета не удваивает действие
 
-Из корня репозитория запустите два расчёта. В первом все клетки обслуживает
+Оба расчёта выполняются из корня проекта. В первом все клетки обслуживает
 один узел. Во втором два узла меняются участками каждые два тика, а сообщения
 приходят с задержкой, повторно и в разном порядке.
 
@@ -46,7 +46,7 @@ cargo run --quiet --locked -p vitagene-headless --features virtual-cluster -- cl
 cargo run --quiet --locked -p vitagene-headless --features virtual-cluster -- cluster check --scenario assets/scenarios/genesis_phototroph.json --seed 42 --ticks 18 --partitions 2 --duplicate --drop 4:1
 ```
 
-В JSON из стандартного потока ошибок найдите объект `divergence`.
+В стандартном потоке ошибок появляется JSON с объектом `divergence`.
 Поле `tick` указывает на 4, `worker` на 1. Первое затронутое задание
 относится к клетке 2 в чанке [1, 0]. В поле `actual` будет `worker_failed`
 или `dropped`. Последнее согласованное состояние осталось на тике 3
