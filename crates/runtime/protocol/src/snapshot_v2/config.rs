@@ -1,5 +1,8 @@
 use super::*;
 
+// Optional geometry prefix, followed by the regular configuration extensions.
+const TERRITORY_EXTENSION: u8 = 13;
+
 // ---------------------------------------------------------------------------
 // Configuration DTOs
 // ---------------------------------------------------------------------------
@@ -1060,6 +1063,8 @@ impl PhenotypeMechanicsConfigV2 {
 /// Complete v2 world/simulation configuration section (kind `WorldConfig`, v2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldConfigV2 {
+    /// Side of the physical territory in original world units (one by default).
+    pub territory_side: u8,
     pub world_id: WorldId,
     pub isa_version: u32,
     pub ruleset_version: u32,
@@ -1137,6 +1142,20 @@ impl WorldConfigV2 {
                 actual: self.determinism_profile.len() as u64,
                 limit: V2_MAX_STRING_BYTES as u64,
             });
+        }
+        if !matches!(self.territory_side, 1 | 3 | 5 | 7)
+            || !self
+                .geometry
+                .width_cells
+                .is_multiple_of(u32::from(self.territory_side))
+            || !self
+                .geometry
+                .height_cells
+                .is_multiple_of(u32::from(self.territory_side))
+        {
+            return Err(ProtocolError::InvalidPayload(
+                "invalid territory geometry".into(),
+            ));
         }
         if self.gas_cycle.is_some()
             != matches!(
@@ -1401,6 +1420,10 @@ impl WorldConfigV2 {
         enc.write_bool(self.offspring.mutation_enabled);
         enc.write_u32(self.offspring.mutation_rate_ppm);
         write_opt_u64(&mut enc, self.metrics_max_rows);
+        if self.territory_side != 1 {
+            enc.write_u8(TERRITORY_EXTENSION);
+            enc.write_u8(self.territory_side);
+        }
         if self.kin.is_some() || self.gas_cycle.is_some() {
             // v12 reuses the v11 envelope, even without kin overrides.
             encode_extended_config(self, &mut enc)?;
@@ -1854,6 +1877,18 @@ impl WorldConfigV2 {
             fidelity_cost_per_full_raw: None,
         };
         let metrics_max_rows = read_opt_u64(&mut dec)?;
+        let territory_side = if bytes.get(dec.position()) == Some(&TERRITORY_EXTENSION) {
+            dec.read_u8()?;
+            let side = dec.read_u8()?;
+            if !matches!(side, 3 | 5 | 7) {
+                return Err(ProtocolError::InvalidPayload(
+                    "invalid territory extension".into(),
+                ));
+            }
+            side
+        } else {
+            1
+        };
         let mut abiotic = None;
         let mut conjugation = None;
         let mut differentiation = None;
@@ -2253,6 +2288,7 @@ impl WorldConfigV2 {
         dec.finish()?;
         let value = Self {
             world_id,
+            territory_side,
             isa_version,
             ruleset_version,
             ruleset_hash,

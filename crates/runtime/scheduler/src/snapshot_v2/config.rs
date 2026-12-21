@@ -490,6 +490,7 @@ pub(crate) fn world_config_to_v2(
     let mechanics = &config.mechanics;
     let offspring = &config.offspring;
     let mut dto = WorldConfigV2 {
+        territory_side: config.territory_side,
         world_id,
         isa_version: u32::from(ISA_VERSION),
         ruleset_version: config.ruleset as u32,
@@ -703,6 +704,7 @@ pub(super) fn sim_config_from_v2(dto: &WorldConfigV2) -> Result<SimConfig, SimEr
         .map(|value| usize_from_u64(value, "metrics_max_rows"))
         .transpose()?;
     let mut config = SimConfig {
+        territory_side: dto.territory_side,
         ruleset: crate::Ruleset::from_version(dto.ruleset_version)
             .ok_or_else(|| snap_err("unsupported simulation ruleset"))?,
         world: WorldConfig {

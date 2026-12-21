@@ -399,6 +399,7 @@ impl WorldSnapshotV2 {
     pub fn fixture_v2() -> Self {
         let world_id = WorldId::from_u128(0x5649_5441_4745_4e45_0000_0000_0000_0002);
         let world_config = WorldConfigV2 {
+            territory_side: 1,
             world_id,
             isa_version: 1,
             ruleset_version: 1,

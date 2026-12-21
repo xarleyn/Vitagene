@@ -67,6 +67,8 @@ pub const V2_Q16_ONE_RAW: i32 = 65_536;
 
 /// Maximum cells in a v2 snapshot page.
 pub const V2_MAX_CELLS: usize = 1_048_576;
+/// A 7×7 ring layout with 256² sites per original territory.
+pub const V2_MAX_FIELD_CELLS: usize = 7 * 7 * 256 * 256;
 /// Maximum bonds in a v2 snapshot page.
 pub const V2_MAX_BONDS: usize = 1_048_576;
 /// Maximum physics bodies in a v2 snapshot.
@@ -153,7 +155,7 @@ fn write_i32_vec(
     values: &[i32],
     field: &'static str,
 ) -> Result<(), ProtocolError> {
-    enc.write_count_u32(values.len(), V2_MAX_CELLS, field)?;
+    enc.write_count_u32(values.len(), V2_MAX_FIELD_CELLS, field)?;
     for value in values {
         enc.write_i32(*value);
     }
@@ -179,7 +181,7 @@ fn write_i64_vec(
     values: &[i64],
     field: &'static str,
 ) -> Result<(), ProtocolError> {
-    enc.write_count_u32(values.len(), V2_MAX_CELLS, field)?;
+    enc.write_count_u32(values.len(), V2_MAX_FIELD_CELLS, field)?;
     for value in values {
         enc.write_i64(*value);
     }

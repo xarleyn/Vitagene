@@ -1,6 +1,6 @@
 use super::*;
 use vitagene_protocol::snapshot_v2::{
-    EvolutionLayout, MAX_PAGE_RAW_BYTES, V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS,
+    EvolutionLayout, MAX_PAGE_RAW_BYTES, V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS, V2_MAX_FIELD_CELLS,
     check_instruction_history_count, largest_section_object,
 };
 
@@ -27,11 +27,11 @@ fn evolution_layout(sim: &Simulation) -> Result<EvolutionLayout, SimErrorV1> {
 }
 
 fn check_cell_limit(field: &'static str, count: u64) -> Result<(), SimErrorV1> {
-    if count > V2_MAX_CELLS as u64 {
+    if count > V2_MAX_FIELD_CELLS as u64 {
         let error = vitagene_protocol::ProtocolError::LengthLimitExceeded {
             field,
             actual: count,
-            limit: V2_MAX_CELLS as u64,
+            limit: V2_MAX_FIELD_CELLS as u64,
         };
         return Err(protocol_error(
             SimErrorCode::PersistenceFailure,
@@ -61,7 +61,7 @@ fn check_object_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), S
 
 // FieldStateV2::encode_payload writes all scalar buffers, flow, both organic
 // grids and per-channel sinks before paging.
-fn field_tile_v2_bytes(area: u64, channels: u64) -> u64 {
+pub(crate) fn field_tile_v2_bytes(area: u64, channels: u64) -> u64 {
     const COUNT: u64 = size_of::<u32>() as u64;
     const SCALAR: u64 = size_of::<i32>() as u64;
     const WIDE: u64 = size_of::<i64>() as u64;

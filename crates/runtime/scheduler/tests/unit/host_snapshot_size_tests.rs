@@ -253,7 +253,7 @@ fn field_tile_preflight_matches_the_codec_at_and_above_the_cas_boundary() {
 
 #[test]
 fn field_count_checks_the_wire_limit_even_with_unlimited_cas_capacity() {
-    let area = V2_MAX_CELLS as u64;
+    let area = V2_MAX_FIELD_CELLS as u64;
     check_cell_limit("field_cells", area).unwrap();
     let error = check_cell_limit("field_cells", area + 1).unwrap_err();
     assert_eq!(error.code, SimErrorCode::PersistenceFailure);

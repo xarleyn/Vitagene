@@ -1221,6 +1221,8 @@ impl Ruleset {
 ///   Q16.16 matter in the scheduler's local organic pools (`65536 = 1q`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimConfig {
+    /// Physical territory, independent of the number of connected workers.
+    pub territory_side: u8,
     pub ruleset: Ruleset,
     /// World grid geometry, boundary topology, chunking and spatial index.
     pub world: WorldConfig,
@@ -1317,6 +1319,7 @@ impl Default for SimConfig {
             ..VmConfig::default()
         };
         Self {
+            territory_side: 1,
             ruleset: Ruleset::Ecology,
             world: WorldConfig::new(DEFAULT_WORLD_CELLS, DEFAULT_WORLD_CELLS, Fx::ONE)
                 .with_chunk_size(16),
@@ -1454,6 +1457,18 @@ impl SimConfig {
     /// Validates all embedded configurations and cross-field invariants.
     pub fn validate(&self) -> Result<(), SimConfigError> {
         self.world.validate()?;
+        if !matches!(self.territory_side, 1 | 3 | 5 | 7)
+            || !self
+                .world
+                .width_cells
+                .is_multiple_of(u32::from(self.territory_side))
+            || !self
+                .world
+                .height_cells
+                .is_multiple_of(u32::from(self.territory_side))
+        {
+            return Err(SimConfigError::InvalidTerritory);
+        }
         if self.max_cells == 0 {
             return Err(SimConfigError::ZeroMaxCells);
         }
@@ -1612,6 +1627,8 @@ pub(crate) fn phenotype_config_is_default(config: &SimConfig) -> bool {
 /// Configuration validation errors.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SimConfigError {
+    #[error("territory size does not match world geometry")]
+    InvalidTerritory,
     /// Invalid world configuration.
     #[error("invalid world config: {0}")]
     World(#[from] WorldConfigError),

@@ -46,11 +46,11 @@ impl FieldStateV2 {
         let cells = (self.width as u64)
             .checked_mul(self.height as u64)
             .ok_or(ProtocolError::ArithmeticOverflow)?;
-        if cells > V2_MAX_CELLS as u64 {
+        if cells > V2_MAX_FIELD_CELLS as u64 {
             return Err(ProtocolError::LengthLimitExceeded {
                 field: "field_cells",
                 actual: cells,
-                limit: V2_MAX_CELLS as u64,
+                limit: V2_MAX_FIELD_CELLS as u64,
             });
         }
         let cells = cells as usize;
@@ -99,7 +99,7 @@ impl FieldStateV2 {
             write_i32_vec(&mut enc, &channel.current_raw, "field.current")?;
             write_i32_vec(&mut enc, &channel.next_raw, "field.next")?;
         }
-        enc.write_count_u32(self.flow.len(), V2_MAX_CELLS, "field.flow")?;
+        enc.write_count_u32(self.flow.len(), V2_MAX_FIELD_CELLS, "field.flow")?;
         for value in &self.flow {
             enc.write_i32(value.x_raw);
             enc.write_i32(value.y_raw);
@@ -122,11 +122,11 @@ impl FieldStateV2 {
         let cell_count = (width as u64)
             .checked_mul(height as u64)
             .ok_or(ProtocolError::ArithmeticOverflow)?;
-        if cell_count > V2_MAX_CELLS as u64 {
+        if cell_count > V2_MAX_FIELD_CELLS as u64 {
             return Err(ProtocolError::LengthLimitExceeded {
                 field: "field_cells",
                 actual: cell_count,
-                limit: V2_MAX_CELLS as u64,
+                limit: V2_MAX_FIELD_CELLS as u64,
             });
         }
         let cells = cell_count as usize;
@@ -139,8 +139,8 @@ impl FieldStateV2 {
         let mut channels = Vec::with_capacity(channel_count);
         for _ in 0..channel_count {
             let channel_index = dec.read_u8()?;
-            let current_raw = read_i32_vec(&mut dec, V2_MAX_CELLS, "field.current")?;
-            let next_raw = read_i32_vec(&mut dec, V2_MAX_CELLS, "field.next")?;
+            let current_raw = read_i32_vec(&mut dec, V2_MAX_FIELD_CELLS, "field.current")?;
+            let next_raw = read_i32_vec(&mut dec, V2_MAX_FIELD_CELLS, "field.next")?;
             if current_raw.len() != cells || next_raw.len() != cells {
                 return Err(ProtocolError::InvalidPayload(
                     "v2 field channel length mismatch".to_owned(),
@@ -152,7 +152,7 @@ impl FieldStateV2 {
                 next_raw,
             });
         }
-        let flow_count = dec.read_count_u32(V2_MAX_CELLS, "field.flow")?;
+        let flow_count = dec.read_count_u32(V2_MAX_FIELD_CELLS, "field.flow")?;
         if flow_count != cells {
             return Err(ProtocolError::InvalidPayload(
                 "v2 field flow length mismatch".to_owned(),
@@ -166,8 +166,8 @@ impl FieldStateV2 {
                 y_raw: dec.read_i32()?,
             });
         }
-        let organic_fuel = read_i64_vec(&mut dec, V2_MAX_CELLS, "organic_fuel")?;
-        let organic_detritus = read_i64_vec(&mut dec, V2_MAX_CELLS, "organic_detritus")?;
+        let organic_fuel = read_i64_vec(&mut dec, V2_MAX_FIELD_CELLS, "organic_fuel")?;
+        let organic_detritus = read_i64_vec(&mut dec, V2_MAX_FIELD_CELLS, "organic_detritus")?;
         let chemistry_cumulative_sinks_raw =
             read_i64_vec(&mut dec, V2_MAX_FIELD_CHANNELS, "chemistry_sinks")?;
         dec.finish()?;
