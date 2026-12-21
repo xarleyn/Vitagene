@@ -540,14 +540,14 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
                 },
             });
             print_output(&value, parsed.globals.json, || {
+                // Only the requested labels and public storage counters belong in the summary.
+                let usage = &value["account"];
                 println!(
-                    "quota: scope={} unit={} consumed={} reserved={} soft={:?} hard={:?}",
-                    quota.scope,
-                    quota.unit,
-                    quota.consumed,
-                    quota.reserved,
-                    quota.soft_limit,
-                    quota.hard_limit,
+                    "quota: scope={scope} unit={unit} consumed={} reserved={} soft={:?} hard={:?}",
+                    usage["consumed"],
+                    usage["reserved"],
+                    usage["soft_limit"].as_u64(),
+                    usage["hard_limit"].as_u64(),
                 );
             })?;
             Ok(0)
@@ -576,9 +576,11 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
                 "account": account_json(&quota),
             });
             print_output(&value, parsed.globals.json, || {
+                let limits = &value["account"];
                 println!(
-                    "quota_set: scope={} unit={} soft={:?} hard={:?}",
-                    quota.scope, quota.unit, quota.soft_limit, quota.hard_limit,
+                    "quota_set: scope={scope} unit={unit} soft={:?} hard={:?}",
+                    limits["soft_limit"].as_u64(),
+                    limits["hard_limit"].as_u64(),
                 );
             })?;
             Ok(0)

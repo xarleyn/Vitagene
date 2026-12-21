@@ -883,6 +883,13 @@ fn cli_quota_research_prune_pin_and_tag() {
     ]);
     assert!(cleared["account"]["soft_limit"].is_null());
     assert!(cleared["account"]["hard_limit"].is_null());
+    let output = run_ok(&[
+        "quota", "show", "--world", dir_str, "--scope", "exports", "--unit", "files",
+    ]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "quota: scope=exports unit=files consumed=0 reserved=0 soft=None hard=None"
+    );
 
     // Seed a research job/artifact and a quota ledger entry through persistence.
     {
