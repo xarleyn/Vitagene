@@ -419,12 +419,13 @@ impl WorldGateway {
         })
     }
 
-    /// Two gateway queries can straddle a running desktop tick. Only repeat
-    /// the unpinned observation, never a command or a caller-pinned read.
+    /// A desktop tick or a concurrent headless step can commit between the
+    /// two reads. Only repeat this unpinned observation, never a command or
+    /// a caller-pinned read.
     pub(crate) fn latest_summary(
         &self,
     ) -> Result<(ObservedSnapshot, WorldSummaryV1), AdapterError> {
-        let mut retries = if self.tap.is_some() { 3 } else { 0 };
+        let mut retries = 3;
         loop {
             let observed = self.observe_snapshot()?;
             match self.get_world_summary(&observed) {

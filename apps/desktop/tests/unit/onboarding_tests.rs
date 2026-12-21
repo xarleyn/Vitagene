@@ -3,7 +3,7 @@ use super::*;
 use crate::*;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{TestApp, TestAppWindow};
 use vitagene_protocol::Digest;
@@ -14,6 +14,21 @@ use vitagene_protocol::sim::{
 
 use crate::demo_world::DemoWorld;
 
+fn wait_for_playback(bridge: &SimBridge, expected: SimState) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = bridge.status();
+        if status.state == expected && !status.pending_any() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "playback did not reach {expected:?}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn open_onboarding_desktop() -> (TestApp, TestAppWindow<VitageneDesktop>) {
     let mut app = TestApp::new();
     let mut window = app.open_window(|window, cx| {
@@ -21,6 +36,7 @@ fn open_onboarding_desktop() -> (TestApp, TestAppWindow<VitageneDesktop>) {
     });
     window.update(|view, _, _| {
         view.poll_requested = false;
+        wait_for_playback(&view.bridge, SimState::Paused);
     });
     window.draw();
     (app, window)
@@ -141,11 +157,15 @@ fn onboarding_real_ui_events_complete_steps_and_update_blocked_state() {
         // Real Playback command completes step 1.
         assert_eq!(view.bridge.status().state, SimState::Paused);
         view.toggle_play_inner(cx);
+        wait_for_playback(&view.bridge, SimState::Running);
         assert!(
             view.ui
                 .onboarding
                 .is_completed(OnboardingStep::LaunchObserve)
         );
+        // The UI-only assertions below compare two complete bridge snapshots.
+        view.toggle_play_inner(cx);
+        wait_for_playback(&view.bridge, SimState::Paused);
 
         // Real GetGenome/Genome result completes step 2.
         view.apply_genome_result(GenomeResultV1 {
