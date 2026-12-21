@@ -316,8 +316,10 @@ cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --t
 дополнительный tool (всего 35), а `tool_availability` помечает их `mode:
 "control"`. Набор инструментов чтения и их схемы одинаковы в обоих режимах.
 
-В `reset_world` можно задать `ruleset_version` от 1 до 8.
+В `reset_world` можно задать `ruleset_version` от 1 до 11.
 Версия 7 включает [общую защиту и сенсоры разрыва](../../docs/adr/0042-living-membrane.md).
+Версия 9 добавляет к ней [стягивание краёв и снабжение раны](../../docs/adr/0051-wound-closure.md).
+Версия 11 расширяет правила 9 [кровообращением по всей сети клеток](../../docs/adr/0053-circulation.md).
 При отсутствии параметра действуют настройки сценария, для нового мира
 без указания версии — правила 2. Правила 3 включают
 [проверку геометрии деления и независимость пар](../../docs/adr/0029-division-geometry-and-attachment-pairs.md).
