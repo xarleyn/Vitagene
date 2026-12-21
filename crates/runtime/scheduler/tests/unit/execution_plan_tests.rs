@@ -106,7 +106,7 @@ pub(super) fn dispatch<'a>(
     outputs
 }
 
-fn genesis() -> Simulation {
+pub(super) fn genesis() -> Simulation {
     let config = SimConfig {
         seed: 42,
         initial_cells: 16,

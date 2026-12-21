@@ -57,9 +57,13 @@ impl Simulation {
 
     pub(super) fn vm_and_actions_phase(
         &mut self,
-        observer: &mut impl FnMut(StepStage),
+        observer: &mut impl StepProbe,
     ) -> Result<(), SimError> {
         if self.capture_plan.instruction_cells.is_empty() {
+            #[cfg(feature = "virtual-cluster")]
+            if observer.cluster().is_some() {
+                return self.vm_and_actions_phase_parallel(observer);
+            }
             #[cfg(test)]
             if execution_plan_tests::rayon_active() {
                 return self.vm_and_actions_phase_parallel(observer);
@@ -234,7 +238,7 @@ impl Simulation {
                 self.counters.metabolic_rejected += 1;
             }
         }
-        observer(StepStage::GeneVm);
+        observer.completed(StepStage::GeneVm, self);
         self.obstructions.clear();
         self.resolve_action_batch(resolved)?;
         Ok(())
@@ -249,12 +253,12 @@ impl Simulation {
     /// chunk counts cannot affect state, counters, action order or hash.
     fn vm_and_actions_phase_parallel(
         &mut self,
-        observer: &mut impl FnMut(StepStage),
+        observer: &mut impl StepProbe,
     ) -> Result<(), SimError> {
         let tick = self.tick;
         let live_cells: Vec<&Cell> = self.cells.iter().filter(|cell| cell.is_alive()).collect();
         if live_cells.is_empty() {
-            observer(StepStage::GeneVm);
+            observer.completed(StepStage::GeneVm, self);
             return Ok(());
         }
         for cell in &live_cells {
@@ -332,24 +336,29 @@ impl Simulation {
             .enabled
             .then_some(self.config.transmission.receive_slot);
         let mut outputs = std::thread::scope(|scope| -> Result<Vec<VmChunkOutput>, SimError> {
-            let execute = move |bucket| {
-                run_vm_chunk_tasks(
-                    bucket,
+            let surface = SurfaceSenseContext {
+                sensor_radius,
+                kin_relatedness_threshold_q16,
+                profiles: profile_table_ref,
+                transmission_receive_slot,
+                transmission_potentials: transmission_potentials_ref,
+                obstructions,
+                tissue,
+            };
+            #[cfg(feature = "virtual-cluster")]
+            if let Some(cluster) = observer.cluster() {
+                return virtual_cluster::dispatch(
+                    cluster,
                     world,
+                    tick,
+                    buckets,
                     genomes,
                     vm_config,
-                    ruleset,
-                    tick,
-                    SurfaceSenseContext {
-                        sensor_radius,
-                        kin_relatedness_threshold_q16,
-                        profiles: profile_table_ref,
-                        transmission_receive_slot,
-                        transmission_potentials: transmission_potentials_ref,
-                        obstructions,
-                        tissue,
-                    },
-                )
+                    |cell, reads| surface.sense(world, cell, tick, ruleset, reads),
+                );
+            }
+            let execute = move |bucket| {
+                run_vm_chunk_tasks(bucket, world, genomes, vm_config, ruleset, tick, surface)
             };
             #[cfg(test)]
             if execution_plan_tests::rayon_active() {
@@ -464,7 +473,7 @@ impl Simulation {
             }
         }
 
-        observer(StepStage::GeneVm);
+        observer.completed(StepStage::GeneVm, self);
         self.obstructions.clear();
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())
@@ -473,10 +482,7 @@ impl Simulation {
     /// Sequential VM hot path without debugger capture. Iterates the cell
     /// store directly in canonical `CellId` order, avoiding per-cell map
     /// lookups for cell fields and energy write-back.
-    fn vm_and_actions_phase_fast(
-        &mut self,
-        observer: &mut impl FnMut(StepStage),
-    ) -> Result<(), SimError> {
+    fn vm_and_actions_phase_fast(&mut self, observer: &mut impl StepProbe) -> Result<(), SimError> {
         let tick = self.tick;
         let profile_table = self.vm_kin_profiles();
         let transmission_potentials = self.transmission_potentials();
@@ -594,7 +600,7 @@ impl Simulation {
             }
         }
 
-        observer(StepStage::GeneVm);
+        observer.completed(StepStage::GeneVm, self);
         self.obstructions.clear();
         self.resolve_ordered_actions(resolved.ordered())?;
         Ok(())

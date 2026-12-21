@@ -211,6 +211,7 @@ struct VmChunkOutput {
 /// Runs independent GeneVM lanes for one worker. Reads immutable world,
 /// genome and cell snapshots only and writes into its disjoint state/result
 /// slices; no shared mutable state or RNG is touched.
+#[derive(Clone, Copy)]
 struct SurfaceSenseContext<'a> {
     sensor_radius: Fx,
     kin_relatedness_threshold_q16: i32,
@@ -220,6 +221,44 @@ struct SurfaceSenseContext<'a> {
     obstructions: &'a BTreeMap<CellId, u8>,
     tissue: tissue::TissueContext<'a>,
 }
+
+impl SurfaceSenseContext<'_> {
+    fn sense(
+        self,
+        world: &World,
+        cell: &Cell,
+        tick: Tick,
+        ruleset: crate::Ruleset,
+        reads: SensorReads,
+    ) -> SenseInputs {
+        let transmission_receive = self
+            .transmission_receive_slot
+            .filter(|_| reads.signals())
+            .map(|slot| {
+                (
+                    slot,
+                    self.transmission_potentials
+                        .get(&cell.id)
+                        .copied()
+                        .unwrap_or(0),
+                )
+            });
+        sense_inputs_for_context(
+            world,
+            cell,
+            tick,
+            ruleset,
+            self.sensor_radius,
+            self.kin_relatedness_threshold_q16,
+            reads_kin(reads).then(|| batch_relatedness(self.profiles, cell.id)),
+            transmission_receive,
+            Some(self.obstructions),
+            Some(self.tissue),
+            reads,
+        )
+    }
+}
+
 fn run_vm_chunk_tasks(
     tasks: Vec<VmChunkTask<'_>>,
     world: &World,
@@ -245,32 +284,7 @@ fn run_vm_chunk_tasks(
                 .get_with_reads(cell.genome)
                 .expect("genome presence prechecked before parallel VM phase");
             let energy_before = cell.energy_raw.max(0);
-            let transmission_receive = surface
-                .transmission_receive_slot
-                .filter(|_| reads.signals())
-                .map(|slot| {
-                    (
-                        slot,
-                        surface
-                            .transmission_potentials
-                            .get(&cell.id)
-                            .copied()
-                            .unwrap_or(0),
-                    )
-                });
-            let inputs = sense_inputs_for_context(
-                world,
-                cell,
-                tick,
-                ruleset,
-                surface.sensor_radius,
-                surface.kin_relatedness_threshold_q16,
-                reads_kin(reads).then(|| batch_relatedness(surface.profiles, cell.id)),
-                transmission_receive,
-                Some(surface.obstructions),
-                Some(surface.tissue),
-                reads,
-            );
+            let inputs = surface.sense(world, cell, tick, ruleset, reads);
             let state_slot = &mut states[lane];
             std::mem::swap(&mut vm.state, state_slot);
             vm.state.fuel = energy_before;
@@ -873,11 +887,14 @@ pub use seasons::SeasonalPhase;
 #[path = "../tests/unit/sensor_read_tests.rs"]
 mod sensor_read_tests;
 mod step;
+use step::StepProbe;
 pub use step::StepStage;
 mod surface;
 mod tissue;
 pub(crate) use tissue::TissueTrace;
 mod transmission;
+#[cfg(feature = "virtual-cluster")]
+pub mod virtual_cluster;
 mod vm;
 
 #[derive(Clone, Copy, Default)]

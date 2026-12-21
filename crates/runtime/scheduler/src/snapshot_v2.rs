@@ -699,7 +699,7 @@ fn restore_transmission_junctions(
     Ok(junctions)
 }
 
-fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {
+pub(crate) fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {
     match *intent {
         ActionIntent::Move { heading, distance } => ActionIntentV2::Move { heading, distance },
         ActionIntent::Rotate { delta } => ActionIntentV2::Rotate { delta },
@@ -735,7 +735,7 @@ fn action_intent_to_v2(intent: &ActionIntent) -> ActionIntentV2 {
     }
 }
 
-fn action_intent_from_v2(intent: &ActionIntentV2) -> ActionIntent {
+pub(crate) fn action_intent_from_v2(intent: &ActionIntentV2) -> ActionIntent {
     match *intent {
         ActionIntentV2::Move { heading, distance } => ActionIntent::Move { heading, distance },
         ActionIntentV2::Rotate { delta } => ActionIntent::Rotate { delta },
@@ -1191,7 +1191,7 @@ fn fault_from_code(code: u8) -> Result<FaultKind, SimError> {
     })
 }
 
-fn vm_state_to_v2(cell_id: CellId, state: &VmState) -> VmStateV2 {
+pub(crate) fn vm_state_to_v2(cell_id: CellId, state: &VmState) -> VmStateV2 {
     VmStateV2 {
         cell_id: cell_id.raw(),
         registers: state.registers.to_vec(),
@@ -1212,7 +1212,7 @@ fn vm_state_to_v2(cell_id: CellId, state: &VmState) -> VmStateV2 {
     }
 }
 
-fn vm_state_from_v2(dto: &VmStateV2) -> Result<(CellId, VmState), SimError> {
+pub(crate) fn vm_state_from_v2(dto: &VmStateV2) -> Result<(CellId, VmState), SimError> {
     if dto.registers.len() != V2_VM_REGISTER_COUNT {
         return Err(snap_err("vm register count mismatch"));
     }

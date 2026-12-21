@@ -253,7 +253,8 @@ pub enum ActionIntentV2 {
 }
 
 impl ActionIntentV2 {
-    pub(crate) fn encode_into(&self, enc: &mut Encoder) {
+    /// Append the canonical intent used by checkpoints and VM worker replies.
+    pub fn encode_into(&self, enc: &mut Encoder) {
         match *self {
             Self::Move { heading, distance } => {
                 enc.write_u8(0);
@@ -349,7 +350,8 @@ impl ActionIntentV2 {
         }
     }
 
-    pub(crate) fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
+    /// Read one intent, rejecting unknown tags and truncated operands.
+    pub fn decode_from(dec: &mut Decoder<'_>) -> Result<Self, ProtocolError> {
         Ok(match dec.read_u8()? {
             0 => Self::Move {
                 heading: dec.read_i32()?,

@@ -22,6 +22,14 @@ use vitagene_world::WorldError;
 /// configuration, violated internal invariants, or a subsystem fatal error.
 #[derive(Debug, thiserror::Error)]
 pub enum SimError {
+    /// External VM worker pool failed to complete the submitted batch.
+    #[cfg(feature = "virtual-cluster")]
+    #[error("VM transport error: {0}")]
+    VmTransport(String),
+    /// The virtual cluster stopped at a failed worker barrier.
+    #[cfg(feature = "virtual-cluster")]
+    #[error("{0}")]
+    VirtualCluster(Box<crate::virtual_cluster::DivergenceV1>),
     /// Invalid simulation configuration.
     #[error("invalid simulation config: {0}")]
     Config(#[from] crate::SimConfigError),

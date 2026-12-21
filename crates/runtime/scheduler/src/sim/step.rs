@@ -20,6 +20,23 @@ pub enum StepStage {
     Analytics,
 }
 
+// Statically dispatched. In normal builds this only forwards the benchmark
+// marker (or the empty closure in step), with no plan in authoritative state.
+pub(super) trait StepProbe {
+    fn completed(&mut self, stage: StepStage, sim: &Simulation);
+
+    #[cfg(feature = "virtual-cluster")]
+    fn cluster(&mut self) -> Option<virtual_cluster::Link<'_>> {
+        None
+    }
+}
+
+impl<F: FnMut(StepStage)> StepProbe for F {
+    fn completed(&mut self, stage: StepStage, _: &Simulation) {
+        self(stage);
+    }
+}
+
 impl Simulation {
     /// Advances the simulation by one processed base tick.
     ///
@@ -27,22 +44,22 @@ impl Simulation {
     /// and also discarded when the step fails, so partial mid-tick captures
     /// never escape to the host.
     pub fn step(&mut self) -> Result<(), SimError> {
-        self.step_impl(|_| {})
+        self.step_impl(&mut |_| {})
     }
 
     /// Reports completed stages in execution order on the caller thread.
     /// Skipped stages emit no marker. Discard samples if the step fails.
     #[cfg(feature = "phase-timings")]
-    pub fn step_observed(&mut self, observer: impl FnMut(StepStage)) -> Result<(), SimError> {
-        self.step_impl(observer)
+    pub fn step_observed(&mut self, mut observer: impl FnMut(StepStage)) -> Result<(), SimError> {
+        self.step_impl(&mut observer)
     }
 
-    fn step_impl(&mut self, mut observer: impl FnMut(StepStage)) -> Result<(), SimError> {
+    pub(super) fn step_impl(&mut self, observer: &mut impl StepProbe) -> Result<(), SimError> {
         self.tick_capture = TickCapture::default();
         self.gas_activity.clear();
         let next = self.tick.checked_next().ok_or(SimError::TickOverflow)?;
         self.ensure_tick_organism_ids(next)?;
-        let result = self.step_inner(next, &mut observer);
+        let result = self.step_inner(next, observer);
         if result.is_err() {
             self.tick_capture = TickCapture::default();
             self.gas_activity.clear();
@@ -93,11 +110,7 @@ impl Simulation {
         Ok(())
     }
 
-    fn step_inner(
-        &mut self,
-        next: Tick,
-        observer: &mut impl FnMut(StepStage),
-    ) -> Result<(), SimError> {
+    fn step_inner(&mut self, next: Tick, observer: &mut impl StepProbe) -> Result<(), SimError> {
         self.tick = next;
         if self.config.ruleset.uses_straits() {
             self.apply_straits_currents(next);
@@ -115,12 +128,12 @@ impl Simulation {
             );
         }
         let cadence = self.config.cadence;
-        observer(StepStage::Setup);
+        observer.completed(StepStage::Setup, self);
         // A test-only phase probe pinpoints the first differing computation.
         macro_rules! phase {
             ($name:ident, $stage:ident $(, $arg:expr)?) => {{
                 self.$name($($arg)?)?;
-                observer(StepStage::$stage);
+                observer.completed(StepStage::$stage, self);
                 #[cfg(test)]
                 execution_plan_tests::observe(self, stringify!($name));
             }};
