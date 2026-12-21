@@ -14,6 +14,7 @@ impl Render for DesktopRuntime {
             "viewport-controls-open-guide",
             a11y_ui::ControlKind::Button,
         ));
+        self.sync_nexus_focus(window, cx);
         self.sync_a11y_overlay_focus(window, cx);
         // Wizard and editor share an overlay. A replaced control cannot
         // retain keyboard focus across a page transition.

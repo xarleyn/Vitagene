@@ -25,6 +25,7 @@ vitagene-persistence.workspace = true
 vitagene-protocol.workspace = true
 vitagene-render.workspace = true
 vitagene-scheduler.workspace = true
+vitagene-lan.workspace = true
 vitagene-mcp.workspace = true
 vitagene-ui-leaderboard.workspace = true
 

@@ -124,6 +124,6 @@ fn rail_tooltips_use_full_localized_names_and_compact_distinct_glyphs() {
             "rail tooltip for {id} must not be a placeholder letter"
         );
     }
-    assert_eq!(seen_ids.len(), 6, "remaining rail actions");
-    assert_eq!(glyphs.len(), 6, "unique rail glyphs");
+    assert_eq!(seen_ids.len(), RailAction::ALL.len(), "unique rail actions");
+    assert_eq!(glyphs.len(), RailAction::ALL.len(), "unique rail glyphs");
 }

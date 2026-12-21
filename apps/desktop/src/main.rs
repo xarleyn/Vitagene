@@ -100,6 +100,7 @@ mod intervention_tests;
 mod interventions;
 #[cfg_attr(not(test), allow(dead_code))]
 mod interventions_ui;
+mod lan;
 #[cfg(test)]
 #[path = "../tests/unit/leaderboard_tests.rs"]
 mod leaderboard_tests;
@@ -109,6 +110,7 @@ mod localize;
 #[cfg(test)]
 #[path = "../tests/unit/navigation_tests.rs"]
 mod navigation_tests;
+mod nexus_ui;
 #[cfg_attr(not(test), allow(dead_code))]
 mod onboarding;
 mod phenotype_batch;
@@ -1102,6 +1104,8 @@ struct DesktopRuntime {
     interventions: InterventionsState,
     /// AI Activity & provenance read-only panel + approvals/revocation state (VIT-73).
     ai_activity: AiActivityState,
+    /// Ephemeral LAN controls and the last observed execution window.
+    nexus: nexus_ui::Nexus,
     /// Correlated in-flight Genome Lab safe-apply v2 operation.
     genome_lab_apply_pending: Option<PendingLabApply>,
     /// Desktop scenario catalog resolved through the shared asset resolver.

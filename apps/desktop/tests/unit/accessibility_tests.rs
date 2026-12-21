@@ -198,6 +198,123 @@ fn read_overlay(view: &Entity<DesktopRuntime>, cx: &mut VisualTestContext) -> Ov
     cx.update(|_, app| view.read(app).ui.overlay)
 }
 
+#[test]
+fn nexus_shortcut_opens_a_keyboard_accessible_offline_dialog() {
+    with_a11y_desktop(|view, cx| {
+        let _ = draw_tree(&view, cx);
+        ctrl_shift(cx, "n");
+        assert_eq!(read_overlay(&view, cx), Overlay::Nexus);
+        let tree = draw_tree(&view, cx);
+        named_control(&tree, "Dialog", &tr(Language::En, "nexus.title"));
+        for key in ["nexus.host.button", "nexus.search.button"] {
+            let label = tr(Language::En, key);
+            named_control(&tree, "Button", &label);
+            tab_to_named(&view, cx, "Button", &label);
+        }
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+    });
+}
+
+#[test]
+fn nexus_search_selects_the_matching_host_and_keeps_digits_private() {
+    use crate::lan::{LanMode, LanServer, LanSnapshot};
+    with_a11y_desktop(|view, cx| {
+        let _ = draw_tree(&view, cx);
+        let server = LanServer {
+            name: "Vitagene · AB12".into(),
+            address: "192.168.1.25:47382".into(),
+        };
+        let label = format!("{} · {}", server.name, server.address);
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.ui.open_overlay(Overlay::Nexus);
+                runtime.nexus.observe(LanSnapshot {
+                    mode: LanMode::Searching,
+                    servers: vec![server],
+                    ..Default::default()
+                });
+                cx.notify();
+            })
+        });
+        tab_to_named(&view, cx, "Button", &label);
+        tap_key(cx, "enter");
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_label(&tree),
+            Some(tr(Language::En, "nexus.code").as_str())
+        );
+        for c in "01234567".chars() {
+            type_char(cx, c);
+        }
+        let tree = draw_tree(&view, cx);
+        assert_eq!(
+            focused_node(&tree).unwrap()["aria"]["value"],
+            "8 of 8 digits entered"
+        );
+        assert!(!tree.to_string().contains("01234567"));
+        named_control(&tree, "Button", &tr(Language::En, "nexus.join"));
+        tap_key(cx, "escape");
+        assert_eq!(read_overlay(&view, cx), Overlay::None);
+    });
+}
+
+#[test]
+fn nexus_map_shows_actual_host_regions_and_disappears_for_a_worker() {
+    use crate::lan::{LanMode, LanNode, LanSnapshot};
+    with_a11y_desktop(|view, cx| {
+        cx.simulate_resize(size(px(1024.), px(576.)));
+        let _ = draw_tree(&view, cx);
+        let mut snapshot = LanSnapshot {
+            mode: LanMode::Hosting,
+            tick: 77,
+            nodes: vec![
+                LanNode {
+                    local: true,
+                    busy_us: 320_000,
+                    ..Default::default()
+                },
+                LanNode {
+                    name: "PC-2".into(),
+                    busy_us: 950_000,
+                    units_vm: 150,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        for scale in [100, 150] {
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.ui.set_language(Language::Ru);
+                    runtime.ui.visual.set_scale_percent(scale);
+                    runtime.ui.open_overlay(Overlay::Nexus);
+                    runtime.nexus.observe(snapshot.clone());
+                    cx.notify();
+                })
+            });
+            let tree = draw_tree(&view, cx);
+            named_control(&tree, "Group", "Регион 1 · Этот компьютер · 32%");
+            named_control(&tree, "Group", "Регион 2 · PC-2 · 95%");
+            let bounds = cx.debug_bounds("nexus-overlay").unwrap();
+            assert!(bounds.size.width <= px(1024.) && bounds.size.height <= px(576.));
+            let map = cx.debug_bounds("nexus-map").unwrap();
+            assert!(map.size.width > px(0.) && map.size.width <= bounds.size.width);
+        }
+        snapshot.mode = LanMode::Working;
+        snapshot.nodes.truncate(1);
+        cx.update(|_, app| {
+            view.update(app, |runtime, cx| {
+                runtime.nexus.observe(snapshot);
+                cx.notify();
+            })
+        });
+        let tree = draw_tree(&view, cx);
+        named_control(&tree, "Button", &tr(Language::Ru, "nexus.stop.join"));
+        assert!(cx.debug_bounds("nexus-map").is_none());
+    });
+}
+
 fn hover_tree_dump(tree: &Value) -> String {
     serde_json::to_string_pretty(tree).unwrap_or_default()
 }
@@ -414,7 +531,7 @@ fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
 
         // Deterministic Tab focus order begins at the top bar and visits rail.
         let mut order = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..(5 + RailAction::ALL.len()) {
             tap_key(cx, "tab");
             let tree = draw_tree(&view, cx);
             order.push(focused_element_id(&tree).unwrap_or_else(|| "<none>".to_string()));
@@ -439,6 +556,7 @@ fn accessibility_tree_exposes_named_panels_buttons_states_and_focus_order() {
                 "rail-world-browser",
                 "rail-interventions",
                 "rail-ai-activity",
+                "rail-nexus",
             ],
             "rail follows top bar in focus order"
         );
@@ -471,6 +589,7 @@ fn accessibility_every_overlay_has_named_dialog_modal_flag_and_focus_trap() {
             (Overlay::Timeline, "timeline.title"),
             (Overlay::WorldBrowser, "wb.title"),
             (Overlay::AiActivity, "ai.title"),
+            (Overlay::Nexus, "nexus.title"),
             (Overlay::Help, "help.title"),
         ];
         for (overlay, title_key) in overlays {

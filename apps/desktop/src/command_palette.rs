@@ -73,6 +73,7 @@ pub enum PaletteAction {
     OpenTimeline,
     OpenWorldBrowser,
     OpenAiActivity,
+    OpenNexus,
     OpenLeaderboard,
     OpenHelp,
     OpenEditEnvironment,
@@ -525,6 +526,12 @@ pub fn build_palette_entries(
             PaletteAction::OpenAiActivity,
         ),
         (
+            "settings.nexus",
+            "palette.action.open_nexus",
+            Some("Ctrl+Shift+N"),
+            PaletteAction::OpenNexus,
+        ),
+        (
             "settings.help",
             "palette.action.open_help",
             Some("F1"),
@@ -890,6 +897,7 @@ fn extra_search_keys(id: &str) -> &'static [&'static str] {
         "settings.interventions" => &["palette.action.open_interventions"],
         "settings.timeline" => &["palette.action.open_timeline"],
         "settings.ai_activity" => &["palette.action.open_ai_activity"],
+        "settings.nexus" => &["palette.action.open_nexus"],
         vitagene_ui_leaderboard::LEADERBOARD_COMMAND_ID => &[
             "palette.action.open_leaderboard",
             "palette.action.open_leaderboard_detail",

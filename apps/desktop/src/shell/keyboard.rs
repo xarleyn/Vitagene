@@ -93,6 +93,10 @@ impl DesktopRuntime {
         }
         let focused_key = focused_shell.as_ref().map(|(key, _, _)| key.as_str());
         let focused_kind = focused_shell.as_ref().map(|(_, kind, _)| *kind);
+        if self.ui.overlay == Overlay::Nexus && self.nexus_input(event, focused_key, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let viewport_context =
             root_focused || matches!(focused_kind, Some(a11y_ui::ControlKind::Viewport));
         let activation_key = matches!(key, "enter" | "space");
@@ -167,6 +171,11 @@ impl DesktopRuntime {
             }
             if modifiers.shift && lower == "a" {
                 self.open_ai_activity(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if modifiers.shift && lower == "n" {
+                self.open_nexus(cx);
                 cx.stop_propagation();
                 return;
             }
@@ -310,7 +319,7 @@ impl DesktopRuntime {
                         self.palette_scroll.scroll_to_item(self.ui.palette.selected);
                     }
                 }
-                Overlay::Settings => {
+                Overlay::Settings | Overlay::Nexus => {
                     if key == "escape" {
                         self.close_overlay(cx);
                     }

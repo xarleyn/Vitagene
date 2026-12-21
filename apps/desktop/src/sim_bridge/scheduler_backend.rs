@@ -175,6 +175,7 @@ impl SchedulerBackend {
     /// [`SchedulerBackend::with_checkpoint_support`].
     pub fn from_host(host: SimHost) -> Self {
         let host = Arc::new(host);
+        crate::lan::attach(&host);
         let world_id = host.world_id();
         let branch_id = host.branch_id();
         let world_epoch = host.world_epoch();

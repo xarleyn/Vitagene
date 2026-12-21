@@ -261,6 +261,7 @@ impl DesktopRuntime {
             PaletteAction::OpenAiActivity => {
                 self.open_ai_activity(cx);
             }
+            PaletteAction::OpenNexus => self.open_nexus(cx),
             PaletteAction::OpenLeaderboard => {
                 self.open_leaderboard(cx);
             }

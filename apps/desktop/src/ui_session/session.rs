@@ -148,6 +148,7 @@ pub enum Overlay {
     Timeline,
     WorldBrowser,
     AiActivity,
+    Nexus,
     Help,
     Leaderboard,
 }

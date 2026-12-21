@@ -789,6 +789,7 @@ impl DesktopRuntime {
             Overlay::Timeline => Some(self.timeline_overlay(cx)),
             Overlay::WorldBrowser => Some(self.world_browser_overlay(cx)),
             Overlay::AiActivity => Some(self.ai_activity_overlay(cx)),
+            Overlay::Nexus => Some(self.nexus_overlay(window, cx)),
             Overlay::Help => Some(self.help_overlay(cx)),
             Overlay::Leaderboard => Some(self.leaderboard_overlay(window, cx)),
         }

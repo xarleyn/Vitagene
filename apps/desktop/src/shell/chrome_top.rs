@@ -38,16 +38,18 @@ pub(crate) enum RailAction {
     WorldBrowser,
     Interventions,
     AiActivity,
+    Nexus,
 }
 
 impl RailAction {
-    pub(crate) const ALL: [RailAction; 6] = [
+    pub(crate) const ALL: [RailAction; 7] = [
         RailAction::GenomeLab,
         RailAction::Checkpoints,
         RailAction::Timeline,
         RailAction::WorldBrowser,
         RailAction::Interventions,
         RailAction::AiActivity,
+        RailAction::Nexus,
     ];
 
     pub(crate) const fn id(self) -> &'static str {
@@ -58,6 +60,7 @@ impl RailAction {
             RailAction::WorldBrowser => "rail-world-browser",
             RailAction::Interventions => "rail-interventions",
             RailAction::AiActivity => "rail-ai-activity",
+            RailAction::Nexus => "rail-nexus",
         }
     }
 
@@ -69,6 +72,7 @@ impl RailAction {
             RailAction::WorldBrowser => "◈",
             RailAction::Interventions => "⚡",
             RailAction::AiActivity => "✦",
+            RailAction::Nexus => "⊞",
         }
     }
 
@@ -80,6 +84,7 @@ impl RailAction {
             RailAction::WorldBrowser => "rail.world_browser",
             RailAction::Interventions => "rail.interventions",
             RailAction::AiActivity => "rail.ai_activity",
+            RailAction::Nexus => "rail.nexus",
         }
     }
 
@@ -91,6 +96,7 @@ impl RailAction {
             RailAction::WorldBrowser => Overlay::WorldBrowser,
             RailAction::Interventions => Overlay::Interventions,
             RailAction::AiActivity => Overlay::AiActivity,
+            RailAction::Nexus => Overlay::Nexus,
         }
     }
 
@@ -102,6 +108,7 @@ impl RailAction {
             RailAction::WorldBrowser => runtime.open_world_browser(cx),
             RailAction::Interventions => runtime.open_interventions(cx),
             RailAction::AiActivity => runtime.open_ai_activity(cx),
+            RailAction::Nexus => runtime.open_nexus(cx),
         }
     }
 }
@@ -349,6 +356,7 @@ impl DesktopRuntime {
             .role(gpui::Role::Navigation)
             .aria_label(tr(lang, "a11y.region.left_rail"))
             .w(px(self.metrics().left_rail_width()))
+            .overflow_y_scroll()
             .flex_none()
             .flex()
             .flex_col()

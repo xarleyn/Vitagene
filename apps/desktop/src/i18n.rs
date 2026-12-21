@@ -18,6 +18,7 @@ mod en_5;
 mod en_6;
 mod en_7;
 mod en_8;
+mod nexus;
 mod ru_1;
 mod ru_2;
 mod ru_3;
@@ -50,6 +51,7 @@ use en_7::*;
 use en_8::EN_8;
 #[allow(unused_imports)]
 use en_8::*;
+use nexus::{NEXUS_EN, NEXUS_RU};
 use ru_1::RU_1;
 #[allow(unused_imports)]
 use ru_1::*;
@@ -199,9 +201,9 @@ macro_rules! concat_catalogs {
 }
 
 pub const CATALOG_EN: &[(&str, &str)] =
-    concat_catalogs!(EN_1, EN_2, EN_3, EN_4, EN_5, EN_6, EN_7, EN_8);
+    concat_catalogs!(EN_1, EN_2, EN_3, EN_4, EN_5, EN_6, EN_7, EN_8, NEXUS_EN);
 pub const CATALOG_RU: &[(&str, &str)] =
-    concat_catalogs!(RU_1, RU_2, RU_3, RU_4, RU_5, RU_6, RU_7, RU_8);
+    concat_catalogs!(RU_1, RU_2, RU_3, RU_4, RU_5, RU_6, RU_7, RU_8, NEXUS_RU);
 
 /// Deterministic linear lookup in one catalog (catalogs are small and kept in
 /// source order; no hash-map iteration is involved).

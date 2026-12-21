@@ -1589,6 +1589,7 @@ fn rail_actions_are_glyph_icons_with_full_names_and_no_dead_wls_buttons() {
             Overlay::Interventions,
         ),
         ("rail-ai-activity", "rail.ai_activity", Overlay::AiActivity),
+        ("rail-nexus", "rail.nexus", Overlay::Nexus),
     ];
     assert_eq!(RailAction::ALL.len(), expected.len());
     let mut seen_overlays = std::collections::BTreeSet::new();

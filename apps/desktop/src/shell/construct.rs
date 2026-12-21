@@ -169,6 +169,7 @@ impl DesktopRuntime {
             leaderboard,
             interventions: InterventionsState::new(),
             ai_activity: AiActivityState::new(),
+            nexus: Default::default(),
             genome_lab_apply_pending: None,
             scenario_catalog: scenario_catalog::ScenarioCatalog::load_from_env(),
             workshop: Default::default(),
