@@ -1,0 +1,44 @@
+{
+  "name": "pulse_corona",
+  "schema_version": 2,
+  "ruleset_version": 11,
+  "description": "Пульс короны. Клетки передают энергию, топливо, биомассу и материал мембраны по цепочкам связей к местам дефицита.",
+  "founders": [
+    { "genome": "../genomes/reference/g29_pulse.asm", "count": 25 },
+    { "genome": "../genomes/reference/g10_stalker.asm", "count": 2 },
+    { "genome": "../genomes/reference/g3_sunseed.asm", "count": 2 }
+  ],
+  "founder_layout": "explicit",
+  "founder_positions_q16": [
+    [548864,548864], [684032,548864], [819200,548864], [954368,548864], [1089536,548864],
+    [548864,684032], [684032,684032], [819200,684032], [954368,684032], [1089536,684032],
+    [548864,819200], [684032,819200], [819200,819200], [954368,819200], [1089536,819200],
+    [548864,954368], [684032,954368], [819200,954368], [954368,954368], [1089536,954368],
+    [548864,1089536], [684032,1089536], [819200,1089536], [954368,1089536], [1089536,1089536],
+    [819200,413696], [413696,819200], [1224704,819200], [819200,1224704]
+  ],
+  "seed": 42,
+  "ticks": 3600,
+  "initial_cells": 29,
+  "max_cells": 128,
+  "world_width_cells": 5,
+  "world_height_cells": 5,
+  "cell_size_q16": 327680,
+  "chunk_size": 4,
+  "light_cycle": {
+    "period_ticks": 300,
+    "on_ticks": 240,
+    "on_level_q16": 65536,
+    "off_level_q16": 0
+  },
+  "nutrients_q16": 3145728,
+  "oxygen_q16": 2097152,
+  "carbon_dioxide_q16": 4194304,
+  "oxygen_diffusion_q16": 8192,
+  "carbon_dioxide_diffusion_q16": 8192,
+  "decomposition_rate_q16": 128,
+  "initial_fuel_raw": 0,
+  "initial_detritus_raw": 0,
+  "mutation_enabled": false,
+  "summary_every": 60
+}

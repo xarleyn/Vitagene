@@ -38,6 +38,128 @@ fn living() -> Simulation {
     load_world(repository(), "scenarios/living_corona.json", |_| {})
 }
 
+fn mending() -> Simulation {
+    load_world(repository(), "scenarios/mending_corona.json", |_| {})
+}
+
+fn pulse() -> Simulation {
+    load_world(repository(), "scenarios/pulse_corona.json", |_| {})
+}
+
+#[test]
+fn pulse_feeds_the_wound_and_restores_mid_flow() {
+    use vitagene_protocol::sim::SIM_TRANSFER_ENERGY;
+    for victims in [RIM_LOSS, &CORE] {
+        let mut sim = pulse();
+        let sites = wound(&mut sim, victims);
+        let gas = sim.gas_inventory().unwrap().closed_sums();
+        let mut counts = [0u64; 7];
+        let mut first = None;
+        let mut resumed = None::<Simulation>;
+        for _ in 0..600 {
+            sim.step().unwrap();
+            assert!(sim.audit().balanced);
+            assert_eq!(gas, sim.gas_inventory().unwrap().closed_sums());
+            if let Some(other) = &mut resumed {
+                other.step().unwrap();
+                assert_eq!(sim.state_hash(), other.state_hash());
+            }
+            for event in &sim.tick_capture().transfers {
+                assert!(event.bond_id.is_some());
+                counts[usize::from(event.substance)] += 1;
+                if event.substance == SIM_TRANSFER_ENERGY && resumed.is_none() {
+                    let mut other = restored_tissue(&sim);
+                    other
+                        .set_execution_runtime(
+                            vitagene_scheduler::ExecutionRuntime::new(2, 8).unwrap(),
+                        )
+                        .unwrap();
+                    resumed = Some(other);
+                }
+            }
+            if first.is_none() && attached_replacements(&sim, &sites) == sites.len() {
+                first = Some(sim.tick().get());
+            }
+        }
+        let end = attached_replacements(&sim, &sites);
+        println!(
+            "pulse lost={victims:?} first={first:?} at_720={end} counts={counts:?} hash={}",
+            sim.state_hash_hex()
+        );
+        assert_eq!(sim.counters().vm_faults, 0);
+        assert!(resumed.is_some());
+        assert!(counts[1..=3].iter().all(|count| *count > 0));
+        assert_eq!(end, victims.len());
+        let (closed, hash) = if victims == CORE {
+            (
+                426,
+                "1fd5b7d8e0b2d0f9e650271bf2a3deeb5fcbdc5e3df1a269a97be8a40d2b9b64",
+            )
+        } else {
+            (
+                210,
+                "2f5fd827ebdb6a73f25f981b33bcbb39f2b6c45c1bff4b2fc6eb8f99b60c8d5f",
+            )
+        };
+        assert_eq!(first, Some(closed));
+        assert_eq!(sim.state_hash_hex(), hash);
+    }
+}
+
+#[test]
+fn pulse_valves_change_the_outcome_of_a_deep_cut() {
+    let mut outcomes = Vec::new();
+    for (energy, matter) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut sim = load_with_genomes(
+            repository(),
+            "scenarios/pulse_corona.json",
+            |_| {},
+            |src| {
+                // Preserve both copy cost and VM fuel. R5 is scratch space.
+                let mut src = src.to_owned();
+                if !energy {
+                    src = src.replace("TRANSFER R7, R6, 6", "LOAD R5, #0");
+                }
+                if !matter {
+                    src = src
+                        .replace("TRANSFER R9, R6, 2", "LOAD R5, #0")
+                        .replace("TRANSFER R8, R6, 3", "LOAD R5, #0");
+                }
+                src
+            },
+        );
+        let sites = wound(&mut sim, &CORE);
+        let result = closure(&mut sim, &sites);
+        println!("energy={energy} structure={matter} first_and_final={result:?}");
+        outcomes.push(result);
+    }
+    assert_eq!(
+        outcomes,
+        [(Some(426), 9), (Some(600), 9), (Some(696), 9), (None, 7)]
+    );
+}
+
+#[test]
+fn pulse_survives_founder_turnover_and_reconnects() {
+    let mut sim = pulse();
+    let family = sim.cells().get(CENTER).unwrap().genome;
+    let gas = sim.gas_inventory().unwrap().closed_sums();
+    sim.run_ticks(3900).unwrap();
+    let mut descendants = sim
+        .cells()
+        .iter()
+        .filter(|c| c.genome == family && c.birth_tick.get() > 0);
+    let first = descendants.next().unwrap();
+    let component = sim.components().component_of(first.id).unwrap();
+    let linked = 1 + descendants
+        .filter(|c| sim.components().component_of(c.id) == Some(component))
+        .count();
+    assert!(linked >= TISSUE as usize);
+    assert!(sim.audit().balanced);
+    assert_eq!(gas, sim.gas_inventory().unwrap().closed_sums());
+    assert_eq!(sim.counters().vm_faults, 0);
+}
+
 fn load_world(root: PathBuf, path: &str, configure: impl FnOnce(&mut SimConfig)) -> Simulation {
     load_with_genomes(root, path, configure, str::to_owned)
 }
@@ -81,7 +203,7 @@ fn restored_tissue(sim: &Simulation) -> Simulation {
     let restored = Simulation::from_snapshot_v2(&snapshot).unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
     let tissue = &mut snapshot.scheduler.combat.as_mut().unwrap().tissue;
-    tissue.push(*tissue.last().unwrap());
+    tissue.push(tissue.last().unwrap().clone());
     assert!(snapshot.scheduler.encode_payload().is_err());
     assert!(Simulation::from_snapshot_v2(&snapshot).is_err());
     let tissue = &mut snapshot.scheduler.combat.as_mut().unwrap().tissue;
@@ -303,6 +425,290 @@ fn living_corona_broadcasts_impact_and_neighbours_pay_for_protection() {
 
 fn rim(id: CellId) -> bool {
     id.raw() <= TISSUE && !CORE.contains(&id.raw())
+}
+
+const CUT: u64 = 120;
+const RIM_LOSS: &[u64] = &[2, 3, 4];
+
+fn wound(sim: &mut Simulation, victims: &[u64]) -> Vec<Vec2> {
+    sim.run_ticks(CUT).unwrap();
+    assert_eq!(sim.bonds().len(), 40);
+    let mut sites = vec![];
+    for &id in victims {
+        sites.push(sim.cells().get(CellId(id)).unwrap().position);
+        sim.kill_cell(CellId(id), DeathCause::UserCommand)
+            .unwrap()
+            .unwrap();
+    }
+    assert!(sim.audit().balanced);
+    sites
+}
+
+fn attached_replacements(sim: &Simulation, sites: &[Vec2]) -> usize {
+    let anchor = sim.cells().get(CellId(1)).unwrap();
+    let original = sim.components().component_of(anchor.id).unwrap();
+    let mut counted = BTreeSet::new();
+    sites
+        .iter()
+        .filter(|&&site| {
+            sim.cells().iter().any(|c| {
+                c.birth_tick.get() > CUT
+                    && c.genome == anchor.genome
+                    && c.bond_slots.iter().any(Option::is_some)
+                    && covers(sim, c.id, site)
+                    && sim.components().component_of(c.id) == Some(original)
+                    && counted.insert(c.id)
+            })
+        })
+        .count()
+}
+
+fn closure(sim: &mut Simulation, sites: &[Vec2]) -> (Option<u64>, usize) {
+    let gas = sim.gas_inventory().unwrap().closed_sums();
+    let mut first = None;
+    for _ in 0..600 {
+        sim.step().unwrap();
+        assert!(sim.audit().balanced);
+        assert_eq!(gas, sim.gas_inventory().unwrap().closed_sums());
+        if first.is_none() && attached_replacements(sim, sites) == sites.len() {
+            first = Some(sim.tick().get());
+        }
+    }
+    assert_eq!(sim.counters().vm_faults, 0);
+    (first, attached_replacements(sim, sites))
+}
+
+#[test]
+fn multi_site_repair_grows_inward_even_when_the_last_victim_loses_all_bonds() {
+    for victims in [
+        &[12, 13, 14][..],
+        &[7, 8, 12, 13],
+        RIM_LOSS,
+        &[8, 12, 13, 14, 18],
+        &[8, 12, 14, 18, 13],
+        &CORE,
+        &[7, 8, 9, 12, 14, 17, 18, 19, 13],
+    ] {
+        let mut sim = mending();
+        let sites = wound(&mut sim, victims);
+        let (first, end) = closure(&mut sim, &sites);
+        println!("lost={victims:?} closed={first:?} at_720={end}");
+        assert!(first.is_some(), "{victims:?}");
+        if victims == CORE {
+            assert_eq!(end, CORE.len());
+        }
+    }
+}
+
+fn control(cinch: bool, supply: bool) -> Simulation {
+    load_with_genomes(
+        repository(),
+        "scenarios/mending_corona.json",
+        |_| {},
+        |src| {
+            let mut text = src.to_owned();
+            if !cinch {
+                text = text.replace("MOVE R11, R5", "ADD R11, R11, R10");
+            }
+            if !supply {
+                text = text
+                    .replace("TRANSFER R0, R5, 2", "ADD R11, R11, R10")
+                    .replace("TRANSFER R0, R5, 3", "ADD R11, R11, R10");
+            }
+            text
+        },
+    )
+}
+
+#[test]
+fn both_repair_genes_contribute_to_closing_the_deep_cut() {
+    let mut times = Vec::new();
+    for (name, mut sim) in [
+        ("G27", living()),
+        ("G28", mending()),
+        ("no cinch", control(false, true)),
+        ("no supply", control(true, false)),
+        ("neither", control(false, false)),
+    ] {
+        let sites = wound(&mut sim, &CORE);
+        let (first, end) = closure(&mut sim, &sites);
+        println!(
+            "{name} closed={first:?} at_720={end} hash={}",
+            sim.state_hash_hex()
+        );
+        times.push(first);
+        if name == "G28" {
+            assert_eq!(end, CORE.len());
+            assert_eq!(
+                sim.state_hash_hex(),
+                "ae7ea92817ea83dbc9f9220b4d5569009554404faf8b6493efc0e066b85b48ae"
+            );
+        }
+    }
+    assert_eq!(times, [None, Some(506), Some(602), Some(698), None]);
+}
+
+#[test]
+fn supply_request_is_local_to_two_bonds_and_the_edge_keeps_its_stock() {
+    let mut sim = mending();
+    let sites = wound(&mut sim, RIM_LOSS);
+    // Middle column, from the lip to the undamaged opposite rim.
+    let demand = |id| sim.sense_inputs(CellId(id)).unwrap().received_signal(12);
+    assert_eq!(demand(8), 0);
+    assert_eq!(demand(13), Fx::ONE.raw());
+    assert_eq!(demand(18), Fx::HALF.raw());
+    assert_eq!(demand(23), 0);
+    let lip = sim.cells().get(CellId(8)).unwrap();
+    let inputs = sim.sense_inputs(lip.id).unwrap();
+    assert_eq!(inputs.received_signal(11), lip.free_membrane_raw());
+    assert_eq!(
+        inputs.received_signal(13),
+        sim.world()
+            .min_image_delta(lip.position, sites[1])
+            .length()
+            .raw()
+    );
+    assert_eq!(sim.sense_inputs(CENTER).unwrap().received_signal(13), 0);
+}
+
+#[test]
+fn the_centre_supplies_both_materials_through_a_relay_and_lips_contract() {
+    let mut spans = Vec::new();
+    for (cinch, supply) in [(true, true), (false, true), (true, false)] {
+        let mut sim = control(cinch, supply);
+        let sites = wound(&mut sim, RIM_LOSS);
+        let mut routed = BTreeSet::new();
+        let mut transfers = 0;
+        let mut from_centre = [0; 2];
+        let mut arrived = [0; 2];
+        let mut moves = 0;
+        for _ in 0..48 {
+            sim.step().unwrap();
+            for tr in &sim.tick_capture().transfers {
+                if matches!(tr.substance, 2 | 3) {
+                    transfers += 1;
+                    assert!(tr.bond_id.is_some());
+                    let ix = (tr.substance - 2) as usize;
+                    if tr.source == CENTER && flags(&sim, tr.target) & Flag::OPEN_GAP != 0 {
+                        from_centre[ix] += 1;
+                    }
+                    if CORE.contains(&tr.source.raw())
+                        && flags(&sim, tr.target) & Flag::OPEN_GAP == 0
+                    {
+                        routed.insert((tr.target, ix));
+                    }
+                    if routed.contains(&(tr.source, ix))
+                        && flags(&sim, tr.target) & Flag::OPEN_GAP != 0
+                    {
+                        arrived[ix] += 1;
+                    }
+                }
+            }
+            assert!(sim.audit().balanced);
+        }
+        for &id in &[1, 5, 7, 8, 9] {
+            moves += sim.career(CellId(id)).unwrap().counts.movement_raw;
+        }
+        let edge = sim.cells().get(CellId(8)).unwrap();
+        let span = sim
+            .world()
+            .min_image_delta(edge.position, sites[1])
+            .length()
+            .raw();
+        println!(
+            "cinch={cinch} supply={supply} transfers={transfers} from13={from_centre:?} relay={arrived:?} cost={moves} span={span}"
+        );
+        assert_eq!(moves > 0, cinch);
+        assert_eq!(transfers > 0, supply);
+        if supply {
+            assert!(from_centre.iter().all(|&count| count > 0));
+            assert!(arrived.iter().all(|&count| count > 0));
+        }
+        spans.push(span);
+    }
+    assert!(spans[0] < spans[1]);
+}
+
+#[test]
+fn multi_wound_queue_round_trips_and_replays_every_tick() {
+    let mut sim = mending();
+    wound(&mut sim, &CORE);
+    let mut snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    let bytes = snapshot.scheduler.encode_payload().unwrap();
+    assert!(bytes.windows(4).any(|tag| tag == b"TIS2"));
+    let queue = &mut snapshot
+        .scheduler
+        .combat
+        .as_mut()
+        .unwrap()
+        .tissue
+        .iter_mut()
+        .find(|t| !t.pending.is_empty())
+        .unwrap()
+        .pending;
+    queue.push(queue[0]);
+    assert!(snapshot.scheduler.encode_payload().is_err());
+    assert!(Simulation::from_snapshot_v2(&snapshot).is_err());
+    snapshot.scheduler = SchedulerStateV2::decode_payload(&bytes).unwrap();
+    check_portable_demo(sim, snapshot, "mending-corona", "VITAGENE_WOUND_DEMO_DIR");
+}
+
+#[test]
+fn pulse_demo_round_trips_and_replays_every_tick() {
+    let mut sim = pulse();
+    wound(&mut sim, RIM_LOSS);
+    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    check_portable_demo(sim, snapshot, "pulse-corona", "VITAGENE_PULSE_DEMO_DIR");
+}
+
+fn check_portable_demo(
+    mut sim: Simulation,
+    snapshot: vitagene_protocol::WorldSnapshotV2,
+    name: &str,
+    output_var: &str,
+) {
+    use vitagene_persistence::{CommitRequest, VgsImportOptions, WorldRepository};
+    use vitagene_scheduler::HOST_BRANCH_ID;
+    let tmp = tempfile::tempdir().unwrap();
+    let src = WorldRepository::open(tmp.path().join("source")).unwrap();
+    let id = src
+        .commit_snapshot_v2(
+            &snapshot,
+            CommitRequest::manual(
+                HOST_BRANCH_ID,
+                None,
+                concat!("vitagene-headless/", env!("CARGO_PKG_VERSION")),
+            )
+            .with_created_at_unix(0)
+            .with_branch_name(name),
+        )
+        .unwrap();
+    let filename = format!("{name}-{CUT}.vgs");
+    let path = tmp.path().join(&filename);
+    src.export_vgs_v2(&[id], &path).unwrap();
+    let dest = WorldRepository::open(tmp.path().join("restore")).unwrap();
+    dest.import_vgs(&path, &VgsImportOptions::default())
+        .unwrap();
+    let mut restored = Simulation::from_snapshot_v2(&dest.load_checkpoint_v2(id).unwrap()).unwrap();
+    restored.set_workers(2).unwrap();
+    assert_eq!(sim.state_hash(), restored.state_hash());
+    for _ in 0..600 {
+        sim.step().unwrap();
+        restored.step().unwrap();
+        assert_eq!(
+            sim.state_hash(),
+            restored.state_hash(),
+            "tick {}",
+            sim.tick().get()
+        );
+    }
+    if let Some(dir) = std::env::var_os(output_var) {
+        let output = PathBuf::from(dir);
+        std::fs::create_dir_all(&output).unwrap();
+        let target = output.join(&filename);
+        assert!(!target.exists(), "refusing to overwrite an existing demo");
+        std::fs::copy(path, target).unwrap();
+    }
 }
 
 #[test]

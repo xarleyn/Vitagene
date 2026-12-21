@@ -69,6 +69,10 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         source: include_str!("../../../genomes/navigation/pathfinder.asm"),
     },
     EmbeddedAsset {
+        relative_path: "genomes/navigation/reef_scout.asm",
+        source: include_str!("../../../genomes/navigation/reef_scout.asm"),
+    },
+    EmbeddedAsset {
         relative_path: "genomes/navigation/wake_follower.asm",
         source: include_str!("../../../genomes/navigation/wake_follower.asm"),
     },
@@ -220,6 +224,14 @@ pub const EMBEDDED_GENOMES: &[EmbeddedAsset] = &[
         relative_path: "genomes/reference/g27_mantle.asm",
         source: include_str!("../../../genomes/reference/g27_mantle.asm"),
     },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g28_suture.asm",
+        source: include_str!("../../../genomes/reference/g28_suture.asm"),
+    },
+    EmbeddedAsset {
+        relative_path: "genomes/reference/g29_pulse.asm",
+        source: include_str!("../../../genomes/reference/g29_pulse.asm"),
+    },
 ];
 
 /// Base scenarios embedded into the binary (all shipped scenario fixtures).
@@ -227,6 +239,10 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/living_straits.json",
         source: include_str!("../../../scenarios/living_straits.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/reef_contact.json",
+        source: include_str!("../../../scenarios/reef_contact.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/dark_starvation.json",
@@ -271,6 +287,14 @@ pub const EMBEDDED_SCENARIOS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         relative_path: "scenarios/living_corona.json",
         source: include_str!("../../../scenarios/living_corona.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/mending_corona.json",
+        source: include_str!("../../../scenarios/mending_corona.json"),
+    },
+    EmbeddedAsset {
+        relative_path: "scenarios/pulse_corona.json",
+        source: include_str!("../../../scenarios/pulse_corona.json"),
     },
     EmbeddedAsset {
         relative_path: "scenarios/genesis_phototroph.json",

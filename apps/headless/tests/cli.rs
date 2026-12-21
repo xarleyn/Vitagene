@@ -19,6 +19,28 @@ fn run_ok(args: &[&str]) -> String {
 }
 
 #[test]
+fn reef_contact_replays_the_shipped_scouts_and_preserves_balance() {
+    let output = run_ok(&[
+        "--scenario",
+        "scenarios/reef_contact.json",
+        "--summary-every",
+        "0",
+    ]);
+    assert!(
+        output.contains("final: tick=600 live_cells=4 births=0 deaths=0"),
+        "{output}"
+    );
+    assert!(output.contains("matter_residual_raw=0 energy_residual_raw=0 balanced=true"));
+    assert!(output.contains("vm_faults=0"));
+    assert!(
+        output.contains(
+            "state_hash: 2c30a3d907fdafbc330140e5d1748864bcd02623e8312ae073ed357d31d971aa"
+        ),
+        "{output}"
+    );
+}
+
+#[test]
 fn cli_g0_sample_120_ticks_8_cells_divides_and_is_deterministic() {
     // All eight G0 founders divide at tick 104 in the default world.
     let args = [
