@@ -1,4 +1,6 @@
-//! Vertical strips follow the scheduler's X ordering. Timing is observational.
+//! The map mirrors scheduler assignments. Timing is observational.
+
+mod grid;
 
 use super::view::{band, heading, row, stack, text};
 use super::*;
@@ -74,7 +76,7 @@ fn byte_size(bytes: u64, lang: Language) -> String {
     format!("{value} {}", tr(lang, unit))
 }
 
-fn map(data: &LanSnapshot, width: f32, lang: Language) -> Div {
+fn strips(data: &LanSnapshot, width: f32, lang: Language) -> Div {
     let per_node = (width.min(960.0) * 0.94 - 60.0) / data.nodes.len() as f32;
     let strips = data.nodes.iter().enumerate().map(|(index, node)| {
         let (status, accent) = placement(node, data.mode, lang);
@@ -208,6 +210,12 @@ fn node_card(node: &LanNode, index: usize, data: &LanSnapshot, lang: Language) -
         );
     }
     if data.tick == 0 {
+        if data.grid_side != 0
+            && data.mode == LanMode::Hosting
+            && data.nodes.iter().all(|node| node.local)
+        {
+            return card;
+        }
         return card.child(text(tr(lang, "nexus.wait"), MUTED));
     }
     let traffic = byte_size(node.bytes, lang);
@@ -236,7 +244,13 @@ fn node_card(node: &LanNode, index: usize, data: &LanSnapshot, lang: Language) -
     card.child(metrics)
 }
 
-pub(super) fn telemetry(data: &LanSnapshot, width: f32, lang: Language) -> Div {
+pub(super) fn telemetry(
+    data: &LanSnapshot,
+    viewport: gpui::Size<f32>,
+    lang: Language,
+    inspected: usize,
+    cx: &mut Context<DesktopRuntime>,
+) -> Div {
     let mut panel = stack();
     if data.tick != 0 {
         panel = panel.child(heading(tr_fmt(
@@ -252,7 +266,10 @@ pub(super) fn telemetry(data: &LanSnapshot, width: f32, lang: Language) -> Div {
         return panel.child(text(tr(lang, "nexus.no_nodes"), MUTED));
     }
     if data.mode == LanMode::Hosting {
-        panel = panel.child(map(data, width, lang));
+        if data.grid_side != 0 {
+            return panel.child(grid::map(data, viewport, lang, inspected, cx));
+        }
+        panel = panel.child(strips(data, viewport.width, lang));
     }
     panel.children(
         data.nodes

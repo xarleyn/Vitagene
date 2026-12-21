@@ -498,6 +498,15 @@ impl SchedulerBackend {
 }
 
 impl FrameSource for SchedulerBackend {
+    fn expand_territory(&mut self, side: u8, epoch: u64) -> Result<(u64, u64), SimErrorV1> {
+        let context = self.host.trusted_ui_context();
+        let result = self.host.expand_territory(&context, side, epoch)?;
+        self.branch_id = result.branch_id;
+        self.world_epoch = result.world_epoch;
+        self.revision = result.revision;
+        Ok((result.tick, result.revision))
+    }
+
     fn world_configuration(
         &self,
     ) -> Option<(

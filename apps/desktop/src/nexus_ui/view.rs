@@ -254,9 +254,15 @@ impl DesktopRuntime {
         let lang = self.ui.language;
         let data = &self.nexus.snapshot;
         let (mode_key, color) = mode(data.mode);
-        let logical_width = window.viewport_size().width.as_f32() / self.metrics().factor();
+        let viewport = window.viewport_size();
+        let scale = self.metrics().factor();
+        let logical_size = gpui::size(
+            viewport.width.as_f32() / scale,
+            viewport.height.as_f32() / scale,
+        );
         let title = tr(lang, "nexus.title");
         let stop_key = match data.mode {
+            _ if data.expanding => None,
             LanMode::Off => None,
             LanMode::Hosting => Some("nexus.stop.host"),
             LanMode::Searching => Some("nexus.stop.search"),
@@ -290,6 +296,7 @@ impl DesktopRuntime {
         }
         for (index, msg) in [
             data.error.as_deref().map(network_label),
+            data.expansion_error.as_deref().map(network_label),
             self.nexus.form.notice.map(|key| tr(lang, key)),
         ]
         .into_iter()
@@ -304,14 +311,22 @@ impl DesktopRuntime {
             );
         }
         match data.mode {
-            LanMode::Off => body = body.child(self.nexus_start(logical_width >= 640.0, cx)),
+            LanMode::Off => body = body.child(self.nexus_start(logical_size.width >= 640.0, cx)),
             LanMode::Searching => body = body.child(self.nexus_search(window, cx)),
             LanMode::Connecting => body = body.child(text(tr(lang, "nexus.pending"), CYAN)),
             LanMode::Hosting | LanMode::Working => {
                 if data.mode == LanMode::Hosting {
-                    body = body.child(self.nexus_host_info());
+                    body = body
+                        .child(self.nexus_host_info())
+                        .child(self.nexus_expansion(cx));
                 }
-                body = body.child(work::telemetry(data, logical_width, lang));
+                body = body.child(work::telemetry(
+                    data,
+                    logical_size,
+                    lang,
+                    self.nexus.inspected,
+                    cx,
+                ));
             }
         }
         let card = stack()

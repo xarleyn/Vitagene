@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use crate::lan::{Lan, LanAction, LanMode, LanServer, LanSnapshot};
 use crate::*;
 
+mod expansion;
 mod view;
 mod work;
 
@@ -25,6 +26,9 @@ pub(crate) struct Nexus {
     refresh: Option<gpui::Task<()>>,
     form: JoinForm,
     focus: Option<&'static str>,
+    confirm_side: Option<u8>,
+    confirm_epoch: Option<u64>,
+    inspected: usize,
 }
 
 #[derive(Default)]
@@ -139,10 +143,24 @@ impl JoinForm {
 
 impl Nexus {
     pub(crate) fn observe(&mut self, snapshot: LanSnapshot) {
+        let changed =
+            self.snapshot.mode != snapshot.mode || self.snapshot.grid_side != snapshot.grid_side;
+        if changed
+            || snapshot.expanding
+            || self.snapshot.expansion_error != snapshot.expansion_error
+        {
+            self.confirm_side = None;
+        }
+        if changed {
+            self.inspected = 0;
+        }
         if self.snapshot.mode != snapshot.mode {
             self.form = JoinForm::default();
             self.focus = Some(a11y_ui::OVERLAY_ROOT_KEY);
-        } else if self.form.reconcile(&snapshot.servers) {
+        } else if changed
+            || self.snapshot.expanding != snapshot.expanding
+            || self.form.reconcile(&snapshot.servers)
+        {
             self.focus = Some(a11y_ui::OVERLAY_ROOT_KEY);
         }
         self.snapshot = snapshot;
@@ -184,6 +202,8 @@ impl DesktopRuntime {
         if self.ui.overlay != Overlay::Nexus {
             if self.last_rendered_overlay == Overlay::Nexus {
                 self.nexus.form = JoinForm::default();
+                self.nexus.confirm_side = None;
+                self.nexus.inspected = 0;
                 self.nexus.focus = None;
                 self.nexus.refresh = None;
                 self.nexus.snapshot = LanSnapshot::default();
@@ -197,10 +217,10 @@ impl DesktopRuntime {
         }
         if let Some(key) = self.nexus.focus.take() {
             a11y_ui::with_overlay_surface(|| {
-                let kind = if key == CODE {
-                    a11y_ui::ControlKind::TextInput
-                } else {
-                    a11y_ui::ControlKind::Container
+                let kind = match key {
+                    CODE => a11y_ui::ControlKind::TextInput,
+                    expansion::OPEN | expansion::CANCEL => a11y_ui::ControlKind::Button,
+                    _ => a11y_ui::ControlKind::Container,
                 };
                 let target = a11y_ui::a11y_focus_handle(cx, key, kind);
                 window.focus(&target, cx);
@@ -235,6 +255,11 @@ impl DesktopRuntime {
         focused: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if event.keystroke.key == "escape" && self.nexus.confirm_side.is_some() {
+            self.nexus.cancel_expansion();
+            cx.notify();
+            return true;
+        }
         let field = match focused {
             Some(ADDRESS) => ADDRESS,
             Some(CODE) if self.nexus.form.selected.is_some() => CODE,

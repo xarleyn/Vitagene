@@ -79,3 +79,42 @@ fn switching_roles_clears_the_join_form() {
     assert!(state.form.selected.is_none());
     assert!(state.form.code.is_empty());
 }
+
+#[test]
+fn expansion_requires_a_fresh_single_use_host_confirmation() {
+    let mut state = Nexus::default();
+    let mut snapshot = LanSnapshot {
+        mode: LanMode::Hosting,
+        ..Default::default()
+    };
+    for (current, next) in [(0, 3), (3, 5), (5, 7)] {
+        snapshot.grid_side = current;
+        state.observe(snapshot.clone());
+        assert_eq!(state.expansion_target(), Some(next));
+        assert!(!state.confirm_expansion(next, None));
+        state.confirm_side = Some(next);
+        assert!(state.confirm_expansion(next, None));
+        assert!(!state.confirm_expansion(next, None));
+        state.confirm_side = Some(next);
+        assert!(!state.confirm_expansion(next, Some(99)));
+        state.confirm_side = Some(next);
+        snapshot.grid_side = next;
+        state.observe(snapshot.clone());
+        assert!(!state.confirm_expansion(next, None));
+    }
+    assert_eq!(state.expansion_target(), None);
+    snapshot.grid_side = 3;
+    state.observe(snapshot.clone());
+    state.confirm_side = Some(5);
+    snapshot.expanding = true;
+    state.observe(snapshot.clone());
+    assert_eq!(state.expansion_target(), None);
+    snapshot.expanding = false;
+    state.observe(snapshot.clone());
+    assert!(!state.confirm_expansion(5, None));
+    state.confirm_side = Some(5);
+    snapshot.mode = LanMode::Working;
+    state.observe(snapshot);
+    assert_eq!(state.expansion_target(), None);
+    assert!(!state.confirm_expansion(5, None));
+}

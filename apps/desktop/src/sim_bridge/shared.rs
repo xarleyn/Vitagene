@@ -402,6 +402,7 @@ impl BridgeShared {
             | BridgeCommand::V2Request { .. }
             | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
+            | BridgeCommand::ExpandWorld { .. }
             | BridgeCommand::V2Admin { .. } => Ok(()),
             BridgeCommand::RequestKeyframe => match self.state {
                 SimState::Paused | SimState::Running | SimState::Stepping => Ok(()),
@@ -455,6 +456,7 @@ impl BridgeShared {
 
     pub(super) fn mark_pending(&mut self, command: &BridgeCommand) {
         match command {
+            BridgeCommand::ExpandWorld { .. } => self.pending.resyncing = true,
             BridgeCommand::Play => self.pending.starting = true,
             BridgeCommand::Pause => self.pending.pausing = true,
             BridgeCommand::Step(_) => self.pending.stepping = true,
@@ -473,6 +475,7 @@ impl BridgeShared {
 
     pub(super) fn clear_pending_for(&mut self, command: &BridgeCommand) {
         match command {
+            BridgeCommand::ExpandWorld { .. } => self.pending.resyncing = false,
             BridgeCommand::Play => self.pending.starting = false,
             BridgeCommand::Pause => {
                 self.pending.pausing = false;

@@ -25,3 +25,34 @@ impl Lan {
         client().snapshot()
     }
 }
+
+pub(crate) fn finish_expansion(error: Option<String>) {
+    client().finish_expansion(error);
+}
+
+impl crate::DesktopRuntime {
+    pub(crate) fn expand_nexus_world(&mut self, cx: &mut gpui::Context<Self>) {
+        use crate::sim_bridge::{BridgeCommand, CommandOutcome};
+        let Some(side) = client().start_expansion() else {
+            return;
+        };
+        let epoch = self.bridge.status().world_epoch;
+        let result = epoch
+            .ok_or("Подождите первого кадра мира".to_string())
+            .and_then(|epoch| {
+                match self
+                    .bridge
+                    .command(BridgeCommand::ExpandWorld { side, epoch })
+                {
+                    Ok(CommandOutcome::Queued) => Ok(()),
+                    Ok(_) => Err("Дождитесь завершения предыдущей команды".into()),
+                    Err(error) => Err(error.detail),
+                }
+            });
+        if let Err(message) = result {
+            finish_expansion(Some(message));
+        }
+        self.poll_requested = true;
+        cx.notify();
+    }
+}

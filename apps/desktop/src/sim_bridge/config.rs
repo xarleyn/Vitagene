@@ -126,6 +126,10 @@ pub enum V2QueryMode {
 /// Protocol-typed control commands/queries accepted by [`SimBridge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeCommand {
+    ExpandWorld {
+        side: u8,
+        epoch: u64,
+    },
     Play,
     Pause,
     Step(StepCommandV1),

@@ -229,5 +229,8 @@ mod debugger_bridge_tests;
 #[path = "../tests/unit/gas_bridge_tests.rs"]
 mod gas_bridge_tests;
 #[cfg(test)]
+#[path = "../tests/unit/nexus_bridge_tests.rs"]
+mod nexus_bridge_tests;
+#[cfg(test)]
 #[path = "../tests/unit/sim_bridge_inline_tests.rs"]
 mod tests;

@@ -253,6 +253,14 @@ pub enum SourceOutput {
 /// `SimFrameV1` frames it receives from that worker through `emit`; it must
 /// not fabricate frames or duplicate bridge sequencing logic.
 pub trait FrameSource: Send {
+    fn expand_territory(&mut self, _side: u8, _epoch: u64) -> Result<(u64, u64), SimErrorV1> {
+        Err(sim_error(
+            SimErrorCode::InvalidState,
+            false,
+            "Расширение доступно только в живом мире",
+        ))
+    }
+
     /// Optional immutable protocol configuration for this subscription.
     fn world_configuration(
         &self,

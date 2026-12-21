@@ -126,49 +126,60 @@ pub(super) fn apply_checkpoint_command(
     };
     if let Some((tick, revision)) = activation {
         debug_assert!(activates_world);
-        lock(shared).reset_for_world_activation(tick, revision, SimState::Paused);
-        finish_outputs(source, shared, outputs, false);
-        // The host clears its frame subscription on Restore/Fork (epoch
-        // change); re-subscribe so the new world publishes an authoritative
-        // Full frame establishing branch/epoch/tick/revision/state.
-        let subscribe = SubscribeFramesCommandV1 {
-            max_rate_hz: frame_rate_hz.clamp(1, SIM_MAX_FRAME_RATE_HZ),
-            frame_kind: FrameKindV1::Full,
-        };
-        let mut sub_outputs = Vec::new();
-        let sub_reply = {
-            let mut emit = |output: SourceOutput| sub_outputs.push(output);
-            source.apply_command(SimCommandV1::SubscribeFrames(subscribe), &mut emit)
-        };
-        match sub_reply {
-            Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
-                let config = source.world_configuration();
-                {
-                    let mut state = lock(shared);
-                    state.subscription = Some(subscription);
-                    state.world_config = config;
-                }
-                source.attach_subscription(subscription);
-                finish_outputs(source, shared, sub_outputs, true);
-            }
-            Ok(_) => {
-                let error = sim_error(
-                    SimErrorCode::Internal,
-                    false,
-                    "re-subscribe after restore/fork returned an unexpected reply",
-                );
-                lock(shared).record_source_error(error);
-                finish_outputs(source, shared, sub_outputs, false);
-            }
-            Err(error) => {
-                lock(shared).record_source_error(error);
-                finish_outputs(source, shared, sub_outputs, false);
-            }
-        }
+        activate_world(source, shared, frame_rate_hz, outputs, tick, revision);
     } else {
         finish_outputs(source, shared, outputs, true);
     }
     Ok(Some(result))
+}
+
+fn activate_world(
+    source: &mut dyn FrameSource,
+    shared: &Arc<Mutex<BridgeShared>>,
+    frame_rate_hz: u16,
+    outputs: Vec<SourceOutput>,
+    tick: u64,
+    revision: u64,
+) {
+    lock(shared).reset_for_world_activation(tick, revision, SimState::Paused);
+    finish_outputs(source, shared, outputs, false);
+    // The host clears its frame subscription on Restore/Fork (epoch
+    // change); re-subscribe so the new world publishes an authoritative
+    // Full frame establishing branch/epoch/tick/revision/state.
+    let subscribe = SubscribeFramesCommandV1 {
+        max_rate_hz: frame_rate_hz.clamp(1, SIM_MAX_FRAME_RATE_HZ),
+        frame_kind: FrameKindV1::Full,
+    };
+    let mut sub_outputs = Vec::new();
+    let sub_reply = {
+        let mut emit = |output: SourceOutput| sub_outputs.push(output);
+        source.apply_command(SimCommandV1::SubscribeFrames(subscribe), &mut emit)
+    };
+    match sub_reply {
+        Ok(SimReplyResultV1::FrameSubscription(subscription)) => {
+            let config = source.world_configuration();
+            {
+                let mut state = lock(shared);
+                state.subscription = Some(subscription);
+                state.world_config = config;
+            }
+            source.attach_subscription(subscription);
+            finish_outputs(source, shared, sub_outputs, true);
+        }
+        Ok(_) => {
+            let error = sim_error(
+                SimErrorCode::Internal,
+                false,
+                "re-subscribe after restore/fork returned an unexpected reply",
+            );
+            lock(shared).record_source_error(error);
+            finish_outputs(source, shared, sub_outputs, false);
+        }
+        Err(error) => {
+            lock(shared).record_source_error(error);
+            finish_outputs(source, shared, sub_outputs, false);
+        }
+    }
 }
 
 pub(super) fn handle_worker_command(
@@ -187,6 +198,15 @@ pub(super) fn handle_worker_command(
     // Read-only queries bypass the control-command pending/state matrix: they
     // are correlated by request_id and executed synchronously on the worker.
     let command = match command {
+        BridgeCommand::ExpandWorld { side, epoch } => {
+            let result = source.expand_territory(side, epoch);
+            if let Ok((tick, revision)) = result {
+                activate_world(source, shared, frame_rate_hz, Vec::new(), tick, revision);
+            }
+            lock(shared).clear_pending_for(&command);
+            crate::lan::finish_expansion(result.err().map(|error| error.detail));
+            return true;
+        }
         BridgeCommand::Query { request_id, query } => {
             let result = source.apply_query(query);
             lock(shared).record_query_result(request_id, result);
@@ -298,6 +318,7 @@ pub(super) fn handle_worker_command(
             | BridgeCommand::V2Query { .. }
             | BridgeCommand::V2TrustedApprove { .. }
             | BridgeCommand::V2Admin { .. }
+            | BridgeCommand::ExpandWorld { .. }
             | BridgeCommand::Shutdown => return false,
         }
     };

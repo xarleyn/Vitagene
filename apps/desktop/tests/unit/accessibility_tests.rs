@@ -19,6 +19,9 @@ use gpui::{
 };
 use std::collections::BTreeSet;
 
+#[path = "nexus_grid_tests.rs"]
+mod nexus_grid_tests;
+
 fn with_a11y_desktop(test: impl FnOnce(Entity<DesktopRuntime>, &mut VisualTestContext)) {
     let mut app = TestAppContext::single();
     {
