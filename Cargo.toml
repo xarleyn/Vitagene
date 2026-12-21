@@ -32,30 +32,30 @@ tempfile = "3.27.0"
 proptest = "1.12.0"
 
 # Internal crates
-vitagene-core = { path = "crates/sim/core" }
-vitagene-world = { path = "crates/sim/world" }
-vitagene-cell = { path = "crates/sim/cell" }
-vitagene-genome = { path = "crates/sim/genome" }
-vitagene-genevm = { path = "crates/sim/genevm" }
-vitagene-metabolism = { path = "crates/sim/metabolism" }
-vitagene-physics = { path = "crates/sim/physics" }
-vitagene-chemistry = { path = "crates/sim/chemistry" }
-vitagene-signaling = { path = "crates/sim/signaling" }
-vitagene-evolution = { path = "crates/sim/evolution" }
-vitagene-morphogenesis = { path = "crates/sim/morphogenesis" }
-vitagene-gpu = { path = "crates/runtime/gpu" }
-vitagene-scheduler = { path = "crates/runtime/scheduler" }
-vitagene-lan = { path = "crates/runtime/lan" }
-vitagene-lineage = { path = "crates/sim/lineage" }
-vitagene-persistence = { path = "crates/runtime/persistence" }
-vitagene-replay = { path = "crates/runtime/replay" }
-vitagene-analytics = { path = "crates/runtime/analytics" }
-vitagene-protocol = { path = "crates/runtime/protocol" }
-vitagene-render = { path = "crates/runtime/render" }
-vitagene-ui-kit = { path = "crates/ui/kit" }
-vitagene-genome-lab = { path = "crates/sim/genome-lab" }
-vitagene-genome-editor = { path = "crates/sim/genome-editor" }
-vitagene-mcp = { path = "crates/runtime/mcp" }
-vitagene-ui-leaderboard = { path = "crates/ui/leaderboard" }
-vitagene-ui-phenotype = { path = "crates/ui/phenotype" }
-vitagene-ui-editor = { path = "crates/ui/editor" }
+vitagene-core = { version = "0.1.0", path = "crates/sim/core" }
+vitagene-world = { version = "0.1.0", path = "crates/sim/world" }
+vitagene-cell = { version = "0.1.0", path = "crates/sim/cell" }
+vitagene-genome = { version = "0.1.0", path = "crates/sim/genome" }
+vitagene-genevm = { version = "0.1.0", path = "crates/sim/genevm" }
+vitagene-metabolism = { version = "0.1.0", path = "crates/sim/metabolism" }
+vitagene-physics = { version = "0.1.0", path = "crates/sim/physics" }
+vitagene-chemistry = { version = "0.1.0", path = "crates/sim/chemistry" }
+vitagene-signaling = { version = "0.1.0", path = "crates/sim/signaling" }
+vitagene-evolution = { version = "0.1.0", path = "crates/sim/evolution" }
+vitagene-morphogenesis = { version = "0.1.0", path = "crates/sim/morphogenesis" }
+vitagene-gpu = { version = "0.1.0", path = "crates/runtime/gpu" }
+vitagene-scheduler = { version = "0.1.0", path = "crates/runtime/scheduler" }
+vitagene-lan = { version = "0.1.0", path = "crates/runtime/lan" }
+vitagene-lineage = { version = "0.1.0", path = "crates/sim/lineage" }
+vitagene-persistence = { version = "0.1.0", path = "crates/runtime/persistence" }
+vitagene-replay = { version = "0.1.0", path = "crates/runtime/replay" }
+vitagene-analytics = { version = "0.1.0", path = "crates/runtime/analytics" }
+vitagene-protocol = { version = "0.1.0", path = "crates/runtime/protocol" }
+vitagene-render = { version = "0.1.0", path = "crates/runtime/render" }
+vitagene-ui-kit = { version = "0.1.0", path = "crates/ui/kit" }
+vitagene-genome-lab = { version = "0.1.0", path = "crates/sim/genome-lab" }
+vitagene-genome-editor = { version = "0.1.0", path = "crates/sim/genome-editor" }
+vitagene-mcp = { version = "0.1.0", path = "crates/runtime/mcp" }
+vitagene-ui-leaderboard = { version = "0.1.0", path = "crates/ui/leaderboard" }
+vitagene-ui-phenotype = { version = "0.1.0", path = "crates/ui/phenotype" }
+vitagene-ui-editor = { version = "0.1.0", path = "crates/ui/editor" }

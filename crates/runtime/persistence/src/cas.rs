@@ -569,10 +569,10 @@ fn create_dir(path: &Path) -> Result<(), PersistenceError> {
 
 #[cfg(unix)]
 fn sync_parent_dir(path: &Path) {
-    if let Some(parent) = path.parent() {
-        if let Ok(dir) = fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
     }
 }
 
