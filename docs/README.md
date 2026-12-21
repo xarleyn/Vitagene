@@ -37,6 +37,7 @@
 | 22 | [22-evolution-tree.md](22-evolution-tree.md) | Продолжения из общей контрольной точки и сравнение ветвей |
 | 23 | [23-network-genevm.md](23-network-genevm.md) | Один мир на нескольких компьютерах через SSH, сохранение и восстановление |
 | 24 | [24-virtual-cluster.md](24-virtual-cluster.md) | Виртуальные узлы, задержки, повторы и диагностика отказов |
+| 25 | [25-nexus-lan.md](25-nexus-lan.md) | Подключение компьютеров из игры, поиск по UDP, карта регионов и нагрузка |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [isa-v2.md](isa-v2.md) | Проект ISA v2 (ADR-0023, не реализовано): зарезервированные opcode 45..49 (`NOP/MOV/XOR/SHIFT/RAND`), version-aware план, открытые вопросы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
@@ -120,6 +121,10 @@
 | [0055](adr/0055-research-grid.md) | Переносимый план независимых миров | Accepted |
 | [0056](adr/0056-evolution-tree.md) | Парное сравнение продолжений одного мира | Accepted |
 | [0057](adr/0057-network-genevm.md) | Параллельное исполнение GeneVM по SSH | Accepted |
+| [0058](adr/0058-regional-physics.md) | Физика регионов, контакты через стыки и сведение сил | Accepted |
+| [0059](adr/0059-regional-fields.md) | Расчёт полей по полосам сетки, потоки через границы | Accepted |
+| [0060](adr/0060-lan-ui.md) | Подключение из игры и карта нагрузки | Accepted |
+| [0061](adr/0061-lan-regions.md) | Обнаружение по UDP и назначение регионов через QUIC | Accepted |
 
 ## Соглашения
 
