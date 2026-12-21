@@ -16,9 +16,9 @@
 - **Event-driven.** Эффект запускается только по событию ядра или
   подтверждённой дельте committed state. Нет события/данных — нет эффекта
   (допустимы `Unavailable`/запись в логе/статичный маркер).
-- **Честность механики.** `TRANSFER` — только по bond и только `N/F/B/M/D/X`;
-  отдельного переноса `energy_raw` по связи в v1 нет (`F` — энергоёмкое
-  топливо). `DIGEST` забирает `B`/`M`/энергию контактом, а не по bond.
+- **Честность механики.** `TRANSFER` передаёт по связи `N/F/B/M/D/X`.
+  В профиле 11 отдельно передаётся доступная энергия `E`. Топливо `F`
+  сохраняет собственную форму. `DIGEST` забирает `B`/`M`/энергию контактом.
   Нейронный `EMIT`/`RECEIVE` — дискретные импульсы, отдельные от потока массы;
   broadcast-`EMIT` в поле — ещё один отдельный канал.
 - **Форма и текст первичнее цвета.** Каждое событие имеет форму/глиф/паттерн,
@@ -40,7 +40,7 @@
 | Токсин | `handle_excrete_toxin`, `CapturedToxinDamage` | Урон из локального поля `Toxins`; есть `requested/applied/mitigated_raw` |
 | Фото/термо | damage chain / периодические фазы | Повреждают клетку без контактной пары; для анимации нужен capture вида урона и разбивки защиты |
 | `REPAIR` / `REINFORCE` | `handle_repair`, `handle_reinforce` | Восстановление/временная защита; опциональный обратный/защитный эффект |
-| `TRANSFER` | `handle_transfer` | Только bonded-сосед; `substance` = `N/F/B/M/D/X`, `amount_raw`; сейчас не пишет отдельный capture |
+| `TRANSFER` | `record_transfer` | По связи с соседом, `substance` = `N/F/B/M/D/X/E`, `amount_raw` содержит доставленную порцию |
 | Нейронный `EMIT` | `handle_transmission_emit` | Импульс в каждый инцидентный bond: `source`, `target`, `bond_id`, `due_tick`, `amplitude_raw` (знак = возбуждение/торможение) |
 | `RECEIVE`/порог/пластичность | `process_junction` | `CapturedTransmissionFire`, `CapturedTransmissionPlasticity` с `bond_id`, порогом/весами |
 | Broadcast-`EMIT` | `handle_emit` | Пишет в поле сигналов, не в bond; отдельное расходящееся кольцо, если событие передано |
@@ -58,7 +58,7 @@
 | --- | --- | --- |
 | `CellAttack` (0x200C) | `CellAttackEventV1` | `source_cell`, `target_cell`, `attack_kind` (`Puncture=1`/`Digest=2`), `damage_applied_raw`, `damage_mitigated_raw`, `energy_received_raw`, `biomass_raw`, `membrane_raw`, `ruptured: bool` |
 | `CellDamage` (0x200D) | `CellDamageEventV1` | `target_cell`, `damage_kind` (`Contact=1`, `Toxin=2`, `Photo=3`, `Thermal=4`, `Other=5`), `requested_raw`, `envelope_mitigated_raw`, `pigment_mitigated_raw`, `reinforcement_mitigated_raw`, `applied_raw` |
-| `CellTransfer` (0x200E) | `CellTransferEventV1` | `source_cell`, `target_cell`, `bond_id: Option<u64>`, `substance: u8` (`0..=5`), `amount_raw: u64` |
+| `CellTransfer` (0x200E) | `CellTransferEventV1` | `source_cell`, `target_cell`, `bond_id: Option<u64>`, `substance: u8` (0–5 в версии 3, 6 в версии 4), `amount_raw: u64` |
 | `TransmissionImpulse` (0x200F) | `TransmissionImpulseEventV1` | `source_cell`, `target_cell`, `bond_id`, `due_tick`, `amplitude_raw` (i64) |
 | `TransmissionFire` (0x2010) | `TransmissionFireEventV1` | `cell_id`, `bond_id`, `potential_before_raw`, `threshold_raw`, `potential_after_raw` |
 | `TransmissionPlasticity` (0x2011) | `TransmissionPlasticityEventV1` | `cell_id`, `bond_id`, `old_weight_raw`, `new_weight_raw`, `strengthened: bool`, `energy_spent_raw` |
@@ -162,6 +162,11 @@ ghost удаляется, кроме выбранной клетки.
   returned_matter_raw }`; причина не кодируется только цветом.
 
 ### 4.4. `TRANSFER` по связи
+
+В [профиле 11](adr/0053-circulation.md) прямая передача энергии `E`
+показана жёлтой молнией `#FFF641`. Вблизи одновременные потоки разного
+состава или направления разнесены поперёк связи. Одиночный поток идёт
+по центру. У энергии единица поля `amount_raw` равна 1/256 u.
 
 - Базовая линия `FrameBondV1` неподвижна; поток рисуется только поверх
   существующей связи/пары клеток и только при наличии `CellTransfer`.

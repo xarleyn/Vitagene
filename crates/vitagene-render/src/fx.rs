@@ -276,6 +276,8 @@ pub enum FxSubstanceShape {
     Granule,
     /// `X` — cross/triangle.
     Cross,
+    /// Direct energy, distinct from fuel.
+    Bolt,
 }
 
 impl FxSubstanceShape {
@@ -287,11 +289,12 @@ impl FxSubstanceShape {
             Self::Arc => "arc",
             Self::Granule => "granule",
             Self::Cross => "cross",
+            Self::Bolt => "bolt",
         }
     }
 }
 
-/// `TRANSFER` substance `N/F/B/M/D/X` (`0..=5`).
+/// Matter (`0..=5`) and direct energy (`6`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FxSubstance {
     N,
@@ -300,10 +303,19 @@ pub enum FxSubstance {
     M,
     D,
     X,
+    Energy,
 }
 
 impl FxSubstance {
-    pub const ALL: [Self; 6] = [Self::N, Self::F, Self::B, Self::M, Self::D, Self::X];
+    pub const ALL: [Self; 7] = [
+        Self::N,
+        Self::F,
+        Self::B,
+        Self::M,
+        Self::D,
+        Self::X,
+        Self::Energy,
+    ];
 
     pub const fn from_raw(raw: u8) -> Option<Self> {
         match raw {
@@ -313,6 +325,7 @@ impl FxSubstance {
             3 => Some(Self::M),
             4 => Some(Self::D),
             5 => Some(Self::X),
+            6 => Some(Self::Energy),
             _ => None,
         }
     }
@@ -325,6 +338,7 @@ impl FxSubstance {
             Self::M => 3,
             Self::D => 4,
             Self::X => 5,
+            Self::Energy => 6,
         }
     }
 
@@ -337,6 +351,7 @@ impl FxSubstance {
             Self::M => "M",
             Self::D => "D",
             Self::X => "X",
+            Self::Energy => "E",
         }
     }
 
@@ -348,6 +363,7 @@ impl FxSubstance {
             Self::M => FxSubstanceShape::Arc,
             Self::D => FxSubstanceShape::Granule,
             Self::X => FxSubstanceShape::Cross,
+            Self::Energy => FxSubstanceShape::Bolt,
         }
     }
 
@@ -359,6 +375,7 @@ impl FxSubstance {
             Self::M => "M (membrane)",
             Self::D => "D",
             Self::X => "X",
+            Self::Energy => "E",
         }
     }
 }
@@ -637,7 +654,7 @@ pub struct FxTransferEvent {
     pub source_cell: u64,
     pub target_cell: u64,
     pub bond_id: Option<u64>,
-    /// Wire substance code `0..=5` (`N/F/B/M/D/X`).
+    /// Wire code `0..=6` (matter or energy).
     pub substance: u8,
     pub amount_raw: u64,
 }
@@ -1056,7 +1073,7 @@ pub struct FxPalette {
     pub mitigated: Rgb8,
     pub death: Rgb8,
     pub death_ghost: Rgb8,
-    pub transfer: [Rgb8; 6],
+    pub transfer: [Rgb8; 7],
     pub signal_excite: Rgb8,
     pub signal_inhibit: Rgb8,
     pub signal_emit: Rgb8,
@@ -1086,6 +1103,7 @@ impl FxPalette {
                 Rgb8::from_rgb_hex(0xFF5CD6),
                 Rgb8::from_rgb_hex(0xFFE08A),
                 Rgb8::from_rgb_hex(0xB39DFF),
+                Rgb8::from_rgb_hex(0xFFF641),
             ],
             signal_excite: Rgb8::from_rgb_hex(0x4DE8FF),
             signal_inhibit: Rgb8::from_rgb_hex(0xFF5CD6),
@@ -4452,6 +4470,7 @@ fn transfer_label(substance: FxSubstance) -> &'static str {
         FxSubstance::M => "TRANSFER M",
         FxSubstance::D => "TRANSFER D",
         FxSubstance::X => "TRANSFER X",
+        FxSubstance::Energy => "TRANSFER E",
     }
 }
 

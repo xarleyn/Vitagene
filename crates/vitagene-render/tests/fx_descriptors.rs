@@ -179,7 +179,7 @@ fn substance_shapes_glyphs_and_f_is_fuel_not_energy_raw() {
     }
     shapes.sort_by_key(|shape| shape.label());
     shapes.dedup();
-    assert_eq!(shapes.len(), 6);
+    assert_eq!(shapes.len(), FxSubstance::ALL.len());
 }
 
 #[test]

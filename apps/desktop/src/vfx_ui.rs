@@ -18,8 +18,8 @@ use vitagene_render::fixed_to_f32;
 use vitagene_render::frame::ViewFrame;
 use vitagene_render::fx::{
     FxAttackEvent, FxAttackKind, FxClock, FxConfig, FxDamageEvent, FxDamageKind, FxDeathCause,
-    FxDeathEvent, FxEvent, FxEventId, FxEventKind, FxEventType, FxFrameOutput, FxIngestStatus,
-    FxLodTier, FxSceneSource, FxSignalEmitEvent, FxTimeline, FxTransferEvent,
+    FxDeathEvent, FxDescriptor, FxEvent, FxEventId, FxEventKind, FxEventType, FxFrameOutput,
+    FxIngestStatus, FxLodTier, FxSceneSource, FxSignalEmitEvent, FxTimeline, FxTransferEvent,
     FxTransmissionFireEvent, FxTransmissionImpulseEvent, FxTransmissionPlasticityEvent,
     FxUnavailableEffect, FxUnavailableReason, FxUpdateOptions, FxWorldSize,
 };
@@ -247,6 +247,7 @@ pub struct VfxPlayer {
     last_reset_generation: u64,
     stream_context: Option<(u64, u64, u64)>,
     output: Option<FxFrameOutput>,
+    transfer_lanes: HashMap<u64, u16>,
     recent_unavailable: VecDeque<FxUnavailableEffect>,
 }
 
@@ -283,6 +284,7 @@ impl VfxPlayer {
             last_reset_generation: 0,
             stream_context: None,
             output: None,
+            transfer_lanes: HashMap::new(),
             recent_unavailable: VecDeque::new(),
         }
     }
@@ -635,7 +637,8 @@ impl VfxPlayer {
         self.tick = clock.tick;
         self.paused = clock.paused;
         self.ensure_selected_ghost(clock, options.selected_cell);
-        let output = self.timeline.update(clock, scene, options);
+        let mut output = self.timeline.update(clock, scene, options);
+        separate_transfers(&mut output, &mut self.transfer_lanes);
         for unavailable in &output.unavailable {
             if !self.recent_unavailable.iter().any(|existing| {
                 existing.event_id == unavailable.event_id && existing.reason == unavailable.reason
@@ -724,5 +727,50 @@ impl VfxPlayer {
     /// Exposes cached last-frame pose for tests/diagnostics.
     pub fn cached_ghost_pose(&self, cell_id: u64) -> Option<GhostPose> {
         self.ghost_pose_for(cell_id)
+    }
+}
+
+// Keep simultaneous packets legible on the same physical bond. A stable bit
+// per channel and direction also separates counterflows. Leave single lanes
+// and distant cells untouched and reuse the per-frame scratch allocation.
+fn separate_transfers(output: &mut FxFrameOutput, lanes: &mut HashMap<u64, u16>) {
+    const SPACING_PX: f32 = 14.0;
+    let bit = |tr: &vitagene_render::fx::FxTransferDescriptor| {
+        1u16 << (tr.substance.raw() * 2 + u8::from(tr.source.cell_id > tr.target.cell_id))
+    };
+    lanes.clear();
+    for instance in &output.instances {
+        if instance.lod == FxLodTier::Near
+            && let FxDescriptor::Transfer(tr) = &instance.descriptor
+            && !tr.packets.is_empty()
+            && let Some(id) = tr.bond_id
+        {
+            *lanes.entry(id).or_default() |= bit(tr);
+        }
+    }
+    if lanes.is_empty() {
+        return;
+    }
+    for instance in &mut output.instances {
+        if let FxDescriptor::Transfer(tr) = &mut instance.descriptor
+            && let Some(&mask) = tr.bond_id.and_then(|id| lanes.get(&id))
+            && mask.count_ones() > 1
+        {
+            let rank = (mask & (bit(tr) - 1)).count_ones() as f32;
+            let span = (mask.count_ones() - 1) as f32;
+            let radius = tr.source.radius_px.min(tr.target.radius_px);
+            let spacing = SPACING_PX.min(radius / span);
+            let sign = if tr.source.cell_id < tr.target.cell_id {
+                1.0
+            } else {
+                -1.0
+            };
+            let offset = sign * (rank - span * 0.5) * spacing;
+            for (p, chevron) in tr.packets.iter_mut().zip(&mut tr.chevrons) {
+                p.position.x -= p.direction.y * offset;
+                p.position.y += p.direction.x * offset;
+                *chevron = p.position;
+            }
+        }
     }
 }

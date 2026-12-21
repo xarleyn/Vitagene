@@ -1291,7 +1291,33 @@ fn fx_scene_from_frame(frame: &SimFrameV1) -> FxSceneMap {
 }
 
 #[test]
-fn transfer_six_substances_direction_intensity_and_raw_units() {
+fn bonded_counterflows_keep_material_and_energy_packets_separate() {
+    let map = bond_scene(FxLodTier::Near);
+    let mut player = VfxPlayer::default();
+    player.ingest_events_at(
+        clock(0, 1, false),
+        &[
+            transfer_event(1, 1, 1, 2, Some(10), 6, 20_000),
+            transfer_event(1, 2, 1, 2, Some(10), 2, 20_000),
+            transfer_event(1, 3, 2, 1, Some(10), 3, 20_000),
+        ],
+    );
+    let output = player.update_scene(clock(120, 1, false), &map, None);
+    let mut rows = Vec::new();
+    for instance in &output.instances {
+        let FxDescriptor::Transfer(tr) = &instance.descriptor else {
+            panic!("expected transfer")
+        };
+        assert_eq!(tr.packets[0].position, tr.chevrons[0]);
+        rows.push(tr.packets[0].position.y.round() as i32);
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    assert_eq!(rows.len(), 3);
+}
+
+#[test]
+fn transfer_matter_and_energy_direction_intensity_and_raw_units() {
     let map = bond_scene(FxLodTier::Near);
     for (raw, substance) in FxSubstance::ALL.iter().enumerate() {
         let event = transfer_event(1, raw as u64 + 1, 1, 2, Some(10), raw as u8, 20_000);

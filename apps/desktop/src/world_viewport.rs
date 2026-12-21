@@ -2069,6 +2069,23 @@ fn paint_fx_packet(window: &mut Window, ox: f32, oy: f32, packet: &FxPacket) {
     let size = packet.size_px.max(1.5);
     let color = fx_rgba(packet.color, packet.alpha);
     match packet.shape {
+        FxSubstanceShape::Bolt => {
+            let mut builder = PathBuilder::fill();
+            builder.move_to(point(px(cx + size * 0.4), px(cy - size)));
+            for (dx, dy) in [
+                (-0.7, 0.12),
+                (-0.08, 0.12),
+                (-0.4, 1.0),
+                (0.7, -0.12),
+                (0.08, -0.12),
+            ] {
+                builder.line_to(point(px(cx + size * dx), px(cy + size * dy)));
+            }
+            builder.close();
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        }
         FxSubstanceShape::Diamond => {
             let mut builder = PathBuilder::fill();
             builder.move_to(point(px(cx), px(cy - size * 0.7)));

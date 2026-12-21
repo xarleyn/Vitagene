@@ -327,7 +327,7 @@ fn every_effect_has_non_colour_glyph_label_and_text() {
     timeline.ingest_batch(cases);
     let out = timeline.update(clock(50, 12, false), &map, FxUpdateOptions::default());
     assert!(out.unavailable.is_empty());
-    assert_eq!(out.instances.len(), 2 + 5 + 7 + 6 + 2 + 2 + 2 + 1);
+    assert_eq!(out.instances.len(), 2 + 5 + 7 + 7 + 2 + 2 + 2 + 1);
     for instance in &out.instances {
         assert!(!instance.glyph.trim().is_empty(), "{:?}", instance.kind);
         assert!(!instance.label.trim().is_empty(), "{:?}", instance.kind);
@@ -343,10 +343,10 @@ fn every_effect_has_non_colour_glyph_label_and_text() {
     // Non-colour shape/glyph families stay distinct.
     let substance_shapes: std::collections::BTreeSet<_> =
         FxSubstance::ALL.iter().map(|s| s.shape().label()).collect();
-    assert_eq!(substance_shapes.len(), 6);
+    assert_eq!(substance_shapes.len(), 7);
     let substance_glyphs: std::collections::BTreeSet<_> =
         FxSubstance::ALL.iter().map(|s| s.glyph()).collect();
-    assert_eq!(substance_glyphs.len(), 6);
+    assert_eq!(substance_glyphs.len(), 7);
     let damage_glyphs: std::collections::BTreeSet<_> = [
         FxDamageKind::Contact,
         FxDamageKind::Toxin,
@@ -419,6 +419,7 @@ fn palette_v1_colours_meet_wcag_aa_contrast_on_dark_viewport() {
                 FxSubstance::M => "transfer_M",
                 FxSubstance::D => "transfer_D",
                 FxSubstance::X => "transfer_X",
+                FxSubstance::Energy => "transfer_E",
             },
             palette.transfer_color(substance),
         ));
