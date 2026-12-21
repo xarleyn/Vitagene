@@ -862,6 +862,16 @@ fn cli_quota_research_prune_pin_and_tag() {
     ]);
     assert_eq!(update["account"]["soft_limit"], 1024);
     assert_eq!(update["account"]["hard_limit"], 8192);
+    let output = run_ok(&["quota", "set", "--world", dir_str, "--hard", "8192"]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "quota_set: scope=research_artifacts unit=bytes soft=Some(1024) hard=Some(8192)"
+    );
+    let output = run_ok(&["quota", "show", "--world", dir_str]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "quota: scope=research_artifacts unit=bytes consumed=0 reserved=0 soft=Some(1024) hard=Some(8192)"
+    );
     run_fail(
         &[
             "quota", "set", "--world", dir_str, "--soft", "10000", "--hard", "10", "--json",

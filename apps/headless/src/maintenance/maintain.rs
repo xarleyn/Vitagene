@@ -518,7 +518,7 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
     match action {
         "show" => {
             let catalog = repo.catalog();
-            let account = catalog.get_quota_account(scope, unit)?;
+            let quota = catalog.get_quota_account(scope, unit)?;
             let accounts: Vec<Value> = catalog
                 .list_quota_accounts()?
                 .iter()
@@ -531,7 +531,7 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
                 "world_dir": repo.world_dir().display().to_string(),
                 "scope": scope,
                 "unit": unit,
-                "account": account_json(&account),
+                "account": account_json(&quota),
                 "accounts": accounts,
                 "storage_usage": usage_json(&repo.storage_usage()?),
                 "repo_limits": {
@@ -542,12 +542,12 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
             print_output(&value, parsed.globals.json, || {
                 println!(
                     "quota: scope={} unit={} consumed={} reserved={} soft={:?} hard={:?}",
-                    account.scope,
-                    account.unit,
-                    account.consumed,
-                    account.reserved,
-                    account.soft_limit,
-                    account.hard_limit,
+                    quota.scope,
+                    quota.unit,
+                    quota.consumed,
+                    quota.reserved,
+                    quota.soft_limit,
+                    quota.hard_limit,
                 );
             })?;
             Ok(0)
@@ -567,18 +567,18 @@ pub(crate) fn cmd_quota(args: &[String]) -> MaintResult<u8> {
                 Some(value) => parse_optional_limit(value, "--hard")?,
                 None => current.hard_limit,
             };
-            let account = repo
+            let quota = repo
                 .catalog()
                 .set_quota_limits(scope, unit, soft_limit, hard_limit)?;
             let value = json!({
                 "schema": "vitagene.store-quota-set",
                 "schema_version": 1,
-                "account": account_json(&account),
+                "account": account_json(&quota),
             });
             print_output(&value, parsed.globals.json, || {
                 println!(
                     "quota_set: scope={} unit={} soft={:?} hard={:?}",
-                    account.scope, account.unit, account.soft_limit, account.hard_limit,
+                    quota.scope, quota.unit, quota.soft_limit, quota.hard_limit,
                 );
             })?;
             Ok(0)

@@ -80,6 +80,7 @@ fn wait_until(mut predicate: impl FnMut() -> bool, what: &str) {
     }
 }
 
+#[track_caller]
 fn wait_v2_reply(bridge: &SimBridge, request_id: u128) -> Result<V2BridgeResult, V2BridgeError> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -88,10 +89,7 @@ fn wait_v2_reply(bridge: &SimBridge, request_id: u128) -> Result<V2BridgeResult,
                 return reply.result;
             }
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for v2 reply {request_id}"
-        );
+        assert!(Instant::now() < deadline, "timed out waiting for v2 reply");
         thread::sleep(Duration::from_millis(3));
     }
 }

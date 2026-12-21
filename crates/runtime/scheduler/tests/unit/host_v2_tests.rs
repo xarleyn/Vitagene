@@ -255,23 +255,21 @@ fn v2_request(
     }
 }
 
+#[track_caller]
 fn v2_result(reply: SimV2Reply) -> SimV2ReplyResultV1 {
     match reply.body {
         SimV2ReplyBodyV1::Result(result) => result,
-        other => panic!(
-            "expected v2 result, got {other:?} (status {:?})",
-            reply.status
-        ),
+        SimV2ReplyBodyV1::Empty => panic!("expected v2 result, got empty reply"),
+        SimV2ReplyBodyV1::Error(_) => panic!("expected v2 result, got error"),
     }
 }
 
+#[track_caller]
 fn v2_error(reply: SimV2Reply) -> vitagene_protocol::sim_v2::SimV2ErrorV1 {
     match reply.body {
         SimV2ReplyBodyV1::Error(error) => error,
-        other => panic!(
-            "expected v2 error, got {other:?} (status {:?})",
-            reply.status
-        ),
+        SimV2ReplyBodyV1::Empty => panic!("expected v2 error, got empty reply"),
+        SimV2ReplyBodyV1::Result(_) => panic!("expected v2 error, got result"),
     }
 }
 
@@ -462,7 +460,7 @@ fn inject_genome_full_flow_reflects_in_queries_frame_provenance_and_idempotency(
     );
 
     let reply = approve_trusted(&host, 12, 0, &proposal, None);
-    assert_eq!(reply.status, SimStatus::Applied, "{reply:?}");
+    assert_eq!(reply.status, SimStatus::Applied);
     let SimV2ReplyResultV1::Approval(approval) = v2_result(reply) else {
         panic!("expected approval");
     };
@@ -1463,11 +1461,7 @@ fn policy_quota_revocation_and_expiry_paths_are_typed_and_non_mutating() {
     let proposal3 = receipt.proposal;
     host3.revoke_proposal(proposal3.proposal_id).unwrap();
     let revoked_approve = approve_trusted(&host3, 21, 0, &proposal3, None);
-    assert_eq!(
-        revoked_approve.status,
-        SimStatus::Rejected,
-        "{revoked_approve:?}"
-    );
+    assert_eq!(revoked_approve.status, SimStatus::Rejected);
     assert!(list_checkpoints(&host3, 0, 22).checkpoints.is_empty());
 
     let reply = propose(
