@@ -894,7 +894,7 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn physics_phase(&mut self) -> Result<(), SimError> {
+    pub(super) fn physics_phase(&mut self, _observer: &mut impl StepProbe) -> Result<(), SimError> {
         let physics = self.config.physics;
         let paired = self.cells.len() == self.bodies.len()
             && self
@@ -937,6 +937,25 @@ impl Simulation {
                 }
             }
         }
+        #[cfg(feature = "virtual-cluster")]
+        let report = match _observer.regions() {
+            Some(executor) => regional_physics::step(
+                &self.world,
+                &mut self.bodies,
+                &mut self.bonds,
+                &physics,
+                self.tick,
+                executor,
+            )?,
+            None => step_physics_with_flow(
+                &self.world,
+                &mut self.bodies,
+                &mut self.bonds,
+                &physics,
+                self.tick,
+            )?,
+        };
+        #[cfg(not(feature = "virtual-cluster"))]
         let report = step_physics_with_flow(
             &self.world,
             &mut self.bodies,

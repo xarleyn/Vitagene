@@ -76,6 +76,7 @@ impl<F: FnMut(Vec<VmRequestV1>) -> Result<Vec<VmReplyV1>, String>> StepProbe for
 pub(in crate::sim) enum Link<'a> {
     Virtual(&'a mut Cluster),
     Remote(u8, &'a mut Submit<'a>),
+    Regions(&'a mut dyn crate::regions::RegionExecutor),
 }
 
 pub(in crate::sim) fn dispatch(
@@ -90,6 +91,7 @@ pub(in crate::sim) fn dispatch(
     let count = usize::from(match &link {
         Link::Virtual(cluster) => cluster.plan.partitions,
         Link::Remote(n, _) => *n,
+        Link::Regions(executor) => executor.partitions(),
     });
     let mut groups: Vec<Vec<_>> = (0..count).map(|_| Vec::new()).collect();
     let mut tasks: Vec<_> = buckets.into_iter().flatten().collect();
@@ -104,6 +106,13 @@ pub(in crate::sim) fn dispatch(
             for task in tasks {
                 let owner = cluster.plan.owner(world, tick, task.cells[0]);
                 groups[usize::from(owner)].push(task);
+            }
+        }
+        Link::Regions(_) => {
+            let width = i64::from(world.width_cells()) * i64::from(world.cell_size().raw());
+            for task in tasks {
+                let x = i64::from(task.cells[0].position.x.raw());
+                groups[usize::from(crate::regions::owner_x(x, width, count as u8))].push(task);
             }
         }
         Link::Remote(_, _) => {
@@ -146,6 +155,27 @@ pub(in crate::sim) fn dispatch(
             replies
         }
         Link::Remote(_, submit) => submit(requests).map_err(SimError::VmTransport)?,
+        Link::Regions(executor) => {
+            use crate::regions::{RegionPhase, RegionTask};
+            let jobs = requests
+                .into_iter()
+                .map(|request| RegionTask {
+                    units: u64::from(request.lanes),
+                    payload: request.payload,
+                })
+                .collect();
+            executor
+                .submit(tick.get(), RegionPhase::GeneVm, jobs)
+                .map_err(SimError::VmTransport)?
+                .into_iter()
+                .enumerate()
+                .map(|(worker, payload)| VmReplyV1 {
+                    tick: tick.get(),
+                    worker: worker as u8,
+                    payload,
+                })
+                .collect()
+        }
     };
     validate(replies, groups, &identities, tick, config, genomes)
 }

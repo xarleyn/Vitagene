@@ -68,7 +68,7 @@ mod replay;
 mod runtime;
 mod sim;
 #[cfg(feature = "virtual-cluster")]
-pub use sim::virtual_cluster;
+pub use sim::{regions, virtual_cluster};
 pub mod snapshot_v2;
 mod surface;
 pub mod viewport_capture;

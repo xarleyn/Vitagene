@@ -260,6 +260,8 @@ struct FrameSlot {
 }
 
 struct HostShared {
+    #[cfg(feature = "virtual-cluster")]
+    regions: Mutex<Option<Arc<dyn crate::regions::RegionSource>>>,
     frames: Mutex<FrameSlot>,
     events: Mutex<VecDeque<SimEventV1>>,
     /// Deterministic count of observational events dropped because the
@@ -271,6 +273,8 @@ struct HostShared {
 impl HostShared {
     fn new() -> Self {
         Self {
+            #[cfg(feature = "virtual-cluster")]
+            regions: Mutex::new(None),
             frames: Mutex::new(FrameSlot::default()),
             events: Mutex::new(VecDeque::new()),
             lost_events: AtomicU64::new(0),
@@ -453,6 +457,12 @@ pub struct SimHost {
 }
 
 impl SimHost {
+    /// Attach an optional execution policy, never a new world or a remote controller.
+    #[cfg(feature = "virtual-cluster")]
+    pub fn set_region_source(&self, source: Option<Arc<dyn crate::regions::RegionSource>>) {
+        *lock(&self.shared.regions) = source;
+    }
+
     /// Spawns the default real G0 phototroph world on a worker thread.
     pub fn spawn_default() -> Result<Self, SimErrorV1> {
         let sim = default_genesis_simulation().map_err(|error| {

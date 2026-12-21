@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 phase-timings = []
-virtual-cluster = []
+virtual-cluster = ["vitagene-physics/virtual-cluster", "vitagene-chemistry/virtual-cluster"]
 
 [dependencies]
 vitagene-core.workspace = true

@@ -3,6 +3,7 @@ use super::*;
 use std::collections::{HashMap, VecDeque};
 use vitagene_protocol::{career::*, sim::GenomeRefV1};
 
+#[cfg_attr(feature = "virtual-cluster", derive(Clone))]
 pub(crate) struct CareerLedger {
     live: HashMap<CellId, CellCareerSummary>,
     dead: VecDeque<CellCareerSummary>,

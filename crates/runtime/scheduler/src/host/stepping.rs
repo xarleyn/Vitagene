@@ -1,8 +1,19 @@
 use super::*;
 
 impl HostCore {
+    fn advance_world(&mut self) -> Result<(), crate::SimError> {
+        #[cfg(feature = "virtual-cluster")]
+        {
+            let source = lock(&self.shared.regions).clone();
+            if let Some(mut region) = source.and_then(|source| source.begin_tick()) {
+                return self.sim.step_regions(region.as_mut());
+            }
+        }
+        self.sim.step()
+    }
+
     pub(super) fn running_tick(&mut self) {
-        if let Err(error) = self.sim.step() {
+        if let Err(error) = self.advance_world() {
             let error = internal_error(format!("simulation step failed: {error}"));
             self.state = SimState::Error;
             self.push_state_event(SimState::Error);
@@ -38,7 +49,7 @@ impl HostCore {
             self.finish_pending_step(StepStopReasonV1::Cancelled, SimStatus::Cancelled);
             return;
         }
-        if let Err(error) = self.sim.step() {
+        if let Err(error) = self.advance_world() {
             let error = internal_error(format!("simulation step failed: {error}"));
             self.fail_pending_step(error);
             return;

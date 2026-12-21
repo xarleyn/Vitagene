@@ -880,6 +880,12 @@ mod evolution;
 mod execution_plan_tests;
 mod lifecycle;
 mod migrating_resources;
+#[cfg(feature = "virtual-cluster")]
+mod regional_fields;
+#[cfg(feature = "virtual-cluster")]
+mod regional_physics;
+#[cfg(feature = "virtual-cluster")]
+pub mod regions;
 pub use migrating_resources::straits_nutrient_direction;
 mod seasons;
 pub use seasons::SeasonalPhase;

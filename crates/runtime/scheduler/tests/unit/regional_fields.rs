@@ -1,0 +1,210 @@
+//! Exercise the real region wire format and commit barrier.
+use super::*;
+use crate::{SimConfig, Simulation};
+use vitagene_chemistry::ChemistryConfig;
+use vitagene_signaling::{MAX_SIGNAL_CHANNELS, SignalingConfig};
+use vitagene_world::WorldConfig;
+
+#[derive(Default)]
+struct Workers {
+    partitions: u8,
+    field_calls: usize,
+    units: u64,
+    fault: Option<&'static str>,
+}
+
+impl Workers {
+    fn new(partitions: u8) -> Self {
+        Self {
+            partitions,
+            ..Default::default()
+        }
+    }
+}
+
+impl RegionExecutor for Workers {
+    fn partitions(&self) -> u8 {
+        self.partitions
+    }
+
+    fn submit(
+        &mut self,
+        tick: u64,
+        phase: RegionPhase,
+        tasks: Vec<RegionTask>,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        assert_eq!(tasks.len(), self.partitions as usize);
+        let mut replies = Vec::new();
+        let first = blake3::hash(&tasks[0].payload);
+        for (index, task) in tasks.into_iter().enumerate() {
+            if phase == RegionPhase::Fields {
+                self.units += task.units;
+                assert_eq!(task.units == 0, task.payload.is_empty());
+            }
+            replies.push(crate::regions::execute(phase, tick, index as u8, task)?);
+        }
+        if phase == RegionPhase::Fields {
+            self.field_calls += 1;
+            match self.fault {
+                Some("loss") => {
+                    replies.pop();
+                }
+                Some("late") if self.field_calls == 2 => return Err("interrupted".into()),
+                Some("swapped") => replies.swap(0, 1),
+                Some("changed") => replies[0][0] ^= 1,
+                Some("fake_sink") => {
+                    // Simulate a fully encoded but arithmetically wrong result.
+                    let end = replies[0].len() - blake3::OUT_LEN;
+                    replies[0][0] ^= 1;
+                    let digest = tag(first, &replies[0][..end]);
+                    replies[0][end..].copy_from_slice(digest.as_bytes());
+                }
+                _ => {}
+            }
+        }
+        Ok(replies)
+    }
+}
+
+fn example(width: u32, height: u32, chunk: u32, boundary: Boundary) -> (World, Chemistry) {
+    let count = MAX_SIGNAL_CHANNELS as u8;
+    let mut signaling = SignalingConfig::new(count);
+    for species in 0..count {
+        signaling = signaling.with_channel_rate(
+            species,
+            SignalChannelRate::new(
+                Fx::from_ratio(1, 8 + i64::from(species)),
+                Fx::from_ratio(1, 12 + i64::from(species)),
+            ),
+        );
+    }
+    let mut world = World::with_signaling(
+        WorldConfig::new(width, height, Fx::ONE)
+            .with_chunk_size(chunk)
+            .with_boundary(boundary),
+        signaling,
+    )
+    .unwrap();
+    let config = ChemistryConfig::uniform(Fx::from_ratio(1, 8), Fx::from_ratio(1, 15))
+        .with_advection_strength(Fx::from_ratio(1, 4));
+    for y in 0..height {
+        for x in 0..width {
+            let flow = Vec2::new(
+                Fx::from_ratio(i64::from(x) % 5 - 2, 16),
+                Fx::from_ratio(i64::from(y) % 5 - 2, 16),
+            );
+            world.flow_mut().set(x, y, flow);
+            let value =
+                |i: u32| Fx::from_raw(((x * 10987 + y * 10321 + i * 9821 + 1) % 299993) as i32);
+            for channel in FieldChannel::ALL {
+                world.set_field(channel, x, y, value(channel.index() as u32));
+            }
+            for species in 0..count {
+                world
+                    .fields_mut()
+                    .set_signal(species, x, y, value(10 + u32::from(species)));
+            }
+        }
+    }
+    let chemistry = Chemistry::new(config).unwrap();
+    chemistry.validate_for_world(&world).unwrap();
+    (world, chemistry)
+}
+
+#[test]
+fn regional_fields_all_channels_partial_chunks_and_thin_or_empty_workers() {
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        for (width, height, chunk) in [
+            (1, 1, 1),
+            (1, 4, 2),
+            (2, 2, 1),
+            (11, 7, 3),
+            (16, 8, 4),
+            (23, 1, 32),
+        ] {
+            let (mut world, mut chemistry) = example(width, height, chunk, boundary);
+            let (mut local, mut chemistry_local) = (world.clone(), chemistry.clone());
+            for n in [1, 2, 3, 7, MAX_REGIONS] {
+                let mut workers = Workers::new(n);
+                let actual = step(&mut chemistry, &mut world, 1, &mut workers).unwrap();
+                let expected = chemistry_local.step(&mut local).unwrap();
+                assert_eq!(workers.units, u64::from(width * height));
+                assert_eq!(workers.field_calls, 1);
+                assert_eq!(actual, expected);
+                assert!(actual.is_conserved());
+                assert_eq!(actual.signal_audit_count, MAX_EXTRA_SIGNAL_CHANNELS as u8);
+                assert_eq!(world, local);
+                assert_eq!(chemistry, chemistry_local);
+            }
+        }
+    }
+}
+
+#[test]
+fn regional_fields_limit_splits_wide_regions_and_rejects_bad_packets_without_mutation() {
+    let (world, chemistry) = example(23, 5, 4, Boundary::Toroidal);
+    let limit = 3400;
+    for fault in ["loss", "late", "swapped", "changed", "fake_sink"] {
+        let (mut distributed_world, mut remote) = (world.clone(), chemistry.clone());
+        let mut workers = Workers::new(2);
+        workers.fault = Some(fault);
+        assert!(
+            distributed(&mut remote, &mut distributed_world, 3, &mut workers, limit).is_err(),
+            "fault {fault}"
+        );
+        assert_eq!(world, distributed_world);
+        assert_eq!(chemistry, remote);
+    }
+    let (mut distributed_world, mut remote) = (world.clone(), chemistry.clone());
+    let mut workers = Workers::new(2);
+    let actual = distributed(&mut remote, &mut distributed_world, 3, &mut workers, limit).unwrap();
+    assert!(workers.field_calls > 1);
+    assert_eq!(workers.units, 23 * 5);
+    let (mut local, mut reference) = (world.clone(), chemistry.clone());
+    assert_eq!(actual, reference.step(&mut local).unwrap());
+    assert_eq!(local, distributed_world);
+    let active = regions::layers(&chemistry, &world).unwrap();
+    let strength = chemistry.config().advection_strength;
+    let bands = bands(&world, &active, 2, strength, limit).unwrap();
+    let mut request = pack(&world, &active, strength, 3, &bands, 0).0.payload;
+    assert!(request.len() <= limit);
+    for length in [1, HEADER_BYTES - 1, request.len() - 1] {
+        assert!(execute(&request[..length]).is_err());
+    }
+    request[HEADER_BYTES - 4..HEADER_BYTES].fill(0xff);
+    assert!(execute(&request).is_err());
+}
+
+#[test]
+fn regional_fields_inactive_channels_still_swap_buffers() {
+    let mut world = World::new(WorldConfig::new(2, 1, Fx::ONE)).unwrap();
+    world.set_field(FieldChannel::Light, 0, 0, Fx::ONE);
+    let mut local = world.clone();
+    let mut workers = Workers::new(4);
+    let actual = step(&mut Chemistry::default(), &mut world, 1, &mut workers).unwrap();
+    assert_eq!(actual, Chemistry::default().step(&mut local).unwrap());
+    assert_eq!(world, local);
+    assert_eq!(workers.units, 0);
+}
+
+#[test]
+fn regional_fields_live_simulation_matches_hash_at_every_tick_after_repartitioning() {
+    let config = SimConfig {
+        world: WorldConfig::new(32, 32, Fx::ONE).with_chunk_size(8),
+        light_gradient_raw_per_cell: 377,
+        ..SimConfig::default()
+    };
+    let genome = vitagene_genome::assemble("GENE Test\n    HALT\nEND\n").unwrap();
+    let mut local = Simulation::new(config.clone(), &genome).unwrap();
+    let mut remote = Simulation::new(config, &genome).unwrap();
+    let mut fields = 0;
+    for n in [1, 2, 4, 2, 3, 5, 2, 1, 4, 2, 3, 5] {
+        let mut workers = Workers::new(n);
+        local.step().unwrap();
+        remote.step_regions(&mut workers).unwrap();
+        fields += workers.field_calls;
+        assert_eq!(remote.state_hash(), local.state_hash());
+        assert!(remote.summary().balanced);
+    }
+    assert!(fields > 0);
+}

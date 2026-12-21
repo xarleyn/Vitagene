@@ -29,6 +29,11 @@ pub(super) trait StepProbe {
     fn cluster(&mut self) -> Option<virtual_cluster::Link<'_>> {
         None
     }
+
+    #[cfg(feature = "virtual-cluster")]
+    fn regions(&mut self) -> Option<&mut dyn regions::RegionExecutor> {
+        None
+    }
 }
 
 impl<F: FnMut(StepStage)> StepProbe for F {
@@ -139,7 +144,7 @@ impl Simulation {
             }};
         }
         if cadence.is_due(next, cadence.environment_hz) {
-            phase!(environment_phase, Environment);
+            phase!(environment_phase, Environment, &mut *observer);
         }
         if cadence.is_due(next, cadence.genevm_hz) {
             phase!(vm_and_actions_phase, Actions, &mut *observer);
@@ -148,7 +153,7 @@ impl Simulation {
         phase!(metabolism_phase, Metabolism);
         phase!(bond_upkeep_phase, BondUpkeep);
         if cadence.is_due(next, cadence.physics_hz) {
-            phase!(physics_phase, Physics);
+            phase!(physics_phase, Physics, &mut *observer);
         }
         if cadence.is_due(next, cadence.evolution_hz) {
             phase!(evolution_phase, Evolution);
@@ -169,7 +174,21 @@ impl Simulation {
         Ok(())
     }
 
-    pub(super) fn environment_phase(&mut self) -> Result<(), SimError> {
+    pub(super) fn environment_phase(
+        &mut self,
+        _observer: &mut impl StepProbe,
+    ) -> Result<(), SimError> {
+        #[cfg(feature = "virtual-cluster")]
+        let report = match _observer.regions() {
+            Some(executor) => regional_fields::step(
+                &mut self.chemistry,
+                &mut self.world,
+                self.tick.get(),
+                executor,
+            )?,
+            None => self.chemistry.step(&mut self.world)?,
+        };
+        #[cfg(not(feature = "virtual-cluster"))]
         let report = self.chemistry.step(&mut self.world)?;
         if !report.is_conserved() {
             return Err(SimError::ChemistryNotConserved {
